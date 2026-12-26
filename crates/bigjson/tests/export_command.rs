@@ -6,18 +6,22 @@ mod support;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use bigjson::server::testing::Hooks;
+use bigjson::cli;
+use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
 use bigjson_text::{copies, paths};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
-use support::server::{Place, is_empty, numbered_lines, saved_file, wait_until};
+use support::server::{
+    LINES_PER_CHUNK, OpenAtEnd, Place, chunks_of_lines, is_empty, numbered_lines, saved_file,
+    wait_until,
+};
 
 /// Works for more than a second on each line of [`slow_lines`], and gives nothing.
 const SLOW: &str = "$.map(r => r.map(x => r.map(y => r.map(z => 1).length).length).length)";
@@ -735,18 +739,69 @@ fn broken_and_failed_records_are_told() {
     assert_eq!(ended.done("Wrote 6 records."), read(&place, "a.jsonl"));
 }
 
+/// Whoever reads the code of a script's step must not take the part for the whole. What was
+/// readable is written all the same.
 #[test]
 fn a_document_that_breaks_off() {
     let place = Place::new();
-    place.write("a.json", "[{\"a\":1},{\"a\":2},{\"a\"");
+    let content = "[{\"a\":1},{\"a\":2},{\"a\"";
+    place.write("a.json", content);
     let said = "Wrote 2 records.\nThe document is broken at offset 21: the value is not \
                 complete. What follows there is missing.";
+    let records = "{\"a\":1}\n{\"a\":2}\n";
+    let told = |ended: &Ended| (ended.code, ended.errors.trim_end().to_owned());
+    let expected = (Some(1), said.to_owned());
     for query in ["", "$.map(r => ({a: r.a}))"] {
         for filter in ["", "a > 0"] {
-            let ended = export(&place, &["a.json", "--query", query, "--filter", filter]);
-            assert_eq!(ended.done(said), "{\"a\":1}\n{\"a\":2}\n");
+            let args = ["--query", query, "--filter", filter];
+            let ended = export(&place, &[&["a.json"], &args[..]].concat());
+            assert_eq!((told(&ended), ended.out()), (expected.clone(), records));
+            let ended = fed(&place, &[&["-"], &args[..]].concat(), content.as_bytes());
+            assert_eq!((told(&ended), ended.out()), (expected.clone(), records));
+            // The file stays, also in place of an old one.
+            let to = ["a.json", "--overwrite", "-o", "b.jsonl"];
+            let ended = export(&place, &[&to, &args[..]].concat());
+            assert_eq!((told(&ended), ended.out()), (expected.clone(), ""));
+            assert_eq!(read(&place, "b.jsonl"), records);
         }
     }
+    assert_eq!(names(&place.path("")), ["a.json", "b.jsonl"]);
+    // Whoever stops reading has asked for no more.
+    let lists = "[1,2],".repeat(1_000_000);
+    place.write("long.json", format!("[{lists}{{"));
+    let mut child = command(&place, &["long.json"]).spawn().expect("it starts");
+    let mut out = child.stdout.take().expect("it is piped");
+    out.read_exact(&mut [0]).expect("it writes");
+    drop(out);
+    let errors = child.stderr.take().map(all_of);
+    let unread = Export {
+        child,
+        out: None,
+        errors,
+    };
+    assert_eq!(unread.end().done(""), "");
+}
+
+#[test]
+fn a_whole_document_ends_well() {
+    let place = Place::new();
+    place.write("a.json", "[{\"a\":1},{\"a\":2},{\"a\":3}]");
+    for query in ["", "$.map(r => ({a: r.a}))"] {
+        let ended = export(&place, &["a.json", "--query", query]);
+        let records = "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n";
+        assert_eq!(ended.done("Wrote 3 records."), records);
+        let ended = export(
+            &place,
+            &["a.json", "--query", query, "--overwrite", "-o", "b.jsonl"],
+        );
+        assert_eq!(ended.done("Wrote 3 records."), "");
+        assert_eq!(read(&place, "b.jsonl"), records);
+    }
+    // A broken line of a file of lines is a record that is left out, as before.
+    place.write("a.jsonl", "1\n{\n2\n");
+    let ended = export(&place, &["a.jsonl", "--query", "$.map(r => r)"]);
+    let said = "Wrote 2 records. Left out 1 broken one.";
+    assert_eq!(ended.done(said), "1\n2\n");
 }
 
 #[test]
@@ -993,6 +1048,86 @@ fn a_record_that_is_too_large_to_be_tested_is_told() {
             let said = "Wrote 2 records. Left out 1 that is too large or took too much work: \
                         it is record 2.";
             assert_eq!(ended.done(said), read(&server.place, "page"));
+        }
+    }
+}
+
+/// Set for a test program that is itself the export: see [`held_export`].
+const HELD_EXPORT: &str = "BIGJSON_TEST_HELD_EXPORT";
+
+/// The arguments of the export, one on each line. The first one is the file.
+fn held_arguments() -> Option<Vec<String>> {
+    let lines = std::env::var(HELD_EXPORT).ok()?;
+    Some(lines.lines().map(str::to_owned).collect())
+}
+
+/// `bigjson export` with its index held at a gate: `test` in a process of its own, which
+/// calls [`be_a_held_export`].
+fn held_export(place: &Place, test: &str, args: &[&str]) -> Ended {
+    let program = std::env::current_exe().expect("this program");
+    let mut command = at(place, Command::new(program));
+    command.args(["--exact", test, "--nocapture"]);
+    start(command.env(HELD_EXPORT, args.join("\n"))).end()
+}
+
+/// The records of a document are found by its index, so that goes on as soon as the export
+/// waits for it: it has begun its new file, and the index is at the gate. Lines are found
+/// without an index, so theirs is held to the end.
+fn be_a_held_export(args: &[String]) {
+    let words = ["bigjson", "export"].map(str::to_owned);
+    let words = words.iter().chain(args).map(Into::into);
+    let Ok(cli::Command::Export(options)) = cli::Command::try_from_words(words) else {
+        panic!("the words are right");
+    };
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let is_document = args[0].ends_with(".json");
+    let opener = is_document.then(|| {
+        let gate = gate.clone();
+        std::thread::spawn(move || {
+            let opened = OpenAtEnd(gate);
+            wait_until("the export and its index", || {
+                let is_begun = |name: &String| name.ends_with(".tmp");
+                opened.0.waiting() == 1 && names(Path::new(".")).iter().any(is_begun)
+            });
+        })
+    });
+    assert_eq!(bigjson::run_export_with(options, hooks), ExitCode::SUCCESS);
+    if let Some(opener) = opener {
+        opener.join().expect("the index was held");
+    }
+}
+
+/// The chunks after the first one are read before anybody has counted the records in front
+/// of them.
+#[test]
+fn line_numbers_wait_for_the_index() {
+    if let Some(args) = held_arguments() {
+        return be_a_held_export(&args);
+    }
+    let place = Place::new();
+    let lines = chunks_of_lines(6);
+    let count = 6 * LINES_PER_CHUNK;
+    place.write("a.jsonl", &lines);
+    let text = str::from_utf8(&lines).expect("it is UTF-8");
+    let items = text.trim_end().replace('\n', ",");
+    place.write("a.json", format!("[{items}]"));
+    for file in ["a.jsonl", "a.json"] {
+        for (filter, step) in [("", 1), ("$line % 2 == 0", 2)] {
+            let query = "$.map(r => [$line, r.n])";
+            let args = [file, "--filter", filter, "--query", query];
+            let args = [&args[..], &["--overwrite", "-o", "b.jsonl"]].concat();
+            let ended = held_export(&place, "line_numbers_wait_for_the_index", &args);
+            let what = format!("{file} {filter:?}: {}", ended.errors);
+            assert_eq!(ended.code, Some(0), "{what}");
+            let said = format!("Wrote {} records.", count / step);
+            assert_eq!(ended.errors.trim_end(), said, "{what}");
+            let numbers = (step..=count).step_by(step);
+            let expected: String = numbers.map(|n| format!("[{n},{n}]\n")).collect();
+            assert_eq!(read(&place, "b.jsonl"), expected, "{what}");
         }
     }
 }
@@ -1245,6 +1380,72 @@ fn a_full_disk() {
     }
 }
 
+/// Whether a process ignores `SIGHUP`, as the system tells it.
+#[cfg(target_os = "linux")]
+fn ignores_hangup(process: &str) -> bool {
+    let facts = fs::read(format!("/proc/{process}/status")).expect("it runs");
+    let facts = String::from_utf8_lossy(&facts);
+    let mask = facts.lines().find_map(|line| line.strip_prefix("SigIgn:"));
+    let mask = mask.expect("the signals that it ignores").trim();
+    u128::from_str_radix(mask, 16).expect("a number") & 1 == 1
+}
+
+/// Whether an export that these tests start is ended by `SIGHUP`. Not when they run under
+/// `nohup` themselves: it is handed on.
+#[cfg(unix)]
+fn hangup_ends_it() -> bool {
+    #[cfg(target_os = "linux")]
+    if ignores_hangup("self") {
+        eprintln!("left out: these tests were started with SIGHUP ignored");
+        return false;
+    }
+    true
+}
+
+/// `nohup` starts a program with this signal ignored, and the system sends it when the
+/// terminal closes. Only Linux tells a program how it was started.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_export_survives_its_terminal() {
+    let nohup = "trap '' HUP; exec \"$0\" \"$@\"";
+    for (starts_with, signal, is_ended) in [
+        (nohup, "HUP", false),
+        // It hears of the others.
+        (nohup, "INT", true),
+        (nohup, "TERM", true),
+        ("exec \"$0\" \"$@\"", "HUP", true),
+    ] {
+        if signal == "HUP" && is_ended && !hangup_ends_it() {
+            continue;
+        }
+        let place = Place::new();
+        let mut shell = Command::new("sh");
+        shell.args(["-c", starts_with, env!("CARGO_BIN_EXE_bigjson")]);
+        shell.args(["export", "-", "-o", "b.jsonl"]);
+        let mut export = start(at(&place, shell).stdin(Stdio::piped()));
+        let mut pipe = export.child.stdin.take().expect("it is piped");
+        pipe.write_all(b"1\n").expect("it reads");
+        // By then it has said which signals it wants to hear.
+        let copies = place.folders().copies;
+        wait_until("the copy", || !is_empty(&copies));
+        let process = export.child.id().to_string();
+        assert_eq!(ignores_hangup(&process), starts_with == nohup);
+        if is_ended {
+            let ended = export.stopped_by(signal);
+            let said = "Stopped. Nothing was written.";
+            assert_eq!(ended.refused(), (Some(1), said), "{signal}");
+            assert!(is_empty(&place.path("")), "{signal}");
+        } else {
+            export.signal(signal);
+            pipe.write_all(b"2\n").expect("it goes on");
+            drop(pipe);
+            assert_eq!(export.end().done("Wrote 2 records."), "");
+            assert_eq!(read(&place, "b.jsonl"), "1\n2\n");
+        }
+        assert!(is_empty(&copies), "{signal}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_signal_leaves_nothing() {
@@ -1255,6 +1456,9 @@ fn a_signal_leaves_nothing() {
         ("HUP", Some("b.jsonl")),
         ("QUIT", None),
     ] {
+        if signal == "HUP" && !hangup_ends_it() {
+            continue;
+        }
         let place = Place::new();
         let to: Vec<&str> = out.iter().flat_map(|out| ["-o", out]).collect();
         let mut export = command(&place, &[&["-"], &to[..]].concat());

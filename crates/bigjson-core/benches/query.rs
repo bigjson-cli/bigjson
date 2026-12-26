@@ -178,6 +178,7 @@ fn made(
     let frame = form.frame();
     let work = Ordered {
         container,
+        laid: &bigjson_core::overlay::untouched(),
         choice: Choice::Every,
         maker: &Outputs::new(Arc::new(query), form),
         frame: &frame,

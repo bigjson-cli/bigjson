@@ -10,6 +10,7 @@ use bigjson_core::cond::{self, Condition, Content, MetaField, Subject};
 use bigjson_core::container::{Chunk, Container, Direction, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
+use bigjson_core::overlay::changes::Step;
 use bigjson_core::pass::{Answered, Candidate, Count, Filtered, News, RecordTest, Search, Verdict};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
@@ -20,6 +21,7 @@ use crate::failure::Failure;
 use crate::files::conditions::{ChunkEnd, List, Placed, Room, Slot};
 use crate::files::indexes::Reader;
 use crate::files::{Files, InUse, Track, View, is_walking, lock, not_open};
+use crate::protocol::BulkAction;
 use crate::protocol::{ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId};
 use crate::server::work::Work;
 
@@ -81,7 +83,7 @@ impl CompiledFilter {
         let room = files.conditions().room(&name, &chain, list)?;
         let condition = match room.find() {
             Some(condition) => condition,
-            None => room.place(work.compile_chain(chain).await?),
+            None => room.place(work.compile_chain(chain).await?)?,
         };
         Ok(Self {
             name,
@@ -671,6 +673,21 @@ fn tell_failure(
     }
 }
 
+/// A bulk change of what a view counts now: its frozen set, the action, and as the label the
+/// `where` of the view as JSON. Called while no other step can be made. Blocks.
+///
+/// # Errors
+///
+/// `counting`; `change_refused` for a view of all records or an action that cannot be read.
+#[allow(dead_code, reason = "package f1 calls it")]
+pub(super) fn bulk_step(
+    _view: &View,
+    _action: &BulkAction,
+    _cancel: &Cancel,
+) -> Result<Step, Failure> {
+    Err(Failure::not_yet())
+}
+
 #[cfg(test)]
 mod tests {
     use bigjson_core::cond::{analyze, compile};
@@ -685,7 +702,7 @@ mod tests {
     use crate::protocol::{ContainerPath, FileId, PathStep};
     use crate::server::testing::{Hooks, PassGate, runtime};
     use crate::session::requests::show;
-    use crate::session::tab::Call;
+    use crate::session::tab::{Call, Stops};
     use futures_util::FutureExt;
     use serde_json::Value;
 
@@ -705,6 +722,7 @@ mod tests {
         };
         let room = Conditions::default().room(text, &chain_of(text), &list);
         let placed = room.expect("there is room").place(condition);
+        let placed = placed.unwrap_or_else(|failure| panic!("{}", failure.message));
         let test = ByCondition::new(&placed, None);
         (placed, test)
     }
@@ -752,7 +770,7 @@ mod tests {
 
         fn call(&self) -> Arc<Call> {
             self.requests.set(self.requests.get() + 1);
-            let call = self.tab.begin(self.requests.get(), true);
+            let call = self.tab.begin(self.requests.get(), Stops::AtOnce);
             call.expect("there is room")
         }
 
@@ -786,6 +804,7 @@ mod tests {
                 file: Arc::clone(&self.file),
                 track,
                 filter: Some(filter),
+                hinted: std::sync::Mutex::default(),
             }
         }
 

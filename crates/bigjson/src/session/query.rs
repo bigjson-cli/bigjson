@@ -114,7 +114,7 @@ fn converted(analysis: Analysis) -> QueryAnalyzeAnswer {
             FilterError {
                 start: start as u64,
                 end: end as u64,
-                message: error.message,
+                message: error.message.into(),
             }
         }),
         completions: completions(analysis.completions),
@@ -653,6 +653,7 @@ mod tests {
     use crate::folders::Folders;
     use crate::protocol::{Analyze, ContainerPath, ErrorCode, FileId};
     use crate::server::testing::{Hooks, runtime};
+    use crate::session::tab::Stops;
 
     const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -783,7 +784,7 @@ mod tests {
         }
 
         async fn analyze(&self, id: u64, text: String) -> Result<(), Failure> {
-            let call = self.tab.begin(id, false).expect("there is room");
+            let call = self.tab.begin(id, Stops::Never).expect("there is room");
             let request = QueryAnalyze {
                 file: self.file,
                 container: ContainerPath(Vec::new()),
@@ -834,7 +835,7 @@ mod tests {
         runtime().expect("a runtime").block_on(async {
             let opened = Opened::new();
             let held = opened.no_reader().await;
-            let call = opened.tab.begin(1, false).expect("there is room");
+            let call = opened.tab.begin(1, Stops::Never).expect("there is room");
             let request = Analyze {
                 file: opened.file,
                 container: ContainerPath(Vec::new()),

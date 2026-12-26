@@ -1,0 +1,45 @@
+# What is said in many places, with the same meaning everywhere.
+
+[cancel]
+kind = "action"
+text = "Cancel"
+
+[close]
+kind = "action"
+text = "Close"
+
+[create]
+kind = "action"
+text = "Create"
+
+[do_delete]
+kind = "action"
+text = "Delete"
+
+[download]
+kind = "action"
+text = "Download"
+
+[duplicate]
+kind = "action"
+text = "Duplicate"
+
+[more]
+kind = "label"
+text = "More"
+
+[name]
+kind = "label"
+text = "Name"
+
+[rename]
+kind = "action"
+text = "Rename"
+
+[save]
+kind = "action"
+text = "Save"
+
+[try_again]
+kind = "action"
+text = "Try again"

@@ -18,10 +18,14 @@ use crate::session::chain::Chain;
 /// that is gone can hang for minutes.
 const FOLDER_TIME_MAX: Duration = Duration::from_secs(10);
 
-/// The threads that read the text of conditions, for all tabs together. One text
-/// with a hundred large regular expressions takes seconds and up to about a
+/// The texts of conditions and queries that are compiled at once, for all tabs together.
+/// One text with a hundred large regular expressions takes seconds and up to about a
 /// gigabyte, and it cannot be stopped, so there are never many at once.
-const READERS: usize = 2;
+const COMPILES: usize = 2;
+
+/// The threads that read these texts. One more than [`COMPILES`]: it is left for the
+/// analysis of what somebody types, who sees nothing until that has ended.
+const READERS: usize = COMPILES + 1;
 
 /// The files that are opened at once.
 const OPENS: usize = 16;
@@ -80,6 +84,9 @@ pub(crate) struct Work {
     /// Reading the text of conditions: one place for each of the [`READERS`]. To
     /// be used through [`Typed::run`] and [`Work::compile`] only.
     pub conditions: Arc<Semaphore>,
+    /// One place for each of the [`COMPILES`], taken before one of `conditions`. An
+    /// analysis takes none of these.
+    compiles: Arc<Semaphore>,
     readers: Readers,
     /// The texts that are being typed.
     typing: Arc<Mutex<HashMap<Field, Typing>>>,
@@ -111,6 +118,7 @@ impl Work {
             previews: limit(PREVIEWS),
             looks: limit(PREVIEWS),
             conditions: limit(READERS),
+            compiles: limit(COMPILES),
             readers: Readers::start(),
             typing: Arc::default(),
             busy: Arc::new(watch::Sender::new(0)),
@@ -223,22 +231,33 @@ impl Work {
         Ok(compiled?)
     }
 
-    /// Runs a job that reads the text of a condition on one of the [`READERS`]. A
-    /// job that panics gives `internal`. For a text that nothing replaces; one that is
-    /// being typed goes through [`typed`](Self::typed).
+    /// Runs a job that compiles the text of a condition or a query on one of the
+    /// [`READERS`], as one of the [`COMPILES`]. A job that panics gives `internal`. For a
+    /// text that nothing replaces; one that is being typed goes through
+    /// [`typed`](Self::typed).
     pub async fn read<T: Send + 'static>(
         &self,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Failure> {
-        // Nobody closes a limit.
-        let permit = Arc::clone(&self.conditions).acquire_owned().await;
+        let compiles = Self::place(&self.compiles).await;
+        self.read_with(compiles, job).await
+    }
+
+    /// `compiles` is the place of a job that needs one, and is kept as long as its thread
+    /// works.
+    async fn read_with<T: Send + 'static>(
+        &self,
+        compiles: Option<OwnedSemaphorePermit>,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, Failure> {
+        let permit = Self::place(&self.conditions).await;
         let counted = self.count();
         let (sender, result) = oneshot::channel();
         self.readers.run(Box::new(move || {
             let result = catch_unwind(AssertUnwindSafe(job));
             // Kept until the thread is free, also when nobody waits for the
             // result any more.
-            drop((permit, counted));
+            drop((permit, compiles, counted));
             if let Ok(result) = result {
                 let _ = sender.send(result);
             }
@@ -446,7 +465,11 @@ impl Typed {
             let _kept = turn;
             job()
         };
-        self.work.read(job).await
+        match self.hold.field.1 {
+            Kind::Filter | Kind::Query => self.work.read_with(None, job).await,
+            // It compiles its query, as an export does.
+            Kind::Preview => self.work.read(job).await,
+        }
     }
 }
 
@@ -548,7 +571,7 @@ mod tests {
             let mut job = Box::pin(third.run(held(&gate.0, &begun, 3)));
             assert!((&mut job).now_or_never().is_none());
             assert_eq!(third.turn.available_permits(), 0);
-            assert_eq!(work.conditions.available_permits(), 1);
+            assert_eq!(work.conditions.available_permits(), READERS - 1);
             gate.0.open();
             soon("the third text", job).await.expect("no panic");
             assert_eq!(names.recv().await, Some(3));
@@ -637,6 +660,44 @@ mod tests {
         });
     }
 
+    /// The largest queries take seconds. Whoever types in another tab does not wait for them.
+    #[test]
+    fn an_analysis_has_a_place_when_others_compile() {
+        let runtime = runtime().expect("a runtime");
+        let gate = OpenAtEnd(Gate::new());
+        runtime.block_on(async {
+            let work = Work::new();
+            let (begun, mut names) = mpsc::unbounded_channel();
+            // Of a view, of an export, and of the previews of other tabs.
+            let jobs: Vec<_> = (0..6)
+                .map(|tab| {
+                    let (work, job) = (work.clone(), held(&gate.0, &begun, tab));
+                    tokio::spawn(async move {
+                        if tab % 2 == 0 {
+                            work.read(job).await
+                        } else {
+                            work.typed(tab, Kind::Preview, 1).run(job).await
+                        }
+                    })
+                })
+                .collect();
+            for _ in 0..COMPILES {
+                soon("a job", names.recv()).await;
+            }
+            for kind in [Kind::Filter, Kind::Query] {
+                let text = work.typed(9, kind, 1);
+                assert_eq!(soon("the analysis", text.run(|| 7)).await, Ok(7));
+            }
+            assert!(names.try_recv().is_err(), "a job took the free place");
+            assert!(jobs.iter().all(|job| !job.is_finished()));
+            gate.0.open();
+            for job in jobs {
+                let result = soon("the end of a job", job).await;
+                assert_eq!(result.expect("no panic"), Ok(()));
+            }
+        });
+    }
+
     /// On a thread that somebody lends, the memory of a large text would stay.
     #[test]
     fn conditions_have_threads_of_their_own() {
@@ -683,7 +744,7 @@ mod tests {
             assert_eq!(failure.code, ErrorCode::Filter);
             assert!(failure.span.is_some());
 
-            // Both threads are taken, but not by the places that are counted.
+            // All threads are taken, but not by the places that are counted.
             let (begun, mut names) = mpsc::unbounded_channel();
             for name in 0..READERS as u64 {
                 work.readers.run(Box::new(held(&gate.0, &begun, name)));
@@ -772,13 +833,13 @@ mod tests {
         let work = Work::new();
         let alive = Arc::new(());
         let (begun, marked) = std::sync::mpsc::channel();
-        // Each holds its thread until both have theirs.
-        let both = Arc::new(std::sync::Barrier::new(READERS));
+        // Each holds its thread until all have theirs.
+        let all = Arc::new(std::sync::Barrier::new(READERS));
         for _ in 0..READERS {
-            let (alive, begun, both) = (Arc::clone(&alive), begun.clone(), Arc::clone(&both));
+            let (alive, begun, all) = (Arc::clone(&alive), begun.clone(), Arc::clone(&all));
             work.readers.run(Box::new(move || {
                 MARK.with(|mark| *mark.borrow_mut() = Some(alive));
-                both.wait();
+                all.wait();
                 begun.send(()).expect("the test waits");
             }));
         }

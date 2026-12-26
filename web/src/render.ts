@@ -108,6 +108,8 @@ function content(line: Line, wrap: boolean, put: Put): HTMLElement[] {
       return [button('zoom', text)];
     case 'syntax-error':
       return [h('span.fault', {}, line.reason ?? '')];
+    // Drawn by the data view, which has the editor.
+    case 'editor':
     case 'gone':
       return [];
   }

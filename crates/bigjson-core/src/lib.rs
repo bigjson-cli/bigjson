@@ -19,11 +19,13 @@
 //! | [`cond`] | The filter language |
 //! | [`query`] | The language of an export: what it makes of a record |
 //! | [`table`] | The bytes of an output in each format |
+//! | [`overlay`] | Pending changes: a record as it looks now |
+//! | [`rows`] | The records as they stand on the screen, with their changes |
 //! | [`pass`] | Tests all records of a container and keeps which ones match |
 //! | [`save`] | Writes the matching records, or what is made of them |
 //! | [`saved`] | Seals what a session keeps of a file, and knows where it lies |
 //! | [`fields`] | The indexes on fields of a container |
-//! | [`schema`], [`overlay`] | Defined in later phases |
+//! | [`schema`] | Defined in a later phase |
 
 #![warn(missing_docs)]
 
@@ -47,6 +49,7 @@ pub mod path;
 pub mod profile;
 pub mod query;
 pub mod record;
+pub mod rows;
 pub mod save;
 pub mod saved;
 pub mod scan;

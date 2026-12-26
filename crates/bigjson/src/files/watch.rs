@@ -243,6 +243,13 @@ async fn look_at_marked(files: Weak<Shared>, marked: Arc<Notify>) {
 }
 
 impl File {
+    /// Whether it was changed in its place, as far as was noticed: the open handle does not
+    /// read the bytes any more for which the changes were made. Not so when it is gone or
+    /// another file has its name.
+    pub(super) fn is_known_changed(&self) -> bool {
+        lock(&self.disk).told == Some((FileChange::Changed, false))
+    }
+
     /// `file.changed` for a file that is no longer the one that was opened. The
     /// caller holds the hub.
     pub(super) fn disk_event(&self) -> Option<Event> {

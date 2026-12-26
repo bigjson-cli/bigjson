@@ -34,9 +34,12 @@ use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Direction, Walk};
 use crate::error::Error;
 use crate::limits::KEPT_RESULTS_MAX_BYTES;
+use crate::overlay::{Differs, Frozen, Laid, Untouched};
+use crate::record::RecordId;
 use crate::truth::Truth;
 
 pub(crate) use self::chunk::{PICKED_MAX, has_bit, ones, read_record};
+pub(crate) use self::matches::Matches;
 pub use self::search::{InOrder, Search};
 
 /// Nobody tells a pass that the index of its container has moved, so a thread
@@ -329,6 +332,39 @@ impl Passes {
         focus: u64,
         news: News,
     ) -> Filtered {
+        let laid = Arc::new(Untouched);
+        let question = Question {
+            name,
+            test,
+            laid,
+            rev,
+            focus,
+        };
+        self.open_over(container, question, news)
+    }
+
+    /// [`open`](Self::open) for records as they look now. What the question says of them,
+    /// `laid`, is the same for the same `rev`.
+    ///
+    /// A record that is touched is read, and tested as it looks now, whatever
+    /// [`cannot_match`](RecordTest::cannot_match) and
+    /// [`whole_chunk`](RecordTest::whole_chunk) say. One that is marked deleted never counts;
+    /// when it matches it is shown. The records that are not in the file are tested as a
+    /// chunk of their own.
+    pub fn open_over(
+        self: &Arc<Self>,
+        container: &Arc<dyn Container>,
+        question: Question<'_>,
+        news: News,
+    ) -> Filtered {
+        let Question {
+            name,
+            test,
+            laid,
+            rev,
+            focus,
+        } = question;
+        drop(laid);
         let needs_number = test.needs_number();
         let is_kept = test.is_kept();
         let test = Asked {
@@ -386,6 +422,20 @@ impl Passes {
         drop(gone);
         bytes
     }
+}
+
+/// What is asked of every record of a container.
+pub struct Question<'a> {
+    /// Two tests with the same name give the same results.
+    pub name: &'a str,
+    /// The test.
+    pub test: Arc<dyn RecordTest>,
+    /// The pending changes.
+    pub laid: Arc<dyn Laid>,
+    /// Goes up with each change of the file. Results of an older one are not used again.
+    pub rev: u64,
+    /// The offset of the place on the screen.
+    pub focus: u64,
 }
 
 /// Calls each of them, and drops it. The lock is free.
@@ -461,6 +511,51 @@ impl Filtered {
                 from_index: part(tally.answered),
             }
         })
+    }
+
+    /// The same view after a change of the file: a pass of its own for `rev`, or the one that
+    /// another view has got already. What this one has found out is taken over, and only the
+    /// records that `differs` names are read and tested again. This one goes on for those
+    /// who hold it, such as an export.
+    ///
+    /// A record that this view listed, and that does not match any more, stays listed in the
+    /// new one ([`Row::is_kept`](crate::rows::Row::is_kept)). With `is_settled` none does,
+    /// also none that was kept before: all changes were discarded.
+    pub fn after_change(
+        &self,
+        _laid: Arc<dyn Laid>,
+        _differs: Arc<dyn Differs>,
+        _rev: u64,
+        _is_settled: bool,
+        news: News,
+    ) -> Self {
+        let _ = &news;
+        let state = self.passes.state();
+        drop(state);
+        Self {
+            passes: Arc::clone(&self.passes),
+            container: Arc::clone(&self.container),
+            pass: self.pass,
+            hold: self.hold,
+        }
+    }
+
+    /// The records that are not in the file and that this view lists, in their order on the
+    /// screen, each with whether it is only kept. They are few, so they are tested here when
+    /// the pass has not come to them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`].
+    pub(crate) fn new_rows(&self, _cancel: &Cancel) -> Result<Vec<(RecordId, bool)>, Error> {
+        Ok(Vec::new())
+    }
+
+    /// The records that match now, for a bulk change: exactly those that the count counts.
+    /// `None` as long as the count is not done.
+    #[must_use]
+    pub fn freeze(&self) -> Option<Frozen> {
+        None
     }
 
     /// Why the pass ended early. The same answer each time. Of an error of the

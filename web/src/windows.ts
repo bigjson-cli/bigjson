@@ -141,6 +141,7 @@ export class Windows {
   #hinted: RecordId | null = null;
   #hintTimer: ReturnType<typeof setTimeout> | undefined;
 
+  #rev = 0;
   #whole = false;
   readonly #openings = new Map<RecordId, Map<string, Opening>>();
   /** What opening a record has told about it. A later window does not know it. */
@@ -241,6 +242,19 @@ export class Windows {
     const missed = this.#missed;
     this.#missed = null;
     if (missed !== null) this.#readEndAgain(missed);
+  }
+
+  /** The change state that the records here belong to. */
+  get rev(): number {
+    return this.#rev;
+  }
+
+  /**
+   * Records are other ones since `rev`: these, or any. The rows stay until the new ones are
+   * there. Answers of an older state are dropped, and what was asked is asked again.
+   */
+  refresh(rev: number, _touched: readonly RecordId[] | null): void {
+    this.#rev = Math.max(this.#rev, rev);
   }
 
   /** A record that is in the cache. */

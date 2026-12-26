@@ -1,7 +1,9 @@
 // The state of the page and everything that can be done to it. The panels and the
 // data view call these actions and listen for topics; they never talk to each other.
+import { type ChangeHost, Changes } from './changes.ts';
 import { type Client, RequestError } from './client.ts';
 import { combine } from './conditions.ts';
+import type { Editors } from './editing.ts';
 import { type FileTab, type LineRef, type Place, TabFile, type TabPlace } from './files.ts';
 import { formatCount } from './format.ts';
 import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
@@ -66,6 +68,8 @@ export type Topic =
   | 'history'
   /** The tree of the container on the screen, the stage that is shown, what is edited, a count. */
   | 'stages'
+  /** Pending changes, the JSON editor, a save. */
+  | 'changes'
   /** The named session that is open, its name, its files that are missing. */
   | 'session'
   /** The indexes of the container on the screen. */
@@ -181,8 +185,10 @@ const NO_VIEW: DataView = {
 export class Session {
   readonly client: Client;
   readonly stages: Stages;
+  readonly changes: Changes;
   readonly look = { wrap: false, colours: true };
   #files: TabFile[] = [];
+  #editors: Editors | null = null;
   #active: TabFile | null = null;
   #theme: Theme;
   #depth = 2;
@@ -258,6 +264,7 @@ export class Session {
   constructor(client: Client) {
     this.client = client;
     this.stages = new Stages(this.#stageHost());
+    this.changes = new Changes(this.#changeHost());
     this.#theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     client.on('files.updated', ({ files }) => {
       const shown = this.#active?.info.id;
@@ -274,6 +281,14 @@ export class Session {
       const place = this.#fileOf(file)?.knownPlace(container);
       if (place?.outline) this.stages.takeFirst(place, stages, 'event');
       else if (place) this.stages.take(place, stages);
+    });
+    client.on('changes.updated', (event) => this.changes.take(event));
+    client.on('save.progress', (event) => this.changes.progress(event));
+    client.on('save.late', ({ file }) => {
+      const late = this.#fileOf(file);
+      if (!late) return;
+      late.isLate = true;
+      this.emit('changes');
     });
     client.on('index.progress', (event) => this.#indexed(event));
     client.on('file.changed', (event) => this.#changedOnDisk(event));
@@ -329,6 +344,36 @@ export class Session {
     };
   }
 
+  #changeHost(): ChangeHost {
+    const session = this;
+    return {
+      client: this.client,
+      get active() {
+        return session.#active;
+      },
+      get place() {
+        return session.#place;
+      },
+      fileOf: (id) => this.#fileOf(id),
+      refresh: (file, rev, touched, pin) => this.#refresh(file, rev, touched, pin),
+      moveTo: (file, anchors) =>
+        this.#act(() => {
+          for (const place of file.places) place.moveTo(anchors);
+          this.#reloaded(file, file.info);
+        }),
+      changed: () => this.emit('changes'),
+      tell: (message) => this.tell(message),
+    };
+  }
+
+  /** Every place of the file asks again for what it shows. Only that on the screen does it now. */
+  #refresh(file: TabFile, rev: number, touched: readonly RecordId[] | null, pin?: LineRef): void {
+    for (const place of file.places) {
+      if (place !== this.#place) place.windows?.refresh(rev, touched);
+      else this.#view.update(() => place.windows?.refresh(rev, touched), pin);
+    }
+  }
+
   get files(): readonly FileTab[] {
     return this.#files;
   }
@@ -375,6 +420,16 @@ export class Session {
   }
   get #place(): TabPlace | null {
     return this.#active?.place ?? null;
+  }
+
+  /** The panels give what the data view and the row actions need to edit. */
+  attachEditors(editors: Editors): void {
+    this.#editors = editors;
+  }
+
+  /** `null` before the panels are mounted. */
+  get editors(): Editors | null {
+    return this.#editors;
   }
 
   attach(view: DataView): void {
@@ -560,10 +615,18 @@ export class Session {
     for (const place of file.places) this.#drop(place);
     file.take(info, this.#depth);
     file.disk = null;
+    this.#forgetLate(file);
     this.#forgetChange(file);
     this.emit('files');
     this.emit('disk');
     if (file === this.#active) this.#show();
+  }
+
+  /** The file is another one than that to which somebody has written too late. */
+  #forgetLate(file: TabFile): void {
+    if (!file.isLate) return;
+    file.isLate = false;
+    this.emit('changes');
   }
 
   /**
@@ -1574,11 +1637,12 @@ export class Session {
     return { view, ...settings, ...(guard === false && { guard }) };
   }
 
-  /** The server has closed a view, because the file was reloaded. */
+  /** The server has closed a view, because the file was reloaded or saved. */
   #viewGone(place: TabPlace): void {
     this.#act(() => {
       const { file } = place;
       this.#drop(place);
+      this.#forgetLate(file);
       this.#forgetChange(file);
       if (file.disk) {
         file.disk = null;

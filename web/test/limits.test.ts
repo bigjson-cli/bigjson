@@ -2,6 +2,12 @@
 import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  BULK_CHANGES,
+  BULK_PREVIEW,
+  CHANGE_LIST,
+  CHANGE_TEXT_BYTES,
+  CHANGE_TEXT_CHARS,
+  CHANGED_PATHS,
   CONDITION_DEPTH,
   DENSITY_PARTS,
   DRAW_CHECK_BYTES,
@@ -11,6 +17,8 @@ import {
   FILTER_HISTORY_MAX,
   LIMITS,
   ONE_LINE_BYTES,
+  PENDING_BYTES,
+  PENDING_CHANGES,
   PREVIEW_OUTPUTS,
   PREVIEW_RECORDS,
   PREVIEW_TEXT_BYTES,
@@ -33,11 +41,14 @@ import {
   STAGE_NAME_CHARS,
   STAGE_TEXTS_BYTES,
   STAGES,
+  TOUCHED_IDS,
   UNINDEXED_FIELDS,
   WINDOW_TEXT_BYTES,
 } from '../src/demo/limits.ts';
+import { DemoServer } from '../src/demo/server.ts';
 import * as ui from '../src/limits.ts';
 import type { Limits } from '../src/protocol/index.ts';
+import { TestBackend, testClient, until } from './backend.ts';
 
 const RUST_FILE = 'crates/bigjson-core/src/limits.rs';
 
@@ -119,13 +130,33 @@ it.each([
   ['STAGES_MAX', STAGES],
   ['STAGE_TEXTS_MAX_BYTES', STAGE_TEXTS_BYTES],
   ['STAGE_NAME_MAX_CHARS', STAGE_NAME_CHARS],
+  ['CHANGE_TEXT_MAX_BYTES', CHANGE_TEXT_BYTES],
+  ['PENDING_CHANGES_MAX', PENDING_CHANGES],
+  ['BULK_CHANGES_MAX', BULK_CHANGES],
+  ['PENDING_MAX_BYTES', PENDING_BYTES],
+  ['CHANGE_LIST_MAX', CHANGE_LIST],
+  ['TOUCHED_IDS_MAX', TOUCHED_IDS],
+  ['CHANGED_PATHS_MAX', CHANGED_PATHS],
+  ['BULK_PREVIEW_RECORDS', BULK_PREVIEW],
+  ['CHANGE_TEXT_MAX_CHARS', CHANGE_TEXT_CHARS],
 ])('%s is the same in the demo', (name, value) => {
   expect(value).toBe(rust(name));
 });
 
+it('the limits are those of the program', async () => {
+  const client = testClient(new TestBackend(new DemoServer({ samples: [] })));
+  await until(() => client.hello !== null, 'the answer to hello');
+  const sent = [client.hello?.limits.rawEdit, client.hello?.limits.duplicate];
+  client.close();
+  expect([ui.CHANGE_TEXT_MAX_BYTES, ui.DUPLICATE_MAX_BYTES]).toEqual(sent);
+  // `hello` does not send how long a list of changes is.
+  expect(ui.CHANGE_LIST_MAX).toBe(CHANGE_LIST);
+  expect([...sent, CHANGE_LIST]).toEqual([1_048_576, 16_777_216, 1_000]);
+});
+
 describe('limits equal the Rust file', () => {
-  it('all eleven are there', () => {
-    expect(Object.keys(ui)).toHaveLength(11);
+  it('all fourteen are there', () => {
+    expect(Object.keys(ui)).toHaveLength(14);
   });
 
   it.each(Object.entries(ui))('%s', (name, value) => {

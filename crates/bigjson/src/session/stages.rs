@@ -376,6 +376,7 @@ mod tests {
     use crate::saved_sessions::{SavedSessions, State};
     use crate::server::testing::{Gate, Hooks, runtime};
     use crate::session::saved::{Asked, Current, Gates, keep_view};
+    use crate::session::tab::Stops;
 
     /// The same as in the tests of the server.
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -550,7 +551,7 @@ mod tests {
         let file = place.open("a.json", "[1]");
         let (tab, other) = (place.tab(), place.tab());
         let (files, work) = (&place.files, place.files.work());
-        let call = tab.begin(1, false).expect("there is room");
+        let call = tab.begin(1, Stops::Never).expect("there is room");
         let ask = |text: &str| StagesChange {
             file: file.id(),
             container: itself(),
@@ -603,7 +604,7 @@ mod tests {
         place.current.locked().change(state);
         let tab = place.tab();
         let get = |id, container: ContainerPath| {
-            let call = tab.begin(id, false).expect("there is room");
+            let call = tab.begin(id, Stops::Never).expect("there is room");
             let request = StagesGet {
                 file: file.id(),
                 container,
@@ -664,7 +665,7 @@ mod tests {
         std::thread::scope(|scope| {
             let turn = place.current.trees_turn();
             let asked = scope.spawn(|| {
-                let call = tab.begin(1, false).expect("there is room");
+                let call = tab.begin(1, Stops::Never).expect("there is room");
                 let request = StagesGet {
                     file: file.id(),
                     container: itself(),
@@ -714,7 +715,7 @@ mod tests {
         std::thread::scope(|scope| {
             let turn = place.current.trees_turn();
             let asked = scope.spawn(|| {
-                let call = tab.begin(1, false).expect("there is room");
+                let call = tab.begin(1, Stops::Never).expect("there is room");
                 let request = StagesGet {
                     file: file.id(),
                     container: itself(),
@@ -877,7 +878,7 @@ mod tests {
         let tab = place.tab();
         let (files, work) = (&place.files, place.files.work());
         let request = |id: u64, container: ContainerPath| {
-            let call = tab.begin(id, false).expect("there is room");
+            let call = tab.begin(id, Stops::Never).expect("there is room");
             let request = StagesChange {
                 file: file.id(),
                 container,
@@ -925,7 +926,7 @@ mod tests {
         };
         files.hub().trees.put(file.id(), &itself(), vec![large]);
         let get = |tab: &Tab, id| {
-            let call = tab.begin(id, false).expect("there is room");
+            let call = tab.begin(id, Stops::Never).expect("there is room");
             let request = StagesGet {
                 file: file.id(),
                 container: itself(),
@@ -940,7 +941,7 @@ mod tests {
         let answered = (1..=30).filter(|&id| get(&tab, id)).count();
         assert_eq!(answered, 8);
 
-        let call = tab.begin(31, false).expect("there is room");
+        let call = tab.begin(31, Stops::Never).expect("there is room");
         let request = StagesChange {
             file: file.id(),
             container: itself(),
@@ -953,11 +954,14 @@ mod tests {
         let changed = place.runtime.block_on(async { changed.now_or_never() });
         assert_eq!(changed, None);
         let request = StagesText { within: Vec::new() };
+        // Not `busy`, which also counts the thread that indexes the file.
+        let readers = work.conditions.available_permits();
         let told = tell_copy(work, &tab, &call, request);
         place.runtime.block_on(async {
             let mut told = std::pin::pin!(told);
             assert_eq!(told.as_mut().now_or_never(), None);
-            assert_eq!(work.busy(), 0, "a copy is being made");
+            let left = work.conditions.available_permits();
+            assert_eq!(left, readers, "a copy is being made");
         });
         // A tab that reads gets them.
         assert!(get(&place.tab(), 1));
@@ -1015,7 +1019,7 @@ mod tests {
             });
             save().expect("it is saved");
             if is_asked {
-                let call = tab.begin(1, false).expect("there is room");
+                let call = tab.begin(1, Stops::Never).expect("there is room");
                 let request = StagesGet {
                     file: file.id(),
                     container: itself(),

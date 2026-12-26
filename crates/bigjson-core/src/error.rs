@@ -3,7 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use bigjson_text::{Text, files};
+use bigjson_text::{Text, files, saving};
 
 /// The code of an error in the protocol (design spec, sections 12 and 17).
 ///
@@ -45,6 +45,10 @@ pub enum ErrorCode {
     NoSpace,
     /// `write_failed`: the system reports another error while writing.
     WriteFailed,
+    /// `cannot_replace`: the file cannot be saved in its place.
+    CannotReplace,
+    /// `locked`: another program holds the file.
+    Locked,
     /// `index_refused`: an index cannot be made or kept.
     IndexRefused,
     /// `internal`: a fault in the program. It stays the last code: the test of
@@ -54,7 +58,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// All codes, in the order of the enum.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::NotFound,
         Self::NoPermission,
         Self::IsFolder,
@@ -71,6 +75,8 @@ impl ErrorCode {
         Self::Exists,
         Self::NoSpace,
         Self::WriteFailed,
+        Self::CannotReplace,
+        Self::Locked,
         Self::IndexRefused,
         Self::Internal,
     ];
@@ -95,6 +101,8 @@ impl ErrorCode {
             Self::Exists => "exists",
             Self::NoSpace => "no_space",
             Self::WriteFailed => "write_failed",
+            Self::CannotReplace => "cannot_replace",
+            Self::Locked => "locked",
             Self::IndexRefused => "index_refused",
             Self::Internal => "internal",
         }
@@ -159,6 +167,20 @@ pub enum Error {
         /// The path of the file that was to be written.
         path: PathBuf,
     },
+    /// The new file would not fit on the disk. Nothing was written.
+    TooLittleSpace {
+        /// What the new file takes, about.
+        needed: u64,
+        /// What the disk has.
+        free: u64,
+    },
+    /// The file cannot be saved in its place. Nothing was written.
+    CannotReplace {
+        /// A whole sentence.
+        reason: Text,
+    },
+    /// The system does not let the new file take the name of the old one.
+    Locked,
     /// The system reports another error while writing.
     Write {
         /// The path of the file that was to be written.
@@ -194,6 +216,9 @@ impl Error {
             Self::Exists { path } => files::exists(path.display()),
             Self::NoSpace { path } => files::no_space(path.display()),
             Self::Write { path, reason } => files::cannot_be_written(path.display(), reason),
+            Self::TooLittleSpace { needed, free } => saving::too_little_space(*free, *needed),
+            Self::CannotReplace { reason } => reason.clone(),
+            Self::Locked => saving::LOCKED.clone(),
             // Its makers give a sentence as a `String` until l3c has moved them.
             Self::IndexRefused { reason } => Text::data(reason),
             Self::Fault => files::FAULT.clone(),
@@ -217,6 +242,9 @@ impl Error {
             Self::Exists { .. } => ErrorCode::Exists,
             Self::NoSpace { .. } => ErrorCode::NoSpace,
             Self::Write { .. } => ErrorCode::WriteFailed,
+            Self::TooLittleSpace { .. } => ErrorCode::NoSpace,
+            Self::CannotReplace { .. } => ErrorCode::CannotReplace,
+            Self::Locked => ErrorCode::Locked,
             Self::IndexRefused { .. } => ErrorCode::IndexRefused,
             Self::Fault => ErrorCode::Internal,
         }

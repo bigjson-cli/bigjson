@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { TabPlace } from '../src/files.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import { until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { closePages, openPage } from './panels-page.ts';
@@ -52,7 +53,7 @@ describe('the chain', () => {
     expect(chain.hidden).toBe(true);
     await make('odd == true');
     expect(chain.hidden).toBe(false);
-    expect(labels()).toEqual(['All records', 'odd == true']);
+    expect(labels()).toEqual([filterBar.allRecords, 'odd == true']);
     await session.stages.remove(1);
     await settle();
     expect(chain.hidden).toBe(true);
@@ -84,7 +85,7 @@ describe('the chain', () => {
     await session.stages.showRest(1);
     await settle();
     const [, rest] = parts();
-    expect(rest?.title.startsWith('The rest of d == 1')).toBe(true);
+    expect(rest?.title.startsWith(filterBar.restOf('d == 1'))).toBe(true);
     expect((rest?.title.length ?? 0) < 1_100).toBe(true);
     expect((rest?.textContent?.length ?? 0) < 300).toBe(true);
   });
@@ -96,7 +97,7 @@ describe('the chain', () => {
     await session.stages.next();
     await settle();
     const counts = () => parts().map((part) => part.querySelector('.count')?.textContent);
-    expect(counts()).toEqual(['100', '…']);
+    expect(counts()).toEqual(['100', filterBar.countUnknown]);
     backend.letIn();
     await until(() => session.stages.countOf(place, 1) !== null, 'the count');
     expect(counts()).toEqual(['100', '50']);
@@ -113,10 +114,10 @@ describe('the chain', () => {
     const { make, labels, parts, place } = await show();
     for (let n = 0; n < 20; n++) await make(`n >= ${n}`);
     expect(place.stages.length).toBe(20);
-    expect(labels()).toEqual(['All records', '…', 'n >= 18', 'n >= 19']);
+    expect(labels()).toEqual([filterBar.allRecords, filterBar.middleStages, 'n >= 18', 'n >= 19']);
 
     const more = parts()[1] as HTMLButtonElement;
-    expect(more.getAttribute('aria-label')).toBe('18 more stages');
+    expect(more.getAttribute('aria-label')).toBe(filterBar.moreStages(18));
     expect(more.getAttribute('aria-haspopup')).toBe('menu');
     more.click();
     const items = [...document.querySelectorAll<HTMLButtonElement>('.popover [role="menuitem"]')];
@@ -126,7 +127,7 @@ describe('the chain', () => {
     items[2]?.click();
     await settle();
     expect(place.stage).toBe(3);
-    expect(labels()).toEqual(['All records', 'n >= 0', 'n >= 1', 'n >= 2']);
+    expect(labels()).toEqual([filterBar.allRecords, 'n >= 0', 'n >= 1', 'n >= 2']);
   });
 
   it('the menu stays open while other parts are drawn anew', async () => {
@@ -186,7 +187,7 @@ describe('next stage', () => {
     expect(next.disabled).toBe(true);
     await session.setFilter('odd == true');
     expect(next.disabled).toBe(false);
-    expect(next.title).toBe('Make this filter a stage (N)');
+    expect(next.title).toBe(filterBar.makeStage);
   });
 
   it('makes a stage of what stands in the bar, and keeps the focus', async () => {
@@ -290,7 +291,7 @@ describe('an edit', () => {
     expect(editing()).toBe('');
     await session.stages.edit(1);
     await settle();
-    expect(editing()).toBe('Editing odd == true · Enter changes it, Esc leaves it');
+    expect(editing()).toBe(`${filterBar.editing}odd == true${filterBar.editingKeys}`);
     key('Escape');
     await settle();
     expect(editing()).toBe('');
@@ -349,7 +350,7 @@ describe('the menu of the middle parts', () => {
     // The file has grown: what was counted is forgotten, also in the menu.
     backend.push({ ev: 'file.changed', file: place.file.info.id, what: 'grown' });
     await settle();
-    expect(hints()).toEqual(['…', '…']);
+    expect(hints()).toEqual([filterBar.countUnknown, filterBar.countUnknown]);
     expect(menuItems()[0]).toBe(first);
     session.emit('count');
     session.emit('index');
@@ -362,7 +363,7 @@ describe('the menu of the middle parts', () => {
     backend.push({ ev: 'file.changed', file: place.file.info.id, what: 'grown' });
     await settle();
     more().click();
-    expect(hints()).toEqual(['…', '…']);
+    expect(hints()).toEqual([filterBar.countUnknown, filterBar.countUnknown]);
   });
 
   it('closes when a stage in it has another name', async () => {
@@ -448,7 +449,7 @@ describe('a name that turns the direction of text', () => {
     await session.stages.edit(1);
     await settle();
     expect(parts()[1]?.textContent).not.toContain('\u202e');
-    expect(editing()).toBe('Editing \ufffdgnp.x · Enter changes it, Esc leaves it');
+    expect(editing()).toBe(`${filterBar.editing}\ufffdgnp.x${filterBar.editingKeys}`);
   });
 });
 
@@ -496,7 +497,7 @@ describe('room for all parts again', () => {
     // The next time that the chain is drawn anew; the parts in the menu are as before.
     await session.stages.rename(4, 'last');
     await settle();
-    expect(labels()).toEqual(['All records', 'n >= 0', 'n >= 1', 'n >= 2', 'last']);
+    expect(labels()).toEqual([filterBar.allRecords, 'n >= 0', 'n >= 1', 'n >= 2', 'last']);
     expect(menuItems()).toEqual([]);
     expect(parts()).toContain(document.activeElement);
   });
@@ -508,7 +509,7 @@ it('the line about an edit isolates the name', async () => {
   await session.stages.edit(1);
   await settle();
   expect(chain.querySelector('[role="status"] bdi')?.textContent).toBe('odd == true');
-  expect(editing()).toBe('Editing odd == true · Enter changes it, Esc leaves it');
+  expect(editing()).toBe(`${filterBar.editing}odd == true${filterBar.editingKeys}`);
 });
 
 it('the line about an edit is written only when it is another text', async () => {

@@ -200,6 +200,7 @@ mod tests {
     use crate::browse::Access;
     use crate::folders::Folders;
     use crate::server::testing::{Hooks, runtime};
+    use crate::session::tab::Stops;
 
     /// The same as in the tests of the server.
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -247,7 +248,7 @@ mod tests {
             id: u64,
             text: String,
         ) -> (Arc<Call>, tokio::task::JoinHandle<Result<(), Failure>>) {
-            let call = self.tab.begin(id, false).expect("there is room");
+            let call = self.tab.begin(id, Stops::Never).expect("there is room");
             let begun = Arc::clone(&call);
             let request = Analyze {
                 file: self.file,

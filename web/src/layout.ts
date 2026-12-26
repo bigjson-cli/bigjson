@@ -1,13 +1,23 @@
 // The elements of the page that are always there. The panels fill them; they find
 // them by id. The markup is that of the approved preview, `design/mockup/index.html`,
 // without the parts of later phases.
+import type { Text } from './text.ts';
+import * as bulkEdit from './texts/bulk_edit.ts';
+import * as pending from './texts/pending.ts';
 
 /** Makes the page in `root`, the empty `<body>`. */
 export function buildLayout(root: HTMLElement): void {
-  // Nothing from outside is in this text, so it is safe as HTML.
+  // Nothing from outside is in this text, and `text` escapes the messages: it is safe as HTML.
   const template = document.createElement('template');
   template.innerHTML = MARKUP;
   root.replaceChildren(template.content);
+}
+
+const SIGNS: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+
+/** A message for the markup: between tags, or in an attribute with `"`. */
+export function text(message: Text): string {
+  return message.replace(/[&<>"]/g, (sign) => SIGNS[sign] ?? sign);
 }
 
 const MARKUP = `
@@ -83,6 +93,7 @@ const MARKUP = `
         </div>
         <button class="btn" id="next-stage" type="button" disabled>Next stage</button>
         <button class="btn" id="bulk-edit" disabled>Export…</button>
+        <button class="btn" id="bulk-menu" type="button" aria-haspopup="menu" aria-expanded="false" hidden>${text(bulkEdit.bulkEdit)} <svg class="i"><use href="#i-down"/></svg></button>
       </div>
       <div class="filter-error" id="filter-error" role="alert" hidden></div>
       <i class="count-progress" id="count-progress" hidden></i>
@@ -105,6 +116,17 @@ const MARKUP = `
       <button class="toggle" id="toggle-wrap" aria-pressed="false">Wrap</button>
     </div>
     <div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records"></div>
+    <div class="pending" id="pending" role="group" aria-label="${text(pending.bar)}" hidden>
+      <i class="progress" id="pending-progress" hidden></i>
+      <span id="pending-text" role="status"></span>
+      <span class="grow"></span>
+      <button class="btn" id="pending-review" type="button">${text(pending.changes)}</button>
+      <button class="btn" id="pending-undo" type="button">${text(pending.undo)}</button>
+      <button class="btn" id="pending-redo" type="button">${text(pending.redo)}</button>
+      <button class="btn" id="pending-discard" type="button">${text(pending.discardAll)}</button>
+      <button class="btn" id="pending-stop" type="button" hidden>${text(pending.stopSaving)}</button>
+      <button class="btn primary" id="pending-save" type="button">${text(pending.save)} <kbd></kbd></button>
+    </div>
   </main>
   <section class="empty" id="empty" aria-label="No open files" hidden>
     <div class="empty-target">

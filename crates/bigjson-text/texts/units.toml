@@ -2,4 +2,7 @@
 file = { one = "file", other = "files" }
 record = { one = "record", other = "records" }
 match = { one = "match", other = "matches" }
+item = { one = "item", other = "items" }
+member = { one = "member", other = "members" }
+change = { one = "pending change", other = "pending changes" }
 list = { one = "list", other = "lists" }

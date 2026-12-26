@@ -13,14 +13,18 @@ use crate::span::Span;
 
 mod ordered;
 mod records;
+mod replace;
 mod sink;
 mod target;
 
 use target::Target;
 
 pub use self::ordered::{
-    AsIs, Choice, Counted, First, Made, Maker, Ordered, Preview, To, export_made, export_to,
-    first_outputs,
+    AsIs, Choice, Counted, First, Made, Maker, Ordered, Preview, To, export_made, export_rows,
+    export_to, first_of_rows, first_outputs,
+};
+pub use self::replace::{
+    LastLook, NewContent, SaveHow, SaveStep, SaveWatch, Unwatched, Written, save, save_as,
 };
 pub use self::target::{Left, delete_unfinished};
 
@@ -308,6 +312,7 @@ mod tests {
                     );
                     let made = Ordered {
                         container: &container,
+                        laid: &crate::overlay::untouched(),
                         choice: Choice::Every,
                         maker: &Copies,
                         frame: &frame,
