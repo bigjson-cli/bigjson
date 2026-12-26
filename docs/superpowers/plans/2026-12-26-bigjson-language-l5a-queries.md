@@ -8,13 +8,13 @@ in `queries` stays where it is and is named in the report.
 
 ## Tasks
 
-- [ ] 0. Proof script: run the demo's query language at `095add3` and record code, message and span.
-- [ ] 1. `lexer.ts`: move, then tests.
-- [ ] 2. `pattern.ts` (`TOO_LARGE` only): move, then tests.
-- [ ] 3. `parser.ts`: move, then tests.
-- [ ] 4. `table.ts`: move, then tests.
-- [ ] 5. `analysis.ts`: move, then tests.
-- [ ] 6. `run.ts`: move, then tests.
+- [x] 0. Proof script: run the demo's query language at `095add3` and record code, message and span.
+- [x] 1. `lexer.ts`: move, then tests.
+- [x] 2. `pattern.ts` (`TOO_LARGE` only): move, then tests.
+- [x] 3. `parser.ts`: move, then tests.
+- [x] 4. `table.ts`: move, then tests.
+- [x] 5. `analysis.ts`: move, then tests.
+- [x] 6. `run.ts`: move, then tests.
 - [ ] 7. `cargo not-moved`, `moved.mjs`, merge `origin/main`, all checks, proof, push, report.
 
 ## Not moved (no message in `queries`)
