@@ -190,15 +190,15 @@ it('records too large are told', async () => {
   expect(tell({ ...DONE, skipped: 2 })).toBe(
     `${statusBar.matches(1_234)} · 1.2% · ${statusBar.countedIn(3_100)} · ${statusBar.tooLarge(2)}`,
   );
-  expect(tell({ ...DONE, skipped: 1 })).toContain(` · ${statusBar.tooLarge(1)}`);
+  expect(tell({ ...DONE, skipped: 1 })?.endsWith(` · ${statusBar.tooLarge(1)}`)).toBe(true);
   expect(tell(DONE)).not.toContain(statusBar.tooLarge(2).replace('2 ', ''));
 });
 
 it('a rare match is not nothing', async () => {
   const { tell } = await counting();
   const rare = { ...DONE, checked: 1_000_000, total: 1_000_000 };
-  expect(tell({ ...rare, matched: 1 })).toContain(`${statusBar.matches(1)} · <0.01% · `);
-  expect(tell({ ...rare, matched: 0 })).toContain(`${statusBar.matches(0)} · 0% · `);
+  expect(tell({ ...rare, matched: 1 })?.startsWith(`${statusBar.matches(1)} · <0.01% · `)).toBe(true);
+  expect(tell({ ...rare, matched: 0 })?.startsWith(`${statusBar.matches(0)} · 0% · `)).toBe(true);
 });
 
 it('the line under the bar shows the progress', async () => {

@@ -396,8 +396,9 @@ it('a long message is cut, and shows no control characters', () => {
   const { field, message } = open('$\n$');
   field.refuse(`Unexpected "\u0007\u001b[31m\u202e\n${'x'.repeat(256 * 1024)}"`, { start: 2, end: 3 });
   expect(message()?.length).toBeLessThan(340);
-  expect(message()).toMatch(/^Unexpected "\ufffd\ufffd\[31m\ufffd\ufffdx+…/);
-  expect(message()?.endsWith(`…${filterBar.atLineColumn(1, 2, '')}`)).toBe(true);
+  const place = filterBar.atLineColumn(1, 2, '');
+  expect(message()?.endsWith(place)).toBe(true);
+  expect(message()?.slice(0, -place.length)).toMatch(/^Unexpected "\ufffd\ufffd\[31m\ufffd\ufffdx+…$/);
 });
 
 it('it grows with its text', () => {
