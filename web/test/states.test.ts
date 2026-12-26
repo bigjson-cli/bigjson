@@ -570,3 +570,46 @@ describe('the keys of the current line', () => {
     expect(backend.requests('file.reload')).toMatchObject([{ file: session.active?.info.id, as: 'jsonl' }]);
   });
 });
+
+describe('when the last file has gone and another one comes', () => {
+  /** Closes the only file, does something, and shows a file again. */
+  async function change(meanwhile: (page: { host: HTMLElement; button: HTMLElement }) => void) {
+    const { session, host, rows } = await show(numbered(10));
+    const content = document.createElement('main');
+    const button = document.createElement('button');
+    document.body.append(button, content);
+    content.append(host);
+    const [file] = session.files;
+    if (!file) throw new Error('no file');
+    expect(document.activeElement).toBe(document.body); // it is not taken at the start
+    await session.close(file);
+    content.hidden = true;
+    meanwhile({ host, button });
+    // happy-dom gives the focus also to what is hidden, so nothing may ask for it yet.
+    const focus = vi.spyOn(host, 'focus');
+    await session.openFiles([file.info.path ?? '']);
+    await until(() => rows().length > 0, 'the rows');
+    await settle();
+    expect(focus).not.toHaveBeenCalled();
+    content.hidden = false;
+    session.emit('frame');
+    session.emit('frame');
+    return { focus, host, button };
+  }
+
+  it('the records take a focus that was lost, once', async () => {
+    const { focus, host } = await change(() => {});
+    expect(focus).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(host);
+  });
+
+  it('they leave it to who has it', async () => {
+    const { focus, button } = await change(({ button }) => button.focus());
+    expect(focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button);
+    // It was not lost with the file, so it is not taken later either.
+    button.blur();
+    open.at(-1)?.session.emit('frame');
+    expect(focus).not.toHaveBeenCalled();
+  });
+});

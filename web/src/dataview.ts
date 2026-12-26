@@ -350,6 +350,21 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (!stoppedLine.hidden && !stoppedLine.isConnected) host.after(stoppedLine);
   }
 
+  const isFocusLost = () => document.activeElement === null || document.activeElement === document.body;
+
+  /** The last file has gone, and the records of the next one are not on the screen yet. */
+  let isBetweenFiles = false;
+
+  /**
+   * Without a file the records are hidden, and what is hidden cannot have the focus: it is
+   * lost when somebody gives it to them then, as the drawer does on a switch of the session.
+   */
+  function takeFocusBack(): void {
+    if (!isBetweenFiles || !place || host.closest('[hidden]')) return;
+    isBetweenFiles = false;
+    if (isFocusLost()) host.focus();
+  }
+
   /** Whether `Search on` showed when it was last looked at. */
   let isOffered = false;
 
@@ -360,9 +375,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       : !message.hidden && scroller.nothing === 'stopped'
         ? remedy
         : null;
-    const { activeElement } = document;
-    const isLost = activeElement === null || activeElement === document.body;
-    if (button && !isOffered && (isLost || activeElement?.id === 'st-cancel')) button.focus();
+    if (button && !isOffered && (isFocusLost() || document.activeElement?.id === 'st-cancel')) button.focus();
     isOffered = button !== null;
   }
 
@@ -370,6 +383,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     tellStopped();
     tellNothing();
     handFocusOn();
+    takeFocusBack();
   }
 
   function tellNothing(): void {
@@ -470,6 +484,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (session.place) return;
     stopListening(); // the last file was closed
     place = null;
+    isBetweenFiles = true;
     rows?.stop();
     rows = null;
     scroller.show(null, { anchor: null, fraction: 0, current: null }, false);
