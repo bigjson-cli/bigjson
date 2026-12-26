@@ -56,7 +56,6 @@
 2 crates/bigjson/src/session/stages.rs
 4 crates/bigjson/src/session/switch.rs
 8 crates/bigjson/src/session/tab.rs
-13 crates/bigjson/src/sources.rs
 5 web/src/backend.ts
 1 web/src/boot.ts
 79 web/src/bulk.ts

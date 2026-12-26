@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use bigjson_core::limits::{SOURCE_FILES_MAX, SOURCE_FILES_UNASKED_MAX, SOURCE_LIST_MAX_BYTES};
 use serde_json::Value;
 
+use bigjson_text::paths;
+
 use crate::browse::{Browser, path_failure, shown_path};
 use crate::cli::{Input, Source, Sources};
 use crate::failure::Failure;
@@ -213,7 +215,7 @@ fn read_short(from: impl Read) -> Result<Vec<u8>, String> {
     read.map_err(|error| error.to_string())?;
     if bytes.len() as u64 > SOURCE_LIST_MAX_BYTES {
         let limit = SOURCE_LIST_MAX_BYTES / bigjson_core::limits::MIB;
-        return Err(format!("it is larger than {limit} MiB"));
+        return Err(paths::list_too_large(limit).into());
     }
     if bytes.starts_with(BYTE_ORDER_MARK) {
         bytes.drain(..BYTE_ORDER_MARK.len());
@@ -226,14 +228,14 @@ fn read_short(from: impl Read) -> Result<Vec<u8>, String> {
 fn manifest(path: &Path, browser: &Browser, start: &Path) -> Result<Vec<Named>, Failure> {
     let real = browser.access().resolve(path)?;
     let wrong = |reason: String| {
-        Failure::new(
+        Failure::said(
             ErrorCode::ReadFailed,
-            format!("{} is not a manifest: {reason}", shown_path(path)),
+            paths::not_a_manifest(shown_path(path), reason),
         )
     };
     // Asked before opening: opening a pipe waits for its writer.
     if !real.is_file() {
-        return Err(wrong("it is not a file".to_owned()));
+        return Err(wrong(paths::NOT_A_FILE.to_string()));
     }
     let file = File::open(&real).map_err(|error| path_failure(path, error))?;
     let bytes = read_short(file).map_err(wrong)?;
@@ -247,22 +249,18 @@ fn manifest(path: &Path, browser: &Browser, start: &Path) -> Result<Vec<Named>, 
 ///
 /// The reason as a part of a sentence.
 fn read_manifest(text: &[u8], folder: &Path) -> Result<Vec<Named>, String> {
-    let text = std::str::from_utf8(text).map_err(|_| "it is not UTF-8".to_owned())?;
+    let text = std::str::from_utf8(text).map_err(|_| paths::NOT_UTF8.to_string())?;
     let entries: Value =
-        serde_json::from_str(text).map_err(|error| format!("it is not JSON ({error})"))?;
+        serde_json::from_str(text).map_err(|error| String::from(paths::not_json(error)))?;
     let Value::Array(entries) = entries else {
-        return Err("it is not an array".to_owned());
+        return Err(paths::NOT_AN_ARRAY.to_string());
     };
     if entries.is_empty() {
-        return Err("it names no files".to_owned());
+        return Err(paths::NAMES_NO_FILES.to_string());
     }
     let named = entries.iter().zip(1_usize..).map(|(entry, number)| {
-        let (path, kind) = read_entry(entry).ok_or_else(|| {
-            format!(
-                "entry {number} must be a path, or an object with \"path\" and, \
-                 if wanted, \"as\": \"json\" or \"jsonl\""
-            )
-        })?;
+        let (path, kind) =
+            read_entry(entry).ok_or_else(|| String::from(paths::bad_entry(number as u64)))?;
         Ok(Named {
             path: folder.join(path),
             kind,
@@ -301,12 +299,8 @@ fn read_entry(entry: &Value) -> Option<(&str, Option<FileKind>)> {
 
 fn list(input: &mut dyn Read, end: u8) -> Result<Vec<Named>, Failure> {
     let paths = read_short(input).and_then(|bytes| read_list(&bytes, end));
-    let paths = paths.map_err(|reason| {
-        Failure::new(
-            ErrorCode::ReadFailed,
-            format!("Standard input is not a list of paths: {reason}"),
-        )
-    })?;
+    let paths =
+        paths.map_err(|reason| Failure::said(ErrorCode::ReadFailed, paths::not_a_list(reason)))?;
     let named = paths.into_iter().map(|path| Named { path, kind: None });
     Ok(named.collect())
 }
@@ -325,10 +319,10 @@ fn read_list(bytes: &[u8], end: u8) -> Result<Vec<PathBuf>, String> {
             _ => path,
         })
         .filter(|path| !(path.is_empty() || is_lines && path.trim_ascii().is_empty()))
-        .map(|path| path_of(path).ok_or_else(|| "it is not UTF-8".to_owned()))
+        .map(|path| path_of(path).ok_or_else(|| paths::NOT_UTF8.to_string()))
         .collect::<Result<Vec<_>, _>>()?;
     if paths.is_empty() {
-        return Err("it names no files".to_owned());
+        return Err(paths::NAMES_NO_FILES.to_string());
     }
     Ok(paths)
 }
