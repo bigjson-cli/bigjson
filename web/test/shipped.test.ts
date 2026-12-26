@@ -16,4 +16,7 @@ it('the build holds no demo code', async () => {
     /clickstream-2026|createDemoTransport/.test(files.get(name) ?? ''),
   );
   expect(withSamples).toEqual([]);
+  // The end-to-end tests look at the page with it. Its links to its own rules are in it, too.
+  const withAxe = names.filter((name) => /axe-core|dequeuniversity/.test(files.get(name) ?? ''));
+  expect(withAxe).toEqual([]);
 }, 60_000);
