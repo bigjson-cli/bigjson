@@ -1242,6 +1242,32 @@ describe('what a screen reader is told', () => {
     expect(status(shown).textContent).toBe('Record 2, folded, 3 keys');
   });
 
+  it('a text that comes before the next frame is counted', async () => {
+    const shown = await show({ samples: [records(2)] });
+    const many = { path: ['many'], kind: 'array', bytes: 10, children: 3 };
+    const outer = { state: 'outline', outline: { parts: ['{"many":', many, '}'], cut: false } };
+    let inner: unknown = { state: 'pending' };
+    const windows = shown.place().windows as object as { opened(id: string, path?: unknown[]): unknown };
+    vi.spyOn(windows, 'opened').mockImplementation((_, path) => (path?.length ? inner : outer));
+    const { id } = shown.line(0);
+    shown.view.update(() => {
+      shown.place().folds.setOpen(id, [], true);
+      shown.place().folds.showInFull(id, ['many']);
+      shown.place().folds.setOpen(id, ['many'], true);
+    });
+    await settle();
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 1, unfolded, 1 key');
+    vi.useFakeTimers();
+    shown.key('ArrowDown');
+    await vi.advanceTimersByTimeAsync(50); // the frame of the key, before the moment is over
+    // No frame is drawn any more: the text is there, and the rows do not know it yet.
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    inner = { state: 'text', text: '[1,2,3]', cut: false, bytes: 7 };
+    shown.session.emit('profile'); // every line is looked at again
+    await wait();
+    expect(status(shown).textContent).toBe('many, unfolded, 3 items');
+  });
+
   it('a growing file says nothing', async () => {
     const shown = await showSmall();
     vi.useFakeTimers();

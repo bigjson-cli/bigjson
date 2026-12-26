@@ -991,6 +991,8 @@ export class Scroller {
   /** Says what the current line is. Only a key asks for it: else a growing file would never be silent. */
   sayCurrent(): void {
     this.#sayAfterAMoment(() => {
+      // The text of a value can have come since the last frame, with new lines.
+      this.#settleCurrent();
       const line = this.#current;
       const source = this.#source;
       if (!line || !source) return null;
