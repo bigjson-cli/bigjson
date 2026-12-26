@@ -253,7 +253,9 @@ export class Changes {
     if (file.isPendingKnown) {
       // No two changes of a file ever have one number, and a save leaves none.
       const seqs = new Set(entries?.map(({ seq }) => seq));
-      isSame = pending.rev === rev || Boolean(pending.entries?.some(({ seq }) => seqs.has(seq)));
+      const isShared = Boolean(pending.entries?.some(({ seq }) => seqs.has(seq)));
+      // A save, or a reload, is a step, and so is each change that is pending since.
+      isSame = isShared || pending.rev - rev <= pending.count;
     } else {
       // It does not say. A draft on the wrong record is worse than one that is lost.
       isSame = file.info.size === info.size && (count === 0 || file.info.pending > 0);

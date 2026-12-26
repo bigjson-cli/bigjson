@@ -1716,10 +1716,29 @@ describe('a lost connection', () => {
     changes.openEditor(idAt(page, 201), 'typed', false);
     await comeBack(page, { pending: 3 });
     // A number that was pending before the loss is pending still, so nothing was saved.
-    await answer('change.list', listed(4, [inserted(1), inserted(2), inserted(3)]));
+    // It has taken back many others, too: that they are more steps than changes says nothing then.
+    await answer('change.list', listed(9, [inserted(1), inserted(2), inserted(8)]));
     expect(one.place.editor).toMatchObject({ text: 'typed' });
     expect(notices).toEqual([]);
   }, 20_000);
+  it.each([
+    // After a save each pending change has made a step of its own, and the save one more.
+    ['as many steps as changes', 5, 2, 'typed'],
+    ['one step more', 6, 2, undefined],
+  ])(
+    'the list was never loaded: %s',
+    async (_, rev, count, text) => {
+      const page = await showAt200();
+      const { changes, one, answer, updated } = page;
+      updated(3, 1, []);
+      changes.openEditor(idAt(page, 201), 'typed', false);
+      await comeBack(page, { pending: count });
+      const entries = Array.from({ length: count }, (_, n) => inserted(n + 1));
+      await answer('change.list', listed(rev, entries));
+      expect(one.place.editor?.text).toBe(text);
+    },
+    20_000,
+  );
   it('it is lost once more before the answer', async () => {
     const page = await showAt200();
     const { changes, one, answer, backend } = page;
