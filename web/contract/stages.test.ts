@@ -1,6 +1,7 @@
 // The same requests about stages to the demo server and to the real program (design spec,
 // section 8b). What is each server's own is left out: ids of records and paths of files.
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readdirSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startProgram } from '../e2e/program.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { createDemoTransport } from '../src/demo/transport.ts';
+import { TabFile, type TabPlace } from '../src/files.ts';
 import type {
   Answers,
   ContainerPath,
@@ -20,6 +22,7 @@ import type {
   ViewOpenAnswer,
   ViewRecord,
 } from '../src/protocol/index.ts';
+import { SESSION_VIEW_MAX_BYTES, viewOf } from '../src/savestate.ts';
 import type { Fields, Op, ServerMessage } from '../src/transport.ts';
 import { demo, program, RECORDS, Refused, type Server, type Tab } from './servers.ts';
 
@@ -369,6 +372,8 @@ describe('stages in the demo server and in the program', () => {
       expect(ofView.link, shown).toBe(link);
       if (link !== undefined) expect(ofCopy, shown).toEqual(ofView);
     }
+    const ofNothing = await same((tab) => answerOf(tab, () => tab.ask('stages.text', { within: [] })));
+    expect(ofNothing).toEqual({ code: 'filter', message: 'A stage needs a filter' });
   });
 
   it('a list inside a file has its own stages', async () => {
@@ -520,46 +525,302 @@ describe('stages in a named session', () => {
     expect(opened).toEqual(first);
   });
 
-  /** Only for the program: the demo has no messages that could be too large. */
-  it('a session with more trees than a message takes is opened', async () => {
+  it('a tree of a page alone is made sound', async () => {
+    const answer = await pair(async (tab) => {
+      const { session } = await tab.ask('session.create', { name: 'work', files: 'current' });
+      const users = await tab.open('users');
+      const { files } = await tab.ask('hello', {});
+      const file = files.find(({ id }) => id === users)?.path ?? '';
+      const names = ['  odd  ', '\u0085one\u0085', '\ufefftwo', '  ', 'a\tb', 'x'.repeat(64), 'x'.repeat(65)];
+      const stages = names.map((name, at) => ({ id: at + 1, name, text: ` a == ${at} `, fraction: 0.25 }));
+      const more = [
+        { id: 1, text: 'twice', fraction: 0.25 },
+        { id: 20, parent: 99, text: 'nowhere', fraction: 0 },
+        { id: 21, text: 'a == 1', fraction: 0 },
+        { id: 22, text: ' ', fraction: 0 },
+        { id: 23, parent: 1, text: 'below', fraction: 0 },
+      ];
+      const place = { file, container: [], fraction: 0.5, stages: [...stages, ...more], stage: 20 };
+      await tab.ask('session.save', { session: session?.id ?? '', view: { active: file, places: [place] } });
+      const { session: now } = await tab.ask('hello', {});
+      return [viewFacts(now ?? null)?.places, await treeOf(tab, users, [])] as const;
+    });
+    expect(answer[1].map(({ name }) => name)).toEqual([
+      ...['odd', 'one', '\ufefftwo', undefined, undefined, 'x'.repeat(64), undefined, undefined],
+    ]);
+  });
+
+  /** What the saved state on the disk has: each file with how many of its lists have stages. */
+  function onDisk(folder: string, name = 'work'): Map<string, number> {
+    const sessions = join(folder, 'data', 'sessions');
+    const counts = new Map<string, number>();
+    for (const id of readdirSync(sessions)) {
+      const path = join(sessions, id, 'session.jsonl');
+      const text = readFileSync(path, 'utf8');
+      const state = JSON.parse(text.slice(0, text.indexOf('\n'))) as SavedState;
+      if (state.name === name)
+        for (const [file, trees] of treesIn(state.view.places)) counts.set(file, trees);
+    }
+    return counts;
+  }
+  interface SavedState {
+    name: string;
+    view: { places: { file: string; stages?: unknown[] }[] };
+  }
+  const treesIn = (places: readonly { file: string; stages?: unknown[] }[]): Map<string, number> => {
+    const counts = new Map<string, number>();
+    for (const { file, stages } of places) {
+      const name = /[^/\\]+$/.exec(file)?.[0] ?? file;
+      if (stages) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  };
+  /** Documents of lists, `l0` and so on, and the path of each list. */
+  const NAMES = Array.from({ length: 10 }, (_, at) => `l${at}`);
+  const DOCUMENT = JSON.stringify(Object.fromEntries(NAMES.map((name) => [name, [1]])));
+  const LISTS = NAMES.map((name): ContainerPath => [String(DOCUMENT.indexOf(`"${name}"`))]);
+  /** 1 MiB, of which each character takes `factor` bytes in JSON. */
+  const LARGE = { 1: `a ==${' '.repeat(1024 * 1024 - 100)}1`, 6: `a ==${'\v'.repeat(1024 * 1024 - 100)}1` };
+  const sum = (counts: ReadonlyMap<string, number>) =>
+    [...counts.values()].reduce((all, one) => all + one, 0);
+
+  /** A program on these files, with a session. It is stopped, and its folder deleted, at the end. */
+  async function inSession(
+    names: readonly string[],
+    work: (place: {
+      folder: string;
+      tab: () => Promise<Listener>;
+      /** Ends it, by a crash or not, and starts it again without files. */
+      again: (how?: 'stop' | 'kill') => Promise<void>;
+    }) => Promise<void>,
+  ): Promise<void> {
     const folder = await mkdtemp(join(tmpdir(), 'bigjson-trees-'));
-    const names = Array.from({ length: 8 }, (_, at) => `l${at}`);
-    const path = join(folder, 'lists.json');
-    await writeFile(path, JSON.stringify(Object.fromEntries(names.map((name) => [name, [1]]))));
-    // Each of these blanks takes six bytes in JSON.
-    const text = `a ==${'\v'.repeat(1024 * 1024 - 100)}1`;
+    const files = names.map((name) => join(folder, name));
+    for (const path of files) await writeFile(path, DOCUMENT);
     const args = ['--session', 'work'];
-    let running = await startProgram({ data: folder, args, files: [path] });
+    let running = await startProgram({ data: folder, args, files });
+    const open: Listener[] = [];
+    const close = () => {
+      for (const tab of open.splice(0)) tab.close();
+    };
+    try {
+      await work({
+        folder,
+        tab: async () => {
+          const tab = await connect(running.url);
+          open.push(tab);
+          return tab;
+        },
+        again: async (how = 'stop') => {
+          close();
+          await running[how]();
+          running = await startProgram({ data: folder, args });
+        },
+      });
+    } finally {
+      close();
+      await running.stop();
+      await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }
+  const filesOf = async (tab: Listener) => {
+    const { files, session } = await tab.ask('hello', {});
+    const id = (name: string) => files.find((file) => file.path.endsWith(name))?.id ?? 0;
+    const path = (name: string) => files.find((file) => file.path.endsWith(name))?.path ?? '';
+    return { files, session, id, path, sent: treesIn(session?.view.places ?? []) };
+  };
+  const addTo = (tab: Listener, file: FileId, container: ContainerPath, text: string) =>
+    tab.ask('stages.change', { file, container, change: { kind: 'add', text } });
+  /** Every tree that the server has of these files. */
+  const inServer = async (tab: Listener) => {
+    const counts = new Map<string, number>();
+    for (const file of (await filesOf(tab)).files) {
+      for (const container of [[], ...LISTS]) {
+        const { stages } = await tab.ask('stages.get', { file: file.id, container });
+        if (stages.length > 0) counts.set(file.name, (counts.get(file.name) ?? 0) + 1);
+      }
+    }
+    return counts;
+  };
+
+  // Only for the program: the demo has no messages that could be too large.
+  it('no stage is lost because a message is too small', async () => {
+    const small = Array.from({ length: 5 }, (_, at) => `small${at}.json`);
+    await inSession(['large.json', ...small], async ({ folder, tab, again }) => {
+      const all = new Map([['large.json', 9], ...small.map((name) => [name, 1] as const)]);
+      let page = await tab();
+      const first = await filesOf(page);
+      const text = LARGE[6];
+      for (const list of LISTS.slice(0, 9)) await addTo(page, first.id('large.json'), list, text);
+      for (const name of small) await addTo(page, first.id(name), [], 'a == 1');
+      const active = first.path('small4.json');
+      const place = { file: active, container: [], fraction: 0.5 };
+      const save = () => page.ask('session.save', { view: { active, places: [place] } });
+      await save();
+      /** The page is told as much as there is room for, the file on the screen always. */
+      const check = async (what: string) => {
+        const { sent } = await filesOf(page);
+        expect(sent.get('small4.json'), what).toBe(1);
+        expect(sent.get('large.json'), what).toBe(6);
+        expect(await inServer(page), what).toEqual(all);
+      };
+      await check('at first');
+      await again();
+      page = await tab();
+      await check('after a new start');
+      await save();
+      await again();
+      expect(onDisk(folder)).toEqual(all);
+      page = await tab();
+
+      // Left, and opened again; the same one once more; and nothing that was not there is told.
+      const { session } = await filesOf(page);
+      const id = session?.id ?? '';
+      await page.ask('session.open', { session: null });
+      const opened = await page.ask('session.open', { session: id });
+      expect(treesIn(opened.session?.view.places ?? []).get('small4.json')).toBe(1);
+      const same = await page.ask('session.open', { session: id });
+      expect(same.session?.view.places.length).toBe(opened.session?.view.places.length);
+      await check('after it was left');
+
+      await page.ask('session.duplicate', { session: id, name: 'copy' });
+      expect(onDisk(folder, 'copy')).toEqual(all);
+      await page.ask('session.create', { name: 'made', files: 'current' });
+      await check('in a session from the open files');
+      expect(onDisk(folder, 'made')).toEqual(all);
+
+      // Reasons that a page is told of the session: a file that is not there, and is taken out.
+      const gone = first.path('small0.json');
+      await page.ask('session.open', { session: null });
+      await rm(gone);
+      const { session: held } = await page.ask('session.open', { session: id });
+      expect(held?.missing.map(({ path }) => path)).toEqual([gone]);
+      expect(onDisk(folder)).toEqual(all);
+      await page.ask('session.mend', { files: [gone], how: 'remove' });
+      all.delete('small0.json');
+      await check('without one file');
+
+      // Closing a file takes its stages away, and only those.
+      await page.ask('file.close', { file: (await filesOf(page)).id('small1.json') });
+      await page.ask('file.open', { path: first.path('small4.json').replace('small4', 'small1') });
+      all.delete('small1.json');
+      await check('without the stages of another');
+      await save();
+      await again();
+      expect(onDisk(folder)).toEqual(all);
+      expect(page.told.filter((message) => 'ev' in message && message.ev === 'error')).toEqual([]);
+    });
+    // It reads 54 MiB at each of its starts.
+  }, 180_000);
+
+  it('a state that this page could not have saved is opened whole', async () => {
+    // As a bigjson without any such limit has written it: 36 trees and ten small ones.
+    const large = ['one.json', 'two.json', 'three.json', 'four.json'];
+    const small = Array.from({ length: 10 }, (_, at) => `small${at}.json`);
+    await inSession([...large, ...small], async ({ folder, tab, again }) => {
+      const page = await tab();
+      const { id, path } = await filesOf(page);
+      for (const name of large)
+        for (const list of LISTS.slice(0, 9)) await addTo(page, id(name), list, LARGE[1]);
+      for (const name of small) await addTo(page, id(name), [], 'a == 1');
+      const active = path('small9.json');
+      const view = { active, places: [{ file: active, container: [], fraction: 0.5 }] };
+      await page.ask('session.save', { view });
+      await again();
+      expect(sum(onDisk(folder))).toBe(46);
+      const next = await tab();
+      const { sent } = await filesOf(next);
+      expect(sent.get('small9.json')).toBe(1);
+      // No list with stages goes as long as there is room: a message takes 40 MiB.
+      expect(sum(sent)).toBeGreaterThan(38);
+      await next.ask('session.save', { view });
+      await again();
+      expect(sum(onDisk(folder))).toBe(46);
+    });
+  });
+
+  it('a project that moves to a longer path keeps its stages', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'bigjson-moved-'));
+    const start = (project: string, files: string[] = []) =>
+      startProgram({
+        data: join(folder, 'run'),
+        args: ['--session-dir', join(project, 'sessions'), '--session', 'work'],
+        files,
+      });
+    const [short, long] = [join(folder, 'p'), join(folder, 'p'.repeat(200))];
+    await mkdir(short);
+    const names = ['big.json', 'small.json'];
+    for (const name of names) await writeFile(join(short, name), DOCUMENT);
+    let running = await start(
+      short,
+      names.map((name) => join(short, name)),
+    );
     try {
       let tab = await connect(running.url);
-      const { files } = await tab.ask('hello', {});
-      const [file] = files;
-      if (!file) throw new Error('No file');
-      const lists = names.map((name): ContainerPath => {
-        return [
-          String(JSON.stringify(Object.fromEntries(names.map((one) => [one, [1]]))).indexOf(`"${name}"`)),
-        ];
+      const { id, path } = await filesOf(tab);
+      for (const list of LISTS.slice(0, 7)) await addTo(tab, id('big.json'), list, LARGE[6]);
+      await addTo(tab, id('small.json'), [], 'a == 1');
+      const active = path('small.json');
+      await tab.ask('session.save', {
+        view: { active, places: [{ file: active, container: [], fraction: 0.5 }] },
       });
-      for (const container of lists) {
-        await tab.ask('stages.change', { file: file.id, container, change: { kind: 'add', text } });
-      }
-      const place = { file: file.path, container: [], fraction: 0.5 };
-      await tab.ask('session.save', { view: { active: file.path, places: [place] } });
-      const trees = async () => {
-        const { session } = await tab.ask('hello', {});
-        return session?.view.places.filter(({ stages }) => stages).length;
-      };
-      expect(await trees()).toBe(5);
       tab.close();
       await running.stop();
-      running = await startProgram({ data: folder, args });
+      await rename(short, long);
+      running = await start(long);
       tab = await connect(running.url);
-      expect(await trees()).toBe(5);
+      const { sent, files } = await filesOf(tab);
+      expect(files.every((file) => file.path.startsWith(long))).toBe(true);
+      expect(sent.get('small.json')).toBe(1);
+      expect(sum(await inServer(tab))).toBe(8);
       tab.close();
     } finally {
       await running.stop();
-      await rm(folder, { recursive: true, force: true });
+      await rm(folder, { recursive: true, force: true, maxRetries: 5 });
     }
+  });
+
+  it('what a page saves at its limit is taken', async () => {
+    await inSession(['big.json', 'small.json'], async ({ folder, tab, again }) => {
+      const page = await tab();
+      const { files } = await filesOf(page);
+      const tabs = files.map((info) => {
+        const file = new TabFile(info, 2);
+        for (const container of info.name === 'big.json' ? LISTS : [[]]) {
+          const place = file.placeAt(container, 2);
+          file.place = place;
+          Object.assign(place, { fraction: 0.5, query: '$' });
+        }
+        return file;
+      });
+      const [big, small] = tabs;
+      if (!big || !small) throw new Error('No files');
+      const text = (length: number) => ({ text: 'a'.repeat(length), highlights: [], unindexed: [] });
+      const total = (active: TabFile) => Buffer.byteLength(JSON.stringify(viewOf(tabs, active)));
+      // To the byte: the last of the characters is one too many for the whole file.
+      const lists = big.places.length;
+      const share = Math.floor(SESSION_VIEW_MAX_BYTES / lists);
+      for (const place of big.places) (place as TabPlace).filter = text(share - 1_000);
+      const last = big.places[0] as TabPlace;
+      let length = share - 1_000;
+      const isWhole = () => viewOf(tabs, small).places.length === lists + 1;
+      for (let step = 1 << 16; step >= 1; step /= 2) {
+        last.filter = text(length + step);
+        if (isWhole()) length += step;
+      }
+      last.filter = text(length);
+      expect(isWhole()).toBe(true);
+      expect(SESSION_VIEW_MAX_BYTES - total(small)).toBeLessThan(200);
+      const view = viewOf(tabs, small);
+      await page.ask('session.save', { session: (await filesOf(page)).session?.id ?? '', view });
+      const { session } = await page.ask('hello', {});
+      expect(session?.view.places.length).toBe(lists + 1);
+      await again();
+      const { session: now } = await (await tab()).ask('hello', {});
+      expect(now?.view.places.length).toBe(lists + 1);
+      expect(now?.view.active).toBe(small.info.path);
+      expect(folder).toBeDefined();
+    });
   });
 });
 
