@@ -646,6 +646,32 @@ it('the pick stays the same value when the row is drawn anew', async () => {
   expect(picked()).toEqual([['["b"]', '3']]);
 });
 
+it('the pick is still seen when a late answer draws the row anew', async () => {
+  const { session, key, picked, rows, pick } = await withKeys(['{"a":1,"a":2,"b":3}']);
+  const windows = session.place?.windows;
+  const id = session.place?.current?.id ?? '';
+  const record = windows?.record(id);
+  if (!windows || !record) throw new Error('no record');
+  /** The record comes again. */
+  const drawAnew = async (text = record.text) => {
+    const [before] = rows();
+    vi.spyOn(windows, 'record').mockReturnValue({ ...record, text });
+    session.emit('profile');
+    await settle();
+    expect(rows()[0]).not.toBe(before);
+  };
+  await key('.');
+  await key('.');
+  await drawAnew();
+  expect(picked()).toEqual([['["a"]', '2']]);
+  await pick(0, ['b']);
+  await drawAnew();
+  expect(picked()).toEqual([['["b"]', '3']]);
+  // Another value stands there now.
+  await drawAnew('{"a":1,"a":2,"c":3}');
+  expect(picked()).toEqual([]);
+});
+
 it('the keys find back from behind the end of the line', async () => {
   // Without `Wrap` a line has 700 characters.
   const { session, key, picked } = await withKeys([`{"a":1,"s":"${'x'.repeat(800)}","b":2,"c":3}`]);

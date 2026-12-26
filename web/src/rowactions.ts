@@ -189,7 +189,15 @@ export function mountRowActions(session: Session): void {
   const viewport = $('viewport');
   let target: LineRef | null = null;
   /** A value picked inside a record that is shown on one line. */
-  let picked: { line: LineRef; path: ValuePath; element: HTMLElement; at: number } | null = null;
+  let picked: {
+    line: LineRef;
+    path: ValuePath;
+    element: HTMLElement;
+    /** Which of the parts of its line it is. */
+    at: number;
+    /** With the keys: a click is on what can be seen already. */
+    isByKey: boolean;
+  } | null = null;
   let settling: ReturnType<typeof setTimeout> | undefined;
 
   const filter = h(
@@ -351,17 +359,29 @@ export function mountRowActions(session: Session): void {
     openMenu(more, items, { align: 'right', label: 'More' });
   };
 
-  function pick(line: LineRef, element: HTMLElement | null | undefined): void {
+  function pick(line: LineRef, element: HTMLElement | null, isByKey = false): void {
     picked?.element.classList.remove('picked');
     const code = picked?.element.closest<HTMLElement>('.code');
     if (code && !(element && code.contains(element))) moveBack(code);
     const json = element?.dataset.path;
     const row = element?.closest('.row');
-    picked =
-      element && json && row
-        ? { line, path: JSON.parse(json) as ValuePath, element, at: partsOf(row).indexOf(element) }
-        : null;
-    element?.classList.add('picked');
+    if (!element || !json || !row) {
+      picked = null;
+      return;
+    }
+    const path = JSON.parse(json) as ValuePath;
+    picked = { line, path, element, at: partsOf(row).indexOf(element), isByKey };
+    element.classList.add('picked');
+    if (isByKey) reveal(element);
+  }
+
+  /** A row that was drawn anew has another element for the value. */
+  function pickAgain(): void {
+    if (!picked || picked.element.isConnected) return;
+    const { line, path, at, isByKey } = picked;
+    const row = session.view.elementOf(line);
+    const part = row && partsOf(row)[at];
+    if (part && part.dataset.path === keyOf(path)) pick(line, part, isByKey);
   }
 
   /** Picks the next or the previous value of the current closed record. At the last one it stays. */
@@ -378,8 +398,7 @@ export function mountRowActions(session: Session): void {
     while (parts[at] && !isValue(parts[at] as HTMLElement)) at += dir;
     const value = parts[at] ?? parts[from];
     if (!value) return true;
-    pick(line, value);
-    reveal(value);
+    pick(line, value, true);
     setTarget(line);
     return true;
   }
@@ -427,7 +446,10 @@ export function mountRowActions(session: Session): void {
     if (picked && (line?.id !== picked.line.id || line.kind !== 'compact')) pick(picked.line, null);
     setTarget(line);
   });
-  session.on('frame', place); // rows move and are drawn after the target is set
+  session.on('frame', () => {
+    pickAgain();
+    place(); // rows move and are drawn after the target is set
+  });
   session.on('place', () => {
     picked = null;
     setTarget(null);
