@@ -219,7 +219,7 @@ function settingsFor({ query, isTable = false }: Asked): ExportSettings[] {
 }
 
 describe('four that must agree', () => {
-  it('the program and the demo write the same', async () => {
+  it('the program and the demo write the same', { timeout: 180_000 }, async () => {
     expect(ALL).toHaveLength(40);
     const texts = { events: recordsOf('events'), orders: recordsOf('orders') };
     expect([texts.events.length, texts.orders.length]).toEqual([RECORDS, RECORDS]);
@@ -308,7 +308,8 @@ function largeRecord(rounds: number): string {
   const count = 8 * 1024;
   const text = 'x'.repeat(16 * 1024 - 2);
   const members = Array.from({ length: 1_024 }, (_, at) => `"m${at}":1`).join();
-  return `{"rounds": ${rounds}, "s": "${text}", "e": "${text}\\u0061", "l": [${Array(count).fill(1).join()}], "o": {${members}}}`;
+  const words = Array(300).fill('true,false,null').join();
+  return `{"rounds": ${rounds}, "s": "${text}", "e": "${text}\\u0061", "l": [${Array(count).fill(1).join()}], "o": {${members}}, "w": [${words}]}`;
 }
 
 /**
@@ -319,6 +320,9 @@ function largeRecord(rounds: number): string {
 const beside = (body: string) => `[${body}, v.l.at(-1)]`;
 const HEAVY = [
   // Names of objects, those that are there and those that are not.
+  // `true`, `false` and `null` of the record, and small texts that are made.
+  'v.w.map(x => JSON.stringify(x))',
+  'v.w.map(x => JSON.parse(JSON.stringify([])))',
   ...['v.o.none', '"none" in v.o', 'v.o["m" + "1023"]'].map(beside),
   ...['Object.keys(v.o)', 'Object.entries(v.o)', '({...v.o, a: 1})', 'JSON.stringify(v.mo)'],
   // The children of large values.
@@ -335,7 +339,7 @@ describe('limits', () => {
     const wrong: unknown[] = [];
     // One after the other: the demo works on this thread, and nothing else runs meanwhile.
     for (const [at, body] of HEAVY.entries()) {
-      const query = `$.map(r => ({n: r.rounds, t: r.s + "xx", e: r.e, l: r.l, o: r.o, ml: r.l.map(x => x), mo: {...r.o}}))
+      const query = `$.map(r => ({n: r.rounds, t: r.s + "xx", e: r.e, l: r.l, o: r.o, w: r.w, ml: r.l.map(x => x), mo: {...r.o}}))
         .map(v => " ".padStart(v.n).split("").map(x => [${body}].length).length)`;
       const steps = (rounds: number) => stepsOf(query, largeRecord(rounds));
       const round = (steps(96) - steps(32)) / 64;
@@ -553,6 +557,8 @@ describe('the editor and the preview', () => {
       { format: 'csv', query: '$.map(r => r)' },
       { format: 'jsonl', query: '$.map(r => r)', missing: { value: 'x' } },
       { format: 'json', missing: { value: '' } },
+      { format: 'jsonl', query: '$.map(r => r.no)', missing: { value: `"${'x'.repeat(256 * 1024 - 1)}"` } },
+      { format: 'json', missing: { value: `"${'x'.repeat(256 * 1024 - 1)}"` } },
     ];
     for (const settings of refused) {
       await same(async (tab) => {

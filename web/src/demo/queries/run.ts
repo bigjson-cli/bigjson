@@ -3,7 +3,7 @@
 import type { Fields } from '../../transport.ts';
 import { FORMATS } from '../evaluate.ts';
 import { Refusal } from '../handler.ts';
-import { QUERY_OUTPUT_BYTES, TESTED_BYTES } from '../limits.ts';
+import { QUERY_BYTES, QUERY_OUTPUT_BYTES, TESTED_BYTES } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { QueryError } from './lexer.ts';
 import {
@@ -41,6 +41,7 @@ import {
   eachOnce,
   type Got,
   hasMember,
+  held,
   isEmpty,
   isEqual,
   isList,
@@ -62,6 +63,8 @@ import {
   newText,
   numberIn,
   orderOf,
+  type Plain,
+  plain,
   readJson,
   refTo,
   Stop,
@@ -223,7 +226,7 @@ function search(pattern: RegExp, text: string): boolean {
 }
 
 /** `a && b && c` and the like: the first value that decides, or the last one. */
-function buildRow(items: readonly Run[], decides: (value: Value, context: Context) => boolean): Run {
+function buildRow(items: readonly Run[], decides: (value: Plain, context: Context) => boolean): Run {
   return (context) => {
     let got: Got;
     for (const item of items) {
@@ -281,7 +284,7 @@ function buildObject(
 }
 
 /** A value as `String` gives it. */
-function asText(value: Value, budget: Budget): Text | undefined {
+function asText(value: Plain, budget: Budget): Text | undefined {
   if (value === null || typeof value === 'boolean') return heldText(String(value));
   if (value instanceof WrittenNumber) return new Text(value.written, 'made');
   if (isNumber(value)) return newText(writeNumber(value));
@@ -351,7 +354,7 @@ function buildChain(of: Node, links: readonly Link[], isRecord: boolean): Run {
     let picked = value;
     for (const step of steps.slice(0, most)) {
       if (typeof step === 'number') picked = isList(picked) ? picked.items[step] : undefined;
-      else picked = isObject(picked) ? look(memberOf(picked, step, new Budget())) : undefined;
+      else picked = isObject(picked) ? held(memberOf(picked, step, new Budget())) : undefined;
     }
     return picked;
   };
@@ -570,7 +573,8 @@ const LIST_METHODS: { [N in MethodName]?: (got: Got, args: Got[], budget: Budget
     const texts: string[] = [];
     for (const item of itemsOf(look(got) as List, budget)) {
       if (texts.length > 0) budget.make(between.bytes);
-      const text = item === null ? undefined : asText(item, budget);
+      const value = plain(item);
+      const text = value === null ? undefined : asText(value, budget);
       if (text) budget.make(text.bytes);
       texts.push(text?.text ?? '');
     }
@@ -746,9 +750,11 @@ const FUNCTIONS: Record<FunctionName, Call> = {
     if (!text) return undefined;
     // More than for a search: each value in it is made.
     budget.spend(Math.ceil(text.bytes / 16));
+    // The program copies one that it has made.
+    if (text.holder !== 'record') budget.spend(1);
     return readJson(text.text, text.holder !== 'record')?.value;
   },
-  'JSON.stringify': ([got], budget) => jsonText(look(got), budget)?.kept(budget),
+  'JSON.stringify': ([got], budget) => jsonText(held(got), budget)?.kept(budget),
   'Array.isArray': ([got]) => isList(look(got)),
   'Math.floor': rounded(Math.floor),
   'Math.ceil': rounded(Math.ceil),
@@ -873,6 +879,7 @@ function openWithoutQuery(format: ExportSettings['format']): OpenExport {
 
 /** The value that stands for one that is not there. */
 function missingOf(text: string): { value: Value; json: string } {
+  if (utf8Length(text) > QUERY_BYTES) throw new Refusal('bad_request', 'This value is too long');
   const read = readJson(text);
   if (!read) throw new Refusal('bad_request', 'The value must be JSON: text needs double quotes');
   const json = new JsonWriter(null, QUERY_OUTPUT_BYTES).write(read.value).text;

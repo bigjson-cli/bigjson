@@ -4,7 +4,7 @@ import { QUERY_COLUMN_NAMES_BYTES, QUERY_COLUMNS } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { QueryError } from './lexer.ts';
 import type { Node, Step } from './parser.ts';
-import { Budget, isText, type JsonWriter, Members, Stop, textIn, type Value } from './values.ts';
+import { Budget, isText, type JsonWriter, Members, plain, Stop, textIn, type Value } from './values.ts';
 
 // ----------------------------------------------------------------- columns
 
@@ -127,7 +127,7 @@ const guarded = (text: string, { isGuarded }: TableForm): string =>
 /** The cell of a value, before anything is quoted. */
 export function cellOf(value: Value, form: TableForm, json: JsonWriter): string {
   if (value === undefined) return form.missing;
-  if (value === null) return '';
+  if (plain(value) === null) return '';
   // Writing an output takes no steps.
   if (isText(value)) return guarded(textIn(value, new Budget())?.text ?? '', form);
   return json.write(value).text;

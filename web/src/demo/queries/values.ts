@@ -143,6 +143,22 @@ export class WrittenNumber {
   }
 }
 
+/**
+ * `true`, `false` or `null` as JSON has it. It is that value, but writing it goes over JSON of the
+ * record, which takes steps.
+ */
+export class WrittenWord {
+  readonly value: boolean | null;
+  constructor(value: boolean | null) {
+    this.value = value;
+  }
+}
+const WORDS: Record<string, WrittenWord> = {
+  true: new WrittenWord(true),
+  false: new WrittenWord(false),
+  null: new WrittenWord(null),
+};
+
 /** A text as JSON has it, with its quotes. */
 export class WrittenText {
   readonly written: string;
@@ -324,6 +340,7 @@ export type Value =
   | boolean
   | NumberValue
   | WrittenNumber
+  | WrittenWord
   | Text
   | WrittenText
   | List
@@ -351,7 +368,15 @@ export class Ref {
 /** What a part of a query gives. */
 export type Got = Value | Ref;
 
-export const look = (got: Got): Value => (got instanceof Ref ? got.value : got);
+/** The value itself, as it is held. */
+export const held = (got: Got): Value => (got instanceof Ref ? got.value : got);
+
+/** A value of which nobody needs to know that JSON has the word. */
+export type Plain = Exclude<Value, WrittenWord>;
+export const plain = (value: Value): Plain => (value instanceof WrittenWord ? value.value : value);
+
+/** A value for somebody who only looks at it. */
+export const look = (got: Got): Plain => plain(held(got));
 
 /** A value that is held elsewhere. Of most kinds a copy costs nothing, so it is all the same. */
 export const refTo = (value: Value): Got =>
@@ -406,7 +431,7 @@ export function textIn(value: Value, budget: Budget): Text | undefined {
 const plainText = (value: WrittenText): string => value.read(new Budget()).text;
 
 /** Not there, `null`, `false`, 0 and `""`. */
-export function isEmpty(value: Value, budget: Budget): boolean {
+export function isEmpty(value: Plain, budget: Budget): boolean {
   if (value instanceof WrittenText) return value.written.length === 2;
   if (value instanceof Text) return value.text === '';
   const number = numberIn(value, budget);
@@ -655,9 +680,7 @@ function buildValue(json: string, isParsed: boolean): Value {
 }
 
 function literalOf(written: string): Value {
-  if (written === 'null') return null;
-  if (written === 'true' || written === 'false') return written === 'true';
-  return new WrittenNumber(written);
+  return WORDS[written] ?? new WrittenNumber(written);
 }
 
 // --------------------------------------------------------------- comparing
@@ -679,7 +702,8 @@ export function isEqual(left: Value, right: Value, budget: Budget): boolean {
 }
 
 /** Whether two values are equal as long as all pairs are that it adds. The last pair comes first. */
-function isEqualSoFar(a: Value, b: Value, pairs: [Value, Value][], budget: Budget): boolean {
+function isEqualSoFar(one: Value, other: Value, pairs: [Value, Value][], budget: Budget): boolean {
+  const [a, b] = [plain(one), plain(other)];
   if (a === b && (a === undefined || isMade(a))) return true;
   if (isNumber(a) && isNumber(b)) {
     const [first, second] = [numberIn(a, budget), numberIn(b, budget)];
@@ -750,7 +774,7 @@ const piecesOf = (value: Value, isAll = true): number => {
 function writtenAs(value: Value): Json {
   if (value instanceof Written) return value.source;
   if (value instanceof WrittenText) return { text: value.written, bytes: value.bytes };
-  const text = value instanceof WrittenNumber ? value.written : String(value);
+  const text = value instanceof WrittenNumber ? value.written : String(plain(value));
   return { text, bytes: text.length };
 }
 
@@ -802,7 +826,7 @@ function isSameScalar(a: Value, b: Value): boolean {
   if (a instanceof WrittenNumber && b instanceof WrittenNumber) {
     return a.written === b.written || orderOfNumbers(numberOf(a.written), numberOf(b.written)) === 0;
   }
-  return a === b;
+  return plain(a) === plain(b);
 }
 
 function lastOfEach({ members }: WrittenObject): Map<string, Value> {
@@ -878,6 +902,7 @@ function stepsToWrite(value: Value): number {
     if (one instanceof Written) return { parts: 0, json: one.source.bytes };
     if (one instanceof WrittenText) return { parts: 0, json: one.bytes };
     if (one instanceof WrittenNumber) return { parts: 0, json: one.written.length };
+    if (one instanceof WrittenWord) return { parts: 0, json: String(one.value).length };
     if (!isMade(one)) return { parts: 0, json: 0 };
     let size = known.get(one);
     if (!size) {
@@ -930,7 +955,7 @@ export class JsonWriter {
     if (value instanceof WrittenText) return this.#checked({ text: value.written, bytes: value.bytes });
     if (value instanceof WrittenNumber) return this.#checked(jsonOf(value.written));
     if (isExact(value)) return jsonOf(writeNumber(value));
-    if (!(value instanceof Text)) return jsonOf(String(value));
+    if (!(value instanceof Text)) return jsonOf(String(plain(value)));
     // Before its escapes are looked for: a made text can be very long.
     if (value.text.length > this.#most) throw new Stop();
     return this.#checked(jsonOf(JSON.stringify(value.text)));
@@ -987,7 +1012,7 @@ const STRICT: { [K in Kind]?: (text: string) => boolean } = {
 };
 
 /** Whether a value is of a kind. */
-export function isOfKind(value: Value, kind: Kind, budget: Budget): boolean {
+export function isOfKind(value: Plain, kind: Kind, budget: Budget): boolean {
   switch (kind) {
     case 'string':
       return isText(value);
@@ -1083,7 +1108,7 @@ function contentOf(value: Value): string {
     } else if (one instanceof WrittenText) {
       parts.push(JSON.stringify(plainText(one)));
     } else {
-      parts.push(one instanceof WrittenNumber ? String(doubleOf(numberOf(one.written))) : String(one));
+      parts.push(one instanceof WrittenNumber ? String(doubleOf(numberOf(one.written))) : String(plain(one)));
     }
   }
   return parts.join('');
