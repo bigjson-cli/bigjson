@@ -1,0 +1,1497 @@
+//! What one change of one record does to all that is pending.
+
+use std::sync::Arc;
+
+use sha2::{Digest, Sha256};
+
+use crate::cancel::Cancel;
+use crate::container::{Container, Direction, End, Place as At, Query, Record};
+use crate::error::Error;
+use crate::kind::{ContainerKind, FileKind};
+use crate::limits::{
+    CHANGE_TEXT_MAX_BYTES, CHANGE_TEXT_MAX_CHARS, DUPLICATE_MAX_BYTES, NESTED_INDEX_ABOVE_BYTES,
+    SEEN_MAX_BYTES, TESTED_RECORD_MAX_BYTES,
+};
+use crate::overlay::changes::join::{
+    Difference, Fate, Gap, GapKey, Gone, Joined, List, New, Part, Piece, Put, Side, Slot, SlotSwap,
+    Sourced, State, Swap, Which, edited, joined, place_of, which_at,
+};
+use crate::overlay::changes::read::{
+    Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, read, side_before,
+    side_behind,
+};
+use crate::overlay::changes::{NewChange, Place, Refused};
+use crate::overlay::text::{Act, Style, act, name_text, respaced};
+use crate::overlay::{Current, Seen, Splice};
+use crate::path::{ContainerPath, FieldPath, FieldStep, PathStep};
+use crate::record::RecordId;
+use crate::scan::{decode_string, validate};
+use crate::source::ReadAt;
+use crate::span::Span;
+
+/// So many bytes before and behind a change are compared, too.
+const SEEN_BESIDE_BYTES: u64 = 512;
+
+/// A text that is in memory.
+struct InMemory(Arc<[u8]>);
+
+impl ReadAt for InMemory {
+    fn size(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let rest = usize::try_from(offset).ok().and_then(|at| self.0.get(at..));
+        let rest = rest.unwrap_or_default();
+        let count = rest.len().min(buffer.len());
+        buffer[..count].copy_from_slice(&rest[..count]);
+        Ok(count)
+    }
+}
+
+impl Seen {
+    /// The bytes of the file around a change, as they are now.
+    pub(super) fn around(file: &dyn ReadAt, span: Span, cancel: &Cancel) -> Result<Self, Error> {
+        let start = span.start.saturating_sub(SEEN_BESIDE_BYTES);
+        let end = file.size().min(span.end.saturating_add(SEEN_BESIDE_BYTES));
+        let span = Span::new(start, end.min(start + SEEN_MAX_BYTES).max(start));
+        let hash = Sha256::digest(read(file, span, cancel)?).into();
+        Ok(Self { span, hash })
+    }
+
+    /// Whether they are still the same.
+    pub(super) fn check(&self, file: &dyn ReadAt, cancel: &Cancel) -> Result<(), Error> {
+        let now: [u8; 32] = Sha256::digest(read(file, self.span, cancel)?).into();
+        if now == self.hash {
+            Ok(())
+        } else {
+            Err(Error::Changed)
+        }
+    }
+}
+
+/// Where a file of lines ends, at one moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Tail {
+    /// The size of the file.
+    pub size: u64,
+    /// Where its last line starts, when that has no line end: it can still go on.
+    pub start: Option<u64>,
+}
+
+impl Tail {
+    pub fn of(
+        file: &dyn Container,
+        kind: FileKind,
+        known: Option<Self>,
+        cancel: &Cancel,
+    ) -> Result<Self, Error> {
+        let bytes = file.bytes();
+        let size = bytes.size();
+        if let Some(known) = known.filter(|known| known.size == size) {
+            return Ok(known);
+        }
+        let mut last = [b'\n'];
+        if kind == FileKind::Jsonl && size > file.extent().span.start {
+            bytes.read_at(size - 1, &mut last)?;
+        }
+        let start = if last == [b'\n'] {
+            None
+        } else {
+            let query = Query {
+                from: At::Offset(size),
+                direction: Direction::Backward,
+                count: 1,
+                inclusive: true,
+            };
+            let found = file.records(&query, cancel)?;
+            found.records.last().map(|record| record.start)
+        };
+        Ok(Self { size, start })
+    }
+
+    /// The size of the file, when something that starts there needs its last line as it is.
+    fn holds(&self, start: u64) -> Option<u64> {
+        self.start.filter(|tail| *tail <= start).map(|_| self.size)
+    }
+}
+
+/// A record that is changed.
+#[derive(Clone, Debug)]
+pub(super) enum Target {
+    /// One of the file, with the place of its text.
+    File {
+        start: u64,
+        key: Option<Span>,
+        text: Span,
+    },
+    New {
+        gap: GapKey,
+        sequence: u64,
+    },
+}
+
+/// The part of the file, or the new record, that a change depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Reach {
+    pub span: Span,
+    /// The number of the new record. `span` is then its place.
+    pub new: Option<u64>,
+}
+
+impl Reach {
+    /// Whether one of two changes can notice the other.
+    pub fn meets(self, other: Self) -> bool {
+        match (self.new, other.new) {
+            (Some(one), Some(other)) => one == other,
+            (None, None) => {
+                self.span == other.span
+                    || self.span.start < other.span.end && other.span.start < self.span.end
+            }
+            (Some(_), None) => other.has_inside(self.span.start),
+            (None, Some(_)) => self.has_inside(other.span.start),
+        }
+    }
+
+    fn has_inside(self, place: u64) -> bool {
+        self.span.start < place && place < self.span.end
+    }
+
+    /// The part that holds both.
+    pub fn with(self, other: Self) -> Self {
+        match (self.new, other.new) {
+            (Some(_), _) => other,
+            (None, Some(_)) => self,
+            (None, None) => Self {
+                span: Span::new(
+                    self.span.start.min(other.span.start),
+                    self.span.end.max(other.span.end),
+                ),
+                new: None,
+            },
+        }
+    }
+}
+
+/// A member that is renamed.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Member {
+    pub object: Which,
+    pub value: Which,
+}
+
+/// What a change does, so that it can be done again.
+#[derive(Debug)]
+pub(super) enum Does {
+    Set {
+        /// The way to the value when the change was made. It is only shown: the change stays
+        /// with its value, wherever that is by now.
+        path: Box<[PathStep]>,
+        which: Which,
+        /// As it is spaced in its place.
+        text: Arc<[u8]>,
+    },
+    Rename {
+        path: Box<[PathStep]>,
+        /// `None`: the record itself.
+        which: Option<Member>,
+        to: Box<str>,
+    },
+    Replace {
+        text: Arc<[u8]>,
+    },
+    Insert {
+        gap: Arc<Gap>,
+        sequence: u64,
+        text: Arc<[u8]>,
+        is_copy: bool,
+    },
+    /// `None`: the record is a new one.
+    Delete {
+        gone: Option<Arc<Gone>>,
+    },
+}
+
+/// A change in the list.
+#[derive(Debug)]
+pub(super) struct Change {
+    pub seq: u64,
+    pub at: Arc<Place>,
+    pub list: List,
+    /// `None` for one that makes a record.
+    pub target: Option<Target>,
+    pub record: RecordId,
+    pub number: Option<u64>,
+    pub reach: Reach,
+    pub does: Does,
+    /// For the list: the texts before and after, cut.
+    pub before: Box<str>,
+    pub after: Box<str>,
+    /// The bytes around it when it was made.
+    pub seen: Option<Seen>,
+    /// A copy of a new record: the two share one text.
+    pub is_text_shared: bool,
+}
+
+impl std::fmt::Debug for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Place").field(&self.path).finish()
+    }
+}
+
+impl Change {
+    /// The new record that it makes.
+    pub fn makes(&self) -> Option<u64> {
+        match self.does {
+            Does::Insert { sequence, .. } => Some(sequence),
+            _ => None,
+        }
+    }
+
+    /// The new record that it changes.
+    pub fn edits(&self) -> Option<u64> {
+        match self.target {
+            Some(Target::New { sequence, .. }) => Some(sequence),
+            _ => None,
+        }
+    }
+}
+
+/// A change that was worked out.
+pub(super) struct Made {
+    pub change: Change,
+    pub difference: Difference,
+}
+
+/// Works out changes on top of a state.
+pub(super) struct Maker<'a> {
+    pub state: &'a State,
+    pub kind: FileKind,
+    pub tail: Tail,
+    /// The number of the change.
+    pub seq: u64,
+    /// The file as it is now. A container that was opened before it has grown reads an older
+    /// and shorter one.
+    pub file: &'a dyn ReadAt,
+    pub cancel: &'a Cancel,
+}
+
+/// The new text of a change: as the user gave it, or as it was spaced when the change was
+/// made.
+#[derive(Clone, Copy)]
+enum Input<'t> {
+    Typed(&'t str),
+    Spaced(&'t Arc<[u8]>),
+}
+
+/// A record as it looks now, or another part of the file.
+struct Text {
+    /// Its place in the file. For a new record: in its own text.
+    base: Span,
+    pieces: Vec<Piece>,
+    now: Current,
+    /// A new record itself.
+    own: Option<Arc<New>>,
+}
+
+impl Text {
+    /// The places of the pieces in the text as it looks now.
+    fn shown(&self) -> impl Iterator<Item = (&Piece, Span)> {
+        let (mut now, mut file) = (0, self.base.start);
+        self.pieces.iter().map(move |piece| {
+            let start = now + piece.splice.span.start - file;
+            now = start + piece.splice.text.len() as u64;
+            file = piece.splice.span.end;
+            (piece, Span::new(start, now))
+        })
+    }
+
+    /// The value that starts at `at` in the text as it looks now.
+    fn which(&self, at: u64) -> Option<Which> {
+        if let Some(own) = &self.own {
+            return which_at(&own.parts, at);
+        }
+        let mut in_file = self.base.start + at;
+        for (piece, text) in self.shown() {
+            if at < text.start {
+                break;
+            }
+            if text.contains(at) {
+                let inside = at - text.start;
+                if let Some(put) = &piece.put {
+                    return which_at(&put.parts, inside);
+                }
+                let new = piece.news.iter().find(|new| new.span.contains(inside))?;
+                return which_at(&new.new.parts, inside - new.span.start);
+            }
+            in_file = piece.splice.span.end + (at - text.end);
+        }
+        Some(Which::File(in_file))
+    }
+
+    /// Where a value starts in the text as it looks now. `None`: it is not there.
+    fn place(&self, which: Which) -> Option<u64> {
+        if let Some(own) = &self.own {
+            return place_of(&own.parts, own.text.len() as u64, which);
+        }
+        let of_file = match which {
+            Which::File(at) if at >= self.base.start && at < self.base.end => Some(at),
+            _ => None,
+        };
+        let mut place = of_file.map(|at| at - self.base.start);
+        for (piece, text) in self.shown() {
+            let found = match &piece.put {
+                Some(put) => place_of(&put.parts, text.len(), which),
+                None => piece.news.iter().find_map(|new| {
+                    let inside = place_of(&new.new.parts, new.span.len(), which)?;
+                    Some(new.span.start + inside)
+                }),
+            };
+            if let Some(inside) = found {
+                return Some(text.start + inside);
+            }
+            let span = piece.splice.span;
+            if let Some(at) = of_file
+                && at >= span.start
+            {
+                // It went with the bytes of the piece, or stands behind them.
+                place = (at >= span.end).then(|| text.end + (at - span.end));
+            }
+        }
+        place
+    }
+}
+
+/// What an edit of a record comes to.
+struct Edited {
+    difference: Difference,
+    seen: Option<Seen>,
+    /// The new text as it is spaced.
+    text: Arc<[u8]>,
+    before: Box<str>,
+    /// The value that is another one now.
+    which: Which,
+    member: Option<Member>,
+}
+
+/// The first characters of a text for the list.
+fn cut(text: &str) -> Box<str> {
+    match text.char_indices().nth(CHANGE_TEXT_MAX_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]).into(),
+        None => text.into(),
+    }
+}
+
+fn cut_bytes(text: &[u8]) -> Box<str> {
+    // No character is longer than 4 bytes.
+    let most = 4 * (CHANGE_TEXT_MAX_CHARS + 1);
+    cut(&String::from_utf8_lossy(&text[..text.len().min(most)]))
+}
+
+fn check_size(text: &str) -> Result<(), Error> {
+    check_limit(text.len() as u64, CHANGE_TEXT_MAX_BYTES)
+}
+
+fn check_limit(bytes: u64, limit: u64) -> Result<(), Error> {
+    if bytes > limit {
+        return Err(Error::TooLarge { bytes, limit });
+    }
+    Ok(())
+}
+
+fn no_record(place: String) -> Refused {
+    Refused::File(Error::BadId { place })
+}
+
+/// The container of a place as the changes name it.
+pub(super) fn list_of(at: &Place) -> List {
+    match at.path {
+        ContainerPath::File => None,
+        ContainerPath::Inside { .. } => Some(at.container.extent().span.start),
+    }
+}
+
+impl Maker<'_> {
+    /// Makes a change. `sequence` is the number of the record that it may make. `None`:
+    /// only the spacing would be another one.
+    pub fn make(
+        &self,
+        at: &Arc<Place>,
+        record: Option<RecordId>,
+        change: &NewChange,
+        sequence: u64,
+    ) -> Result<Option<Made>, Refused> {
+        match change {
+            NewChange::Set { text, .. }
+            | NewChange::Replace { text }
+            | NewChange::Insert { text } => check_size(text)?,
+            NewChange::Rename { to, .. } => check_size(to)?,
+            NewChange::Duplicate | NewChange::Delete => {}
+        }
+        let list = list_of(at);
+        self.check_list(list)?;
+        match change {
+            NewChange::Insert { text } => self.insert(at, record, Some(text), sequence).map(Some),
+            NewChange::Duplicate => self.insert(at, record, None, sequence).map(Some),
+            _ => {
+                let id = record.ok_or_else(|| no_record("start".to_owned()))?;
+                self.edit(at, id, change)
+            }
+        }
+    }
+
+    fn check_list(&self, list: List) -> Result<(), Refused> {
+        match self.state.fate_of_list(list) {
+            None => Ok(()),
+            Some(Fate::Deleted) => Err(Refused::IsDeleted),
+            Some(Fate::Replaced) => Err(Error::ContainerGone.into()),
+        }
+    }
+
+    /// A record of the file, with its end.
+    fn file_record(&self, at: &Place, offset: u64) -> Result<(Record, Span), Refused> {
+        let query = Query {
+            from: At::Record(offset),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: true,
+        };
+        let found = at.container.records(&query, self.cancel)?;
+        let record = *found
+            .records
+            .first()
+            .ok_or_else(|| no_record(offset.to_string()))?;
+        let end = match record.text_end {
+            Some(end) => end,
+            // The index of the list is still in it.
+            None => {
+                let bytes = at.container.bytes();
+                let end = end_of(&*bytes, record.text_start, u64::MAX, self.cancel)?;
+                end.ok_or(Error::Changed)?
+            }
+        };
+        Ok((record, Span::new(record.text_start, end)))
+    }
+
+    /// The slot of a new record of a container, if the record is there.
+    fn new_record(
+        &self,
+        list: List,
+        id: RecordId,
+    ) -> Result<(Arc<Gap>, usize, &Arc<New>), Refused> {
+        let nothing = || no_record(id.to_string());
+        let RecordId::Inserted { after, sequence } = id else {
+            return Err(nothing());
+        };
+        // The id does not tell where the record of the file ends. The groups before this one
+        // stand inside of that record.
+        let start = after.or(list).unwrap_or(0);
+        self.state
+            .groups
+            .from(GapKey {
+                at: start,
+                is_after_record: false,
+            })
+            .filter(|group| group.gap.list == list && group.gap.after == after)
+            .find_map(|group| {
+                let index = group
+                    .slots
+                    .iter()
+                    .position(|slot| slot.sequence == sequence)?;
+                let new = group.slots[index].new.as_ref()?;
+                Some((Arc::clone(&group.gap), index, new))
+            })
+            .ok_or_else(nothing)
+    }
+
+    /// A record that is there and not marked deleted, with its number.
+    fn target(&self, at: &Place, id: RecordId) -> Result<(Target, Option<u64>), Refused> {
+        match id {
+            RecordId::File(offset) => {
+                let (record, text) = self.file_record(at, offset)?;
+                let target = Target::File {
+                    start: record.start,
+                    key: record.key,
+                    text,
+                };
+                Ok((target, record.number.exact()))
+            }
+            RecordId::Inserted { sequence, .. } => {
+                let (gap, ..) = self.new_record(list_of(at), id)?;
+                let target = Target::New {
+                    gap: gap.key(),
+                    sequence,
+                };
+                Ok((target, gap.number))
+            }
+        }
+    }
+
+    /// Whether the record can be changed.
+    fn check_target(&self, target: &Target) -> Result<(), Refused> {
+        match target {
+            Target::File { start, .. } if self.state.is_deleted(*start) => Err(Refused::IsDeleted),
+            Target::New { gap, sequence } if self.slot(*gap, *sequence).is_none() => {
+                Err(no_record(sequence.to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn slot(&self, gap: GapKey, sequence: u64) -> Option<(Arc<Gap>, usize, &Arc<New>)> {
+        let group = self.state.groups.get(gap)?;
+        let index = group
+            .slots
+            .iter()
+            .position(|slot| slot.sequence == sequence)?;
+        let new = group.slots[index].new.as_ref()?;
+        Some((Arc::clone(&group.gap), index, new))
+    }
+
+    fn file_text(&self, at: &Place, base: Span) -> Text {
+        let pieces = self.state.pieces(base, u64::MAX);
+        let splices = pieces.iter().map(|piece| piece.splice.clone()).collect();
+        Text {
+            base,
+            pieces,
+            now: Current::new(at.container.bytes(), base, splices),
+            own: None,
+        }
+    }
+
+    fn text_of(&self, at: &Place, target: &Target) -> Result<Text, Refused> {
+        let (gap, sequence) = match target {
+            Target::File { text, .. } => return Ok(self.file_text(at, *text)),
+            Target::New { gap, sequence } => (*gap, *sequence),
+        };
+        let (_, _, new) = self
+            .slot(gap, sequence)
+            .ok_or_else(|| no_record(sequence.to_string()))?;
+        let base = Span::new(0, new.text.len() as u64);
+        let bytes = Arc::new(InMemory(Arc::clone(&new.text)));
+        Ok(Text {
+            base,
+            pieces: Vec::new(),
+            now: Current::new(bytes, base, Arc::new([])),
+            own: Some(Arc::clone(new)),
+        })
+    }
+
+    // ------------------------------------------------------------------ edits
+
+    fn edit(
+        &self,
+        at: &Arc<Place>,
+        id: RecordId,
+        change: &NewChange,
+    ) -> Result<Option<Made>, Refused> {
+        let (target, number) = self.target(at, id)?;
+        self.check_target(&target)?;
+        let reach = match &target {
+            Target::File { start, text, .. } => Reach {
+                span: Span::new(*start, text.end),
+                new: None,
+            },
+            Target::New { gap, sequence } => Reach {
+                span: Span::new(gap.at, gap.at),
+                new: Some(*sequence),
+            },
+        };
+        let made = |reach, does, edited: Edited, after: Box<str>| Made {
+            change: Change {
+                seq: self.seq,
+                at: Arc::clone(at),
+                list: list_of(at),
+                target: Some(target.clone()),
+                record: id,
+                number,
+                reach,
+                does,
+                before: edited.before,
+                after,
+                seen: edited.seen,
+                is_text_shared: false,
+            },
+            difference: edited.difference,
+        };
+        Ok(match change {
+            NewChange::Set { path, text } => {
+                let edited = self.set(at, &target, path, text)?;
+                edited.map(|edited| {
+                    let does = Does::Set {
+                        path: path.as_slice().into(),
+                        which: edited.which,
+                        text: Arc::clone(&edited.text),
+                    };
+                    let after = cut_bytes(&edited.text);
+                    made(reach, does, edited, after)
+                })
+            }
+            NewChange::Replace { text } => {
+                let edited = self.replace(at, &target, Input::Typed(text))?;
+                edited.map(|edited| {
+                    let does = Does::Replace {
+                        text: Arc::clone(&edited.text),
+                    };
+                    let after = cut_bytes(&edited.text);
+                    made(reach, does, edited, after)
+                })
+            }
+            NewChange::Rename { path, to } => {
+                let edited = self.rename(at, &target, path, to)?;
+                edited.map(|edited| {
+                    let does = Does::Rename {
+                        path: path.as_slice().into(),
+                        which: edited.member,
+                        to: to.as_str().into(),
+                    };
+                    // What a member on the screen may be called depends on the whole object.
+                    let reach = if path.is_empty() {
+                        Reach {
+                            span: at.container.extent().span,
+                            new: None,
+                        }
+                    } else {
+                        reach
+                    };
+                    made(reach, does, edited, cut(to))
+                })
+            }
+            _ => {
+                let gone = self.gone(at, &target)?;
+                let edited = Edited {
+                    difference: self.delete(&target, gone.as_ref())?,
+                    seen: gone.as_ref().map(|gone| gone.seen.clone()),
+                    text: Arc::default(),
+                    before: Box::default(),
+                    which: Which::File(0),
+                    member: None,
+                };
+                Some(made(reach, Does::Delete { gone }, edited, Box::default()))
+            }
+        })
+    }
+
+    fn set(
+        &self,
+        at: &Place,
+        target: &Target,
+        path: &[PathStep],
+        text: &str,
+    ) -> Result<Option<Edited>, Refused> {
+        let now = self.text_of(at, target)?;
+        let found = self.find(&now, path)?;
+        self.put_value(at, target, &now, found.value, Input::Typed(text))
+    }
+
+    /// Where a value is now that a change has found when it was made.
+    fn place(text: &Text, which: Which) -> Result<u64, Refused> {
+        // Nobody reads this: the change rests.
+        text.place(which).ok_or_else(|| no_record(String::new()))
+    }
+
+    fn set_again(
+        &self,
+        at: &Place,
+        target: &Target,
+        which: Which,
+        text: &Arc<[u8]>,
+    ) -> Result<Option<Edited>, Refused> {
+        let now = self.text_of(at, target)?;
+        let start = Self::place(&now, which)?;
+        let end = end_of(&now.now, start, u64::MAX, self.cancel)?;
+        let value = Span::new(start, end.ok_or(Error::Changed)?);
+        self.put_value(at, target, &now, value, Input::Spaced(text))
+    }
+
+    /// The value at a path, which must have a step: a value on the screen is replaced as a
+    /// record.
+    fn find(
+        &self,
+        text: &Text,
+        path: &[PathStep],
+    ) -> Result<crate::overlay::changes::read::Found, Refused> {
+        let place = || match path.last() {
+            Some(PathStep::Key(name)) => no_record(cut(name).into()),
+            Some(PathStep::Position(position)) => no_record(position.to_string()),
+            None => no_record("[]".to_owned()),
+        };
+        if path.is_empty() {
+            return Err(place());
+        }
+        match find(&text.now, path, self.cancel)? {
+            Search::Found(found) => Ok(found),
+            Search::Nothing => Err(place()),
+            Search::Broken => Err(Refused::IsBroken),
+        }
+    }
+
+    fn replace(
+        &self,
+        at: &Place,
+        target: &Target,
+        input: Input<'_>,
+    ) -> Result<Option<Edited>, Refused> {
+        let text = self.text_of(at, target)?;
+        let whole = Span::new(0, text.now.size());
+        self.put_value(at, target, &text, whole, input)
+    }
+
+    /// Puts a new text in the place of a value of a record, or of all of it.
+    fn put_value(
+        &self,
+        at: &Place,
+        target: &Target,
+        text: &Text,
+        value: Span,
+        input: Input<'_>,
+    ) -> Result<Option<Edited>, Refused> {
+        let new = match input {
+            Input::Spaced(new) => Arc::clone(new),
+            Input::Typed(typed) => {
+                let style = self.style(at, target, text, value.start)?;
+                respaced(typed, &style).map_err(Refused::NotJson)?.into()
+            }
+        };
+        let old = if value.len() <= TESTED_RECORD_MAX_BYTES {
+            Some(read(&text.now, value, self.cancel)?)
+        } else {
+            None
+        };
+        // Where the value lies in the old text. A broken one is another text in any case, and
+        // so is one that is not read, because it is too large.
+        let valid = old.as_ref().and_then(|old| validate(old).ok());
+        let value_now = valid.map_or(value, |valid| valid.span.moved(value.start));
+        if let (Some(old), Some(_), Input::Typed(_)) = (&old, valid, input) {
+            let splices = act(old, &FieldPath::default(), Act::Set(&new), self.cancel)?;
+            if splices.is_empty() {
+                return Ok(None);
+            }
+        }
+        // A change that is made again brings its text also when only the spacing is another
+        // one: later changes can belong to it.
+        let edits = [Splice {
+            span: value_now,
+            text: Arc::clone(&new),
+        }];
+        let which = text.which(value_now.start);
+        let which = which.unwrap_or(Which::File(text.base.start));
+        let before = match &old {
+            Some(old) => cut_bytes(old),
+            None => cut_bytes(&read(
+                &text.now,
+                Span::new(value.start, value.start + SEEN_MAX_BYTES),
+                self.cancel,
+            )?),
+        };
+        let brought = Part::whole(self.seq, Some(which));
+        let (difference, seen) = self.join(target, text, &edits, brought)?;
+        Ok(Some(Edited {
+            difference,
+            seen,
+            which,
+            member: None,
+            text: new,
+            before,
+        }))
+    }
+
+    fn rename(
+        &self,
+        at: &Place,
+        target: &Target,
+        path: &[PathStep],
+        to: &str,
+    ) -> Result<Option<Edited>, Refused> {
+        let Some(last) = path.last() else {
+            return self.rename_record(at, target, to);
+        };
+        let text = self.text_of(at, target)?;
+        let found = self.find(&text, path)?;
+        let (PathStep::Key(from), Some(owner)) = (last, found.owner) else {
+            return Err(no_record("[]".to_owned()));
+        };
+        let which = |at| text.which(at).ok_or(Error::Fault);
+        let member = Member {
+            object: which(owner)?,
+            value: which(found.value.start)?,
+        };
+        self.rename_all(target, &text, (owner, Some(member)), (from, to))
+    }
+
+    /// The member on the screen: all of its object is asked for the names.
+    fn rename_record(
+        &self,
+        at: &Place,
+        target: &Target,
+        to: &str,
+    ) -> Result<Option<Edited>, Refused> {
+        let Target::File { key: Some(key), .. } = target else {
+            return Err(no_record("[]".to_owned()));
+        };
+        let text = self.file_text(at, at.container.extent().span);
+        let from = self.name_of(at, *key)?;
+        self.rename_all(target, &text, (0, None), (&from, to))
+    }
+
+    fn rename_again(
+        &self,
+        at: &Place,
+        target: &Target,
+        member: Member,
+        to: &str,
+    ) -> Result<Option<Edited>, Refused> {
+        let text = self.text_of(at, target)?;
+        let owner = Self::place(&text, member.object)?;
+        let value = Self::place(&text, member.value)?;
+        let name = name_before(&text.now, owner, value, self.cancel)?;
+        let name = name.ok_or_else(|| no_record(to.to_owned()))?;
+        let from = decode_string(&read(&text.now, name, self.cancel)?).into_owned();
+        self.rename_all(target, &text, (owner, Some(member)), (&from, to))
+    }
+
+    /// All members of the object at `owner` with one name get another one.
+    fn rename_all(
+        &self,
+        target: &Target,
+        text: &Text,
+        (owner, member): (u64, Option<Member>),
+        (from, to): (&str, &str),
+    ) -> Result<Option<Edited>, Refused> {
+        if from == to {
+            return Ok(None);
+        }
+        let names = names(&text.now, owner, from, to, self.cancel)?;
+        if names.is_taken {
+            return Err(Refused::NameTaken);
+        }
+        let new: Arc<[u8]> = name_text(to).into_bytes().into();
+        let object = Span::new(owner, names.end);
+        // Above this size a path means the first of doubled names, so `act` is not asked.
+        // What it does is known: all members with the old name get the new one.
+        let edits = if names.is_whole && object.len() <= NESTED_INDEX_ABOVE_BYTES {
+            let path = FieldPath(vec![FieldStep::Key(from.to_owned())]);
+            let object_text = read(&text.now, object, self.cancel)?;
+            let mut splices = act(&object_text, &path, Act::Rename(to), self.cancel)?;
+            for splice in &mut splices {
+                splice.span = splice.span.moved(owner);
+            }
+            splices
+        } else {
+            let splice = |span: &Span| Splice {
+                span: *span,
+                text: Arc::clone(&new),
+            };
+            names.old.iter().map(splice).collect()
+        };
+        let brought = Part::whole(self.seq, None);
+        let (difference, seen) = self.join(target, text, &edits, brought)?;
+        Ok(Some(Edited {
+            difference,
+            seen,
+            text: new,
+            before: cut(from),
+            which: Which::File(0),
+            member,
+        }))
+    }
+
+    /// The name of a member as it is now.
+    fn name_of(&self, at: &Place, key: Span) -> Result<String, Refused> {
+        let literal = match self.state.puts.get((key.start, key.end)) {
+            Some(put) => put.text.to_vec(),
+            None => read(&*at.container.bytes(), key, self.cancel)?,
+        };
+        Ok(decode_string(&literal).into_owned())
+    }
+
+    /// Takes edits of the text into what is pending. All of them put in what is `brought`.
+    fn join(
+        &self,
+        target: &Target,
+        text: &Text,
+        edits: &[Splice],
+        brought: Part,
+    ) -> Result<(Difference, Option<Seen>), Refused> {
+        if let (Some(own), Target::New { gap, sequence }) = (&text.own, target) {
+            let new = edited(own, edits, brought);
+            return Ok((self.with_text(*gap, *sequence, new)?, None));
+        }
+        let Joined { puts, news } = joined(text.base, &text.pieces, edits, brought);
+        let mut all = Swaps::default();
+        let mut first = None;
+        for (hull, (text, parts)) in puts {
+            let taken = self.state.taken_by(&hull);
+            let seen = self.seen_of(&taken, hull.span)?;
+            first.get_or_insert_with(|| seen.clone());
+            all.add(taken);
+            all.puts_put.push(Arc::new(Put {
+                span: hull.span,
+                text,
+                parts,
+                seq: self.seq,
+                seen,
+                tail: self.tail.holds(hull.span.start),
+            }));
+        }
+        for (part, edits) in news {
+            let new = edited(&part.new, &edits, brought);
+            all.add(self.with_text(part.gap, part.sequence, new)?);
+        }
+        Ok((all.difference(), first))
+    }
+
+    /// The bytes around a new text that takes the place of all in `taken`. Those of what
+    /// goes are compared first: nobody looks at them any more.
+    fn seen_of(&self, taken: &Difference, span: Span) -> Result<Seen, Error> {
+        if let Difference::Parts { puts, gone, slots } = taken {
+            let of_puts = puts.out.iter().map(|put| &put.seen);
+            let of_gone = gone.out.iter().map(|gone| &gone.seen);
+            let of_slots = slots.iter().map(|slots| &slots.gap.seen);
+            for seen in of_puts.chain(of_gone).chain(of_slots) {
+                seen.check(self.file, self.cancel)?;
+            }
+        }
+        Seen::around(self.file, span, self.cancel)
+    }
+
+    /// A new record gets another text.
+    fn with_text(
+        &self,
+        gap: GapKey,
+        sequence: u64,
+        (text, parts): Sourced,
+    ) -> Result<Difference, Refused> {
+        let new = New {
+            text,
+            parts,
+            seq: self.seq,
+        };
+        self.with_new(gap, sequence, Some(Arc::new(new)))
+    }
+
+    fn with_new(
+        &self,
+        gap: GapKey,
+        sequence: u64,
+        new: Option<Arc<New>>,
+    ) -> Result<Difference, Refused> {
+        let group = self.state.groups.get(gap);
+        let group = group.ok_or_else(|| no_record(sequence.to_string()))?;
+        let index = group
+            .slots
+            .iter()
+            .position(|slot| slot.sequence == sequence);
+        let index = index.ok_or_else(|| no_record(sequence.to_string()))?;
+        Ok(Difference::of_slots(SlotSwap {
+            gap: Arc::clone(&group.gap),
+            at: index,
+            out: [group.slots[index].clone()].into(),
+            put: [Slot { sequence, new }].into(),
+        }))
+    }
+
+    // ---------------------------------------------------------------- spacing
+
+    /// How a new text is spaced that begins at `at_value` in the text of a record.
+    fn style(
+        &self,
+        at: &Place,
+        target: &Target,
+        text: &Text,
+        at_value: u64,
+    ) -> Result<Style, Refused> {
+        let lead = match (self.kind, target) {
+            (FileKind::Jsonl, _) => None,
+            (FileKind::Json, Target::File { start, .. }) => {
+                Some(self.lead_in_file(&*at.container.bytes(), *start)?)
+            }
+            (FileKind::Json, Target::New { gap, sequence }) => self
+                .slot(*gap, *sequence)
+                .and_then(|(gap, ..)| gap.lead.clone()),
+        };
+        let mut style = self.style_of(at, &text.now, lead.as_deref())?;
+        // The lines of the value begin like the one on which it stands.
+        if let Style::Pretty { base, .. } = &mut style
+            && let Some(lead) = line_lead(&text.now, at_value, self.cancel)?
+        {
+            *base = String::from_utf8_lossy(&lead).into_owned();
+        }
+        Ok(style)
+    }
+
+    /// The spacing of a record. `lead` is what its line begins with, in a document.
+    fn style_of(
+        &self,
+        at: &Place,
+        record: &dyn ReadAt,
+        lead: Option<&[u8]>,
+    ) -> Result<Style, Refused> {
+        let beginning = |text: &dyn ReadAt, start: u64| {
+            let end = text.size().min(start + CHANGE_TEXT_MAX_BYTES);
+            read(text, Span::new(start, end), self.cancel)
+        };
+        let text = beginning(record, 0)?;
+        let style = Style::of(&text, lead);
+        if !tells_nothing(&text, &style)
+            || matches!((self.kind, list_of(at)), (FileKind::Jsonl, None))
+        {
+            return Ok(style);
+        }
+        let file = at.container.bytes();
+        let start = at.container.extent().span.start;
+        let list = beginning(&*file, start)?;
+        let of_list = match lead {
+            None => None,
+            Some(_) => Some(self.lead_in_file(&*file, start)?),
+        };
+        let compact = Style::Line { is_wide: false };
+        Ok(match (Style::of(&list, of_list.as_deref()), lead) {
+            // Each record on a line of its own, and nothing more.
+            (Style::Pretty { indent, .. }, _) if indent.is_empty() => compact,
+            (
+                Style::Pretty {
+                    indent, line_end, ..
+                },
+                Some(lead),
+            ) => Style::Pretty {
+                indent,
+                base: String::from_utf8_lossy(lead).into_owned(),
+                line_end,
+            },
+            (style, _) => style,
+        })
+    }
+
+    /// What the line begins with on which a record of a document starts.
+    fn lead_in_file(&self, file: &dyn ReadAt, at: u64) -> Result<Box<[u8]>, Error> {
+        if let Some(lead) = line_lead(file, at, self.cancel)? {
+            return Ok(lead);
+        }
+        // The first line. One that begins far away belongs to a document without lines.
+        if at > SEEN_MAX_BYTES {
+            return Ok(Box::default());
+        }
+        Ok(indent_of(&read(file, Span::new(0, at), self.cancel)?))
+    }
+
+    // ------------------------------------------- records that come and that go
+
+    /// Whether the records of a container are lines, and not values with commas between.
+    fn has_lines(&self, list: List) -> bool {
+        self.kind == FileKind::Jsonl && list.is_none()
+    }
+
+    /// What lies behind a record in its container.
+    fn behind(&self, at: &Place, record: u64, end: u64) -> Result<Side, Refused> {
+        let side = side_behind(&*at.container.bytes(), end, self.cancel)?;
+        let Side::Record(next) = side else {
+            return Ok(side);
+        };
+        // In a document with a syntax error it can be anything.
+        let query = Query {
+            from: At::Record(record),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: false,
+        };
+        let found = at.container.records(&query, self.cancel)?;
+        Ok(match found.records.first() {
+            Some(record) if record.start == next => side,
+            None if found.end == End::Pending => side,
+            _ => Side::Nothing,
+        })
+    }
+
+    /// The mark of a record of the file. `None` for a new one.
+    fn gone(&self, at: &Place, target: &Target) -> Result<Option<Arc<Gone>>, Refused> {
+        let Target::File { start, text, .. } = target else {
+            return Ok(None);
+        };
+        let list = list_of(at);
+        let file = at.container.bytes();
+        let (before, after) = if self.has_lines(list) {
+            (Side::Nothing, Side::Nothing)
+        } else {
+            (
+                side_before(&*file, *start, self.cancel)?,
+                self.behind(at, *start, text.end)?,
+            )
+        };
+        let span = Span::new(*start, text.end);
+        Ok(Some(Arc::new(Gone {
+            span,
+            list,
+            before,
+            after,
+            seq: self.seq,
+            seen: Seen::around(self.file, span, self.cancel)?,
+            tail: self.tail.holds(*start),
+        })))
+    }
+
+    fn delete(&self, target: &Target, gone: Option<&Arc<Gone>>) -> Result<Difference, Refused> {
+        match (target, gone) {
+            (Target::New { gap, sequence }, _) => self.with_new(*gap, *sequence, None),
+            (Target::File { .. }, Some(gone)) => {
+                let mut all = Swaps::default();
+                all.gone_put.push(Arc::clone(gone));
+                Ok(all.difference())
+            }
+            (Target::File { .. }, None) => Err(Error::Fault.into()),
+        }
+    }
+
+    /// `typed` is the text of the new record. `None`: a copy of `record`.
+    fn insert(
+        &self,
+        at: &Arc<Place>,
+        record: Option<RecordId>,
+        typed: Option<&str>,
+        sequence: u64,
+    ) -> Result<Made, Refused> {
+        let list = list_of(at);
+        if at.container.kind() == ContainerKind::Object {
+            return Err(Refused::IsObject);
+        }
+        let file = at.container.bytes();
+        let extent = at.container.extent().span;
+        if list.is_none() && self.kind == FileKind::Json {
+            let first = next_byte(&*file, extent.start, self.cancel)?;
+            if !matches!(first, Some((_, b'['))) {
+                return Err(Refused::IsOneValue);
+            }
+        }
+        // The place, and the record whose spacing the new one takes.
+        let (gap, index, beside) = match record {
+            Some(id) => {
+                let (target, number) = self.target(at, id)?;
+                match &target {
+                    Target::New { gap, sequence } => {
+                        let slot = self.slot(*gap, *sequence);
+                        let (gap, index, _) = slot.ok_or_else(|| no_record(id.to_string()))?;
+                        (gap, index + 1, Some(target))
+                    }
+                    Target::File { start, text, .. } => {
+                        (self.gap_behind(at, *start, *text, number)?, 0, Some(target))
+                    }
+                }
+            }
+            None if typed.is_none() => return Err(no_record("start".to_owned())),
+            None => {
+                let query = Query {
+                    from: At::Offset(extent.start),
+                    direction: Direction::Forward,
+                    count: 1,
+                    inclusive: true,
+                };
+                let found = at.container.records(&query, self.cancel)?;
+                let first = found
+                    .records
+                    .first()
+                    .map(|first| RecordId::File(first.start));
+                let first = first.map(|first| self.target(at, first)).transpose()?;
+                let first = first.map(|(target, _)| target);
+                (
+                    self.gap_at_start(at, extent.start, first.as_ref())?,
+                    0,
+                    first,
+                )
+            }
+        };
+        let mut is_text_shared = false;
+        let text: Arc<[u8]> = match (typed, &beside) {
+            (Some(typed), Some(beside)) => {
+                let beside = self.text_of(at, beside)?;
+                let style = self.style_of(at, &beside.now, gap.lead.as_deref())?;
+                respaced(typed, &style).map_err(Refused::NotJson)?.into()
+            }
+            (Some(typed), None) => respaced(typed, &Style::Line { is_wide: false })
+                .map_err(Refused::NotJson)?
+                .into(),
+            (None, Some(original)) => {
+                self.check_target(original)?;
+                let original = self.text_of(at, original)?;
+                check_limit(original.now.size(), DUPLICATE_MAX_BYTES)?;
+                match original.own {
+                    Some(own) => {
+                        is_text_shared = true;
+                        Arc::clone(&own.text)
+                    }
+                    None => {
+                        let whole = Span::new(0, original.now.size());
+                        let text = read(&original.now, whole, self.cancel)?;
+                        // A broken one is only replaced as a whole, or deleted.
+                        if validate(&text).is_err() {
+                            return Err(Refused::IsBroken);
+                        }
+                        text.into()
+                    }
+                }
+            }
+            (None, None) => return Err(Error::Fault.into()),
+        };
+        let new = New {
+            text: Arc::clone(&text),
+            parts: [Part::whole(self.seq, None)].into(),
+            seq: self.seq,
+        };
+        let difference = Difference::of_slots(SlotSwap {
+            gap: Arc::clone(&gap),
+            at: index,
+            out: Box::default(),
+            put: [Slot {
+                sequence,
+                new: Some(Arc::new(new)),
+            }]
+            .into(),
+        });
+        Ok(Made {
+            change: Change {
+                seq: self.seq,
+                at: Arc::clone(at),
+                list,
+                target: None,
+                record: RecordId::Inserted {
+                    after: gap.after,
+                    sequence,
+                },
+                number: gap.number,
+                reach: Reach {
+                    span: Span::new(gap.at, gap.at),
+                    new: Some(sequence),
+                },
+                before: Box::default(),
+                after: cut_bytes(&text),
+                seen: Some(gap.seen.clone()),
+                is_text_shared,
+                does: Does::Insert {
+                    gap,
+                    sequence,
+                    text,
+                    is_copy: typed.is_none(),
+                },
+            },
+            difference,
+        })
+    }
+
+    /// White space, and at most one comma. More than a little of it is not taken over.
+    fn between(&self, file: &dyn ReadAt, start: u64, end: u64) -> Result<Box<[u8]>, Error> {
+        if end - start > SEEN_MAX_BYTES {
+            return Ok(Box::default());
+        }
+        Ok(read(file, Span::new(start, end), self.cancel)?.into())
+    }
+
+    /// What stands between two records at a record: what is behind it, or else before it.
+    fn comma(&self, at: &Place, start: u64, end: u64, behind: Side) -> Result<Box<[u8]>, Refused> {
+        let file = at.container.bytes();
+        let comma = match (behind, side_before(&*file, start, self.cancel)?) {
+            (Side::Record(next), _) => self.between(&*file, end, next)?,
+            (_, Side::Record(last)) => self.between(&*file, last, start)?,
+            (_, Side::Bracket(inside)) => {
+                let space = self.between(&*file, inside, start)?;
+                [&b","[..], &space].concat().into()
+            }
+            _ => Box::default(),
+        };
+        Ok(if comma.is_empty() {
+            b",".as_slice().into()
+        } else {
+            comma
+        })
+    }
+
+    /// What the line begins with on which a record behind this comma starts.
+    fn lead_behind(
+        &self,
+        at: &Place,
+        comma: &[u8],
+        start: u64,
+    ) -> Result<Option<Box<[u8]>>, Error> {
+        if self.kind == FileKind::Jsonl {
+            return Ok(None);
+        }
+        Ok(Some(match comma.iter().rposition(|byte| *byte == b'\n') {
+            Some(line_end) => indent_of(&comma[line_end + 1..]),
+            None => self.lead_in_file(&*at.container.bytes(), start)?,
+        }))
+    }
+
+    /// The place behind a record of the file.
+    fn gap_behind(
+        &self,
+        at: &Place,
+        start: u64,
+        text: Span,
+        number: Option<u64>,
+    ) -> Result<Arc<Gap>, Refused> {
+        let key = GapKey {
+            at: text.end,
+            is_after_record: true,
+        };
+        if let Some(group) = self.state.groups.get(key) {
+            return Ok(Arc::clone(&group.gap));
+        }
+        let list = list_of(at);
+        let mut gap = Gap {
+            at: text.end,
+            list,
+            after: Some(start),
+            number,
+            before: Side::Record(text.end),
+            behind: Side::Nothing,
+            comma: Box::default(),
+            space: Box::default(),
+            lead: None,
+            seen: Seen::around(self.file, Span::new(text.end, text.end), self.cancel)?,
+            tail: self.tail.holds(start),
+        };
+        if !self.has_lines(list) {
+            gap.behind = self.behind(at, start, text.end)?;
+            gap.comma = self.comma(at, start, text.end, gap.behind)?;
+            gap.lead = self.lead_behind(at, &gap.comma, start)?;
+        }
+        Ok(Arc::new(gap))
+    }
+
+    /// The place at the start of a list. `first` is the first record of the file there.
+    fn gap_at_start(
+        &self,
+        at: &Place,
+        start: u64,
+        first: Option<&Target>,
+    ) -> Result<Arc<Gap>, Refused> {
+        let (list, file) = (list_of(at), at.container.bytes());
+        let inside = if self.has_lines(list) {
+            start
+        } else {
+            start + 1
+        };
+        let key = GapKey {
+            at: inside,
+            is_after_record: false,
+        };
+        if let Some(group) = self.state.groups.get(key) {
+            return Ok(Arc::clone(&group.gap));
+        }
+        let mut gap = Gap {
+            at: inside,
+            list,
+            after: None,
+            number: None,
+            before: Side::Bracket(inside),
+            behind: Side::Nothing,
+            comma: Box::default(),
+            space: Box::default(),
+            lead: None,
+            seen: Seen::around(self.file, Span::new(inside, inside), self.cancel)?,
+            tail: list.and_then(|start| self.tail.holds(start)),
+        };
+        if !self.has_lines(list) {
+            (gap.behind, gap.comma) = match (next_byte(&*file, inside, self.cancel)?, first) {
+                (Some((end, b']')), _) => {
+                    gap.space = self.between(&*file, inside, end)?;
+                    (Side::Bracket(end), b",".as_slice().into())
+                }
+                (Some(_), Some(Target::File { start, text, .. })) => {
+                    let behind = self.behind(at, *start, text.end)?;
+                    let comma = self.comma(at, *start, text.end, behind)?;
+                    (Side::Record(*start), comma)
+                }
+                // The index has not come to the first record, or there is a fault.
+                (Some((next, _)), _) => (Side::Record(next), b",".as_slice().into()),
+                (None, _) => (Side::Nothing, b",".as_slice().into()),
+            };
+            gap.lead = self.lead_behind(at, &gap.comma, start)?;
+        }
+        Ok(Arc::new(gap))
+    }
+
+    // ------------------------------------------------------------------ again
+
+    /// Makes a change once more on top of another state. The caller has compared the bytes
+    /// around it.
+    pub fn again(&self, change: &Change) -> Result<Option<Difference>, Refused> {
+        self.check_list(change.list)?;
+        if let Some(target) = &change.target {
+            self.check_target(target)?;
+        }
+        let edited = match (&change.does, &change.target) {
+            (Does::Set { which, text, .. }, Some(target)) => {
+                self.set_again(&change.at, target, *which, text)?
+            }
+            (Does::Replace { text }, Some(target)) => {
+                self.replace(&change.at, target, Input::Spaced(text))?
+            }
+            (Does::Rename { which, to, .. }, Some(target)) => match which {
+                Some(member) => self.rename_again(&change.at, target, *member, to)?,
+                None => self.rename_record(&change.at, target, to)?,
+            },
+            (Does::Delete { gone }, Some(target)) => {
+                return self.delete(target, gone.as_ref()).map(Some);
+            }
+            (
+                Does::Insert {
+                    gap,
+                    sequence,
+                    text,
+                    ..
+                },
+                _,
+            ) => {
+                let new = (Arc::clone(text), [Part::whole(self.seq, None)].into());
+                return self.with_text(gap.key(), *sequence, new).map(Some);
+            }
+            (_, None) => return Err(Error::Fault.into()),
+        };
+        Ok(edited.map(|edited| edited.difference))
+    }
+}
+
+/// Whether a text has no `:` and no `,` of its own.
+fn tells_nothing(text: &[u8], style: &Style) -> bool {
+    let is_compact = matches!(style, Style::Line { is_wide: false });
+    let Some(text) = std::str::from_utf8(text).ok().filter(|_| is_compact) else {
+        return false;
+    };
+    let spaced = |is_wide| respaced(text, &Style::Line { is_wide }).ok();
+    spaced(true).is_some_and(|wide| Some(wide) == spaced(false))
+}
+
+/// The parts of a [`Difference`], one after the other.
+#[derive(Default)]
+struct Swaps {
+    puts_out: Vec<Arc<Put>>,
+    puts_put: Vec<Arc<Put>>,
+    gone_out: Vec<Arc<Gone>>,
+    gone_put: Vec<Arc<Gone>>,
+    slots: Vec<SlotSwap>,
+}
+
+impl Swaps {
+    fn add(&mut self, more: Difference) {
+        if let Difference::Parts { puts, gone, slots } = more {
+            self.puts_out.extend(puts.out);
+            self.puts_put.extend(puts.put);
+            self.gone_out.extend(gone.out);
+            self.gone_put.extend(gone.put);
+            self.slots.extend(slots);
+        }
+    }
+
+    fn difference(self) -> Difference {
+        Difference::Parts {
+            puts: Swap {
+                out: self.puts_out.into(),
+                put: self.puts_put.into(),
+            },
+            gone: Swap {
+                out: self.gone_out.into(),
+                put: self.gone_put.into(),
+            },
+            slots: self.slots,
+        }
+    }
+}

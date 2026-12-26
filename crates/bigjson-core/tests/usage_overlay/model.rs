@@ -1,0 +1,871 @@
+//! A plain model of pending changes. It keeps the file as a tree of texts, without a place in
+//! any file, and makes the whole list of changes again from its start after each step.
+//!
+//! The spacing of a new text is not looked at here: no comma and no colon of these files has a
+//! space behind it, so every new text stays as compact as it was typed.
+
+use std::collections::BTreeMap;
+
+use bigjson_core::overlay::text::is_same_but_for_space;
+use bigjson_core::path::PathStep;
+use bigjson_core::scan::validate;
+
+/// Numbers by chance, the same for the same seed.
+pub struct Chance(pub u64);
+
+impl Chance {
+    pub fn below(&mut self, most: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % most.max(1) as u64) as usize
+    }
+
+    pub fn of<'a, T>(&mut self, all: &'a [T]) -> &'a T {
+        let at = self.below(all.len());
+        &all[at]
+    }
+}
+
+/// Which value it is, whatever the way to it: the text that brought it, 0 for the file or the
+/// number of a change, and its place among the values there. A value that takes the place of
+/// another one goes on being that one.
+pub type Which = (u64, u64);
+
+/// A value, or a line that is none.
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub which: Which,
+    /// Where it starts in the file. `None`: it came with a change.
+    pub start: Option<u64>,
+    /// What stands before it in a line, and behind it.
+    beside: (String, String),
+    pub body: Body,
+}
+
+#[derive(Clone, Debug)]
+pub enum Body {
+    /// Neither a list nor an object. It may be no JSON.
+    Plain(String),
+    List(Children),
+}
+
+#[derive(Clone, Debug)]
+pub struct Children {
+    pub is_object: bool,
+    pub all: Vec<Child>,
+    /// What stands between the last one and the bracket, in the file.
+    tail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    There,
+    Deleted,
+    /// Its number.
+    New(u64),
+    /// A new one that is gone.
+    Ghost(u64),
+}
+
+#[derive(Clone, Debug)]
+pub struct Child {
+    /// Where it starts in the file: at its name, if it has one.
+    pub start: Option<u64>,
+    /// What stands before it, from the bracket or the last child on, in the file. For a new
+    /// one the comma that it brings.
+    before: String,
+    /// The name as it is written, and what stands from there to the value.
+    name: Option<(String, String)>,
+    /// The name is another one.
+    pub is_renamed: bool,
+    pub node: Node,
+    pub state: State,
+}
+
+fn decoded(literal: &str) -> String {
+    bigjson_core::scan::decode_string(literal.as_bytes()).into_owned()
+}
+
+impl Child {
+    /// Whether it was in the list from the first, and was not put into it.
+    fn is_first(&self) -> bool {
+        matches!(self.state, State::There | State::Deleted)
+    }
+
+    pub fn is_shown(&self) -> bool {
+        matches!(self.state, State::There | State::New(_))
+    }
+
+    pub fn name(&self) -> Option<String> {
+        self.name.as_ref().map(|(literal, _)| decoded(literal))
+    }
+
+    /// Whether a record of the file is another one than there.
+    pub fn is_touched(&self) -> bool {
+        self.is_renamed || self.node.is_touched()
+    }
+
+    fn text(&self) -> String {
+        match &self.name {
+            Some((name, colon)) => format!("{name}{colon}{}", self.node.text()),
+            None => self.node.text(),
+        }
+    }
+}
+
+impl Children {
+    /// The text between the brackets. Each comma is looked up where it stands in the file.
+    fn text(&self) -> String {
+        let of_file: Vec<&Child> = self.all.iter().filter(|child| child.is_first()).collect();
+        let shown: Vec<(usize, &Child)> = self
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| child.is_shown())
+            .collect();
+        let lead = of_file.first().map_or("", |first| first.before.as_str());
+        if shown.is_empty() {
+            // All that lies between the brackets goes with the last one.
+            let is_empty = of_file.is_empty();
+            return if is_empty {
+                self.tail.clone()
+            } else {
+                String::new()
+            };
+        }
+        // What stands in the file behind the last record of it before this place.
+        let behind = |place: usize| {
+            let before = self.all[..place].iter().filter(|child| child.is_first());
+            let next = of_file.get(before.count());
+            next.map_or(self.tail.as_str(), |next| next.before.as_str())
+        };
+        let mut text = if of_file.is_empty() {
+            self.tail.clone()
+        } else {
+            lead.to_owned()
+        };
+        for (index, (place, child)) in shown.iter().enumerate() {
+            if let Some(&(last_place, last)) = index.checked_sub(1).map(|last| &shown[last]) {
+                // New ones that stand where records went take the place of these, and the
+                // commas around that place stay.
+                let of_file = |(_, child): &&(usize, &Child)| child.is_first();
+                let from = shown[..index].iter().rev().find(of_file);
+                let to = shown[index..].iter().find(of_file);
+                let from = from.map_or(0, |(from, _)| *from);
+                let to = to.map_or(self.all.len(), |(to, _)| *to);
+                let has_deleted = self.all[from..to]
+                    .iter()
+                    .any(|child| child.state == State::Deleted);
+                let is_after_record = self.all[..last_place].iter().any(|child| child.is_first());
+                text += match (last.is_first(), child.is_first()) {
+                    (true, true) => behind(last_place + 1),
+                    (true, false) if has_deleted => behind(last_place + 1),
+                    (_, false) => &child.before,
+                    (false, true) if has_deleted || is_after_record => behind(*place),
+                    (false, true) => &last.before,
+                };
+            }
+            text += &child.text();
+        }
+        text + &self.tail
+    }
+
+    /// The comma that a new record brings which stands behind `after`, or at the start.
+    fn comma(&self, after: Option<usize>) -> String {
+        let of_file: Vec<(usize, &Child)> = self
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(_, child)| child.is_first())
+            .collect();
+        let index = match after {
+            None => 0,
+            Some(after) => of_file
+                .iter()
+                .rposition(|(place, _)| *place <= after)
+                .unwrap_or(0),
+        };
+        let own = of_file.get(index);
+        if let Some((_, next)) = of_file.get(index + 1) {
+            next.before.clone()
+        } else if index > 0 {
+            own.map_or(String::new(), |(_, own)| own.before.clone())
+        } else {
+            format!(",{}", own.map_or("", |(_, own)| own.before.as_str()))
+        }
+    }
+}
+
+impl Node {
+    pub fn text(&self) -> String {
+        let (before, behind) = &self.beside;
+        let inside = match &self.body {
+            Body::Plain(text) => text.clone(),
+            Body::List(children) if children.is_object => format!("{{{}}}", children.text()),
+            Body::List(children) => format!("[{}]", children.text()),
+        };
+        format!("{before}{inside}{behind}")
+    }
+
+    fn is_touched(&self) -> bool {
+        let Body::List(children) = &self.body else {
+            return self.start.is_none();
+        };
+        self.start.is_none()
+            || children.all.iter().any(|child| match child.state {
+                State::There => child.is_touched(),
+                State::Deleted | State::New(_) => true,
+                State::Ghost(_) => false,
+            })
+    }
+
+    pub fn children(&self) -> Option<&Children> {
+        match &self.body {
+            Body::List(children) => Some(children),
+            Body::Plain(_) => None,
+        }
+    }
+
+    fn children_mut(&mut self) -> Option<&mut Children> {
+        match &mut self.body {
+            Body::List(children) => Some(children),
+            Body::Plain(_) => None,
+        }
+    }
+
+    /// Reads a valid text. `base` is where it starts in the file.
+    pub fn read(text: &str, base: Option<u64>, source: u64) -> Self {
+        let mut reader = Reader {
+            text,
+            at: 0,
+            base,
+            source,
+            count: 0,
+        };
+        let before = reader.space();
+        let mut node = reader.value();
+        node.beside = (before, reader.space());
+        assert_eq!(reader.at, text.len(), "{text}");
+        node
+    }
+
+    /// A line, whatever it holds.
+    fn line(text: &str, base: u64) -> Self {
+        if validate(text.as_bytes()).is_ok() {
+            return Self::read(text, Some(base), 0);
+        }
+        Self {
+            which: (0, base),
+            start: Some(base),
+            beside: Default::default(),
+            body: Body::Plain(text.to_owned()),
+        }
+    }
+
+    /// Whether there is a value with this path. Of doubled names each one counts: a path
+    /// cannot say which it means.
+    pub fn has_way(&self, path: &[PathStep]) -> bool {
+        let Some((step, rest)) = path.split_first() else {
+            return true;
+        };
+        let Some(children) = self.children() else {
+            return false;
+        };
+        let mut shown = children.all.iter().filter(|child| child.is_shown());
+        match step {
+            PathStep::Key(name) => {
+                shown.any(|child| child.name().as_ref() == Some(name) && child.node.has_way(rest))
+            }
+            PathStep::Position(position) => {
+                let child = shown.nth(*position as usize);
+                child.is_some_and(|child| !children.is_object && child.node.has_way(rest))
+            }
+        }
+    }
+
+    /// The value itself, if it is there.
+    fn find(&mut self, which: Which) -> Option<&mut Self> {
+        if self.which == which {
+            return Some(self);
+        }
+        let mut all = self.children_mut()?.all.iter_mut();
+        all.find_map(|child| child.is_shown().then(|| child.node.find(which))?)
+    }
+
+    /// The object in which it is a member.
+    fn owner_of(&mut self, which: Which) -> Option<&mut Children> {
+        let children = self.children_mut()?;
+        let is_it = |child: &Child| child.is_shown() && child.node.which == which;
+        if children.is_object && children.all.iter().any(is_it) {
+            return Some(children);
+        }
+        let mut all = children.all.iter_mut();
+        all.find_map(|child| child.is_shown().then(|| child.node.owner_of(which))?)
+    }
+
+    /// The value that a path leads to.
+    fn follow(&mut self, path: &[PathStep]) -> Option<&mut Self> {
+        let Some((step, rest)) = path.split_first() else {
+            return Some(self);
+        };
+        let children = self.children_mut()?;
+        let is_object = children.is_object;
+        let mut shown = children.all.iter_mut().filter(|child| child.is_shown());
+        let child = match step {
+            PathStep::Key(name) if is_object => {
+                shown.rfind(|child| child.name().as_ref() == Some(name))
+            }
+            PathStep::Position(position) if !is_object => shown.nth(*position as usize),
+            _ => None,
+        };
+        child?.node.follow(rest)
+    }
+}
+
+struct Reader<'t> {
+    text: &'t str,
+    at: usize,
+    base: Option<u64>,
+    source: u64,
+    /// Values that have started.
+    count: u64,
+}
+
+impl Reader<'_> {
+    fn space(&mut self) -> String {
+        let rest = &self.text[self.at..];
+        let end = rest.len() - rest.trim_start_matches([' ', '\t', '\n', '\r']).len();
+        self.at += end;
+        rest[..end].to_owned()
+    }
+
+    fn start(&self) -> Option<u64> {
+        self.base.map(|base| base + self.at as u64)
+    }
+
+    fn plain(&mut self) -> String {
+        let rest = &self.text[self.at..];
+        let end = if let Some(inside) = rest.strip_prefix('"') {
+            // No text here has an escaped quote.
+            inside.find('"').expect("a text ends") + 2
+        } else {
+            rest.find([' ', '\t', '\n', '\r', ',', ']', '}', ':'])
+                .unwrap_or(rest.len())
+        };
+        self.at += end;
+        rest[..end].to_owned()
+    }
+
+    fn value(&mut self) -> Node {
+        let start = self.start();
+        let which = (self.source, start.unwrap_or(self.count));
+        self.count += 1;
+        let is_object = self.text[self.at..].starts_with('{');
+        if !is_object && !self.text[self.at..].starts_with('[') {
+            return Node {
+                which,
+                start,
+                beside: Default::default(),
+                body: Body::Plain(self.plain()),
+            };
+        }
+        self.at += 1;
+        let mut all = Vec::new();
+        let mut before = self.space();
+        let tail = loop {
+            match self.text.as_bytes()[self.at] {
+                b']' | b'}' => break before,
+                b',' => {
+                    self.at += 1;
+                    before = format!("{before},{}", self.space());
+                }
+                _ => {
+                    let start = self.start();
+                    let name = is_object.then(|| {
+                        let name = self.plain();
+                        let mut colon = self.space();
+                        self.at += 1;
+                        colon = format!("{colon}:{}", self.space());
+                        (name, colon)
+                    });
+                    all.push(Child {
+                        start,
+                        before: std::mem::take(&mut before),
+                        name,
+                        is_renamed: false,
+                        node: self.value(),
+                        state: State::There,
+                    });
+                    before = self.space();
+                }
+            }
+        };
+        self.at += 1;
+        Node {
+            which,
+            start,
+            beside: Default::default(),
+            body: Body::List(Children {
+                is_object,
+                all,
+                tail,
+            }),
+        }
+    }
+}
+
+/// A record in a container, as a change names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Id {
+    File(u64),
+    New(u64),
+}
+
+/// Where a container starts. `None` is the file.
+pub type List = Option<u64>;
+
+#[derive(Clone, Debug)]
+pub enum Doing {
+    Set(Vec<PathStep>, String),
+    Rename(Vec<PathStep>, String),
+    Replace(String),
+    /// The number and the text of the new record.
+    Insert(u64, String),
+    /// The same, and it takes the text of the record.
+    Duplicate(u64),
+    Delete,
+}
+
+#[derive(Clone, Debug)]
+pub struct Change {
+    /// The value that a path led to when the change was made.
+    pub which: Option<Which>,
+    pub seq: u64,
+    pub list: List,
+    pub record: Option<Id>,
+    pub doing: Doing,
+}
+
+/// How a change is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    First,
+    /// On top of other changes than at first. A path is not followed again: a change belongs
+    /// to the value that it has changed.
+    Again,
+    /// Only the place of its record.
+    Reverted,
+}
+
+/// Why a change does nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Not {
+    Deleted,
+    ListGone,
+    NoRecord,
+    Broken,
+    NameTaken,
+    IsObject,
+    /// It would change the spacing only.
+    Same,
+}
+
+/// The file with some changes.
+#[derive(Clone, Debug)]
+pub struct Model {
+    /// The file as a list of its records.
+    pub root: Children,
+    has_lines: bool,
+}
+
+impl Model {
+    pub fn lines(text: &str) -> Self {
+        let mut at = 0;
+        let lines = text.split_inclusive('\n').map(|line| {
+            let start = at;
+            at += line.len() as u64;
+            let line = line.strip_suffix('\n').unwrap_or(line);
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            Child {
+                start: Some(start),
+                before: String::new(),
+                name: None,
+                is_renamed: false,
+                node: Node::line(line, start),
+                state: State::There,
+            }
+        });
+        Self {
+            root: Children {
+                is_object: false,
+                all: lines.collect(),
+                tail: String::new(),
+            },
+            has_lines: true,
+        }
+    }
+
+    pub fn document(text: &str) -> Self {
+        let Body::List(root) = Node::read(text, Some(0), 0).body else {
+            panic!("the root is a list or an object");
+        };
+        Self {
+            root,
+            has_lines: false,
+        }
+    }
+
+    /// All containers of the file, with the way to each: the record of the file, and the
+    /// steps in it.
+    pub fn containers(&self) -> BTreeMap<u64, (u64, Vec<PathStep>)> {
+        fn go(
+            node: &Node,
+            record: u64,
+            steps: &mut Vec<PathStep>,
+            all: &mut BTreeMap<u64, (u64, Vec<PathStep>)>,
+        ) {
+            let Some(children) = node.children() else {
+                return;
+            };
+            all.insert(
+                node.start.expect("it is in the file"),
+                (record, steps.clone()),
+            );
+            for (at, child) in children.all.iter().enumerate() {
+                // A path does not lead to the first of doubled names.
+                let name = child.name();
+                let is_last = children.all[at + 1..].iter().all(|one| one.name() != name);
+                let step = match name {
+                    Some(_) if !is_last => continue,
+                    Some(name) => PathStep::Key(name),
+                    None => PathStep::Position(at as u64),
+                };
+                steps.push(step);
+                go(&child.node, record, steps, all);
+                steps.pop();
+            }
+        }
+        let mut all = BTreeMap::new();
+        for child in &self.root.all {
+            let record = child.start.expect("it is in the file");
+            go(&child.node, record, &mut Vec::new(), &mut all);
+        }
+        all
+    }
+
+    /// The container that starts there, and whether a record around it is marked deleted.
+    /// `None`: a value around it is another one.
+    pub fn list(&self, list: List) -> Option<(&Children, bool)> {
+        fn go(children: &Children, start: u64) -> Option<(&Children, bool)> {
+            children.all.iter().find_map(|child| {
+                let inside = child.node.children()?;
+                let (found, is_deleted) = if child.node.start == Some(start) {
+                    (inside, false)
+                } else {
+                    go(inside, start)?
+                };
+                Some((found, is_deleted || child.state == State::Deleted))
+            })
+        }
+        match list {
+            None => Some((&self.root, false)),
+            Some(start) => go(&self.root, start),
+        }
+    }
+
+    fn list_mut(&mut self, list: List) -> Option<&mut Children> {
+        fn go(children: &mut Children, start: u64) -> Option<&mut Children> {
+            children.all.iter_mut().find_map(|child| {
+                let is_it = child.node.start == Some(start);
+                let inside = child.node.children_mut()?;
+                if is_it {
+                    Some(inside)
+                } else {
+                    go(inside, start)
+                }
+            })
+        }
+        match list {
+            None => Some(&mut self.root),
+            Some(start) => go(&mut self.root, start),
+        }
+    }
+
+    /// Makes a change, or says why not. The answer is the value to which its path leads.
+    pub fn make(&mut self, change: &Change, how: How) -> Result<Option<Which>, Not> {
+        let is_reverted = how == How::Reverted;
+        let has_lines = change.list.is_none() && self.has_lines;
+        let is_deleted = self.list(change.list).ok_or(Not::ListGone)?.1;
+        if is_deleted && !is_reverted {
+            return Err(Not::Deleted);
+        }
+        let list = self.list_mut(change.list).ok_or(Not::ListGone)?;
+        if list.is_object && matches!(change.doing, Doing::Insert(..) | Doing::Duplicate(_)) {
+            return Err(Not::IsObject);
+        }
+        let place = change.record.map(|record| {
+            list.all
+                .iter()
+                .position(|child| match (record, child.state) {
+                    (Id::File(start), _) => child.start == Some(start),
+                    (Id::New(number), State::New(own)) => number == own,
+                    (Id::New(number), State::Ghost(own)) => {
+                        number == own && matches!(change.doing, Doing::Insert(..))
+                    }
+                    _ => false,
+                })
+        });
+        let place = match place {
+            Some(None) => return Err(Not::NoRecord),
+            Some(Some(place)) => Some(place),
+            None => None,
+        };
+        let (number, text) = match &change.doing {
+            Doing::Insert(number, text) => (*number, text.clone()),
+            Doing::Duplicate(number) => {
+                let original = &list.all[place.ok_or(Not::NoRecord)?];
+                if original.state == State::Deleted {
+                    return Err(Not::Deleted);
+                }
+                let text = original.node.text();
+                if validate(text.as_bytes()).is_err() {
+                    return Err(Not::Broken);
+                }
+                (*number, text)
+            }
+            _ => return Self::edit(list, place.ok_or(Not::NoRecord)?, change, how),
+        };
+        let comma = if has_lines {
+            String::new()
+        } else {
+            list.comma(place)
+        };
+        let node = Node::read(&text, None, change.seq);
+        let new = Child {
+            start: None,
+            before: comma,
+            name: None,
+            is_renamed: false,
+            node,
+            state: if is_reverted {
+                State::Ghost(number)
+            } else {
+                State::New(number)
+            },
+        };
+        list.all.insert(place.map_or(0, |place| place + 1), new);
+        Ok(None)
+    }
+
+    fn edit(
+        list: &mut Children,
+        place: usize,
+        change: &Change,
+        how: How,
+    ) -> Result<Option<Which>, Not> {
+        if list.all[place].state == State::Deleted {
+            return Err(Not::Deleted);
+        }
+        if let (Doing::Rename(path, to), true) = (&change.doing, list.is_object)
+            && path.is_empty()
+        {
+            let from = list.all[place].name().ok_or(Not::NoRecord)?;
+            rename(list, &from, to)?;
+            return Ok(None);
+        }
+        let child = &mut list.all[place];
+        let is_valid = validate(child.node.text().as_bytes()).is_ok();
+        let put = |node: &mut Node, text: &str, is_valid: bool| {
+            let is_same =
+                is_valid && is_same_but_for_space(node.text().as_bytes(), text.as_bytes());
+            if is_same && how == How::First {
+                return Err(Not::Same);
+            }
+            // What stands beside the value in its line stays, and it goes on being that value.
+            let beside = std::mem::take(&mut node.beside);
+            let which = node.which;
+            *node = Node::read(text, None, change.seq);
+            node.which = which;
+            if is_valid {
+                node.beside = beside;
+            }
+            Ok(Some(which))
+        };
+        // The value that is changed, or the member whose name is.
+        let mut value = |path: &[PathStep]| {
+            if how == How::Again {
+                return change.which.ok_or(Not::NoRecord);
+            }
+            if path.is_empty() {
+                return Err(Not::NoRecord);
+            }
+            if !is_valid {
+                return Err(Not::Broken);
+            }
+            Ok(child.node.follow(path).ok_or(Not::NoRecord)?.which)
+        };
+        match &change.doing {
+            Doing::Set(path, text) => {
+                let which = value(path)?;
+                put(child.node.find(which).ok_or(Not::NoRecord)?, text, true)
+            }
+            Doing::Rename(path, to) => {
+                let which = value(path)?;
+                let owner = child.node.owner_of(which).ok_or(Not::NoRecord)?;
+                let mut all = owner.all.iter();
+                let from = all.find(|child| child.node.which == which);
+                let from = from.and_then(Child::name).ok_or(Not::NoRecord)?;
+                rename(owner, &from, to)?;
+                Ok(Some(which))
+            }
+            Doing::Replace(text) => put(&mut child.node, text, is_valid),
+            _ => {
+                child.state = match child.state {
+                    State::New(number) => State::Ghost(number),
+                    _ => State::Deleted,
+                };
+                Ok(None)
+            }
+        }
+    }
+}
+
+fn rename(object: &mut Children, from: &str, to: &str) -> Result<(), Not> {
+    if from == to {
+        return Err(Not::Same);
+    }
+    let shown = || |child: &&mut Child| child.is_shown();
+    if object
+        .all
+        .iter_mut()
+        .filter(shown())
+        .any(|child| child.name().as_deref() == Some(to))
+    {
+        return Err(Not::NameTaken);
+    }
+    for child in object.all.iter_mut().filter(shown()) {
+        if child.name().as_deref() == Some(from)
+            && let Some((literal, _)) = &mut child.name
+        {
+            *literal = format!("\"{to}\"");
+            child.is_renamed = true;
+        }
+    }
+    Ok(())
+}
+
+/// What the user has done, as the model keeps it: the changes that count, and those that
+/// were reverted, which still hold the places of their records.
+#[derive(Clone, Debug, Default)]
+pub struct Steps {
+    pub changes: Vec<Change>,
+    pub reverted: Vec<Change>,
+}
+
+impl Steps {
+    /// The file with all changes, from the first one on. Those without a target rest.
+    pub fn over(&self, file: &Model) -> Model {
+        let mut all: Vec<(&Change, How)> =
+            self.changes.iter().map(|one| (one, How::Again)).collect();
+        all.extend(self.reverted.iter().map(|one| (one, How::Reverted)));
+        all.sort_by_key(|(change, _)| change.seq);
+        let mut model = file.clone();
+        for (change, how) in all {
+            let _ = model.make(change, how);
+        }
+        model
+    }
+
+    pub fn revert(&mut self, seq: u64) {
+        let of = |change: &Change| match change.doing {
+            Doing::Insert(number, _) => Some(number),
+            _ => None,
+        };
+        let number = self
+            .changes
+            .iter()
+            .find(|change| change.seq == seq)
+            .and_then(of);
+        let goes = |change: &Change| {
+            let is_edit = !matches!(change.doing, Doing::Insert(..));
+            let is_of_it = number.is_some() && change.record == number.map(Id::New);
+            change.seq == seq || is_edit && is_of_it
+        };
+        let gone = self
+            .changes
+            .iter()
+            .filter(|one| goes(one) && of(one).is_some());
+        let gone: Vec<Change> = gone.cloned().collect();
+        self.reverted.extend(gone);
+        self.changes.retain(|change| !goes(change));
+    }
+}
+
+/// A file by chance. Doubled names, empty lists, white space around all but behind a comma
+/// or a colon no space, and in lines some that are broken or empty.
+pub fn file(chance: &mut Chance, is_document: bool) -> String {
+    let mut text = String::new();
+    if is_document {
+        let is_object = chance.below(3) == 0;
+        container(chance, 0, is_object, &mut text);
+        return text;
+    }
+    let line_end = *chance.of(&["\n", "\n", "\r\n"]);
+    let lines = 1 + chance.below(4);
+    for line in 0..lines {
+        match chance.below(12) {
+            0 => {}
+            1 => text += "{\"a\":1,}",
+            2 => text += "1 2",
+            3 => {
+                text += " ";
+                value(chance, 0, &mut text);
+                text += "\t";
+            }
+            _ => value(chance, 0, &mut text),
+        }
+        let is_last = line + 1 == lines;
+        // An empty line without an end is none.
+        if !is_last || text.ends_with('\n') || chance.below(2) == 0 {
+            text += line_end;
+        }
+    }
+    text
+}
+
+pub const NAMES: [&str; 5] = ["a", "b", "c", "\\u0061", "long name"];
+
+fn space(chance: &mut Chance, text: &mut String) {
+    *text += chance.of(&["", "", "", "\t", "\t\t"]);
+}
+
+fn value(chance: &mut Chance, depth: usize, text: &mut String) {
+    match chance.below(if depth < 3 { 6 } else { 2 }) {
+        0 => *text += chance.of(&["\"x, y\"", "null", "true", "\"\""]),
+        1 => *text += &chance.below(100).to_string(),
+        kind => container(chance, depth, kind < 4, text),
+    }
+}
+
+fn container(chance: &mut Chance, depth: usize, is_object: bool, text: &mut String) {
+    text.push(if is_object { '{' } else { '[' });
+    space(chance, text);
+    for at in 0..chance.below(5) {
+        if at > 0 {
+            *text += chance.of(&["", "", " ", "\t"]);
+            text.push(',');
+            space(chance, text);
+        }
+        if is_object {
+            *text += &format!("\"{}\"", chance.of(&NAMES));
+            space(chance, text);
+            text.push(':');
+            space(chance, text);
+        }
+        value(chance, depth + 1, text);
+        space(chance, text);
+    }
+    text.push(if is_object { '}' } else { ']' });
+}
