@@ -1677,7 +1677,7 @@ describe.each([
       play();
       await check();
     }
-    expect(changes.length).toBeGreaterThan(5);
+    expect(undo.length).toBeGreaterThan(5);
     const made = [changes, model] as const;
     await tab.ask('change.discard', { file: 1 });
     changes = [];

@@ -537,7 +537,7 @@ it('save as moves the file', async () => {
   const saveAs = (path: string, overwrite = false) => tab.ask('save.as', { file: 1, path, overwrite });
   for (const [path, reason] of [
     ['/test.jsonl', refusal('write_failed', 'This is the path of the file itself. Use Save.')],
-    ['/b.jsonl', refusal('write_failed', 'b.jsonl is open in bigjson. Choose another name.')],
+    ['/b.jsonl', refusal('write_failed', 'b.jsonl is open here. Choose another name.')],
     ['/c.jsonl', refusal('exists', 'c.jsonl exists')],
     ['/none/c.jsonl', refusal('write_failed')],
     ['c.jsonl', refusal('write_failed')],
