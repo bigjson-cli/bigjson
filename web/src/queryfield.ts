@@ -2,8 +2,10 @@
 // completion list. What a text means, only the server knows, and whoever makes the
 // field asks it.
 import { CompletionList, cut, replaceText } from './completion.ts';
-import { h } from './dom.ts';
+import { h, say } from './doors.ts';
 import type { ExportFormat, QueryAnalyzeAnswer, TextRange } from './protocol/index.ts';
+import { data, told } from './text.ts';
+import * as filterBar from './texts/filter_bar.ts';
 
 /** So long an unfinished query is not yet called an error, as in the filter bar. */
 const PATIENCE = 800;
@@ -17,8 +19,6 @@ const SHOWN_MESSAGE = 300;
 /** The lines that the field shows. */
 const ROWS_MIN = 6;
 const ROWS_MAX = 14;
-
-const PLACEHOLDER = 'Optional: what to make of each record, such as $.map(r => ({id: r.id}))';
 
 export interface QueryField {
   /** Label, input, coloured copy and the line for the error. */
@@ -64,7 +64,7 @@ export function queryField(options: {
   const { analyze, changed } = options;
   let { format } = options;
   const area = h('textarea.query-area', {
-    ...{ id: 'export-query', placeholder: PLACEHOLDER, wrap: 'off', spellcheck: false },
+    ...{ id: 'export-query', placeholder: filterBar.queryPlaceholder, wrap: 'off', spellcheck: false },
     ...{ autocomplete: 'off', autocapitalize: 'off', 'aria-multiline': 'true' },
   });
   // As a property it is true or false, and any text counts as true.
@@ -73,7 +73,7 @@ export function queryField(options: {
   const copy = h('pre.query-copy', { 'aria-hidden': 'true' });
   const box = h('div.query-lines', {}, copy, area);
   const line = h('p.query-error', { role: 'alert', hidden: true });
-  const label = h('label', { htmlFor: area.id }, 'Query');
+  const label = h('label', { htmlFor: area.id }, filterBar.queryLabel);
   const el = h('div.query-edit', {}, h('div.query-head', {}, label), box, line);
   const listeners = new AbortController();
   const { signal } = listeners;
@@ -178,7 +178,7 @@ export function queryField(options: {
       // What is wrong can be a part of a token, and the tokens may not be known yet.
       const edge = [marked?.start, marked?.end].find((at) => at !== undefined && at > done && at < to);
       const end = edge ?? to;
-      const span = h('span', {}, text.slice(done, end));
+      const span = h('span', {}, data(text.slice(done, end)));
       span.className = type;
       if (marked && done >= marked.start && done < marked.end) span.classList.add('wrong');
       parts.push(span);
@@ -211,8 +211,8 @@ export function queryField(options: {
     const show = () => {
       const { message, at } = wrong;
       const place = at && lineAndColumn(text, at.start);
-      const where = place ? ` (line ${place.line}, column ${place.column})` : '';
-      line.textContent = printable(cut(message, SHOWN_MESSAGE)) + where;
+      const said = printable(cut(message, SHOWN_MESSAGE));
+      say(line, place ? filterBar.atLineColumn(place.column, place.line, said) : told(said));
       line.hidden = false;
       box.classList.add('invalid');
       shown = about;
@@ -236,7 +236,7 @@ export function queryField(options: {
     clearTimeout(timer);
     shown = null;
     line.hidden = true;
-    line.textContent = '';
+    say(line, '');
     box.classList.remove('invalid');
   }
 

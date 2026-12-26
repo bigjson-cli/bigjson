@@ -5,6 +5,7 @@ pub mod banners;
 pub mod common;
 pub mod dropping;
 pub mod files;
+pub mod filter_bar;
 pub mod json;
 pub mod paths;
 pub mod terminal;
