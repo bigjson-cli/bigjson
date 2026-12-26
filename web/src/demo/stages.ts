@@ -15,7 +15,14 @@ import type {
 import { belowOf, counterpartOf, wayTo } from '../stages.ts';
 import { type Condition, compile } from './evaluate.ts';
 import { Refusal } from './handler.ts';
-import { FILTER_BYTES, STAGE_DEPTH, STAGE_NAME_CHARS, STAGE_TEXTS_BYTES, STAGES } from './limits.ts';
+import {
+  FILTER_BYTES,
+  STAGE_DEPTH,
+  STAGE_NAME_CHARS,
+  STAGE_TEXTS_BYTES,
+  STAGES,
+  TESTED_BYTES,
+} from './limits.ts';
 import { type Node, parse, QueryError, tokenize } from './query.ts';
 import type { DemoFile, DemoServer } from './server.ts';
 import { utf8Length } from './text.ts';
@@ -303,15 +310,12 @@ export function conditionOf(text: string, within: readonly StageFilter[]): Condi
 
 // --------------------------------------------------------------- a chain as text
 
-/** Largest record that is tested: TESTED_RECORD_MAX_BYTES. */
-const TESTED_BYTES = 64 * 1024 * 1024;
-
 /** What stands anywhere in a test: `Uses` in `crates/bigjson-core/src/cond/program.rs`. */
 interface Uses {
   path: boolean;
   /** `$valid`, `$raw` or a text search. */
   content: boolean;
-  /** `$line` or `$bytes`, which are known without the content. */
+  /** `$line`, `$bytes` or `$key`, which are known without the content. */
   place: boolean;
 }
 
@@ -428,8 +432,8 @@ function note(node: Node, isValue: boolean, uses: Uses): void {
       uses.path = true;
       break;
     case 'meta':
-      if (node.name === 'line' || node.name === 'bytes') uses.place = true;
-      else uses.content = true;
+      if (node.name === 'valid' || node.name === 'raw') uses.content = true;
+      else uses.place = true;
       break;
     case 'call':
       // The second argument of `any`, `all` and `count` is a condition.

@@ -3,12 +3,32 @@
 // outputs of a JavaScript engine.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { QueryError, tokensOf } from '../src/demo/queries/lexer.ts';
+import { QueryError, tokensOf, wellFormed } from '../src/demo/queries/lexer.ts';
+import { numberOf } from '../src/demo/queries/number.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
 import { readPattern } from '../src/demo/queries/pattern.ts';
-import { type ExportSettings, openExport, type QueryRecord, write } from '../src/demo/queries/run.ts';
+import {
+  type ExportSettings,
+  openExport,
+  type QueryRecord,
+  stepsOf,
+  write,
+} from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
 import { cases, type QueryCase, readSpec } from './queries/cases.ts';
+
+// As they are, and their calls are counted.
+vi.mock('../src/demo/queries/number.ts', async (original) => {
+  const all = await original<typeof import('../src/demo/queries/number.ts')>();
+  return { ...all, numberOf: vi.fn(all.numberOf) };
+});
+vi.mock('../src/demo/queries/lexer.ts', async (original) => {
+  const all = await original<typeof import('../src/demo/queries/lexer.ts')>();
+  return { ...all, wellFormed: vi.fn(all.wellFormed) };
+});
+
+/** The time of vitest for tests that calculate: long, because other jobs can run beside them. */
+const PATIENCE = 60_000;
 
 const isTable = ({ format }: Pick<QueryCase, 'format'>) => format === 'csv' || format === 'tsv';
 const shown = (query: string) => query.slice(0, 200);
@@ -550,6 +570,36 @@ function examplesOf(heading: string): { record: string; expression: string; give
   });
 }
 
+/** The members of the record of the test of the program that counts what each operation costs. */
+function worstRecord(bytes: number): Record<string, string | number> {
+  const x = 'x'.repeat(bytes - 2);
+  const y = 'y'.repeat(bytes / 2 - 1);
+  const digits = '7'.repeat(bytes);
+  const blanks = ' '.repeat(bytes);
+  const ones = Array(bytes / 2 - 1)
+    .fill('1')
+    .join();
+  const members = (last: number) => {
+    const named = Array.from({ length: bytes / 16 }, (_, at) => `"m${at}":1,`);
+    return `{${named.join('')}"last":${last}}`;
+  };
+  const parts = {
+    ...{
+      n: bytes / 2,
+      s: `"${x}"`,
+      e: `"${x}\\u0061"`,
+      f: `"${x}\\u0062"`,
+      l: `[${ones},1]`,
+      k: `[${ones},2]`,
+    },
+    distinct: `[${Array.from({ length: bytes / 16 }, (_, at) => at).join()}]`,
+    ...{ o: members(1), p: members(2), b: `[${blanks} 1]`, c: `[${blanks}1]` },
+    ...{ d: `1.${digits}1`, d2: `1.${digits}2`, deep: `[${'['.repeat(bytes / 2)}${']'.repeat(bytes / 2)}]` },
+    ...{ w: `{"${y}a": 1, "${y}b": 2}`, we: `{"${y}\\u0061": 1}` },
+  };
+  return parts;
+}
+
 describe('running', () => {
   it('every case gives its result', () => {
     const those = cases.filter(({ error }) => !error);
@@ -634,11 +684,8 @@ describe('running', () => {
     }
   });
 
-  // These end by the limits of steps and of outputs, and not by a clock. The time of vitest is
-  // long, because other jobs can run beside: alone each takes a few milliseconds, or a second
-  // when it uses all of its steps. Without its limit none of them would end.
-  const PATIENCE = 60_000;
-
+  // These end by the limits of steps and of outputs, and not by a clock. Alone each takes a few
+  // milliseconds, or a second when it uses all of its steps. Without its limit none would end.
   it(
     'a query that never ends is stopped',
     () => {
@@ -713,12 +760,6 @@ describe('running', () => {
     ],
     ['the same in the query', `$.map(r => 1.${'0'.repeat(200_000)}1 > r)`, '1', 'false'],
     [
-      'a long number',
-      '$.map(r => r.l.map(x => r.n > x).length)',
-      `{"n":${'1'.repeat(2_000_000)},"l":${listOf(20_000, Number)}}`,
-      '20000',
-    ],
-    [
       'the size of a record',
       '$.map(r => r.map(x => $bytes).length)',
       listOf(10_000, () => 'a'.repeat(100)),
@@ -738,6 +779,20 @@ describe('running', () => {
     PATIENCE,
   );
 
+  it('a number and a text of the record are read once', () => {
+    const count = 1_000;
+    const record = `{"n":${'7'.repeat(50)},"e":"a\\u0062","l":${listOf(count, () => 0)}}`;
+    const { calls: numbers } = vi.mocked(numberOf).mock;
+    numbers.length = 0;
+    expect(made('$.map(r => r.l.map(x => r.n > 5).length)', record)).toBe(`${count}\n`);
+    // Each round compares it, and all rounds have its value from the first one.
+    expect(numbers.filter(([text]) => text.startsWith('77'))).toHaveLength(1);
+    const { calls: texts } = vi.mocked(wellFormed).mock;
+    texts.length = 0;
+    expect(made('$.map(r => r.l.map(x => r.e == "c").length)', record)).toBe(`${count}\n`);
+    expect(texts.filter(([text]) => text === 'ab')).toHaveLength(1);
+  });
+
   it('a search without room fails for its record alone', () => {
     const records = recordsOf([`"${'ab'.repeat(5_000_000)}"`, '"ab"']);
     const found = write(records, { format: 'jsonl', query: '$.map(r => /^(a|b)*$/.test(r))' });
@@ -756,6 +811,66 @@ describe('running', () => {
       firstFailed: 3,
     });
   });
+
+  it('words of the record and small texts cost what they do in the program', () => {
+    const steps = (body: string) =>
+      stepsOf(`$.map(r => ${body})`, '{"b":true,"n":null,"l":[true,false,null]}');
+    // What the program counts. The contract test compares both at the limit.
+    expect(['r.b', 'r.n', 'true', '[r.b, r.n]'].map((body) => steps(`JSON.stringify(${body})`))).toEqual([
+      8, 8, 5, 14,
+    ]);
+    expect(steps('JSON.parse(JSON.stringify([]))') - steps('JSON.stringify([])')).toBe(3);
+  });
+
+  it(
+    'every operation costs what it costs in the program',
+    () => {
+      // The table of the program, which its own test holds to the exact steps.
+      const file = new URL('../../crates/bigjson-core/src/query/run/tests.rs', import.meta.url);
+      const program = readFileSync(file, 'utf8');
+      const partOf = (start: string) => program.split(`\nconst ${start}: `)[1]?.split('\n];\n')[0] ?? '';
+      const text = String.raw`"((?:[^"\\]|\\.)*)"`;
+      const plain = (rust = '') =>
+        rust.replace(/\\(?:u\{(\w+)\}|(.))/g, (_, code: string, char: string) =>
+          code ? String.fromCodePoint(Number.parseInt(code, 16)) : char,
+        );
+      const values = [
+        ...partOf('WORST_VALUES').matchAll(RegExp(`\\(\\s*${text},\\s*${text},?\\s*\\)`, 'g')),
+      ].map(([, name, value]) => ({ name: plain(name), value: plain(value) }));
+      const operations = [
+        ...partOf('OPERATIONS').matchAll(
+          RegExp(`\\(\\s*${text},\\s*\\w+(?:\\(\\d\\))?,\\s*(\\d+),\\s*\\d+,?\\s*\\)`, 'g'),
+        ),
+      ].map(([, body, steps]) => ({ body: plain(body), steps: Number(steps) }));
+      expect([values.length, operations.length]).toEqual([34, 269]);
+
+      const parts = worstRecord(16 * 1024);
+      const roundOf = (body: string) => {
+        const used = values.filter(({ name }) => RegExp(`v\\.${name}(?![a-zA-Z0-9])`).test(body));
+        const first = used.map(({ name, value }) => `${name}: ${value}, `).join('');
+        // Only what the operation needs: reading the rest would take most of the time.
+        const needed = Object.entries(parts).filter(([name]) => RegExp(`r\\.${name}\\b`).test(first));
+        const record = `{${needed.map(([name, value]) => `"${name}": ${value}`).join(', ')}}`;
+        const spent = (rounds: string) =>
+          stepsOf(`$.map(r => ({${first}})).map(v => [${rounds}].map(x => [${body}].length).length)`, record);
+        // The loop and its list take 8.
+        return (spent('1, 1, 1') - spent('1')) / 2 - 8;
+      };
+      // The reference, 14.1, lets the demo count some in its own way. A search is left out: the
+      // engine of the browser can take for ever for one that the program does at once.
+      const others = operations.filter(({ body }) =>
+        /^JSON\.parse|^Number\(v\.(?!d\b)|^is\(.*"(?:email|uuid|date|date-time|ipv4|url|int|numeric|json)"\)$/.test(
+          body,
+        ),
+      );
+      const same = operations.filter((one) => !others.includes(one) && !one.body.includes('.test('));
+      expect([same.length, others.length]).toEqual([247, 17]);
+      const found = (those: typeof operations) => those.map((one) => ({ ...one, demo: roundOf(one.body) }));
+      expect(found(same).filter(({ steps, demo }) => demo !== steps)).toEqual([]);
+      expect(found(others).filter(({ steps, demo }) => demo < steps)).toEqual([]);
+    },
+    PATIENCE,
+  );
 
   it('the name of a record is there', () => {
     const records = [{ text: '{ "a": 1 }', number: 7, key: 'é "x"' }];
@@ -786,6 +901,12 @@ describe('running', () => {
         code: 'bad_request',
         message: 'The value must be JSON: text needs double quotes',
       }),
+    );
+    // As long as a query may be, and one byte more: two for each letter.
+    const long = (more: string) => ({ value: `"${'é'.repeat(128 * 1024 - 1)}${more}"` });
+    expect(() => openExport({ format: 'jsonl', query: '$.map(r => r)', missing: long('') })).not.toThrow();
+    expect(() => openExport({ format: 'jsonl', query: '$.map(r => r)', missing: long('a') })).toThrow(
+      expect.objectContaining({ code: 'bad_request', message: 'This value is too long' }),
     );
     // Also when there is no query, for which it says nothing.
     for (const format of ['jsonl', 'json', 'csv'] as const) {
