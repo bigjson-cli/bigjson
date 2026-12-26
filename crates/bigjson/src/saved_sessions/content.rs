@@ -993,12 +993,13 @@ fn drop_names(state: &mut State, context: Context) {
         .retain(|named| used.contains(&(&named.file, &named.container)));
 }
 
-/// Drops places from a view until it takes at most so many bytes as JSON. Gives the files and
-/// lists of those that went.
+/// Makes a view take at most so many bytes as JSON: for a message, not for the state.
 ///
-/// For a message, not for the state. So the order is another one: a page can ask for the
-/// stages of a list, and not for the filter and the place in it. Places with stages go first,
-/// but the list that a file shows after the other ones, and the file on the screen last.
+/// First the filters and names of stages are left out, of the file on the screen last. A page
+/// can ask for them, and not for where the stages were left, so that stays: a stage of the
+/// view without a text is one of which the page has to ask for the tree. Only when that is
+/// not enough, places go, from the end, and the file on the screen last again. Gives the files
+/// and lists of those.
 pub(crate) fn hold_view(view: &mut SessionView, most: usize) -> HashSet<(String, ContainerPath)> {
     let mut over = Over {
         bytes: length_of(view).saturating_sub(most),
@@ -1007,26 +1008,48 @@ pub(crate) fn hold_view(view: &mut SessionView, most: usize) -> HashSet<(String,
     if over.is_none() {
         return HashSet::new();
     }
+    let is_active = |place: &SessionPlace| view.active.as_ref() == Some(&place.file);
+    let first = view.places.iter().position(is_active);
+    let places = view.places.iter().enumerate().rev();
+    let mut order: Vec<_> = places.map(|(at, place)| (at, is_active(place))).collect();
+    // From the end, and the order among equal ones stays.
+    order.sort_by_key(|(at, is_active)| (*is_active, Some(*at) == first));
+    for (at, _) in order {
+        if over.is_none() {
+            return HashSet::new();
+        }
+        leave_out_texts(&mut view.places[at], &mut over);
+    }
     let list = |place: &SessionPlace| (place.file.clone(), place.container.clone());
     let mut gone: HashSet<_> = view.places.iter().map(list).collect();
-    let mut files = HashSet::new();
-    let shown = view.places.iter().filter(|place| files.insert(&place.file));
-    let shown: HashSet<_> = shown.map(list).collect();
     let is_active = |place: &SessionPlace| view.active.as_ref() == Some(&place.file);
-    let has_tree = |place: &SessionPlace| !place.stages.is_empty();
-    let is_shown = |place: &SessionPlace| shown.contains(&list(place));
-    let places = &mut view.places;
-    drop_oldest(places, &mut over, |it| {
-        has_tree(it) && !is_shown(it) && !is_active(it)
-    });
-    drop_oldest(places, &mut over, |it| has_tree(it) && !is_shown(it));
-    drop_oldest(places, &mut over, |it| has_tree(it) && !is_active(it));
-    drop_oldest(places, &mut over, |it| !is_active(it));
-    drop_oldest(places, &mut over, |_| true);
+    drop_oldest(&mut view.places, &mut over, |place| !is_active(place));
+    drop_oldest(&mut view.places, &mut over, |_| true);
     for place in &view.places {
         gone.remove(&list(place));
     }
     gone
+}
+
+/// Leaves of each stage of a place only its id and where it was left.
+fn leave_out_texts(place: &mut SessionPlace, over: &mut Over) {
+    if place.stages.is_empty() {
+        return;
+    }
+    let before = length_of(&place.stages);
+    for stage in &mut place.stages {
+        *stage = SessionStage {
+            id: stage.id,
+            parent: None,
+            name: None,
+            text: String::new(),
+            rest: false,
+            anchor: stage.anchor.take(),
+            fraction: stage.fraction,
+        };
+    }
+    let less = before - length_of(&place.stages);
+    over.bytes = over.bytes.saturating_sub(less);
 }
 
 /// Drops the oldest places without a tree of stages, then the other ones, until there is not
@@ -1086,8 +1109,8 @@ pub(super) fn no_room_for_trees(file: &str, lists: usize) -> Failure {
     Failure::new(
         ErrorCode::TooLarge,
         format!(
-            "The session has no room for the stages of {lists} in {file}. They stay until \
-             bigjson ends."
+            "The session has no room for the stages of {lists} in {file}. They are gone when you \
+             close the file, leave the session or end bigjson."
         ),
     )
 }

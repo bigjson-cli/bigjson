@@ -403,8 +403,8 @@ fn a_dropped_tree_is_told_once() {
         assert_eq!(left, first);
     }
     let told: Vec<_> = told.iter().map(|it| (it.code, &*it.message)).collect();
-    let sentence = "The session has no room for the stages of 1 list in /data/x.json. They stay \
-                    until bigjson ends.";
+    let sentence = "The session has no room for the stages of 1 list in /data/x.json. They are gone \
+                    when you close the file, leave the session or end bigjson.";
     assert_eq!(told, [(ErrorCode::TooLarge, sentence)]);
     files.stop();
 }
@@ -509,5 +509,86 @@ fn the_files_leave_the_rest_of_a_message_to_the_view() {
     assert!(bytes > MESSAGE_MAX_BYTES - 8 * MIB, "{bytes}");
     assert!(sent.view.places.len() < 5, "{}", sent.view.places.len());
     assert!(places(&current) == many);
+
+    // And the open files, which stand in `hello` beside it.
+    let open: Vec<_> = (0..500)
+        .map(|number| OpenFile {
+            id: FileId(number),
+            path: odd[0].clone(),
+            name: "a".to_owned(),
+            kind: FileKind::Json,
+            size: 1,
+            pending: 0,
+            records: None,
+            input: None,
+            indexes: None,
+        })
+        .collect();
+    let fewer = current.session_to_send(&open);
+    let bytes = |what: &dyn Fn() -> String| what().len() as u64;
+    let all = bytes(&|| serde_json::to_string(&fewer).expect("JSON"))
+        + bytes(&|| serde_json::to_string(&open).expect("JSON"));
+    // The rest of a message has its room, too.
+    assert!(all <= MESSAGE_MAX_BYTES - MIB, "{all}");
+    assert!(fewer.view.places.len() < sent.view.places.len());
+    files.stop();
+}
+
+/// A message says more than the files and the session.
+#[test]
+fn the_rest_of_a_message_has_room() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X]);
+    let mut all: Vec<_> = (0..6).map(|at| heavy(&format!("list {at}"))).collect();
+    let last = usize::try_from(MESSAGE_MAX_BYTES - 36 * MIB - MIB / 2).expect("small");
+    all.push(SessionPlace {
+        filter: Some("a".repeat(last)),
+        ..place_in(X, "last")
+    });
+    current
+        .locked()
+        .change(|state| state.view.places = all.clone());
+    let whole = serde_json::to_string(&current.open_session()).expect("JSON");
+    assert!((whole.len() as u64) < MESSAGE_MAX_BYTES, "{}", whole.len());
+    let sent = current.session_to_send(&[]).view.places;
+    assert!(sent == all[..6], "{}", sent.len());
+    files.stop();
+}
+
+/// A copy of which the session has one of its own is open at another path than the state says.
+/// The pages know that one, and the message leaves out places by it.
+#[test]
+fn a_place_of_a_file_that_is_open_elsewhere_stays() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X]);
+    let elsewhere = "/elsewhere/x.json";
+    let key = current.locked().state().files[0].key.clone();
+    current.is_open_at(&key, Path::new(elsewhere));
+    let all: Vec<_> = (0..8).map(|at| heavy(&format!("list {at}"))).collect();
+    current
+        .locked()
+        .change(|state| state.view.places = all.clone());
+    let sent = current.session_to_send(&[]).view.places;
+    assert!(sent.len() < 8 && sent.iter().all(|place| place.file == elsewhere));
+    let moved = SessionPlace {
+        file: elsewhere.to_owned(),
+        ..place_in(X, "list 0")
+    };
+    let trees = KnownTrees::default();
+    current.show(
+        1,
+        view(vec![moved]),
+        open_at(&[elsewhere]),
+        trees,
+        Vec::new(),
+    );
+    let expected = [&[place_in(X, "list 0")], &all[sent.len()..]].concat();
+    assert!(places(&current) == expected);
     files.stop();
 }

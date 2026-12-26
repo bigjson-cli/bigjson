@@ -1668,8 +1668,8 @@ fn places_with_a_tree_stay() {
         (refused[0].code, &*refused[0].message),
         (
             ErrorCode::TooLarge,
-            "The session has no room for the stages of 1 list in /data/a.json. They stay \
-             until bigjson ends."
+            "The session has no room for the stages of 1 list in /data/a.json. They are gone when you \
+             close the file, leave the session or end bigjson."
         )
     );
     let state = locked.state();
@@ -1704,8 +1704,8 @@ fn the_first_place_of_a_file_stays() {
     assert_eq!(
         messages,
         [
-            "The session has no room for the stages of 4 lists in /data/a.json. They stay until \
-          bigjson ends."
+            "The session has no room for the stages of 4 lists in /data/a.json. They are gone when you \
+             close the file, leave the session or end bigjson."
         ]
     );
     // Once for each file.
@@ -1802,10 +1802,23 @@ fn steps(from: usize, held: impl Fn(usize) -> Vec<SessionPlace>) -> Vec<String> 
     steps
 }
 
-/// Stages can be asked for, and a filter and a place cannot.
+/// Texts of stages can be asked for, and a filter and a place cannot.
 #[test]
-fn a_message_leaves_out_stages_first() {
-    let view = two_files();
+fn a_message_leaves_out_the_texts_of_stages_first() {
+    let mut view = two_files();
+    // A second tree in the file on the screen, which shows the one of its first list.
+    view.places[3].stages = vec![stage(7, &"y".repeat(1_000))];
+    for place in &mut view.places {
+        for stage in &mut place.stages {
+            stage.name = Some("name".to_owned());
+            stage.anchor = Some(SessionAnchor {
+                id: RecordId("8".to_owned()),
+                line: 1,
+                px: 0.5,
+            });
+            stage.fraction = 0.25;
+        }
+    }
     let held = |most: usize| {
         let mut held = view.clone();
         let gone = content::hold_view(&mut held, most);
@@ -1813,18 +1826,75 @@ fn a_message_leaves_out_stages_first() {
         let list = |place: &SessionPlace| (place.file.clone(), place.container.clone());
         assert!(held.places.iter().all(|place| !gone.contains(&list(place))));
         assert_eq!(gone.len() + held.places.len(), view.places.len());
+        for place in &held.places {
+            let whole = view.places.iter().find(|it| list(it) == list(place));
+            let mut whole = whole.expect("it was there").clone();
+            if place.stages.iter().any(|stage| stage.text.is_empty()) {
+                whole.stages[0].text = String::new();
+                whole.stages[0].name = None;
+            }
+            assert_eq!(*place, whole);
+        }
         held.places
     };
+    // A star behind a list whose stages have their texts.
+    let names = |most: usize| {
+        let places = held(most);
+        let has_text = |place: &&SessionPlace| place.stages.iter().any(|it| !it.text.is_empty());
+        let whole: Vec<_> = places.iter().filter(has_text).cloned().collect();
+        format!("{} | {}", names_of(&places), names_of(&whole))
+    };
+    let mut steps = Vec::new();
+    for most in (0..=content::length_of(&view)).rev().step_by(10) {
+        let names = names(most);
+        if steps.last() != Some(&names) {
+            steps.push(names);
+        }
+    }
     let expected = [
-        "a0 a1 a2 b0 b1 b2",
-        "a0 a1 b0 b1 b2",
-        "a0 a1 b0 b1",
-        "a0 b0 b1",
-        "b0 b1",
+        "a0 a1 a2 b0 b1 b2 | a2 b0 b2",
+        "a0 a1 a2 b0 b1 b2 | b0 b2",
+        "a0 a1 a2 b0 b1 b2 | b0",
+        "a0 a1 a2 b0 b1 b2 | ",
+        "a0 a1 b0 b1 b2 | ",
+        "a0 b0 b1 b2 | ",
+        "b0 b1 b2 | ",
+        "b0 b1 | ",
+        "b0 | ",
+        " | ",
+    ];
+    assert_eq!(steps, expected);
+}
+
+/// Also when no list of its file has stages.
+#[test]
+fn the_list_on_the_screen_leaves_a_state_last() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let copies = place.root.join("copies");
+    let context = sessions.context(&copies);
+    let mut view = two_files();
+    view.places
+        .retain(|place| place.stages.is_empty() || place.file != "/data/b.json");
+    let state = State {
+        name: "a".to_owned(),
+        view,
+        ..with_files([named(1, "/data/a.json"), named(2, "/data/b.json")])
+    };
+    let content = Content::new(state, 0);
+    let held = |most: usize| {
+        let fitted = content.fitted(context, most as u64);
+        fitted.map_or(Vec::new(), |fitted| fitted.content.state.view.places)
+    };
+    let expected = [
+        "a0 a1 a2 b0 b1",
+        "a0 a1 a2 b0",
+        "a0 a2 b0",
+        "a0 b0",
         "b0",
         "",
     ];
-    assert_eq!(steps(content::length_of(&view), held), expected);
+    assert_eq!(steps(3_000, held), expected);
 }
 
 #[test]

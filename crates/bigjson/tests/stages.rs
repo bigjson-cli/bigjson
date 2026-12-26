@@ -1251,6 +1251,8 @@ fn a_page_gets_a_session_full_of_trees() {
     };
     let told = trees(&tab.ask("hello", json!({})));
     assert_eq!((told.len(), &told[0]), (6, &list(7)));
+    // Of the other ones it knows where they were left.
+    assert_eq!(kept(&mut tab, path).len(), 8);
     for number in 0..8 {
         let tree = get(&mut tab, file, &list(number));
         assert_eq!(tree.as_array().map(Vec::len), Some(1), "{number}");
