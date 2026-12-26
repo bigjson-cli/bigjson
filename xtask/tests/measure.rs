@@ -1,4 +1,4 @@
-//! `cargo xtask measure`, tried on small files.
+//! `cargo xtask measure` and `cargo xtask large`, tried on small files.
 //!
 //! The tests with [`program`] start `target/release/bigjson` and are skipped when it is not
 //! built, unless `BIGJSON_REQUIRE_PROGRAM` is set. No speed is judged here.
@@ -17,6 +17,23 @@ use support::generate;
 
 /// How long a command may take. Reached only when something is wrong.
 const COMMAND_TIME_MAX: Duration = Duration::from_secs(300);
+
+/// The steps of `large`, in their order.
+const STEPS: [&str; 13] = [
+    "make the file",
+    "open and jump",
+    "wait for the index",
+    "count what the generator knows",
+    "scroll while counting",
+    "cancel a count",
+    "find the last line",
+    "export matches",
+    "export with a query",
+    "a session with field indexes",
+    "50 stages, killed",
+    "a document",
+    "long records",
+];
 
 struct Ended {
     status: ExitStatus,
@@ -89,6 +106,89 @@ fn table(folder: &Path) -> String {
     fs::read_to_string(folder.join("out/table.md")).expect("a table")
 }
 
+/// The line of a step.
+fn line<'a>(table: &'a str, step: &str) -> &'a str {
+    let begins = format!("| {step} |");
+    let line = table.lines().find(|line| line.starts_with(&begins));
+    line.unwrap_or_else(|| panic!("no line for {step:?} in\n{table}"))
+}
+
+/// Runs `large` on 60 MB in a folder with a file of somebody else.
+fn large(more: &[&str]) -> Option<(tempfile::TempDir, Ended)> {
+    let program = program()?;
+    let folder = folder();
+    fs::write(folder.path().join("mine"), "x").unwrap();
+    let mut args = vec!["large", "--program", &program, "--size", "60MB"];
+    args.extend(["--folder", ".", "--write", "out/table.md"]);
+    args.extend(more);
+    let ended = xtask(folder.path(), &args);
+    Some((folder, ended))
+}
+
+/// The steps that failed.
+fn failed(table: &str) -> Vec<&'static str> {
+    let has_failed = |step: &&str| line(table, step).contains("**failed**");
+    STEPS.into_iter().filter(has_failed).collect()
+}
+
+#[test]
+fn the_large_job_passes_on_a_small_file() {
+    let Some((folder, ended)) = large(&[]) else {
+        return;
+    };
+    assert_eq!(ended.code(), Some(0), "{}{}", ended.out, ended.problems);
+    let table = table(folder.path());
+    assert_eq!(failed(&table), [""; 0]);
+    let places = STEPS.map(|step| table.find(line(&table, step)).unwrap());
+    assert!(places.is_sorted(), "{table}");
+    // What a small file cannot show is said, and is not called passed.
+    let left_out = line(&table, "a session with field indexes");
+    assert!(left_out.contains("left out"), "{left_out}");
+    assert!(!left_out.contains("passed"), "{left_out}");
+    // Its own folder goes, and nothing else.
+    assert!(!folder.path().join("bigjson-large").exists());
+    assert!(folder.path().join("mine").exists());
+}
+
+#[test]
+fn a_wrong_count_fails_the_job() {
+    let Some((folder, ended)) = large(&["--spoil", "count"]) else {
+        return;
+    };
+    assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
+    // Those that compare with the generator, and no other: each step stands alone.
+    let expected = ["wait for the index", "count what the generator knows"];
+    assert_eq!(failed(&table(folder.path())), expected);
+}
+
+#[test]
+fn a_passed_limit_of_memory_fails_the_job() {
+    if !cfg!(target_os = "linux") {
+        return; // the others do not tell the peak
+    }
+    let Some((folder, ended)) = large(&["--spoil", "memory"]) else {
+        return;
+    };
+    assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
+    let table = table(folder.path());
+    let all_that_ran = STEPS
+        .into_iter()
+        .filter(|step| !["make the file", "a session with field indexes"].contains(step));
+    assert_eq!(failed(&table), all_that_ran.collect::<Vec<_>>());
+    let line = line(&table, "open and jump");
+    assert!(line.contains("the limit is 1"), "{line}");
+}
+
+#[test]
+fn the_files_stay_when_that_is_asked() {
+    let Some((folder, ended)) = large(&["--keep"]) else {
+        return;
+    };
+    assert_eq!(ended.code(), Some(0), "{}{}", ended.out, ended.problems);
+    let file = folder.path().join("bigjson-large/events.jsonl");
+    assert!(fs::metadata(file).unwrap().len() >= 60_000_000);
+}
+
 #[test]
 fn measure_writes_its_rows() {
     let Some(program) = program() else {
@@ -148,8 +248,7 @@ fn the_normal_build_is_not_taken_in_silence() {
     // It is there, and the shipped one is not.
     fs::create_dir_all(folder.path().join("target/release")).unwrap();
     fs::write(folder.path().join("target/release/bigjson"), "x").unwrap();
-    let command = "measure";
-    {
+    for command in ["measure", "large"] {
         let ended = xtask(folder.path(), &[command, "--size", "1MB"]);
         assert_eq!(ended.code(), Some(1), "{command}");
         let how = "cargo build --release -p bigjson --target x86_64-unknown-linux-musl";

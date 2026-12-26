@@ -1,5 +1,4 @@
 //! What `measure` and `large` do with the program: they speak with it as a page does.
-#![allow(dead_code, reason = "used by large")]
 
 use std::env;
 use std::ffi::OsStr;

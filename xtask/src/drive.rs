@@ -1,5 +1,4 @@
 //! Starts the program with folders of its own and speaks the protocol with it.
-#![allow(dead_code, reason = "used by measure and large")] // b takes it out
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
