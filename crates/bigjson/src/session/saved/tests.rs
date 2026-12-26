@@ -408,3 +408,106 @@ fn a_dropped_tree_is_told_once() {
     assert_eq!(told, [(ErrorCode::TooLarge, sentence)]);
     files.stop();
 }
+
+/// A list with a filter of 1 MiB in which each character takes six bytes in JSON.
+fn heavy(name: &str) -> SessionPlace {
+    SessionPlace {
+        filter: Some("\u{b}".repeat(1 << 20)),
+        fraction: 0.5,
+        ..place_in(X, name)
+    }
+}
+
+/// What a message had no room for is not gone because a page does not name it.
+#[test]
+fn a_place_that_no_page_was_told_of_stays() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X]);
+    let names: Vec<String> = (0..8).map(|number| format!("list {number}")).collect();
+    let all: Vec<_> = names.iter().map(|name| heavy(name)).collect();
+    let save = |number, places: Vec<SessionPlace>| {
+        let trees = KnownTrees::default();
+        current.show(number, view(places), open_at(&[X]), trees, Vec::new());
+    };
+    save(1, all.clone());
+    let sent = current.session_to_send(&[]).view.places;
+    assert!(sent == all[..6], "{} were sent", sent.len());
+    assert!(places(&current) == all);
+    // The page has moved in the first list, and the others are not worth a word to it.
+    let moved = SessionPlace {
+        fraction: 0.75,
+        ..place_in(X, "list 0")
+    };
+    save(2, vec![moved.clone()]);
+    assert!(places(&current) == [&[moved.clone()], &all[6..]].concat());
+    // One that a page names is as it says, and then it can go.
+    save(3, vec![place_in(X, "list 6"), moved.clone()]);
+    let expected = [place_in(X, "list 6"), moved.clone(), all[7].clone()];
+    assert!(places(&current) == expected);
+    save(4, vec![moved.clone()]);
+    assert!(places(&current) == [moved, all[7].clone()]);
+    files.stop();
+}
+
+/// The page asks for the stages of such a list, and not for where they were left.
+#[test]
+fn a_page_that_knows_no_anchors_takes_none_away() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X]);
+    let save = |number, place: SessionPlace| {
+        let trees = KnownTrees::default();
+        current.show(number, view(vec![place]), open_at(&[X]), trees, Vec::new());
+    };
+    save(1, with_tree(X, "orders"));
+    let mut place = with_tree(X, "orders");
+    place.stages[0].anchor = None;
+    place.stages[0].fraction = 0.0;
+    place.stages[1].fraction = 0.75;
+    save(2, place.clone());
+    place.stages[0] = stage(1);
+    assert_eq!(places(&current), [place]);
+    files.stop();
+}
+
+/// Its files take room too, and more of it than their paths have characters.
+#[test]
+fn the_files_leave_the_rest_of_a_message_to_the_view() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    let odd: Vec<_> = (0..500)
+        .map(|number| format!("/{}{number}", "\u{1}".repeat(3_300)))
+        .collect();
+    has_files(
+        &current,
+        &odd.iter().map(|path| &**path).collect::<Vec<_>>(),
+    );
+    let state = current.locked().state();
+    for file in &state.files {
+        let why = Failure::new(ErrorCode::NotFound, "There is no such file");
+        current.is_missing(file, why, false);
+    }
+    let many = (0..8).map(|number| SessionPlace {
+        file: odd[0].clone(),
+        ..heavy(&format!("list {number}"))
+    });
+    let many: Vec<_> = many.collect();
+    current
+        .locked()
+        .change(|state| state.view.places = many.clone());
+    let sent = current.session_to_send(&[]);
+    assert_eq!(sent.missing.len(), 500);
+    let bytes = serde_json::to_string(&sent).expect("JSON").len() as u64;
+    assert!(bytes < MESSAGE_MAX_BYTES, "{bytes}");
+    assert!(bytes > MESSAGE_MAX_BYTES - 8 * MIB, "{bytes}");
+    assert!(sent.view.places.len() < 5, "{}", sent.view.places.len());
+    assert!(places(&current) == many);
+    files.stop();
+}

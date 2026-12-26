@@ -282,7 +282,7 @@ pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), 
         let (files, sessions) = (&app.files, &app.sessions);
         if files.saved().map(|open| open.id().clone()) == id {
             // Without a word to the others: nothing has changed.
-            answer(files.current().map(|current| current.open_session()));
+            answer(files.session_in(&files.hub()));
             return Ok(());
         }
         if !force && let Some(reason) = files.reason_to_ask() {

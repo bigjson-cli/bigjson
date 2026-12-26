@@ -1741,67 +1741,77 @@ fn an_older_bigjson_keeps_the_tree() {
     );
 }
 
-/// A filter with 1 MiB, most of it this character.
-fn long_filter(letter: char) -> String {
-    let text = letter.to_string().repeat((1 << 20) - 8);
-    format!("a == \"{text}\"")
-}
-
-/// `hello`, the answers that open a session and `session.updated` have all of the view.
+/// What a page is sent has less room than the state: nothing goes from here for that.
 #[test]
-fn the_view_of_a_session_fits_a_message() {
+fn a_state_is_larger_than_a_message() {
     let place = Place::new();
     let sessions = place.of_user();
-    let (one, other) = ("/data/a.json", "/data/b.json");
-    let made = make(&sessions, "a", with_files([named(1, one), named(2, other)]));
+    let file = "/data/a.json";
+    let made = make(&sessions, "a", with_files([named(1, file)]));
     let locked = open(&sessions, &made);
-    // A place without a tree in each file: the first one is that which the file shows.
-    let places = |text: &str| {
-        let of = |file: &str| {
-            let plain = |number| SessionPlace {
-                filter: Some(text.to_owned()),
-                ..list_in(file, number, Vec::new())
-            };
-            let trees = (2..20).map(|number| list_in(file, number, vec![stage(1, text)]));
-            [plain(0), plain(1)]
-                .into_iter()
-                .chain(trees)
-                .collect::<Vec<_>>()
-        };
-        [of(one), of(other)].concat()
-    };
-    let bytes = |state: &State| serde_json::to_string(&state.view).expect("JSON").len();
-    // Each of the characters takes one byte in JSON, or six.
-    for (letter, trees) in [('a', 18 + 11), ('\u{1}', 4)] {
-        let text = long_filter(letter);
-        locked.change(|state| state.view.places = places(&text));
-        let state = locked.state();
-        let left = bytes(&state);
-        let most = content::VIEW_MAX_BYTES;
-        assert!(left <= most && left > most - 7 * (1 << 20), "{left}");
-        // The place that the file shows beside its trees stays, and the other one goes.
-        let first = (2..20).take(trees);
-        assert_eq!(
-            lists_of(&state, one),
-            [0].into_iter().chain(first).collect::<Vec<_>>()
-        );
-        let rest = (2..20).take(trees.saturating_sub(18));
-        let first = (trees > 18).then_some(0);
-        assert_eq!(
-            lists_of(&state, other),
-            first.into_iter().chain(rest).collect::<Vec<_>>()
-        );
-    }
-    let told: Vec<_> = locked.refused().into_iter().map(|it| it.message).collect();
-    let sentence = |lists: &str, file: &str| {
-        format!(
-            "The session has no room for the stages of {lists} in {file}. They stay until \
-             bigjson ends."
-        )
-    };
-    assert_eq!(
-        told,
-        [sentence("7 lists", other), sentence("14 lists", one)]
-    );
+    let long = "\u{b}".repeat((1 << 20) - 8);
+    let trees = (0..8).map(|number| list_in(file, number, vec![stage(1, &format!("a ={long}1"))]));
+    let trees: Vec<_> = trees.collect();
+    locked.change(|state| state.view.places = trees.clone());
     assert_eq!(locked.write(), Ok(()));
+    let state = locked.state();
+    assert!(content::length_of(&state.view) as u64 > bigjson_core::limits::MESSAGE_MAX_BYTES);
+    assert!(state.view.places == trees, "a tree has gone");
+    assert_eq!(locked.refused(), []);
+}
+
+/// The file on the screen goes last, wherever its places stand, and of it the list that it
+/// shows.
+#[test]
+fn the_file_on_the_screen_goes_last() {
+    let (active, other) = ("/data/a.json", "/data/b.json");
+    let tree = || vec![stage(1, &"x".repeat(1_000))];
+    let places = vec![
+        list_in(other, 0, Vec::new()),
+        list_in(other, 1, tree()),
+        list_in(other, 2, tree()),
+        list_in(active, 0, Vec::new()),
+        list_in(active, 1, Vec::new()),
+        list_in(active, 2, tree()),
+    ];
+    let view = SessionView {
+        active: Some(active.to_owned()),
+        places,
+    };
+    let left = |most: usize| {
+        let mut held = view.clone();
+        let gone = content::hold_view(&mut held, most);
+        assert!(content::length_of(&held) <= most, "{most}");
+        assert_eq!(gone.len() + held.places.len(), view.places.len());
+        assert!(
+            held.places
+                .iter()
+                .all(|place| { !gone.contains(&(place.file.clone(), place.container.clone())) })
+        );
+        let list = |place: &SessionPlace| {
+            let number = lists_of(
+                &State {
+                    view: SessionView {
+                        active: None,
+                        places: vec![place.clone()],
+                    },
+                    ..State::default()
+                },
+                &place.file,
+            );
+            (place.file == active, number[0])
+        };
+        held.places.iter().map(list).collect::<Vec<_>>()
+    };
+    let all = content::length_of(&view);
+    assert_eq!(left(all).len(), 6);
+    let expected = [(false, 0), (false, 1), (false, 2), (true, 0), (true, 2)];
+    assert_eq!(left(all - 1), expected);
+    assert_eq!(
+        left(all - 200),
+        [(false, 0), (false, 1), (true, 0), (true, 2)]
+    );
+    assert_eq!(left(1_240), [(true, 0), (true, 2)]);
+    assert_eq!(left(500), [(true, 0)]);
+    assert_eq!(left(60), []);
 }
