@@ -392,10 +392,14 @@ export class DemoPending {
     });
 
     const wasPending = changes.list.length > 0;
-    for (const { effects } of step.removed) for (const effect of effects) effect.unit.change(effect, false);
+    // The newest first: of new records at one place it goes without a look at the others.
+    for (const { effects } of step.removed.toReversed()) {
+      for (const effect of effects) effect.unit.change(effect, false);
+    }
     for (const { effects } of step.added) for (const effect of effects) effect.unit.change(effect, true);
     const removed = new Set(step.removed);
-    changes.list = removed.size > 0 ? changes.list.filter((one) => !removed.has(one)) : changes.list;
+    while (removed.delete(changes.list.at(-1) as Listed)) changes.list.pop();
+    if (removed.size > 0) changes.list = changes.list.filter((one) => !removed.has(one));
     const last = changes.list.at(-1)?.entry.seq ?? 0;
     const isInOrder = step.added.every(({ entry }) => entry.seq > last);
     for (const one of step.added) changes.list.push(one);

@@ -837,13 +837,14 @@ export class Unit extends DemoRows {
     const changed = (old: readonly Effect[] = []) =>
       isAdded ? [...old, effect].sort((a, b) => a.seq - b.seq) : old.filter((one) => one !== effect);
     if (what.do === 'insert' && !inner) {
-      const inserts = changed(this.#inserts.get(what.anchor));
+      const old = this.#inserts.get(what.anchor);
+      const inserts = changed(old);
       if (inserts.length > 0) this.#inserts.set(what.anchor, inserts);
       else this.#inserts.delete(what.anchor);
-      // The newest one goes to its place among the others; else they are placed anew.
-      const isNewest = isAdded && inserts.at(-1) === effect;
-      const news = isNewest ? [...(this.#news.get(what.anchor) ?? [])] : [];
-      for (const { what: one } of isNewest ? [effect] : inserts) {
+      // The newest one goes to its place among the others, or away from there; else all are placed anew.
+      const isNewest = (isAdded ? inserts : old)?.at(-1) === effect;
+      const news = isNewest ? (this.#news.get(what.anchor) ?? []).filter((id) => id !== what.id) : [];
+      for (const { what: one } of isNewest ? (isAdded ? [effect] : []) : inserts) {
         if (one.do === 'insert') news.splice(placeOfNew(news, one.after, this.#overlay.origins), 0, one.id);
       }
       if (news.length > 0) this.#news.set(what.anchor, news);
