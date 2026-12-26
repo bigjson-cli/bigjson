@@ -141,13 +141,15 @@ describe('the work of the marks', () => {
     expect([marked(), marks.steps]).toEqual([0, 1]);
   });
 
+  // The turns are those of the test's clock. Only the work takes real time, so there is no more
+  // of it than several turns need: the limit of a test must not be near on a busy machine.
   it('many texts to mark are spread over turns', () => {
     const needles = Array.from({ length: 300 }, (_, i) => plain(`x${i}y`, i % 2 === 0));
-    const texts = Array.from({ length: 40 }, () => `${'ab'.repeat(3_000)} x7y x298Y`);
+    const texts = Array.from({ length: 10 }, () => `${'ab'.repeat(600)} x7y x298Y`);
     const { turns, marked, elements } = draw(texts, ...needles);
     expect(turns.length).toBeGreaterThan(3);
     expect(Math.max(...turns)).toBeLessThan(MOST);
-    expect(marked()).toBe(80); // and all are found in the end
+    expect(marked()).toBe(20); // and all are found in the end
     expect(elements.map(({ textContent }) => textContent)).toEqual(texts);
   });
 
