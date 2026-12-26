@@ -1110,6 +1110,25 @@ describe('what a screen reader is told', () => {
     expect(await heard(shown, 'ArrowDown')).toBe('Syntax error at byte 9: unexpected character');
   });
 
+  it('a fault is one line, and cut', async () => {
+    const reason = `a\n\u202e${'x'.repeat(400)}`;
+    const shown = await show({ samples: [orders] });
+    const windows = shown.place().windows as NonNullable<ReturnType<Shown['place']>['windows']>;
+    vi.spyOn(windows, 'syntaxError', 'get').mockReturnValue({ offset: 9, reason, context: '}}' });
+    shown.session.foldAll(false);
+    await settle();
+    for (let i = 0; i < 3; i++) shown.key('ArrowDown');
+    const start = 'Syntax error at byte 9: a \ufffd';
+    expect(await heard(shown, 'ArrowDown')).toBe(`${start}${'x'.repeat(300 - start.length)}…`);
+
+    const texts = { text: '{', valid: false, reason } as unknown as SampleRecord;
+    const file = fileOf(['1']);
+    const broken = await show({ samples: [{ ...file, content: { ...file.content, make: () => texts } }] });
+    expect(await heard(broken, 'ArrowDown')).toBe(
+      `Record 1, not valid JSON: a \ufffd${'x'.repeat(300 - 3)}…`,
+    );
+  });
+
   it('held keys say the last one', async () => {
     const shown = await showSmall();
     vi.useFakeTimers();

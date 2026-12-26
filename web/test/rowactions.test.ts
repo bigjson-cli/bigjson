@@ -637,6 +637,14 @@ it('the picked value is said', async () => {
   expect(status()).toBe('a: 1');
 });
 
+it('the path of a picked value is cut, and on one line', async () => {
+  const { key } = await withKeys([`{"a\u2028${'b'.repeat(200)}":1}`]);
+  const status = () => $('viewport').querySelector('.said')?.textContent ?? '';
+  await key('.');
+  await until(() => status() !== '', 'the value');
+  expect(status()).toBe(`."a\ufffd${'b'.repeat(96)}…: 1`);
+});
+
 it('nothing is picked in rows that are out of date, and nothing is said', async () => {
   const { backend, session, key, picked } = await withKeys(['{"a":1,"b":2}', '{"a":3}']);
   const status = () => $('viewport').querySelector('.said')?.textContent ?? '';
