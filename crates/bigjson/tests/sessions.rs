@@ -1421,16 +1421,25 @@ fn stages_are_written_within_a_second() {
     let (server, clock) = with_clock(place, &["a.json"], Hooks::default());
     let (mut tab, hello) = server.greeted_tab();
     let folder = only(&server.place);
-    let count = || {
+    let texts = || {
         let stages = &state_in(&folder)["view"]["places"][0]["stages"];
-        stages.as_array().map_or(0, Vec::len)
+        let stages = stages.as_array().into_iter().flatten();
+        let texts = stages.map(|stage| stage["text"].as_str().expect("a text").to_owned());
+        texts.collect::<Vec<_>>()
     };
-    let steps = [
-        json!({ "kind": "add", "text": "a == 1" }),
-        json!({ "kind": "add", "text": "b == 1", "parent": 1 }),
-        json!({ "kind": "delete", "stage": 1 }),
+    let steps: [(Value, &[&str]); 4] = [
+        (json!({ "kind": "add", "text": "a == 1" }), &["a == 1"]),
+        (
+            json!({ "kind": "add", "text": "b == 1", "parent": 1 }),
+            &["a == 1", "b == 1"],
+        ),
+        (
+            json!({ "kind": "edit", "stage": 2, "text": "b == 2" }),
+            &["a == 1", "b == 2"],
+        ),
+        (json!({ "kind": "delete", "stage": 1 }), &[]),
     ];
-    for (step, expected) in steps.into_iter().zip([1, 2, 0]) {
+    for (step, expected) in steps {
         let file = &hello["files"][0]["id"];
         tab.ask(
             "stages.change",
@@ -1438,7 +1447,7 @@ fn stages_are_written_within_a_second() {
         );
         save(&mut tab, &path, &[place_in(&path, &json!([]), 0.5)]);
         turn(&clock, SESSION_WRITE_DELAY);
-        wait_until("the stages", || count() == expected);
+        wait_until("the stages", || texts() == expected);
     }
 }
 

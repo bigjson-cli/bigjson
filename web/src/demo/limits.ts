@@ -44,6 +44,9 @@ export const WINDOW_TEXT_BYTES = 4 * MIB;
 /** Largest record that is checked for validity just to draw it: DRAW_CHECK_MAX_BYTES. */
 export const DRAW_CHECK_BYTES = MIB;
 
+/** Largest record that filters and queries read: TESTED_RECORD_MAX_BYTES. */
+export const TESTED_BYTES = 64 * MIB;
+
 /** Smallest container whose fields can be indexed: FIELD_INDEX_MIN_BYTES. */
 export const FIELD_INDEX_BYTES = 256 * MIB;
 

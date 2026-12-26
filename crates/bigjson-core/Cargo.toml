@@ -61,3 +61,11 @@ harness = false
 [[bench]]
 name = "stages"
 harness = false
+
+[[bench]]
+name = "profile"
+harness = false
+
+[[bench]]
+name = "document"
+harness = false

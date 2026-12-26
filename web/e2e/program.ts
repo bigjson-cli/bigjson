@@ -19,6 +19,8 @@ const PROGRAM =
 
 /** How long the program may take to print its link. It reads nothing before that. */
 const LINK_TIME_MAX = 30_000;
+/** How long `bigjson export` may take for the small files of a test. */
+const EXPORT_TIME_MAX = 30_000;
 /** How long it may take to end after it was asked to. */
 const END_TIME_MAX = 5_000;
 
@@ -115,6 +117,41 @@ export interface StartOptions {
   port?: number | null;
   /** Further options of the command line, such as `--read-only`. */
   args?: string[];
+}
+
+/** What `bigjson export` has written, and how it ended. */
+export interface Exported {
+  code: number | null;
+  out: Buffer;
+  /** What it said on the error output. */
+  said: string;
+}
+
+/** Runs `bigjson export` to its end. `data` as for `startProgram`. */
+export async function runExport(data: string, args: string[], input = ''): Promise<Exported> {
+  const child = spawn(PROGRAM, ['export', ...args], {
+    env: { ...process.env, BIGJSON_DATA_DIR: join(data, 'data') },
+    stdio: 'pipe',
+  });
+  const killAtOnce = () => child.kill('SIGKILL');
+  process.once('exit', killAtOnce);
+  const timer = setTimeout(killAtOnce, EXPORT_TIME_MAX);
+  // It may end before it has read everything.
+  child.stdin.on('error', () => {});
+  child.stdin.end(input);
+  const [out, said]: [Buffer[], Buffer[]] = [[], []];
+  child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+  child.stderr.on('data', (chunk: Buffer) => said.push(chunk));
+  try {
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', resolve);
+    });
+    return { code, out: Buffer.concat(out), said: Buffer.concat(said).toString().trimEnd() };
+  } finally {
+    clearTimeout(timer);
+    process.off('exit', killAtOnce);
+  }
 }
 
 export async function startProgram(options: StartOptions): Promise<Program> {

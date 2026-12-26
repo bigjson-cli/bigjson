@@ -1244,13 +1244,16 @@ fn a_page_gets_a_session_full_of_trees() {
     let trees = |hello: &Value| {
         let places = hello["session"]["view"]["places"].as_array();
         let places = places.expect("a list").iter();
-        let trees = places.filter(|place| place.get("stages").is_some());
+        let has_text = |stage: &Value| stage["text"].as_str().is_some_and(|text| !text.is_empty());
+        let trees = places.filter(|place| place.pointer("/stages/0").is_some_and(has_text));
         trees
             .map(|place| place["container"].clone())
             .collect::<Vec<_>>()
     };
     let told = trees(&tab.ask("hello", json!({})));
     assert_eq!((told.len(), &told[0]), (6, &list(7)));
+    // Of the other ones it knows where they were left.
+    assert_eq!(kept(&mut tab, path).len(), 8);
     for number in 0..8 {
         let tree = get(&mut tab, file, &list(number));
         assert_eq!(tree.as_array().map(Vec::len), Some(1), "{number}");

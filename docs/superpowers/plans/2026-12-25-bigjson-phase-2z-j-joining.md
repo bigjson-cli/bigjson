@@ -48,6 +48,19 @@ After the review of pull request 115:
 | `no stage is lost because a message is too small`, `a state that this page could not have saved is opened whole`, `a project that moves to a longer path keeps its stages`, `what a page saves at its limit is taken` (`web/contract/stages.test.ts`) | new starts, leaving, opening, copies, a session from open files, a missing file, a closed file | every tree is on the disk and in the server |
 | `finds the stages for which a message had no room`, `comes back to a list that the index has not reached` (`web/e2e/stages.spec.ts`) | the same in the page; a document of 600 MB without its index | the stages; the list as it was left |
 
+The follow-up:
+
+- **A message leaves out the filters of stages and not their places.** A stage in the view of a session with an empty `text` is one of which only `id`, `anchor` and `fraction` are told. No type of the protocol changes.
+- **A list that the index has not reached** is asked for three times at most: at first, when the index comes to it, and at the end.
+- **New stages** are saved by the page at once, at most once a second.
+
+| Test | Result |
+|---|---|
+| `a_message_leaves_out_the_texts_of_stages_first`, `the_list_on_the_screen_leaves_a_state_last` (`saved_sessions/tests/state.rs`) | the order in which things go |
+| `the_rest_of_a_message_has_room`, `a_place_of_a_file_that_is_open_elsewhere_stays` (`session/saved/tests.rs`) | the room for the rest; the paths that the pages know |
+| `how often a list is asked for that the index has not reached` (`web/test/session.test.ts`) | the requests are counted |
+| `stages whose filters were not told go back as they came`, `the file on the screen comes first also when it stands last` (`web/test/savestate.test.ts`), `new stages are sent at once` (`web/test/saved-session.test.ts`) | what a save says, and when |
+
 Commits: `fix: keep the view of a session small enough for a message`, `fix: send no more of the stages than a message takes`, `fix: let the demo server know the blanks of the program`
 
 ## Task 1: both servers say the same (`web/contract/stages.test.ts`)

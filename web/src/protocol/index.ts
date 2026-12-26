@@ -434,8 +434,9 @@ records: number,
  */
 skipped: number, 
 /**
- * The number of records that the query could not finish: too large, or too much
- * work.
+ * The number of records that are missing for their size or their work: those that
+ * the filter could not test, also without a query, and those that the query could
+ * not finish.
  */
 failed: number, 
 /**
@@ -488,7 +489,10 @@ looked: number,
  */
 skipped: number, 
 /**
- * The number of records among them that the query could not finish.
+ * The number of records that are missing for their size or their work, as in the
+ * answer to `export`: those among the ones looked at that the query could not
+ * finish, and those up to there that the filter could not test. The latter are not in
+ * `looked`.
  */
 failed: number, end: PreviewEnd, };
 
@@ -1520,7 +1524,9 @@ anchor?: SessionAnchor,
  */
 fraction: number, 
 /**
- * Its tree. Absent when there is none.
+ * Its tree. Absent when there is none. From the server, an empty `text` means that a message
+ * had no room for the tree: the page asks for it with `stages.get`. From the page, that it
+ * does not have it, and tells only where each stage was left.
  */
 stages?: Array<SessionStage>, 
 /**

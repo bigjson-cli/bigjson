@@ -2,7 +2,7 @@
 // view, and the pace at which the demo server tests. What the product does with
 // chunks and threads is one loop over the records here.
 import type { ViewCount } from '../protocol/index.ts';
-import type { Container, DemoRecord } from './containers.ts';
+import { type Container, type DemoRecord, wholeText } from './containers.ts';
 import type { Condition, Tested } from './evaluate.ts';
 import type { Index } from './indexing.ts';
 import { DENSITY_PARTS, PROGRESS_EVENTS_PER_SECOND } from './limits.ts';
@@ -69,15 +69,13 @@ export class Pace {
 
 /** What a condition can see of a record. */
 function seen(record: DemoRecord, position: number): Tested {
-  const { bytes, text: raw } = record;
-  const facts = { line: position + 1, bytes, raw };
+  const { bytes, key } = record;
+  const raw = wholeText(record);
+  const facts = { line: position + 1, bytes, key, raw: raw ?? record.text };
   if (record.valid === false) return { ...facts, state: 'broken' };
-  try {
-    // Of a long list only the start is here, so it does not parse: the demo cannot
-    // read it, as the product does not read a record above 64 MiB.
-    if (record.valid) return { ...facts, state: 'valid', value: JSON.parse(raw) as unknown };
-  } catch {}
-  return { ...facts, state: 'large' };
+  return raw === null
+    ? { ...facts, state: 'large' }
+    : { ...facts, state: 'valid', value: JSON.parse(raw) as unknown };
 }
 
 /** `null`: the record is too large to say. A broken one that cannot be answered does not match. */

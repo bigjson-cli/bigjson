@@ -12,6 +12,7 @@ import type {
   ProfileGetAnswer,
   RecordId,
   SessionPlace,
+  SessionStage,
   Stage,
   StageId,
   ValuePath,
@@ -156,6 +157,17 @@ export class TabPlace implements Place {
   stages: readonly Stage[] = [];
   stage: Shown = null;
   editing: StageId | null = null;
+  /**
+   * The stages as the session told them, when a message had no room for their filters: only where
+   * each was left. The tree is asked for before the first view is opened. `null`: it is `stages`.
+   */
+  outline: readonly SessionStage[] | null = null;
+  /** That its stage is gone, until somebody looks at the place. */
+  untold: string | null = null;
+  /** The view that is wanted, when the index of the file had not come to this list. */
+  waiting: { readonly text: string; readonly stage: Shown } | null = null;
+  /** It was asked for again when the index had come to it. Only the end can bring news then. */
+  wasReached = false;
   /** The server was asked for the tree. It ends with the view: from then on it can be another one. */
   areStagesKnown = false;
   /** Counts the changes that this tab has made to the tree, so that they are saved. */
@@ -369,7 +381,8 @@ export class TabFile implements FileTab {
     for (const { container, filter, query, anchor, fraction, stages = [], stage } of places.toReversed()) {
       const place = this.placeAt(container, depth);
       this.place = place;
-      place.stages = stages.map(({ anchor: _, fraction: __, ...one }) => one);
+      place.outline = stages.some(({ text }) => text === '') ? stages : null;
+      place.stages = place.outline ? [] : stages.map(({ anchor: _, fraction: __, ...one }) => one);
       // Anybody can have written the state: a stage that is not there is none.
       place.stage = stages.find(({ id }) => id === stage)?.id ?? null;
       for (const one of stages) {

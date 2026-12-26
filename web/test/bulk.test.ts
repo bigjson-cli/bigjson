@@ -1435,6 +1435,47 @@ it('a preview that succeeds takes away the refusal of an earlier one', async () 
   expect([fieldSays(), preview().classList.contains('stale')]).toEqual([null, false]);
 });
 
+it('a note about the query stays when a refusal is taken away', async () => {
+  const { backend, query, check, choose, fieldSays, one } = await exporting();
+  const note = () => one('.export-notes').textContent;
+  useClock();
+  await pass(1_000);
+  backend.reply = ({ op }) => (op === 'export.preview' ? failure('query', 'Not known yet') : undefined);
+  choose('csv');
+  query('$.map(r => ({all: [...Object.keys(r)]}))');
+  await pass(1_000);
+  expect([fieldSays(), note()]).toEqual(['Not known yet', 'This query needs whole records and is slower']);
+  backend.reply = () => undefined;
+  check('as-they-are');
+  await pass(1_000);
+  expect([fieldSays(), note()]).toEqual([null, 'This query needs whole records and is slower']);
+});
+
+it.each([
+  ['the text', MAP, 'jsonl', '$.map(r => 2)'],
+  ['the format', MAP, 'json', ''],
+  ['the format, when the field does not check the text', `${MAP} // ${'x'.repeat(20_001)}`, 'json', ''],
+])('a refusal is forgotten with %s', async (_, before, format, text) => {
+  const { backend, query, choose, fieldSays, dialog, area } = await exporting();
+  useClock();
+  query(before);
+  await pass(1_000);
+  // That of an export: a preview that succeeds does not take it away.
+  backend.reply = ({ op }) => (op === 'export' ? failure('query', 'Not for an export') : undefined);
+  button('Export', dialog()).click();
+  await pass(1_000);
+  expect(fieldSays()).toBe('Not for an export');
+  // The field does not know the new query yet when a start that puts nothing in has it ask again.
+  holding(backend, 'query.analyze');
+  if (text) query(text);
+  else choose(format);
+  button('Start from the fields', dialog()).click();
+  press('ArrowLeft', area());
+  backend.release();
+  await pass(1_000);
+  expect(fieldSays()).toBeNull();
+});
+
 it('a preview that succeeds leaves the refusal of an export', async () => {
   const { backend, query, fieldSays, dialog } = await exporting();
   useClock();
