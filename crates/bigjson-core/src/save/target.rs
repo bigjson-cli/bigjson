@@ -1,14 +1,18 @@
 //! The file that a writer makes: it has a name of its own until it is complete.
 
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions, TryLockError as NoLock};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
+
+use bigjson_text::{Text, saving};
 
 use super::not_written;
 use crate::error::Error;
+use crate::source::{Facts, SourceFile};
 
 /// How much of the name of the target is in the name of the temporary file. All
 /// of it could make a name that is too long for the system.
@@ -17,11 +21,51 @@ const NAME_PART_MAX_BYTES: usize = 100;
 /// How often another random name is tried.
 const NAMES_MAX: usize = 100;
 
+/// What stands between the name of the target and the number in a temporary name.
+const MARK: &str = ".bigjson-";
+
+/// What a temporary name ends with.
+const ENDING: &str = ".tmp";
+
+/// The calls that a test lets fail.
+#[derive(Clone, Copy)]
+pub(super) struct System {
+    /// Opens a file as if to append to it.
+    pub open_to_append: fn(&Path) -> io::Result<File>,
+    /// Gives a file this owner and this group.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
+    pub give_owner: fn(&File, u32, u32) -> io::Result<()>,
+    /// Takes the lock of a file, without waiting for it.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
+    pub try_lock: fn(&File) -> Result<(), NoLock>,
+    /// Waits before a further look.
+    pub pause: fn(Duration),
+}
+
+impl Default for System {
+    fn default() -> Self {
+        Self {
+            // With the right to read, because a pipe would else wait for its reader.
+            open_to_append: |path| OpenOptions::new().read(true).append(true).open(path),
+            #[cfg(unix)]
+            give_owner: |file, owner, group| {
+                std::os::unix::fs::fchown(file, Some(owner), Some(group))
+            },
+            #[cfg(not(unix))]
+            give_owner: |_, _, _| Ok(()),
+            try_lock: File::try_lock,
+            pause: std::thread::sleep,
+        }
+    }
+}
+
 /// The temporary files of this process that are still there.
 static UNFINISHED: Mutex<Vec<Arc<Unfinished>>> = Mutex::new(Vec::new());
 
 /// What [`delete_unfinished`] has found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// The later one is the one that is further.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Left {
     /// Nothing: no export has begun its file, or all have ended.
     Nothing,
@@ -35,26 +79,30 @@ pub enum Left {
     Finished,
 }
 
-/// Deletes every file that an export of this process has not finished. For a program that
-/// ends at once: an export that brings its last bytes to the disk, or works on a large
-/// record, does not hear its signal before that is done.
+/// Deletes every file that an export or a save of this process has not finished. For a
+/// program that ends at once: an export that brings its last bytes to the disk, or works on
+/// a large record, does not hear its signal before that is done.
 ///
-/// It never waits for an export.
+/// It never waits for an export. With several of them, all that can be deleted are, and the
+/// answer is about the one that is the furthest.
 pub fn delete_unfinished() -> Left {
     let unfinished = lock(&UNFINISHED);
-    let mut left = Left::Nothing;
-    for one in &*unfinished {
-        // Held while the file gets its name. It gets none after this.
-        if let Err(TryLockError::WouldBlock) = one.naming.try_lock().map(|_naming| one.delete()) {
-            return if one.is_named.load(Ordering::Acquire) {
+    unfinished
+        .iter()
+        .map(|one| {
+            // Held while the file gets its name. It gets none after this.
+            let naming = one.naming.try_lock();
+            if one.is_named.load(Ordering::Acquire) {
                 Left::Finished
-            } else {
+            } else if matches!(naming, Err(TryLockError::WouldBlock)) {
                 Left::Finishing
-            };
-        }
-        left = Left::Deleted;
-    }
-    left
+            } else {
+                one.delete();
+                Left::Deleted
+            }
+        })
+        .max()
+        .unwrap_or(Left::Nothing)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -65,9 +113,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(super) struct Target<'a> {
     path: &'a Path,
     overwrite: bool,
-    /// The file that is to be replaced.
+    /// The file that is to be replaced, when its bits are taken from here.
     old: Option<Metadata>,
+    /// The permission bits of the temporary file, before the system takes away those that
+    /// no new file has. `None`: those of every new file.
+    #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
+    bits: Option<u32>,
+    #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
+    system: System,
 }
+
+/// The bits of a file that nobody else may open.
+const CLOSED: u32 = 0o600;
 
 impl<'a> Target<'a> {
     /// Looks at the target and writes nothing.
@@ -91,7 +148,8 @@ impl<'a> Target<'a> {
             } else {
                 Some(old.clone())
             };
-            if there.is_some() && fs::canonicalize(path).is_err() {
+            let has_no_name = || fs::canonicalize(path).is_err() || leads_through_the_system(path);
+            if there.is_some() && has_no_name() {
                 let reason = "it leads to something that has no name";
                 let reason = io::Error::new(io::ErrorKind::InvalidInput, reason);
                 return Err(not_written(path, reason));
@@ -105,11 +163,45 @@ impl<'a> Target<'a> {
                 return Err(not_written(path, reason));
             }
         }
+        let old = old.filter(Metadata::is_file);
         Ok(Self {
             path,
             overwrite,
-            old: old.filter(Metadata::is_file),
+            // The old file can be closed to others. The new one is, too, until it gets the
+            // same bits.
+            bits: old.as_ref().map(|_| CLOSED),
+            old,
+            system: System::default(),
         })
+    }
+
+    /// The place of a file that is saved. [`may_be_replaced`] and [`may_be_written`] have
+    /// looked at it.
+    pub fn in_place(path: &'a Path, system: System) -> Self {
+        Self {
+            path,
+            overwrite: true,
+            old: None,
+            bits: Some(CLOSED),
+            system,
+        }
+    }
+
+    /// A new file does not show others what they cannot read in `old`.
+    #[cfg(unix)]
+    pub fn closed_like(mut self, old: &Metadata) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        const EVERY_NEW_FILE: u32 = 0o666;
+        self.bits
+            .get_or_insert(old.permissions().mode() & EVERY_NEW_FILE | CLOSED);
+        self
+    }
+
+    /// Windows has no such bits: the rights come from the folder.
+    #[cfg(not(unix))]
+    pub fn closed_like(self, _old: &Metadata) -> Self {
+        self
     }
 
     /// Makes the temporary file in the folder of the target.
@@ -118,27 +210,33 @@ impl<'a> Target<'a> {
     }
 
     fn create(&self) -> io::Result<(File, Temporary)> {
-        let name = self.path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        let name = name.to_string_lossy();
-        let name = &name[..name.floor_char_boundary(NAME_PART_MAX_BYTES)];
+        let beginning = beginning_of(self.path).ok_or(io::ErrorKind::InvalidInput)?;
         // An existing file is never opened, so nothing depends on how hard the
         // number is to guess.
         for number in (0..NAMES_MAX).map(|n| RandomState::new().hash_one(n)) {
             let path = self
                 .path
-                .with_file_name(format!(".{name}.bigjson-{number:016x}.tmp"));
+                .with_file_name(format!("{beginning}{number:016x}{ENDING}"));
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
-            // The old file can be closed to others. The new one is, too, until
-            // it gets the same bits.
             #[cfg(unix)]
-            if self.old.is_some() {
-                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            if let Some(bits) = self.bits {
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, bits);
+            }
+            // No lock there: it would also stop the second handle from reading. As long as
+            // this one is open, nobody can write to the file or delete it.
+            #[cfg(windows)]
+            {
+                const FILE_SHARE_READ: u32 = 1;
+                std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, FILE_SHARE_READ);
             }
             match options.open(&path) {
                 Ok(file) => {
                     let own = Own::of(&file, &path)?;
-                    return Ok((file, Temporary::new(path, own)));
+                    if self.is_guarded(&file, &own, &path) {
+                        return Ok((file, Temporary::new(path, own)));
+                    }
+                    own.delete(&path);
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
@@ -147,18 +245,74 @@ impl<'a> Target<'a> {
         Err(io::ErrorKind::AlreadyExists.into())
     }
 
+    /// Takes the lock that says that somebody still writes this new file. Between its birth
+    /// and this, whoever [clears](clear) the folder can have taken the lock or the name.
+    /// `false`: another file must be made. A system that knows no locks gives none to those
+    /// either.
+    #[cfg(unix)]
+    fn is_guarded(&self, file: &File, own: &Own, path: &Path) -> bool {
+        match (self.system.try_lock)(file) {
+            Err(NoLock::WouldBlock) => false,
+            Ok(()) | Err(NoLock::Error(_)) => own.is_at(path, None),
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn is_guarded(&self, _file: &File, _own: &Own, _path: &Path) -> bool {
+        true
+    }
+
     /// Gives the complete file, which has `size` bytes, the name of the target.
     /// It is closed already: Windows may give no open file another name.
     ///
     /// Others can have a right to write to the folder. So the temporary name is
     /// not trusted: what has it now must still be the file that was written.
     pub fn finish(&self, temporary: Temporary, size: u64) -> Result<(), Error> {
+        self.take_bits(&temporary)
+            .and_then(|()| self.finish_then(temporary, size, || self.sync_folder()))
+            .map_err(|error| self.not_finished(error))
+    }
+
+    /// The same for a file that has its bits. `sync_folder` is what comes after it has its
+    /// name.
+    pub fn finish_then(
+        &self,
+        temporary: Temporary,
+        size: u64,
+        sync_folder: impl FnOnce(),
+    ) -> io::Result<()> {
         let give_name = if self.overwrite {
             |from: &Path, to: &Path| fs::rename(from, to)
         } else {
             name_new
         };
-        self.finish_by(temporary, size, give_name, || self.sync_folder())
+        self.finish_by(temporary, size, give_name, sync_folder)
+    }
+
+    /// The error of a file that did not get its name.
+    pub fn not_finished(&self, error: io::Error) -> Error {
+        // Only without `overwrite` does the system say this.
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            exists(self.path)
+        } else {
+            not_written(self.path, error)
+        }
+    }
+
+    /// Gives the new file the permission bits of the one that it replaces.
+    pub fn take_bits(&self, temporary: &Temporary) -> io::Result<()> {
+        let old = self.old.as_ref();
+        old.map_or(Ok(()), |old| temporary.0.own.take_bits_of(old))
+    }
+
+    /// Gives the new file the permission bits of `old`. When root replaces the file of
+    /// somebody else, it goes on belonging to them, if the system allows it.
+    pub fn take_rights(&self, temporary: &Temporary, old: &Metadata) -> io::Result<()> {
+        let own = &temporary.0.own;
+        // First, because it can take bits away.
+        #[cfg(unix)]
+        own.take_owner_of(old, self.system.give_owner);
+        own.take_bits_of(old)
     }
 
     /// `give_name` as in [`name`](Self::name), and `sync_folder` comes at the end.
@@ -168,7 +322,7 @@ impl<'a> Target<'a> {
         size: u64,
         give_name: impl FnOnce(&Path, &Path) -> io::Result<()>,
         sync_folder: impl FnOnce(),
-    ) -> Result<(), Error> {
+    ) -> io::Result<()> {
         let Unfinished {
             path,
             own,
@@ -177,19 +331,14 @@ impl<'a> Target<'a> {
         } = &*temporary.0;
         // Until this returns. Whoever deletes what is unfinished has done so before.
         let naming = lock(naming);
-        self.name(path, own, size, give_name).map_err(|error| {
-            // Only without `overwrite` does the system say this.
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                exists(self.path)
-            } else {
-                not_written(self.path, error)
-            }
-        })?;
+        self.name(path, own, size, give_name)?;
         is_named.store(true, Ordering::Release);
         own.delete(path);
         sync_folder();
-        temporary.0.forget();
         drop(naming);
+        // It is forgotten when `temporary` goes, which asks nothing of the disk any more. So
+        // whoever asks what is unfinished hears of a finished file until then.
+        own.close();
         Ok(())
     }
 
@@ -202,12 +351,8 @@ impl<'a> Target<'a> {
         size: u64,
         give_name: impl FnOnce(&Path, &Path) -> io::Result<()>,
     ) -> io::Result<()> {
-        let taken = || io::Error::other("another file took the place of the new one");
         if !own.is_at(temporary, Some(size)) {
             return Err(taken());
-        }
-        if let Some(old) = &self.old {
-            own.take_bits_of(old)?;
         }
         give_name(temporary, self.path)?;
         // It can have been changed after the first look. That cannot be undone,
@@ -221,16 +366,216 @@ impl<'a> Target<'a> {
 
     /// Brings the new name to the disk. Not every file system can do this, and
     /// the file is complete without it.
-    fn sync_folder(&self) {
+    pub fn sync_folder(&self) {
         #[cfg(unix)]
-        if let Some(folder) = self.path.parent() {
-            let folder = if folder.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                folder
-            };
-            let _ = File::open(folder).and_then(|folder| folder.sync_all());
+        let _ = File::open(folder_of(self.path)).and_then(|folder| folder.sync_all());
+    }
+}
+
+/// The error of a new file whose name leads to another one.
+pub(super) fn taken() -> io::Error {
+    io::Error::other("another file took the place of the new one")
+}
+
+/// The folder in which a file lies.
+pub(super) fn folder_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    }
+}
+
+/// Whether a link leads on through one that the system has made for a file that is open
+/// somewhere, as `/dev/stdout` does. Whoever names it means that open file, and not the path
+/// that it has at the moment, or had.
+fn leads_through_the_system(path: &Path) -> bool {
+    const LINKS_MAX: usize = 40;
+    let mut at = path.to_owned();
+    for _ in 0..LINKS_MAX {
+        let Ok(next) = fs::read_link(&at) else {
+            return false;
+        };
+        // Not all of `/dev`: people keep files in `/dev/shm`.
+        let is_of_the_system = |folder: PathBuf| {
+            folder.starts_with("/proc")
+                || [Path::new("/dev"), Path::new("/dev/fd")].contains(&&*folder)
+        };
+        if fs::canonicalize(folder_of(&at)).is_ok_and(is_of_the_system) {
+            return true;
         }
+        at = folder_of(&at).join(next);
+    }
+    false
+}
+
+fn cannot_replace(reason: &Text) -> Error {
+    let reason = reason.clone();
+    Error::CannotReplace { reason }
+}
+
+/// The error of the system for a file that must be there.
+fn gone(error: io::Error) -> Error {
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Error::Changed,
+        _ => Error::Read(error),
+    }
+}
+
+/// Whether the system refuses it for good.
+pub(super) fn is_forbidden(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+    )
+}
+
+/// Whether another program holds the file.
+#[cfg(windows)]
+pub(super) fn is_held(error: &io::Error) -> bool {
+    // Access denied, sharing violation, lock violation. The first is what a rename says onto
+    // a file that somebody has open: that it may be written was looked at before.
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Only Windows says this.
+#[cfg(not(windows))]
+pub(super) fn is_held(_error: &io::Error) -> bool {
+    false
+}
+
+/// Whether a new file can take the place of this one: by what the system says of the file
+/// and its folder, and nothing is tried. `true`: it also has a name that a crash has left,
+/// and which [`clear`] takes away.
+pub(super) fn may_be_replaced(path: &Path) -> Result<bool, Error> {
+    let facts = fs::symlink_metadata(path).map_err(gone)?;
+    if !facts.is_file() {
+        return Err(cannot_replace(&saving::NOT_REGULAR));
+    }
+    let (names, ours) = names_of(path, &facts);
+    if names > 1 {
+        return Err(cannot_replace(&saving::has_names(names)));
+    }
+    // By its mode: root may write to such a file all the same.
+    if facts.permissions().readonly() {
+        return Err(cannot_replace(&saving::ONLY_READ));
+    }
+    // On Windows this bit says something else of a folder.
+    #[cfg(unix)]
+    if fs::metadata(folder_of(path)).is_ok_and(|folder| folder.permissions().readonly()) {
+        return Err(cannot_replace(&saving::CLOSED_FOLDER));
+    }
+    Ok(ours > 0)
+}
+
+/// How many names the file has beside those that a crash has left, and how many of these. An
+/// export that ended between "it has its name" and "the temporary name is gone" leaves both.
+#[cfg(unix)]
+fn names_of(path: &Path, facts: &Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+
+    let names = facts.nlink();
+    if names < 2 {
+        return (names, 0);
+    }
+    let is_same = |other: &PathBuf| {
+        fs::symlink_metadata(other)
+            .is_ok_and(|other| (other.dev(), other.ino()) == (facts.dev(), facts.ino()))
+    };
+    let ours = leftovers_of(path).filter(is_same).count() as u64;
+    (names - ours, ours)
+}
+
+/// Windows tells the number of names only to `unsafe` code.
+#[cfg(not(unix))]
+fn names_of(_path: &Path, _facts: &Metadata) -> (u64, u64) {
+    (1, 0)
+}
+
+/// Whether this user may write to the file that is open as `source`. Nothing is written, but
+/// on a file system with layers the whole file can be copied to the upper one.
+pub(super) fn may_be_written(
+    path: &Path,
+    source: &SourceFile,
+    system: System,
+) -> Result<(), Error> {
+    match (system.open_to_append)(path) {
+        Ok(file) => {
+            let place = Facts::of(&file.metadata()?)?.place;
+            if place == source.facts()?.place {
+                Ok(())
+            } else {
+                Err(Error::Changed)
+            }
+        }
+        Err(error) if is_held(&error) => Err(Error::Locked),
+        Err(error) if is_forbidden(&error) => Err(cannot_replace(&saving::NOT_WRITABLE)),
+        Err(error) => match gone(error) {
+            Error::Read(error) => Err(not_written(path, error)),
+            error => Err(error),
+        },
+    }
+}
+
+/// The folder takes no new file.
+pub(super) fn is_closed_folder() -> Error {
+    cannot_replace(&saving::CLOSED_FOLDER)
+}
+
+/// What every temporary name for a target begins with.
+fn beginning_of(target: &Path) -> Option<String> {
+    let name = target.file_name()?.to_string_lossy();
+    let name = &name[..name.floor_char_boundary(NAME_PART_MAX_BYTES)];
+    Some(format!(".{name}{MARK}"))
+}
+
+/// Everything in the folder of `target` that has a temporary name for it.
+fn leftovers_of(target: &Path) -> impl Iterator<Item = PathBuf> {
+    let beginning = beginning_of(target);
+    let entries = fs::read_dir(folder_of(target)).into_iter().flatten();
+    entries.flatten().filter_map(move |entry| {
+        let name = entry.file_name();
+        let number = name
+            .to_str()?
+            .strip_prefix(beginning.as_deref()?)?
+            .strip_suffix(ENDING)?;
+        let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+        let is_ours = number.len() == 16 && number.bytes().all(is_digit);
+        is_ours.then(|| entry.path())
+    })
+}
+
+/// Deletes what a crash has left of earlier writers of this target: files with a temporary
+/// name that nobody writes any more. What cannot be deleted stays.
+pub(super) fn clear(target: &Path, system: System) {
+    for path in leftovers_of(target) {
+        if fs::symlink_metadata(&path).is_ok_and(|facts| facts.is_file()) {
+            delete_unused(&path, system);
+        }
+    }
+}
+
+/// Whoever writes a temporary file holds its lock, and the system lets go of it when that
+/// program ends. A lock that cannot be had, for whatever reason, means: leave it.
+#[cfg(unix)]
+fn delete_unused(path: &Path, system: System) {
+    // Some network drives give a lock only to those who may write.
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(path) else {
+        return;
+    };
+    if (system.try_lock)(&file).is_ok() {
+        Own::holding(file).delete(path);
+    }
+}
+
+/// Nobody has it open, when it can be opened for nobody else.
+#[cfg(not(unix))]
+fn delete_unused(path: &Path, _system: System) {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    if options.open(path).is_ok() {
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -270,9 +615,27 @@ impl Temporary {
     }
 }
 
+impl Temporary {
+    /// Whether its name still leads to it, with so many bytes.
+    pub fn is_there(&self, size: u64) -> bool {
+        self.0.own.is_at(&self.0.path, Some(size))
+    }
+
+    /// Whether this is what the system says of it.
+    pub fn is_same(&self, facts: &Metadata) -> bool {
+        self.0.own.is_same(facts)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0.path
+    }
+}
+
 impl Drop for Temporary {
     fn drop(&mut self) {
-        self.0.delete();
+        if !self.0.is_named.load(Ordering::Acquire) {
+            self.0.delete();
+        }
         self.0.forget();
     }
 }
@@ -288,8 +651,9 @@ impl Drop for Temporary {
 /// every attack. What guards the
 /// file on Windows are the rights of its folder.
 struct Own {
+    /// `None` when it has its name and is no longer looked at.
     #[cfg(unix)]
-    file: File,
+    file: Mutex<Option<File>>,
     #[cfg(not(unix))]
     created: Option<std::time::SystemTime>,
 }
@@ -299,7 +663,7 @@ impl Own {
     /// because too many files are open, it is deleted.
     fn of(file: &File, path: &Path) -> io::Result<Self> {
         #[cfg(unix)]
-        let own = file.try_clone().map(|file| Self { file });
+        let own = file.try_clone().map(Self::holding);
         #[cfg(not(unix))]
         let own = file.metadata().map(|facts| Self {
             created: facts.created().ok(),
@@ -307,6 +671,25 @@ impl Own {
         own.inspect_err(|_| {
             let _ = fs::remove_file(path);
         })
+    }
+
+    #[cfg(unix)]
+    fn holding(file: File) -> Self {
+        let file = Mutex::new(Some(file));
+        Self { file }
+    }
+
+    /// Lets go of the file. From now on no path leads to it.
+    fn close(&self) {
+        #[cfg(unix)]
+        lock(&self.file).take();
+    }
+
+    /// Does something with the open file.
+    #[cfg(unix)]
+    fn with<T>(&self, act: impl FnOnce(&File) -> io::Result<T>) -> io::Result<T> {
+        let file = lock(&self.file);
+        file.as_ref().map_or(Err(taken()), act)
     }
 
     /// Whether the path leads to this file, and not through a link. With `size`,
@@ -343,7 +726,7 @@ impl Own {
     fn is_same(&self, facts: &Metadata) -> bool {
         use std::os::unix::fs::MetadataExt;
 
-        let own = self.file.metadata();
+        let own = self.with(File::metadata);
         own.is_ok_and(|own| (own.dev(), own.ino()) == (facts.dev(), facts.ino()))
     }
 
@@ -359,8 +742,28 @@ impl Own {
     fn take_bits_of(&self, old: &Metadata) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
 
-        let bits = old.permissions().mode() & 0o777;
-        self.file.set_permissions(fs::Permissions::from_mode(bits))
+        let bits = fs::Permissions::from_mode(old.permissions().mode() & 0o777);
+        self.with(|file| file.set_permissions(bits))
+    }
+
+    /// Only root can give a file away, and the new file of root belongs to root. Where the
+    /// system refuses it, the file stays as it is.
+    #[cfg(unix)]
+    fn take_owner_of(
+        &self,
+        old: &Metadata,
+        give_owner: impl FnOnce(&File, u32, u32) -> io::Result<()>,
+    ) {
+        use std::os::unix::fs::MetadataExt;
+
+        const ROOT: u32 = 0;
+        let _ = self.with(|file| {
+            let own = file.metadata()?;
+            if own.uid() == ROOT && (own.uid(), own.gid()) != (old.uid(), old.gid()) {
+                give_owner(file, old.uid(), old.gid())?;
+            }
+            Ok(())
+        });
     }
 
     /// Windows has no such bits: the rights come from the folder.
@@ -525,6 +928,124 @@ mod tests {
             .expect("it gets its name");
         assert!(path.exists() && !first.exists());
         assert_eq!(delete_unfinished(), Left::Nothing);
+
+        // One that has its name is known as finished until its writer has gone, and nothing
+        // is deleted for it any more: whatever has the old name now is not looked at.
+        let last = folder.path().join("last");
+        let last = Target::look_at(&last, false).expect("nothing is there");
+        let [named, other] = [(); 2].map(|()| last.begin().expect("a temporary file").1);
+        let [first, second] = [&named, &other].map(|one| one.0.path.clone());
+        named.0.is_named.store(true, Ordering::Release);
+        assert_eq!(delete_unfinished(), Left::Finished);
+        // It does not keep the others from being deleted.
+        assert!(first.exists() && !second.exists());
+        drop(named);
+        assert!(first.exists());
+        drop(other);
+        assert_eq!(delete_unfinished(), Left::Nothing);
+    }
+
+    /// Somebody clears the folder all the time, and takes each file that nobody writes.
+    #[test]
+    fn nobody_takes_a_new_temporary_file() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        let is_done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let writers = [(); 2].map(|()| {
+                scope.spawn(|| {
+                    for number in 0..5_000 {
+                        let target = Target::look_at(&path, true).expect("nothing is there");
+                        let (file, temporary) = target.begin().expect("a temporary file");
+                        assert!(temporary.is_there(0), "file {number} is gone");
+                        drop((file, temporary));
+                    }
+                })
+            });
+            scope.spawn(|| {
+                while !is_done.load(Ordering::Relaxed) {
+                    clear(&path, System::default());
+                }
+            });
+            let ended = writers.map(std::thread::ScopedJoinHandle::join);
+            is_done.store(true, Ordering::Relaxed);
+            for end in ended {
+                end.expect("each has its file");
+            }
+        });
+        assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 0);
+    }
+
+    /// Between the birth of a file and its lock, somebody else has the lock, or the name.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_that_somebody_holds_is_left() {
+        use std::cell::Cell;
+        thread_local!(static CALLS: Cell<u32> = const { Cell::new(0) });
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        let held: fn(&File) -> Result<(), NoLock> = |_| {
+            CALLS.set(CALLS.get() + 1);
+            if CALLS.get() < 3 {
+                Err(NoLock::WouldBlock)
+            } else {
+                Ok(())
+            }
+        };
+        let system = System {
+            try_lock: held,
+            ..System::default()
+        };
+        let (_file, temporary) = Target::in_place(&path, system).begin().expect("the third");
+        assert_eq!(CALLS.get(), 3);
+        assert!(temporary.is_there(0));
+        assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 1);
+    }
+
+    /// A file that is open somewhere has a path of its own there. It is that file that is
+    /// meant, and not what its name leads to now.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_through_the_system_is_not_replaced() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let [log, link, further, good] =
+            ["log", "link", "further", "good"].map(|name| folder.path().join(name));
+        fs::write(&log, "log").expect("a file");
+        let open = File::open(&log).expect("it opens");
+        let of_the_system = PathBuf::from(format!("/proc/self/fd/{}", open.as_raw_fd()));
+        symlink(&of_the_system, &link).expect("a link");
+        symlink("link", &further).expect("a link");
+        symlink("log", &good).expect("a link");
+        let refused = |path: &Path| {
+            let looked = Target::look_at(path, true).map(drop);
+            matches!(looked, Err(Error::Write { .. }))
+        };
+        for path in [&of_the_system, &link, &further] {
+            assert!(refused(path), "{path:?}");
+        }
+        assert!(!refused(&good));
+        // The file has lost its name, and another one has the name that the system shows now.
+        fs::remove_file(&log).expect("it is there");
+        fs::write(folder.path().join("log (deleted)"), "other").expect("a file");
+        assert!(refused(&link));
+    }
+
+    /// Two links that lead to each other do not hold up anybody.
+    #[cfg(unix)]
+    #[test]
+    fn links_in_a_ring() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let [one, other] = ["one", "other"].map(|name| folder.path().join(name));
+        std::os::unix::fs::symlink(&one, &other).expect("a link");
+        std::os::unix::fs::symlink(&other, &one).expect("a link");
+        assert!(!leads_through_the_system(&one));
+        Target::look_at(&one, true)
+            .map(drop)
+            .expect("it leads nowhere");
     }
 
     /// What a link leads to would never get a byte, and the link would be gone.

@@ -1,5 +1,5 @@
 //! Writes files: export of the matching records, Save and Save as (design spec,
-//! section 11). Save and Save as come in phase 3, package 3b.
+//! section 11).
 
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};

@@ -209,7 +209,6 @@ impl SourceFile {
 /// What the system says of a file, without its bytes. For the looks of a save: it is quick,
 /// and tells more than an [`Identity`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code, reason = "package d reads it")]
 pub(crate) struct Facts {
     pub size: u64,
     pub modified: SystemTime,
@@ -242,7 +241,22 @@ impl Facts {
 impl SourceFile {
     /// Of the open file, and not of what lies at its path now.
     pub(crate) fn facts(&self) -> io::Result<Facts> {
-        Facts::of(&self.file.metadata()?)
+        Facts::of(&self.metadata()?)
+    }
+
+    /// The same as the system says it.
+    pub(crate) fn metadata(&self) -> io::Result<Metadata> {
+        self.file.metadata()
+    }
+
+    /// Fills `buffer` from `offset` on, also with bytes that have come since the file was
+    /// opened: [`read_at`](ReadAt::read_at) does not know those.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Read`]; [`Error::Changed`] when the file ends before.
+    pub(crate) fn read_now(&self, offset: u64, buffer: &mut [u8]) -> Result<(), Error> {
+        read_exactly(&self.file, offset, buffer)
     }
 }
 

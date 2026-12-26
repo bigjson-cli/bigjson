@@ -1,0 +1,158 @@
+//! The looks of a save at the old file: is it still what was opened?
+
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::time::Duration;
+
+use crate::error::Error;
+use crate::kind::FileKind;
+use crate::save::target::System;
+use crate::source::{DiskState, Facts, SourceFile, compare};
+
+/// How often a look is taken again when only a time has moved, and how long after the one
+/// before. The system moves the time of a file that grows a moment before its size.
+const FURTHER_LOOKS: usize = 5;
+const PAUSE: Duration = Duration::from_millis(1);
+
+/// What has happened to the old file since a certain state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum What {
+    /// Nothing that can be seen.
+    Same,
+    /// It has more bytes. The times tell nothing about the others then.
+    Grown,
+    /// Only its entry is another one: it got another name, or lost it. For a save under
+    /// another name that is no change.
+    Renamed,
+}
+
+/// The result of a look.
+pub(super) struct Look {
+    /// What the system said of the open file, before anything else was asked.
+    pub facts: Facts,
+    pub what: What,
+    /// It was taken again, because a time had moved and the size had not.
+    pub is_further: bool,
+}
+
+/// Knows how to look at one file.
+pub(super) struct Looks<'a> {
+    source: &'a SourceFile,
+    /// Where the open file must still be. `None`: its path does not matter.
+    path: Option<&'a Path>,
+    kind: FileKind,
+    may_grow: bool,
+    /// Waits before a further look.
+    pause: fn(Duration),
+}
+
+impl<'a> Looks<'a> {
+    pub fn in_place(
+        path: &'a Path,
+        source: &'a SourceFile,
+        kind: FileKind,
+        may_grow: bool,
+        system: System,
+    ) -> Self {
+        Self {
+            source,
+            path: Some(path),
+            kind,
+            may_grow,
+            pause: system.pause,
+        }
+    }
+
+    /// Only the open handle counts.
+    pub fn at_handle(source: &'a SourceFile, kind: FileKind) -> Self {
+        Self {
+            source,
+            path: None,
+            kind,
+            may_grow: kind == FileKind::Jsonl,
+            pause: System::default().pause,
+        }
+    }
+
+    /// Looks whether the file is still the one that was opened, and still in `state`, which
+    /// an earlier look gave. Growth is no other state, if the file may grow.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Changed`], [`Error::NoPermission`], [`Error::Read`].
+    pub fn look(&self, state: Option<&Facts>) -> Result<Look, Error> {
+        for further in 0..=FURTHER_LOOKS {
+            if further > 0 {
+                (self.pause)(PAUSE);
+            }
+            // First of all, so that whatever comes after it can be seen as late.
+            let facts = self.source.facts()?;
+            if let Some(what) = self.what(&facts, state)? {
+                return Ok(Look {
+                    facts,
+                    what,
+                    is_further: further > 0,
+                });
+            }
+        }
+        Err(Error::Changed)
+    }
+
+    /// `None`: a time says that something has changed, but not what. Look again.
+    fn what(&self, facts: &Facts, state: Option<&Facts>) -> Result<Option<What>, Error> {
+        let is_the_opened_one = match self.path {
+            Some(path) => self.is_at(path, facts)?,
+            None => {
+                self.source.is_intact()?
+                    || (self.kind == FileKind::Jsonl && self.source.has_grown()?)
+            }
+        };
+        if !is_the_opened_one {
+            return Ok(None);
+        }
+        let Some(state) = state else {
+            return Ok(Some(What::Same));
+        };
+        if facts.size != state.size {
+            return if facts.size > state.size && self.may_grow {
+                Ok(Some(What::Grown))
+            } else {
+                Err(Error::Changed)
+            };
+        }
+        Ok(if facts == state {
+            Some(What::Same)
+        } else if self.path.is_none() && facts.modified == state.modified {
+            Some(What::Renamed)
+        } else {
+            None
+        })
+    }
+
+    /// Whether the open file is at the path, and has the bytes that it had when it was
+    /// opened, as far as size, time and both ends tell it. `false`: not at this moment.
+    fn is_at(&self, path: &Path, facts: &Facts) -> Result<bool, Error> {
+        // Not through a link: it would be the link that is replaced.
+        let there = match fs::symlink_metadata(path) {
+            Ok(there) => Facts::of(&there)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Error::Changed),
+            Err(error) => return Err(Error::Read(error)),
+        };
+        // Path and handle can say something else of the same file: on a file system with
+        // layers the handle can still read the lower one.
+        let now = self.source.facts()?;
+        if there.place != facts.place || !(facts.size..=now.size).contains(&there.size) {
+            return Err(Error::Changed);
+        }
+        if there.size == facts.size && there != *facts {
+            return Ok(false);
+        }
+        match compare(path, self.source.identity(), self.kind)? {
+            DiskState::Same => Ok(true),
+            DiskState::Grown(_) if self.may_grow => Ok(true),
+            DiskState::Grown(_) | DiskState::Gone => Err(Error::Changed),
+            DiskState::Changed => Ok(false),
+        }
+    }
+}

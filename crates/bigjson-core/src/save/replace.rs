@@ -5,16 +5,30 @@
 //! is the rename, and before that the new file is complete, on the disk, and open for
 //! reading.
 
+use std::fs;
 use std::io;
 use std::path::Path;
 
+use bigjson_text::saving;
+
+use self::content::{Copying, NewFile};
+use self::look::{Looks, What};
+use super::not_written;
+use super::target::{self, System, Target};
 use crate::cancel::Cancel;
 use crate::error::Error;
 use crate::jsonl::Counted;
 use crate::kind::FileKind;
 use crate::overlay::Edits;
 use crate::record::RecordId;
-use crate::source::SourceFile;
+use crate::source::{Facts, SourceFile};
+
+mod content;
+mod look;
+
+/// How often the lines are copied that have come while the ones before them were. Behind
+/// that, what is there at the last look is copied, and the save ends.
+const ROUNDS_MAX: usize = 10;
 
 /// The steps of a save, in their order. Each is told **before** it is done, so that whoever
 /// ends the program there sees what every earlier step has left.
@@ -169,30 +183,545 @@ impl LastLook {
     }
 }
 
+/// Tells the watch each step before it is done.
+#[derive(Clone, Copy)]
+struct Steps<'a> {
+    watch: &'a dyn SaveWatch,
+    /// Named in errors.
+    target: &'a Path,
+}
+
+impl Steps<'_> {
+    fn begin(&self, step: SaveStep) -> Result<(), Error> {
+        self.watch.before(step).map_err(|error| match step {
+            // These look at the old file.
+            SaveStep::Compare | SaveStep::Allow | SaveStep::CompareAgain | SaveStep::LastLook => {
+                Error::Read(error)
+            }
+            _ => not_written(self.target, error),
+        })
+    }
+}
+
 /// Writes the file with its changes into its own place. `path` is canonical: links in it
 /// were followed. After an error the file is as before, and so is its folder.
+///
+/// There is one error after the rename: [`Error::Write`], when somebody has put another file
+/// under the temporary name between the last look at it and the rename. Then the name leads
+/// to that file.
+///
+/// What another program writes to the old file between the last look and the rename, or
+/// later, is not in the new one. No call closes this gap. [`Written::is_late`] says it, as
+/// far as it can be seen when this returns. A change that keeps the size and all times is not
+/// found either: a system can give two changes of the same few milliseconds one time.
 ///
 /// # Errors
 ///
 /// [`Error::Changed`], [`Error::CannotReplace`], [`Error::TooLittleSpace`],
 /// [`Error::NoSpace`], [`Error::Locked`], [`Error::Write`], [`Error::Read`],
-/// [`Error::Cancelled`], and those of `last_moment`.
-pub fn save(_path: &Path, _new: NewContent<'_>, _how: SaveHow<'_>) -> Result<Written, Error> {
-    Err(Error::Fault)
+/// [`Error::Cancelled`], those of `last_moment`, and [`Error::Fault`] when the changes or
+/// the wanted places are not in order.
+pub fn save(path: &Path, new: NewContent<'_>, how: SaveHow<'_>) -> Result<Written, Error> {
+    save_with(path, new, how, System::default())
+}
+
+/// [`save`] with calls that a test lets fail.
+fn save_with(
+    path: &Path,
+    new: NewContent<'_>,
+    how: SaveHow<'_>,
+    system: System,
+) -> Result<Written, Error> {
+    let source = new.source;
+    let steps = Steps {
+        watch: how.watch,
+        target: path,
+    };
+    let looks = Looks::in_place(path, source, new.kind, new.may_grow, system);
+    steps.begin(SaveStep::Compare)?;
+    let mut state = looks.look(None)?.facts;
+    steps.begin(SaveStep::Allow)?;
+    let has_our_name = target::may_be_replaced(path)?;
+    steps.begin(SaveStep::Clear)?;
+    target::clear(path, system);
+    if has_our_name {
+        // The name that went was one of this file, and that has changed its entry.
+        state = looks.look(None)?.facts;
+    }
+    steps.begin(SaveStep::Room)?;
+    room(path, new.size, how.watch)?;
+    // Opening the file for writing can copy it to another layer, which is a change of its
+    // entry. So all that was before is looked at now, and what counts later is taken anew.
+    // Nothing is copied yet: a change between these two looks is in the new file.
+    looks.look(Some(&state))?;
+    target::may_be_written(path, source, system)?;
+    let state = looks.look(None)?.facts;
+    let target = Target::in_place(path, system);
+    Work {
+        looks,
+        state,
+        steps,
+        target,
+        follows: true,
+    }
+    .write(new, how)
 }
 
 /// Writes it to another path, which must not be that of the file. Only the bytes that the
 /// open handle has are asked for, so it also works when the file is gone from its path or
 /// has grown.
 ///
+/// Those are the bytes that the file had when it was opened: appended ones are left out,
+/// whatever [`NewContent::may_grow`] says. A document that has grown is [`Error::Changed`].
+///
 /// # Errors
 ///
 /// As [`save`]; [`Error::Exists`] when there is something and `overwrite` is false.
 pub fn save_as(
-    _target: &Path,
-    _overwrite: bool,
-    _new: NewContent<'_>,
-    _how: SaveHow<'_>,
+    target: &Path,
+    overwrite: bool,
+    new: NewContent<'_>,
+    how: SaveHow<'_>,
 ) -> Result<Written, Error> {
-    Err(Error::Fault)
+    let source = new.source;
+    let steps = Steps {
+        watch: how.watch,
+        target,
+    };
+    let looks = Looks::at_handle(source, new.kind);
+    steps.begin(SaveStep::Compare)?;
+    let state = looks.look(None)?.facts;
+    steps.begin(SaveStep::Allow)?;
+    // Before the question whether something may be replaced: that would be no way out. On
+    // Windows the caller compares the paths, because a file has no number there.
+    let there = fs::metadata(target).ok().map(|there| Facts::of(&there));
+    if let Some(there) = there.transpose()?
+        && there.place.is_some()
+        && there.place == state.place
+    {
+        let reason = saving::OWN_NAME.clone();
+        return Err(Error::CannotReplace { reason });
+    }
+    let place = Target::look_at(target, overwrite)?.closed_like(&source.metadata()?);
+    steps.begin(SaveStep::Clear)?;
+    target::clear(target, System::default());
+    steps.begin(SaveStep::Room)?;
+    room(target, new.size, how.watch)?;
+    Work {
+        looks,
+        state,
+        steps,
+        target: place,
+        follows: false,
+    }
+    .write(new, how)
+}
+
+/// Refuses a file that does not fit on the disk. When the system does not say how much room
+/// there is, the writing will show it.
+fn room(target: &Path, needed: u64, watch: &dyn SaveWatch) -> Result<(), Error> {
+    let free = watch
+        .free_space()
+        .or_else(|| fs4::available_space(target::folder_of(target)).ok());
+    match free {
+        Some(free) if free < needed => Err(Error::TooLittleSpace { needed, free }),
+        _ => Ok(()),
+    }
+}
+
+/// A save that may begin to write.
+struct Work<'a> {
+    looks: Looks<'a>,
+    /// How the old file was before anything was copied.
+    state: Facts,
+    steps: Steps<'a>,
+    target: Target<'a>,
+    /// Whether the new file takes the place of the old one, with its rights and with the
+    /// lines that come meanwhile.
+    follows: bool,
+}
+
+impl Work<'_> {
+    fn write(self, content: NewContent<'_>, how: SaveHow<'_>) -> Result<Written, Error> {
+        let Self {
+            looks,
+            mut state,
+            steps,
+            target,
+            follows,
+        } = self;
+        let NewContent {
+            source,
+            kind,
+            edits,
+            size,
+            wanted,
+            ..
+        } = content;
+        let SaveHow {
+            progress,
+            last_moment,
+            watch,
+            cancel,
+        } = how;
+        let mut copy = Copying::new(source, edits, wanted)?;
+        steps.begin(SaveStep::Create)?;
+        let made = target.begin().map_err(|error| match error {
+            Error::Write { reason, .. } if follows && target::is_forbidden(&reason) => {
+                target::is_closed_folder()
+            }
+            error => error,
+        });
+        let mut new = NewFile::new(made?, steps, progress, size, cancel);
+        if kind == FileKind::Jsonl {
+            new.count_lines();
+        }
+        copy.all(&mut new)?;
+        if follows {
+            copy.go_on(state.size, &mut new)?;
+        }
+        let rights = |temporary: &target::Temporary| {
+            if follows {
+                target.take_rights(temporary, &source.metadata()?)
+            } else {
+                target.take_bits(temporary)
+            }
+        };
+        let mut ready = new.bring_to_disk(rights)?;
+
+        let mut rounds = 0;
+        loop {
+            new.goes_on()?;
+            steps.begin(SaveStep::CompareAgain)?;
+            let look = looks.look(Some(&state))?;
+            if follows && look.facts.size > copy.at() && rounds < ROUNDS_MAX {
+                rounds += 1;
+                state = look.facts;
+                copy.go_on(state.size, &mut new)?;
+                ready = new.bring_to_disk(rights)?;
+                continue;
+            }
+            if rounds > 0 || look.what != What::Same {
+                // Growth, and a new name, move the times. So these say nothing about the
+                // bytes that are copied already. From here on they do again: this state is
+                // from before the second reading.
+                state = look.facts;
+                copy.read_again(&mut new)?;
+            }
+            break;
+        }
+
+        new.goes_on()?;
+        last_moment()?;
+        new.goes_on()?;
+        let never = Cancel::new();
+        new.cancel = &never;
+        steps.begin(SaveStep::LastLook)?;
+        let look = looks.look(Some(&state))?;
+        // A time that has moved before the size can be that of another change than the
+        // growth. Growth alone is not read again: that would take time in which more comes.
+        if look.what == What::Renamed || (look.what == What::Grown && look.is_further) {
+            copy.read_again(&mut new)?;
+        }
+        if follows && look.facts.size > copy.at() {
+            copy.go_on(look.facts.size, &mut new)?;
+            ready = new.bring_to_disk(rights)?;
+        }
+        let last_look = LastLook {
+            size: look.facts.size,
+            modified: look.facts.modified,
+        };
+        let (places, records) = copy.finish();
+        let (temporary, lines, size) = new.finish();
+
+        // From here on nothing may fail that is not the rename itself.
+        steps.begin(SaveStep::Rename)?;
+        let sync_folder = || {
+            if watch.before(SaveStep::SyncFolder).is_ok() {
+                target.sync_folder();
+            }
+        };
+        target
+            .finish_then(temporary, size, sync_folder)
+            .map_err(|error| {
+                if target::is_held(&error) {
+                    Error::Locked
+                } else {
+                    target.not_finished(error)
+                }
+            })?;
+        let is_late = watch.before(SaveStep::LookBack).is_ok()
+            && LastLook::at(source).is_ok_and(|now| now != last_look);
+        Ok(Written {
+            source: ready,
+            places,
+            records,
+            lines,
+            last_look,
+            is_late,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::fs::{File, OpenOptions, TryLockError};
+    use std::io::{Seek, SeekFrom, Write};
+    use std::path::PathBuf;
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::overlay::Edit;
+
+    struct Nothing;
+
+    impl Edits for Nothing {
+        fn next(&mut self, _cancel: &Cancel) -> Result<Option<Edit>, Error> {
+            Ok(None)
+        }
+    }
+
+    fn some_file(content: &[u8]) -> (TempDir, PathBuf) {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = fs::canonicalize(folder.path()).expect("it is there");
+        let path = root.join("a.jsonl");
+        fs::write(&path, content).expect("it is written");
+        (folder, path)
+    }
+
+    fn save_through(
+        system: System,
+        path: &Path,
+        last_moment: &mut dyn FnMut() -> Result<(), Error>,
+    ) -> Result<Written, Error> {
+        let source = SourceFile::open(path).expect("it opens");
+        let new = NewContent {
+            source: &source,
+            kind: FileKind::Jsonl,
+            edits: Box::new(Nothing),
+            size: 0,
+            may_grow: true,
+            wanted: &[],
+        };
+        let how = SaveHow {
+            progress: &mut |_, _| (),
+            last_moment,
+            watch: &Unwatched,
+            cancel: &Cancel::new(),
+        };
+        save_with(path, new, how, system)
+    }
+
+    fn count(folder: &TempDir) -> usize {
+        fs::read_dir(folder.path()).expect("the folder").count()
+    }
+
+    /// Root can open every file, so the refusal is made here.
+    #[test]
+    fn a_file_that_the_system_does_not_open_is_refused() {
+        type Open = fn(&Path) -> io::Result<File>;
+        let refusals: [(Open, &str); 4] = [
+            (
+                |_| Err(io::ErrorKind::PermissionDenied.into()),
+                "cannot_replace",
+            ),
+            (
+                |_| Err(io::ErrorKind::ReadOnlyFilesystem.into()),
+                "cannot_replace",
+            ),
+            (|_| Err(io::ErrorKind::NotFound.into()), "changed"),
+            (|_| Err(io::ErrorKind::Other.into()), "write_failed"),
+        ];
+        for (open_to_append, code) in refusals {
+            let (folder, path) = some_file(b"1\n");
+            let system = System {
+                open_to_append,
+                ..System::default()
+            };
+            let result = save_through(system, &path, &mut || Ok(()));
+            let error = result.map(drop).expect_err("it is refused");
+            assert_eq!(error.code().as_str(), code);
+            if code == "cannot_replace" {
+                assert_eq!(error.to_string(), saving::NOT_WRITABLE.as_str());
+            }
+            assert_eq!(count(&folder), 1);
+        }
+    }
+
+    /// Between the look at the path and the opening, another file takes the name.
+    #[cfg(unix)]
+    #[test]
+    fn another_file_that_opens_for_writing_is_refused() {
+        let (_folder, path) = some_file(b"1\n");
+        let system = System {
+            open_to_append: |path| {
+                let other = path.with_file_name("other");
+                fs::write(&other, "1\n")?;
+                fs::rename(&other, path)?;
+                OpenOptions::new().append(true).open(path)
+            },
+            ..System::default()
+        };
+        let result = save_through(system, &path, &mut || Ok(())).map(drop);
+        assert!(matches!(result, Err(Error::Changed)), "{result:?}");
+    }
+
+    #[test]
+    fn a_folder_that_goes() {
+        let (folder, path) = some_file(b"1\n");
+        /// The folder goes at the last moment before the file is made.
+        struct Goes(PathBuf);
+        impl SaveWatch for Goes {
+            fn before(&self, step: SaveStep) -> io::Result<()> {
+                if step == SaveStep::Create {
+                    fs::remove_dir_all(&self.0)?;
+                }
+                Ok(())
+            }
+        }
+        let source = SourceFile::open(&path).expect("it opens");
+        let new = NewContent {
+            source: &source,
+            kind: FileKind::Jsonl,
+            edits: Box::new(Nothing),
+            size: 0,
+            may_grow: true,
+            wanted: &[],
+        };
+        let how = SaveHow {
+            progress: &mut |_, _| (),
+            last_moment: &mut || Ok(()),
+            watch: &Goes(folder.path().to_owned()),
+            cancel: &Cancel::new(),
+        };
+        let result = save(&path, new, how).map(drop);
+        assert!(matches!(result, Err(Error::Write { .. })), "{result:?}");
+    }
+
+    /// Some network drives know no locks. Then nobody can tell whether a file is in use.
+    #[test]
+    fn a_lock_that_cannot_be_had() {
+        let (folder, path) = some_file(b"1\n");
+        let left = path.with_file_name(".a.jsonl.bigjson-0123456789abcdef.tmp");
+        fs::write(&left, "left").expect("it is written");
+        let system = System {
+            try_lock: |_| Err(TryLockError::Error(io::ErrorKind::Unsupported.into())),
+            ..System::default()
+        };
+        save_through(system, &path, &mut || Ok(())).expect("the save goes on");
+        assert_eq!(count(&folder), 2);
+        assert_eq!(fs::read(&left).expect("it stays"), b"left");
+        save_through(System::default(), &path, &mut || Ok(())).expect("it is saved");
+        assert_eq!(count(&folder), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_owner_stays() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
+
+        let (_folder, path) = some_file(b"1\n");
+        let facts = || fs::metadata(&path).expect("a file");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("a mode");
+        if chown(&path, Some(1000), Some(1001)).is_err() {
+            eprintln!("left out: only root gives a file away");
+            return;
+        }
+        save_through(System::default(), &path, &mut || Ok(())).expect("it is saved");
+        let now = facts();
+        assert_eq!(
+            (now.uid(), now.gid(), now.mode() & 0o7777),
+            (1000, 1001, 0o640)
+        );
+
+        // A system that refuses it: saved all the same, and it is tried once.
+        thread_local!(static CALLS: Cell<u32> = const { Cell::new(0) });
+        let system = System {
+            give_owner: |_, _, _| {
+                CALLS.set(CALLS.get() + 1);
+                Err(io::ErrorKind::PermissionDenied.into())
+            },
+            ..System::default()
+        };
+        save_through(system, &path, &mut || Ok(())).expect("it is saved");
+        let now = facts();
+        assert_eq!((now.uid(), now.mode() & 0o7777, CALLS.get()), (0, 0o640, 1));
+        // A file of root itself is given to nobody.
+        chown(&path, Some(0), Some(0)).expect("root may");
+        save_through(system, &path, &mut || Ok(())).expect("it is saved");
+        assert_eq!(CALLS.get(), 1);
+    }
+
+    thread_local! {
+        /// What happens to this file in the pause before a further look.
+        static IN_THE_PAUSE: RefCell<Option<(PathBuf, u32)>> = const { RefCell::new(None) };
+    }
+
+    /// A system in which the pause adds a line, once, after some pauses.
+    fn with_a_line_in_the_pause(path: &Path, after: u32) -> System {
+        IN_THE_PAUSE.set(Some((path.to_owned(), after)));
+        System {
+            pause: |_| {
+                IN_THE_PAUSE.with_borrow_mut(|waiting| {
+                    if let Some((path, after)) = waiting {
+                        if *after == 0 {
+                            let file = OpenOptions::new().append(true).open(path);
+                            let written = file.and_then(|mut file| file.write_all(b"2\n"));
+                            written.expect("it is written");
+                            *waiting = None;
+                        } else {
+                            *after -= 1;
+                        }
+                    }
+                });
+            },
+            ..System::default()
+        }
+    }
+
+    /// Only the time moves, as in the moment before a file grows.
+    fn touch(path: &Path) {
+        let file = OpenOptions::new().append(true).open(path);
+        let touched = file.and_then(|file| file.set_modified(std::time::SystemTime::now()));
+        touched.expect("a time");
+    }
+
+    #[test]
+    fn a_time_that_moves_before_the_size() {
+        // The line comes in one of the five pauses, or too late.
+        for (after, is_saved) in [(0, true), (4, true), (5, false)] {
+            let (folder, path) = some_file(b"1\n");
+            let system = with_a_line_in_the_pause(&path, after);
+            let result = save_through(system, &path, &mut || {
+                touch(&path);
+                Ok(())
+            });
+            assert_eq!(result.is_ok(), is_saved, "after {after}");
+            let content = fs::read(&path).expect("a file");
+            assert_eq!(content, if is_saved { &b"1\n2\n"[..] } else { b"1\n" });
+            assert_eq!(count(&folder), 1);
+        }
+    }
+
+    /// The change and the line come one after the other, so that no look sees the time of
+    /// the change alone for long.
+    #[test]
+    fn a_rewrite_and_a_line_at_the_last_look() {
+        let old = b"1234567\n".repeat(40_000);
+        let (folder, path) = some_file(&old);
+        let system = with_a_line_in_the_pause(&path, 1);
+        let result = save_through(system, &path, &mut || {
+            let mut file = OpenOptions::new().write(true).open(&path)?;
+            file.seek(SeekFrom::Start(160_000))?;
+            file.write_all(b"theirs!")?;
+            Ok(())
+        });
+        assert!(matches!(result.map(drop), Err(Error::Changed)));
+        let left = fs::read(&path).expect("a file");
+        assert_eq!(&left[160_000..160_008], b"theirs!\n");
+        assert_eq!(&left[old.len()..], b"2\n");
+        assert_eq!(count(&folder), 1);
+    }
 }
