@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { RequestError } from '../src/client.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
+import * as common from '../src/texts/common.ts';
+import * as dropping from '../src/texts/dropping.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
@@ -34,7 +36,8 @@ const file = (content = 'abcdefghij', name = 'events-2026-12.jsonl') =>
 
 const dialog = () => document.querySelector('dialog.dropped');
 const shown = () => dialog()?.textContent?.replace(/\s+/g, ' ') ?? '';
-const pathField = () => dialog()?.querySelector('input[aria-label="Full path"]') as HTMLInputElement | null;
+const pathField = () =>
+  dialog()?.querySelector(`input[aria-label="${dropping.fullPath}"]`) as HTMLInputElement | null;
 
 type Matches = { path: string }[];
 
@@ -120,7 +123,7 @@ it('without hashes the user confirms', async () => {
   expect(locate).not.toHaveProperty('head');
   expect(locate).not.toHaveProperty('tail');
   expect(openFiles).not.toHaveBeenCalled();
-  button('Open', dialog() as Element).click();
+  button(dropping.openFile, dialog() as Element).click();
   expect(openFiles).toHaveBeenCalledExactlyOnceWith([ORDERS]);
 });
 
@@ -128,11 +131,11 @@ it('no match', async () => {
   const { openFiles } = await start([]);
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
-  expect(shown()).toContain('Opening the dropped file');
-  expect(shown()).toContain('Could not find this file. Browsers do not reveal where a dropped file lives.');
-  expect(shown()).toContain('Open a copy (needs 10 B free)');
-  expect(shown()).toContain('Changes go to the copy, not to your file.');
-  expect(pathField()?.placeholder).toBe('Paste its full path');
+  expect(shown()).toContain(dropping.openingDroppedFile);
+  expect(shown()).toContain(dropping.notFound);
+  expect(shown()).toContain(dropping.openCopy(10));
+  expect(shown()).toContain(dropping.copyNote);
+  expect(pathField()?.placeholder).toBe(dropping.pathPlaceholder);
   const field = pathField() as HTMLInputElement;
   field.value = ORDERS;
   field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
@@ -144,7 +147,7 @@ it('a path that does not open says why', async () => {
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
   (pathField() as HTMLInputElement).value = '/nowhere.json';
-  button('Open', dialog() as Element).click();
+  button(dropping.openFile, dialog() as Element).click();
   await until(() => shown().includes('No file at `/nowhere.json`'), 'the reason');
   expect(pathField()).not.toBeNull();
 });
@@ -153,7 +156,7 @@ it('two dropped files', async () => {
   await start([]);
   drag('drop', [file('a', 'one.json'), file('b', 'two.json')]);
   await until(() => (dialog()?.querySelectorAll('input').length ?? 0) === 2, 'both rows');
-  expect(shown()).toContain('Opening 2 dropped files');
+  expect(shown()).toContain(dropping.openingDroppedFiles(2));
 });
 
 it('a copy', async () => {
@@ -163,7 +166,7 @@ it('a copy', async () => {
   const dropped = file();
   drag('drop', [dropped]);
   await until(() => pathField() !== null, 'the path field');
-  button('Open a copy (needs 10 B free)', dialog() as Element).click();
+  button(dropping.openCopy(10), dialog() as Element).click();
   await until(() => openFiles.mock.calls.length > 0, 'the copy to open');
   expect(upload).toHaveBeenCalledOnce();
   expect(upload.mock.calls[0]?.[0]).toBe(dropped);
@@ -174,7 +177,7 @@ it('a copy', async () => {
   };
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
-  button('Open a copy (needs 10 B free)', dialog() as Element).click();
+  button(dropping.openCopy(10), dialog() as Element).click();
   await until(() => shown().includes('The disk is full.'), 'the reason');
   expect(pathField()).not.toBeNull();
 });
@@ -185,24 +188,24 @@ it('a copy can be stopped', async () => {
   session.client.upload = (_file, given) =>
     new Promise((_, reject) => {
       signal = given;
-      given?.addEventListener('abort', () => reject(new RequestError('cancelled', 'The copy was stopped.')));
+      given?.addEventListener('abort', () => reject(new RequestError('cancelled', dropping.copyStopped)));
     });
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
-  button('Open a copy (needs 10 B free)', dialog() as Element).click();
-  expect(shown()).toContain('Copying');
+  button(dropping.openCopy(10), dialog() as Element).click();
+  expect(shown()).toContain(dropping.copying);
   expect(pathField()).toBeNull();
-  button('Cancel', dialog() as Element).click();
+  button(common.cancel, dialog() as Element).click();
   expect(signal?.aborted).toBe(true);
   await settle();
   expect(pathField()).not.toBeNull();
-  expect(shown()).not.toContain('The copy was stopped.');
+  expect(shown()).not.toContain(dropping.copyStopped);
   expect(openFiles).not.toHaveBeenCalled();
   expect(backend.count('file.open')).toBe(0);
 
   // Closing the dialog stops a copy too.
-  button('Open a copy (needs 10 B free)', dialog() as Element).click();
-  button('Done', dialog() as Element).click();
+  button(dropping.openCopy(10), dialog() as Element).click();
+  button(dropping.done, dialog() as Element).click();
   expect(signal?.aborted).toBe(true);
 });
 
@@ -230,7 +233,7 @@ it('a fault of the page while a copy is made is logged, not shown', async () => 
   };
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
-  button('Open a copy (needs 10 B free)', dialog() as Element).click();
+  button(dropping.openCopy(10), dialog() as Element).click();
   await settle();
   expect(pathField()).not.toBeNull();
   expect(document.body.textContent).not.toContain(SECRET);
@@ -274,7 +277,7 @@ it('a file that fails after the dialog was closed is told, a fault of the page i
     const before = backend.count('file.open');
     drag('drop', [file()]);
     await until(() => backend.count('file.open') > before, 'the request');
-    button('Done', dialog() as Element).click();
+    button(dropping.done, dialog() as Element).click();
     const { id } = backend.requests('file.open').at(-1) as { id: number };
     backend.push({ ...failure(code, message), re: id });
     await settle();
@@ -283,8 +286,8 @@ it('a file that fails after the dialog was closed is told, a fault of the page i
 });
 
 it.each([
-  ['Not this file', [{ path: ORDERS }], false],
-  ['None of these', [{ path: EVENTS }, { path: ORDERS }], true],
+  [dropping.notThisFile, [{ path: ORDERS }], false],
+  [dropping.noneOfThese, [{ path: EVENTS }, { path: ORDERS }], true],
 ] as const)('a match can be refused: %s', async (label, matches, sure) => {
   const { openFiles } = await start([...matches], sure);
   drag('drop', [file()]);
@@ -292,7 +295,7 @@ it.each([
   button(label, dialog() as Element).click();
   expect(shown()).not.toContain(ORDERS);
   expect(pathField()).not.toBeNull();
-  button('Open a copy (needs 10 B free)', dialog() as Element);
+  button(dropping.openCopy(10), dialog() as Element);
   expect(openFiles).not.toHaveBeenCalled();
 });
 
@@ -305,10 +308,10 @@ it('the focus stays in the dialog while a copy is made and when it fails', async
     });
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
-  const copy = button('Open a copy (needs 10 B free)', dialog() as Element);
+  const copy = button(dropping.openCopy(10), dialog() as Element);
   copy.focus();
   copy.click();
-  expect(document.activeElement).toBe(button('Cancel', dialog() as Element));
+  expect(document.activeElement).toBe(button(common.cancel, dialog() as Element));
   fail();
   await until(() => shown().includes('The disk is full.'), 'the reason');
   expect(document.activeElement).toBe(pathField());
@@ -318,12 +321,12 @@ it('the focus stays in the dialog while a match is opened and refused', async ()
   await start([{ path: ORDERS }], false);
   drag('drop', [file()]);
   await until(() => shown().includes(ORDERS), 'the match');
-  const no = button('Not this file', dialog() as Element);
+  const no = button(dropping.notThisFile, dialog() as Element);
   no.focus();
   no.click();
   expect(document.activeElement).toBe(pathField());
   (pathField() as HTMLInputElement).value = '/nowhere.json';
-  const open = button('Open', dialog() as Element);
+  const open = button(dropping.openFile, dialog() as Element);
   open.focus();
   open.click();
   // Nothing in the row can have the focus while it opens: the dialog keeps it.
