@@ -690,7 +690,7 @@ mod tests {
             ("(a).0", "symbol:( word:a symbol:) symbol:. number:0=0"),
             (
                 "in .5",
-                "word:in bad:.5|.5|\".5\" is not a number. Write it as JSON does: 1, 0.5, 1e3",
+                &format!("word:in bad:.5|.5|{}", queries::not_a_number(".5")),
             ),
             ("[...5]", "symbol:[ symbol:... number:5=5 symbol:]"),
             // Texts and templates.
@@ -718,7 +718,10 @@ mod tests {
             ),
             (
                 "a+++b-->=>>/=",
-                "word:a symbol:++ symbol:+ word:b symbol:-- symbol:>= symbol:>> bad:/=|/=|Missing closing \"/\"",
+                &format!(
+                    "word:a symbol:++ symbol:+ word:b symbol:-- symbol:>= symbol:>> bad:/=|/=|{}",
+                    queries::MISSING_SLASH.as_str()
+                ),
             ),
         ] {
             assert_eq!(all(text, &tokens(text)), expected, "{text}");
@@ -833,7 +836,7 @@ mod tests {
                 assert_eq!(*value, format!("a{expected}b"), "{text}");
             }
         }
-        let bad = "This text has an escape that is not known";
+        let bad = queries::UNKNOWN_ESCAPE.clone();
         for (escape, length) in [
             (r"\u{110000}", 10),
             (r"\u{99999999999999999999}", 24),
@@ -857,7 +860,7 @@ mod tests {
                 let start = before.len();
                 assert_eq!(
                     mistake(&text),
-                    (bad.to_owned(), start, start + length),
+                    (bad.to_string(), start, start + length),
                     "{text}"
                 );
             }
@@ -866,61 +869,71 @@ mod tests {
 
     #[test]
     fn what_cannot_be_read_has_its_place() {
-        let line = "A text in quotes ends with its line. Write \\n, or use backquotes";
+        let line = queries::TEXT_ENDS_WITH_LINE.clone();
         for (text, message, place, last) in [
-            ("a \"b' c ", "Missing closing quote", "\"b' c ", None),
-            ("a 'b\\' ", "Missing closing quote", "'b\\' ", None),
-            ("a \"b\\", "Missing closing quote", "\"b\\", None),
+            ("a \"b' c ", queries::MISSING_QUOTE.clone(), "\"b' c ", None),
+            ("a 'b\\' ", queries::MISSING_QUOTE.clone(), "'b\\' ", None),
+            ("a \"b\\", queries::MISSING_QUOTE.clone(), "\"b\\", None),
             (
                 "a `b${\"c\"} ",
-                "Missing closing \"`\"",
+                queries::MISSING_BACKQUOTE.clone(),
                 "`b${\"c\"} ",
                 None,
             ),
             // The outermost one, and whatever is wrong in it.
             (
                 "`a${`b` + # + \"c} ",
-                "Missing closing \"`\"",
+                queries::MISSING_BACKQUOTE.clone(),
                 "`a${`b` + # + \"c} ",
                 None,
             ),
-            ("a + /b[/] ", "Missing closing \"/\"", "/b[/] ", None),
-            ("a /* b / ", "Missing closing \"*/\"", "/* b / ", None),
-            ("/*/", "Missing closing \"*/\"", "/*/", None),
-            ("\"a\nb", line, "\"a", Some("word:b")),
-            ("'a\r\nb", line, "'a", Some("word:b")),
-            ("\"a\\\r\nb", line, "\"a\\", Some("word:b")),
+            ("a + /b[/] ", queries::MISSING_SLASH.clone(), "/b[/] ", None),
+            (
+                "a /* b / ",
+                queries::MISSING_COMMENT_END.clone(),
+                "/* b / ",
+                None,
+            ),
+            ("/*/", queries::MISSING_COMMENT_END.clone(), "/*/", None),
+            ("\"a\nb", line.clone(), "\"a", Some("word:b")),
+            ("'a\r\nb", line.clone(), "'a", Some("word:b")),
+            ("\"a\\\r\nb", line.clone(), "\"a\\", Some("word:b")),
             (
                 "/(/ / b",
-                "This regular expression is not valid",
+                // The words of `pattern.rs`, which l3c moves.
+                Text::data("This regular expression is not valid"),
                 "/(/",
                 Some("word:b"),
             ),
             (
                 "1.x5 / b",
-                "\"1.x5\" is not a number. Write it as JSON does: 1, 0.5, 1e3",
+                queries::not_a_number("1.x5"),
                 "1.x5",
                 Some("word:b"),
             ),
-            (
-                "1é b",
-                "\"1é\" is not a number. Write it as JSON does: 1, 0.5, 1e3",
-                "1é",
-                Some("word:b"),
-            ),
+            ("1é b", queries::not_a_number("1é"), "1é", Some("word:b")),
             (
                 "1e999 b",
-                "\"1e999\" is too large for a number",
+                queries::number_too_large("1e999"),
                 "1e999",
                 Some("word:b"),
             ),
-            ("#b", "Unexpected \"#\"", "#", Some("word:b")),
-            ("\\b", "Unexpected \"\\\"", "\\", Some("word:b")),
-            ("\u{1}b", "Unexpected \"\u{1}\"", "\u{1}", Some("word:b")),
-            ("😀b", "Unexpected \"😀\"", "😀", Some("word:b")),
+            ("#b", queries::unexpected("#"), "#", Some("word:b")),
+            ("\\b", queries::unexpected("\\"), "\\", Some("word:b")),
+            (
+                "\u{1}b",
+                queries::unexpected("\u{1}"),
+                "\u{1}",
+                Some("word:b"),
+            ),
+            ("😀b", queries::unexpected("😀"), "😀", Some("word:b")),
         ] {
             let (found, start, end) = mistake(text);
-            assert_eq!((&*found, &text[start..end]), (message, place), "{text}");
+            assert_eq!(
+                (&*found, &text[start..end]),
+                (message.as_str(), place),
+                "{text}"
+            );
             let tokens = tokens(text);
             let behind = tokens.last().map(|token| shown(text, token));
             let behind = behind.filter(|last| !last.starts_with("bad:"));
@@ -930,7 +943,7 @@ mod tests {
         let patterns = patterns.replace(' ', ",");
         assert!(Mistake::first(&tokens(&patterns)).is_none());
         let (message, start, end) = mistake(&format!("{patterns}/b/i"));
-        assert_eq!(message, "This query has more than 16 regular expressions");
+        assert_eq!(message, queries::too_many_patterns(16).to_string());
         assert_eq!((start, end), (patterns.len(), patterns.len() + 4));
     }
 
@@ -940,7 +953,7 @@ mod tests {
         // Bytes: an `é` has two.
         let longest = format!("/{}/i", "é".repeat(4_096));
         assert!(Mistake::first(&tokens(&longest)).is_none());
-        let too_large = "This regular expression is too large".to_owned();
+        let too_large = queries::PATTERN_TOO_LARGE.to_string();
         for pattern in [
             format!("/{}a/i", "é".repeat(4_096)),
             // Not looked at, so nothing else that is wrong is told.
@@ -965,7 +978,7 @@ mod tests {
         // Another mistake stops nothing: there the rest still gets its colours.
         assert_eq!(
             all("# /a/", &tokens("# /a/")),
-            "bad:#|#|Unexpected \"#\" pattern:/a/"
+            format!("bad:#|#|{} pattern:/a/", queries::unexpected("#"))
         );
     }
 
