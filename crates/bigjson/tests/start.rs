@@ -494,7 +494,8 @@ fn a_session_that_cannot_be_read_ends_the_program() {
     let program = Program::start(Arc::clone(&place), &["--session", "new"]);
     let (code, _, errors) = program.end();
     assert_eq!(code, Some(1));
-    assert!(errors.contains("newer version of bigjson"), "{errors}");
+    let newer = sessions::NEWER_VERSION.as_str();
+    assert!(errors.contains(newer), "{errors}");
     // A folder that cannot be one.
     let file = place.write("file", "");
     let program = Program::start(Arc::clone(&place), &["--session-dir", &file]);
