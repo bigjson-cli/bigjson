@@ -477,10 +477,7 @@ mod tests {
             .map(|_| offer(DOWNLOAD_LIFETIME).expect("a file").1)
             .map(|offered| offered.expect("there is room"))
             .collect();
-        let refusal = Failure::new(
-            ErrorCode::WriteFailed,
-            "8 downloads are waiting already. Try again in a minute.",
-        );
+        let refusal = Failure::said(ErrorCode::WriteFailed, exporting::too_many_downloads(8));
         // Told before anything is written, and again at the end.
         assert_eq!(downloads.place(), Err(refusal.clone()));
         let (file, refused) = offer(DOWNLOAD_LIFETIME).expect("a file");
