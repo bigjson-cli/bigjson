@@ -56,6 +56,13 @@ fn every_text_keeps_to_the_dictionary() {
         [format!("x.a: `zebra` {is_not_known}")]
     );
     assert_eq!(
+        faults_of("hint", "We open this for the user"),
+        [
+            format!("x.a: `we` {is_not_known}"),
+            format!("x.a: `user` {is_not_known}"),
+        ]
+    );
+    assert_eq!(
         faults_of("label", "The directory"),
         ["x.a: `directory` is not known: say folder"]
     );

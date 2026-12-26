@@ -40,11 +40,11 @@ Files: `crates/bigjson-text/{words.toml,plain.txt,old.txt,old-elsewhere.txt}`, `
 
 File: `docs/superpowers/specs/2026-12-26-bigjson-style-guide.md`.
 
-- [ ] Section 4 of the research with the owner's answers, at most two pages; how a text is born; where the dictionary is; for each rule the test that holds it, or "a reviewer"
-- [ ] Commit `docs: say how a text of bigjson is written`
+- [x] Section 4 of the research with the owner's answers, at most two pages; how a text is born; where the dictionary is; for each rule the test that holds it, or "a reviewer"
+- [x] Commit `docs: say how a text of bigjson is written`
 
 ## At the end
 
-- [ ] Each of the 29 rules and each rule of style taken out by hand: a test fails
-- [ ] `origin/main` merged; messages of the movers that break a rule go into `old.txt`
+- [x] Each of the 29 rules and each rule of style taken out by hand: a test fails
+- [x] `origin/main` merged; messages of the movers that break a rule go into `old.txt`
 - [ ] All checks on the merged tree, then the one push
