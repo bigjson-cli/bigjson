@@ -413,6 +413,8 @@ export class RecordNow {
       const list = this.text.slice(around.from, around.to);
       const start = (name?.from ?? from) - around.from;
       const splices = takenOut(list, childrenOf(list) ?? [], (child) => child.start === start);
+      // Alone in its list it takes all between the brackets, and an empty place would be left of it.
+      this.#news = this.#news.filter(({ id }) => id !== key);
       this.#edit(splices.map((one) => ({ ...one, from: one.from + around.from, to: one.to + around.from })));
     }
   }

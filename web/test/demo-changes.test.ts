@@ -504,6 +504,25 @@ it('an edit shows from both sides', async () => {
   expect(textsOf(await read(tab))[0]).toBe('{"n":0,"tag":"a","items":[0,2,1]}');
 });
 
+it('a new item that stands alone goes for good', async () => {
+  const { tab, other } = start([lines(['{"l":[]}', '{"l":[1]}'])]);
+  const [empty = '', one = ''] = (await read(tab)).map(({ id }) => id);
+  for (const [id, own] of [
+    [empty, null],
+    [one, 0],
+  ] as const) {
+    const container = [id, 'l'];
+    if (own !== null) await add(tab, { kind: 'delete', container, id: await idIn(tab, container, own) });
+    const { id: made = '' } = await add(tab, { kind: 'insert', container, after: null, text: '7' });
+    await add(tab, { kind: 'delete', container, id: made });
+    expect((await read(tab, container)).filter(({ state }) => state !== 'deleted')).toEqual([]);
+    await expect(add(tab, { kind: 'delete', container, id: made })).rejects.toEqual(refusal('bad_id'));
+    await openView(other, container);
+  }
+  await tab.ask('save', { file: 1 });
+  expect(textsOf(await read(tab))).toEqual(['{"l":[]}', '{"l":[]}']);
+});
+
 it('a list inside a value that is replaced is gone', async () => {
   const { tab, other } = start([lines()]);
   const [first = '', second = ''] = (await read(tab)).map(({ id }) => id);
