@@ -926,8 +926,13 @@ mod tests {
     fn nothing_is_kept_of_requests_that_have_ended() {
         let place = Place::new(&[]);
         let mut page = place.page();
-        for file in 1..=10_000 {
-            page.refused("change.undo", json!({ "file": file }));
+        for files in 0..100 {
+            let sent: Vec<_> = (1..=100)
+                .map(|file| page.send("change.undo", json!({ "file": files * 100 + file })))
+                .collect();
+            for id in sent {
+                page.answer(id);
+            }
         }
         // The end of a request is a moment after its answer.
         let until = Instant::now() + PATIENCE;
@@ -965,6 +970,22 @@ mod tests {
             }
             assert!(files.iter().all(|file| file.is_closed()), "{op}");
         }
+    }
+
+    /// Reading can take long, and it would be for nothing.
+    #[test]
+    fn a_refused_reload_reads_nothing() {
+        let place = Place::new(&[]);
+        let mut page = place.page();
+        let path = place.write("a.jsonl");
+        let file = page.open(&path);
+        pretend(&file, 1, 3);
+        std::fs::remove_file(path).expect("it is deleted");
+        let fields = json!({ "file": file.id() });
+        assert_eq!(page.refused("file.reload", fields), "busy");
+        let fields = json!({ "file": file.id(), "drop": 3 });
+        assert_eq!(page.refused("file.reload", fields), "not_found");
+        assert!(!file.is_closed());
     }
 
     /// The indexes are deleted before the file is read, so it is asked before that.

@@ -321,6 +321,9 @@ mod tests {
     /// After this time a test ends, whatever it waits for.
     const PATIENCE: Duration = Duration::from_secs(20);
 
+    /// Long enough for something that should not come.
+    const QUIET: Duration = Duration::from_millis(200);
+
     struct Place {
         files: Files,
         runtime: Runtime,
@@ -558,6 +561,33 @@ mod tests {
         }
     }
 
+    /// A step can end just between the question whether something would be lost and the lock.
+    #[test]
+    fn a_step_that_has_just_ended_counts() {
+        let place = Place::new(Hooks::default());
+        let file = place.open("a.jsonl");
+        let is_over = Cancel::new();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.is_cancelled() {
+                    for count in [1, 0] {
+                        let _steps = lock(&file.pending.steps);
+                        pretend(&file, count, 1);
+                    }
+                }
+            });
+            let mut lost = 0;
+            for _ in 0..200_000 {
+                if let Ok(Some(_no_step)) = file.last_step_now(None) {
+                    lost += file.pending_now().count;
+                }
+            }
+            // Before the assertion, or the other thread would go on for ever.
+            is_over.cancel();
+            assert_eq!(lost, 0);
+        });
+    }
+
     /// It has the lock, and says only later how it is stopped.
     #[test]
     fn a_close_stops_a_step_that_has_just_begun() {
@@ -631,7 +661,9 @@ mod tests {
                 let _ = sender.send(());
                 drop(saving);
             });
-            assert!(begun.try_recv().is_err() && file.pending_now().saving.is_none());
+            // Long enough for one that does not wait.
+            assert!(begun.recv_timeout(QUIET).is_err());
+            assert!(file.pending_now().saving.is_none());
             gate.open();
             assert_eq!(soon(&step, "the step").code, ErrorCode::Internal);
             soon(&begun, "the save");
