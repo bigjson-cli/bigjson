@@ -15,7 +15,7 @@ use bigjson_core::query::{
     Analysis, Completion, CompletionKind, QueryError, TextSpan, TokenKind, analyze, compile,
     from_fields, is_all,
 };
-use bigjson_text::Text;
+use bigjson_text::{Text, queries};
 use proptest::prelude::*;
 use serde_json::{Map, Value};
 
@@ -123,22 +123,13 @@ fn a_query_from_the_fields() {
         let query = compile(&text).unwrap_or_else(|error| panic!("{error:?}"));
         assert_eq!(query.columns().expect("it has columns").len(), 1_000);
 
-        let not_known = "The fields of these records are not known. Write a query that ends in \
-                         {…} with fixed names.";
+        let not_known = queries::FIELDS_UNKNOWN.as_str();
         let items = field(&["[]", "a"], 1.0, &[SeenType::String]);
         for (profile, message) in [
             (Profile::default(), not_known),
             (profile_of(vec![items]), not_known),
-            (
-                many(1_001, 10),
-                "These records have more than 1,000 fields. Write a query with those that you \
-                 want.",
-            ),
-            (
-                many(1_000, 200),
-                "The names of these fields are too long for one query. Write a query with those \
-                 that you want.",
-            ),
+            (many(1_001, 10), queries::TOO_MANY_FIELDS.as_str()),
+            (many(1_000, 200), queries::FIELD_NAMES_TOO_LONG.as_str()),
         ] {
             let expected = QueryError {
                 message: Text::data(message),
@@ -978,9 +969,18 @@ fn signs_stand_for_what_turns_a_text() {
                 .message
                 .to_string()
         };
-        assert_eq!(error("$.map(r => \u{202e})"), "Unexpected \"\u{fffd}\"");
-        assert_eq!(error("$.map(r => \u{61c})"), "Unexpected \"\u{fffd}\"");
-        assert_eq!(error("$.map(r => \u{200b})"), "Unexpected \"\u{200b}\"");
+        assert_eq!(
+            error("$.map(r => \u{202e})"),
+            queries::unexpected("\u{fffd}").as_str()
+        );
+        assert_eq!(
+            error("$.map(r => \u{61c})"),
+            queries::unexpected("\u{fffd}").as_str()
+        );
+        assert_eq!(
+            error("$.map(r => \u{200b})"),
+            queries::unexpected("\u{200b}").as_str()
+        );
     });
 }
 
@@ -994,7 +994,7 @@ fn a_text_that_is_too_long_is_not_read() {
                 let profile = events();
                 let found = analyze(&text, end, ContainerKind::List, is_table, Some(&profile));
                 let error = QueryError {
-                    message: Text::data("This query is too long"),
+                    message: queries::TOO_LONG.clone(),
                     span: None,
                 };
                 let expected = Analysis {
@@ -1167,7 +1167,8 @@ fn check_offers(query: &str) -> Result<(), TestCaseError> {
         let analysis = analyze(before, cut, ContainerKind::List, false, Some(&profile));
         for offer in &analysis.completions {
             let text = taken(before, offer);
-            if compile(&text).is_err_and(|error| error.message.as_str() == "Missing closing \"`\"")
+            if compile(&text)
+                .is_err_and(|error| error.message.as_str() == queries::MISSING_BACKQUOTE.as_str())
             {
                 // An open template hides every other error. What stands in it is looked at
                 // alone, with names for those that hold there.
@@ -1597,11 +1598,11 @@ fn a_message_fits_the_page() {
         assert_eq!(found.span.map(|span| span.end - span.start), Some(200_000));
         assert_eq!(
             error("$.map(r => \u{1})").message.as_str(),
-            "Unexpected \"\u{2401}\""
+            queries::unexpected("\u{2401}").as_str()
         );
         assert_eq!(
             error("$.map(r => \u{7f})").message.as_str(),
-            "Unexpected \"\u{2421}\""
+            queries::unexpected("\u{2421}").as_str()
         );
     });
 }

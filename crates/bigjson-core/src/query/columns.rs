@@ -354,11 +354,11 @@ mod tests {
                 names.join(", ")
             });
             let expected = expected.map(str::to_owned).map_err(|twice| QueryError {
-                message: Text::data(if twice.is_empty() {
-                    "A table needs a query that ends in {…} with fixed names.".to_owned()
+                message: if twice.is_empty() {
+                    queries::TABLE_NEEDS_OBJECT.clone()
                 } else {
-                    format!("Two columns have the name \"{twice}\"")
-                }),
+                    queries::two_columns(twice)
+                },
                 span: place,
             });
             assert_eq!(found, expected, "{text}");
@@ -378,7 +378,7 @@ mod tests {
                 error.span.map(|span| (span.start, span.end)),
             )
         };
-        let too_many = "A table can have at most 10,000 columns".to_owned();
+        let too_many = queries::TOO_MANY_COLUMNS.to_string();
         let (most, more) = (members(10_000), members(10_001));
         for (before, after, place) in [
             ("$.map(r=>({", "}))", (2, 5)),
@@ -408,7 +408,7 @@ mod tests {
         // What the walk over the columns meets first.
         let twice = "\"a.b\":1,a:{b:2},";
         let place = Some((2, 5));
-        let doubled = ("Two columns have the name \"a.b\"".to_owned(), place);
+        let doubled = (queries::two_columns("a.b").to_string(), place);
         assert_eq!(error(&format!("$.map(r=>({{{twice}{more}}}))")), doubled);
         assert_eq!(
             error(&format!("$.map(r=>({{{more}{twice}}}))")),
@@ -419,9 +419,9 @@ mod tests {
         let last = format!("$.map(r=>({{\"a.b\":1,{nearly}a:{{b:2}}}}))");
         assert_eq!(error(&last), (too_many, place));
         // Other columns side by side are none, however many they are.
-        let none = "A table needs a query that ends in {…} with fixed names.";
+        let none = queries::TABLE_NEEDS_OBJECT.clone();
         let text = format!("$.flatMap(r=>[{{{more}}},{{a:1}}])");
-        assert_eq!(error(&text), (none.to_owned(), Some((2, 9))));
+        assert_eq!(error(&text), (none.to_string(), Some((2, 9))));
     }
 
     #[test]
@@ -450,7 +450,7 @@ mod tests {
                     (String::from(error.message), span.start, span.end)
                 })
         };
-        let too_long = Err(("The names of these columns are too long".to_owned(), 2, 5));
+        let too_long = Err((queries::COLUMN_NAMES_TOO_LONG.to_string(), 2, 5));
         assert_eq!(columns(&text("", &names, "")), Ok(64));
         // One byte more, in a name of its own and in the last one.
         assert_eq!(columns(&text("", &names, ",a:1")), too_long);
@@ -459,11 +459,11 @@ mod tests {
         assert_eq!(columns(&text("", &longer, "")), too_long);
         // What the walk meets first, here and for the number of columns.
         let doubled = "\"a.b\":1,a:{b:2}";
-        let twice = Err(("Two columns have the name \"a.b\"".to_owned(), 2, 5));
+        let twice = Err((queries::two_columns("a.b").to_string(), 2, 5));
         assert_eq!(columns(&text(&format!("{doubled},"), &names, "")), twice);
         assert_eq!(columns(&text("", &names, &format!(",{doubled}"))), too_long);
         let many: String = (0..10_001).map(|at| format!("d{at}:1,")).collect();
-        let too_many = Err(("A table can have at most 10,000 columns".to_owned(), 2, 5));
+        let too_many = Err((queries::TOO_MANY_COLUMNS.to_string(), 2, 5));
         assert_eq!(columns(&text(&many, &names, "")), too_many);
         assert_eq!(columns(&text("", &names, &format!(",{many}"))), too_long);
     }
@@ -481,10 +481,7 @@ mod tests {
             let text = format!("{before}{open}{{{members}}}{close}{after}");
             let query = compile(&text).unwrap_or_else(|error| panic!("{error:?}"));
             let error = query.columns().expect_err("it is refused");
-            assert_eq!(
-                error.message.as_str(),
-                "The names of these columns are too long"
-            );
+            assert_eq!(error.message, queries::COLUMN_NAMES_TOO_LONG.clone());
             assert_eq!(error.span.map(|span| (span.start, span.end)), Some(place));
             let body = &query.tree.steps[0].function.body;
             let columns = shape(body).or_else(|| shape_of_items(body));

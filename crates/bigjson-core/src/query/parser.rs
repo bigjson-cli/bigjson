@@ -1927,7 +1927,7 @@ mod tests {
         assert!(compile(&text).is_ok());
         assert_eq!(
             error(&format!("{text} ")),
-            ("This query is too long".to_owned(), None)
+            (queries::TOO_LONG.to_string(), None)
         );
 
         let text = |count: usize| format!("$.map(r => [{}])", "/a/.test(r),".repeat(count));
