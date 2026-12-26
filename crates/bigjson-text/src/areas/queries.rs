@@ -77,6 +77,18 @@ pub static MISSING_QUOTE: Text = Text::fixed("Missing closing quote");
 /// error: Missing closing "/"
 pub static MISSING_SLASH: Text = Text::fixed("Missing closing \"/\"");
 
+/// part: item
+pub static NAME_ITEM: Text = Text::fixed("item");
+
+/// part: position
+pub static NAME_POSITION: Text = Text::fixed("position");
+
+/// part: record
+pub static NAME_RECORD: Text = Text::fixed("record");
+
+/// part: result so far
+pub static NAME_RESULT: Text = Text::fixed("result so far");
+
 /// error: This function has the name "{word}" twice
 pub fn name_twice(word: impl Display) -> Text { Text::made(format!("This function has the name \"{word}\" twice")) }
 
@@ -109,6 +121,9 @@ pub static PLAIN_NAMES: Text = Text::fixed("A function takes plain names, such a
 
 /// error: "{word}" needs a name here, such as {{{short}: {word}}}
 pub fn short_member_needs_name(short: impl Display, word: impl Display) -> Text { Text::made(format!("\"{word}\" needs a name here, such as {{{short}: {word}}}")) }
+
+/// label: Start from the fields
+pub static START_FROM_FIELDS: Text = Text::fixed("Start from the fields");
 
 /// error: "{word}" is not part of this language: a query has no statements
 pub fn statement(word: impl Display) -> Text { Text::made(format!("\"{word}\" is not part of this language: a query has no statements")) }
