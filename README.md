@@ -7,8 +7,8 @@ one at a time or in bulk. It is one Rust program.
 ## State
 
 In development. Version 0.1, the read-only viewer, the filter and export of version
-0.2, sessions, field indexes and stages are built but not published yet: there is
-nothing to install from npm.
+0.2, sessions, field indexes, stages and exports with a query are built but not published
+yet: there is nothing to install from npm.
 To run it, build it as under "For contributors".
 
 ## Start
@@ -67,9 +67,111 @@ syntax, and the suggested conditions below can be clicked (Shift-click adds one
 with `and`). The [conditions reference](docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
 describes the whole language.
 
-`Export…` writes the matching records to a path, or downloads them, as JSONL or as
-a JSON array. A JSON array leaves broken records out and says how many. With
-`--read-only` there is only the download.
+`Export…` writes the records of the list on the screen, or those that match the filter,
+to a path, or downloads them: as JSONL, a JSON array, CSV or TSV. JSONL without a
+[query](#export-with-a-query) keeps broken records as they are; everything else leaves
+them out and says how many. With `--read-only` there is only the download.
+
+## Export with a query
+
+A query says what to write of each record: some of its fields, under other names, in
+another structure, or one output for each item of a list. It looks like JavaScript:
+
+```js
+$.filter(r => r.level == "error" && r.latency_ms > 500)
+ .map(r => ({
+   time: r.ts,
+   who: { id: r.user.id, plan: r.user.plan ?? "unknown" },
+   skus: (r.items ?? []).map(i => i.sku)
+ }))
+```
+
+In the page the dialog of `Export…` has a field for it, which completes the names of your
+fields and shows the first outputs while you type. `Start from the fields` writes a first
+query, and the clock beside it has the queries that you used.
+
+### On the command line
+
+`bigjson export` writes the same bytes without the page, and starts no server:
+
+```sh
+bigjson export events.jsonl --filter 'level == "error"' -o errors.jsonl
+bigjson export events.jsonl --query '$.map(r => ({time: r.ts, who: r.user.id}))' | head
+bigjson export events.jsonl --query-file report.query --excel -o report.csv
+bigjson export orders.json --in orders --format tsv > orders.tsv
+kubectl logs my-pod | bigjson export - --as jsonl --filter 'status >= 500' > failed.jsonl
+```
+
+- Without `--format`, the ending of `--out` tells the format, else it is JSONL. A file that
+  exists is replaced only with `--overwrite`. `bigjson export --help` lists all options.
+- The export goes to standard output or to `--out`; progress and the closing sentence,
+  such as `Wrote 1,204 records. Left out 3 broken ones.`, go to the error output.
+- The exit code is 0 when the export is written, also when records were left out or
+  `head` stopped reading; 1 when a file cannot be read or written, or after Ctrl+C, which
+  leaves no file; 2 for a wrong option, filter or query, with its line and column.
+- A JSON document that breaks off in the middle is written up to there. A second sentence
+  says so, and the exit code is still 0.
+- `-` reads standard input to its end before anything is written, so a pipe that never
+  ends gives nothing. A single line is read as one JSON document, whose members or items
+  are then the records: for a log, which can have one line only, give `--as jsonl`.
+
+### The language
+
+`$` stands for the records of the list after the filter. Behind it come steps, as many
+as you like, each with a function of one record:
+
+| | |
+|---|---|
+| `.filter(r => …)` | keeps a record when the function gives `true`, and only then |
+| `.map(r => …)` | writes what the function gives |
+| `.flatMap(r => …)` | writes each item of the list that it gives |
+| Values | `1.5` `"text"` `` `${r.a} and ${r.b}` `` `true` `null` `[a, ...list]` `{name: a, short, ...object}` |
+| Members and items | `r.a.b` `r["odd name"]` `r.list[0]` `r.list.at(-1)` |
+| Calculating | `+ - * / %`, and `+` for two texts |
+| Comparing | `== != < <= > >=`, `"name" in r` |
+| Choosing | `&&` `\|\|` `!` `c ? a : b`, and `a ?? b` when `a` is missing or `null` |
+| Lists | `map filter flatMap some every find includes slice at concat join reduce length` |
+| Texts | `includes startsWith endsWith toLowerCase toUpperCase trim slice at split replaceAll padStart length` |
+| Patterns | `/time(d)? out/i.test(r.msg)` |
+| Objects | `Object.keys` `Object.values` `Object.entries` `Object.fromEntries` |
+| Converting | `Number(x)` `String(x)` `JSON.parse(s)` `JSON.stringify(x)` |
+| Numbers | `Math.floor ceil round trunc abs min max` |
+| Kinds | `Array.isArray(x)`, `is(x, "date-time")` and the other kinds of the filter |
+| The record | `$line` `$bytes`, and `$key`, its name in an object |
+| Comments | `// to the end of the line` and `/* between */` |
+
+The [queries reference](docs/superpowers/specs/2026-12-25-bigjson-queries-reference.md)
+describes all of it, with examples.
+
+**What differs from JavaScript.** Nothing fails half way: a member that is not there, a
+calculation without a result or a method on the wrong kind of value gives a value that is
+*not there*, and the rest goes on. Nothing is converted by itself: `"1" == 1` is false, and
+`1 + "a"` is not there. `==` compares lists and objects by their content. Whole numbers are
+exact up to 64 bits, and a number that is only handed on keeps its digits: `1.0` stays
+`1.0`. A character is a whole one, so `"😀".length` is 1. Each record is worked on by itself:
+no query can sort, count or add up over all of them.
+
+A value that is not there is left out, is `null` in a list, and is an empty cell in a table.
+`--missing null`, or any other JSON such as `--missing '"-"'`, writes that in its place.
+
+A query always ends. The work on one record is limited to 10 million steps: about one for
+each part of the query and each item that it goes over, and one for each KiB of text that it
+reads. A record that needs more, whose outputs take more than 64 MiB, or that is itself
+larger than 64 MiB, is left out. The closing sentence says how many there were, and which
+was the first.
+
+### Tables
+
+- **CSV and TSV need columns**, so the query has to end in `{…}` with fixed names. An
+  object inside gives columns such as `who.id`; a list stands in its cell as JSON.
+- **Without a query** the columns are the fields of the records. They come from a sample of
+  the file, so a field that few records have can be missing; bigjson says when it has not
+  seen every record. Name the columns in a query to be sure.
+- **Formulas.** Spreadsheets run a cell that begins with `=`, `+`, `-` or `@`, and a file can
+  hold such a text on purpose. bigjson puts a `'` before it, in names of columns too, and
+  never before a number. A text that begins with a tab or a line break gets none.
+  `--no-guard`, or `Write texts as they are`, turns this off.
+- `--excel`, or `For Excel`, adds the mark that Excel needs to read letters such as `é`.
 
 ## Stages
 
@@ -255,7 +357,7 @@ The program and the page together are tested in `web/`, after `npm run build`
 and `cargo build --release -p bigjson`:
 
 ```sh
-npm run contract   # the demo server answers as the program does
+npm run contract   # the demo server, a JavaScript engine and Python agree with the program
 npm run e2e        # in Chromium, Firefox and WebKit
 ```
 

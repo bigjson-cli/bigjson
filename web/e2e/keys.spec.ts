@@ -1,4 +1,5 @@
 // Every shortcut of the shortcuts dialog does what the dialog says.
+import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import {
@@ -50,6 +51,37 @@ const LISTED = [
 
 const current = (page: Page) => page.locator('#viewport .flow .row.current');
 const top = (page: Page) => rows(page).first().locator('.num');
+
+test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
+  const files = [generate('events.jsonl', { records: 2_000 })];
+  await openPage(page, await run({ files }));
+  const box = page.getByRole('dialog', { name: 'Export records' });
+  const field = box.getByRole('combobox', { name: 'Query' });
+  const main = box.getByRole('button', { name: 'Export', exact: true });
+  await page.getByRole('button', { name: 'Export…' }).click();
+  // Nothing while the button is off.
+  await field.fill('$.map(r => x)');
+  await expect(main).toBeDisabled();
+  await field.press('ControlOrMeta+Enter');
+  await expect(field).toHaveValue('$.map(r => x)');
+  await field.fill('$.map(r => r.level)');
+  await expect(main).toBeEnabled();
+  const path = testInfo.outputPath('levels.jsonl');
+  await box.getByRole('textbox', { name: 'Write to' }).fill(path);
+  // From the field, where `Enter` alone is a new line.
+  await field.press('ControlOrMeta+Enter');
+  await expect(page.getByText(/^Exported [\d,]+ records/)).toContainText(path);
+  await expect(box).toHaveCount(0);
+  expect(readFileSync(path, 'utf8')).toMatch(/^("\w+"\n)+$/);
+
+  // With `--read-only` it is the download.
+  const program = await run({ files, args: ['--read-only'], data: testInfo.outputPath('read-only') });
+  await openPage(page, program);
+  await page.getByRole('button', { name: 'Export…' }).click();
+  const download = page.waitForEvent('download');
+  await field.press('ControlOrMeta+Enter');
+  expect((await download).suggestedFilename()).toMatch(/events\.export\.jsonl$/);
+});
 
 test('every shortcut', async ({ page, run }) => {
   const path = generate('orders.json', { dataset: 'orders', records: 2_000 });

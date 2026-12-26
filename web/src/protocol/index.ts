@@ -434,8 +434,9 @@ records: number,
  */
 skipped: number, 
 /**
- * The number of records that the query could not finish: too large, or too much
- * work.
+ * The number of records that are missing for their size or their work: those that
+ * the filter could not test, also without a query, and those that the query could
+ * not finish.
  */
 failed: number, 
 /**
@@ -488,7 +489,10 @@ looked: number,
  */
 skipped: number, 
 /**
- * The number of records among them that the query could not finish.
+ * The number of records that are missing for their size or their work, as in the
+ * answer to `export`: those among the ones looked at that the query could not
+ * finish, and those up to there that the filter could not test. The latter are not in
+ * `looked`.
  */
 failed: number, end: PreviewEnd, };
 

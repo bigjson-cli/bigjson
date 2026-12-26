@@ -160,6 +160,49 @@ test('names from a session are text', async ({ page, run, said }, testInfo) => {
   expect(said.filter((line) => /Content.Security.Policy/i.test(line))).toEqual([]);
 });
 
+test('names in a preview are text', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('html.jsonl');
+  const line = JSON.stringify({ [IMAGE]: SCRIPT, plain: IMAGE, [SCRIPT]: [IMAGE] });
+  writeFileSync(path, `${line}\n`.repeat(3));
+  await openPage(page, await run({ files: [path] }));
+  await page.getByRole('button', { name: 'Export…' }).click();
+  const box = dialog(page, 'Export records');
+  const preview = box.getByRole('region', { name: 'Preview' });
+  // The records as they are, and a table whose columns are the names of the file.
+  await expect(preview).toContainText(line);
+  await box.getByRole('combobox', { name: 'Format' }).selectOption('tsv');
+  await expect(preview).toContainText(`${IMAGE}\tplain\t${SCRIPT}\n${SCRIPT}\t${IMAGE}\t`);
+  // In the query: its coloured copy, the completion list, an error, and the history.
+  await box.getByRole('button', { name: 'Start from the fields' }).click();
+  const field = box.getByRole('combobox', { name: 'Query' });
+  await expect(field).toHaveValue(/onerror/);
+  await expect(box.locator('.query-copy')).toContainText(IMAGE);
+  const query = `$.map(r => ({${JSON.stringify(SCRIPT)}: r[${JSON.stringify(IMAGE)}]}))`;
+  await field.fill(query);
+  await expect(preview).toContainText(`${SCRIPT}\n${SCRIPT}\n`);
+  await field.fill('$.map(r => r["');
+  await field.press('Control+Space');
+  await expect(box.getByRole('listbox').getByRole('option').filter({ hasText: IMAGE })).toHaveCount(1);
+  await field.press('Escape');
+  await field.fill(`$.map(r => is(r, ${JSON.stringify(IMAGE)}))`);
+  await expect(box.locator('.query-error')).toContainText(IMAGE);
+  await field.fill(query);
+  await expect(box.getByRole('button', { name: 'Export', exact: true })).toBeEnabled();
+  await box.getByRole('textbox', { name: 'Write to' }).fill(testInfo.outputPath('out.tsv'));
+  await box.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByText(/^Exported 3 records/)).toBeVisible();
+  await page.getByRole('button', { name: 'Export…' }).click();
+  await box.getByRole('button', { name: 'Recent queries' }).click();
+  await expect(box.getByRole('dialog', { name: 'Recent queries' })).toContainText(IMAGE);
+
+  const injected = await page.evaluate(() => ({
+    mark: (window as unknown as { mark?: number }).mark ?? null,
+    elements: document.querySelectorAll('body img, body script, body [onerror]').length,
+  }));
+  // The fixture of `page.ts` looks for violations of the policy.
+  expect(injected).toEqual({ mark: null, elements: 0 });
+});
+
 /** One record with a long text, open, so that its whole text is on the screen. */
 async function openLongText(page: Page, run: Run, path: string): Promise<void> {
   writeFileSync(path, `${JSON.stringify({ msg: 'a'.repeat(4_000) })}\n`);

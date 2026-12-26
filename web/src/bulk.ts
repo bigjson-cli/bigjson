@@ -377,6 +377,8 @@ function openExport(session: Session, place: Place): void {
     query.setFormat(chosen === 'json' ? 'jsonl' : 'json');
     query.setFormat(chosen);
     if (refusal) query.refuse(refusal.message, refusal.span);
+    // The field knew nothing of its query in between, and the notes went.
+    showControls();
   }
   const isBlocked = () => isWrongQuery() || settings() === null;
 
