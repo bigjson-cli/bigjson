@@ -126,7 +126,7 @@ describe('the editor', () => {
     // Only a table needs columns.
     expect((await analyze('$.map(r => r)')).error).toBeNull();
     expect((await analyze('$.map(r => r)', 'csv')).error).toEqual({
-      ...{ start: 2, end: 5, message: 'A table needs a query that ends in {…} with fixed names.' },
+      ...{ start: 2, end: 5, message: queries.tableNeedsObject },
     });
     // The members of an object have their names, and the fields of those that are objects.
     const orders = { file: 2, container: [], text: '$.map(r => $k', cursor: 13 };
@@ -894,7 +894,7 @@ async function viewOf(tab: TestTab, text?: string, container: ContainerPath = []
   return (await tab.ask('view.open', { file: 1, container, spec })).view.id;
 }
 
-const NO_COLUMNS = 'A table needs a query that ends in {…} with fixed names.';
+const NO_COLUMNS = queries.tableNeedsObject;
 const NO_FIELDS =
   'The fields of these records are not known. Write a query that ends in {…} with fixed names.';
 

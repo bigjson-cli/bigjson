@@ -96,7 +96,7 @@ describe('reading', () => {
       return `$.map(r => r).map(r => ({${inner}, ${names.slice(5_000).join()}})).filter(r => true)`;
     };
     expect(columnsOf(parse(query(10_000)))).toHaveLength(10_000);
-    const error = { message: 'A table can have at most 10,000 columns', start: 14, end: 17 };
+    const error = { message: queries.tooManyColumns, start: 14, end: 17 };
     expect(errorOf(query(10_001), 'csv')).toEqual(error);
     expect(errorOf(query(10_001))).toBeNull();
     // A name that comes again is one column, and so is the same object in a list.
@@ -114,17 +114,17 @@ describe('reading', () => {
     };
     const left = 4 * 1024 * 1024 - 64 * (64_000 + 1 + 3);
     expect(columnsOf(parse(query(left)))).toHaveLength(65);
-    const error = { message: 'The names of these columns are too long', start: 14, end: 17 };
+    const error = { message: queries.columnNamesTooLong, start: 14, end: 17 };
     expect(errorOf(query(left + 1), 'csv')).toEqual(error);
     expect(errorOf(query(left + 1))).toBeNull();
     expect(errorOf(query(left, ', y: 1'), 'csv')).toEqual(error);
     // At one column the length goes before a doubled name, and the number before both.
     const doubled = `, "${long}.一": 1`;
     expect(errorOf(query(left, doubled), 'csv')).toEqual(error);
-    expect(errorOf(query(1, doubled), 'csv')?.message).toMatch(/^Two columns have the name/);
+    expect(errorOf(query(1, doubled), 'csv')?.message).toBe(queries.twoColumns(`${long}.一`));
     const many = Array.from({ length: 9_999 }, (_, at) => `c${at}: 1`).join();
     const wide = `$.map(r => ({${many}, a: {b: 1}, "a.b": 1}))`;
-    expect(errorOf(wide, 'csv')?.message).toBe('A table can have at most 10,000 columns');
+    expect(errorOf(wide, 'csv')?.message).toBe(queries.tooManyColumns);
   });
 
   it('a slash behind a character that starts no token begins a pattern', () => {
