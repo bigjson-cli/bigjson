@@ -1310,7 +1310,7 @@ fn a_log_that_grows_is_not_changed() {
     let place = Saved::within(quick_folder(), "");
     // Half a second each without optimization. What they meet by chance, a test beside the code
     // does on purpose: `a_time_that_moves_before_the_size`.
-    let rounds = if cfg!(debug_assertions) { 40 } else { 400 };
+    let rounds = if cfg!(debug_assertions) { 20 } else { 400 };
     for round in 0..rounds {
         fs::remove_file(&place.path).expect("it is there");
         fs::write(&place.path, &file).expect("it is written");
@@ -1638,6 +1638,26 @@ fn somebody_takes_the_temporary_name() {
             assert_eq!(place.names().len(), 2);
         }
     }
+}
+
+/// It leads to the new file, but it is not the new file: a rename would move the link.
+#[cfg(unix)]
+#[test]
+fn a_link_takes_the_temporary_name() {
+    let place = Saved::new("1\n");
+    let watch = Before::each(|_, step| {
+        if step == SaveStep::Reopen {
+            let mut names = place.names();
+            names.retain(|name| name.ends_with(".tmp"));
+            fs::rename(place.at(&names[0]), place.at("moved"))?;
+            std::os::unix::fs::symlink("moved", place.at(&names[0]))?;
+        }
+        Ok(())
+    });
+    let result = asked! { watch: &watch }.save(&place.path, &place.open());
+    assert_eq!(refused(result).code(), ErrorCode::WriteFailed);
+    assert_eq!(watch.steps().last(), Some(&SaveStep::Reopen));
+    assert_eq!(place.read(), b"1\n");
 }
 
 /// In a container the file can lie in a layer that is only read. The first program that

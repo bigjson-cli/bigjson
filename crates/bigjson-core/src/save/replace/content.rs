@@ -223,9 +223,6 @@ impl<'a> Copying<'a> {
         let starts_line = |at: u64| -> Result<bool, Error> {
             Ok(at == 0 || self.source.read_span(Span::new(at - 1, at))? == b"\n")
         };
-        if starts_line(size)? {
-            return Ok(false);
-        }
         let mut from = splice.span.end;
         while from < size {
             let part = Span::new(from, size.min(from + PART_BYTES));
