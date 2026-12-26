@@ -510,10 +510,27 @@ test.describe('a picked value is brought into the view', () => {
     }
   });
 
+  test('by the key alone after a click', async ({ page, run }, testInfo) => {
+    const text = `{"text":"${'x'.repeat(60)}","last":2}`;
+    await open(page, run({ files: [linesOf(testInfo.outputPath('click.jsonl'), [text])] }));
+    const code = record(page, '1').locator('.code');
+    await code.locator('.n').click();
+    await isSeen(page);
+    // A click is not followed when the page gets narrow.
+    await page.setViewportSize({ width: 560, height: 720 });
+    await expect.poll(() => picked(page).evaluate(isPainted)).toBe(false);
+    await screen(page);
+    await expect(code).not.toHaveAttribute('style', /text-indent/);
+    // It is the last value, and the key shows it.
+    await page.keyboard.press('.');
+    await expect(picked(page)).toHaveText(['2']);
+    await isSeen(page);
+  });
+
   test('with its name when it is wider than the line', async ({ page, run }, testInfo) => {
     // Wider than the line, and together below the 700 characters that a line has.
     const long = 'x'.repeat(120);
-    const name = 'n'.repeat(90);
+    const name = 'n'.repeat(110);
     const text = `{"first":"${long}","second":"${long}","${name}":"${long}","list":["${long}"]}`;
     await open(page, run({ files: [linesOf(testInfo.outputPath('names.jsonl'), [text])] }));
     await page.keyboard.press('ArrowDown');

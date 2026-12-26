@@ -659,11 +659,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   host.addEventListener('keydown', (event) => {
     if (event.target !== host || event.metaKey || event.ctrlKey || event.altKey) return;
-    // `rowactions.ts` picks the value, after this. It takes the key when there is a record for it.
-    if (event.key === '.' || event.key === ',')
-      requestAnimationFrame(() => {
-        if (event.defaultPrevented) showPicked();
-      });
+    // `rowactions.ts` picks the value, and gets the key after this.
+    if (event.key === '.' || event.key === ',') requestAnimationFrame(showPicked);
     const run = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
     if (!run) return;
     event.preventDefault();
