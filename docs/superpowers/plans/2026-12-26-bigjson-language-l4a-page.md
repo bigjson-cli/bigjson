@@ -11,13 +11,13 @@ holds a word of the file.
 
 ## Tasks
 
-- [ ] `common.toml` with the words that mean the same everywhere
-- [ ] `boot.ts`, `conditions.ts`, `marks.ts`, `viewbar.ts`: what is no text is marked
-- [ ] `backend.ts`, `drop.ts` (area `dropping`)
-- [ ] `queryfield.ts`, `filterbar.ts`, `stagebar.ts` (area `filter_bar`)
-- [ ] `statusbar.ts` (area `status_bar`)
-- [ ] `storagepanel.ts` (area `storage`)
-- [ ] `suggestbar.ts` (area `suggestions`)
-- [ ] `topbar.ts` (area `top_bar`)
-- [ ] A proof that no word changed, kept outside the repository
+- [x] `common.toml` with the words that mean the same everywhere
+- [x] `boot.ts`, `conditions.ts`, `marks.ts`, `viewbar.ts`: what is no text is marked
+- [x] `backend.ts`, `drop.ts` (area `dropping`)
+- [x] `queryfield.ts`, `filterbar.ts`, `stagebar.ts` (area `filter_bar`)
+- [x] `statusbar.ts` (area `status_bar`)
+- [x] `storagepanel.ts` (area `storage`)
+- [x] `suggestbar.ts` (area `suggestions`)
+- [x] `topbar.ts` (area `top_bar`)
+- [x] A proof that no word changed, kept outside the repository
 - [ ] Merge `origin/main`, `cargo texts`, `cargo not-moved`, `moved.mjs`, all checks, one push
