@@ -255,20 +255,27 @@ fn an_open_file_is_never_the_target() {
 /// No byte would come out of the pipe, and the link would be gone: `/dev/stdout` is one.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_link_to_a_pipe_is_never_replaced() {
+fn a_link_to_no_file_with_a_name_is_never_replaced() {
     use std::os::fd::AsRawFd;
 
     let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
     let view = tab.filter(&file, "n > 5");
     // The server runs in this process.
     let (_reader, writer) = std::io::pipe().expect("a pipe");
-    let leads_to = format!("/proc/self/fd/{}", writer.as_raw_fd());
-    let link = server.path("out/pipe");
-    std::os::unix::fs::symlink(&leads_to, &link).expect("a link");
-    let (code, message) = failure(&mut tab, over(&view, "jsonl", "out/pipe"));
-    assert_eq!(code, "write_failed");
-    assert!(message.ends_with("it is not a regular file"), "{message}");
-    assert_eq!(fs::read_link(&link).expect("a link"), Path::new(&leads_to));
+    let gone = tempfile::tempfile().expect("a file without a name");
+    for (name, number) in [("pipe", writer.as_raw_fd()), ("gone", gone.as_raw_fd())] {
+        let leads_to = format!("/proc/self/fd/{number}");
+        let link = server.path(&format!("out/{name}"));
+        std::os::unix::fs::symlink(&leads_to, &link).expect("a link");
+        let to = over(&view, "jsonl", &format!("out/{name}"));
+        let (code, message) = failure(&mut tab, to);
+        assert_eq!(code, "write_failed");
+        assert!(
+            message.ends_with("it leads to something that has no name"),
+            "{message}"
+        );
+        assert_eq!(fs::read_link(&link).expect("a link"), Path::new(&leads_to));
+    }
 }
 
 #[test]
