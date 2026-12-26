@@ -54,6 +54,8 @@ struct State {
     /// The same for the two histories, as steps: another program may have changed the
     /// lists in the meantime.
     unsaved_steps: Vec<Step>,
+    /// The log has the line about texts that are too long. It is read again and again.
+    has_told_long: bool,
 }
 
 /// What reading the file gave.
@@ -105,8 +107,8 @@ impl Store {
             colours: value(content, "colours").unwrap_or(true),
             depth: value(content, "depth").unwrap_or(Some(2)),
             strip_folded: value(content, "stripFolded").unwrap_or(false),
-            history: list(content, List::Filters.key()),
-            queries: list(content, List::Queries.key()),
+            history: List::Filters.of(content),
+            queries: List::Queries.of(content),
         }
     }
 
@@ -144,9 +146,7 @@ impl Store {
         let mut state = self.state();
         let stored = self.read_again(&mut state);
         if let Edit::Star(star) = &step.edit
-            && !list::<HistoryEntry>(&state.content, step.list.key())
-                .iter()
-                .any(|entry| entry.text == star.text)
+            && !(step.list.of(&state.content).iter()).any(|entry| entry.text == star.text)
         {
             return Ok(());
         }
@@ -235,6 +235,7 @@ impl Store {
     fn read_again(&self, state: &mut State) -> io::Result<()> {
         if let Stored::Content(content) = read(&self.folder.join(FILE_NAME))? {
             state.content = content;
+            state.tell_long();
             let unsaved = state.unsaved.clone();
             state.content.extend(unsaved);
             for step in &state.unsaved_steps {
@@ -325,6 +326,15 @@ impl List {
             Self::Filters => "history",
             Self::Queries => "queries",
         }
+    }
+
+    /// Its entries in the file. A text above the limit is left out, whoever has written it
+    /// there: with its star it would stay for ever, take the room of all others, and be too
+    /// much for a message. The next change of the list writes the file without it.
+    fn of(self, content: &Content) -> Vec<HistoryEntry> {
+        let mut entries: Vec<HistoryEntry> = list(content, self.key());
+        entries.retain(|entry| self.check_length(&entry.text).is_ok());
+        entries
     }
 
     /// How many entries without a star it keeps.
@@ -431,12 +441,11 @@ impl Step {
     ///
     /// As [`do_on_list`](Self::do_on_list).
     fn do_on(&self, content: &mut Content) -> Result<(), Failure> {
-        let key = self.list.key();
-        let mut history: Vec<HistoryEntry> = list(content, key);
+        let mut history = self.list.of(content);
         self.do_on_list(&mut history)?;
         // Texts and flags can always be written.
         let history = serde_json::to_value(history).unwrap_or_default();
-        content.insert(key.to_owned(), history);
+        content.insert(self.list.key().to_owned(), history);
         Ok(())
     }
 
@@ -480,6 +489,28 @@ impl Step {
 }
 
 impl State {
+    /// Says once in the log that texts of the file are left out: see [`List::of`].
+    fn tell_long(&mut self) {
+        if self.has_told_long {
+            return;
+        }
+        let of_list = |list: List| {
+            let entries = self.content.get(list.key()).and_then(Value::as_array);
+            let texts = entries.into_iter().flatten().map(|entry| &entry["text"]);
+            let texts = texts.filter_map(Value::as_str);
+            texts
+                .filter(|text| list.check_length(text).is_err())
+                .count()
+        };
+        let count = of_list(List::Filters) + of_list(List::Queries);
+        if count > 0 {
+            self.has_told_long = true;
+            tracing::warn!(
+                "Filters and queries in the settings that are too long are left out: {count}"
+            );
+        }
+    }
+
     /// Keeps a step until it is stored. On a disk that stays full they would
     /// grow without end, so the oldest ones of a list go when they are too long
     /// together.
@@ -575,7 +606,84 @@ fn list<T: DeserializeOwned>(content: &Content, key: &str) -> Vec<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
+
+    /// What the program logs.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("no panic").write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Two of these are more than a message to the page can have.
+    #[test]
+    fn a_giant_entry_does_not_stop_the_settings() {
+        use bigjson_core::limits::MESSAGE_MAX_BYTES;
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let file = folder.path().join(FILE_NAME);
+        let entry = |text: &str, starred| HistoryEntry {
+            text: text.to_owned(),
+            starred,
+        };
+        let longest = |most: usize| entry(&"x".repeat(most), true);
+        let giant = entry(&"x".repeat(45 * MIB as usize), true);
+        let history = [
+            entry("a", true),
+            longest(FILTER_MAX_BYTES),
+            entry("b", false),
+        ];
+        let queries = [longest(QUERY_MAX_BYTES as usize), entry("c", true)];
+        let with_giant = |entries: &[HistoryEntry]| {
+            let (first, others) = entries.split_first().expect("it has some");
+            let first = [first.clone(), giant.clone()];
+            serde_json::json!([&first[..], others].concat())
+        };
+        let stored = serde_json::json!({
+            "wrap": true, "history": with_giant(&history), "queries": with_giant(&queries),
+        });
+        fs::write(&file, stored.to_string()).expect("a file");
+
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .finish();
+        // None of these is compared with `assert_eq`: its message would have the texts.
+        tracing::subscriber::with_default(subscriber, || {
+            let (store, failure) = Store::open(folder.path());
+            assert!(failure.is_none());
+            let prefs = store.prefs();
+            assert!(prefs.history == history && prefs.queries == queries);
+            assert!(prefs.wrap);
+            let answer = serde_json::to_vec(&prefs).expect("JSON").len() as u64;
+            assert!(answer < MESSAGE_MAX_BYTES);
+
+            // It takes no room from the others, and is gone with the next change.
+            for change in [
+                PrefsSet::HistoryUse("d".to_owned()),
+                PrefsSet::QueryUse("d".to_owned()),
+            ] {
+                assert_eq!(store.set(change), Ok(()));
+            }
+            let expected = [&[entry("d", false)], &history[..]].concat();
+            assert!(store.prefs().history == expected);
+            assert!(Store::open(folder.path()).0.prefs() == store.prefs());
+        });
+        let size = fs::metadata(&file).expect("the file is there").len();
+        assert!(size < 2 * MIB, "{size}");
+        let log = String::from_utf8(log.0.lock().expect("no panic").clone()).expect("text");
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("too long"), "{log}");
+    }
 
     /// The filters of a tree of stages have room in one filter, so a chain always has.
     #[test]
