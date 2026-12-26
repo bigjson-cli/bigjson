@@ -41,7 +41,8 @@ const conditions = () => chips().filter((chip) => !chip.classList.contains('more
 const textOf = (chip: Element) => chip.querySelector('.text')?.textContent;
 const estimateOf = (chip: Element) => chip.querySelector('.est')?.textContent;
 const shown = () => until(() => chips().length > 0, 'the chips');
-const popover = () => document.querySelector<HTMLElement>('.popover[aria-label="All suggestions"]');
+const popover = () =>
+  document.querySelector<HTMLElement>(`.popover[aria-label="${suggested.allSuggestions}"]`);
 const click = (element: Element | null | undefined, shiftKey = false) =>
   element?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey }));
 
