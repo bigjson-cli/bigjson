@@ -10,6 +10,8 @@ mod members;
 mod number;
 mod sample;
 mod suggest;
+#[cfg(test)]
+mod usual_tests;
 
 use crate::cancel::Cancel;
 use crate::container::Container;
