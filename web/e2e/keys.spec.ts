@@ -367,6 +367,13 @@ function linesOf(path: string, lines: string[]): string {
   return path;
 }
 
+/** Whether the start of an element, and its end when it is short, can be seen. */
+function isPainted(element: Element): boolean {
+  const { left, right, top, height } = element.getBoundingClientRect();
+  const isThere = (x: number) => element.contains(document.elementFromPoint(x, top + height / 2));
+  return isThere(left + 2) && (right - left > 500 || isThere(right - 2));
+}
+
 test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) => {
   const long = `{"first":1,"text":"${'x'.repeat(300)}","second":2,"last":3}`;
   await openPage(page, await run({ files: [linesOf(testInfo.outputPath('wide.jsonl'), [long, '{"a":1}'])] }));
@@ -386,17 +393,40 @@ test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) =
   for (const value of ['1', /^"x/, '2', '3']) {
     await page.keyboard.press('.');
     await expect(picked(page)).toHaveText([value]);
-    const [seen, edge] = [await box(picked(page)), await box(code)];
-    expect(seen.from).toBeGreaterThanOrEqual(edge.from - 1);
-    if (typeof value === 'string') expect(seen.to).toBeLessThanOrEqual(edge.to);
+    // What is cut off, or under the actions of the row, is not found at its place.
+    await expect.poll(() => picked(page).evaluate(isPainted)).toBe(true);
   }
-  // The line does not fade out over it.
-  await expect(code).toHaveCSS('mask-image', 'none');
+  // A click is on what can be seen, so it moves nothing: neither back …
+  const moved = await box(name);
+  await record(page, '1').locator('.n').nth(1).click();
+  await expect(picked(page)).toHaveText(['2']);
+  expect(await box(name)).toEqual(moved);
+  // … nor on, when the value goes on behind the edge.
+  await page.keyboard.press('ArrowDown');
+  await record(page, '1')
+    .locator('.s')
+    .click({ position: { x: 5, y: 5 } });
+  await expect(picked(page)).toHaveText([/^"x/]);
+  expect(await box(name)).toEqual(start);
+  await page.keyboard.press('.');
+  expect(await box(name)).not.toEqual(start);
+  // With `Wrap` everything is on the screen anyway.
+  await page.getByRole('button', { name: 'Wrap' }).click();
+  await expect(picked(page)).toHaveText(['2']);
+  await expect(code).not.toHaveAttribute('style', /text-indent/);
+  await page.locator('#viewport').focus();
+  await page.keyboard.press(',');
+  await expect(picked(page)).toHaveText([/^"x/]);
+  await expect(code).not.toHaveAttribute('style', /text-indent/);
+  await page.keyboard.press('.');
+  await page.getByRole('button', { name: 'Wrap' }).click();
+  await expect(code).toHaveAttribute('style', /text-indent: -/);
+  await expect.poll(() => picked(page).evaluate(isPainted)).toBe(true);
   // The start of the line is there again when the pick is gone.
+  await page.locator('#viewport').focus();
   await page.keyboard.press('ArrowDown');
   await expect(picked(page)).toHaveCount(0);
   expect(await box(name)).toEqual(start);
-  await expect(code).not.toHaveCSS('mask-image', 'none');
 });
 
 test('a star keeps the focus', async ({ page, run }) => {
