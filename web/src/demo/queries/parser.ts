@@ -5,6 +5,8 @@
 // `r.a[0].trim()` can have 100,000 links. Whoever goes over the tree calls itself only for
 // the levels that the reference counts, of which there are 200.
 import type { TextRange } from '../../protocol/index.ts';
+import type { Text } from '../../text.ts';
+import * as queries from '../../texts/queries.ts';
 import { QUERY_BYTES, QUERY_DEPTH } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { FUNCTION_WORDS, type Lexeme, QueryError, read, STATEMENTS } from './lexer.ts';
@@ -160,15 +162,8 @@ const META: Record<string, 'line' | 'key' | 'bytes'> = { $line: 'line', $key: 'k
 const SETTING: ReadonlySet<string> = new Set(['=', '+=', '-=', '*=', '/=', '%=', '++', '--']);
 const UNFIT: ReadonlySet<string> = new Set([';', '**', '&', '|', '^', '~', '<<', '>>']);
 
-const EXPECTED_STEP = 'Expected .filter(…), .map(…) or .flatMap(…)';
-const EXPECTED_FUNCTION = 'Expected a function such as r => r.id';
-const PLAIN_NAMES = 'A function takes plain names, such as r => r.id';
-const ONLY_IN = 'A function can stand only in map, filter, flatMap, some, every, find and reduce';
-
 const canBeName = (word: string): boolean =>
   !word.includes('$') && !RESERVED.has(word) && !STATEMENTS.has(word);
-const noStatements = (word: string): string =>
-  `"${word}" is not part of this language: a query has no statements`;
 
 /** Words with a `-` between two of them. Digits begin one here too. */
 const HYPHENED = /[\p{L}\p{N}_$]+(?:-[\p{L}\p{N}_$]+)*/uy;
@@ -178,9 +173,10 @@ const HINT_DISTANCE = 2;
 
 /**
  * The hint of the Conditions reference, 12.3. The distance is taken in lower case, and counts
- * characters. The length of a name is that of the name as it is written.
+ * characters. The length of a name is that of the name as it is written. Gives the known word
+ * that is close, if there is one.
  */
-function hintFor(word: string, known: readonly string[]): string {
+function hintFor(word: string, known: readonly string[]): string | undefined {
   const lower = Array.from(word.toLowerCase());
   let nearest: string | undefined;
   let least = HINT_DISTANCE + 1;
@@ -193,7 +189,7 @@ function hintFor(word: string, known: readonly string[]): string {
     const start = word.toLowerCase();
     nearest = known.find((name) => lengthOf(name) > 2 && start.startsWith(name.toLowerCase()));
   }
-  return nearest === undefined ? '' : ` Did you mean "${nearest}"?`;
+  return nearest;
 }
 
 /**
@@ -223,19 +219,11 @@ function distance(from: readonly string[], to: readonly string[]): number {
 interface Names {
   least: number;
   most: number;
-  message: string;
+  message: Text;
 }
-const NAMES_OF_STEP: Names = { least: 1, most: 1, message: 'This function takes one name' };
-const NAMES_OF_EACH: Names = {
-  least: 1,
-  most: 2,
-  message: 'This function takes one or two names: the item and its position',
-};
-const NAMES_OF_REDUCE: Names = {
-  least: 2,
-  most: 3,
-  message: 'This function takes two or three names: the result so far, the item and its position',
-};
+const NAMES_OF_STEP: Names = { least: 1, most: 1, message: queries.takesOneName };
+const NAMES_OF_EACH: Names = { least: 1, most: 2, message: queries.takesItemNames };
+const NAMES_OF_REDUCE: Names = { least: 2, most: 3, message: queries.takesResultNames };
 
 /** The logical operators that were read on a level, because `??` cannot stand beside the others. */
 interface Beside {
@@ -266,14 +254,14 @@ class Parser {
   }
 
   query(): Step[] {
-    if (this.#next?.text !== '$') this.#fail('Expected a query such as $.map(r => r.id)');
+    if (this.#next?.text !== '$') this.#fail(queries.expectedQuery);
     this.#at += 1;
-    if (!this.#next) this.#fail(EXPECTED_STEP);
+    if (!this.#next) this.#fail(queries.expectedStep);
     const steps: Step[] = [];
     while (this.#next) {
       if (this.#symbol !== '.') {
-        if (steps.length === 0) this.#fail(EXPECTED_STEP);
-        this.#fail(`Unexpected "${this.#next.text}" after the end of the query`);
+        if (steps.length === 0) this.#fail(queries.expectedStep);
+        this.#fail(queries.afterTheEnd(this.#next.text));
       }
       this.#at += 1;
       steps.push(this.#step());
@@ -315,28 +303,28 @@ class Parser {
   }
 
   /** Fails at a place: the piece that comes, or the end of the text when there is none. */
-  #fail(message: string, at: TextRange | undefined = this.#next): never {
+  #fail(message: Text, at: TextRange | undefined = this.#next): never {
     const end = this.#lexemes.at(-1)?.end ?? 0;
     throw new QueryError(message, { start: at?.start ?? end, end: at?.end ?? end });
   }
 
   /** Fails at the piece that comes. Some fit nowhere, and have a message of their own. */
-  #failInside(message: string): never {
+  #failInside(message: Text): never {
     const word = this.#wordAt(this.#at);
-    if (word === 'typeof' || word === 'instanceof') this.#fail('Use is(x, "string") in place of typeof');
+    if (word === 'typeof' || word === 'instanceof') this.#fail(queries.useIsNotTypeof);
     const symbol = this.#symbol;
-    if (symbol && SETTING.has(symbol)) this.#fail('Nothing can be set in a query. Use == to compare');
-    if (symbol && UNFIT.has(symbol)) this.#fail(`Unexpected "${symbol}"`);
+    if (symbol && SETTING.has(symbol)) this.#fail(queries.nothingIsSet);
+    if (symbol && UNFIT.has(symbol)) this.#fail(queries.unexpected(symbol));
     this.#fail(message);
   }
 
   #expect(symbol: string): void {
-    if (!this.#take(symbol)) this.#failInside(`Missing "${symbol}"`);
+    if (!this.#take(symbol)) this.#failInside(queries.missing(symbol));
   }
 
   /** Reads what stands one level deeper. `token` is what opens the level. */
   #inside<T>(token: Lexeme, inner: () => T): T {
-    if (this.#depth === QUERY_DEPTH) this.#fail('This query is nested too deeply', token);
+    if (this.#depth === QUERY_DEPTH) this.#fail(queries.nestedTooDeeply, token);
     const beside = this.#beside;
     this.#depth += 1;
     const found = inner();
@@ -360,12 +348,10 @@ class Parser {
 
   #step(): Step {
     const word = this.#next;
-    if (word?.kind !== 'word') this.#fail(EXPECTED_STEP);
+    if (word?.kind !== 'word') this.#fail(queries.expectedStep);
     const name = word.text;
     if (!isOneOf(STEPS, name)) {
-      this.#fail(
-        `"${name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself`,
-      );
+      this.#fail(queries.noStep(name));
     }
     this.#at += 1;
     const { made } = this.#functionCall(word, name, NAMES_OF_STEP);
@@ -403,7 +389,7 @@ class Parser {
       });
     }
     this.#expect('=>');
-    if (this.#symbol === '{') this.#fail('Put ( ) around the object: r => ({ … })');
+    if (this.#symbol === '{') this.#fail(queries.objectNeedsParentheses);
     const texts = found.map(({ text }) => text);
     this.#names.push(...texts);
     this.#functions.push(texts);
@@ -420,10 +406,10 @@ class Parser {
     if (word?.kind === 'word' && FUNCTION_WORDS.has(word.text)) {
       const { name, end, length } = this.#functionName(word);
       if (has(FUNCTIONS, name) && isAlone(this.#at + length)) {
-        this.#fail('Write a function here, such as x => Number(x)', { start: word.start, end });
+        this.#fail(queries.writeAFunction, { start: word.start, end });
       }
     }
-    this.#fail(EXPECTED_FUNCTION);
+    this.#fail(queries.expectedFunction);
   }
 
   #namesOfFunction(): Lexeme[] {
@@ -432,27 +418,27 @@ class Parser {
     const texts = new Set<string>();
     do {
       const name = this.#next;
-      if (name?.kind !== 'word') this.#fail(PLAIN_NAMES);
+      if (name?.kind !== 'word') this.#fail(queries.plainNames);
       const { text } = name;
-      if (STATEMENTS.has(text)) this.#fail(noStatements(text));
-      if (RESERVED.has(text)) this.#fail(`"${text}" cannot be a name`);
-      if (!canBeName(text)) this.#fail(PLAIN_NAMES);
-      if (texts.has(text)) this.#fail(`This function has the name "${text}" twice`);
+      if (STATEMENTS.has(text)) this.#fail(queries.statement(text));
+      if (RESERVED.has(text)) this.#fail(queries.keptName(text));
+      if (!canBeName(text)) this.#fail(queries.plainNames);
+      if (texts.has(text)) this.#fail(queries.nameTwice(text));
       texts.add(text);
       names.push(name);
       this.#at += 1;
     } while (isInBrackets && this.#take(','));
-    if (isInBrackets && !this.#take(')')) this.#fail(PLAIN_NAMES);
+    if (isInBrackets && !this.#take(')')) this.#fail(queries.plainNames);
     return names;
   }
 
   /** Fails at the names of a function that stands where none can. */
   #failFunction(): never {
     const close = this.#closing.get(this.#at);
-    if (this.#symbol !== '(' || close === undefined) this.#fail(ONLY_IN);
+    if (this.#symbol !== '(' || close === undefined) this.#fail(queries.functionOnlyInMethods);
     const first = this.#lexemes[this.#at + 1] as Lexeme;
     const last = this.#lexemes[Math.max(close - 1, this.#at + 1)] as Lexeme;
-    this.#fail(ONLY_IN, { start: first.start, end: last.end });
+    this.#fail(queries.functionOnlyInMethods, { start: first.start, end: last.end });
   }
 
   // ---------------------------------------------------------- the levels
@@ -479,7 +465,7 @@ class Parser {
       const beside = this.#beside;
       const other = type === 'else' ? beside.logic : beside.hasElse ? '??' : null;
       if (other !== null) {
-        this.#fail(`Put ( ) around "??" or around "${type === 'else' ? other : operator}"`);
+        this.#fail(queries.elseNeedsParentheses(type === 'else' ? other : operator));
       }
       if (type === 'else') beside.hasElse = true;
       else beside.logic = operator;
@@ -519,7 +505,7 @@ class Parser {
     if (!operator) return left;
     this.#at += 1;
     const right = next();
-    if (find()) this.#fail('Put ( ) around one of the comparisons');
+    if (find()) this.#fail(queries.comparisonsNeedParentheses);
     return { type: 'comparison', operator, left, right, start: left.start, end: right.end };
   }
 
@@ -585,12 +571,15 @@ class Parser {
 
   #dot(token: Lexeme): Link {
     const word = this.#lexemes[this.#at + 1];
-    if (word?.kind !== 'word') this.#fail('Expected a name after "."', token);
+    if (word?.kind !== 'word') this.#fail(queries.expectedName, token);
     this.#at += 2;
     const name = word.text;
     if (this.#symbol !== '(') return { type: 'member', name, start: token.start, end: word.end };
     if (!has(METHODS, name)) {
-      this.#fail(`Unknown method "${name}".${hintFor(name, Object.keys(METHODS))}`, word);
+      const meant = hintFor(name, Object.keys(METHODS));
+      const unknown =
+        meant === undefined ? queries.unknownMethod(name) : queries.unknownMethodMeant(meant, name);
+      this.#fail(unknown, word);
     }
     const range = () => ({ start: token.start, end: this.#last.end });
     if (name === 'reduce') {
@@ -625,7 +614,7 @@ class Parser {
   #count(word: TextRange, name: string, { args, least, most }: Signature, found: number): void {
     if (found >= least && found <= most) return;
     const written = name === 'test' ? '/…/.test' : name;
-    this.#fail(`"${name}" is written ${written}(${args})`, word);
+    this.#fail(queries.functionSignature(name, `${written}(${args})`), word);
   }
 
   // ---------------------------------------------------------- the values
@@ -654,7 +643,7 @@ class Parser {
       if (token.text === '[') return this.#list(start);
       if (token.text === '{') return this.#object(start);
     }
-    return this.#failInside(`Expected a value after "${this.#last.text}"`);
+    return this.#failInside(queries.expectedValueAfter(this.#last.text));
   }
 
   #template(token: Lexeme): Node {
@@ -675,7 +664,7 @@ class Parser {
     this.#at += 1;
     const word = this.#lexemes[this.#at + 1];
     if (this.#symbol !== '.' || word?.text !== 'test' || this.#symbolAt(this.#at + 2) !== '(') {
-      this.#fail('A regular expression can stand only in /…/.test(text)', token);
+      this.#fail(queries.patternOnlyInTest, token);
     }
     this.#at += 2;
     const [value] = this.#arguments(word, 'test', signature('s', 1));
@@ -710,13 +699,13 @@ class Parser {
     if (this.#take('...')) return { value: this.#value() };
     const { kind, text, start, end } = token;
     if (text === '[' && kind === 'symbol') {
-      this.#fail('The names in an object are fixed. Use Object.fromEntries for others');
+      this.#fail(queries.fixedNames);
     }
-    if (kind !== 'word' && kind !== 'text') this.#failInside(`Unexpected "${text}"`);
+    if (kind !== 'word' && kind !== 'text') this.#failInside(queries.unexpected(text));
     this.#at += 1;
     if (kind === 'word' && [',', '}'].includes(this.#symbol ?? '')) {
       if (Object.hasOwn(META, text)) {
-        this.#fail(`"${text}" needs a name here, such as {${text.slice(1)}: ${text}}`, token);
+        this.#fail(queries.shortMemberNeedsName(text.slice(1), text), token);
       }
       if (text.startsWith('$')) this.#failMeta(token);
       if (canBeName(text)) return { name: text, value: { ...this.#name(token), start, end } };
@@ -729,9 +718,9 @@ class Parser {
   #word(token: Lexeme): Node {
     const { text, start, end } = token;
     const range = { start, end };
-    if (STATEMENTS.has(text)) this.#fail(noStatements(text));
+    if (STATEMENTS.has(text)) this.#fail(queries.statement(text));
     if (text === 'in' || text === 'typeof' || text === 'instanceof') {
-      this.#failInside(`Expected a value after "${this.#last.text}"`);
+      this.#failInside(queries.expectedValueAfter(this.#last.text));
     }
     const isCalled = this.#symbolAt(this.#at + 1) === '(' && !text.startsWith('$') && !LITERALS.has(text);
     if (isCalled || FUNCTION_WORDS.has(text)) return this.#call(token);
@@ -748,21 +737,25 @@ class Parser {
 
   #failMeta(token: Lexeme): never {
     if (token.text === '$') {
-      this.#fail('"$" stands only at the start. Inside a function use its name, such as r', token);
+      this.#fail(queries.dollarOnlyAtStart, token);
     }
-    this.#fail(`Unknown field "${token.text}". Use $line, $key, $bytes`, token);
+    this.#fail(queries.unknownField('$line, $key, $bytes', token.text), token);
   }
 
   /** The name that was read last. */
   #name(token: Lexeme): Expression {
     const place = this.#names.lastIndexOf(token.text);
     if (place >= 0) return { type: 'name', place };
-    const advice = this.#hyphenAdvice(token) ?? hintFor(token.text, this.#functions.toReversed().flat());
-    this.#fail(`Unknown name "${token.text}".${advice}`, token);
+    const hyphen = this.#hyphenAdvice(token);
+    if (hyphen !== null) this.#fail(hyphen, token);
+    const meant = hintFor(token.text, this.#functions.toReversed().flat());
+    const unknown =
+      meant === undefined ? queries.unknownName(token.text) : queries.unknownNameMeant(meant, token.text);
+    this.#fail(unknown, token);
   }
 
   /** `r.user-agent` was meant as one name. */
-  #hyphenAdvice(token: Lexeme): string | null {
+  #hyphenAdvice(token: Lexeme): Text | null {
     const at = this.#at - 1;
     const minus = this.#lexemes[at - 1];
     const { start, link, end } = this.#path;
@@ -770,7 +763,7 @@ class Parser {
     const member = this.#lexemes[at - 2] as Lexeme;
     HYPHENED.lastIndex = member.start;
     const [name] = HYPHENED.exec(this.#text) ?? [];
-    return ` Write ${this.#text.slice(start, link)}["${name}"] for a name with a hyphen`;
+    return queries.unknownNameHyphen(name as string, this.#text.slice(start, link), token.text);
   }
 
   /** The name of a function that begins with a word: `Math.floor` is three pieces. */
@@ -786,7 +779,10 @@ class Parser {
     const { name, end, length } = this.#functionName(word);
     const words = { start: word.start, end };
     if (!has(FUNCTIONS, name)) {
-      this.#fail(`Unknown function "${name}".${hintFor(name, Object.keys(FUNCTIONS))}`, words);
+      const meant = hintFor(name, Object.keys(FUNCTIONS));
+      const unknown =
+        meant === undefined ? queries.unknownFunction(name) : queries.unknownFunctionMeant(meant, name);
+      this.#fail(unknown, words);
     }
     this.#at += length;
     const places: TextRange[] = [];
@@ -800,10 +796,13 @@ class Parser {
   /** The second argument of `is`. It must be a text, without parentheses. */
   #kind(node: Node, place: TextRange): Kind {
     if (node.type !== 'text' || node.start !== place.start) {
-      this.#fail('"is" needs a type in quotes, such as "string"', place);
+      this.#fail(queries.isNeedsType, place);
     }
     if (!isOneOf(KINDS, node.value)) {
-      this.#fail(`Unknown type "${node.value}".${hintFor(node.value, KINDS)}`, place);
+      const meant = hintFor(node.value, KINDS);
+      const unknown =
+        meant === undefined ? queries.unknownType(node.value) : queries.unknownTypeMeant(meant, node.value);
+      this.#fail(unknown, place);
     }
     return node.value;
   }
@@ -841,7 +840,7 @@ const isTooLong = (text: string): boolean => utf8Length(text) > QUERY_BYTES;
 
 /** Reads a query. Throws a `QueryError`. The caller has asked `isAll` first. */
 export function parse(text: string): Step[] {
-  if (isTooLong(text)) throw new QueryError('This query is too long');
+  if (isTooLong(text)) throw new QueryError(queries.tooLong);
   const { lexemes, problem } = read(text);
   if (problem) throw new QueryError(problem.message, { start: problem.start, end: problem.end });
   return new Parser(
