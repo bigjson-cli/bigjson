@@ -106,6 +106,7 @@ function showDropped(session: Session, files: File[]): void {
     if (!hadFocus) return;
     // The focus stays with the row. Until it has something to take it, the
     // dialog holds it.
+    // not a text: a selector of elements
     const next = row.state.querySelector<HTMLElement>('input, button');
     row.hasFocus = !next;
     (next ?? dialog.buttons[0])?.focus();
