@@ -2,6 +2,7 @@
 // section 2). It is written from the reference, and not from the program: only then does a
 // case that both pass say something.
 import type { TextRange, Token, TokenKind } from '../../protocol/index.ts';
+import * as queries from '../../texts/queries.ts';
 import { QUERY_PATTERN_BYTES, QUERY_PATTERNS } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { readPattern, TOO_LARGE } from './pattern.ts';
@@ -170,7 +171,7 @@ class Lexer {
   }
 
   #neverClosed(start: number): void {
-    this.#fail('Missing closing "`"', start, this.#text.length);
+    this.#fail(queries.missingBackquote, start, this.#text.length);
     this.#open = Math.min(this.#open ?? start, start);
   }
 
@@ -201,7 +202,7 @@ class Lexer {
 
   #comment(): void {
     const end = this.#text.indexOf('*/', this.#at + 2);
-    if (end < 0) this.#bad('Missing closing "*/"', this.#text.length);
+    if (end < 0) this.#bad(queries.missingCommentEnd, this.#text.length);
     else this.#add('comment', end + 2);
   }
 
@@ -214,7 +215,7 @@ class Lexer {
       this.#add('word', at + word.length);
     } else if (!symbol) {
       const found = characterAt(text, at);
-      this.#bad(`Unexpected "${found}"`, at + found.length);
+      this.#bad(queries.unexpected(found), at + found.length);
       this.#last = undefined; // it stands for no value
     } else {
       this.#add('symbol', at + symbol.length);
@@ -231,9 +232,9 @@ class Lexer {
     const rest = matchAt(NUMBER_RUN, this.#text, end);
     if (!number || rest) {
       const run = number + rest;
-      this.#bad(`"${run}" is not a number. Write it as JSON does: 1, 0.5, 1e3`, end + rest.length);
+      this.#bad(queries.notANumber(run), end + rest.length);
     } else if (Number(number) === Number.POSITIVE_INFINITY) {
-      this.#bad(`"${number}" is too large for a number`, end);
+      this.#bad(queries.numberTooLarge(number), end);
     } else {
       this.#add('number', end);
     }
@@ -243,14 +244,14 @@ class Lexer {
     const text = this.#text;
     const bodyEnd = endOfPattern(text, this.#at);
     if (bodyEnd < 0) {
-      this.#bad('Missing closing "/"', text.length);
+      this.#bad(queries.missingSlash, text.length);
       return;
     }
     const flags = matchAt(FLAGS, text, bodyEnd);
     const end = bodyEnd + flags.length;
     this.#patterns += 1;
     if (this.#patterns > QUERY_PATTERNS) {
-      this.#bad(`This query has more than ${QUERY_PATTERNS} regular expressions`, end);
+      this.#bad(queries.tooManyPatterns(QUERY_PATTERNS), end);
       return;
     }
     const body = text.slice(this.#at + 1, bodyEnd - 1);
@@ -262,7 +263,7 @@ class Lexer {
   /** The escape at a place, or nothing for one that is not known. */
   #escape(at: number): { value: string; end: number; isKnown: boolean } {
     const { value, end } = readEscape(this.#text, at);
-    if (value === null) this.#fail('This text has an escape that is not known', at, end);
+    if (value === null) this.#fail(queries.unknownEscape, at, end);
     return { value: value ?? '', end, isKnown: value !== null };
   }
 
@@ -280,7 +281,7 @@ class Lexer {
       // Its line ends here, also behind a `\`.
       const behind = char === '\\' ? at + 1 : at;
       if (text[behind] === '\n' || text.startsWith('\r\n', behind)) {
-        this.#bad('A text in quotes ends with its line. Write \\n, or use backquotes', behind);
+        this.#bad(queries.textEndsWithLine, behind);
         return;
       }
       if (char !== '\\') {
@@ -295,7 +296,7 @@ class Lexer {
         at = found.end;
       }
     }
-    this.#bad('Missing closing quote', text.length);
+    this.#bad(queries.missingQuote, text.length);
   }
 
   /** Characters of a template up to its `${` or its end. `start` is that of the template. */
