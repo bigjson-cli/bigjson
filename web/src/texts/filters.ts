@@ -12,9 +12,6 @@ export const badEscape: Text = /* @__PURE__ */ made(`This text has an escape tha
 /** part: both must pass */
 export const bothMustPass: Text = /* @__PURE__ */ made(`both must pass`);
 
-/** part: broken lines */
-export const brokenLines: Text = /* @__PURE__ */ made(`broken lines`);
-
 /** part: either may pass */
 export const eitherMayPass: Text = /* @__PURE__ */ made(`either may pass`);
 
@@ -144,9 +141,6 @@ export const opBeginsWith: Text = /* @__PURE__ */ made(`begins with`);
 /** part: ends with */
 export const opEndsWith: Text = /* @__PURE__ */ made(`ends with`);
 
-/** part: equals */
-export const opEquals: Text = /* @__PURE__ */ made(`equals`);
-
 /** part: greater than */
 export const opGreater: Text = /* @__PURE__ */ made(`greater than`);
 
@@ -165,9 +159,6 @@ export const opIsOneOf: Text = /* @__PURE__ */ made(`is one of`);
 /** part: less than */
 export const opLess: Text = /* @__PURE__ */ made(`less than`);
 
-/** part: regular expression */
-export const opRegex: Text = /* @__PURE__ */ made(`regular expression`);
-
 /** part: type or format */
 export const opTypeOrFormat: Text = /* @__PURE__ */ made(`type or format`);
 
@@ -180,17 +171,8 @@ export const patternNotValid: Text = /* @__PURE__ */ made(`This regular expressi
 /** error: This regular expression is too large */
 export const patternTooLarge: Text = /* @__PURE__ */ made(`This regular expression is too large`);
 
-/** part: the raw text */
-export const rawText: Text = /* @__PURE__ */ made(`the raw text`);
-
 /** part: readable records */
 export const readableRecords: Text = /* @__PURE__ */ made(`readable records`);
-
-/** part: record number */
-export const recordNumber: Text = /* @__PURE__ */ made(`record number`);
-
-/** part: size of the record */
-export const recordSize: Text = /* @__PURE__ */ made(`size of the record`);
 
 /** part: some element passes */
 export const someElement: Text = /* @__PURE__ */ made(`some element passes`);

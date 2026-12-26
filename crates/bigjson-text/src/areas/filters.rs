@@ -17,9 +17,6 @@ pub static BAD_ESCAPE: Text = Text::fixed("This text has an escape that JSON doe
 /// part: both must pass
 pub static BOTH_MUST_PASS: Text = Text::fixed("both must pass");
 
-/// part: broken lines
-pub static BROKEN_LINES: Text = Text::fixed("broken lines");
-
 /// part: either may pass
 pub static EITHER_MAY_PASS: Text = Text::fixed("either may pass");
 
@@ -149,9 +146,6 @@ pub static OP_BEGINS_WITH: Text = Text::fixed("begins with");
 /// part: ends with
 pub static OP_ENDS_WITH: Text = Text::fixed("ends with");
 
-/// part: equals
-pub static OP_EQUALS: Text = Text::fixed("equals");
-
 /// part: greater than
 pub static OP_GREATER: Text = Text::fixed("greater than");
 
@@ -170,9 +164,6 @@ pub static OP_IS_ONE_OF: Text = Text::fixed("is one of");
 /// part: less than
 pub static OP_LESS: Text = Text::fixed("less than");
 
-/// part: regular expression
-pub static OP_REGEX: Text = Text::fixed("regular expression");
-
 /// part: type or format
 pub static OP_TYPE_OR_FORMAT: Text = Text::fixed("type or format");
 
@@ -185,17 +176,8 @@ pub static PATTERN_NOT_VALID: Text = Text::fixed("This regular expression is not
 /// error: This regular expression is too large
 pub static PATTERN_TOO_LARGE: Text = Text::fixed("This regular expression is too large");
 
-/// part: the raw text
-pub static RAW_TEXT: Text = Text::fixed("the raw text");
-
 /// part: readable records
 pub static READABLE_RECORDS: Text = Text::fixed("readable records");
-
-/// part: record number
-pub static RECORD_NUMBER: Text = Text::fixed("record number");
-
-/// part: size of the record
-pub static RECORD_SIZE: Text = Text::fixed("size of the record");
 
 /// part: some element passes
 pub static SOME_ELEMENT: Text = Text::fixed("some element passes");

@@ -31,7 +31,6 @@ filter_bar.history_empty
 filter_bar.how_many_elements
 filter_bar.one_element_both
 filter_bar.query_placeholder
-filters.broken_lines
 filters.every_element
 filters.false_for_broken
 filters.flag_not_supported

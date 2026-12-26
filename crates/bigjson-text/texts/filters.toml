@@ -262,11 +262,6 @@ kind = "part"
 where = "beside an offer of the completion"
 text = "either may pass"
 
-[broken_lines]
-kind = "part"
-where = "beside an offer of the completion"
-text = "broken lines"
-
 [readable_records]
 kind = "part"
 where = "beside an offer of the completion"
@@ -377,35 +372,15 @@ kind = "part"
 where = "beside an offer of the completion"
 text = "how many elements pass"
 
-[record_number]
-kind = "part"
-where = "beside an offer of the completion"
-text = "record number"
-
-[record_size]
-kind = "part"
-where = "beside an offer of the completion"
-text = "size of the record"
-
 [false_for_broken]
 kind = "part"
 where = "beside an offer of the completion"
 text = "false for broken lines"
 
-[raw_text]
-kind = "part"
-where = "beside an offer of the completion"
-text = "the raw text"
-
 [member_name]
 kind = "part"
 where = "beside an offer of the completion"
 text = "name of the member"
-
-[op_equals]
-kind = "part"
-where = "beside an offer of the completion"
-text = "equals"
 
 [op_is_not]
 kind = "part"
@@ -451,11 +426,6 @@ text = "begins with"
 kind = "part"
 where = "beside an offer of the completion"
 text = "ends with"
-
-[op_regex]
-kind = "part"
-where = "beside an offer of the completion"
-text = "regular expression"
 
 [op_type_or_format]
 kind = "part"

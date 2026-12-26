@@ -5,7 +5,7 @@
 
 use std::cell::OnceCell;
 
-use bigjson_text::{filters, queries};
+use bigjson_text::{filter_bar, filters, queries};
 use memchr::memchr2;
 
 use super::super::hint::{FUNCTIONS, FunctionKind, METHODS, MethodKind, is_group, kinds};
@@ -609,8 +609,8 @@ impl<'a> Offers<'a> {
     /// The fields of the record itself, in the words of the filter bar.
     fn metas(&mut self) {
         for (name, detail) in [
-            ("$line", filters::RECORD_NUMBER.as_str()),
-            ("$bytes", filters::RECORD_SIZE.as_str()),
+            ("$line", filter_bar::RECORD_NUMBER.as_str()),
+            ("$bytes", filter_bar::SIZE_OF_RECORD.as_str()),
             ("$key", filters::MEMBER_NAME.as_str()),
         ] {
             if name != "$key" || self.container == ContainerKind::Object {

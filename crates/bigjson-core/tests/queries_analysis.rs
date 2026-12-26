@@ -15,7 +15,7 @@ use bigjson_core::query::{
     Analysis, Completion, CompletionKind, QueryError, TextSpan, TokenKind, analyze, compile,
     from_fields, is_all,
 };
-use bigjson_text::{Text, filters, queries};
+use bigjson_text::{Text, filter_bar, filters, queries};
 use proptest::prelude::*;
 use serde_json::{Map, Value};
 
@@ -720,7 +720,7 @@ fn an_offer_says_what_it_is() {
         );
         assert_eq!(
             described("$.map(r => $l"),
-            [one("$line", Record, filters::RECORD_NUMBER.as_str())]
+            [one("$line", Record, filter_bar::RECORD_NUMBER.as_str())]
         );
         assert_eq!(
             described("$.filter(r => r.level == inf"),

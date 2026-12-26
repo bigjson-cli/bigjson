@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use bigjson_text::filters;
+use bigjson_text::{filter_bar, filters};
 
 use super::lexer::{
     Arithmetic, Keyword, Lexeme, Lexical, Reason, follows_is, tokens_without_patterns,
@@ -739,7 +739,7 @@ impl<'a> Cursor<'a> {
             _ if expected.is_pattern => return Vec::new(),
             Subject::Meta(MetaField::Valid) => {
                 return vec![
-                    (Scalar::Boolean(false), filters::BROKEN_LINES.to_string()),
+                    (Scalar::Boolean(false), filter_bar::BROKEN_LINES.to_string()),
                     (Scalar::Boolean(true), filters::READABLE_RECORDS.to_string()),
                 ];
             }
@@ -860,17 +860,17 @@ fn function_detail(function: Function) -> &'static str {
 
 fn meta_detail(field: MetaField) -> &'static str {
     match field {
-        MetaField::Line => filters::RECORD_NUMBER.as_str(),
-        MetaField::Bytes => filters::RECORD_SIZE.as_str(),
+        MetaField::Line => filter_bar::RECORD_NUMBER.as_str(),
+        MetaField::Bytes => filter_bar::SIZE_OF_RECORD.as_str(),
         MetaField::Valid => filters::FALSE_FOR_BROKEN.as_str(),
-        MetaField::Raw => filters::RAW_TEXT.as_str(),
+        MetaField::Raw => filter_bar::RAW_TEXT.as_str(),
         MetaField::Key => filters::MEMBER_NAME.as_str(),
     }
 }
 
 fn operator_detail(operator: &str) -> &'static str {
     match operator {
-        "==" => filters::OP_EQUALS.as_str(),
+        "==" => filter_bar::EQUALS.as_str(),
         "!=" => filters::OP_IS_NOT.as_str(),
         ">" => filters::OP_GREATER.as_str(),
         ">=" => filters::OP_AT_LEAST.as_str(),
@@ -880,7 +880,7 @@ fn operator_detail(operator: &str) -> &'static str {
         "contains" => filters::OP_HOLDS.as_str(),
         "startswith" => filters::OP_BEGINS_WITH.as_str(),
         "endswith" => filters::OP_ENDS_WITH.as_str(),
-        "matches" => filters::OP_REGEX.as_str(),
+        "matches" => filter_bar::REGULAR_EXPRESSION.as_str(),
         "is" => filters::OP_TYPE_OR_FORMAT.as_str(),
         "== null" => filters::OP_IS_NULL.as_str(),
         _ => "",
@@ -1227,7 +1227,7 @@ mod tests {
         assert_eq!(
             details("$valid == "),
             [
-                filters::BROKEN_LINES.as_str(),
+                filter_bar::BROKEN_LINES.as_str(),
                 filters::READABLE_RECORDS.as_str()
             ]
         );
