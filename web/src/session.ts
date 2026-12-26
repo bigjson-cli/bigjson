@@ -1318,6 +1318,8 @@ export class Session {
     place.takeView(windows, stopCount);
     // Of a change that came while it was being opened, it has not heard.
     windows.refresh(place.file.pending.rev, null);
+    // Another tab can save before anybody looks here, or when the user has left the list.
+    if (place.editor) windows.hintNow();
     const isTyped = held !== undefined && this.stages.writesTo(place) !== writes;
     if (stage !== place.stage) {
       const typed = place.draft;

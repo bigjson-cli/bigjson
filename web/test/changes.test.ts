@@ -1536,6 +1536,28 @@ describe('saved while an editor is open', () => {
     // Another tab can save a small file before anything is told, and nobody scrolls here.
     expect(hints().at(-1)?.keep).toContain(idAt(page, 202));
   });
+  it('and the list gets a new view', async () => {
+    const { changes, session, one, backend } = await show();
+    const { windows } = one.place;
+    changes.openEditor('0', 'typed', false);
+    const told: unknown[] = [];
+    session.on('filter', () => {
+      if (one.place.windows === windows || told.length > 0) return;
+      // The user can leave the list at once, and then this view tells nothing any more.
+      told.push(backend.requests('view.hint').at(-1));
+    });
+    await session.setFilter('n < 9');
+    expect(told).toMatchObject([{ view: viewOf(one.place), keep: ['0'] }]);
+    // Without an editor it can wait for the screen.
+    changes.closeEditor();
+    const before = backend.count('view.hint');
+    let atOnce = -1;
+    session.on('filter', () => {
+      atOnce = Math.max(atOnce, backend.count('view.hint'));
+    });
+    await session.setFilter('');
+    expect(atOnce).toBe(before);
+  });
   it('of a new record at the start', async () => {
     const page = await showAt200();
     const { changes, one, viewId, progress, notices } = page;
