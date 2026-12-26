@@ -962,6 +962,16 @@ fn is_looked_at_later(step: SaveStep) -> bool {
     )
 }
 
+/// Whether a change before this step can look like none, because the file system keeps whole
+/// seconds and the file was made in the same one. Nothing is copied yet, so the change must
+/// then be in the new file.
+fn can_look_like_none(path: &Path, step: Option<SaveStep>) -> bool {
+    let time = fs::metadata(path).and_then(|facts| facts.modified());
+    let time = time.map(|time| time.duration_since(std::time::UNIX_EPOCH));
+    let is_early = step.is_none_or(|step| SaveStep::ALL[..4].contains(&step));
+    is_early && matches!(time, Ok(Ok(time)) if time.subsec_nanos() == 0)
+}
+
 #[test]
 fn a_change_in_place_is_found() {
     let file = some_file();
@@ -984,10 +994,14 @@ fn a_change_in_place_is_found() {
                 watch.steps.lock().expect("no panic").clear();
                 let result = asked! { edits: some_change(), watch: &watch, may_grow: may_grow }
                     .save(&place.path, &place.open());
-                let error = refused(result);
-                assert_eq!(error.code(), ErrorCode::Changed, "{step:?} {is_quiet}");
                 let mut theirs = file.clone();
                 theirs[1_700_000..1_700_008].copy_from_slice(b"12345678");
+                if result.is_ok() && can_look_like_none(&place.path, Some(step)) {
+                    assert!(place.read() == model(&theirs, &some_change()), "{step:?}");
+                    continue;
+                }
+                let error = refused(result);
+                assert_eq!(error.code(), ErrorCode::Changed, "{step:?} {is_quiet}");
                 assert!(place.read() == theirs, "{step:?}");
                 assert_eq!(place.names(), ["a.jsonl"], "{step:?}");
             }
@@ -1362,6 +1376,10 @@ fn a_changed_right_is_no_change() {
             Ok(())
         });
         let result = asked! { edits: some_change(), watch: &watch }.save(&place.path, &source);
+        if result.is_ok() && can_look_like_none(&place.path, Some(step)) {
+            assert_eq!(mode(&place.path), 0o604, "{step:?}");
+            continue;
+        }
         assert_eq!(refused(result).code(), ErrorCode::Changed, "{step:?}");
         assert!(place.read() == file);
         asked! { edits: some_change() }
@@ -2061,7 +2079,8 @@ fn save_as_of_a_lost_file() {
                     result.is_ok()
                         && fs::read(&target).expect("a file")[1_700_004..1_700_012] == *b"12345678"
                 };
-                if is_quiet && has_the_change(&result) {
+                let is_unseen = is_quiet || can_look_like_none(&target, step);
+                if is_unseen && has_the_change(&result) {
                     continue;
                 }
                 assert_eq!(refused(result).code(), ErrorCode::Changed, "{step:?}");
