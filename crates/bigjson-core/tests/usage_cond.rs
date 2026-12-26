@@ -11,6 +11,7 @@ use bigjson_core::kind::ContainerKind;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, Scalar, SeenType, SeenValue};
 use bigjson_core::truth::Truth;
+use bigjson_text::filters;
 
 fn condition(text: &str) -> Condition {
     compile(text).unwrap_or_else(|error| panic!("{text}: {error}"))
@@ -192,7 +193,7 @@ fn a_hundred_patterns_are_enough() {
         assert_eq!(error.code(), ErrorCode::Regex);
         assert_eq!(
             error.to_string(),
-            "This filter has more than 100 regular expressions"
+            filters::too_many_patterns(100).to_string()
         );
         let start = text.find("/x100/").expect("it is there");
         assert_eq!(error.span(), span(start, start + 6));
@@ -295,7 +296,7 @@ fn analyse_a_text_while_it_is_typed() {
     let error = value.error.expect("a value is needed");
     assert_eq!(
         (error.span(), error.to_string()),
-        (span(8, 8), "Expected a value after \"==\"".to_owned())
+        (span(8, 8), filters::expected_value_after("==").to_string())
     );
     let offers: Vec<_> = value
         .completions

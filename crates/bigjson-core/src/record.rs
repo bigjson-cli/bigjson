@@ -57,6 +57,7 @@ impl fmt::Display for RecordId {
 
 /// The text is not the text form of a record id.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+// not a text: no user reads it, the program looks only at whether an id is one
 #[error("`{0}` is not a record id")]
 pub struct NotARecordId(pub String);
 

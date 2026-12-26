@@ -34,6 +34,8 @@ mod watch;
 use std::cmp::Ordering;
 use std::sync::LazyLock;
 
+use bigjson_text::Text;
+
 use crate::cancel::Cancel;
 use crate::error::{Error, ErrorCode};
 use crate::kind::ContainerKind;
@@ -83,7 +85,7 @@ pub enum ConditionError {
     #[error("{message}")]
     Syntax {
         /// The sentence for the user.
-        message: String,
+        message: Text,
         /// What to underline.
         span: TextSpan,
     },
@@ -92,7 +94,7 @@ pub enum ConditionError {
     #[error("{message}")]
     Pattern {
         /// The sentence for the user.
-        message: String,
+        message: Text,
         /// The whole literal, with its flags.
         span: TextSpan,
     },
