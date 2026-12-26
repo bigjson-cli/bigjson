@@ -1520,7 +1520,9 @@ anchor?: SessionAnchor,
  */
 fraction: number, 
 /**
- * Its tree. Absent when there is none.
+ * Its tree. Absent when there is none. From the server, an empty `text` means that a message
+ * had no room for the tree: the page asks for it with `stages.get`. From the page, that it
+ * does not have it, and tells only where each stage was left.
  */
 stages?: Array<SessionStage>, 
 /**

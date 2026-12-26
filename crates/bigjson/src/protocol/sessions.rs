@@ -213,7 +213,9 @@ pub struct SessionPlace {
     pub anchor: Option<SessionAnchor>,
     /// The same place as a share of the bytes, for when the record is gone.
     pub fraction: f64,
-    /// Its tree. Absent when there is none.
+    /// Its tree. Absent when there is none. From the server, an empty `text` means that a message
+    /// had no room for the tree: the page asks for it with `stages.get`. From the page, that it
+    /// does not have it, and tells only where each stage was left.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<SessionStage>>", optional)]
     pub stages: Vec<SessionStage>,
