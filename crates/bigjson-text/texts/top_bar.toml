@@ -4,10 +4,6 @@
 kind = "action"
 text = "All sessions…"
 
-[session_files]
-kind = "status"
-text = "{count:file}"
-
 [session_state]
 kind = "label"
 where = "tooltip of a session on the empty screen"

@@ -24,14 +24,6 @@ text = "{count:record} too large to test"
 kind = "status"
 text = "Matches of the pattern are not marked"
 
-[records]
-kind = "status"
-text = "{count:record}"
-
-[members]
-kind = "status"
-text = "{count:member}"
-
 [indexing_percent]
 kind = "status"
 text = "indexing {percent:plain}%"

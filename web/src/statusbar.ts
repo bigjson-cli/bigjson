@@ -1,7 +1,7 @@
 // The status bar, and "Go to".
 import { $ } from './dom.ts';
 import { h, openPopover, say, sayAs } from './doors.ts';
-import { formatBytes, formatPercent } from './format.ts';
+import { formatBytes, formatPercent, plural } from './format.ts';
 import { FIELDS_MAX, mentions, notIndexed } from './indexpanel.ts';
 import { closePopover, togglePopover } from './layers.ts';
 import { isGivenUp } from './marks.ts';
@@ -97,8 +97,9 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     say(format, data(info?.kind.toUpperCase() ?? ''));
     say(size, info ? data(formatBytes(info.size)) : '');
     const known = total();
-    if (known === null) say(records, '');
-    else say(records, isObject() ? statusBar.members(known) : statusBar.records(known));
+    // Not in the catalogue yet: `cargo texts` cannot write a message that is a count and
+    // nothing else as Rust that passes Clippy.
+    say(records, known === null ? '' : data(plural(known, isObject() ? 'member' : 'record')));
     if (!active || !place) say(index, '');
     else if (place.path.length === 0) {
       const percent = Math.floor(active.indexed * 100);

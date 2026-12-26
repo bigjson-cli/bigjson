@@ -3,6 +3,7 @@
 import { START_COMMAND } from './banner.ts';
 import { $, keyLabel } from './dom.ts';
 import { h, say, sayAs } from './doors.ts';
+import { plural } from './format.ts';
 import type { SessionInfo } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { lastUsed, STATES, switchTo } from './sessionspanel.ts';
@@ -49,7 +50,8 @@ function mountGoOn(session: Session, to: TopbarActions): void {
       const button = row(info);
       const [name, count, used] = button.children as unknown as [HTMLElement, HTMLElement, HTMLElement];
       say(name, data(info.name));
-      say(count, topBar.sessionFiles(info.files));
+      // Not in the catalogue yet: a message that is a count alone does not pass Clippy as Rust.
+      say(count, data(plural(info.files, 'file')));
       // The words for the times and the states are those of the list of sessions.
       say(used, data(lastUsed(info.usedAt)));
       button.disabled = info.state === 'elsewhere' || info.state === 'damaged';

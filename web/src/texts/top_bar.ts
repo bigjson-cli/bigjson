@@ -1,7 +1,6 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** action: All sessions… */
@@ -15,9 +14,6 @@ export const noFiles = (name: string): Text => made(`${name} has no files yet`);
 
 /** empty: None of the files of this session could be opened */
 export const noneOpened: Text = /* @__PURE__ */ made(`None of the files of this session could be opened`);
-
-/** status: {count:file} */
-export const sessionFiles = (count: number): Text => made(`${plural(count, 'file', 'files')}`);
 
 /** label: {name}: {state} */
 export const sessionState = (name: string, state: string): Text => made(`${name}: ${state}`);
