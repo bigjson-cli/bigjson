@@ -68,7 +68,6 @@ In Chromium, with `e10`: from the link to the first rows 233 ms, longest 244 (6 
 | `cargo xtask npm --only linux-x64`, then `npm/smoke.mjs`, levels `version` and `start` | Both pass here with the static program; the packages come from a registry on 127.0.0.1, no name leaves the machine |
 | Building the benchmarks for musl | Fails without `musl-gcc`: a crate below `criterion` has C code. With Ubuntu's `musl-tools` there is one. `release.yml` tests on that target and installs none, so its two Linux jobs would most likely fail |
 | `lto = "fat"`, one codegen unit | No faster (2.6 to 3.1 s against 2.7 to 3.0 s), 13 in 100 smaller, 3 minutes instead of 1. **Not taken** |
-
 | The seams of sa and sb | `drive.rs` and `table.rs` have no user until b, so clippy refuses them without an `allow`; `xtask` has no library, so a test reaches the driver by `#[path]`. Both as written under "Seams" now: clippy clean, the test runs |
 | Licences of the 144 crates in the program, its own two included | Two are neither MIT nor Apache nor BSD: `notify` (CC0-1.0) and `xxhash-rust` (BSL-1.0). `option-ext` is MPL-2.0 |
 
@@ -80,8 +79,8 @@ In Chromium, with `e10`: from the link to the first rows 233 ms, longest 244 (6 
 - The design spec is the authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`. Where this plan and the spec disagree, stop and report it. No package changes the spec, the references or their case files; what they should say stands under "Points about the spec", and the coordinator brings it to the owner. One exception: package z writes what was built into section 13 of the UI reference.
 - `docs/HANDOFF.md`, "Rules of the owner", binds every session. Above all: **no release, no tag, no publish, no run on GitHub.** This plan describes the release checks. The release waits for the owner's word.
 - Rust: edition 2024, toolchain 1.96.0 as pinned. `unsafe` code is forbidden by the workspace lints. The nightly toolchain is used for the fuzzer alone, always by its date.
-- New: `mimalloc` 3.7.3 (package a) and `axe-core` 4.14.1 (package s). No other crate and no other npm package.
-- Every number that the spec fixes is a constant in `crates/bigjson-core/src/limits.rs`. Package s puts those of part one there.
+- New: `mimalloc` 3.7.3 (package a) and `axe-core` 4.14.1 (package sb). No other crate and no other npm package.
+- Every number that the spec fixes is a constant in `crates/bigjson-core/src/limits.rs`. Package sa puts those of part one there.
 - Before every commit that touches Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --no-fail-fast`.
 - Before every commit that touches `web/`, in `web/`: `npm run check`, `npm run typecheck`, `npm test`, `npm run build`.
 - The page is built before the program is compiled: `npm run build`, then `cargo build --release -p bigjson -p xtask`, then `npm run contract` and `npm run e2e -- --trace off --project=chromium`. In the other order the program holds an old page.
@@ -118,22 +117,22 @@ In Chromium, with `e10`: from the link to the first rows 233 ms, longest 244 (6 
 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
-| **sa** Limits and stubs | core `src/limits.rs`, `tests/limits.rs`, `Cargo.toml`; `xtask/src/main.rs`, new `xtask/src/table.rs`; `.gitignore`; `web/e2e/open.spec.ts`; stubs named below | nothing | Opus: small, and everybody waits for it | `claude/p5-sa-limits` |
+| **sa** Limits and stubs | core `src/limits.rs`, `tests/limits.rs`, `Cargo.toml`; `xtask/src/main.rs`, new `xtask/src/table.rs`; `.gitignore`; stubs named below | nothing | Opus: small, and everybody waits for it | `claude/p5-sa-limits` |
 | **sb** Driver and axe | new `xtask/src/drive.rs`, new `xtask/tests/drive.rs`; new `docs/measurements/README.md`; `web/package.json`, `web/package-lock.json`, new `web/e2e/axe.ts`, `web/test/shipped.test.ts` | sa | Opus: everybody measures with it | `claude/p5-sb-tools` |
 | **a** The shipped program | `Cargo.toml`, `Cargo.lock`, server `Cargo.toml`, `src/main.rs`, new `tests/allocator.rs` | nothing | Opus: it changes the program of every user | `claude/p5-a-allocator` |
 | **b** Measuring | `xtask/src/measure.rs`, `xtask/src/large.rs`, new `xtask/tests/measure.rs`, `xtask/src/generate.rs`, `xtask/src/generate/`, new `docs/measurements/{targets,large-file}.md` | sb, a, c1 | Opus: a wrong measurement is believed | `claude/p5-b-measure` |
-| **c1** Long records in a pass | core `src/container.rs`, `src/pass.rs`, `src/pass/{chunk,state,tests}.rs`, `src/jsonl/{walk,walk_tests}.rs`, `src/doc/{chunks,saved}.rs`, `src/fields/test_support.rs`, `src/save/ordered.rs`, `src/save/ordered/work.rs`, `tests/doc_property.rs`, new `tests/long_records.rs`; server `src/files/track.rs`, `src/session/filter.rs` (one line in the tests of each) | sa, a | Opus: locks between threads | `claude/p5-c1-long-records` |
+| **c1** Long records in a pass | core `src/container.rs`, `src/pass.rs`, `src/pass/{chunk,state,tests}.rs`, `src/jsonl/{walk,walk_tests}.rs`, `src/doc/{chunks,saved}.rs`, `src/fields/test_support.rs`, `src/save/ordered.rs`, `src/save/ordered/work.rs`, `tests/doc_property.rs`, new `tests/long_records.rs`; server `src/files/track.rs`, `src/session/filter.rs` (one line in the tests of each) | sa, a; s1 of phase 3 | Opus: locks between threads | `claude/p5-c1-long-records` |
 | **c2** The profile of long records | core `src/profile.rs`, `src/profile/{sample,fields}.rs`, `benches/profile.rs`; server `src/files/profiles.rs` | c1 | Opus: the profile must stay the same for every usual file | `claude/p5-c2-profile` |
-| **d1** Bounds in the program | core `src/cond/{pattern,number}.rs`, `src/query/analysis/complete.rs`, `tests/queries_analysis.rs`; server `src/files/{guess,conditions}.rs`, `tests/memory.rs` | sa | Opus: a wrong bound refuses good filters | `claude/p5-d1-bounds` |
-| **d2** The same bound in the demo server | `web/src/demo/{limits,query}.ts`, `web/test/{limits,demo-filter}.test.ts` | d1; j of 2y | Sonnet: one rule, with its cases given | `claude/p5-d2-demo` |
+| **d1** Bounds in the program | core `src/cond/{pattern,number,value}.rs`, `src/query/analysis/complete.rs`, `tests/queries_analysis.rs`; server `src/files/{guess,conditions}.rs`, `tests/memory.rs` | sa | Opus: a wrong bound refuses good filters | `claude/p5-d1-bounds` |
+| **d2** The same bound in the demo server | `web/src/demo/{limits,query}.ts`, `web/test/{limits,demo-filter}.test.ts` | d1; j of 2y; s2 of phase 3 | Sonnet: one rule, with its cases given | `claude/p5-d2-demo` |
 | **e** Documents | core `src/scan/machine.rs`, `src/doc/{stream,value,marks}.rs`, `benches/document.rs` | sa, f | Opus: every reader stands on the scanner | `claude/p5-e-documents` |
 | **f** Fuzzing | new `fuzz/`, `xtask/src/fuzz.rs`, new `docs/measurements/fuzzing.md` | sa | Sonnet: the targets are written below and were run | `claude/p5-f-fuzz` |
 | **g** Colours and sizes | `web/src/styles/*.css`, new `web/test/contrast.test.ts` | j of 2y | Sonnet: values and rules are given | `claude/p5-g-colours` |
 | **h1** Keys | `web/src/{dataview,render,rowactions,help}.ts`, `web/test/{states,render,rowactions,help}.test.ts`, `web/e2e/keys.spec.ts` | j of 2y; s2 of phase 3 | Opus: focus crosses every panel | `claude/p5-h1-keys` |
 | **h2** Screen readers | `web/src/{scroller,scrollbar,layout,completion,sessionspanel,stagespanel}.ts`, `web/{index,demo}.html`, `web/test/{scroller,scrollbar,layout,completion,sessionspanel,stagespanel}.test.ts` | g, h1 | Opus: nobody here can hear it, so the rules have to be right | `claude/p5-h2-readers` |
-| **i1** Points of settings and tabs | server `src/prefs.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/server/work.rs`, `tests/{prefs,queries}.rs` | pull requests 119, 120; q of 2z | Opus: ends and threads | `claude/p5-i1-server` |
-| **i2** Points of the command | server `src/server/program.rs`, `src/export/command.rs`, `tests/export_command.rs`; core `src/save/target.rs` | pull request 119; q of 2z; d of phase 3 | Opus: signals and other people's files | `claude/p5-i2-command` |
-| **k** Points of the page | `web/src/{session,bulk,stages}.ts`, `web/src/demo/evaluate.ts`, `web/test/{session,bulk,stages-session,marks,demo-query}.test.ts` | pull request 120; j of 2y | Sonnet: small, each with its test | `claude/p5-k-page` |
+| **i1** Points of settings and tabs | server `src/prefs.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/server/work.rs`, `tests/{prefs,queries}.rs`; core `tests/source.rs` | pull requests 119, 120; q of 2z | Opus: ends and threads | `claude/p5-i1-server` |
+| **i2** Points of the command | server `src/server/program.rs`, `src/export/command.rs`, `tests/export_command.rs` | pull request 125; q of 2z | Opus: signals | `claude/p5-i2-command` |
+| **k** Points of the page | `web/src/{session,bulk,stages}.ts`, `web/src/demo/evaluate.ts`, `web/test/{session,bulk,stages-session,marks,demo-query}.test.ts` | pull request 120; j of 2y; s2 of phase 3 | Sonnet: small, each with its test | `claude/p5-k-page` |
 | **l** Workflows | `.github/workflows/{ci,e2e,release}.yml`, new `.github/workflows/hardening.yml` | a, b, f | Sonnet: text that nobody may start | `claude/p5-l-workflows` |
 | **j** Joining part one | new `web/e2e/accessibility.spec.ts`, new `docs/measurements/part-one.md` | all others of part one | Opus | `claude/p5-j-joining` |
 
@@ -160,14 +159,14 @@ present main (5222624)
   |  AT ONCE
   +--> sa  limits, stubs       +--> a   shipped program
   |  WHEN sa IS THERE
-  +--> sb  driver, axe (sa)    +--> c1  long records (sa, a)     +--> d1  bounds (sa)
-  +--> f   fuzzing (sa)
+  +--> sb  driver, axe (sa)    +--> d1  bounds (sa)              +--> f   fuzzing (sa)
+  +--> c1  long records (sa, a, s1 of phase 3)
   +--> c2  the profile (c1)    +--> b   measuring (sb, a, c1)    +--> e   documents (f)
   |  WHEN THE CLOSING PACKAGE OF 2y IS THERE
-  +--> g   colours             +--> k   page points (and 120)    +--> d2  demo (d1)
-  +--> h1  keys (after s2 of phase 3) --> h2  readers (g, h1)
+  +--> g   colours
+  +--> after s2 of phase 3:    k  page points (and 120)   d2  demo (d1)   h1  keys --> h2  readers (g, h1)
   |  WHEN 119, 120 AND q OF 2z ARE THERE
-  +--> i1  settings, tabs      +--> i2  the command (after d of phase 3)
+  +--> i1  settings, tabs      +--> i2  the command (125)
   |  THEN
   +--> l   workflows (a, b, f)
   +--> j   joining part one
@@ -184,7 +183,9 @@ The browser tests of g, h, k and d2 are heavy: at most two of them on one machin
 
 ## Beside phases 3 and 4
 
-Made from the maps of both plans as they are on `claude/plan-phase-3` (`c2ba51a`) and `claude/plan-phase-4` (`01c513c`). Both are being corrected: the coordinator compares the maps once more before each start. **Part one runs beside phase 3. Phase 4 comes after phase 3**, so it finds all of part one on `main`.
+Made from the maps of both plans as they are on `claude/plan-phase-3` (`d52f2b4`), and that of phase 4 on `main` (`edfb102`). The plan of phase 3 gets one more small round: the coordinator compares the maps once more before each start. **Part one runs beside phase 3. Phase 4 comes after phase 3**, so it finds all of part one on `main`.
+
+**The order, decided by the coordinator:** `sa` and `a` → s1 of phase 3 → c1 → c of phase 3 and c2 → e of phase 3. In the page: s2 of phase 3 → k, d2, h1 → the packages of phase 3 that own the files. s1 and s2 of phase 3 write "seam lines" also into files of others, so they come before everybody but `sa` and `a`.
 
 **One rule:** two packages never have the same file at the same time. The first of the row is merged, then the second starts from the `main` that has it, and keeps what the last column says. If the first is late, only the second waits. A test file goes with its module, also where the row does not name it.
 
@@ -192,32 +193,32 @@ Made from the maps of both plans as they are on `claude/plan-phase-3` (`c2ba51a`
 |---|---|---|---|
 | core `src/limits.rs`, `tests/limits.rs`, `Cargo.toml` | sa | s1 of phase 3, s2 and a of phase 4 | the constants and `[[bench]]` entries of sa |
 | root `Cargo.toml`, `Cargo.lock` | a | s1 of phase 3 (`fs4`), a of phase 4 | `mimalloc`; the lock file is made by `cargo`, never merged by hand |
-| core `src/pass.rs`, `src/pass/` | c1 | c of phase 3, s2 of phase 4 | the room for long records: every new walk of phase 3 has all three fields of `Walk` |
-| core `src/save/ordered.rs`, `src/save/ordered/work.rs` | c1 | e of phase 3 | the same |
-| core `src/profile.rs`, `src/profile/` | c2 | e of phase 3, b of phase 4 | `profile_within`, the limit of values, `whole` and `partly` when it was reached |
-| server `src/files/track.rs` | c1 | s1 of phase 3 | one line in a test |
-| server `src/session/filter.rs` | c1 | f of phase 3, c of phase 4 | the same |
-| server `src/files/profiles.rs` | c2 | p of phase 3, c of phase 4 | the call of `profile_within` |
-| core `src/save/target.rs` | **d of phase 3** | i2 | the writer of phase 3: i2 adds one refusal and its test |
+| core `src/pass.rs`, `src/pass/` | s1 of phase 3 (seam lines) | c1, then c of phase 3, s2 of phase 4 | c1 keeps the seam lines; the others the room for long records: every new walk has all three fields of `Walk` |
+| core `src/save/ordered.rs`, `src/save/ordered/work.rs` | s1 of phase 3 (seam lines) | c1, then e of phase 3 | the same |
+| core `src/profile.rs`, `src/profile/` | s1 of phase 3 (seam lines) | c2, then e of phase 3, b of phase 4 | c2 keeps the seam lines; the others `profile_within`, the limit of values, `whole` and `partly` when it was reached |
+| server `src/files/track.rs` | s1 of phase 3, which owns it | c1 | c1 adds one field in one test |
+| server `src/session/filter.rs` | s1 of phase 3 (seam lines) | c1, then f2 of phase 3, c of phase 4 | the field in one test |
+| server `src/files/profiles.rs` | s1 of phase 3 (seam lines) | c2, then p of phase 3, c of phase 4 | the call of `profile_within` |
+| core `src/save/target.rs`, server `src/folders.rs` | pull request 125 | d of phase 3 | i2 does not touch them any more: 125 has closed that point |
 | server `src/files/{guess,conditions}.rs` | d1 | c of phase 4 | the bounds, and that old filters of a tab count |
 | server `src/session/saved.rs`, `src/session/saved/` | i1 | q of phase 3, s2 of phase 4 | the length check. Phase 3 names it too: who comes second finds the test there |
-| server `src/server/work.rs` | i1 | g of phase 3 | the place that the analysis has for itself |
+| server `src/server/work.rs` | i1 | g1 of phase 3 | the place that the analysis has for itself |
 | server `src/server/program.rs` | i2 | q of phase 3 | an ignored `SIGHUP` stays ignored for the command |
-| server `src/export/command.rs`, `tests/{export_command,queries}.rs` | i2, i1 | p of phase 3 | the tests |
+| server `src/export/command.rs`, `tests/{export_command,queries}.rs` | pull request 125 | i2 and i1, then p of phase 3 | the tests |
 | `web/src/{help,layout}.ts`, `web/index.html`, `web/demo.html`, their tests | **s2 of phase 3** | h1, h2; then s3 of phase 4 | s2 of phase 3 writes its elements and keys first; h1 and h2 build on them |
-| `web/src/{dataview,render,rowactions}.ts`, their tests | h1 | h of phase 3, f2 of phase 4 | the keys; editing gets the announcements for nothing |
+| `web/src/{dataview,render,rowactions}.ts`, their tests | s2 of phase 3 (seam lines in `render.ts` and `rowactions.test.ts`) | h1, then h of phase 3, f2 of phase 4 | the keys; editing gets the announcements for nothing |
 | `web/src/scroller.ts` | h2 | h of phase 3 | what is said about the current line |
 | `web/src/sessionspanel.ts` | h2 | i of phase 3 | the roles |
-| `web/e2e/keys.spec.ts` | h1 | j of phase 3 | the list of keys |
-| `web/src/session.ts`, `web/test/session.test.ts` | k | w of phase 3, s3 of phase 4 | the count of writes to the bar |
+| `web/e2e/keys.spec.ts` | s2 of phase 3 (seam lines) | h1, then j of phase 3 | the list of keys |
+| `web/src/{session,stages}.ts`, `web/test/session.test.ts` | s2 of phase 3 (seam lines) | k, then w of phase 3, s3 of phase 4 | the count of writes to the bar |
 | `web/src/bulk.ts`, `web/test/bulk.test.ts` | k | k of phase 3, f2 of phase 4 | the tests |
-| `web/src/demo/limits.ts`, `web/src/demo/query.ts` | d2 | v of phase 3, s3 of phase 4 | the bound |
+| `web/src/demo/{limits,query}.ts` | s2 of phase 3 (seam lines in `limits.ts`) | d2, then v of phase 3, s3 of phase 4 | the bound |
 | `web/src/demo/evaluate.ts` | k | v of phase 3 | |
-| `web/test/limits.test.ts` | d2 | s2 of phase 3, s3 of phase 4 | the line for the bound. **If s2 of phase 3 is ready before the closing package of 2y, it goes first** and d2 follows |
+| `web/test/limits.test.ts` | s2 of phase 3, which owns it | d2, then s3 of phase 4 | the line for the bound |
 | `web/src/styles/data.css` | g | f2 of phase 4 | the tokens; `contrast.test.ts` holds its new rules too. The new style sheets of phase 3 meet that test when they are merged |
 | `xtask/`, `fuzz/`, `.github/`, `web/package.json`, core `src/{scan,cond,query,fields}`, `src/jsonl/walk.rs`, `src/doc/{chunks,stream,value,marks,saved}.rs` | part one | nobody | |
 
-So phase 3 waits in its first days for sa, a and c1, in its third wave for c2 and k, and in its fourth for h1 and h2. The critical ones are small on purpose. i1, i2, g, h, k and d2 wait themselves for what is still open in 2y and 2z; if phase 3 has come to a file before one of them could start, the row turns round, and the package here starts from the `main` that has the change of phase 3.
+So phase 3 waits for `sa` and `a` alone at its start; then c of phase 3 for c1, e of phase 3 for c2, w for k, v for d2, h and i of phase 3 for h1 and h2. These six are small on purpose, and start as soon as s1 or s2 of phase 3 is merged. i1, i2, g, h1, k and d2 wait themselves for what is still open in 2y and 2z; if the owner in phase 3 has come to a file before one of them could start, the row turns round, and the package here starts from the `main` that has the change of phase 3.
 
 **What phase 3 should take from here**, because it changes the same places anyway: a code of its own for "the session cannot be saved" (today the page knows it by the words " cannot be saved: " in a `busy`), since phase 3 adds a further reason to that answer; and the guard for dropped copies (point 14 below), since a save into a copy that another bigjson deletes loses work.
 
@@ -261,7 +262,7 @@ Every package has the same first and last steps:
 8. **No link-time optimisation.** It was tried and gains nothing but size, and the package is at half of its limit.
 9. **At most 4 long records in memory at one time** for all filters **and the profile** together, and 4 for each export, whatever the number of cores. Long means above 4 MiB, the size of a chunk: a thread that has a shorter one holds no more than it holds anyway. The rule for one above 16 MiB (one at a time) stays, inside of it, and holds for the profile too: today a filter and a profile can each have one of 64 MiB. With 3 threads the number 4 alone changes nothing; the shared rule does. Worst case then: one record of 64 MiB, three buffers of 32, and what the program holds anyway, about 230 MB. The price: a filter waits while the profile has a large record in its hands. The profile gives its place back after each record, and with decision 10 it needs one for a moment.
 10. **A profile looks at the first 100,000 values of a record.** The rest of that record is checked for validity and nothing more. If that happened, the profile is not `whole`, and it is `partly`, because a field can be missing. With at most 200 places this bounds a profile to about 5 s of one core. A usual record has 10 to 100 values, so nearly no file is touched.
-11. **A pattern in a condition has at most 8 KiB, unless it is made of plain characters and `|` alone.** Plain is every character but `\ [ ( ) . * + ? { ^ $`, and a `\` in front of a punctuation character with that character: `a\.b` is plain, `\d` is not. A plain pattern is bounded by the length of a filter, 1 MiB, and by the limit for compiled ones that is there. The others are refused with the message that is there already, "This regular expression is too large". So a list of thousands of words goes on working, and what takes a gigabyte does not. Question 2.
+11. **A pattern in a condition has at most 8 KiB, unless it is made of plain characters and `|` alone.** Plain is every character but `\ [ ( ) . * + ? { ^ $`, and a `\` in front of a punctuation character but `<` and `>` with that character: `a\.b` is plain, `\d` is not, and `\<` is not, because it is the beginning of a word. **A plain pattern has at most 256 KiB:** 20,000 words of 8 letters fit (180 KB, 0.07 s), and the memory for reading one stays about 100 MB in the worst case; one of 1 MiB took 157 MB in a trial with words of 8 letters and up to 382 MB in the reviewer's. The number stands in `cond/pattern.rs` beside `COMPILED_MAX_BYTES`, since `limits.rs` has another owner then. The others are refused with the message that is there already, "This regular expression is too large". So a list of thousands of words goes on working, and what takes a gigabyte does not. Question 2.
 12. **Documents are to be indexed at 0.6 GB/s** on the machine above, from 0.43. 1 GB/s on one core would need instructions that safe, stable Rust does not have. Section 18 does not tell the two kinds of file apart: see "Points about the spec", 2.
 13. Where a target is met by far (windows, jumps, sessions, field indexes), **nothing is made faster.**
 
@@ -301,7 +302,7 @@ Every package has the same first and last steps:
 
 26. **CI stays off.** `hardening.yml` has only `workflow_dispatch`: a workflow with a schedule or a push trigger would start by itself as soon as it is on `main`, whatever is switched off beside it.
 27. **The guide is Markdown in `docs/guide/`**, linked from the README, no site. A test takes every `sh` example out of it and runs it against the program, and compares the options with `--help`, so it cannot grow old unseen.
-28. **The default port becomes 4191, up to 4290.** 4190 is on the list of ports that the Fetch standard tells browsers to refuse; Firefox and Safari do. 4191 to 4290 are not on it. Built by sa, because it is two constants: question 2a.
+28. **The default port becomes 4191, up to 4290.** 4190 is on the list of ports that the Fetch standard tells browsers to refuse; Firefox and Safari do. 4191 to 4290 are not on it. **Only when the owner has answered question 2a:** the hand-off lists the port under "Open decisions". Then it is a commit of its own, `fix: begin with a port that every browser opens`, by the package that holds `limits.rs` at that time: two constants, and `the default link opens` in `web/e2e/open.spec.ts` loses its `test.skip`.
 29. **Version 1.0.0 is not set by any package.** `docs/releasing.md` says where it stands and in which order things happen; the owner says when.
 
 ### The points left open by phases 2x to 2z
@@ -310,18 +311,18 @@ Read from all pull requests from 51 to 120 and checked against `main` where that
 
 | # | Point | From | Goes to |
 |---|---|---|---|
-| 1 | Memory guess of filters: long paths of positions 5 times too low, `/-1(-\d){30}x/` 10 to 20 times; five rules without a test | hand-off | d |
-| 2 | A tab that never closes old views can hold three times the 1 GiB for filters | hand-off | d |
-| 3 | A long pattern takes 1.7 GB before it is refused | hand-off, 100 | d |
-| 4 | Writing a calculated fraction allocates several texts: up to 1 s for a million rows | notes of 2y | d |
-| 5 | The program offers completions behind a value (`r.a !`) and behind `r.[`, where nothing fits | 104 | d |
-| 6 | A panic inside a container's own answers is not caught in the pass | hand-off | c |
-| 7 | No length check for the `query` of a place in `session.save` | 102, 116 | i |
-| 8 | No test for a refused use in a full session history, and none that a change of a session's history is written before the program ends | 102 | i |
-| 9 | An entry of 45 MiB, starred by hand in the settings file, blocks the settings | 102 | i |
-| 10 | While the largest queries are compiled, the analysis of another tab waits up to 4.8 s | 119 | i |
-| 11 | `bigjson export`: `$line` before the index is there has no test; a signal just after the end can swallow the sentence; `nohup` does not keep it alive; `--overwrite` replaces a link to a deleted open file | 118 | i |
-| 12 | A killed `bigjson export -` leaves its copy until the next start | 118 | dropped: the rule of every copy, spec 14 |
+| 1 | Memory guess of filters: long paths of positions 5 times too low, `/-1(-\d){30}x/` 10 to 20 times; five rules without a test | hand-off | d1 |
+| 2 | A tab that never closes old views can hold three times the 1 GiB for filters | hand-off | d1 |
+| 3 | A long pattern takes 1.7 GB before it is refused | hand-off, 100 | d1 |
+| 4 | Writing a calculated fraction allocates several texts: up to 1 s for a million rows | notes of 2y | d1 |
+| 5 | The program offers completions behind a value (`r.a !`) and behind `r.[`, where nothing fits | 104 | d1 |
+| 6 | A panic inside a container's own answers is not caught in the pass | hand-off | c1 |
+| 7 | No length check for the `query` of a place in `session.save`: `keep_view` does not call `check_query_length` | 102, 116, 124 | i1 |
+| 8 | No test for a refused use in a full session history, and none that a change of a session's history is written before the program ends | 102 | i1 |
+| 9 | An entry of 45 MiB, starred by hand in the settings file, blocks the settings | 102 | i1 |
+| 10 | While the largest queries are compiled, the analysis of another tab waits up to 4.8 s | 119 | i1 |
+| 11 | `bigjson export`: `$line` before the index is there has no test; `nohup` does not keep it alive | 118 | i2. The sentence after a signal, the link to a deleted file and the copy of a killed export are closed by 125 |
+| 12 | A killed `bigjson export -` leaves its copy until the next start | 118 | closed by 125 |
 | 13 | A crash during a long copy leaves an empty named session | 67 | dropped: nothing is lost, the user can delete it, and Windows does not rename a folder with an open lock |
 | 14 | "Clear the copies" also deletes dropped copies that another running bigjson has open | notes of wave 4 | phase 3, else p: it matters once a copy can be edited and saved |
 | 15 | A code of its own for "the session cannot be saved" | hand-off | phase 3, else p |
@@ -334,14 +335,14 @@ Read from all pull requests from 51 to 120 and checked against `main` where that
 | 22 | Reading `[i]`, `.name`, `length` costs one step for each eight children, which reference 14.1 does not say | 107 | "Points about the spec" |
 | 23 | The demo server counts the steps of a query otherwise than the program | 107 | dropped: it is not shipped, and only queries at the limit show it |
 | 24 | `is(x, "url")` in the demo is quadratic | hand-off, 104 | k |
-| 25 | "Show in context" tells typed from untouched text by comparing texts | 110 | k |
+| 25 | "Show in context" tells typed from untouched text by comparing texts | 110, 124 | k |
 | 26 | Guards without a test: `#leaveGone`, the setter's `bar.filled.text === draft`; three parts of the refusal code of the export dialog | 110, 111 | k |
 | 27 | The note "This query needs whole records and is slower" goes away after a preview that follows a refusal | 111 | k |
 | 28 | The note about a changed file can come once more in a second tab | 72 | k |
-| 29 | Tests that fail by time under load: `row elements are kept for a while`, `many texts to mark are spread over turns` | 67, 110 | h (`scroller.test.ts`), k (`marks.test.ts`) |
+| 29 | Tests that fail by time under load: `row elements are kept for a while`, `many texts to mark are spread over turns` | 67, 110 | h2 (`scroller.test.ts`), k (`marks.test.ts`) |
 | 30 | A tab that has not heard of an edit can make "the rest" of the old filter | 114 | dropped: the stage shows its filter, and both are what somebody asked for |
 | 31 | Setting 262,100 characters into the query field blocks Chromium for 7 s | 101 | dropped: the largest query that the program writes has 1,000 fields; nobody types more |
-| 32 | The drawer of the indexes closes on a session switch, and the focus falls to the page | notes of wave 3 | h |
+| 32 | The drawer of the indexes closes on a session switch, and the focus falls to the page | notes of wave 3 | h1 |
 | 33 | The comments on `failed` in the protocol are no longer exact | 119 | p: phase 3 generates the file anew anyway |
 | 34 | 50 stages on 10 GB, killed and opened again, was never run | 115 | b, as a step of `large` |
 | 35 | Counts of copies and indexes in the questions before deleting | 62 | dropped: the sizes are there, and the protocol would grow for a number |
@@ -356,11 +357,16 @@ Read from all pull requests from 51 to 120 and checked against `main` where that
 | 44 | Three lines without a test, a narrow case after "Start from the fields" | 108 | closed by 111 |
 | 45 | The demo takes a bar with only U+0085 as blank | 112 | closed by 115 |
 | 46 | 17 of 43 guards taken out by hand are noticed by no test | 115 | 120 adds tests; j takes the 43 out once more and gives what is left to a repair |
-| 47 | The demo refuses a table without a query for a document whose top is a small object or a long list | 116 | the closing package of 2y |
+| 47 | The demo refuses a table without a query for a document whose top is a small object or a long list | 116 | the closing package of 2y (124) |
 | 48 | After Ctrl+C during the last write, `bigjson export` stays for about 1.1 s for 2 GiB | 118 | dropped: the system finishes its write; the sentence is there in time and the file is gone |
 | 49 | With `--overwrite`, a link that is swapped in between the look and the write is itself replaced | 118 | dropped: what it leads to is not touched, and no system call that Rust offers here closes the gap |
 | 50 | `failed` was not told without a query | 118 | closed by 119 |
 | 51 | Two questions on `bigjson export`, one on the guard of CSV | 118, hand-off | "Questions for the owner", 11 to 13 |
+| 52 | `unique` in a filter or a query takes 787 to 870 MB for 3,900,000 different numbers, on several threads at once | review of phase 4 | d1 |
+| 53 | A text of 16 KiB looked for in itself again and again (`v.t.includes(v.t)`, `replaceAll`) costs few steps, and one record did not end within 10 s | 124 | "Questions for the owner", 7: the charges of reference 14.1 |
+| 54 | 8 of 20 guards of pull request 119 without a test: the answer of a preview when its time is up against its limit; the first and the last part in `has_grown` with a file shorter than 64 KiB; lines only in `is_as_it_was_read`; the end of a chunk and the second page in `untested_items`; `record.start < end` | 119 | i1, through the requests and `tests/source.rs`. What cannot be reached from outside goes to p, because phase 3 owns those files |
+| 55 | In lines, a large record is still read to the end of its line to find it: 1.4 s at 10 MB/s for 70 MiB | 119 | dropped: only an index knows the end without reading, and a preview keeps its 2 seconds |
+| 56 | The limit of 256 KiB for `missing` is not in spec 20 | 124 | "Points about the spec", 14 |
 
 ## Seams
 
@@ -383,10 +389,6 @@ pub const LONG_RECORDS_AT_ONCE: usize = 4;
 /// Values of one record that a profile looks at (spec section 8, "Field profile and
 /// suggestions").
 pub const SAMPLE_RECORD_MAX_VALUES: u64 = 100_000;
-
-// changed, with their comments
-pub const FIRST_PORT: u16 = 4191;
-pub const LAST_PORT: u16 = 4290;
 ```
 
 `web/src/demo/limits.ts` gets `CONDITION_PATTERN_MAX_BYTES` from d2.
@@ -468,7 +470,7 @@ pub fn drop_from_memory(path: &Path) -> bool;   // `dd … oflag=nocache`, as in
 ### Tables (`xtask/src/table.rs`, by sa; used by b, f, m, n)
 
 ```rust
-#![allow(dead_code, reason = "used by measure, large and fuzz")] // the first of b and f takes it out
+#![allow(dead_code, reason = "used by measure, large and fuzz")] // f takes it out
 
 /// A line of a table of `docs/measurements/`.
 pub struct Row {
@@ -485,6 +487,10 @@ pub struct Row {
 /// The machine, the commit, the build and the day, then the rows. The commit has `+` behind
 /// it when files are changed. It names no user, no host and no path.
 pub fn table(title: &str, program: &Path, rows: &[Row]) -> String;
+
+/// The lines above every table: the title, the machine, the commit, the build and the day.
+/// `None`: the numbers are not those of a built program. f writes its own columns below.
+pub fn head(title: &str, program: Option<&Path>) -> String;
 ```
 
 A line shows the middle run, the best, the worst and their number. The machine is `lscpu`'s model name, the number of cores, the memory, the system.
@@ -617,11 +623,11 @@ export async function findings(page: Page): Promise<Finding[]>;
 
 **Interfaces.** Consumes: the protocol as it is. Produces: everything under "Seams" that names s.
 
-*Task 1 (sa): tables* (unit tests in `table.rs`): `a_table_names_no_user`, `a_row_shows_best_middle_and_worst`, `a_changed_tree_is_marked`. Commit `feat: write measurements as tables`.
+*Task 1 (sa): tables* (unit tests in `table.rs`): `a_table_names_no_user`, `a_row_shows_best_middle_and_worst`, `a_changed_tree_is_marked` (`table` asks git itself, so the test goes through an inner function that is given the answer), `a_head_stands_alone`. Commit `feat: write measurements as tables`.
 
-*Task 2 (sa): limits, stubs, folders, the port.* `tests/limits.rs` gets the four constants. The port is two constants: `the default link opens` in `web/e2e/open.spec.ts` loses its `test.skip` and its comment on 4190 (it can run in Chromium only here); the tests of `tests/start.rs` use the constants. Commits `chore: add the limits and commands of phase 5`, `fix: begin with a port that every browser opens`.
+*Task 2 (sa): limits, stubs, folders.* `tests/limits.rs` gets the four constants. The port stays 4190 here. Commit `chore: add the limits and commands of phase 5`.
 
-*Task 3 (sb): the driver* (`xtask/tests/drive.rs`; it starts `target/release/bigjson`, and is skipped with a line that says so when that is not built, unless `BIGJSON_REQUIRE_PROGRAM` is set). `xtask` is a program without a library, so the test file begins with `#[path = "../src/drive.rs"] mod drive;`.
+*Task 3 (sb): the driver* (`xtask/tests/drive.rs`; it starts `target/release/bigjson`, and is skipped with a line that says so when that is not built, unless `BIGJSON_REQUIRE_PROGRAM` is set). `xtask` is a program without a library, so the test file begins, from the first day, with `#[allow(dead_code, reason = "a part is enough here")] #[path = "../src/drive.rs"] mod drive;`: when b takes the `allow` out of `drive.rs`, the test still uses only a part of it.
 
 | Test | Input | Result |
 |---|---|---|
@@ -684,7 +690,7 @@ This was compiled for both targets: the normal build does not have the crate in 
 |---|---|---|
 | `the_static_program_has_an_allocator_of_its_own` | `MIMALLOC_VERBOSE=1 bigjson --version` | the error output has a line that starts with `mimalloc:` (tried: it does; the plain one has none) |
 
-*Task 2: measure*, shipped against normal, in turns, three runs each: the three filters of fault 1; an export with `$.map(r => ({...r, x: 1}))`; `profile.get`; a filter over lines of 15 to 60 MiB; memory with 1, 10 and 200 open files. Goal: no row more than 15 in 100 slower than the normal build; no more than 40 MB above it. **The row of long lines misses this by far (27 s against 0.6) until c1 is merged:** it is written down here and judged there. The profile of long records was 40 in 100 slower with `mimalloc` for the reviewer: measure it, and say it if it is so; c2 changes that code.
+*Task 2: measure*, with a script of your own outside of the repository that speaks the protocol (`docs/measurements/` and its driver come later) and also writes the lines of 15 to 60 MiB; shipped against normal, in turns, three runs each: the three filters of fault 1; an export with `$.map(r => ({...r, x: 1}))`; `profile.get`; a filter over lines of 15 to 60 MiB; memory with 1, 10 and 200 open files. Goal: no row more than 15 in 100 slower than the normal build; no more than 40 MB above it. **The row of long lines misses this by far (27 s against 0.6) until c1 is merged:** it is written down here and judged there. The profile of long records was 40 in 100 slower with `mimalloc` for the reviewer: measure it, and say it if it is so; c2 changes that code.
 
 *Task 3: the package.* `cargo xtask npm --only linux-x64` and `npm/smoke.mjs`, both levels; the program is static (`readelf`, as in `release.yml`); its compressed size.
 
@@ -695,7 +701,8 @@ This was compiled for both targets: the normal build does not have the crate in 
 **Pitfalls**
 
 - The first build for musl needs `x86_64-linux-musl-gcc`: Ubuntu's `musl-tools`. If it cannot be installed, stop and report.
-- `cargo test --target x86_64-unknown-linux-musl` runs the tests with the allocator of the test program, which is that of musl. Only the test above starts the real one.
+- The tests for musl: `cargo test --workspace --release --target x86_64-unknown-linux-musl`, as `release.yml` does, started in the background: about 12 minutes. The debug build takes far longer.
+- It runs the tests with the allocator of the test program, which is that of musl. Only the test above starts the real one.
 
 **Done when** all checks pass for both targets and the table is in the report. The head of the report says: **from now on both Linux jobs of `release.yml` need `musl-tools`; l adds them.** **Model:** Opus. **Needs:** nothing. **Branch:** `claude/p5-a-allocator`.
 
@@ -840,30 +847,34 @@ If the 250 MB are missed, look first at the buffer of a line, which doubles: abo
 - `Passes` owns the room of the filters, as it owns `alone` today (`pass.rs`).
 - A walk that waits for a place must not hold a lock of the passes.
 
-**Done when** all checks pass, the property tests of the pass and of field indexes ran once with 100,000 cases, and the numbers are in the report. **Model:** Opus. **Needs:** c1: sa, a. c2: c1. **Branches:** `claude/p5-c1-long-records`, `claude/p5-c2-profile`.
+**Done when** all checks pass, the property tests of the pass and of field indexes ran once with 100,000 cases, and the numbers are in the report. **Model:** Opus. **Needs:** c1: sa, a, s1 of phase 3. c2: c1. **Branches:** `claude/p5-c1-long-records`, `claude/p5-c2-profile`.
 
 ## Packages d1 and d2: Bounds of conditions and queries
 
-**Goal:** no text that a user can type takes a gigabyte, and the guess that guards the memory of filters is near the truth.
+**Goal:** no filter that a user can type takes more than about 120 MB for reading one pattern, no function a gigabyte for one record, and the guess that guards the memory of filters is near the truth.
 
 **Read first:** points 1 to 5; `cond/pattern.rs`; `files/guess.rs`, `files/conditions.rs`; `tests/memory.rs`; Conditions reference 14.5, 14.6.
 
 | Test | Input | Result |
 |---|---|---|
 | `a_long_pattern_is_refused_before_it_is_read` (`cond/pattern.rs`) | `\W1` for 8,190 bytes; for 8,193; the same with `é` across the border; a wrong flag and a pattern that is too long | read as before; "This regular expression is too large", and the counter `COMPILED` does not move; the length is told first |
-| `a_long_list_of_words_is_taken` (`cond/pattern.rs`) | 50,000 words with a bar between them; the same with `\.` in each; with one `\d`; with one `(` | compiled; compiled; refused; refused |
-| `what_is_plain` (`cond/pattern.rs`) | each of `\ [ ( ) . * + ? { ^ $`, alone and behind a `\`; `\n`, `\b`, `\x41`, `\/`; a blank with the flag `x` | by decision 11; a letter or a digit behind a `\` is not plain |
+| `a_long_list_of_words_is_taken` (`cond/pattern.rs`) | 20,000 words of 8 letters with a bar between them; the same with `\.` in each; with one `\d`; with one `(`; 256 KiB; one byte more | compiled; compiled; refused; refused; compiled; refused before it is read |
+| `what_is_plain` (`cond/pattern.rs`) | each of `\ [ ( ) . * + ? { ^ $`, alone and behind a `\`; `\n`, `\b`, `\x41`, `\/`, `\<`, `\>`; a blank with the flag `x` | by decision 11; a letter, a digit, `<` or `>` behind a `\` is not plain |
 | `the_place_of_a_long_pattern` (`cond/pattern.rs`, through `compile`) | such a pattern as the second test of a text | the span of the literal |
 | `the_guess_is_near_the_real_memory` (`tests/memory.rs`) | the 35 patterns that are there, and the classes of point 1 | within the bounds of the test, which stay |
 | `each_rule_of_the_guess_is_held` (`files/guess.rs`) | each rule taken out | the five that had no test have one |
 | `a_kept_result_counts` (`files/conditions.rs`) | filters whose views are closed and whose results are kept | their conditions count, or the task list says by which line they do already (point 38) |
 | `a_tab_cannot_hold_old_filters` (`files/conditions.rs`) | a tab that opens large filters and closes none | the third is refused with the sentence that is there; closing one makes room |
 | `a_fraction_is_written_as_before` (`cond/number.rs`) | 1,000,000 numbers, against the writer of `main` kept in the test (a counting allocator is not possible without `unsafe`) | equal bytes; the time goes into the report |
+| `unique_holds_little` (`cond/value.rs`) | an array of 200,000 different numbers, with a counter of the entries and lists that are made (test builds only); equal items with one hash; the numbers near 2^53 | no list for each item; the same answers as `main` for 10,000 random arrays |
+| `unique_counts_each_item` (`cond/value.rs`) | the units of `Watch` for n and 2n items | twice as many, so that a query reaches its limit and `cancel` is asked |
 | `nothing_is_offered_where_nothing_fits` (`tests/queries_analysis.rs`) | `r.a !`, `r.[`, `r.a ` before the cursor | no completions; `r.a !=` as before |
 
 - [ ] Commits, one for each point, `fix:` or `perf:`
 
 **d2** builds the same rule for the demo server, `web/src/demo/{limits,query}.ts`: the four tests of the pattern run in `web/test/demo-filter.test.ts` with the same inputs, and `web/test/limits.test.ts` gets the line for the constant. The contract test on filters stays as it is.
+
+**`unique`** (point 52): counting bounds the time, not the memory. Today every item has a list of its own in a table of hashes: 3,900,000 numbers took 786 MB here, the record of 33 MB included. A sorted list of hash and place, 16 bytes for each item, needs about a sixth. Goal: under 200 MB for that record, and no slower.
 
 **Decisions left to the package:** whether two views of one list in one tab count once; the new form of `Number::to_json`.
 
@@ -873,7 +884,7 @@ If the 250 MB are missed, look first at the buffer of a line, which doubles: abo
 - A saved session or history can hold a filter that is refused now. It must open, and say why, as any filter that no longer parses.
 - `/x/` counts what stands between the slashes in bytes, with `\/` as two.
 
-**Done when** all checks pass and the contract tests agree. **Model:** Opus. **Needs:** d1: sa. d2: d1 and j of 2y, which may touch `demo/query.ts` (Sonnet). **Branches:** `claude/p5-d1-bounds`, `claude/p5-d2-demo`.
+**Done when** all checks pass and the contract tests agree. **Model:** Opus. **Needs:** d1: sa. d2: d1, j of 2y, s2 of phase 3 (Sonnet). **Branches:** `claude/p5-d1-bounds`, `claude/p5-d2-demo`.
 
 ## Package e: Documents
 
@@ -922,7 +933,7 @@ What is left out never leaves out the check: a fault inside of a record ends the
 | `every_find_holds` | `fuzz/regressions/<target>/*` | no panic. The folder has one input for each target from the first day: the query of 24 doublings from this plan for `query_run` |
 | `the_oracles_can_fail` | each function with an answer changed by a hidden argument | a panic, once for each sentence of the table |
 
-*Task 2: the command.* It looks for the toolchain and for `cargo-fuzz`, and says the two lines that install them when they are not there; it installs nothing itself. It builds once, runs `--jobs` targets at a time (3), copies a find into `fuzz/artifacts/`, prints the line that runs it again, and ends with code 1. The table: target, minutes, runs, runs in a second, coverage at the start and the end, slowest input, peak memory, result.
+*Task 2: the command.* It looks for the toolchain and for `cargo-fuzz`, and says the two lines that install them when they are not there; it installs nothing itself. It builds once, runs `--jobs` targets at a time (3), copies a find into `fuzz/artifacts/`, prints the line that runs it again, and ends with code 1. The table begins with `head` of `table.rs`, whose `allow` you take out (that one line is yours), and has columns of its own: target, minutes, runs, runs in a second, coverage at the start and the end, slowest input, peak memory, result.
 
 *Task 3: see it find.* For each target break the code by hand in one place that its oracle covers (the number `-02`; a record left out at the edge of a piece; `cannot_match` that says yes too often; an error that `analyze` swallows; a member twice in an output), run it, and write how long it took. Put it back.
 
@@ -1029,7 +1040,7 @@ Take eight screenshots (records, a refused filter, the completion list, the Sess
 
 ## Packages i1 and i2: Points of the server
 
-**Goal:** the points 7 to 11 are closed, each with a test that fails without its mend. **i1** has points 7 to 10, the first five rows; **i2** has point 11, the last four: they share no file and can run side by side.
+**Goal:** the points 7 to 11 are closed, each with a test that fails without its mend. **i1** has points 7 to 10 and 54, the rows up to `tests/queries.rs`; **i2** has point 11, the two rows of `tests/export_command.rs`: they share no file and can run side by side.
 
 **Read first:** the points and their pull requests (`gh api repos/nullseal/bigjson/pulls/<n> --jq .body`); spec 13, 14, 17.
 
@@ -1040,10 +1051,10 @@ Take eight screenshots (records, a refused filter, the completion list, the Sess
 | `a_history_is_written_before_the_end` (`tests/prefs.rs`) | a use, then the end of the program at once, with the writer held at a gate | it is in the session after a start |
 | `a_giant_entry_does_not_stop_the_settings` (`prefs.rs`) | 45 MiB, starred, by hand in the file | the settings are read; the entry is dropped with one line in the log |
 | `the_analysis_of_another_tab_does_not_wait` (`tests/queries.rs`) | the threads for texts held at gates with the largest queries | the analysis of a second tab ends while they are held |
+| `a_file_shorter_than_the_part_has_grown` (`tests/source.rs`) | a file of 10 KiB that grows; one whose first bytes change; one whose old end changes | grown; changed; changed |
+| `a_preview_says_what_ended_it`, `a_large_view_is_counted_to_its_end` (`tests/queries.rs`) | point 54: time and limit reached together, at a gate; more large records than one page has, the last one at the end of a chunk | `limit`; every one is counted once |
 | `line_numbers_wait_for_the_index` (`tests/export_command.rs`) | `$line` in a query, the index held at a gate | the numbers are right |
-| `an_end_that_was_reached_is_told` (`tests/export_command.rs`) | a signal between the last byte and the sentence, at a gate | the sentence and code 0 |
 | `an_export_survives_its_terminal` (`tests/export_command.rs`, Unix) | started with `SIGHUP` ignored, as `nohup` does; then `SIGHUP` | it goes on to its end. A normal start ends as before |
-| `an_open_file_that_was_deleted_is_not_replaced` (`save/target.rs`, Linux) | a link through `/proc/self/fd` | refused as other links to what is no file are |
 
 - [ ] Commits, one for each point
 
@@ -1054,7 +1065,7 @@ Take eight screenshots (records, a refused filter, the completion list, the Sess
 - Tokio puts its own handler in place of an ignored signal: ask before the runtime takes signals.
 - The state of the lists in `prefs.rs` has a limit for steps that wait already (`steps_that_wait_for_a_write_have_a_limit`): do not build a second one.
 
-**Done when** all checks pass, and for i2 the command tests ran 20 times beside a build without a failure. **Model:** Opus. **Needs:** i1: pull requests 119 and 120, q of 2z. i2: 119, q of 2z, d of phase 3. **Branches:** `claude/p5-i1-server`, `claude/p5-i2-command`.
+**Done when** all checks pass, and for i2 the command tests ran 20 times beside a build without a failure. **Model:** Opus. **Needs:** i1: pull requests 119 and 120, q of 2z. i2: 125, q of 2z. **Branches:** `claude/p5-i1-server`, `claude/p5-i2-command`.
 
 ## Package k: Points of the page
 
@@ -1075,7 +1086,7 @@ Take eight screenshots (records, a refused filter, the completion list, the Sess
 
 **Pitfalls:** `session.ts` is the file that every phase changes: make each change small and leave names as they are.
 
-**Done when** all checks of `web/`, contract and end-to-end tests pass. **Model:** Sonnet. **Needs:** pull request 120; j of 2y. **Branch:** `claude/p5-k-page`.
+**Done when** all checks of `web/`, contract and end-to-end tests pass. **Model:** Sonnet. **Needs:** pull request 120; j of 2y; s2 of phase 3. **Branch:** `claude/p5-k-page`.
 
 ## Package l: Workflows
 
@@ -1356,7 +1367,7 @@ Exact sentences for the coordinator to bring to the owner. The packages are buil
 3. **Section 18, "Targets"**, in place of "These are goals to measure against, not promises. Nothing has been measured yet.": "These are goals to measure against, not promises. `cargo xtask measure` measures them, and the results are in `docs/measurements/`. On Linux they are those of the static program that npm installs."
 4. **Section 18, "Targets"**, the row on memory: "Memory while filtering a 100 GB JSONL file, with any number of cores, without the system's file cache | under 300 MB".
 5. **Section 8, "Field profile and suggestions"**: "**Decision:** of one record at most the first 100,000 values are looked at. If a record has more, the profile does not count as whole, and it says that fields may be missing." Section 20 gets the row.
-6. **Section 20**, a new row: "A regular expression in a filter has at most 8 KiB, unless it is made of plain characters and `|` alone | A longer one is refused as too large. Plain is every character but `\ [ ( ) . * + ? { ^ $`, and one of punctuation behind a `\`". **Conditions reference, section 14.6**, a new sentence at its end: "A regular expression of more than 8,192 bytes between its slashes is refused with "This regular expression is too large", before anything is said about its flags, unless it is made of plain characters and `|` alone; plain is every character but `\ [ ( ) . * + ? { ^ $`, and a punctuation character behind a `\`."
+6. **Section 20**, a new row: "A regular expression in a filter has at most 8 KiB, or 256 KiB when it is made of plain characters and `|` alone | A longer one is refused as too large. Plain is every character but `\ [ ( ) . * + ? { ^ $`, and one of punctuation but `<` and `>` behind a `\`". **Conditions reference, section 14.6**, a new sentence at its end: "A regular expression of more than 8,192 bytes between its slashes is refused with "This regular expression is too large", before anything is said about its flags, unless it is made of plain characters and `|` alone; plain is every character but `\ [ ( ) . * + ? { ^ $`, and a punctuation character but `<` and `>` behind a `\`. Such a pattern may have 262,144 bytes."
 7. **Section 4, "Intended crates"**: "mimalloc 3.7.3, in the static Linux programs only. Confirmed on 2026-12-26: without it a filter with a regular expression takes more than twice as long."
 8. **Section 19, 5b** names the scanner and the conditions parser. New: "Fuzzing of the scanner, documents, conditions and queries; of changes, saving and schemas".
 9. **Section 19, "Phase 5"** has no last package "Joining" and says nothing of release checks. New rows "5f Release checks" and "5g Joining", and the sentence "The plan is `docs/superpowers/plans/2026-12-26-bigjson-phase-5-hardening.md`."
@@ -1364,22 +1375,23 @@ Exact sentences for the coordinator to bring to the owner. The packages are buil
 11. **Queries reference 14.1**: "Reading an item, a member or the length of a list or an object that is not built yet costs one step for each eight of its children." The program does so (pull request 107).
 12. **Section 15, "Accessibility"**, in place of "text contrast at WCAG AA": "contrast at WCAG AA in both themes: 4.5 for text, 3 for the edges of fields and the thumb of the scrollbar".
 13. **Section 12, "Start"**: "bigjson binds `127.0.0.1` on the first free port from 4191 up (**decision:** to 4290), or on `--port`. 4190 is left out because browsers refuse it." **Section 17**: "No free port from 4191 to 4290". Only with question 2a.
-14. **Sections 9 and 10 have no targets for speed.** Package m measures against the goals in its section; if the owner takes them, they become rows of section 18.
+14. **Section 20**, the row "A query": add "256 KiB for the value that stands for what is not there".
+15. **Sections 9 and 10 have no targets for speed.** Package m measures against the goals in its section; if the owner takes them, they become rows of section 18.
 
 ## Questions for the owner
 
-The plan is built by the defaults, so nothing waits. The most weighty first.
+The plan is built by the defaults, so nothing waits, but for the three that say "not built". The most weighty first.
 
 | # | Question | Default |
 |---|---|---|
 | 1 | Will the three systems run on GitHub before 1.0? Nothing has run on Windows since the filter was built, and replacing a file while saving is where Windows differs most | **Yes, before 1.0, not before part two.** One full run costs about 0.40 US dollars by the comment in `ci.yml`, the release run about 2. If not: 1.0 for Linux, with macOS and Windows marked as untested |
-| 2 | A regular expression of 260 KB that repeats a class such as `\W` takes 1.1 seconds and 1.7 to 1.9 GB today before it is refused; one of 60 KB takes 0.4 GB, one of 8 KB 0.08 GB. Long lists of plain words are cheap: 20,000 words take less than 0.1 seconds and 43 MB. May bigjson refuse a pattern above 8 KiB, unless it is made of plain characters and bars alone? | Yes. Lists of words go on working, up to the length of a filter. What can be refused now and worked before: a pattern above 8 KiB with groups, classes or repeats in it |
-| 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | Yes: 4191 to 4290. Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
+| 2 | A regular expression of 260 KB that repeats a class such as `\W` takes 1.1 seconds and 1.7 to 1.9 GB today before it is refused; one of 60 KB takes 0.4 GB, one of 8 KB 0.08 GB. Long lists of plain words are cheap: 20,000 words take less than 0.1 seconds and 43 MB. May bigjson refuse a pattern above 8 KiB, unless it is made of plain characters and bars alone, and then above 256 KiB? | Yes. Lists of words go on working as far as they do today: up to 256 KiB, and with the flag `i` about 20,000 words of 8 letters are refused already as too large. What can be refused now and worked before: a pattern above 8 KiB with groups, classes or repeats in it |
+| 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | Yes: 4191 to 4290. **Not built before the answer.** Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
 | 3 | The approved colours change: 3 text colours in the dark theme, 11 in the light one, the thumb of the scrollbar, and the edges of fields can be seen. In the light theme faint text can then hardly be told from muted text: there is no room between them that both can be read in. Will the owner look at eight screenshots? | Built as in "Seams"; any value can still be changed, and the test says whether it passes |
 | 4 | What speed is expected of Save and of the schema check? | The goals in package m: a save takes at most twice as long as copying the file; the check at least 50 MB/s for each core |
 | 5 | New keys: `Shift →` unfolds fully, `.` and `,` go through the values of a closed record. Free to take? | Yes |
 | 6 | After Rebuild, or when an index gets ready, the filter on the screen is not counted again (the count is right, it was only slow). Leave it? | Yes |
-| 7 | One record made by somebody hostile can hold a query for up to 93 seconds. It can be cancelled. Leave the limit of steps? | Yes: lowering it would refuse real queries on large records |
+| 7 | One record made by somebody hostile can hold a query for up to 93 seconds; and a text of 16 KiB that is looked for in itself again and again costs few steps, so that one record had not ended after 10 seconds. Both can be cancelled. Leave the charges and the limit of steps as they are? | Yes for the limit. The search in the text itself needs a look at what it costs before a charge can be named, and a change of the reference: not built here. The limit stays: lowering it would refuse real queries on large records |
 | 8 | A document is indexed on one core at about half a gigabyte a second. Enough for 1.0? | Yes; parallel reading is in "Later" |
 | 9 | `mimalloc`, written in C by Microsoft under the MIT licence, goes into the Linux programs. Agreed? | Yes: the spec names it, and patterns are twice as fast |
 | 10 | Who listens to the page with a screen reader before 1.0? | The owner, 15 minutes with VoiceOver, by the steps in "Acceptance". If nobody does, the guide says that it was not tried |
