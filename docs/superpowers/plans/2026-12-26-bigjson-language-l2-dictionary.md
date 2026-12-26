@@ -25,16 +25,16 @@ Before each commit that touches Rust: `cargo fmt --all --check`, `cargo clippy -
 
 Files: `crates/bigjson-text/{words.toml,plain.txt,old.txt,old-elsewhere.txt}`, `crates/bigjson-text-tools/tests/words.rs`, `crates/bigjson-text-tools/tests/support/words.rs`.
 
-- [ ] `every_text_keeps_to_the_dictionary`: the catalogue passes; a message with "Cancelled" fails with the id, the word, the rule and what to say; one with a word that nobody knows fails with `is not known`; one with "directory" is told to say "folder"; a unit "members" fails
-- [ ] `the_plain_words_are_sorted_and_not_forbidden`: the list passes; a word twice; two in the wrong order; "colour" in the list
-- [ ] `an_old_text_is_a_text`: the list passes; an id that is gone and an id of a text that breaks no rule are named; so is a list that is not sorted
-- [ ] `the_readme_and_the_log_have_no_forbidden_word`: passes with `old-elsewhere.txt`; one more "condition", in a line of its own and in a line that has one; one more `could not` in a `warn!`; words on two lines
-- [ ] `each_word_not_to_use_is_held`: the column `not` passes; a word of it in the plain words, with no rule and no reason, is named with its term
-- [ ] `each_rule_finds_its_word`: one sentence for each of the 29 rules, and no rule without a sentence; those that must pass: `Cancel` as an `action`, "standard input" in `terminal`, "drop a file", "a list of patterns" in `schema`, "take too much work are left out"
-- [ ] `the_outside_of_a_text`: one sentence with and without a full stop, two sentences, a question without `?`, a `reason` with a capital, `{name} was deleted. bigjson still shows what it had open.`, `{name} exists. Replace it?`, a `part` with a capital
-- [ ] `quoted_words_are_not_ours`: `Use $line, $bytes`, `--from-pipe`, `"matches"`, `a.jsonl`, `#/minLength`, `Use Object.entries(r)`; "non-member" is ours
-- [ ] `a_rule_is_not_against_itself`: what `say` of each rule proposes passes all rules
-- [ ] Commit `feat: hold texts to one dictionary`
+- [x] `every_text_keeps_to_the_dictionary`: the catalogue passes; a message with "Cancelled" fails with the id, the word, the rule and what to say; one with a word that nobody knows fails with `is not known`; one with "directory" is told to say "folder"; a unit "members" fails
+- [x] `the_plain_words_are_sorted_and_not_forbidden`: the list passes; a word twice; two in the wrong order; "colour" in the list
+- [x] `an_old_text_is_a_text`: the list passes; an id that is gone and an id of a text that breaks no rule are named; so is a list that is not sorted
+- [x] `the_readme_and_the_log_have_no_forbidden_word`: passes with `old-elsewhere.txt`; one more "condition", in a line of its own and in a line that has one; one more `could not` in a `warn!`; words on two lines
+- [x] `each_word_not_to_use_is_held`: the column `not` passes; a word of it in the plain words, with no rule and no reason, is named with its term
+- [x] `each_rule_finds_its_word`: one sentence for each of the 29 rules, and no rule without a sentence; those that must pass: `Cancel` as an `action`, "standard input" in `terminal`, "drop a file", "a list of patterns" in `schema`, "take too much work are left out"
+- [x] `the_outside_of_a_text`: one sentence with and without a full stop, two sentences, a question without `?`, a `reason` with a capital, `{name} was deleted. bigjson still shows what it had open.`, `{name} exists. Replace it?`, a `part` with a capital
+- [x] `quoted_words_are_not_ours`: `Use $line, $bytes`, `--from-pipe`, `"matches"`, `a.jsonl`, `#/minLength`, `Use Object.entries(r)`; "non-member" is ours
+- [x] `a_rule_is_not_against_itself`: what `say` of each rule proposes passes all rules
+- [x] Commit `feat: hold texts to one dictionary`
 
 ## Task 2: the style guide
 
