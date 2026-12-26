@@ -1322,3 +1322,59 @@ fn exports_that_wait_for_an_index_take_no_place() {
         assert_eq!(tab.answer(id)["records"], 2);
     }
 }
+
+/// A filter reads no record above 64 MiB. Whoever exports what it shows hears of those that
+/// it could not test, with a query and without one (design spec, sections 8 and 11a).
+#[test]
+fn records_that_the_filter_cannot_test_are_counted() {
+    let before = 2 * LINES_PER_CHUNK;
+    let large = format!("{{\"n\":0,\"s\":\"{}\"}}\n", "x".repeat(65 * MIB as usize));
+    let mut content = chunks_of_lines(2);
+    content.extend(b"{\"n\":1}\n");
+    content.extend(large.as_bytes());
+    content.extend(b"{\"n\":3}\n");
+    let (server, mut tab, file) = opened("a.jsonl", &content, hooks());
+    let number = before + 2;
+    let size = |path: &str| fs::metadata(server.path(path)).expect("a file").len();
+    let rest = json!({
+        "file": file["id"], "container": [],
+        "spec": { "mode": "filter", "text": "", "within": [{ "text": "n > 0", "rest": true }] },
+    });
+    for (what, view, records, failed) in [
+        // Every record is written as it is, whatever its size.
+        ("all", tab.view(&file), before + 3, 0),
+        ("n", tab.filter(&file, "n > 0"), before + 2, 1),
+        // These two know it without reading it.
+        ("$line", tab.filter(&file, "$line > 17"), 2, 0),
+        ("rest", tab.ask("view.open", rest)["view"].take(), 1, 0),
+    ] {
+        if what != "all" {
+            let count = tab.counted(&view);
+            let expected = (json!(records), json!(failed));
+            assert_eq!(
+                (count["matched"].clone(), count["skipped"].clone()),
+                expected
+            );
+        }
+        for format in ["jsonl", "json"] {
+            let answer = tab.ask("export", over(&view, format, "out/a"));
+            assert_eq!(
+                numbers(&answer),
+                [&json!(records), &json!(0), &json!(failed)],
+                "{what} {format}"
+            );
+            let first = (failed > 0).then(|| json!(number));
+            assert_eq!(answer.get("firstFailed"), first.as_ref(), "{what}");
+            // The large one is there, unless it could not be tested.
+            assert_eq!(size("out/a") > 65 * MIB, failed == 0, "{what} {format}");
+        }
+        if failed > 0 {
+            let answer = tab.ask(
+                "export",
+                with(over(&view, "jsonl", "out/a"), "$.map(r => r.n)"),
+            );
+            assert_eq!(numbers(&answer), [&json!(records), &json!(0), &json!(1)]);
+            assert_eq!(answer["firstFailed"], number);
+        }
+    }
+}

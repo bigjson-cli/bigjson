@@ -6,21 +6,23 @@
 
 use std::num::NonZeroUsize;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, End, Place, Query, Record};
+use bigjson_core::container::{Container, Direction, End, Place, Query, Record, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::kind;
 use bigjson_core::limits::QUERY_MAX_BYTES;
-use bigjson_core::pass::{Filtered, InOrder, RecordTest};
+use bigjson_core::pass::{Candidate, Filtered, InOrder, RecordTest};
 use bigjson_core::profile::Profile;
 use bigjson_core::query::{self, Outputs};
 use bigjson_core::save::{
     Choice, Counted, Exported, Matching, Ordered, To, export_made, export_to,
 };
+use bigjson_core::span::Span;
 use bigjson_core::table::{Form, Format, Frame, Missing};
+use bigjson_core::truth::Truth;
 
 use crate::failure::Failure;
 use crate::files::{Files, Track, Waiter, threads};
@@ -200,7 +202,7 @@ impl Taken {
         progress.done || progress.reach >= self.track.bytes().size()
     }
 
-    /// Writes the export. Blocks. The index of the container runs or is done; when it
+    /// Writes the export. Blocks, on a thread with the stack of conditions. The index of the container runs or is done; when it
     /// fails, the caller sets `cancel`: see [`beside_index`].
     /// `before_finish` as in [`Ordered`](bigjson_core::save::Ordered), also for an export
     /// without a query.
@@ -221,15 +223,21 @@ impl Taken {
             Plan::AsTheyAre(kind) => {
                 let mut records = AsTheyAre {
                     records: self.records(cancel)?,
+                    taken: self,
+                    untested: Untested::default(),
                     before_finish: matches!(to, To::File { .. }).then_some(before_finish),
                 };
-                let Exported { records, skipped } =
-                    export_to(&*self.track, &mut records, *kind, to, progress, cancel)?;
-                Ok(Counted {
-                    outputs: records,
+                let done = export_to(&*self.track, &mut records, *kind, to, progress, cancel)?;
+                let Exported {
+                    records: outputs,
                     skipped,
-                    failed: 0,
-                    first_failed: None,
+                } = done;
+                let Untested { count, first } = records.untested;
+                Ok(Counted {
+                    outputs,
+                    skipped,
+                    failed: count,
+                    first_failed: first,
                 })
             }
             Plan::Made { maker, frame } => {
@@ -267,6 +275,58 @@ impl Taken {
             std::thread::sleep(INDEX_LOOK_INTERVAL);
         }
         Ok(Records::Every(EveryRecord::new(&self.track)))
+    }
+
+    /// The records that the filter could not test for their size, when its pass has tested
+    /// all of them.
+    fn untested(&self, cancel: &Cancel) -> Result<Untested, Error> {
+        let Some(Matches { held, test, .. }) = &self.matches else {
+            return Ok(Untested::default());
+        };
+        let count = held.pass.count().too_large;
+        if count == 0 {
+            return Ok(Untested::default());
+        }
+        // The pass knows how many there are and not which. It tells the matches of every
+        // chunk but those that have one, so only the first of these is read again.
+        let mut before = 0;
+        for index in 0..self.track.chunks().known {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let chunk = self.track.chunk(index).ok_or(Error::Changed)?;
+            if let Some(tested) = held.pass.tested(&chunk) {
+                before += u64::from(tested.records);
+                continue;
+            }
+            let mut first = None;
+            let alone = Mutex::new(());
+            let how = Walk {
+                cancel,
+                alone: &alone,
+            };
+            let records = self.track.walk(&chunk, how, &mut |walked| {
+                if first.is_some() || walked.text.is_some() {
+                    return Ok(());
+                }
+                let record = Candidate {
+                    text: None,
+                    bytes: walked.record.text().map_or(0, Span::len),
+                    number: walked.record.number.exact(),
+                    key: walked.key.as_deref(),
+                };
+                if test.test(&record, cancel)?.truth == Truth::Unknown {
+                    first = Some(before + u64::from(walked.position) + 1);
+                }
+                Ok(())
+            })?;
+            if first.is_some() {
+                return Ok(Untested { count, first });
+            }
+            // The file has grown since the chunk was tested.
+            before += u64::from(records);
+        }
+        Ok(Untested { count, first: None })
     }
 
     /// What to tell of an error of [`write`](Self::write).
@@ -325,10 +385,22 @@ enum Records {
     Matching(InOrder),
 }
 
-/// The records of an export without a query. After the last one it asks whether the export
-/// may finish: [`export_to`] has no other place for that.
+/// Records that a filter could not test for their size.
+#[derive(Default)]
+struct Untested {
+    count: u64,
+    /// The number of the first one.
+    first: Option<u64>,
+}
+
+/// The records of an export without a query. After the last one it asks which ones the
+/// filter could not test, and whether the export may finish: [`export_to`] has no other
+/// place for that, and an error still leaves no file there.
 struct AsTheyAre<'a> {
     records: Records,
+    taken: &'a Taken,
+    /// Known after the last record.
+    untested: Untested,
     /// `None` for a stream, and when it was asked.
     before_finish: Option<&'a mut dyn FnMut() -> Result<(), Error>>,
 }
@@ -339,6 +411,9 @@ impl Matching for AsTheyAre<'_> {
             Records::Every(records) => records.next(cancel)?,
             Records::Matching(matches) => matches.next(cancel)?,
         };
+        if next.is_none() {
+            self.untested = self.taken.untested(cancel)?;
+        }
         if next.is_none()
             && let Some(before_finish) = self.before_finish.take()
         {

@@ -53,6 +53,7 @@ The table of the phase plan, in `tests/export.rs`, with these additions:
 | `few_queries_wait_for_an_export` (added) | six exports with a query, two at a gate | four are read; one that waits before that can be stopped |
 | `an_export_that_waits_counts_nothing` (added) | a filter whose count was stopped, its export waits for a place, another count runs | no chunk is read for the first one |
 | `an_index_on_a_field_answers_for_an_export` (added) | a filter on an indexed field | the outputs; only the last chunk is read |
+| `records_that_the_filter_cannot_test_are_counted` (added, after the review) | a record above 64 MiB behind two chunks; no filter, `n > 0`, `$line > 17`, a rest; JSONL and JSON without a query | written as it is where the filter knows it; else `failed` and `firstFailed`, as many as `skipped` of the count of the view |
 | `a_file_that_changes_while_a_query_is_exported` (added) | the file grows, gets shorter, with a filter and without | the records from before; `changed`, no file |
 | `the_better_profile_is_waited_for` (added, `src/files/profiles.rs`) | a provisional profile, a failure, a file that is closed | the final one; the reason; `not_open` |
 
