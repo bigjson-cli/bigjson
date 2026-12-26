@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -874,10 +875,18 @@ fn a_file_that_changes_meanwhile() {
             .open(place.path("a.jsonl"));
         file.expect("a file").set_len(100).expect("it is shorter");
     };
-    let changes: [(Change<'_>, bool); 4] = [
+    let changes: [(Change<'_>, bool); 5] = [
         (&shorten, false),
         (&|place| write(place, false, "{\"n\":9"), false),
         (&|place| write(place, true, "{\"n\":1}\n"), true),
+        (
+            // A log that is rotated.
+            &|place| {
+                write(place, true, "{\"n\":1}\n");
+                rename(place);
+            },
+            true,
+        ),
         // Not on Windows, where the name of an open file is not free.
         (if cfg!(unix) { &rename } else { &|_| () }, true),
     ];
@@ -912,6 +921,76 @@ fn a_file_that_changes_meanwhile() {
                     "{what}"
                 );
             }
+        }
+    }
+}
+
+/// Its last line can be at work at any moment.
+#[test]
+fn a_log_that_never_stops() {
+    let place = Place::new();
+    let line = b"{\"n\":1234567}\n";
+    place.write("a.jsonl", line.repeat(500_000));
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        /// Also when the test fails.
+        struct Ends<'a>(&'a AtomicBool);
+        impl Drop for Ends<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let _ends = Ends(&is_over);
+        scope.spawn(|| {
+            let log = fs::OpenOptions::new()
+                .append(true)
+                .open(place.path("a.jsonl"));
+            let mut log = log.expect("a file");
+            while !is_over.load(Ordering::Acquire) {
+                log.write_all(line).expect("it is written");
+                std::thread::sleep(Duration::from_micros(100));
+            }
+        });
+        for query in ["", "$.map(r => r)"] {
+            let args = ["a.jsonl", "--query", query, "--overwrite", "-o", "b.jsonl"];
+            let ended = export(&place, &args);
+            assert_eq!((ended.code, ended.out()), (Some(0), ""), "{}", ended.errors);
+            let written = fs::read(place.path("b.jsonl")).expect("a file");
+            assert!(written.len() >= 500_000 * line.len());
+            assert!(written.chunks(line.len()).all(|one| one == line));
+        }
+    });
+}
+
+/// The page and the command count a record that is too large to be tested alike, without a
+/// query, too.
+#[test]
+fn a_record_that_is_too_large_to_be_tested_is_told() {
+    let place = Place::new();
+    let large = "x".repeat(65 << 20);
+    let path = place.write(
+        "a.jsonl",
+        format!("{{\"n\":1}}\n{{\"n\":2,\"s\":\"{large}\"}}\n{{\"n\":3}}\n"),
+    );
+    let server = place.start_with(&[], Hooks::default());
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    for filter in ["n > 0", "not (n == 9)"] {
+        let view = tab.filter(&file, filter);
+        for format in ["jsonl", "json"] {
+            let fields = json!({
+                "view": view["id"], "format": format, "path": "page", "overwrite": true,
+            });
+            let answer = tab.ask("export", fields);
+            let told = ["records", "skipped", "failed", "firstFailed"].map(|key| &answer[key]);
+            assert_eq!(told, [&json!(2), &json!(0), &json!(1), &json!(2)]);
+            let ended = export(
+                &server.place,
+                &["a.jsonl", "--filter", filter, "--format", format],
+            );
+            let said = "Wrote 2 records. Left out 1 that is too large or took too much work: \
+                        it is record 2.";
+            assert_eq!(ended.done(said), read(&server.place, "page"));
         }
     }
 }

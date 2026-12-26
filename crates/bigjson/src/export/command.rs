@@ -29,7 +29,6 @@ use bigjson_core::profile::Profile;
 use bigjson_core::query::line_and_column;
 use bigjson_core::save::{Counted, Left, To, delete_unfinished};
 use bigjson_core::scan::validate;
-use bigjson_core::source::{DiskState, SourceFile, compare};
 use same_file::Handle;
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{sleep, timeout};
@@ -39,7 +38,7 @@ use crate::browse::{Access, Browser, shown_path};
 use crate::cli::{Command, ExportOptions};
 use crate::failure::Failure;
 use crate::files::conditions::List;
-use crate::files::{File as OpenFile, Files, Track, Waiter, lock, to_core};
+use crate::files::{File as OpenFile, Files, Track, Waiter, lock};
 use crate::folders::Folders;
 use crate::pipe::{DeletedAtEnd, Place, copy_all};
 use crate::prefs::check_query_length;
@@ -402,6 +401,14 @@ impl Progress {
     }
 }
 
+/// Runs the writing, on a thread with the stack of conditions.
+async fn write_with<T: Send + 'static>(
+    work: &Work,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Failure> {
+    work.run(&work.exports, job).await
+}
+
 /// Runs a job that asks for files. One that hangs is left behind by a signal.
 async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> T + Send + 'static,
@@ -440,7 +447,7 @@ async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result
     let folders = Folders::find()?;
     let access = Access::new(&[], &folders)?;
     let hooks = Hooks {
-        // Nobody looks at the file while it changes. See `Input`.
+        // Nobody has to be told while the file changes: see `is_unchanged`.
         no_watcher: true,
         ..Hooks::default()
     };
@@ -467,7 +474,7 @@ async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result
         None => None,
     };
 
-    let (file, input) = open(&options, &files, &folders, &access, copy, &shared.cancel).await?;
+    let file = open(&options, &files, &folders, &access, copy, &shared.cancel).await?;
     let track = track_at(&files, &file, names, options.container.as_deref(), shared).await?;
     let target = target_of(&options, &files, &access, &file).await?;
 
@@ -498,10 +505,10 @@ async fn export(options: ExportOptions, shared: &Shared, copy: &Place) -> Result
         plan,
         target,
         overwrite: options.overwrite,
-        input,
+        file: Arc::clone(&file),
         shared: shared.clone(),
     };
-    let written = async { work.run(&work.exports, move || job.run()).await? };
+    let written = async { write_with(&work, move || job.run()).await? };
     let written = beside_index(&files, &track, &shared.cancel, written).await?;
     let Some(counted) = written else {
         return Ok(Done::Unread);
@@ -636,7 +643,7 @@ async fn open(
     access: &Access,
     copy: &Place,
     cancel: &Cancel,
-) -> Result<(Arc<OpenFile>, Option<Input>), Refused> {
+) -> Result<Arc<OpenFile>, Refused> {
     let (mut path, mut kind) = (options.file.clone(), options.kind);
     let mut origin = Origin::Named;
     if is_dash(&path) {
@@ -663,49 +670,21 @@ async fn open(
         (path, kind, origin) = (copied, Some(its_kind), Origin::Pipe);
     }
     let (files, cancel) = (files.clone(), cancel.clone());
-    let opened = blocking(move || {
-        let is_own = matches!(origin, Origin::Pipe);
-        let (file, _) = files.add(&path, kind, origin, &cancel)?;
-        let input = (!is_own).then(|| Input::of(&file)).transpose()?;
-        Ok((file, input))
-    });
-    opened.await?
+    let added = blocking(move || files.add(&path, kind, origin, &cancel)).await?;
+    Ok(added?.0)
 }
 
-/// The file that is read, to find out whether it was changed meanwhile: then the export can
-/// hold a part of each state. One that gets shorter is noticed earlier.
-struct Input {
-    source: SourceFile,
-    path: PathBuf,
-    kind: FileKind,
-}
-
-impl Input {
-    fn of(file: &OpenFile) -> Result<Self, Error> {
-        let source = SourceFile::open(file.path())?;
-        if *source.identity() != file.identity() {
-            return Err(Error::Changed);
-        }
-        Ok(Self {
-            source,
-            path: file.path().to_owned(),
-            kind: file.info().kind,
-        })
+/// Whether the file still has the bytes that were read, or more behind them. If not, the
+/// export can hold a part of each state. One that gets shorter is noticed earlier.
+///
+/// # Errors
+///
+/// `Changed`. A log that goes on is as it was, also when it is moved away meanwhile.
+fn is_unchanged(file: &OpenFile) -> Result<(), Error> {
+    if file.is_as_it_was_read() == Some(false) {
+        return Err(Error::Changed);
     }
-
-    /// # Errors
-    ///
-    /// `Changed`. Not when another file has the name now, and not for a log that goes on:
-    /// the records from before are as they were.
-    fn check(&self) -> Result<(), Error> {
-        if self.source.is_intact()? {
-            return Ok(());
-        }
-        match compare(&self.path, self.source.identity(), to_core(self.kind))? {
-            DiskState::Same | DiskState::Grown(_) => Ok(()),
-            DiskState::Changed | DiskState::Gone => Err(Error::Changed),
-        }
-    }
+    Ok(())
 }
 
 /// The list that these names lead to, or the file itself.
@@ -884,8 +863,8 @@ struct Job {
     /// `None`: standard output.
     target: Option<PathBuf>,
     overwrite: bool,
-    /// `None` for a copy of standard input.
-    input: Option<Input>,
+    /// The one that is read.
+    file: Arc<OpenFile>,
     shared: Shared,
 }
 
@@ -904,7 +883,7 @@ impl Job {
                 To::Stream(&mut stdout)
             }
         };
-        let check = || self.input.as_ref().map_or(Ok(()), Input::check);
+        let check = || is_unchanged(&self.file);
         let before_finish = &mut || check();
         let cancel = &self.shared.cancel;
         let written = self
@@ -930,6 +909,8 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server::use_the_stack;
+    use bigjson_core::cond::STACK_BYTES;
 
     #[test]
     fn the_closing_sentence() {
@@ -1042,12 +1023,38 @@ mod tests {
         file.expect("a file").set_modified(later).expect("a time");
     }
 
+    /// A log gets one line more.
+    fn goes_on(file: &OpenFile) {
+        let file = File::options().append(true).open(file.path());
+        let written = file.expect("a file").write_all(b"3\n");
+        written.expect("it is written");
+    }
+
+    /// The same, and it is moved away, or deleted. On Windows an open file may stay.
+    fn moves(file: &OpenFile, is_kept: bool) {
+        goes_on(file);
+        let moved = if is_kept {
+            fs::rename(file.path(), file.path().with_extension("old"))
+        } else {
+            fs::remove_file(file.path())
+        };
+        assert!(moved.is_ok() || cfg!(windows), "{moved:?}");
+    }
+
     #[test]
-    fn a_file_that_was_changed_replaces_nothing() {
+    fn only_a_file_that_was_changed_replaces_nothing() {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         for query in [None, Some("$.map(r => r)".to_owned())] {
-            for is_changed in [false, true] {
+            let same: fn(&OpenFile) = |_| ();
+            let changes = [
+                (same, false),
+                (write_over, true),
+                (goes_on, false),
+                (|file| moves(file, true), false),
+                (|file| moves(file, false), false),
+            ];
+            for (change, is_changed) in changes {
                 let prepared = prepared();
                 let track = prepared
                     .file
@@ -1064,12 +1071,10 @@ mod tests {
                     plan: settings.plan(None).expect("a plan"),
                     target: Some(prepared.target.clone()),
                     overwrite: true,
-                    input: Some(Input::of(&prepared.file).expect("it is as it was")),
+                    file: Arc::clone(&prepared.file),
                     shared: Shared::default(),
                 };
-                if is_changed {
-                    write_over(&prepared.file);
-                }
+                change(&prepared.file);
                 let code = runtime
                     .block_on(async { spawn_blocking(move || job.run()).await })
                     .expect("no panic")
@@ -1087,15 +1092,14 @@ mod tests {
         }
     }
 
+    /// It asks the filter about records, which can go deep. A stack that is too small ends
+    /// the test program.
     #[test]
-    fn a_file_that_changes_while_it_is_opened() {
+    fn the_thread_that_writes_has_the_stack_of_conditions() {
         let runtime = runtime().expect("a runtime");
-        let _entered = runtime.enter();
-        let prepared = prepared();
-        write_over(&prepared.file);
-        let refused = Input::of(&prepared.file).map(drop);
-        assert!(matches!(refused, Err(Error::Changed)), "{refused:?}");
-        prepared.files.stop();
+        let used =
+            runtime.block_on(async { write_with(&Work::new(), || use_the_stack(None)).await });
+        assert!(used.expect("no panic") >= STACK_BYTES / 4 * 3);
     }
 
     /// In a process of its own: what it does holds for the whole process.
