@@ -18,6 +18,7 @@ pub mod json;
 pub mod paths;
 pub mod pending;
 pub mod queries;
+pub mod records;
 pub mod saving;
 pub mod sessions;
 pub mod stages;

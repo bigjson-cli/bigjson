@@ -1,0 +1,6 @@
+# The records on the screen: what their rows and the menu of a row say.
+
+[unfold_fully]
+kind = "action"
+where = "menu `More` of a record"
+text = "Unfold fully"

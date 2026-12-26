@@ -29,6 +29,7 @@ const shortcuts = (isReadOnly: boolean): Group[] => [
     'Move',
     [
       ['↑ ↓', 'Previous, next line'],
+      [data('. ,'), helpDialog.nextValue], // not a text: the name of a key
       ['Space', 'Page down (Shift: up)'],
       ['PgUp PgDn', 'Page up, down'],
       ['Home End', 'First, last record'],
@@ -41,6 +42,7 @@ const shortcuts = (isReadOnly: boolean): Group[] => [
     'Fold',
     [
       ['→ ←', 'Unfold, fold'],
+      [data('Shift →'), helpDialog.unfoldRecord], // not a text: the name of a key
       [isMac ? '⌥ click' : 'Alt click', 'Unfold a record fully'],
     ],
   ],
@@ -54,6 +56,7 @@ const shortcuts = (isReadOnly: boolean): Group[] => [
       ['I', 'Indexes of the container on screen'],
       ['?', 'This list'],
       ['Shift click', 'Add a condition with "and"'],
+      [data('Shift Enter'), helpDialog.addWithAnd], // not a text: the name of a key
       ['Esc', 'Close a menu, dialog or card'],
       ['↑ ↓ Home End', 'Move in a menu or the file list'],
       ['→ ←', 'Into the card of a field and back'],
