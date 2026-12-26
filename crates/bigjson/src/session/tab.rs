@@ -44,6 +44,8 @@ pub(crate) enum Kind {
     Folder,
     Prefs,
     Open,
+    /// A step of changes. It can wait for the one of another tab.
+    Step,
 }
 
 /// One browser tab.
@@ -59,7 +61,7 @@ pub(crate) struct Tab {
     calls: Mutex<Calls>,
     asked: Mutex<Vec<(FileId, u64)>>,
     /// One for each [`Kind`].
-    turns: [Arc<Semaphore>; 5],
+    turns: [Arc<Semaphore>; 6],
 }
 
 /// What a tab costs at a moment. Both numbers change under one lock: a request
@@ -112,6 +114,8 @@ pub(crate) struct Call {
     serial: u64,
     /// The `id` that the page gave it.
     id: u64,
+    /// The ids of the requests that had no answer when this one came.
+    unanswered: Box<[u64]>,
     stops: Stops,
     /// What it ends with, apart from its tab.
     holder: Mutex<Option<Holder>>,
@@ -149,6 +153,12 @@ pub(crate) enum Holder {
 impl Call {
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Whether an earlier request of the tab had its answer when this one came, so that the
+    /// page can have known the answer. A page numbers its requests upwards.
+    pub fn came_after_answer_to(&self, request: u64) -> bool {
+        request < self.id && !self.unanswered.contains(&request)
     }
 
     /// The request ends with this. The caller holds the hub, so that it cannot
@@ -202,6 +212,7 @@ impl Tab {
         let call = Arc::new(Call {
             serial: calls.last,
             id,
+            unanswered: calls.open.values().map(|call| call.id).collect(),
             stops,
             holder: Mutex::new(None),
             cancel: Cancel::new(),

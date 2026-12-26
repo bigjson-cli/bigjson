@@ -43,6 +43,9 @@ export const stopSaveAndSwitch = (file: string): Text => made(`${file} is being 
 /** error: There are too many bulk changes. Save, or discard some. */
 export const tooManyBulk: Text = /* @__PURE__ */ made(`There are too many bulk changes. Save, or discard some.`);
 
+/** error: This changes too many places at once. The limit is {limit:number}. */
+export const tooManyPlaces = (limit: number): Text => made(`This changes too many places at once. The limit is ${formatCount(limit)}.`);
+
 /** error: Wait until the save is done */
 export const waitForSave: Text = /* @__PURE__ */ made(`Wait until the save is done`);
 

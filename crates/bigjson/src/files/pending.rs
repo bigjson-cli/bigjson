@@ -3,9 +3,12 @@
 //! A step reads the file, so it is prepared under [`FilePending::steps`] and without the
 //! hub. What readers see changes under the hub, in one go with the count of each view and
 //! with what the tabs are told. The order of the locks: `steps`, then the hub, then `now`.
+//! A reader takes only `now`, so no step holds it up, however long it takes.
 
-#![allow(dead_code, reason = "packages f and g fill it in")]
+#![allow(dead_code, reason = "package g fills it in")]
 
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
@@ -13,22 +16,36 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::kind;
+use bigjson_core::limits::{CURRENT_SPLICES_MAX, PENDING_MAX_BYTES, TOUCHED_IDS_MAX};
 use bigjson_core::overlay::Laid;
 use bigjson_core::overlay::changes::{Applied, Changes, Overlay, Place, Refused, Step};
 use bigjson_text::{Text, editing};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{File, Files, Hub, Track, convert, lock};
+use super::{File, Files, Hub, Track, convert, lock, not_open};
 use crate::failure::Failure;
-use crate::protocol::{ErrorCode, FileId};
+use crate::protocol::{ChangesUpdated, ErrorCode, FileId, RecordId, ServerEvent};
+use crate::server::work::Work;
+use crate::session::tab::Event;
 
 /// How long a close waits before it looks again whether the step has ended.
 pub(super) const STEP_PAUSE: Duration = Duration::from_millis(2);
+
+/// With more lists on the screens of all tabs, nobody looks which of their records a step has
+/// touched: it takes time for each of them, and the next step waits.
+const TOUCHED_LISTS_MAX: usize = 16;
 
 /// What a file has of it.
 pub(super) struct FilePending {
     /// Held while a step is prepared and taken in, and by a save while it begins. Never
     /// waited for under the hub.
     steps: Mutex<Changes>,
+    /// One place, for whoever wants `steps` for a request. It is waited for without a thread:
+    /// a page can send hundreds of requests behind a step that takes long.
+    turn: Arc<Semaphore>,
+    /// The bytes that the changes take, those for undo and redo included. Changed only under
+    /// the hub, so that the files together stay within their limit.
+    bytes: AtomicU64,
     /// Stops the step that is being prepared.
     preparing: Mutex<Option<Cancel>>,
     /// Changed only under the hub, except for `saving`: that is set under `steps`.
@@ -55,6 +72,8 @@ impl FilePending {
         let overlay = changes.overlay();
         Self {
             steps: Mutex::new(changes),
+            turn: Arc::new(Semaphore::new(1)),
+            bytes: AtomicU64::new(0),
             preparing: Mutex::default(),
             now: Mutex::new(PendingNow {
                 overlay,
@@ -102,6 +121,26 @@ impl Drop for Saving<'_> {
 impl File {
     pub(crate) fn pending_now(&self) -> PendingNow {
         lock(&self.pending.now).clone()
+    }
+
+    /// Waits until no other request makes a step of this file, or reads the list.
+    pub(crate) async fn turn_of_steps(&self) -> Option<OwnedSemaphorePermit> {
+        Work::place(&self.pending.turn).await
+    }
+
+    /// Whether a step can be made now.
+    ///
+    /// # Errors
+    ///
+    /// `saving` while a save runs; `changed` when the file is another one on the disk.
+    pub(crate) fn may_step(&self) -> Result<(), Failure> {
+        if self.pending_now().saving.is_some() {
+            return Err(saving());
+        }
+        if self.is_known_changed() {
+            return Err(Error::Changed.into());
+        }
+        Ok(())
     }
 
     /// Stops the step that is being prepared, before the file goes. A step takes the lock first
@@ -202,47 +241,239 @@ impl File {
 }
 
 impl Files {
-    /// Makes a step of a file and brings all views on it up to date. `answer` is called in
-    /// the same step, before the tabs are told. Blocks.
+    /// Makes a step of a file and brings all views on it up to date. `step` says which one,
+    /// when no other can be made any more. `answer` is called in the same step, before the
+    /// tabs are told. Blocks.
     ///
     /// # Errors
     ///
-    /// Those of [`refused`]; `not_open`; `saving`; `changed` when the file is another one on
-    /// the disk.
+    /// Those of `step` and of [`refused`]; `not_open`; `saving`; `changed` when the file is
+    /// another one on the disk; `cancelled`. Nothing has changed then.
     pub(crate) fn change(
         &self,
         id: FileId,
-        _step: impl FnOnce(&Arc<File>) -> Result<Step, Failure>,
-        _answer: impl FnOnce(&Applied),
+        step: impl FnOnce(&Arc<File>) -> Result<Step, Failure>,
+        answer: impl FnOnce(&Applied),
         cancel: &Cancel,
     ) -> Result<(), Failure> {
-        let file = self.get(id)?;
-        let _steps = lock(&file.pending.steps);
+        loop {
+            let file = self.get(id)?;
+            let steps = lock(&file.pending.steps);
+            // Read again while this waited: nobody sees any more what is changed in this one.
+            if !self.is_open_state(&file) {
+                continue;
+            }
+            return self.change_open(&file, steps, step, answer, cancel);
+        }
+    }
+
+    /// The same for the state that is open. As long as `steps` is held, it stays the one.
+    fn change_open(
+        &self,
+        file: &Arc<File>,
+        mut steps: MutexGuard<'_, Changes>,
+        step: impl FnOnce(&Arc<File>) -> Result<Step, Failure>,
+        answer: impl FnOnce(&Applied),
+        cancel: &Cancel,
+    ) -> Result<(), Failure> {
         if let Some(gate) = &self.hooks().step_gate {
             gate.wait(cancel);
         }
-        let _preparing = Preparing::new(&file, cancel);
-        // Before anything is read, and again under the hub.
-        if file.pending_now().saving.is_some() {
-            return Err(saving());
-        }
-        if file.is_known_changed() {
-            return Err(Error::Changed.into());
-        }
+        let preparing = Preparing::new(file, cancel);
+        // Before anything is read. A save begins only when it has the steps.
+        file.may_step()?;
         if let Some(prepare) = &self.hooks().prepare {
             prepare(cancel);
         }
         if cancel.is_cancelled() {
             return Err(Error::Cancelled.into());
         }
-        self.profile_again(&file);
-        Err(Failure::not_yet())
+        let step = step(file)?;
+        // The others take no new text in, and lead out of a place without room.
+        let is_limited = matches!(step, Step::Add { .. } | Step::Bulk { .. } | Step::Revert(_));
+        let before = steps.overlay();
+        let prepared = steps.prepare(step, cancel).map_err(refused)?;
+        self.take_room(file, prepared.bytes(), is_limited, cancel)?;
+        // From here on it is made. No reader sees it yet.
+        let applied = steps.apply(prepared);
+        if !applied.is_changed {
+            // `steps` was held all the time, so it was not prepared for an older moment.
+            answer(&applied);
+            return Ok(());
+        }
+        let touched = self.touched(file, &before, &steps.overlay(), cancel);
+        let old = self.show(file, &steps, &applied, touched, answer)?;
+        drop(preparing);
+        drop(steps);
+        // They can hold much, so they go without a lock.
+        drop((before, old));
+        if applied.is_bulk {
+            self.profile_again(file);
+        }
+        Ok(())
+    }
+
+    /// The last look before a step is taken in, and its bytes are counted.
+    fn take_room(
+        &self,
+        file: &Arc<File>,
+        bytes: u64,
+        is_limited: bool,
+        cancel: &Cancel,
+    ) -> Result<(), Failure> {
+        let hub = self.hub();
+        is_open(&hub, file)?;
+        if file.is_known_changed() {
+            return Err(Error::Changed.into());
+        }
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
+        if is_limited {
+            let others = hub.files().iter().filter(|other| !Arc::ptr_eq(other, file));
+            let others = others.map(|other| other.pending.bytes.load(Ordering::Relaxed));
+            let most = self.hooks().pending_max.unwrap_or(PENDING_MAX_BYTES);
+            if others.fold(bytes, u64::saturating_add) > most {
+                return Err(refused(Refused::NoRoom));
+            }
+        }
+        file.pending.bytes.store(bytes, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// The records that may look different after a step, in the lists on the screens. `None`
+    /// for "any record": there are many, or it cannot be found out.
+    fn touched(
+        &self,
+        file: &Arc<File>,
+        before: &Arc<Overlay>,
+        now: &Arc<Overlay>,
+        cancel: &Cancel,
+    ) -> Option<Touched> {
+        let lists: Vec<Arc<Track>> = {
+            let hub = self.hub();
+            let shown = hub.views_of(file).map(|view| &view.track);
+            let mut seen = HashSet::new();
+            std::iter::once(&file.root)
+                .chain(shown)
+                .filter(|track| seen.insert(Arc::as_ptr(track)))
+                .take(TOUCHED_LISTS_MAX + 1)
+                .cloned()
+                .collect()
+        };
+        if lists.len() > TOUCHED_LISTS_MAX {
+            return None;
+        }
+        let mut ids = Vec::new();
+        let mut known = HashSet::new();
+        for list in &lists {
+            let place = File::place(list);
+            let touched = now.touched_since(before, &place, TOUCHED_IDS_MAX, cancel);
+            // The step is made, so an error of reading is no reason to refuse it.
+            for id in touched.ok().flatten()? {
+                if known.insert(id) {
+                    ids.push(RecordId(id.to_string()));
+                }
+            }
+            if ids.len() > TOUCHED_IDS_MAX {
+                return None;
+            }
+        }
+        Some(Touched { ids, lists })
+    }
+
+    /// Shows a step that was taken in: the new state, the views, the answer and what the tabs
+    /// are told, in one go. Gives what the readers had before.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`: the files were closed for another session, and the changes are lost.
+    fn show(
+        &self,
+        file: &Arc<File>,
+        steps: &Changes,
+        applied: &Applied,
+        touched: Option<Touched>,
+        answer: impl FnOnce(&Applied),
+    ) -> Result<(PendingNow, Option<Touched>), Failure> {
+        let mut hub = self.hub();
+        is_open(&hub, file)?;
+        // A list that came on a screen meanwhile shows what was there before.
+        let is_all = touched.as_ref().is_some_and(|touched| {
+            let is_known = |track: &Arc<Track>| {
+                let mut lists = touched.lists.iter();
+                lists.any(|list| Arc::ptr_eq(list, track))
+            };
+            hub.views_of(file).all(|view| is_known(&view.track))
+        });
+        let (before, now) = {
+            let mut now = lock(&file.pending.now);
+            let next = PendingNow {
+                overlay: steps.overlay(),
+                rev: now.rev + 1,
+                count: steps.count() as u64,
+                is_undoable: steps.can_undo(),
+                is_redoable: steps.can_redo(),
+                saving: None,
+            };
+            (std::mem::replace(&mut *now, next.clone()), next)
+        };
+        hub.follow_change(file, applied);
+        answer(applied);
+        let ids = touched.as_ref().filter(|_| is_all);
+        hub.tell_all(&Event::new(ServerEvent::ChangesUpdated(ChangesUpdated {
+            file: file.id(),
+            count: now.count,
+            rev: now.rev,
+            touched: ids.map(|touched| touched.ids.clone()),
+            undoable: now.is_undoable,
+            redoable: now.is_redoable,
+        })));
+        if (before.count == 0) != (now.count == 0) {
+            hub.tell_files();
+        }
+        Ok((before, touched))
+    }
+
+    /// Reads the list of changes of a file, with the state that belongs to it. Waits for the
+    /// step that is being made. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`.
+    pub(crate) fn read_changes<T>(
+        &self,
+        id: FileId,
+        read: impl FnOnce(&Changes, &PendingNow) -> T,
+    ) -> Result<T, Failure> {
+        loop {
+            let file = self.get(id)?;
+            let steps = lock(&file.pending.steps);
+            if self.is_open_state(&file) {
+                return Ok(read(&steps, &file.pending_now()));
+            }
+        }
     }
 
     /// The files that have pending changes, by name, for a question to the user.
     pub(crate) fn unsaved_names(&self) -> Vec<String> {
         unsaved_in(&self.hub())
     }
+}
+
+/// What a step has touched.
+struct Touched {
+    ids: Vec<RecordId>,
+    /// Where somebody has looked for them.
+    lists: Vec<Arc<Track>>,
+}
+
+/// # Errors
+///
+/// `not_open`: this state of the file is not the open one any more.
+fn is_open(hub: &Hub, file: &Arc<File>) -> Result<(), Failure> {
+    let is_open = Arc::ptr_eq(&hub.file(file.id())?, file);
+    is_open.then_some(()).ok_or_else(|| not_open("file"))
 }
 
 pub(super) fn unsaved_in(hub: &Hub) -> Vec<String> {
@@ -269,6 +500,10 @@ pub(crate) fn saving() -> Failure {
 /// The code of each reason.
 pub(crate) fn refused(refused: Refused) -> Failure {
     let code = match refused {
+        // It counts places, and says so in no other way.
+        Refused::File(Error::TooLarge { limit, .. }) if limit == CURRENT_SPLICES_MAX as u64 => {
+            return Failure::said(ErrorCode::TooLarge, editing::too_many_places(limit));
+        }
         Refused::File(error) => return error.into(),
         Refused::NameTaken => ErrorCode::Exists,
         Refused::NotJson(_)
@@ -283,7 +518,7 @@ pub(crate) fn refused(refused: Refused) -> Failure {
     Failure::said(code, refused.text())
 }
 
-/// Stands in for steps, which nobody can make yet: so many changes, and this `rev`.
+/// Stands in for steps: so many changes, and this `rev`.
 #[cfg(test)]
 pub(crate) fn pretend(file: &File, count: u64, rev: u64) {
     let mut now = lock(&file.pending.now);
@@ -310,7 +545,9 @@ mod tests {
     use std::thread;
     use std::time::Instant;
 
+    use bigjson_core::overlay::changes::NewChange;
     use bigjson_core::path::ContainerPath;
+    use bigjson_core::record::RecordId as CoreId;
     use tokio::runtime::Runtime;
 
     use super::*;
@@ -361,13 +598,12 @@ mod tests {
         }
 
         /// A step on a thread of its own, and how it ends.
-        fn step(&self, file: &File) -> mpsc::Receiver<Failure> {
+        fn step(&self, file: &File) -> mpsc::Receiver<Ended> {
             let (sender, receiver) = mpsc::channel();
             let (files, id) = (self.files.clone(), file.id());
             thread::spawn(move || {
-                let step = |_: &Arc<File>| unreachable!("package f1 asks for it");
-                let ended = files.change(id, step, |_| (), &Cancel::new());
-                let _ = sender.send(ended.expect_err("no step can be made yet"));
+                let ended = files.change(id, delete_first, |_| (), &Cancel::new());
+                let _ = sender.send(ended);
             });
             receiver
         }
@@ -402,6 +638,14 @@ mod tests {
     }
 
     type Ended = Result<(), Failure>;
+
+    fn delete_first(file: &Arc<File>) -> Result<Step, Failure> {
+        Ok(Step::Add {
+            at: File::place(&file.root),
+            record: Some(CoreId::File(0)),
+            change: NewChange::Delete,
+        })
+    }
 
     #[derive(Clone, Copy, Debug)]
     enum End {
@@ -531,7 +775,8 @@ mod tests {
             assert!(!cancel.is_cancelled() && step.try_recv().is_err());
             let ended = soon(&place.end(&file, end, Some(3)), "the end");
             assert_eq!(code(&ended), None, "{end:?}");
-            assert_eq!(soon(&step, "the step").code, ErrorCode::Cancelled);
+            let step = soon(&step, "the step");
+            assert_eq!(code(&step), Some(ErrorCode::Cancelled));
             assert!(file.is_closed());
         }
     }
@@ -585,7 +830,7 @@ mod tests {
     /// gone or another one has its name, the open handle still has the bytes.
     #[test]
     fn a_step_needs_the_bytes_that_were_opened() {
-        for (is_in_place, code) in [(true, ErrorCode::Changed), (false, ErrorCode::Internal)] {
+        for (is_in_place, how) in [(true, Some(ErrorCode::Changed)), (false, None)] {
             let place = Place::new(Hooks::default());
             let file = place.open("a.jsonl");
             let path = file.path().to_owned();
@@ -598,7 +843,8 @@ mod tests {
             }
             place.files.check(&file);
             wait_until("the look at the disk", || file.disk_event().is_some());
-            assert_eq!(soon(&place.step(&file), "the step").code, code);
+            assert_eq!(code(&soon(&place.step(&file), "the step")), how);
+            assert_eq!(file.pending_now().count, u64::from(!is_in_place));
         }
     }
 
@@ -607,10 +853,7 @@ mod tests {
     fn a_step_that_is_over_is_not_stopped() {
         let place = Place::new(Hooks::default());
         let file = place.open("a.jsonl");
-        assert_eq!(
-            soon(&place.step(&file), "the step").code,
-            ErrorCode::Internal
-        );
+        assert_eq!(code(&soon(&place.step(&file), "the step")), None);
         assert!(lock(&file.pending.preparing).is_none());
     }
 
@@ -670,7 +913,8 @@ mod tests {
         let waits = note_step(&file);
         wait_until("the close", || waits.is_cancelled());
         gate.open();
-        assert_eq!(soon(&step, "the step").code, ErrorCode::Cancelled);
+        let step = soon(&step, "the step");
+        assert_eq!(code(&step), Some(ErrorCode::Cancelled));
         assert_eq!(code(&soon(&ended, "the close")), None);
         assert!(file.is_closed());
     }
@@ -686,7 +930,7 @@ mod tests {
         assert!(before.saving.is_none());
         let refused = Some(ErrorCode::Saving);
         assert_eq!(code(&file.begin_save(&stop).map(drop)), refused);
-        assert_eq!(soon(&place.step(&file), "the step").code, ErrorCode::Saving);
+        assert_eq!(code(&soon(&place.step(&file), "the step")), refused);
         for end in [End::Close, End::Reload] {
             let ended = soon(&place.end(&file, end, Some(3)), "the end");
             assert_eq!(code(&ended), refused, "{end:?}");
@@ -726,7 +970,7 @@ mod tests {
             assert!(begun.recv_timeout(QUIET).is_err());
             assert!(file.pending_now().saving.is_none());
             gate.open();
-            assert_eq!(soon(&step, "the step").code, ErrorCode::Internal);
+            assert_eq!(code(&soon(&step, "the step")), None);
             soon(&begun, "the save");
         });
     }
