@@ -621,6 +621,7 @@ fn few_previews_run_at_once() {
     let long = "$".repeat(QUERY_MOST + 1);
     let long = on(&json!({ "id": fields["view"] }), "jsonl", &long);
     assert_eq!(held.tab.refused("export.preview", long), "query");
+    wait_until("the end of that one", || asked_previews(server) == 5);
     let id = held.tab.send("export.preview", wrong);
     // Else the time of one could begin after the clock was turned.
     wait_until("six previews", || asked_previews(server) == 6);

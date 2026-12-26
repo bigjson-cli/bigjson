@@ -586,6 +586,9 @@ mod tests {
                 let export = async {
                     if is_stopped {
                         let _ = ended.await;
+                        // The other side hears of the index at about the same time. This
+                        // decides nothing: without it a wrong answer could be missed.
+                        tokio::time::sleep(Duration::from_millis(200)).await;
                     }
                     while !cancel.is_cancelled() {
                         tokio::task::yield_now().await;
