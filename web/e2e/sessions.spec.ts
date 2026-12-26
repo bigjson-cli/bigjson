@@ -404,7 +404,7 @@ test('fits a narrow window', async ({ page, run }, testInfo) => {
   const list = dialog(page, 'Sessions');
   await expect(list.getByRole('option')).toHaveCount(3);
   await fits(page, 'All sessions…');
-  await list.locator('.session-row').last().getByRole('button', { name: 'More' }).click();
+  await list.getByRole('button', { name: 'More' }).last().click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();
   await expect(dialog(page, /^Delete /)).toBeVisible();
   await fits(page, 'Delete…');
