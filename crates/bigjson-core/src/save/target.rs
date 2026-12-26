@@ -12,7 +12,6 @@ use bigjson_text::{Text, saving};
 
 use super::not_written;
 use crate::error::Error;
-use crate::source::{Facts, SourceFile};
 
 /// How much of the name of the target is in the name of the temporary file. All
 /// of it could make a name that is too long for the system.
@@ -42,6 +41,8 @@ pub(super) struct System {
     pub sync: fn(&File) -> io::Result<()>,
     /// Waits before a further look.
     pub pause: fn(Duration),
+    /// A number for a temporary name.
+    pub number: fn() -> u64,
 }
 
 impl Default for System {
@@ -58,6 +59,7 @@ impl Default for System {
             try_lock: File::try_lock,
             sync: File::sync_all,
             pause: std::thread::sleep,
+            number: || RandomState::new().hash_one(0),
         }
     }
 }
@@ -216,7 +218,7 @@ impl<'a> Target<'a> {
         let beginning = beginning_of(self.path).ok_or(io::ErrorKind::InvalidInput)?;
         // An existing file is never opened, so nothing depends on how hard the
         // number is to guess.
-        for number in (0..NAMES_MAX).map(|n| RandomState::new().hash_one(n)) {
+        for number in (0..NAMES_MAX).map(|_| (self.system.number)()) {
             let path = self
                 .path
                 .with_file_name(format!("{beginning}{number:016x}{ENDING}"));
@@ -485,7 +487,7 @@ fn names_of(path: &Path, facts: &Metadata) -> (u64, u64) {
             .is_ok_and(|other| (other.dev(), other.ino()) == (facts.dev(), facts.ino()))
     };
     let ours = leftovers_of(path).filter(is_same).count() as u64;
-    (names - ours, ours)
+    (names.saturating_sub(ours), ours)
 }
 
 /// Windows tells the number of names only to `unsafe` code.
@@ -494,22 +496,12 @@ fn names_of(_path: &Path, _facts: &Metadata) -> (u64, u64) {
     (1, 0)
 }
 
-/// Whether this user may write to the file that is open as `source`. Nothing is written, but
-/// on a file system with layers the whole file can be copied to the upper one.
-pub(super) fn may_be_written(
-    path: &Path,
-    source: &SourceFile,
-    system: System,
-) -> Result<(), Error> {
+/// Whether this user may write to the file. Nothing is written, but on a file system with
+/// layers the whole file can be copied to the upper one. The caller looks after this whether
+/// it is still the right file.
+pub(super) fn may_be_written(path: &Path, system: System) -> Result<(), Error> {
     match (system.open_to_append)(path) {
-        Ok(file) => {
-            let place = Facts::of(&file.metadata()?)?.place;
-            if place == source.facts()?.place {
-                Ok(())
-            } else {
-                Err(Error::Changed)
-            }
-        }
+        Ok(_) => Ok(()),
         Err(error) if is_held(&error) => Err(Error::Locked),
         Err(error) if is_forbidden(&error) => Err(cannot_replace(&saving::NOT_WRITABLE)),
         Err(error) => match gone(error) {
@@ -620,6 +612,7 @@ impl Temporary {
 
 impl Temporary {
     /// Whether its name still leads to it, with so many bytes.
+    #[cfg(test)]
     pub fn is_there(&self, size: u64) -> bool {
         self.0.own.is_at(&self.0.path, Some(size))
     }
@@ -698,9 +691,8 @@ impl Own {
     /// Whether the path leads to this file, and not through a link. With `size`,
     /// also whether it has that many bytes.
     fn is_at(&self, path: &Path, size: Option<u64>) -> bool {
-        fs::symlink_metadata(path).is_ok_and(|facts| {
-            facts.is_file() && size.is_none_or(|size| size == facts.len()) && self.is_same(&facts)
-        })
+        fs::symlink_metadata(path)
+            .is_ok_and(|facts| size.is_none_or(|size| size == facts.len()) && self.is_same(&facts))
     }
 
     /// Deletes the file, if it still has this name.
@@ -735,7 +727,7 @@ impl Own {
 
     #[cfg(not(unix))]
     fn is_same(&self, facts: &Metadata) -> bool {
-        facts.created().ok() == self.created
+        facts.is_file() && facts.created().ok() == self.created
     }
 
     /// Gives the file the permission bits of the one that it replaces, through
@@ -857,6 +849,167 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         let left = fs::read_to_string(&target).expect("the file is there");
         assert_eq!(left, "theirs");
+    }
+
+    #[test]
+    fn the_folder_of_a_path() {
+        for (path, folder) in [("a", "."), ("b/a", "b"), ("/a", "/")] {
+            assert_eq!(folder_of(Path::new(path)), Path::new(folder));
+        }
+    }
+
+    #[test]
+    fn a_folder_is_told_as_one() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        match Target::look_at(folder.path(), true).map(drop) {
+            Err(Error::Write { reason, .. }) => {
+                assert_eq!(reason.kind(), io::ErrorKind::IsADirectory);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The bits of a link say nothing: on Linux it has all of them.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_the_place_of_a_link_is_like_every_new_file() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let [link, plain] = ["link", "plain"].map(|name| folder.path().join(name));
+        symlink("nothing", &link).expect("a link");
+        fs::write(&plain, "").expect("a file");
+        let target = Target::look_at(&link, true).expect("it can be replaced");
+        let (_, temporary) = target.begin().expect("a temporary file");
+        target.finish(temporary, 0).expect("it gets its name");
+        let mode = |path| {
+            fs::symlink_metadata(path)
+                .expect("a file")
+                .permissions()
+                .mode()
+        };
+        assert_eq!(mode(&link), mode(&plain));
+    }
+
+    #[test]
+    fn a_temporary_name_that_is_taken() {
+        use std::cell::Cell;
+        thread_local!(static NEXT: Cell<u64> = const { Cell::new(0) });
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a");
+        let theirs = folder.path().join(".a.bigjson-0000000000000001.tmp");
+        fs::write(&theirs, "theirs").expect("a file");
+        let system = System {
+            number: || {
+                NEXT.set(NEXT.get() + 1);
+                NEXT.get()
+            },
+            ..System::default()
+        };
+        let (_file, temporary) = Target::in_place(&path, system).begin().expect("the second");
+        assert!(
+            temporary
+                .path()
+                .ends_with(".a.bigjson-0000000000000002.tmp")
+        );
+        assert_eq!(fs::read_to_string(&theirs).expect("a file"), "theirs");
+
+        // Not for ever.
+        let system = System {
+            number: || 1,
+            ..System::default()
+        };
+        let made = Target::in_place(&path, system).begin().map(drop);
+        assert!(matches!(made, Err(Error::Write { .. })), "{made:?}");
+    }
+
+    /// What has the name is asked for its lock only if it is a file, and is deleted only if
+    /// it is still the one with the lock.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_file_with_the_lock_goes() {
+        use std::cell::{Cell, RefCell};
+        thread_local! {
+            static ASKED: Cell<u32> = const { Cell::new(0) };
+            static SWAPPED: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
+        }
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let target = folder.path().join("a");
+        let [link, left] = [1, 2].map(|n| folder.path().join(format!(".a.bigjson-{n:016}.tmp")));
+        let elsewhere = folder.path().join("elsewhere");
+        fs::write(&elsewhere, "theirs").expect("a file");
+        std::os::unix::fs::symlink(&elsewhere, &link).expect("a link");
+        let system = System {
+            try_lock: |_| {
+                ASKED.set(ASKED.get() + 1);
+                SWAPPED
+                    .with_borrow(|path| {
+                        fs::remove_file(path)?;
+                        fs::write(path, "another")
+                    })
+                    .map_err(NoLock::Error)
+            },
+            ..System::default()
+        };
+        SWAPPED.set(left.clone());
+        clear(&target, system);
+        assert_eq!(ASKED.get(), 0);
+        fs::write(&left, "left").expect("a file");
+        clear(&target, system);
+        assert_eq!(ASKED.get(), 1);
+        assert_eq!(fs::read_to_string(&left).expect("it stays"), "another");
+        clear(&target, System::default());
+        assert!(!left.exists() && link.is_symlink() && elsewhere.exists());
+    }
+
+    /// The files of the system can lie elsewhere, too. There, only one that has lost its
+    /// name is told apart.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_lost_file_behind_another_folder_of_the_system() {
+        use std::os::fd::AsRawFd;
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let at = folder.path().join("system");
+        fs::create_dir(&at).expect("a folder");
+        let run = |program: &str, words: &[&str]| {
+            let mut command = std::process::Command::new(program);
+            let done = command.args(words).arg(&at).output();
+            done.is_ok_and(|done| done.status.success())
+        };
+        if !run("mount", &["-t", "proc", "proc"]) {
+            eprintln!("left out: nothing can be mounted");
+            return;
+        }
+        let gone = tempfile::tempfile().expect("a file without a name");
+        let link = folder.path().join("link");
+        std::os::unix::fs::symlink(at.join(format!("self/fd/{}", gone.as_raw_fd())), &link)
+            .expect("a link");
+        let looked = Target::look_at(&link, true).map(drop);
+        assert!(run("umount", &[]));
+        assert!(matches!(looked, Err(Error::Write { .. })), "{looked:?}");
+    }
+
+    /// People keep files in this part of `/dev`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_in_memory_is_replaced() {
+        let Ok(folder) = tempfile::tempdir_in("/dev/shm") else {
+            eprintln!("left out: there is no /dev/shm");
+            return;
+        };
+        let [file, link] = ["file", "link"].map(|name| folder.path().join(name));
+        fs::write(&file, "old").expect("a file");
+        std::os::unix::fs::symlink(&file, &link).expect("a link");
+        Target::look_at(&link, true)
+            .map(drop)
+            .expect("it can be replaced");
+        // What the system has put into `/dev` itself is another thing.
+        if Path::new("/dev/stdout").is_symlink() && Path::new("/dev/stdout").exists() {
+            assert!(leads_through_the_system(Path::new("/dev/stdout")));
+        }
     }
 
     #[test]

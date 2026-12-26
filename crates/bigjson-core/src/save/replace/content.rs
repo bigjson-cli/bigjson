@@ -414,14 +414,11 @@ impl<'a> NewFile<'a> {
             self.file = None;
         }
         self.steps.begin(SaveStep::Reopen)?;
-        if !self.temporary.is_there(self.length) {
-            return Err(not_written(self.steps.target, taken()));
-        }
         let ready = SourceFile::open(self.temporary.path()).map_err(|error| match error {
             Error::Read(reason) => not_written(self.steps.target, reason),
             _ => not_written(self.steps.target, taken()),
         })?;
-        // The name can have been taken after that look.
+        // Somebody can have taken the name. A link to the new file is found with the rename.
         let is_same = ready.size() == self.length
             && ready
                 .metadata()

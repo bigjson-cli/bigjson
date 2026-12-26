@@ -265,7 +265,7 @@ fn save_with(
     // entry. So all that was before is looked at now, and what counts later is taken anew.
     // Nothing is copied yet: a change between these two looks is in the new file.
     looks.look(Some(&state))?;
-    target::may_be_written(path, source, system)?;
+    target::may_be_written(path, system)?;
     let state = looks.look(None)?.facts;
     let target = Target::in_place(path, system);
     Work {
@@ -618,6 +618,27 @@ mod tests {
         };
         let result = save(&path, new, how).map(drop);
         assert!(matches!(result, Err(Error::Write { .. })), "{result:?}");
+    }
+
+    /// Nobody may take it for "the same" that nothing was kept to compare with.
+    #[test]
+    fn a_second_reading_that_nobody_has_announced() {
+        let (_folder, path) = some_file(b"1\n");
+        let source = SourceFile::open(&path).expect("it opens");
+        let steps = Steps {
+            watch: &Unwatched,
+            target: &path,
+            cancel: &Cancel::new(),
+        };
+        let made = Target::in_place(&path, System::default()).begin();
+        let progress = &mut |_, _| ();
+        let mut new = NewFile::new(made.expect("a temporary file"), steps, progress, 0);
+        for (is_read_again, is_there) in [(true, true), (false, false)] {
+            let copy = Copying::new(&source, Box::new(Nothing), &[], is_read_again);
+            let mut copy = copy.expect("they are in order");
+            copy.all(&mut new).expect("it is copied");
+            assert_eq!(copy.read_again(&mut new).is_ok(), is_there);
+        }
     }
 
     /// Some network drives know no locks. Then nobody can tell whether a file is in use.

@@ -273,9 +273,7 @@ impl Lines {
             .state
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner);
-        if !state.saved
-            && let Some(chunks) = counted.fitting(&state.index, size)
-        {
+        if let Some(chunks) = counted.fitting(&state.index, size) {
             state.index = state.index.completed(chunks);
         }
         lines

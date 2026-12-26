@@ -120,6 +120,17 @@ mod tests {
     use crate::cancel::Cancel;
     use crate::container::Container;
 
+    #[test]
+    fn a_count_in_other_chunks_is_not_used() {
+        let file = b"1\n2\n3\n".to_vec();
+        for (chunk_bytes, fits) in [(CHUNK_BYTES, true), (4, false)] {
+            let mut counter = Counter::with_chunks(0, chunk_bytes);
+            counter.add(&file);
+            let lines = Lines::counted(Arc::new(file.clone()), 0, None, counter.finish());
+            assert_eq!(lines.progress().done, fits);
+        }
+    }
+
     proptest! {
         /// However the bytes are cut, the index is the one that reading the file gives.
         #[test]

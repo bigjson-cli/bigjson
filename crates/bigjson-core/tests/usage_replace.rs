@@ -1632,6 +1632,10 @@ fn somebody_takes_the_temporary_name() {
                 asked! { edits: some_change(), watch: &watch }.save(&place.path, &place.open());
             assert_eq!(refused(result).code(), ErrorCode::WriteFailed, "{step:?}");
             assert!(state_of(&place.path) == before, "{step:?}");
+            // Found at once, and not only when it is to get its name.
+            if matches!(step, SaveStep::Sync | SaveStep::Reopen) {
+                assert_eq!(watch.steps().last(), Some(&SaveStep::Reopen));
+            }
             let planted = planted.lock().expect("no panic").take();
             let planted = planted.expect("it was planted");
             assert!(fs::read(planted).expect("it stays") == theirs, "{step:?}");
@@ -1656,7 +1660,7 @@ fn a_link_takes_the_temporary_name() {
     });
     let result = asked! { watch: &watch }.save(&place.path, &place.open());
     assert_eq!(refused(result).code(), ErrorCode::WriteFailed);
-    assert_eq!(watch.steps().last(), Some(&SaveStep::Reopen));
+    assert_eq!(watch.steps().last(), Some(&SaveStep::Rename));
     assert_eq!(place.read(), b"1\n");
 }
 
@@ -1736,6 +1740,9 @@ fn a_link_stays_a_link() {
 fn two_names_are_refused() {
     let place = Saved::new("1\n");
     fs::hard_link(&place.path, place.at("other")).expect("a second name");
+    // It is ours, and no name of this file.
+    let left = ".a.jsonl.bigjson-0123456789abcdef.tmp";
+    fs::write(place.at(left), "left").expect("it is written");
     let before = state_of(&place.path);
     let said = sentence(asked! {}.save(&place.path, &place.open()));
     assert_eq!(
@@ -1743,7 +1750,7 @@ fn two_names_are_refused() {
         "This file has 2 names, and saving would change only one of them. Use Save as."
     );
     assert!(state_of(&place.path) == before);
-    assert_eq!(place.names(), ["a.jsonl", "other"]);
+    assert_eq!(place.names(), [left, "a.jsonl", "other"]);
 }
 
 #[cfg(unix)]
