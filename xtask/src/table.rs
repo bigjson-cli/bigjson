@@ -1,5 +1,5 @@
 //! Measurements as a Markdown table, for `docs/measurements/`.
-#![allow(dead_code, reason = "used by measure, large and fuzz")] // the first of b and f takes it out
+#![allow(dead_code, reason = "used by measure, large and fuzz")] // b takes it out
 
 use std::fmt::Write as _;
 use std::fs;
@@ -77,8 +77,8 @@ impl Row {
     }
 }
 
-/// The machine, the commit, the build and the day, then the rows. The commit has `+` behind
-/// it when files are changed. It names no user, no host and no path.
+/// The title, the day, the commit, the machine and the build, then the rows. The commit has
+/// `+` behind it when files are changed. It names no user, no host and no path.
 pub fn table(title: &str, program: &Path, rows: &[Row]) -> String {
     let mut out = head(title, Some(program));
     out.push_str("\n| What | Goal | Middle | Best | Worst | Runs | Met |\n");
@@ -492,6 +492,8 @@ mod tests {
         assert_eq!(build_of(&elf(&[1, 2])), shipped);
         let normal = "normal (not the static one that is shipped)";
         assert_eq!(build_of(&elf(&[1, 3])), normal);
+        // The loader need not be the last one.
+        assert_eq!(build_of(&elf(&[3, 1])), normal);
         let other = "not a Linux program of 64 bits";
         assert_eq!(build_of(b"MZ"), other);
         assert_eq!(build_of(&[0; 100]), other);
