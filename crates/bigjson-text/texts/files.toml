@@ -1,0 +1,71 @@
+# Opening, reading and writing files: the errors of the core.
+
+[not_found]
+kind = "error"
+code = "not_found"
+text = "No file at {path}"
+
+[no_permission]
+kind = "error"
+code = "no_permission"
+text = "You may not read {path}"
+
+[is_folder]
+kind = "error"
+code = "is_folder"
+text = "{path} is a folder"
+
+[encoding]
+kind = "error"
+code = "encoding"
+text = "This file is {found}. bigjson reads UTF-8 only."
+
+[bad_id]
+kind = "error"
+code = "bad_id"
+text = "There is no record or value at {place}"
+
+[list_gone]
+kind = "error"
+code = "container_gone"
+text = "This list is no longer there"
+
+[too_large]
+kind = "error"
+code = "too_large"
+text = "This has {bytes:plain} bytes. The limit is {limit:plain} bytes."
+
+[changed]
+kind = "error"
+code = "changed"
+text = "The file changed since it was opened"
+
+[stopped]
+kind = "error"
+code = "cancelled"
+text = "This was cancelled"
+
+[cannot_be_read]
+kind = "error"
+code = "read_failed"
+text = "The file cannot be read: {reason:system}"
+
+[exists]
+kind = "error"
+code = "exists"
+text = "{path} exists"
+
+[no_space]
+kind = "error"
+code = "no_space"
+text = "There is not enough space for {path}"
+
+[cannot_be_written]
+kind = "error"
+code = "write_failed"
+text = "{path} cannot be written: {reason:system}"
+
+[fault]
+kind = "error"
+code = "internal"
+text = "Something went wrong while filtering"

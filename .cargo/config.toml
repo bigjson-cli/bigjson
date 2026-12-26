@@ -2,6 +2,8 @@
 xtask = "run --package xtask --release --"
 # Writes the TypeScript protocol types from the Rust types.
 protocol-types = "test --package bigjson --test protocol_typescript -- --ignored"
+# Writes the texts of `crates/bigjson-text/texts/` as Rust and as TypeScript.
+texts = "test --package bigjson-text-tools --test texts -- --ignored"
 
 [env]
 # Where the generated TypeScript protocol types are. `cargo protocol-types` writes
