@@ -27,6 +27,10 @@ const MAX_LEN_BYTES: u32 = 4096;
 /// An input that takes longer is a find.
 const TIMEOUT_SECONDS: u32 = 10;
 
+/// That time for `query_run`: its kept input of 24 doublings, which writes the 64 MiB of a
+/// record, takes under 1 s in the normal build and near 10 s in the build of the fuzzer.
+const QUERY_RUN_TIMEOUT_SECONDS: u32 = 30;
+
 /// Memory above which a run is a find.
 const MEMORY_MB: u32 = 2048;
 
@@ -45,10 +49,16 @@ pub struct Target {
     name: &'static str,
     /// Its file in `fuzz/dictionaries/`.
     dictionary: &'static str,
+    /// An input that takes longer is a find.
+    timeout_seconds: u32,
 }
 
 const fn target(name: &'static str, dictionary: &'static str) -> Target {
-    Target { name, dictionary }
+    Target {
+        name,
+        dictionary,
+        timeout_seconds: TIMEOUT_SECONDS,
+    }
 }
 
 /// In the order of the table.
@@ -57,7 +67,10 @@ static TARGETS: [Target; 5] = [
     target("document", "json.dict"),
     target("conditions", "conditions.dict"),
     target("queries", "queries.dict"),
-    target("query_run", "queries.dict"),
+    Target {
+        timeout_seconds: QUERY_RUN_TIMEOUT_SECONDS,
+        ..target("query_run", "queries.dict")
+    },
 ];
 
 /// Options of `cargo xtask fuzz`.
@@ -84,12 +97,17 @@ pub struct Args {
 /// Runs the command and returns its exit code: 1 when a target found something or could
 /// not run.
 pub fn run(args: Args) -> ExitCode {
-    match fuzz(&args) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
+    ExitCode::from(code(fuzz(&args)))
+}
+
+/// The exit code of a run that was clean, one that was not, or one that did not begin.
+fn code(ran: Result<bool, String>) -> u8 {
+    match ran {
+        Ok(true) => 0,
+        Ok(false) => 1,
         Err(message) => {
             eprintln!("{message}");
-            ExitCode::FAILURE
+            1
         }
     }
 }
@@ -111,14 +129,16 @@ fn fuzz(args: &Args) -> Result<bool, String> {
     // Taken before the run: what changes while it goes on is not what was fuzzed.
     let head = format!(
         "{}- Fuzzer: cargo-fuzz {CARGO_FUZZ} with {TOOLCHAIN}, no sanitizer, inputs up to \
-         {MAX_LEN_BYTES} bytes, at most {TIMEOUT_SECONDS} s and {MEMORY_MB} MB for each\n",
+         {MAX_LEN_BYTES} bytes, at most {TIMEOUT_SECONDS} s and {MEMORY_MB} MB for each \
+         (query_run: {QUERY_RUN_TIMEOUT_SECONDS} s, because its kept input of 24 doublings \
+         takes near 10 s in this build and under 1 s in the normal one)\n",
         head("Fuzzing", None)
     );
     succeed(
         Command::new("node")
             .arg("fuzz/seeds.mjs")
             .current_dir(root()),
-        "the seeds could not be written",
+        "the seeds cannot be written",
     )?;
     let host = output(&mut rustup(&["rustc", "-vV"])).unwrap_or_default();
     let host = host
@@ -139,21 +159,15 @@ fn fuzz(args: &Args) -> Result<bool, String> {
         for _ in 0..usize::from(args.jobs).min(targets.len()) {
             scope.spawn(|| {
                 while let Some(target) = targets.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let done = fuzz_one(target, &binaries, args.minutes);
+                    let done = fuzz_one(target, root(), &binaries, args.minutes);
                     rows.lock().expect("no job panics with it").push(done);
                 }
             });
         }
     });
 
-    let mut rows = rows.into_inner().expect("the jobs have ended");
-    let order = |name: &str| TARGETS.iter().position(|target| target.name == name);
-    rows.sort_by_key(|done| order(done.name));
-    let is_clean = rows.iter().all(|done| done.is_clean);
-    let report = Report {
-        head,
-        rows: rows.into_iter().map(|done| (done.name, done.row)).collect(),
-    };
+    let (rows, is_clean) = verdict(rows.into_inner().expect("the jobs have ended"));
+    let report = Report { head, rows };
     print!("{}", report.text(None));
     if let Some(path) = &args.write {
         let old = match fs::read_to_string(path) {
@@ -189,19 +203,29 @@ struct Done {
     is_clean: bool,
 }
 
-/// Runs one target and says on the terminal how it went.
-fn fuzz_one(target: &Target, binaries: &Path, minutes: u64) -> Done {
+/// The rows in the order of the table, and whether no target found anything.
+fn verdict(mut rows: Vec<Done>) -> (Vec<(&'static str, String)>, bool) {
+    let order = |name: &str| TARGETS.iter().position(|target| target.name == name);
+    rows.sort_by_key(|done| order(done.name));
+    let is_clean = rows.iter().all(|done| done.is_clean);
+    let rows = rows.into_iter().map(|done| (done.name, done.row)).collect();
+    (rows, is_clean)
+}
+
+/// Runs one target and says on the terminal how it went. Its corpus, its log and what it
+/// finds are in `fuzz/` below `base`.
+fn fuzz_one(target: &Target, base: &Path, binaries: &Path, minutes: u64) -> Done {
     let name = target.name;
     println!("{name}: begins");
     let seconds = minutes * 60;
-    let artifacts = root().join("fuzz/artifacts").join(name);
+    let artifacts = base.join("fuzz/artifacts").join(name);
     let log_path = artifacts.with_extension("log");
     let started = Instant::now();
     let ran = fs::create_dir_all(&artifacts)
-        .and_then(|()| fs::create_dir_all(root().join("fuzz/corpus").join(name)))
+        .and_then(|()| fs::create_dir_all(base.join("fuzz/corpus").join(name)))
         .and_then(|()| {
-            let mut command = Command::new(binaries.join(name));
-            command.args(arguments(target, seconds)).current_dir(root());
+            let mut command = guarded(&binaries.join(name));
+            command.args(arguments(target, seconds)).current_dir(base);
             run_one(command, &log_path, Duration::from_secs(seconds) + PATIENCE)
         });
     let elapsed = started.elapsed();
@@ -244,16 +268,44 @@ fn arguments(target: &Target, seconds: u64) -> Vec<String> {
         format!("fuzz/regressions/{name}"),
         format!("-max_total_time={seconds}"),
         format!("-max_len={MAX_LEN_BYTES}"),
-        format!("-timeout={TIMEOUT_SECONDS}"),
+        format!("-timeout={}", target.timeout_seconds),
         format!("-rss_limit_mb={MEMORY_MB}"),
+        // Without it only what takes 10 s is counted as the slowest input.
+        "-report_slow_units=1".to_owned(),
         "-print_final_stats=1".to_owned(),
         format!("-dict=fuzz/dictionaries/{}", target.dictionary),
         format!("-artifact_prefix=fuzz/artifacts/{name}/"),
     ]
 }
 
-/// Runs `command` with all that it prints in the file `log`, and ends it after `limit`.
-/// The first value is whether it ended well, `None` when it was ended for its time.
+/// A shell that runs `program` and ends it when its own standard input closes. That is
+/// when this command wants it, and when this command is gone, however it was stopped: a
+/// fuzzer does not go on alone.
+#[cfg(unix)]
+fn guarded(program: &Path) -> Command {
+    const GUARD: &str = r#"exec 3<&0
+"$@" </dev/null &
+child=$!
+(read -r _ <&3; kill -KILL "$child") >/dev/null 2>&1 &
+watch=$!
+wait "$child"
+status=$?
+kill "$watch" 2>/dev/null
+exit "$status""#;
+    let mut command = Command::new("sh");
+    command.args(["-c", GUARD, "sh"]).arg(program);
+    command
+}
+
+/// Without a shell the program is run as it is.
+#[cfg(not(unix))]
+fn guarded(program: &Path) -> Command {
+    Command::new(program)
+}
+
+/// Runs `command`, one of [`guarded`], with all that it prints in the file `log`, and ends
+/// it after `limit`. The first value is whether it ended well, `None` when it was ended
+/// for its time.
 fn run_one(
     mut command: Command,
     log: &Path,
@@ -261,7 +313,7 @@ fn run_one(
 ) -> io::Result<(Option<bool>, String)> {
     let file = File::create(log)?;
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(file.try_clone()?)
         .stderr(file)
         .spawn()?;
@@ -271,7 +323,11 @@ fn run_one(
             break Some(status);
         }
         if started.elapsed() > limit {
-            child.kill()?;
+            // `wait` closes the input of the shell, which then ends what it runs. Without a
+            // shell the program is ended itself.
+            if cfg!(not(unix)) {
+                child.kill()?;
+            }
             child.wait()?;
             break None;
         }
@@ -338,9 +394,11 @@ fn judge(succeeded: Option<bool>, log: &str) -> Outcome {
 
 /// The line that runs an input again.
 fn reproduce(target: &Target, input: &str) -> String {
+    // The limits of the run, or a slow input would not be found again.
     format!(
-        "cargo +{TOOLCHAIN} fuzz run --sanitizer none {} {input}",
-        target.name
+        "cargo +{TOOLCHAIN} fuzz run --sanitizer none {} {input} -- -timeout={} \
+         -rss_limit_mb={MEMORY_MB}",
+        target.name, target.timeout_seconds
     )
 }
 
@@ -403,7 +461,11 @@ fn row(target: &Target, elapsed: Duration, stats: &Stats, result: &str) -> Strin
         shown(stats.per_second, ""),
         shown(stats.coverage_start, ""),
         shown(stats.coverage_end, ""),
-        shown(stats.slowest_seconds, " s"),
+        // libFuzzer counts whole seconds.
+        match stats.slowest_seconds {
+            Some(0) => "under 1 s".to_owned(),
+            seconds => shown(seconds, " s"),
+        },
         shown(stats.peak_mb, " MB"),
     )
 }
@@ -415,9 +477,17 @@ struct Report {
 }
 
 impl Report {
-    /// The whole file. Rows of `old` of other targets stay, when they are of the same
-    /// commit and machine.
+    /// The whole file. Rows of `old` stay, when they are of the same commit and machine:
+    /// those of other targets, and those of a target that did not run now. A run in which
+    /// no target ran leaves an `old` of another commit or machine as it is.
     fn text(&self, old: Option<&str>) -> String {
+        let ran = |line: &str| !line.ends_with("| did not run |");
+        if let Some(old) = old
+            && !is_of_one_run(&self.head, old)
+            && !self.rows.iter().any(|(_, line)| ran(line))
+        {
+            return old.to_owned();
+        }
         let old = old.filter(|old| is_of_one_run(&self.head, old));
         let mut out = self.head.clone();
         out.push_str(
@@ -429,7 +499,12 @@ impl Report {
             let new = self.rows.iter().find(|(name, _)| *name == target.name);
             let start = format!("| {} |", target.name);
             let kept = old.and_then(|old| old.lines().find(|line| line.starts_with(&start)));
-            if let Some(line) = new.map(|(_, line)| line.as_str()).or(kept) {
+            let new = new.map(|(_, line)| line.as_str());
+            let line = match (new, kept) {
+                (Some(new), Some(kept)) if !ran(new) && ran(kept) => Some(kept),
+                _ => new.or(kept),
+            };
+            if let Some(line) = line {
                 let _ = writeln!(out, "{line}");
             }
         }
@@ -504,7 +579,10 @@ fn succeed(command: &mut Command, otherwise: &str) -> Result<(), String> {
     match command.status() {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(format!("{otherwise}: {status}")),
-        Err(error) => Err(format!("{otherwise}: {error}")),
+        Err(error) => {
+            let program = command.get_program().to_string_lossy();
+            Err(format!("{otherwise}: {program}: {error}"))
+        }
     }
 }
 
@@ -595,6 +673,7 @@ mod tests {
             "-max_total_time=120",
             "-max_len=4096",
             "-timeout=10",
+            "-report_slow_units=1",
             "-rss_limit_mb=2048",
             "-print_final_stats=1",
             "-dict=fuzz/dictionaries/json.dict",
@@ -607,6 +686,8 @@ mod tests {
         }
         // What is found new goes into the first folder.
         assert_eq!(arguments[0], "fuzz/corpus/scan");
+        let query_run = chosen(Some("query_run"))[0];
+        assert!(super::arguments(query_run, 1).contains(&"-timeout=30".to_owned()));
     }
 
     /// As libFuzzer prints it.
@@ -660,7 +741,7 @@ stat::peak_rss_mb:              33
     #[cfg(unix)]
     fn script(text: &str) -> (Option<bool>, String) {
         let folder = tempfile::tempdir().expect("a folder");
-        let mut command = Command::new("sh");
+        let mut command = guarded(Path::new("sh"));
         command.arg("-c").arg(text);
         let ran = run_one(command, &folder.path().join("log"), Duration::from_secs(3));
         ran.expect("it starts")
@@ -713,17 +794,124 @@ stat::peak_rss_mb:              33
         );
         assert_eq!(
             reproduce(&TARGETS[0], "fuzz/artifacts/scan/crash-0a"),
-            "cargo +nightly-2026-12-26 fuzz run --sanitizer none scan fuzz/artifacts/scan/crash-0a"
+            "cargo +nightly-2026-12-26 fuzz run --sanitizer none scan fuzz/artifacts/scan/crash-0a \
+             -- -timeout=10 -rss_limit_mb=2048"
         );
+    }
+
+    /// Whether the process of this number ends within some seconds.
+    #[cfg(unix)]
+    fn ends(process: &str) -> bool {
+        (0..100).any(|_| {
+            let there = output(Command::new("sh").args(["-c", &format!("kill -0 {process}")]));
+            thread::sleep(Duration::from_millis(50));
+            there.is_none()
+        })
     }
 
     #[cfg(unix)]
     #[test]
     fn a_fuzzer_that_hangs_is_ended() {
-        let (succeeded, log) = script("echo begun >&2; exec sleep 60");
+        let (succeeded, log) = script("echo $$ >&2; exec sleep 60");
         assert_eq!(succeeded, None);
-        assert!(log.contains("begun"));
         assert_eq!(judge(succeeded, &log), Outcome::Hung);
+        assert!(ends(log.lines().next().expect("its number")), "{log}");
+    }
+
+    /// The system closes the pipe of a command that is stopped, as is done here by hand.
+    #[cfg(unix)]
+    #[test]
+    fn a_fuzzer_does_not_go_on_without_its_command() {
+        use std::io::{BufRead as _, BufReader};
+        let mut command = guarded(Path::new("sh"));
+        command.args(["-c", "echo $$; exec sleep 60"]);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut shell = command.spawn().expect("it starts");
+        let mut number = String::new();
+        BufReader::new(shell.stdout.take().expect("piped"))
+            .read_line(&mut number)
+            .expect("it says its number");
+        let number = number.trim();
+        assert!(!number.is_empty() && !ends_at_once(number), "it runs");
+        drop(shell.stdin.take());
+        let ended = ends(number);
+        if !ended {
+            let _ = Command::new("sh")
+                .args(["-c", &format!("kill -KILL {number}")])
+                .status();
+        }
+        let _ = shell.wait();
+        assert!(ended, "the fuzzer goes on");
+    }
+
+    #[cfg(unix)]
+    fn ends_at_once(process: &str) -> bool {
+        output(Command::new("sh").args(["-c", &format!("kill -0 {process}")])).is_none()
+    }
+
+    /// Runs `fuzz_one` with a shell script in the place of the program of `scan`.
+    #[cfg(unix)]
+    fn one_scan(text: &str) -> Done {
+        let folder = tempfile::tempdir().expect("a folder");
+        // Written by a shell: a program that this process still has open cannot be run.
+        let status = Command::new("sh")
+            .args([
+                "-c",
+                "printf '#!/bin/sh\\n%s\\n' \"$1\" > scan && chmod +x scan",
+                "sh",
+            ])
+            .arg(text)
+            .current_dir(folder.path())
+            .status();
+        assert!(status.expect("it starts").success());
+        fuzz_one(&TARGETS[0], folder.path(), folder.path(), 1)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_find_makes_the_run_fail() {
+        let clean = one_scan("echo 'stat::number_of_executed_units: 5' >&2");
+        assert!(
+            clean.is_clean && clean.row.ends_with("| no find |"),
+            "{}",
+            clean.row
+        );
+        let find = one_scan("echo '==1== ERROR: libFuzzer: deadly signal' >&2; exit 77");
+        assert!(
+            !find.is_clean && find.row.ends_with("| find: crash |"),
+            "{}",
+            find.row
+        );
+        let (rows, is_clean) = verdict(vec![find, clean]);
+        assert_eq!((rows.len(), is_clean), (2, false));
+        assert!(verdict(Vec::new()).1);
+        assert_eq!(
+            [code(Ok(true)), code(Ok(false)), code(Err(String::new()))],
+            [0, 1, 1]
+        );
+    }
+
+    #[test]
+    fn the_toolchain_of_the_repository_is_not_passed_on() {
+        let command = rustup(&["cargo"]);
+        let removed: Vec<_> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        for name in ["CARGO", "RUSTC", "RUSTDOC", "RUSTUP_TOOLCHAIN"] {
+            assert!(removed.iter().any(|found| found == name), "{removed:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_named() {
+        let said = succeed(&mut Command::new("no-such-program"), "it cannot be done");
+        let said = said.expect_err("it is not there");
+        assert!(
+            said.starts_with("it cannot be done: no-such-program: "),
+            "{said}"
+        );
     }
 
     fn report_of(commit: &str, machine: &str, target: usize, result: &str) -> Report {
@@ -779,6 +967,27 @@ stat::peak_rss_mb:              33
             let new = report_of(new.0, new.1, 0, "no find").text(Some(&old));
             assert!(!new.contains("| document |"), "{new}");
         }
+    }
+
+    #[test]
+    fn a_row_that_did_not_run_never_replaces_one_that_did() {
+        let good = report_of("abc", "m", 0, "no find").text(None);
+        for commit in ["abc", "abd"] {
+            let text = report_of(commit, "m", 0, "did not run").text(Some(&good));
+            assert!(text.contains("| no find |"), "{text}");
+            assert!(!text.contains("did not run"), "{text}");
+        }
+        // With nothing better, it is written down.
+        let alone = report_of("abc", "m", 0, "did not run").text(None);
+        assert!(alone.contains("| did not run |"));
+        let again = report_of("abc", "m", 0, "no find").text(Some(&alone));
+        assert!(again.contains("| no find |") && !again.contains("did not run"));
+        let zero = Stats {
+            slowest_seconds: Some(0),
+            ..Stats::default()
+        };
+        let line = row(&TARGETS[0], Duration::ZERO, &zero, "no find");
+        assert!(line.contains("| under 1 s |"), "{line}");
     }
 
     #[test]
