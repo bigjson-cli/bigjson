@@ -116,3 +116,9 @@ pub fn wait_until_done(filtered: &Filtered) -> Count {
         thread::sleep(Duration::from_millis(1));
     }
 }
+
+/// The library, by the name that `changes` uses. The unit tests of the pass take that module
+/// in as well, and call it something else.
+pub use bigjson_core as base;
+
+pub mod changes;

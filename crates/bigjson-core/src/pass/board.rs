@@ -1,0 +1,334 @@
+//! What was found out about a chunk: as it is kept, and while it is made or changed.
+
+use super::density::Density;
+use super::matches::{Collector, Matches};
+use crate::container::Container;
+use crate::span::Span;
+
+/// Up to so many broken matches of a chunk are kept with their places. So the matches stay
+/// the only thing that grows with the records (design spec, section 8, "The pass").
+pub(super) const BROKEN_PLACES_MAX: usize = 8;
+
+/// What is kept of a chunk that was tested. The passes of a view before and after a change
+/// share it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Checked {
+    pub(super) span: Span,
+    /// The records of the file, those included that are marked deleted.
+    pub(super) records: u32,
+    /// Those that count.
+    pub(super) matches: Matches,
+    pub(super) matched: u32,
+    /// The positions of those that were too large. They are larger than a chunk, so there is
+    /// more than one only when changes have made them so.
+    pub(super) too_large: Box<[u32]>,
+    pub(super) broken: Broken,
+    pub(super) density: Density,
+    /// Where the file ended, when the last record ended with it and not with a
+    /// line end. When the file grows, that record can go on, although it may start
+    /// many chunks before the end.
+    pub(super) open_end: Option<u64>,
+    /// Whether the test did the chunk as a whole.
+    pub(super) is_answered: bool,
+    /// `None`: what is listed is what matches, and nothing is marked deleted.
+    pub(super) changed: Option<Box<Changed>>,
+}
+
+/// What pending changes have done to the list of a chunk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Changed {
+    /// The records on the screen: they match, or are marked deleted and match, or are kept.
+    listed: Matches,
+    listed_count: u32,
+    /// Marked deleted.
+    deleted: Matches,
+    deleted_count: u32,
+    /// Those of the deleted that would be kept if they were restored.
+    hidden: Matches,
+    /// Whether anything is kept, or hidden.
+    has_kept: bool,
+}
+
+/// Which matches are broken records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Broken {
+    /// These.
+    Few(Box<[u32]>),
+    /// All that match, so many.
+    All(u32),
+    /// So many. The text of a match tells whether it is one of them.
+    Many(u32),
+}
+
+impl Broken {
+    pub(super) fn count(&self) -> u32 {
+        match self {
+            Self::Few(places) => places.len() as u32,
+            &(Self::All(count) | Self::Many(count)) => count,
+        }
+    }
+}
+
+impl Checked {
+    /// The bytes that it takes.
+    pub(super) fn bytes(&self) -> u64 {
+        let places = match &self.broken {
+            Broken::Few(places) => size_of_val(&**places),
+            Broken::All(_) | Broken::Many(_) => 0,
+        };
+        let changed = self.changed.as_deref().map_or(0, |changed| {
+            let sets = [&changed.listed, &changed.deleted, &changed.hidden];
+            size_of::<Changed>() as u64 + sets.map(Matches::bytes).iter().sum::<u64>()
+        });
+        let own = size_of::<Self>() + places + size_of_val(&*self.too_large);
+        own as u64 + self.matches.bytes() + self.density.bytes() + changed
+    }
+
+    /// The bytes of the chunk, if the test did it as a whole.
+    pub(super) fn answered_bytes(&self) -> u64 {
+        if self.is_answered { self.span.len() } else { 0 }
+    }
+
+    /// Whether the container has other records in this chunk now.
+    pub(super) fn is_stale(&self, index: u64, container: &dyn Container) -> bool {
+        container.chunk(index).map(|chunk| chunk.span) != Some(self.span)
+            || self
+                .open_end
+                .is_some_and(|end| end != container.extent().span.end)
+    }
+
+    /// The records as they are now.
+    pub(super) fn left(&self) -> u32 {
+        let deleted = self.changed.as_deref().map(|changed| changed.deleted_count);
+        self.records - deleted.unwrap_or(0)
+    }
+
+    /// What a search looks through: all that is listed, or only what counts.
+    pub(super) fn shown(&self, only_counted: bool) -> &Matches {
+        match &self.changed {
+            Some(changed) if !only_counted => &changed.listed,
+            _ => &self.matches,
+        }
+    }
+
+    /// The number of those.
+    pub(super) fn shown_count(&self, only_counted: bool) -> u32 {
+        match &self.changed {
+            Some(changed) if !only_counted => changed.listed_count,
+            _ => self.matched,
+        }
+    }
+
+    /// Whether a record that is listed does not match any more.
+    pub(super) fn is_kept(&self, position: u32) -> bool {
+        self.changed.as_deref().is_some_and(|changed| {
+            changed.has_kept
+                && changed.listed.has(position)
+                && !changed.deleted.has(position)
+                && !self.matches.has(position)
+        })
+    }
+
+    /// Whether anything is kept or would be.
+    pub(super) fn has_kept(&self) -> bool {
+        self.changed
+            .as_deref()
+            .is_some_and(|changed| changed.has_kept)
+    }
+}
+
+/// What a test says about one record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Said {
+    No,
+    /// It matches. `is_broken`: it is not one valid JSON value.
+    Match {
+        is_broken: bool,
+    },
+    /// It was too large to be read, and the result is unknown.
+    TooLarge,
+}
+
+/// What became of a record that is looked at with its pending changes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Seen {
+    pub(super) said: Said,
+    pub(super) is_deleted: bool,
+}
+
+impl Seen {
+    pub(super) fn matches(self) -> bool {
+        matches!(self.said, Said::Match { .. })
+    }
+}
+
+/// What was found in a chunk so far. The records can come in any order. It is quick when
+/// they come in that of the file.
+pub(super) struct Board {
+    matches: Collector,
+    density: Density,
+    too_large: Vec<u32>,
+    broken: Collector,
+    /// The number of broken matches, when their places are not known.
+    many_broken: Option<u32>,
+    /// Marked deleted, and match.
+    struck: Collector,
+    deleted: Collector,
+    /// These have matched since the filter was applied. They stay listed when they do not
+    /// any more.
+    pub(super) once: Collector,
+}
+
+impl Board {
+    pub(super) fn new(cell: u64) -> Self {
+        Self {
+            matches: Collector::default(),
+            density: Density::new(cell),
+            too_large: Vec::new(),
+            broken: Collector::default(),
+            many_broken: None,
+            struck: Collector::default(),
+            deleted: Collector::default(),
+            once: Collector::default(),
+        }
+    }
+
+    /// Goes on from what is known.
+    pub(super) fn of(checked: &Checked) -> Self {
+        let matches = Collector::of(&checked.matches);
+        let mut board = Self::new(1);
+        match &checked.broken {
+            Broken::Few(places) => places.iter().for_each(|&at| board.broken.add(at)),
+            Broken::All(_) => board.broken = matches.clone(),
+            &Broken::Many(count) => board.many_broken = Some(count),
+        }
+        if let Some(changed) = &checked.changed {
+            board.deleted = Collector::of(&changed.deleted);
+            board.struck = Collector::of(&changed.listed);
+            board.once = board.struck.clone();
+            board.struck.keep_only(&board.deleted);
+            board.once.leave_out(&board.deleted);
+            board.once.leave_out(&matches);
+            board.once.join(&Collector::of(&changed.hidden));
+        }
+        board.matches = matches;
+        board.density = checked.density.clone();
+        board.too_large = checked.too_large.to_vec();
+        board
+    }
+
+    /// The record at `position` matches.
+    #[inline]
+    pub(super) fn add_match(&mut self, position: u32, start: u64, is_broken: bool) {
+        self.matches.add(position);
+        self.density.add(start);
+        if is_broken {
+            match &mut self.many_broken {
+                Some(count) => *count += 1,
+                None => self.broken.add(position),
+            }
+        }
+    }
+
+    /// Takes in what a test says of a record that is not marked deleted.
+    #[inline]
+    pub(super) fn add(&mut self, position: u32, start: u64, said: Said) {
+        match said {
+            Said::No => {}
+            Said::Match { is_broken } => self.add_match(position, start, is_broken),
+            Said::TooLarge => self.too_large.push(position),
+        }
+    }
+
+    /// Takes in a record with its pending changes.
+    pub(super) fn put(&mut self, position: u32, start: u64, seen: Seen) {
+        if !seen.is_deleted {
+            self.add(position, start, seen.said);
+            return;
+        }
+        self.deleted.add(position);
+        if seen.matches() {
+            self.struck.add(position);
+        }
+    }
+
+    /// Whether the text that was counted must tell if this match is a broken record.
+    pub(super) fn asks_if_broken(&self, position: u32) -> bool {
+        self.many_broken.is_some() && self.matches.has(position)
+    }
+
+    /// Takes out what is known of a record. `was_broken` is asked for only when
+    /// [`asks_if_broken`](Self::asks_if_broken) says so.
+    pub(super) fn take_out(&mut self, position: u32, start: u64, was_broken: bool) {
+        if self.matches.remove(position) {
+            self.density.remove(start);
+        }
+        self.broken.remove(position);
+        if let (Some(count), true) = (&mut self.many_broken, was_broken) {
+            *count -= 1;
+        }
+        self.too_large.retain(|&at| at != position);
+        self.struck.remove(position);
+        self.deleted.remove(position);
+    }
+
+    /// Whether a record matched when it was counted, marked deleted or not.
+    pub(super) fn has_matched(&self, position: u32) -> bool {
+        self.matches.has(position) || self.struck.has(position)
+    }
+
+    /// What is kept of the chunk with so many records.
+    pub(super) fn finish(self, span: Span, records: u32) -> Checked {
+        let Self {
+            matches,
+            mut density,
+            mut too_large,
+            broken,
+            many_broken,
+            struck,
+            deleted,
+            mut once,
+        } = self;
+        density.shrink();
+        too_large.sort_unstable();
+        let matched = matches.count();
+        let broken = match many_broken {
+            Some(count) if count == matched && count > 0 => Broken::All(count),
+            Some(count) if count > 0 => Broken::Many(count),
+            None if broken.count() == matched && matched > 0 => Broken::All(matched),
+            None if broken.count() as usize > BROKEN_PLACES_MAX => Broken::Many(broken.count()),
+            _ => Broken::Few(broken.finish(records).from(0).collect()),
+        };
+        once.leave_out(&matches);
+        once.leave_out(&struck);
+        let changed = (deleted.count() > 0 || once.count() > 0).then(|| {
+            let has_kept = once.count() > 0;
+            let mut hidden = once.clone();
+            hidden.keep_only(&deleted);
+            let mut listed = once;
+            listed.leave_out(&deleted);
+            listed.join(&matches);
+            listed.join(&struck);
+            Box::new(Changed {
+                listed_count: listed.count(),
+                listed: listed.finish(records),
+                deleted_count: deleted.count(),
+                deleted: deleted.finish(records),
+                hidden: hidden.finish(records),
+                has_kept,
+            })
+        });
+        Checked {
+            span,
+            records,
+            matched,
+            matches: matches.finish(records),
+            too_large: too_large.into(),
+            broken,
+            density,
+            open_end: None,
+            is_answered: false,
+            changed,
+        }
+    }
+}

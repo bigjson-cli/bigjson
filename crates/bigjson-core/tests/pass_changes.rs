@@ -1,0 +1,1389 @@
+//! A pass over records with pending changes, and what the next pass takes over of it
+//! (design spec, section 8, "The pass", and section 10).
+//!
+//! The changes are a map of texts, so nothing here depends on the list of changes.
+
+#[allow(dead_code, reason = "a part is enough here")]
+mod ordered_support;
+mod pass_support;
+
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+use std::{env, fs, thread};
+
+use bigjson_core::cancel::Cancel;
+use bigjson_core::container::{Chunk, Container, Direction, End, Place, Record, Walk};
+use bigjson_core::error::{Error, ErrorCode};
+use bigjson_core::jsonl::Lines;
+use bigjson_core::limits::{LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE, MIB};
+use bigjson_core::overlay::{Inserted, Laid, Look, Marks, Now};
+use bigjson_core::pass::{
+    Answered, Candidate, Count, Filtered, Passes, Question, RecordTest, Verdict,
+};
+use bigjson_core::rows::{RowOf, RowPlace, RowSearch};
+use bigjson_core::save::Matching;
+use bigjson_core::source::{Identity, ReadAt};
+use bigjson_core::truth::Truth;
+use ordered_support::{Cut, document, lines, lock};
+use pass_support::changes::{Act, Change, Once, World, assert_counts, follow, follow_with};
+use pass_support::{ByCondition, PATIENCE, wait_until_done, workers};
+
+const IN_A_CHUNK: usize = 8;
+
+// ------------------------------------------------------------------ the tools
+
+/// Finds the texts with an `x`, and writes down each text that it gets.
+#[derive(Default)]
+struct Notes {
+    texts: Mutex<Vec<String>>,
+    /// Shut: who comes with a text waits.
+    is_shut: Mutex<bool>,
+    opened: Condvar,
+    waiting: AtomicUsize,
+    /// What `cannot_match` says.
+    passes_over: AtomicBool,
+}
+
+impl Notes {
+    fn take(&self) -> Vec<String> {
+        let mut texts = std::mem::take(&mut *lock(&self.texts));
+        texts.sort_unstable();
+        texts
+    }
+
+    fn shut(&self) {
+        *lock(&self.is_shut) = true;
+    }
+
+    fn open(&self) {
+        *lock(&self.is_shut) = false;
+        self.opened.notify_all();
+    }
+
+    fn wait_for_one(&self) {
+        wait_until("one before the gate", || {
+            self.waiting.load(Ordering::SeqCst) > 0
+        });
+    }
+}
+
+impl RecordTest for Notes {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        let text = record.text.expect("it is small");
+        let is_shut = lock(&self.is_shut);
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let waited = (self.opened).wait_timeout_while(is_shut, PATIENCE, |is_shut| *is_shut);
+        let (is_shut, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+        drop(is_shut);
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+        assert!(!waited.timed_out(), "nobody opened the gate");
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        lock(&self.texts).push(String::from_utf8_lossy(text).into_owned());
+        Ok(Verdict {
+            truth: text.contains(&b'x').into(),
+            valid: None,
+        })
+    }
+
+    fn cannot_match(&self, _: &[u8]) -> bool {
+        self.passes_over.load(Ordering::SeqCst)
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+/// Bytes that write down where they are read.
+#[derive(Clone, Default)]
+struct Reads(Arc<Vec<u8>>, Arc<Mutex<Vec<(u64, usize)>>>);
+
+impl Reads {
+    fn take(&self) -> Vec<(u64, usize)> {
+        let mut reads = std::mem::take(&mut *lock(&self.1));
+        reads.sort_unstable();
+        reads
+    }
+}
+
+impl ReadAt for Reads {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        lock(&self.1).push((offset, buffer.len()));
+        self.0.read_at(offset, buffer)
+    }
+}
+
+#[track_caller]
+fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !is_so() {
+        assert!(started.elapsed() < PATIENCE, "waited too long for: {what}");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// `"x7"` when it matches, `"a7"` when not.
+fn text(is_match: bool, number: usize) -> String {
+    format!("\"{}{number}\"", if is_match { 'x' } else { 'a' })
+}
+
+/// So many records on lines, in chunks of [`IN_A_CHUNK`].
+fn file(records: usize, matches: impl Fn(usize) -> bool) -> (Arc<Cut>, Reads) {
+    let all = (0..records).map(|number| text(matches(number), number) + "\n");
+    let bytes = all.collect::<String>().into_bytes();
+    let reads = Reads(Arc::new(bytes.clone()), Arc::default());
+    let cut = Cut::new(lines(bytes), IN_A_CHUNK).reads(reads.clone());
+    (Arc::new(cut), reads)
+}
+
+fn world(cut: &Arc<Cut>) -> World {
+    World::new(&(Arc::clone(cut) as Arc<dyn Container>))
+}
+
+fn open_over(
+    passes: &Arc<Passes>,
+    world: &World,
+    test: &Arc<impl RecordTest + 'static>,
+) -> Filtered {
+    open_laid(passes, world, test, world.laid())
+}
+
+fn open_laid(
+    passes: &Arc<Passes>,
+    world: &World,
+    test: &Arc<impl RecordTest + 'static>,
+    laid: Arc<dyn Laid>,
+) -> Filtered {
+    let question = Question {
+        name: "the test",
+        test: Arc::clone(test) as Arc<dyn RecordTest>,
+        laid,
+        rev: world.rev,
+        focus: 0,
+    };
+    passes.open_over(&world.container, question, Arc::new(|| ()))
+}
+
+/// The numbers of the records of the file that a view lists, and whether each is only kept.
+fn listed(filtered: &Filtered, world: &World) -> Vec<(usize, bool)> {
+    let from = RowPlace::File(Place::Offset(0));
+    let search = RowSearch::new(filtered, from, Direction::Forward, true);
+    let mut search = search.expect("a place in the file");
+    let started = Instant::now();
+    let mut all = Vec::new();
+    loop {
+        let found = search.next(1_000, &Cancel::new()).expect("it reads");
+        for row in found.rows {
+            if let RowOf::File(record) = row.of {
+                all.push((number_of(world, &record), row.is_kept));
+            }
+        }
+        match found.end {
+            End::End => return all,
+            End::More => {}
+            End::Pending => thread::sleep(Duration::from_millis(1)),
+        }
+        assert!(started.elapsed() < PATIENCE, "the search does not end");
+    }
+}
+
+fn number_of(world: &World, record: &Record) -> usize {
+    let at = world.starts.binary_search(&record.start);
+    at.expect("a record starts there")
+}
+
+/// The numbers of those that an export writes.
+fn in_order(filtered: &Filtered, world: &World) -> Vec<usize> {
+    let mut all = filtered.in_order();
+    let mut found = Vec::new();
+    while let Some(records) = all.next(&Cancel::new()).expect("it reads") {
+        found.extend(records.iter().map(|record| number_of(world, record)));
+    }
+    found
+}
+
+fn numbers(count: &Count) -> (u64, u64, Option<u64>) {
+    (count.matched, count.checked, count.total)
+}
+
+/// Compares a count with a loop over all records.
+#[track_caller]
+fn assert_model(filtered: &Filtered, world: &World, test: &dyn RecordTest) {
+    let count = wait_until_done(filtered);
+    let shown = world.shown(test, &mut Once::default());
+    assert_counts(&count, &shown, world.container.extent().span);
+}
+
+fn set(number: usize, is_match: bool) -> Act {
+    Act::Set(number, text(is_match, 1_000 + number).into_bytes())
+}
+
+// ----------------------------------------------------- 1. a pass over changes
+
+#[test]
+fn touched_records_are_tested_as_they_look() {
+    let (cut, _) = file(20, |number| [2, 5, 9].contains(&number));
+    let mut world = world(&cut);
+    world.act([
+        set(3, true),
+        set(5, false),
+        Act::Delete(2),
+        Act::Delete(7),
+        Act::Insert(Some(0), b"\"x\"".to_vec()),
+        Act::Insert(None, b"\"a\"".to_vec()),
+        // A broken one that matches.
+        Act::Insert(Some(19), b"{x".to_vec()),
+        Act::Set(17, b"[x".to_vec()),
+    ]);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let filtered = open_over(&passes, &world, &test);
+    let count = wait_until_done(&filtered);
+    // 3, 9, 17 and two new ones. 20 records, 2 deleted, 3 new.
+    assert_eq!(numbers(&count), (5, 21, Some(21)));
+    assert_eq!((count.broken, count.too_large), (2, 0));
+    assert!((count.share - 1.0).abs() < 1e-9);
+    // The filter was applied after the changes, so nothing is kept.
+    let expected = [2, 3, 9, 17].map(|number| (number, false));
+    assert_eq!(listed(&filtered, &world), expected);
+    assert_eq!(in_order(&filtered, &world), [3, 9, 17]);
+    assert_model(&filtered, &world, &Notes::default());
+}
+
+/// The skipping of texts knows only the file.
+#[test]
+fn skipping_never_hides_an_edit() {
+    let (cut, _) = file(40, |_| false);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(ByCondition(
+        bigjson_core::cond::compile("\"needle\"").expect("it compiles"),
+    ));
+    let notes = Arc::new(Notes::default());
+    // Whatever it says of the text, an edited record is tested.
+    notes.passes_over.store(true, Ordering::SeqCst);
+    let before = (
+        open_over(&passes, &world, &test),
+        Passes::new(),
+        world.laid(),
+    );
+    assert_eq!(wait_until_done(&before.0).matched, 0);
+    let change = world.act([Act::Set(11, b"\"the needle x\"".to_vec())]);
+    // By a new pass, and by one that goes on.
+    let _more = workers(&before.1, 1);
+    for filtered in [
+        follow(&before.0, &change),
+        open_over(&before.1, &world, &notes),
+    ] {
+        assert_eq!(wait_until_done(&filtered).matched, 1);
+        assert_eq!(listed(&filtered, &world), [(11, false)]);
+    }
+    assert_eq!(notes.take(), ["\"the needle x\""]);
+}
+
+/// Knows what each record of the file is without reading it.
+struct FromAnIndex {
+    test: Arc<Notes>,
+    starts: Arc<Vec<u64>>,
+    matches: fn(usize) -> bool,
+}
+
+impl RecordTest for FromAnIndex {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        self.test.test(record, cancel)
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+
+    fn whole_chunk(
+        &self,
+        _: &dyn Container,
+        chunk: &Chunk,
+        _: Walk<'_>,
+    ) -> Result<Option<Answered>, Error> {
+        let mut answered = Answered::default();
+        let (mut matches, mut all) = (0, 0);
+        for (number, &start) in self.starts.iter().enumerate() {
+            if chunk.span.contains(start) {
+                let bit = 1 << answered.starts.len();
+                all |= bit;
+                matches |= if (self.matches)(number) { bit } else { 0 };
+                answered.starts.push(start);
+            }
+        }
+        answered.records = answered.starts.len() as u32;
+        answered.matches = vec![matches];
+        answered.open = vec![0];
+        answered.valid = vec![all];
+        Ok(Some(answered))
+    }
+}
+
+#[test]
+fn an_index_answers_for_the_rest() {
+    let matches = |number: usize| number.is_multiple_of(3);
+    let (cut, reads) = file(200, matches);
+    let mut world = world(&cut);
+    // Their texts are those of the file, so they are read there. One matches.
+    let touched = [30, 31, 150];
+    world.act(touched.map(Act::Delete));
+    world.act([Act::Insert(Some(4), b"\"x\"".to_vec())]);
+    let test = Arc::new(FromAnIndex {
+        test: Arc::default(),
+        starts: Arc::clone(&world.starts),
+        matches,
+    });
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    reads.take();
+    let with = open_over(&passes, &world, &test);
+    let found = wait_until_done(&with);
+    let expected: Vec<(u64, usize)> = touched
+        .map(|number| (world.starts[number], text(false, number).len()))
+        .into();
+    assert_eq!(reads.take(), expected);
+    assert!((found.from_index - 1.0).abs() < 1e-9);
+    let plain = Passes::new();
+    let _more = workers(&plain, 2);
+    let without = open_over(&plain, &world, &Arc::new(Notes::default()));
+    let mut expected = wait_until_done(&without);
+    (expected.elapsed, expected.from_index) = (found.elapsed, found.from_index);
+    assert_eq!(found, expected);
+    assert_eq!(listed(&with, &world), listed(&without, &world));
+    // An edit does not ask the index again, and reads one more.
+    reads.take();
+    let change = world.act([Act::Delete(60)]);
+    let after = follow(&with, &change);
+    let count = wait_until_done(&after);
+    assert_eq!(count.matched, found.matched - 1);
+    assert!((count.from_index - 1.0).abs() < 1e-9);
+    let read = (world.starts[60], text(true, 60).len());
+    assert_eq!(reads.take(), [read]);
+}
+
+#[test]
+fn every_record_is_asked_in_one_place() {
+    let (cut, _) = file(16, |_| true);
+    let mut world = world(&cut);
+    world.act([
+        set(3, false),
+        Act::Delete(4),
+        Act::Insert(Some(7), b"\"new\"".to_vec()),
+    ]);
+    let passes = Passes::new();
+    let test = Arc::new(Notes::default());
+    let mut all: Vec<String> = (0..16).map(|number| text(true, number)).collect();
+    all[3] = text(false, 1_003);
+    all.push("\"new\"".to_owned());
+    let sorted = |all: &[String]| {
+        let mut all = all.to_vec();
+        all.sort_unstable();
+        all
+    };
+    let first = open_over(&passes, &world, &test);
+    // Nobody has tested anything when this change comes. The old text tells whether the
+    // record is kept, so the next pass gives it as well.
+    let change = world.act([set(9, false)]);
+    let second = follow(&first, &change);
+    drop(first);
+    let _workers = workers(&passes, 2);
+    wait_until_done(&second);
+    let old = std::mem::replace(&mut all[9], text(false, 1_009));
+    assert_eq!(test.take(), sorted(&[all.clone(), vec![old]].concat()));
+    // And then only what is edited.
+    let change = world.act([set(10, true), Act::SetNew(0, b"\"newer\"".to_vec())]);
+    let third = follow(&second, &change);
+    wait_until_done(&third);
+    assert_eq!(test.take(), ["\"newer\"".to_owned(), text(true, 1_010)]);
+    assert_model(&third, &world, &Notes::default());
+}
+
+/// Steps come faster than the pass. What is taken out of the numbers is what was put in, and
+/// not what stood there just before.
+#[test]
+fn the_old_text_is_the_one_that_was_counted() {
+    // More broken matches in the chunk than places are kept for, so the text must tell.
+    let broken = |number: usize| if number < 10 { "x\n" } else { "\"x\"\n" };
+    let bytes: String = (0..12).map(broken).collect();
+    let cut = Arc::new(Cut::new(lines(bytes), 12));
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let mut view = open_over(&passes, &world, &test);
+    let count = wait_until_done(&view);
+    assert_eq!((count.matched, count.broken), (12, 10));
+    test.take();
+    world.take_asked();
+    test.shut();
+    for step in [
+        vec![Act::Set(3, b"\"x one\"".to_vec())],
+        vec![
+            Act::Set(5, b"\"a\"".to_vec()),
+            Act::Set(3, b"x two".to_vec()),
+        ],
+        vec![Act::Set(3, b"\"x three\"".to_vec())],
+    ] {
+        let change = world.act(step);
+        view = follow(&view, &change);
+        test.wait_for_one();
+    }
+    // The records of the first moment are in the numbers until then.
+    let count = view.count();
+    assert!(!count.done);
+    assert_eq!((count.matched, count.broken), (12, 10));
+    world.take_asked();
+    test.open();
+    let count = wait_until_done(&view);
+    assert_eq!((count.matched, count.broken), (11, 8));
+    assert_eq!(test.take(), ["\"a\"", "\"x three\""]);
+    assert_model(&view, &world, &Notes::default());
+    let asked = world.take_asked();
+    let of_old = |number: usize| asked.contains(&(0, world.starts[number]));
+    assert!(of_old(5), "{asked:?}");
+    let between = asked.iter().filter(|(rev, _)| [1, 2].contains(rev));
+    assert_eq!(between.count(), 0, "{asked:?}");
+}
+
+#[test]
+fn a_deleted_match_is_listed_and_not_counted() {
+    let (cut, _) = file(30, |number| number % 10 == 1);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(Notes::default());
+    let before = open_over(&passes, &world, &test);
+    wait_until_done(&before);
+    let after = follow(&before, &world.act([Act::Delete(11), Act::Delete(12)]));
+    assert_eq!(numbers(&wait_until_done(&after)), (2, 28, Some(28)));
+    let expected = [1, 11, 21].map(|number| (number, false));
+    assert_eq!(listed(&after, &world), expected);
+    assert_eq!(in_order(&after, &world), [1, 21]);
+}
+
+/// Inserted and deleted records before it do not move the number of a line.
+#[test]
+fn the_number_of_a_changed_line_is_known() {
+    let (cut, _) = file(40, |_| false);
+    let mut world = world(&cut);
+    world.act([
+        Act::Insert(None, b"1".to_vec()),
+        Act::Delete(0),
+        set(17, true),
+    ]);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(ByCondition(
+        bigjson_core::cond::compile("$line == 18 or $line == 30").expect("it compiles"),
+    ));
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    assert_eq!(listed(&first, &world), [(17, false), (29, false)]);
+    // A new one has none, so it cannot match.
+    let change = world.act([
+        set(29, true),
+        set(18, true),
+        Act::Insert(Some(3), b"1".to_vec()),
+    ]);
+    let second = follow(&first, &change);
+    assert_eq!(numbers(&wait_until_done(&second)), (2, 41, Some(41)));
+    assert_eq!(listed(&second, &world), [(17, false), (29, false)]);
+}
+
+#[test]
+fn a_renamed_member_has_its_new_name() {
+    let members = (0..40).map(|number| format!("\"k\\u0065y{number}\": {number}"));
+    let text = format!("{{{}}}", members.collect::<Vec<_>>().join(", "));
+    let cut = Arc::new(Cut::new(document(text), IN_A_CHUNK));
+    let mut world = world(&cut);
+    world.act([Act::Rename(3, "other".to_owned())]);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let condition = "$key == \"key7\" or $key == \"other\" or . == 100";
+    let test = Arc::new(ByCondition(
+        bigjson_core::cond::compile(condition).expect("it compiles"),
+    ));
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    assert_eq!(listed(&first, &world), [(3, false), (7, false)]);
+    // One by one, and so many that the chunk is walked. The value of 7 is another one, and
+    // it has its name still.
+    let few = world.act([
+        Act::Set(7, b"1".to_vec()),
+        Act::Rename(3, "third".to_owned()),
+        Act::Rename(20, "other".to_owned()),
+    ]);
+    let second = follow(&first, &few);
+    wait_until_done(&second);
+    let expected = [(3, true), (7, false), (20, false)];
+    assert_eq!(listed(&second, &world), expected);
+}
+
+/// More than 64 records of one chunk are read in one walk.
+#[test]
+fn a_chunk_with_many_changes_is_walked() {
+    for is_object in [false, true] {
+        let value = |number: usize| text(number.is_multiple_of(2), number);
+        let text = if is_object {
+            let members = (0..300).map(|number| format!("\"key{number}\":{}", value(number)));
+            format!("{{{}}}", members.collect::<Vec<_>>().join(","))
+        } else {
+            format!("[{}]", (0..300).map(value).collect::<Vec<_>>().join(","))
+        };
+        let cut = Arc::new(Cut::new(document(text), 150));
+        let mut world = world(&cut);
+        let passes = Passes::new();
+        let _workers = workers(&passes, 2);
+        let test = Arc::new(Notes::default());
+        let first = open_over(&passes, &world, &test);
+        wait_until_done(&first);
+        lock(&cut.walked).clear();
+        test.take();
+        let change = world.act((10..110).map(|number| set(number, number.is_multiple_of(3))));
+        let second = follow(&first, &change);
+        wait_until_done(&second);
+        assert_eq!(*lock(&cut.walked), [0]);
+        assert_eq!(test.take().len(), 100);
+        assert_model(&second, &world, &Notes::default());
+        let is_listed = |&number: &usize| {
+            number.is_multiple_of(2) || ((10..110).contains(&number) && number.is_multiple_of(3))
+        };
+        let expected: Vec<usize> = (0..300).filter(is_listed).collect();
+        let found = listed(&second, &world);
+        assert!(found.iter().map(|one| one.0).eq(expected));
+        let is_kept = |number: usize| (10..110).contains(&number) && !number.is_multiple_of(3);
+        assert!(found.iter().all(|&(number, kept)| kept == is_kept(number)));
+    }
+}
+
+/// Pending changes with one fault.
+struct Faulty {
+    inner: Arc<dyn Laid>,
+    fault: fn(Look) -> Option<Error>,
+}
+
+impl Laid for Faulty {
+    fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    fn marks(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+        self.inner.marks(chunk, cancel)
+    }
+
+    fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error> {
+        let now = self.inner.now(record, look, cancel)?;
+        match (self.fault)(look).filter(|_| now.is_some()) {
+            Some(error) => Err(error),
+            None => Ok(now),
+        }
+    }
+
+    fn inserted(&self) -> &[Inserted] {
+        self.inner.inserted()
+    }
+
+    fn deleted(&self) -> u64 {
+        self.inner.deleted()
+    }
+}
+
+#[test]
+fn a_record_with_too_many_changes_is_too_large() {
+    let (cut, _) = file(20, |number| number == 4);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(ByCondition(
+        bigjson_core::cond::compile(". contains \"x\" or $bytes == 9").expect("it compiles"),
+    ));
+    let first = open_over(&passes, &world, &test);
+    assert_eq!(wait_until_done(&first).matched, 1);
+    let mut change = world.act([
+        Act::Set(4, b"\"x\"".to_vec()),
+        Act::Set(5, b"\"1234567\"".to_vec()),
+    ]);
+    change.laid = Arc::new(Faulty {
+        inner: change.laid,
+        fault: |look| {
+            let error = Error::TooLarge { bytes: 2, limit: 1 };
+            (look == Look::Whole).then_some(error)
+        },
+    });
+    let new = Passes::new();
+    let _more = workers(&new, 1);
+    let second = follow(&first, &change);
+    for filtered in [
+        &second,
+        &open_laid(&new, &world, &test, Arc::clone(&change.laid)),
+    ] {
+        let count = wait_until_done(filtered);
+        // The size of the second one is known.
+        assert_eq!((count.matched, count.too_large), (1, 1));
+        assert_eq!(filtered.freeze().expect("it is done").count(), 1);
+    }
+    // It was only a state in between.
+    let third = follow(&second, &world.act([Act::Revert(4), Act::Revert(5)]));
+    let count = wait_until_done(&third);
+    assert_eq!((count.matched, count.too_large), (1, 0));
+}
+
+#[test]
+fn a_change_that_cannot_be_read_ends_the_pass() {
+    let (cut, _) = file(20, |_| false);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let first = open_over(&passes, &world, &Arc::new(Notes::default()));
+    wait_until_done(&first);
+    let mut change = world.act([set(4, true)]);
+    change.laid = Arc::new(Faulty {
+        inner: change.laid,
+        fault: |_| Some(Error::Changed),
+    });
+    let second = follow(&first, &change);
+    wait_until("the failure", || second.failure().is_some());
+    // The next one does not know what the records are either.
+    let third = follow(&second, &world.act([set(4, false)]));
+    for failed in [&second, &third] {
+        let failure = failed.failure().expect("it has failed");
+        assert_eq!(failure.code(), ErrorCode::Changed);
+        assert!(!failed.count().done);
+        assert!(failed.freeze().is_none());
+    }
+    assert!(first.failure().is_none());
+}
+
+/// Counts who has a long text in memory, and holds them until nobody comes any more.
+#[derive(Default)]
+struct LongOnes {
+    inside: AtomicUsize,
+    most: AtomicUsize,
+}
+
+impl RecordTest for LongOnes {
+    fn test(&self, record: &Candidate<'_>, _: &Cancel) -> Result<Verdict, Error> {
+        let text = record.text.expect("it is read");
+        if text.len() as u64 > MIB {
+            let now = self.inside.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            // Longer than a thread needs to come with the next one.
+            thread::sleep(Duration::from_millis(30));
+            self.inside.fetch_sub(1, Ordering::SeqCst);
+        }
+        Ok(Verdict {
+            truth: (text[1] == b'x').into(),
+            valid: Some(true),
+        })
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+/// Changed texts are among the few long ones, in whatever way they come: from a long record,
+/// from a short one, when a chunk is walked and when a record is picked.
+#[test]
+fn long_changed_records_have_a_place() {
+    let text = |letter: char, mib: u64, more: u64| {
+        let length = mib * MIB + more;
+        format!("\"{}\"", String::from(letter).repeat(length as usize)).into_bytes()
+    };
+    for in_file in [10, 3 * MIB, LONG_RECORD_ABOVE_BYTES + 10] {
+        let mut bytes = Vec::new();
+        for _ in 0..8 {
+            bytes.extend(text('a', 0, in_file));
+            bytes.push(b'\n');
+        }
+        let container: Arc<dyn Container> = if in_file == 10 {
+            Arc::new(Cut::new(lines(bytes), 1))
+        } else {
+            lines(bytes)
+        };
+        let mut world = World::new(&container);
+        let change =
+            world.act((0..8).map(|at| Act::Set(at, text('x', 1 + 4 * (at as u64 % 2), 9))));
+        let new = Passes::new();
+        let old = Passes::new();
+        let test = Arc::new(LongOnes::default());
+        let _workers = (workers(&new, 8), workers(&old, 8));
+        let walked = open_over(&new, &world, &test);
+        assert_eq!(wait_until_done(&walked).matched, 8);
+        let most = test.most.swap(0, Ordering::SeqCst);
+        assert!((1..=LONG_RECORDS_AT_ONCE).contains(&most), "{most} at once");
+        let mut before = World::new(&container);
+        let first = open_over(&old, &before, &test);
+        assert_eq!(wait_until_done(&first).matched, 0);
+        test.most.store(0, Ordering::SeqCst);
+        before.act([]);
+        assert_eq!(wait_until_done(&follow(&first, &change)).matched, 8);
+        let most = test.most.load(Ordering::SeqCst);
+        assert!((1..=LONG_RECORDS_AT_ONCE).contains(&most), "{most} at once");
+    }
+}
+
+// ---------------------------------------------------------- 2. after a change
+
+#[test]
+fn one_edit_reads_one_record() {
+    let (cut, reads) = file(8_000, |number| number.is_multiple_of(5));
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let test = Arc::new(Notes::default());
+    let mut view = open_over(&passes, &world, &test);
+    let before = wait_until_done(&view);
+    assert_eq!(before.matched, 1_600);
+    test.take();
+    for (act, matched, tested) in [
+        (set(4_001, true), 1_601, text(true, 5_001)),
+        (Act::Delete(5), 1_600, text(true, 5)),
+        (
+            Act::Insert(Some(70), b"\"new x\"".to_vec()),
+            1_601,
+            "\"new x\"".to_owned(),
+        ),
+    ] {
+        reads.take();
+        let change = world.act([act]);
+        // Whoever asks when there is news gets a count that is done.
+        let (next, told) = (Arc::new(OnceLock::new()), Arc::new(Mutex::new(Vec::new())));
+        let news = {
+            let (next, told) = (Arc::clone(&next), Arc::clone(&told));
+            move || {
+                let is_done = next.get().map(|next: &Filtered| next.count().done);
+                lock(&told).push(is_done);
+            }
+        };
+        let shut = lock(&test.is_shut);
+        let after = follow_with(&view, &change, false, Arc::new(news));
+        assert!(next.set(after).is_ok());
+        let after = next.get().expect("it is there");
+        // Meanwhile the numbers are those of before.
+        let count = after.count();
+        assert!(!count.done && count.share < 1.0);
+        drop(shut);
+        wait_until("the news", || !lock(&told).is_empty());
+        let count = after.count();
+        assert!(count.done);
+        assert_eq!(count.matched, matched);
+        assert!(lock(&told).iter().all(|told| *told == Some(true)));
+        assert_eq!(test.take(), [tested]);
+        let in_file = reads.take();
+        assert!(in_file.len() <= 1, "{in_file:?}");
+        assert_model(after, &world, &Notes::default());
+        reads.take();
+        view = follow(after, &world.act([]));
+        wait_until_done(&view);
+        assert_eq!((test.take().len(), reads.take().len()), (0, 0));
+    }
+}
+
+/// Until a thread has looked at a change, the numbers are those of before it. They still fit
+/// each other.
+#[test]
+fn no_more_is_checked_than_there_is() {
+    let (cut, _) = file(16, |_| true);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let workers = workers(&passes, 1);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    // Nobody looks at anything from here on.
+    drop(workers);
+    let second = follow(&first, &world.act([Act::Delete(1), Act::Delete(9)]));
+    let count = second.count();
+    assert_eq!(
+        (count.checked, count.total, count.done),
+        (14, Some(14), false)
+    );
+}
+
+#[test]
+fn one_edit_after_a_large_one() {
+    const RECORDS: usize = 100_000;
+    let (cut, _) = file(RECORDS, |number| number.is_multiple_of(2));
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    test.take();
+    let all = world.act((0..RECORDS).map(|number| set(number, number.is_multiple_of(4))));
+    let bulk = follow(&first, &all);
+    let count = wait_until_done(&bulk);
+    assert_eq!(count.matched, RECORDS as u64 / 4);
+    assert_eq!(test.take().len(), RECORDS);
+    let state = world.state.clone();
+    let one = follow(&bulk, &world.act([set(777, true)]));
+    assert_eq!(wait_until_done(&one).matched, count.matched + 1);
+    assert_eq!(test.take(), [text(true, 1_777)]);
+    let undone = follow(&one, &world.go_to(state));
+    assert_eq!(wait_until_done(&undone).matched, count.matched);
+    assert_eq!(test.take(), [text(false, 1_777)]);
+}
+
+#[test]
+fn an_edit_while_counting() {
+    let (cut, _) = file(8_000, |number| number.is_multiple_of(5));
+    cut.set_known(10);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until("ten chunks", || first.count().checked == 80);
+    // One of the first ten chunks, and two later ones. The last one was a match.
+    let change = world.act([set(33, true), set(4_001, true), set(6_000, false)]);
+    let second = follow(&first, &change);
+    drop(first);
+    wait_until("the first edit", || second.count().matched == 17);
+    cut.set_known(1_000);
+    assert_model(&second, &world, &Notes::default());
+    let texts = test.take();
+    let mut expected: Vec<String> = (0..8_000_usize)
+        .map(|number| text(number.is_multiple_of(5), number))
+        .collect();
+    expected[4_001] = text(true, 5_001);
+    // Whether it is kept is told by its old text.
+    expected.extend([text(true, 1_033), text(false, 7_000)]);
+    expected.sort_unstable();
+    assert_eq!(texts, expected);
+    assert!(listed(&second, &world).contains(&(6_000, true)));
+}
+
+#[test]
+fn a_bulk_change_reads_its_set() {
+    let (cut, _) = file(8_000, |number| number.is_multiple_of(5));
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    test.take();
+    lock(&cut.walked).clear();
+    let chunks = (3..1_000).step_by(10);
+    let records = |chunk: usize| 8 * chunk..8 * chunk + 8;
+    let change = world.act(chunks.clone().flat_map(records).map(|at| set(at, true)));
+    let second = follow(&first, &change);
+    assert_model(&second, &world, &Notes::default());
+    let looked: BTreeSet<u64> = [&cut.walked, &cut.picked]
+        .into_iter()
+        .flat_map(|chunks| std::mem::take(&mut *lock(chunks)))
+        .collect();
+    assert!(looked.into_iter().eq(chunks.map(|chunk| chunk as u64)));
+    assert_eq!(test.take().len(), 800);
+}
+
+#[test]
+fn what_was_listed_stays() {
+    let (cut, _) = file(80, |number| number.is_multiple_of(4));
+    // Nobody has looked at the last chunks when the changes come.
+    cut.set_known(5);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until("five chunks", || first.count().checked == 40);
+    let second = follow(
+        &first,
+        &world.act([set(4, false), set(5, false), set(72, false)]),
+    );
+    let many = (8..32).chain(41..50).map(|number| set(number, false));
+    let third = follow(&second, &world.act(many));
+    drop((first, second));
+    cut.set_known(10);
+    let count = wait_until_done(&third);
+    let kept: Vec<usize> = listed(&third, &world)
+        .iter()
+        .filter(|one| one.1)
+        .map(|one| one.0)
+        .collect();
+    assert_eq!(kept, [4, 8, 12, 16, 20, 24, 28, 44, 48, 72]);
+    assert_eq!(count.matched, 10);
+    assert_model(&third, &world, &Notes::default());
+    // The export has none of them.
+    assert_eq!(in_order(&third, &world).len(), 10);
+}
+
+#[test]
+fn kept_ends() {
+    let (cut, _) = file(40, |number| number.is_multiple_of(4));
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    let start = world.state.clone();
+    let kept = |view: &Filtered, world: &World| -> Vec<usize> {
+        wait_until_done(view);
+        let listed = listed(view, world);
+        listed.iter().filter(|one| one.1).map(|one| one.0).collect()
+    };
+    let second = follow(
+        &first,
+        &world.act([set(4, false), set(8, false), set(9, true)]),
+    );
+    assert_eq!(kept(&second, &world), [4, 8]);
+    // It matches again.
+    let third = follow(&second, &world.act([set(4, true), set(9, false)]));
+    assert_eq!(kept(&third, &world), [8, 9]);
+    test.take();
+    // Applied again. Nothing is tested again for that.
+    let new = open_over(&passes, &world, &test);
+    assert!(kept(&new, &world).is_empty());
+    assert_eq!(numbers(&new.count()), numbers(&third.count()));
+    assert_eq!(kept(&third, &world), [8, 9]);
+    assert_eq!(test.take(), Vec::<String>::new());
+    // All changes are dropped: 9 is what it was, and not kept.
+    let settled = follow_with(&third, &world.go_to(start), true, Arc::new(|| ()));
+    assert!(kept(&settled, &world).is_empty());
+    assert_model(&settled, &world, &Notes::default());
+    // From there on it begins anew.
+    let last = follow(&settled, &world.act([set(12, false)]));
+    assert_eq!(kept(&last, &world), [12]);
+}
+
+/// All changes were dropped, and the next one came before anybody looked.
+#[test]
+fn what_is_kept_begins_with_the_discard() {
+    let (cut, _) = file(40, |number| number.is_multiple_of(4));
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let start = world.state.clone();
+    let gate = Arc::new(Notes::default());
+    let _workers = workers(&passes, 1);
+    let first = open_over(&passes, &world, &gate);
+    wait_until_done(&first);
+    let second = follow(
+        &first,
+        &world.act([set(4, false), set(5, true), set(8, false)]),
+    );
+    wait_until_done(&second);
+    gate.shut();
+    let settled = follow_with(&second, &world.go_to(start), true, Arc::new(|| ()));
+    gate.wait_for_one();
+    // 4 matched after the discard, 5 did not, and 9 never has.
+    let last = follow(
+        &settled,
+        &world.act([set(4, false), set(5, false), set(9, false)]),
+    );
+    drop((second, settled));
+    gate.open();
+    wait_until_done(&last);
+    let kept = listed(&last, &world);
+    let kept: Vec<_> = kept.iter().filter(|one| one.1).map(|one| one.0).collect();
+    assert_eq!(kept, [4]);
+    assert_model(&last, &world, &Notes::default());
+}
+
+#[test]
+fn a_deleted_record_is_never_kept() {
+    let (cut, _) = file(16, |number| number == 3);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(Notes::default());
+    let mut view = open_over(&passes, &world, &test);
+    wait_until_done(&view);
+    for (act, expected) in [
+        (set(3, false), vec![(3, true)]),
+        (Act::Delete(3), vec![]),
+        (set(9, false), vec![]),
+        (Act::Restore(3), vec![(3, true)]),
+        (Act::Delete(3), vec![]),
+        // Deleted, and its text matches again.
+        (set(3, true), vec![(3, false)]),
+        (Act::Restore(3), vec![(3, false)]),
+    ] {
+        view = follow(&view, &world.act([act.clone()]));
+        wait_until_done(&view);
+        assert_eq!(listed(&view, &world), expected, "after {act:?}");
+    }
+}
+
+#[test]
+fn an_export_goes_on_over_the_old_state() {
+    let (cut, _) = file(6_000, |_| true);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let laid = world.laid();
+    let old_state = Arc::downgrade(&laid);
+    let first = open_laid(&passes, &world, &test, laid);
+    let mut export = first.in_order();
+    let next = |export: &mut bigjson_core::pass::InOrder| {
+        let part = export.next(&Cancel::new()).expect("it reads");
+        part.map_or(0, |records| records.len())
+    };
+    let mut count = next(&mut export);
+    assert!((1..6_000).contains(&count));
+    // One ahead of it stops matching, and one is deleted.
+    let second = follow(&first, &world.act([set(5_000, false), Act::Delete(5_001)]));
+    drop(first);
+    assert_eq!(wait_until_done(&second).matched, 5_998);
+    assert!(old_state.upgrade().is_some());
+    loop {
+        match next(&mut export) {
+            0 => break,
+            more => count += more,
+        }
+    }
+    assert_eq!(count, 6_000);
+    drop(export);
+    wait_until("the end of the old pass", || old_state.upgrade().is_none());
+}
+
+fn grow(lines: &Lines, bytes: Vec<u8>) {
+    let identity = Identity {
+        size: bytes.len() as u64,
+        modified: SystemTime::UNIX_EPOCH,
+        head: [0; 32],
+        tail: [0; 32],
+    };
+    lines.grow(Arc::new(bytes), identity);
+}
+
+#[test]
+fn growth_and_an_edit() {
+    // The last chunk is not full, and what comes goes into it and behind it.
+    let line = |number: usize| format!("\"{}{number:01000}\"\n", ["x", "a"][number % 2]);
+    let all: Vec<String> = (0..12_000).map(line).collect();
+    let bytes = |records: usize| all[..records].concat().into_bytes();
+    for edits_first in [true, false] {
+        let lines = Arc::new(Lines::new(Arc::new(bytes(6_000)), 0, None));
+        let container = Arc::clone(&lines) as Arc<dyn Container>;
+        container.index(&Cancel::new()).expect("it reads");
+        let mut world = World::new(&container);
+        let passes = Passes::new();
+        let _workers = workers(&passes, 2);
+        let test = Arc::new(Notes::default());
+        let mut view = open_over(&passes, &world, &test);
+        wait_until_done(&view);
+        let mut has_grown = false;
+        for grows in [!edits_first, edits_first] {
+            if grows {
+                grow(&lines, bytes(12_000));
+                passes.grown(&container);
+                container.index(&Cancel::new()).expect("it reads");
+                world.look_again();
+                has_grown = true;
+            } else {
+                let mut acts = vec![set(5_998, false), Act::Delete(5_996), set(1, true)];
+                if has_grown {
+                    acts.push(set(6_000, false));
+                }
+                view = follow(&view, &world.act(acts));
+            }
+            assert_model(&view, &world, &Notes::default());
+        }
+        let kept: Vec<usize> = listed(&view, &world)
+            .iter()
+            .filter(|one| one.1)
+            .map(|one| one.0)
+            .collect();
+        let expected: &[usize] = if edits_first {
+            &[5_998]
+        } else {
+            &[5_998, 6_000]
+        };
+        assert_eq!(kept, expected);
+    }
+}
+
+#[test]
+fn two_views_share_a_pass() {
+    let (cut, _) = file(80, |number| number.is_multiple_of(4));
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let views = [(); 2].map(|()| open_over(&passes, &world, &test));
+    views.iter().for_each(|view| {
+        wait_until_done(view);
+    });
+    assert_eq!(test.take().len(), 80);
+    let change = world.act([set(4, false), Act::Insert(Some(1), b"\"x\"".to_vec())]);
+    let views = views.map(|view| follow(&view, &change));
+    for view in &views {
+        assert_model(view, &world, &Notes::default());
+    }
+    assert_eq!(test.take(), [text(false, 1_004), "\"x\"".to_owned()]);
+}
+
+#[test]
+fn what_is_kept_belongs_to_the_view() {
+    let (cut, _) = file(80, |number| number.is_multiple_of(4));
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let one = open_over(&passes, &world, &test);
+    wait_until_done(&one);
+    let one = follow(&one, &world.act([set(4, false)]));
+    let two = open_over(&passes, &world, &test);
+    let change = world.act([set(8, false)]);
+    let (one, two) = (follow(&one, &change), follow(&two, &change));
+    let kept = |view: &Filtered| {
+        assert_model(view, &world, &Notes::default());
+        let listed = listed(view, &world);
+        let kept = listed.iter().filter(|one| one.1).map(|one| one.0);
+        kept.collect::<Vec<_>>()
+    };
+    assert_eq!((kept(&one), kept(&two)), (vec![4, 8], vec![8]));
+}
+
+#[test]
+fn a_stopped_count_stays_stopped() {
+    let (cut, _) = file(800, |number| number.is_multiple_of(4));
+    cut.set_known(10);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until("ten chunks", || first.count().checked == 80);
+    first.stop_counting();
+    cut.set_known(100);
+    let mut view = follow(&first, &world.act([set(4, false)]));
+    // What was counted is put right, one by one and when much differs.
+    wait_until("the edit", || view.count().matched == 19);
+    view = follow(&view, &world.act((0..80).map(|number| set(number, true))));
+    wait_until("the bulk change", || view.count().matched == 80);
+    let count = view.count();
+    assert_eq!((count.checked, count.done), (80, false));
+    assert!(view.freeze().is_none());
+    // Another count begins only now, so the threads had time for a chunk of the first.
+    let other = passes.open(
+        &world.container,
+        "another",
+        Arc::new(Notes::default()),
+        0,
+        0,
+        Arc::new(|| ()),
+    );
+    wait_until_done(&other);
+    assert_eq!(view.count().checked, 80);
+    // A window still finds its records.
+    assert_eq!(listed(&view, &world).len(), 80 + 180);
+}
+
+#[test]
+fn new_records_are_not_tested_twice() {
+    let (cut, _) = file(8, |_| false);
+    let mut world = world(&cut);
+    let new = |number: usize| format!("\"new x{number:03}\"").into_bytes();
+    world.act((0..100).map(|number| Act::Insert(Some(3), new(number))));
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(Notes::default());
+    let first = open_over(&passes, &world, &test);
+    assert_eq!(numbers(&wait_until_done(&first)), (100, 108, Some(108)));
+    assert_eq!(test.take().len(), 108);
+    let second = follow(
+        &first,
+        &world.act([Act::SetNew(5, b"\"other\"".to_vec()), Act::DropNew(6)]),
+    );
+    let count = wait_until_done(&second);
+    assert_eq!(numbers(&count), (98, 107, Some(107)));
+    assert_eq!(count.density.iter().sum::<u64>(), 98);
+    assert_eq!(test.take(), ["\"other\""]);
+}
+
+// ------------------------------------------------------------ 3. frozen sets
+
+/// Matches exactly when a condition does not say true, as the rest of a stage.
+struct Rest(ByCondition);
+
+impl RecordTest for Rest {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        let verdict = self.0.test(record, cancel)?;
+        Ok(Verdict {
+            truth: (!verdict.truth.is_true()).into(),
+            ..verdict
+        })
+    }
+
+    fn needs_number(&self) -> bool {
+        self.0.needs_number()
+    }
+}
+
+/// Fits as a kind of violation would: it says for each record what no condition says.
+struct OddLength;
+
+impl RecordTest for OddLength {
+    fn test(&self, record: &Candidate<'_>, _: &Cancel) -> Result<Verdict, Error> {
+        Ok(Verdict {
+            truth: match record.text {
+                Some(text) => (text.len() % 2 == 1).into(),
+                None => Truth::Unknown,
+            },
+            valid: None,
+        })
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_set_of_any_test() {
+    let (cut, _) = file(100, |number| number.is_multiple_of(3));
+    let mut world = world(&cut);
+    let condition = |text| ByCondition(bigjson_core::cond::compile(text).expect("it compiles"));
+    let tests: [Arc<dyn RecordTest>; 4] = [
+        Arc::new(OddLength),
+        Arc::new(condition(". contains \"x\"")),
+        Arc::new(condition(". contains \"x\" and $line > 50")),
+        Arc::new(Rest(condition(". contains \"x\""))),
+    ];
+    let change = world.act([
+        set(3, false),
+        set(4, true),
+        Act::Delete(6),
+        Act::Delete(7),
+        Act::Set(20, b"{".to_vec()),
+        Act::Insert(Some(9), b"\"x\"".to_vec()),
+        Act::Insert(Some(9), b"\"aa\"".to_vec()),
+    ]);
+    drop(change);
+    for (test, name) in tests.into_iter().zip(["odd", "condition", "stage", "rest"]) {
+        let passes = Passes::new();
+        let _workers = workers(&passes, 2);
+        let question = Question {
+            name,
+            test: Arc::clone(&test),
+            laid: world.laid(),
+            rev: 1,
+            focus: 0,
+        };
+        let view = passes.open_over(&world.container, question, Arc::new(|| ()));
+        let count = wait_until_done(&view);
+        assert!(count.matched > 0);
+        let set = view.freeze().expect("the count is done");
+        assert_eq!(set.count(), count.matched, "{name}");
+        assert_model(&view, &world, &*test);
+    }
+}
+
+#[test]
+fn a_set_waits_for_the_count() {
+    let (cut, _) = file(80, |_| true);
+    cut.set_known(9);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let view = open_over(&passes, &world, &test);
+    wait_until("nine chunks", || view.count().checked == 72);
+    assert!(view.freeze().is_none(), "one chunk is missing");
+    view.stop_counting();
+    cut.set_known(10);
+    assert!(!view.count().done);
+    assert!(view.freeze().is_none(), "the count was stopped");
+    let view = open_over(&passes, &world, &test);
+    wait_until_done(&view);
+    assert_eq!(view.freeze().expect("it is done").count(), 80);
+    // Nobody has looked at the change.
+    test.shut();
+    let next = follow(&view, &world.act([set(1, false)]));
+    test.wait_for_one();
+    assert!(next.freeze().is_none(), "a change is not looked at");
+    test.open();
+    wait_until_done(&next);
+    assert_eq!(next.freeze().expect("it is done").count(), 79);
+    // The one before is about another moment, and it still knows it.
+    assert_eq!(view.freeze().expect("it is done").count(), 80);
+    passes.forget(&world.container);
+    assert!(next.freeze().is_none(), "the pass has failed");
+}
+
+/// A value of this process in bytes. Only Linux tells it in this way.
+fn memory(name: &str) -> Option<u64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with(name))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(1_024 * kib)
+}
+
+/// 3,000,000 matches of 3,000,000 take less than 1 MiB. The memory is that of a process of
+/// its own: the other tests take and give back theirs at any time.
+#[test]
+fn a_set_is_small() {
+    const ALONE: &str = "BIGJSON_TEST_ALONE";
+    const RECORDS: u64 = 3_000_000;
+    const SETS: u64 = 64;
+    if env::var_os(ALONE).is_none() {
+        let own = env::current_exe().expect("this program");
+        let mut own = std::process::Command::new(own);
+        let own = own.args(["--exact", "a_set_is_small"]).env(ALONE, "1");
+        let output = own.output().expect("it runs");
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    // All of them, and every second one, for which one bit each is needed.
+    for (text, bits) in [("1\n1\n", 0), ("1\n2\n", RECORDS / 8)] {
+        let bytes = text.repeat(RECORDS as usize / 2).into_bytes();
+        let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(bytes), 0, None));
+        let passes = Passes::new();
+        let _workers = workers(&passes, 3);
+        let view = pass_support::open(&passes, &container, ". == 1");
+        let count = wait_until_done(&view);
+        assert_eq!(count.checked, RECORDS);
+        let before = memory("VmRSS:");
+        let sets: Vec<_> = (0..SETS)
+            .map(|_| view.freeze().expect("the count is done"))
+            .collect();
+        for set in &sets {
+            assert_eq!(set.count(), count.matched);
+            assert!(
+                (bits..bits + 1_024).contains(&set.bytes()),
+                "{}",
+                set.bytes()
+            );
+        }
+        if let (Some(before), Some(after)) = (before, memory("VmRSS:")) {
+            let each = after.saturating_sub(before) / SETS;
+            assert!(each < MIB, "{each} bytes each");
+            assert!(each >= bits / 2, "{each} bytes each: this measures nothing");
+        }
+    }
+}
+
+/// The steps of a world are what a view is told, so the tests can be believed.
+#[test]
+fn a_step_names_what_it_changes() {
+    let (cut, _) = file(20, |_| false);
+    let mut world = world(&cut);
+    let Change { laid, differs, rev } = world.act([set(9, true), Act::Delete(10)]);
+    let chunk = cut.chunk(1).expect("it is known");
+    let cancel = Cancel::new();
+    let bits = differs.in_chunk(&chunk, &cancel).expect("it reads nothing");
+    assert_eq!(bits.expect("two").as_slice(), [0b110]);
+    let marks = laid.marks(&chunk, &cancel).expect("it reads nothing");
+    let marks = marks.expect("two");
+    assert_eq!((marks.touched[0], marks.deleted[0], rev), (0b110, 0b100, 1));
+}

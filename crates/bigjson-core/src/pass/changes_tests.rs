@@ -1,0 +1,477 @@
+//! A pass over pending changes, and what the next one takes over: what only the inside
+//! tells. `tests/pass_changes.rs` has the rest.
+
+use std::sync::Arc;
+
+use proptest::prelude::*;
+
+use super::property_tests::{conditions, document_file, lines_file, records_of_cases};
+use super::test_support::*;
+use super::{Filtered, Passes, Question, RecordTest};
+use crate as base;
+use crate::cancel::Cancel;
+use crate::container::{Container, Direction, End};
+use crate::doc::Containers;
+use crate::doc::value::Sizes;
+use crate::jsonl::Lines;
+use crate::record::RecordId;
+use crate::save::Matching;
+
+#[path = "../../tests/pass_support/changes.rs"]
+#[allow(dead_code, reason = "tests/pass_changes.rs uses the rest")]
+mod changes;
+
+use changes::{Act, Once, Shown, World, assert_counts, follow, follow_with, in_steps, plans};
+
+/// What a view lists of the file, asked in steps of `most`.
+fn listed(filtered: &Filtered, direction: Direction, most: usize) -> Vec<(u64, bool)> {
+    let from = match direction {
+        Direction::Forward => 0,
+        Direction::Backward => u64::MAX,
+    };
+    let mut search = filtered.search(from, direction, true);
+    in_steps(direction, || {
+        let found = search.next(most, &Cancel::new()).expect("it reads");
+        let rows = found.records.iter();
+        let rows = rows.map(|record| (record.start, search.is_kept(record)));
+        (rows.collect(), found.end)
+    })
+}
+
+fn counted(filtered: &Filtered) -> Vec<u64> {
+    let mut all = filtered.in_order();
+    let mut found = Vec::new();
+    while let Some(records) = all.next(&Cancel::new()).expect("it reads") {
+        found.extend(records.iter().map(|record| record.start));
+    }
+    found
+}
+
+fn new_rows(filtered: &Filtered) -> Vec<(RecordId, bool)> {
+    filtered.new_rows(&Cancel::new()).expect("it is tested")
+}
+
+fn open_over(passes: &Arc<Passes>, world: &World, test: &Arc<dyn RecordTest>) -> Filtered {
+    let question = Question {
+        name: "the test",
+        test: Arc::clone(test),
+        laid: world.laid(),
+        rev: world.rev,
+        focus: 0,
+    };
+    passes.open_over(&world.container, question, no_news())
+}
+
+/// Every pass has the sums of its chunks.
+#[track_caller]
+fn assert_sound(passes: &Passes) {
+    let state = passes.state();
+    assert!(state.passes.values().all(|pass| pass.is_sound()));
+}
+
+/// 100 chunks of lines, and the test that finds an `x` at the start.
+fn hundred_chunks() -> (Arc<Lines>, World) {
+    let file = lines(numbered(100, |number| number % 5 == 0));
+    file.index(&Cancel::new()).expect("it reads");
+    let world = World::new(&dynamic(&file));
+    (file, world)
+}
+
+/// That test says that each record is valid JSON.
+fn counted_as_valid(shown: Shown) -> Shown {
+    Shown { broken: 0, ..shown }
+}
+
+fn set(record: usize, is_match: bool) -> Act {
+    let text: &[u8] = if is_match { b"x" } else { b"a" };
+    Act::Set(record, text.to_vec())
+}
+
+#[test]
+fn a_hundred_steps_in_a_row() {
+    let (_, mut world) = hundred_chunks();
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let test = starts_with_x();
+    let mut view = open_over(&passes, &world, &test);
+    let mut once = Once::default();
+    for step in 0..100 {
+        let act = match step % 4 {
+            0 => Act::Insert(Some(step), b"x".to_vec()),
+            1 => Act::Delete(7 * step),
+            _ => set(7 * step + 1, step % 3 == 0),
+        };
+        view = follow(&view, &world.act([act]));
+        let state = passes.state();
+        // The old one is gone with its view, also when a thread has a chunk of it.
+        assert_eq!(state.passes.len(), 1);
+        drop(state);
+        if step == 50 {
+            assert_sound(&passes);
+        }
+    }
+    let count = wait_until_done(&view);
+    let shown = counted_as_valid(world.shown(&*test, &mut once));
+    assert_counts(&count, &shown, world.container.extent().span);
+    assert_sound(&passes);
+    // Nothing holds the moments in between.
+    let state = passes.state();
+    let pass = state.passes.values().next().expect("there is one");
+    assert_eq!(pass.earlier(), (0, 0));
+}
+
+/// Only the moments that a chunk needs are held, however many steps there were.
+#[test]
+fn the_moments_go() {
+    let (_, mut world) = hundred_chunks();
+    let passes = Passes::new();
+    let test = starts_with_x();
+    let laid = world.laid();
+    let applied = Arc::downgrade(&laid);
+    let question = Question {
+        name: "the test",
+        test: Arc::clone(&test),
+        laid,
+        rev: 0,
+        focus: 0,
+    };
+    let mut view = passes.open_over(&world.container, question, no_news());
+    // Only what a window needs: the first ten chunks have 16 matches.
+    view.stop_counting();
+    let _workers = workers(&passes, 1);
+    let mut window = view.search(0, Direction::Forward, true);
+    wait_for("ten chunks", || {
+        let found = window.next(16, &Cancel::new()).expect("it reads");
+        if found.end != End::More {
+            window = view.search(0, Direction::Forward, true);
+        }
+        found.end == End::More
+    });
+    drop(window);
+    assert_eq!(view.count().checked, 80);
+    let mut between = Vec::new();
+    for step in 0..20 {
+        let change = world.act([set(step, step % 2 == 0)]);
+        between.push(Arc::downgrade(&change.laid));
+        view = follow(&view, &change);
+        drop(change);
+        // What was counted is put right each time.
+        let shown = world.shown(&*test, &mut Once::default());
+        let first = shown.counted.iter().filter(|&&start| start < 10 * CHUNK);
+        let first = first.count() as u64;
+        wait_for("the edit", || view.count().matched == first);
+    }
+    let held = between.iter().filter(|laid| laid.strong_count() > 0);
+    assert!(held.count() <= 1, "the last one alone");
+    assert!(applied.strong_count() > 0, "it tells what is kept");
+    let mut all = view.search(0, Direction::Forward, true);
+    wait_for("the rest", || {
+        let found = all.next(1_000, &Cancel::new()).expect("it reads");
+        found.end == End::End
+    });
+    assert!(view.count().done);
+    wait_for("the end of the first moment", || {
+        applied.strong_count() == 0
+    });
+}
+
+/// The index of a document comes to a chunk after the record was edited.
+#[test]
+fn a_chunk_that_is_found_later_knows_what_is_kept() {
+    let text = format!("[{}]", vec!["\"x\""; 2_000].join(","));
+    let sizes = Sizes {
+        chunk_bytes: 100,
+        read_bytes: 40,
+    };
+    let open = || {
+        let bytes = Arc::new(text.clone().into_bytes());
+        let root = Containers::with_sizes(sizes).document(bytes, 0);
+        root.expect("it opens")
+    };
+    let indexed = open();
+    indexed.index(&Cancel::new()).expect("it reads");
+    let mut world = World::new(&indexed);
+    world.container = open();
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Asks::new(|record, _| verdict(record.text.is_some_and(|text| text.contains(&b'x'))));
+    let test: Arc<dyn RecordTest> = test;
+    let first = open_over(&passes, &world, &test);
+    let mut second = follow(&first, &world.act([Act::Set(1_500, b"1".to_vec())]));
+    second = follow(&second, &world.act([Act::Set(1_600, b"1".to_vec())]));
+    drop(first);
+    world.container.index(&Cancel::new()).expect("it reads");
+    assert_eq!(wait_until_done(&second).matched, 1_998);
+    let kept = listed(&second, Direction::Forward, 1_000);
+    let kept: Vec<u64> = kept.iter().filter(|one| one.1).map(|one| one.0).collect();
+    assert_eq!(kept, [world.starts[1_500], world.starts[1_600]]);
+    let state = passes.state();
+    let pass = state.passes.values().next().expect("there is one");
+    assert_eq!(pass.earlier(), (0, 0));
+}
+
+/// The view goes while a thread looks at the change, and comes back.
+#[test]
+fn what_was_stopped_goes_on_later() {
+    let (_, mut world) = hundred_chunks();
+    let gate = Arc::new(Gate::open());
+    let test: Arc<dyn RecordTest> = {
+        let gate = Arc::clone(&gate);
+        Asks::new(move |record, cancel| {
+            gate.pass();
+            if cancel.is_cancelled() {
+                return Err(crate::error::Error::Cancelled);
+            }
+            verdict(record.text.is_some_and(|text| text.first() == Some(&b'x')))
+        })
+    };
+    let passes = Passes::new();
+    let workers = workers(&passes, 1);
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    gate.shut_again();
+    let change = world.act([
+        set(5, false),
+        Act::Insert(None, b"x".to_vec()),
+        set(6, true),
+    ]);
+    let second = follow(&first, &change);
+    wait_for("the thread", || gate.waiting() == 1);
+    // On this thread meanwhile, because a window needs them now.
+    let seen = std::thread::scope(|scope| {
+        let rows = scope.spawn(|| new_rows(&second));
+        wait_for("this thread", || gate.waiting() == 2);
+        gate.let_through(usize::MAX);
+        rows.join().expect("no panic")
+    });
+    assert_eq!(seen, [(world.state.new[0].id, false)]);
+    gate.shut_again();
+    drop(second);
+    gate.let_through(usize::MAX);
+    settle(&passes, workers.running());
+    assert_sound(&passes);
+    let again = open_over(&passes, &world, &test);
+    let count = wait_until_done(&again);
+    let shown = counted_as_valid(world.shown(&*starts_with_x(), &mut Once::default()));
+    assert_counts(&count, &shown, world.container.extent().span);
+    let listed = listed(&again, Direction::Forward, 1_000);
+    assert_eq!(listed, shown.listed);
+}
+
+/// The container panics while the passes look at what a thread has found out about a
+/// change. That pass has failed, and no other one.
+#[test]
+fn a_panic_after_a_change_ends_one_pass() {
+    let (file, mut world) = hundred_chunks();
+    let mut spy = Spy::with("e", file, Gate::open());
+    let panics = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is_on = Arc::clone(&panics);
+    // It is asked for the records that differ.
+    spy.before = Box::new(move || {
+        assert!(!is_on.load(std::sync::atomic::Ordering::SeqCst), "a fault");
+    });
+    world.container = dynamic(&Arc::new(spy));
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = starts_with_x();
+    let first = open_over(&passes, &world, &test);
+    let before = wait_until_done(&first).matched;
+    panics.store(true, std::sync::atomic::Ordering::SeqCst);
+    let second = follow(&first, &world.act([set(1, true)]));
+    wait_for("the failure", || second.failure().is_some());
+    panics.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(new_rows_fail(&second));
+    assert_sound(&passes);
+    assert!(first.failure().is_none());
+    assert_eq!(first.count().matched, before);
+}
+
+fn new_rows_fail(filtered: &Filtered) -> bool {
+    filtered.new_rows(&Cancel::new()).is_err()
+}
+
+/// Matches of each kind, and what no set may have.
+#[test]
+fn a_set_is_what_is_counted() {
+    let (_, mut world) = hundred_chunks();
+    let test = Asks::new(|record, _| {
+        let text = record.text.expect("it is read");
+        match text.first() {
+            Some(b'x') => verdict(true),
+            // It says itself that it is broken.
+            Some(b'b') => Ok(super::Verdict {
+                truth: true.into(),
+                valid: Some(false),
+            }),
+            _ => verdict(false),
+        }
+    });
+    let test: Arc<dyn RecordTest> = test;
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    let change = world.act([
+        // Kept, deleted, new, broken.
+        set(0, false),
+        Act::Delete(5),
+        Act::Delete(6),
+        set(6, true),
+        set(9, true),
+        Act::Set(11, b"b".to_vec()),
+        Act::Insert(Some(11), b"x".to_vec()),
+        Act::Insert(Some(11), b"a".to_vec()),
+        Act::Insert(None, b"b".to_vec()),
+    ]);
+    let second = follow(&first, &change);
+    // The state in between was counted, so its new matches are kept later.
+    let count = wait_until_done(&second);
+    let set = second.freeze().expect("the count is done");
+    assert_eq!(set.count(), count.matched);
+    let ids: Vec<u64> = set
+        .chunks
+        .iter()
+        .flat_map(|(chunk, matches)| {
+            let first = 8 * chunk.index;
+            matches.from(0).map(move |at| first + u64::from(at))
+        })
+        .collect();
+    let expected = (0..800).filter(|number| number % 5 == 0 && ![0, 5].contains(number));
+    let mut expected: Vec<u64> = expected.chain([9, 11]).collect();
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
+    let new = &world.state.new;
+    assert_eq!(set.inserted, [new[0].id, new[1].id]);
+    assert_eq!(count.matched, expected.len() as u64 + 2);
+    assert_eq!(count.broken, 2);
+    let third = follow(&second, &world.act([Act::SetNew(1, b"a".to_vec())]));
+    wait_until_done(&third);
+    let new = &world.state.new;
+    assert_eq!(new_rows(&third), [(new[0].id, false), (new[1].id, true)]);
+    assert_eq!(third.freeze().expect("it is done").inserted, [new[0].id]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(192))]
+
+    /// After each step a view says what a loop over all records says, whatever it has taken
+    /// over from the one before. The chunks have a few bytes, the file grows in between, and
+    /// a second view applies the filter later.
+    #[test]
+    fn adjusted_counts_equal_a_loop(
+        file in prop_oneof![lines_file(), document_file()],
+        condition in prop::sample::select(conditions()),
+        chunk_bytes in prop_oneof![1..200_u64, 1..20_000_u64],
+        steps in plans(prop::sample::select(records_of_cases()).prop_map(String::into_bytes), 1..8),
+        threads in prop::sample::select(vec![1_usize, 4]),
+        answered in prop::option::of(any::<u64>()),
+        grows_at in prop::option::of(0..8_usize),
+        waits_first in any::<bool>(),
+        names_too_much in any::<bool>(),
+        most in 1..9_usize,
+        second_at in 0..8_usize,
+    ) {
+        let bytes = file.bytes;
+        let mut size = bytes.len();
+        let (container, lines) = if file.is_document {
+            let sizes = Sizes { chunk_bytes, read_bytes: 40 };
+            let root = Containers::with_sizes(sizes).document(Arc::new(bytes.clone()), 0);
+            (root.expect("it opens"), None)
+        } else {
+            // It ends with a whole line: what is pending does not fit another last one.
+            if grows_at.is_some() {
+                let half = &bytes[..size / 2];
+                size = half.iter().rposition(|&byte| byte == b'\n').map_or(0, |at| at + 1);
+            }
+            let source = Arc::new(bytes[..size].to_vec());
+            let lines = Arc::new(Lines::with_chunks(source, 0, chunk_bytes, 40));
+            (dynamic(&lines), Some(lines))
+        };
+        container.index(&Cancel::new()).expect("it reads");
+        let mut test = ByCondition::of(&condition);
+        let plain = Arc::clone(&test);
+        if let Some(seed) = answered {
+            let asks = Arc::clone(&test);
+            test = ByChunk::new(Arc::clone(&test), move |container, chunk, how| {
+                if (seed ^ chunk.index).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 62 == 0 {
+                    return Ok(None);
+                }
+                let is_open = |position| (seed >> 8 ^ u64::from(position)) % 5 == 0;
+                answer(container, chunk, how, &*asks, &is_open).map(Some)
+            });
+        }
+        let mut world = World::new(&container);
+        if names_too_much {
+            world.named_too = world.starts.iter().copied().step_by(3).collect();
+        }
+        let passes = Passes::new();
+        let _workers = workers(&passes, threads);
+        let mut views = vec![(open_over(&passes, &world, &test), Once::default(), Once::default())];
+        // What was surely seen, and what may have been.
+        world.shown(&*plain, &mut views[0].1);
+        if waits_first {
+            wait_until_done(&views[0].0);
+        }
+        let mut earlier = vec![world.state.clone()];
+        for (at, step) in steps.iter().enumerate() {
+            if grows_at == Some(at) && let Some(lines) = &lines {
+                size = bytes.len();
+                grow(lines, &bytes[..size]);
+                passes.grown(&container);
+                container.index(&Cancel::new()).expect("it reads");
+                world.look_again();
+                // What came with it can match before the next step.
+                for (_, _, maybe) in &mut views {
+                    world.shown(&*plain, maybe);
+                }
+            }
+            if second_at == at {
+                let view = open_over(&passes, &world, &test);
+                let mut once = Once::default();
+                world.shown(&*plain, &mut once);
+                views.push((view, once, Once::default()));
+            }
+            let (change, is_settled) = world.follow_plan(step, &earlier);
+            earlier.push(world.state.clone());
+            for (view, sure, maybe) in &mut views {
+                *view = follow_with(view, &change, is_settled, no_news());
+                if is_settled {
+                    *sure = Once::default();
+                    *maybe = Once::default();
+                    world.shown(&*plain, sure);
+                }
+                if !step.waits && at + 1 < steps.len() {
+                    world.shown(&*plain, maybe);
+                    continue;
+                }
+                let count = wait_until_done(view);
+                let mut most_kept = sure.clone();
+                most_kept.file.extend(&maybe.file);
+                most_kept.new.extend(maybe.new.iter().cloned());
+                let least = world.shown(&*plain, sure);
+                let greatest = world.shown(&*plain, &mut most_kept);
+                assert_counts(&count, &least, container.extent().span);
+                let forward = listed(view, Direction::Forward, most);
+                prop_assert_eq!(&forward, &listed(view, Direction::Backward, most));
+                let new = new_rows(view);
+                prop_assert!(least.listed.iter().all(|one| forward.contains(one)),
+                    "{:?} of {:?}", forward, least.listed);
+                prop_assert!(forward.iter().all(|one| greatest.listed.contains(one)),
+                    "{:?} not in {:?}", forward, greatest.listed);
+                prop_assert!(least.new.iter().all(|one| new.contains(one)));
+                prop_assert!(new.iter().all(|one| greatest.new.contains(one)));
+                prop_assert!(forward.windows(2).all(|two| two[0].0 < two[1].0));
+                prop_assert_eq!(counted(view), least.counted.clone());
+                let set = view.freeze().expect("the count is done");
+                prop_assert_eq!(set.count(), count.matched);
+                // From now on it is known what is kept.
+                sure.file.extend(forward.iter().map(|one| one.0));
+                sure.new.extend(new.iter().map(|one| one.0.to_string()));
+                *maybe = Once::default();
+            }
+            assert_sound(&passes);
+        }
+        let state = passes.state();
+        prop_assert!(state.passes.len() <= views.len());
+    }
+}
