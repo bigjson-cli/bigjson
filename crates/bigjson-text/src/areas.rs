@@ -10,4 +10,5 @@ pub mod json;
 pub mod paths;
 pub mod status_bar;
 pub mod storage;
+pub mod suggestions;
 pub mod terminal;
