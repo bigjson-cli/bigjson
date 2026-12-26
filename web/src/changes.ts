@@ -164,6 +164,21 @@ export class Changes {
     // Also when a list has told the numbers already: it does not say which records are others.
     this.#host.refresh(file, rev, touched, pin?.line);
     this.#host.changed(file);
+    this.#lookForEdited(file, touched);
+  }
+
+  /**
+   * The record of the editor, or the one before it, can be a new one that was taken back. Which
+   * records there are only the server knows: the page has those near the screen.
+   */
+  async #lookForEdited(file: TabFile, touched: readonly RecordId[] | null): Promise<void> {
+    const place = this.#edited;
+    const { editor, path } = place ?? {};
+    if (place?.file !== file || !path || !editor?.id) return;
+    if (touched && !touched.includes(editor.id)) return;
+    const fields = { file: file.info.id, container: path, record: editor.id };
+    const error = await this.#host.client.request('record.get', fields).then(() => null, asError);
+    if (error?.code === 'bad_id' && place.editor === editor) this.dropEditor(file);
   }
 
   /** `save.progress`. */
@@ -244,6 +259,7 @@ export class Changes {
       isSame = file.info.size === info.size && (count === 0 || file.info.pending > 0);
     }
     if (!isSame) this.#host.restart(file);
+    else if (pending.rev !== rev) void this.#lookForEdited(file, null);
     return isSame;
   }
 

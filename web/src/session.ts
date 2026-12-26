@@ -1135,7 +1135,7 @@ export class Session {
       this.tell('This can be opened as soon as the number of the record is known.');
       return;
     }
-    file.setLabel(ofRecord, labelOf(record));
+    file.setLabel(ofRecord, labelOf(record), record.key === undefined);
     this.zoomTo(path);
   }
 
@@ -1143,7 +1143,7 @@ export class Session {
   async #zoomIntoChanged(file: TabFile, place: Place, record: ViewRecord, inside: ValuePath): Promise<void> {
     const path = await this.changes.find(record.id, inside);
     if (!path || this.#place !== place) return;
-    file.setLabel(path.slice(0, place.path.length + 1), labelOf(record));
+    file.setLabel(path.slice(0, place.path.length + 1), labelOf(record), record.key === undefined);
     this.zoomTo(path);
   }
 
@@ -1166,6 +1166,7 @@ export class Session {
     place.current = { id, key: keyOf([]), path: [], kind: 'compact' };
     this.#view.show(place);
     const isThere = await isFound(this.client, windows, id);
+    if (!isThere && place.current?.id === id) place.current = null;
     if (!isThere || !isWanted()) return false;
     this.#view.flash(id);
     return true;

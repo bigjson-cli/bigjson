@@ -118,3 +118,28 @@ it('only what is folded by hand is to be kept', () => {
   expect(place.kept()).toEqual(['7']);
   expect(place.folds.isFull('7', ['a'])).toBe(true);
 });
+
+it('numbers in the breadcrumb of a document do not outlive a save', () => {
+  const info = new DemoServer().files.find(({ kind }) => kind === 'json');
+  if (!info) throw new Error('no document');
+  const file = new TabFile(info, 2);
+  const place = file.placeAt(['50', 'orders', 6], 2);
+  file.place = place;
+  file.setLabel(['50'], 'data');
+  file.setLabel(['50', 'orders', 6], 'record 7', true);
+  const view = { id: 9 };
+  Object.assign(place, { windows: { view, told: null, close: () => {} } });
+  const labels = () => place.crumbs.slice(1).map(({ label }) => label);
+  expect(labels()).toEqual(['data', 'orders', 'record 7']);
+  const moveTo = (container: (string | number)[]) =>
+    file.moveTo([{ view: 9, container, anchor: null, ids: {} }], 2);
+  moveTo(['60', 'orders', 4]);
+  // A name is still right, and a place in a list is counted from now.
+  expect(labels()).toEqual(['data', 'orders', 'record 5']);
+  // In a document that is a list, the record itself has a number.
+  file.setLabel(['60'], 'record 3', true);
+  moveTo(['60', 'orders', 4]);
+  expect(labels()[0]).toBe('record 3');
+  moveTo(['70', 'orders', 4]);
+  expect(labels()[0]).toBe('record');
+});

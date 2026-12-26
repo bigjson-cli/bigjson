@@ -215,6 +215,12 @@ class Folds extends FoldState {
   }
 }
 
+/** What names a list in the breadcrumb. */
+interface Label {
+  readonly text: string;
+  readonly isNumber: boolean;
+}
+
 /** What the server was told of a view: its number, and the record at the top. */
 interface Told {
   readonly view: number;
@@ -432,7 +438,7 @@ export class TabFile implements FileTab {
   restored = '[]';
   #place: TabPlace;
   readonly #places = new Map<string, TabPlace>();
-  readonly #labels = new Map<string, string>();
+  readonly #labels = new Map<string, Label>();
 
   /** @param depth  how deep records open at first */
   constructor(info: OpenFile, depth: number) {
@@ -510,19 +516,22 @@ export class TabFile implements FileTab {
   }
 
   /** A list stays as deep as it was. */
-  #moveLabels(labels: ReadonlyMap<string, string>, from: ContainerPath, to: ContainerPath): void {
+  #moveLabels(labels: ReadonlyMap<string, Label>, from: ContainerPath, to: ContainerPath): void {
     for (let length = 1; length <= to.length; length++) {
       const label = labels.get(keyOf(from.slice(0, length)));
-      // A line is named by its number. Behind other bytes than before it can have another one.
-      const isOther = length === 1 && this.info.kind === 'jsonl' && from[0] !== to[0];
-      if (label !== undefined && !isOther) this.#labels.set(keyOf(to.slice(0, length)), label);
+      if (!label) continue;
+      // A place in a list tells its number itself. A record that begins elsewhere now can have
+      // another one, and nobody has told which.
+      const isOther = label.isNumber && (length > 1 || from[0] !== to[0]);
+      if (!isOther) this.#labels.set(keyOf(to.slice(0, length)), label);
     }
   }
 
   // ------------------------------------------------------------- breadcrumb
 
-  setLabel(path: ContainerPath, label: string): void {
-    this.#labels.set(keyOf(path), label);
+  /** `isNumber`: it names a record by its number, which can be another one after a save. */
+  setLabel(path: ContainerPath, text: string, isNumber = false): void {
+    this.#labels.set(keyOf(path), { text, isNumber });
   }
 
   hasLabel(path: ContainerPath): boolean {
@@ -532,7 +541,7 @@ export class TabFile implements FileTab {
   /** A member has its name, a record of a list its number, counted from 1. */
   labelOf(path: ContainerPath): string {
     const known = this.#labels.get(keyOf(path));
-    if (known !== undefined) return known;
+    if (known) return known.text;
     const step = path.at(-1);
     if (typeof step === 'number') return `record ${formatCount(step + 1)}`;
     // The first step is an id. It means nothing to the user.

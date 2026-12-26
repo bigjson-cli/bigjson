@@ -803,6 +803,8 @@ describe('a record is found by its id', () => {
     const page = await show();
     const { session } = page;
     expect(await session.goToRecord([], '7')).toBe(false);
+    // Nothing is the current line that is not there.
+    expect(session.place?.current).toBeNull();
     await session.setFilter('n > 100');
     expect(await session.goToRecord([], idOf(page, 5))).toBe(false);
     expect(await session.goToRecord(['0', 'nothing'], '7')).toBe(false);
@@ -935,7 +937,7 @@ describe('after a save each place is where it was', () => {
     const page = await showAt200();
     const { session, one, progress } = page;
     session.zoomTo([idAt(page, 200), 'items'], 'items');
-    one.setLabel([idAt(page, 200)], 'record 200');
+    one.setLabel([idAt(page, 200)], 'record 200', true);
     const { place } = one;
     await until(() => Boolean(place.windows), 'the list');
     place.draft = 'typed';
@@ -950,7 +952,7 @@ describe('after a save each place is where it was', () => {
     await until(() => Boolean(place.windows), 'the list again');
     expect(page.backend.requests('view.open').at(-1)).toMatchObject({ container });
     // Where the record has not moved, its number stays.
-    one.setLabel(container.slice(0, 1), 'record 203');
+    one.setLabel(container.slice(0, 1), 'record 203', true);
     page.updated(5, 1, []);
     progress(100, { done: true, anchors: [anchorOf(viewOf(place), container, null)] });
     expect(place.crumbs[1]?.label).toBe('record 203');
@@ -1294,6 +1296,50 @@ it('not_open before the event', async () => {
   progress(100, { done: true, anchors: [anchorOf(second, [], idAt(page, 180))] });
   await topIs(page, 180);
   expect(notices).toEqual([]);
+});
+
+describe('the record of the editor goes away', () => {
+  const open = async (isNew: boolean) => {
+    const page = await show();
+    const { changes, answers, updated, backend } = page;
+    changes.openEditor('0+1', 'typed', isNew);
+    answers['record.get'] = () => ({ rev: 4, text: '{}', bytes: 2, valid: true });
+    // Something else has changed: nothing is asked.
+    updated(3, 2, ['30']);
+    await settle();
+    expect(backend.requests('record.get').filter(({ record }) => record === '0+1')).toEqual([]);
+    updated(4, 2, ['0+1']);
+    await until(() => backend.count('record.get') > 0);
+    await settle();
+    expect(page.one.place.editor).toMatchObject({ text: 'typed' });
+    return page;
+  };
+  it.each([
+    ['it', false],
+    ['the one before it', true],
+  ])('%s was new, and is taken back', async (_, isNew) => {
+    const { one, answers, updated, notices } = await open(isNew);
+    answers['record.get'] = () => failure('bad_id');
+    updated(5, 0, null);
+    await until(() => one.place.editor === null, 'the end of the draft');
+    expect(notices).toEqual([editing.draftLost]);
+  });
+  it('another editor is open by then, or it cannot be read', async () => {
+    const { one, changes, answers, updated, backend, notices } = await open(false);
+    answers['record.get'] = () => failure('internal');
+    updated(5, 0, null);
+    await settle();
+    expect(one.place.editor).toMatchObject({ id: '0+1' });
+    answers['record.get'] = () => 'hold' as never;
+    const before = backend.count('record.get');
+    updated(6, 0, null);
+    await until(() => backend.count('record.get') > before);
+    changes.openEditor('30', 'other', false);
+    backend.push({ re: backend.requests('record.get').at(-1)?.id, ...failure('bad_id') });
+    await settle();
+    expect(one.place.editor).toMatchObject({ id: '30', text: 'other' });
+    expect(notices).toEqual([]);
+  });
 });
 
 describe('saved while an editor is open', () => {
