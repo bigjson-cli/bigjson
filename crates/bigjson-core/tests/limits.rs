@@ -71,6 +71,43 @@ fn a_filter_never_reads_an_object_in_which_a_path_takes_the_first_name() {
 }
 
 #[test]
+fn a_record_that_is_tested_alone_is_long_too() {
+    // So whoever tests one alone has a place among the long ones already.
+    const {
+        assert!(LONG_RECORD_ABOVE_BYTES >= CHUNK_BYTES);
+        assert!(LONG_RECORD_ABOVE_BYTES < TESTED_ALONE_ABOVE_BYTES);
+    }
+}
+
+#[test]
+fn the_long_records_of_a_filter_leave_room_in_its_memory() {
+    /// The target of spec section 18 for the whole program.
+    const TARGET_BYTES: u64 = 300_000_000;
+    /// What the program holds beside them.
+    const REST_BYTES: u64 = 70_000_000;
+    const {
+        // More than one, or a long record would stop every other thread.
+        assert!(LONG_RECORDS_AT_ONCE > 1);
+        // One is tested alone; the buffer of another can be twice as long as its record.
+        let others = (LONG_RECORDS_AT_ONCE as u64 - 1) * 2 * TESTED_ALONE_ABOVE_BYTES;
+        assert!(TESTED_RECORD_MAX_BYTES + others + REST_BYTES < TARGET_BYTES);
+    }
+}
+
+#[test]
+fn a_pattern_can_go_from_a_filter_into_a_query() {
+    const {
+        assert!(CONDITION_PATTERN_MAX_BYTES <= QUERY_PATTERN_MAX_BYTES);
+        assert!(QUERY_PATTERN_MAX_BYTES < QUERY_MAX_BYTES);
+    }
+}
+
+#[test]
+fn a_profile_looks_at_every_listed_member() {
+    const { assert!(SAMPLE_RECORD_MAX_VALUES > LISTED_MEMBERS_MAX as u64) }
+}
+
+#[test]
 fn the_even_sample_is_as_large_as_the_largest_sample() {
     const { assert!(SAMPLE_PLACES * SAMPLE_RECORDS_PER_PLACE as u64 == SAMPLE_MAX_RECORDS) }
 }
