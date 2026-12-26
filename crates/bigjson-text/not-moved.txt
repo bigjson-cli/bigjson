@@ -1,4 +1,3 @@
-1 crates/bigjson-core/src/cond/columns.rs
 29 crates/bigjson-core/src/cond/complete.rs
 1 crates/bigjson-core/src/cond/parser.rs
 6 crates/bigjson-core/src/cond/pattern.rs

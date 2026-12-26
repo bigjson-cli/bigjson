@@ -12,6 +12,12 @@ code = "regex"
 where = "under the filter field, for a chain of stages"
 text = "These stages have more than {max:plain} regular expressions"
 
+[expected_field_path]
+kind = "error"
+code = "filter"
+where = "where the path of a field is typed"
+text = "Expected a field path such as user.email"
+
 [missing_quote]
 kind = "error"
 code = "filter"

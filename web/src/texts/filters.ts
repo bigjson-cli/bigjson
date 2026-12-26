@@ -18,6 +18,9 @@ export const expectedFieldName: Text = /* @__PURE__ */ made(`Expected a field na
 /** error: Expected a field or a value */
 export const expectedFieldOrValue: Text = /* @__PURE__ */ made(`Expected a field or a value`);
 
+/** error: Expected a field path such as user.email */
+export const expectedFieldPath: Text = /* @__PURE__ */ made(`Expected a field path such as user.email`);
+
 /** error: Expected a type or format after "{after}" */
 export const expectedKindAfter = (after: string): Text => made(`Expected a type or format after "${after}"`);
 

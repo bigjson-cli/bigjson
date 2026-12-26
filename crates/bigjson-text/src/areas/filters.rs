@@ -23,6 +23,9 @@ pub static EXPECTED_FIELD_NAME: Text = Text::fixed("Expected a field name after 
 /// error: Expected a field or a value
 pub static EXPECTED_FIELD_OR_VALUE: Text = Text::fixed("Expected a field or a value");
 
+/// error: Expected a field path such as user.email
+pub static EXPECTED_FIELD_PATH: Text = Text::fixed("Expected a field path such as user.email");
+
 /// error: Expected a type or format after "{after}"
 pub fn expected_kind_after(after: impl Display) -> Text { Text::made(format!("Expected a type or format after \"{after}\"")) }
 

@@ -16,7 +16,7 @@ mod sets;
 #[cfg(test)]
 mod tests;
 
-use bigjson_text::Text;
+use bigjson_text::filters;
 
 use super::outside::Core;
 use super::tree::Tree;
@@ -108,8 +108,6 @@ impl Condition {
     }
 }
 
-const NO_FIELD_PATH: &str = "Expected a field path such as user.email";
-
 /// Reads the path of a field as the field list writes it: `user.id`, `items[].price`,
 /// `."user-agent"`.
 ///
@@ -121,7 +119,7 @@ pub fn field_path(text: &str) -> Result<FieldPath, ConditionError> {
     match parse::<Core>(text) {
         Ok(Tree::Path(steps)) => Ok(FieldPath(steps)),
         _ => Err(ConditionError::Syntax {
-            message: Text::data(NO_FIELD_PATH),
+            message: filters::EXPECTED_FIELD_PATH.clone(),
             span: TextSpan {
                 start: 0,
                 end: text.encode_utf16().count(),
