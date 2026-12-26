@@ -55,6 +55,23 @@ for (let at = 0; at < records.length; at += 9) {
   seed('document', `{${some.map((record, index) => `"k${index}":${record}`).join(',')}}`);
 }
 
+// Conditions that are true on a fixed record of the target, in each shape of which
+// `cannot_match` makes something: without a match it is never asked whether it holds. In
+// the cases no text in quotes stands in an `or`.
+for (const condition of [
+  '"error" or "absent"',
+  'level == "absent" or msg contains "out"',
+  'level == "error" or level == "info"',
+  'msg startswith "time" and b endswith "x"',
+  'msg == "xay" or "absent"',
+  '"level" and "absent" or a == 1',
+  '$raw contains "items" or $raw contains "absent"',
+  '("error") or ("absent") or ("none")',
+]) {
+  seed('conditions', condition);
+  seed('conditions', `${condition}\0!level == "absent"`);
+}
+
 conditions.forEach((one, at) => {
   seed('conditions', one.condition);
   // Chains of two and three.
