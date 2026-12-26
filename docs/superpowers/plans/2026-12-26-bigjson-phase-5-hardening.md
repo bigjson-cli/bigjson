@@ -1319,7 +1319,7 @@ Commits: `docs: record the acceptance of phase 5`, `docs: describe accessibility
 | **4.** Every action can be done by keyboard | `everything has a key`, `the focus is always somewhere` (j, o); `every shortcut` (h) | Safari and Firefox: the owner, `npm run e2e -- --trace off --project=webkit` and `firefox`. **A screen reader:** VoiceOver on a Mac, 15 minutes: open a file, go down five records, unfold one, filter, make a stage, change a value, save. Expected: each step says where one is and what has happened |
 | … and contrast meets WCAG AA in both themes | `contrast.test.ts` (g, o), `axe finds nothing` (j, o) | whether the new colours please: the owner, from the eight screenshots of g |
 
-**Unproven until the owner turns GitHub on:** that anything compiles and passes on Windows and on macOS since the filter pass; file locks, file times and the replacing of a file on Windows; the programs for macOS, Windows and Linux on arm64, with `mimalloc` on the last; the whole of `release.yml`, `ci.yml` after its change and `hardening.yml`; Firefox and WebKit but for the owner's runs; that npm takes the names. **1.0 is not released on local Linux runs alone**: question 1, answered.
+**Unproven until the owner turns GitHub on:** that anything compiles and passes on Windows and on macOS since the filter pass; file locks, file times and the replacing of a file on Windows; the programs for macOS, Windows and Linux on arm64, with `mimalloc` on the last; the whole of `release.yml`, `ci.yml` after its change and `hardening.yml`; Firefox and WebKit but for the owner's runs; that npm takes the names. **1.0 is not released on local Linux runs alone**; but all tests must pass in the cloud sessions (Linux, Chromium) before GitHub is turned on: question 1, answered.
 
 ## Spec coverage
 
@@ -1354,7 +1354,7 @@ Commits: `docs: record the acceptance of phase 5`, `docs: describe accessibility
 | What | Where it comes, or why not |
 |---|---|
 | The release, the tag, the npm account, the version 1.0.0 | The owner's word |
-| Turning CI on | The owner's word. It comes before 1.0: question 1, answered |
+| Turning CI on | The owner's word, before 1.0, and only after all tests have passed in the cloud sessions (Linux, Chromium): question 1, answered |
 | Parallel indexing of documents, saving without a full copy, a journal of pending changes | Spec 21 |
 | Faster windows, jumps, sessions, field indexes | Met by far |
 | An evaluator without allocations | Decision 7; it would speed up patterns on every system |
@@ -1389,7 +1389,7 @@ Exact sentences for the coordinator to bring to the owner. The packages are buil
 
 | # | Question | Answer |
 |---|---|---|
-| 1 | Will the three systems run on GitHub before 1.0? Nothing has run on Windows since the filter was built, and replacing a file while saving is where Windows differs most | **Yes, before 1.0, not before part two.** The workflows stay off until the owner says so. One full run costs about 0.40 US dollars by the comment in `ci.yml`, the release run about 2. |
+| 1 | Will the three systems run on GitHub before 1.0? Nothing has run on Windows since the filter was built, and replacing a file while saving is where Windows differs most | **Not yet: "need to pass the test on cloud sessions first".** The workflows stay off. All tests must first pass in the cloud sessions (Linux, Chromium). Only after that, and at the owner's word, are the workflows for the three systems turned on, before 1.0. One full run costs about 0.40 US dollars by the comment in `ci.yml`, the release run about 2. |
 | 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | **Yes.** 4191 to 4290, built by sa. Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
 | 9 | `mimalloc`, written in C by Microsoft under the MIT licence, goes into the Linux programs. Agreed? | **Yes.** Built by a |
 | 11 | `bigjson export` of a document that breaks off in the middle writes what was there, says so, and ends with code 0. Or code 1, so that a script notices? | **Code 1** with the same sentence, and the file stays. No package of this plan has it yet: the coordinator gives it to one |
