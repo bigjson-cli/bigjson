@@ -13,6 +13,7 @@ pub mod filter_bar;
 pub mod filters;
 pub mod help_dialog;
 pub mod index_panel;
+pub mod indexes;
 pub mod json;
 pub mod paths;
 pub mod pending;

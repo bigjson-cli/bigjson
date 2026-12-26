@@ -20,6 +20,12 @@ pub static FILE_NAME: Text = Text::fixed("download");
 /// reason: its folder is a link
 pub static FOLDER_IS_LINK: Text = Text::fixed("its folder is a link");
 
+/// reason: its name is taken
+pub static NAME_TAKEN: Text = Text::fixed("its name is taken");
+
+/// error: There is not enough space for the download
+pub static NO_SPACE_FOR_DOWNLOAD: Text = Text::fixed("There is not enough space for the download");
+
 /// reason: the file is not in its folder
 pub static NOT_IN_FOLDER: Text = Text::fixed("the file is not in its folder");
 

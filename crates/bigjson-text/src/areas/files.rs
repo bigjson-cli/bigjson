@@ -29,11 +29,17 @@ pub fn exists(path: impl Display) -> Text { Text::made(format!("{path} exists"))
 /// error: Something went wrong while filtering
 pub static FAULT: Text = Text::fixed("Something went wrong while filtering");
 
+/// error: This file is not open
+pub static FILE_NOT_OPEN: Text = Text::fixed("This file is not open");
+
 /// error: {path} is a folder
 pub fn is_folder(path: impl Display) -> Text { Text::made(format!("{path} is a folder")) }
 
 /// error: This list is no longer there
 pub static LIST_GONE: Text = Text::fixed("This list is no longer there");
+
+/// error: This list is not open
+pub static LIST_NOT_OPEN: Text = Text::fixed("This list is not open");
 
 /// error: You may not read {path}
 pub fn no_permission(path: impl Display) -> Text { Text::made(format!("You may not read {path}")) }
@@ -44,8 +50,26 @@ pub fn no_space(path: impl Display) -> Text { Text::made(format!("There is not e
 /// error: No file at {path}
 pub fn not_found(path: impl Display) -> Text { Text::made(format!("No file at {path}")) }
 
+/// error: This {what} is not open
+pub fn not_open(what: impl Display) -> Text { Text::made(format!("This {what} is not open")) }
+
+/// reason: it has no key and value
+pub static SETTING_NO_KEY: Text = Text::fixed("it has no key and value");
+
+/// reason: it cannot be written as JSON
+pub static SETTING_NOT_JSON: Text = Text::fixed("it cannot be written as JSON");
+
+/// error: The setting could not be stored: {reason:text}
+pub fn setting_not_stored(reason: &Text) -> Text { Text::made(format!("The setting could not be stored: {reason}")) }
+
+/// warning: Your settings cannot be read, so the defaults are used: {reason:system}
+pub fn settings_unreadable(reason: impl Display) -> Text { Text::made(format!("Your settings cannot be read, so the defaults are used: {reason}")) }
+
 /// error: This was cancelled
 pub static STOPPED: Text = Text::fixed("This was cancelled");
+
+/// error: This tab is not open
+pub static TAB_NOT_OPEN: Text = Text::fixed("This tab is not open");
 
 /// error: This has {bytes:plain} bytes. The limit is {limit:plain} bytes.
 pub fn too_large(bytes: u64, limit: u64) -> Text { Text::made(format!("This has {bytes} bytes. The limit is {limit} bytes.")) }

@@ -94,6 +94,8 @@ fn write(args: &Args, names: &Names, platforms: &[Platform]) -> Result<Vec<PathB
         &main.join("bin/bigjson.js"),
     )?;
     executable(&main.join("bin/bigjson.js"))?;
+    // The launcher reads its texts from the file beside it.
+    copy(&launcher.join("bin/texts.js"), &main.join("bin/texts.js"))?;
     copy(&launcher.join("README.md"), &main.join("README.md"))?;
     copy(&licence, &main.join("LICENSE"))?;
     written.push(main);
