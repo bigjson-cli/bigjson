@@ -1,5 +1,6 @@
 // What the tab remembers about each open file: which container is shown, and for
 // each container the place, the folds and the profile. No DOM, no requests.
+import { type Editor, NOTHING_PENDING, type Pending } from './changes.ts';
 import type { RequestError } from './client.ts';
 import { FoldState, keyOf } from './folds.ts';
 import { formatCount } from './format.ts';
@@ -11,6 +12,7 @@ import type {
   OpenFile,
   ProfileGetAnswer,
   RecordId,
+  Anchor as SavedAnchor,
   SessionPlace,
   SessionStage,
   Stage,
@@ -33,7 +35,9 @@ export type LineKind =
   | 'waiting'
   | 'more'
   | 'gone'
-  | 'syntax-error';
+  | 'syntax-error'
+  /** The JSON editor in place of a record, or as a new one. */
+  | 'editor';
 
 /**
  * A line of a record. `key` is `keyOf(path)`, with `#2`, `#3` … after it for a repeated member
@@ -121,6 +125,8 @@ export interface Place {
   readonly refused: Refused | null;
   /** The newest count of the view. `null` without a filter and before the first one. */
   readonly count: ViewCount | null;
+  /** The JSON editor that is open here. */
+  readonly editor: Editor | null;
   /** The pass ended with a fault. */
   readonly isBroken: boolean;
   /** The part of the container that is indexed, 0 to 1. `null` while its size is not known. */
@@ -133,6 +139,9 @@ export interface FileTab {
   readonly indexed: number;
   /** The records found so far; the final number when `indexed` is 1. */
   readonly found: number;
+  readonly pending: Pending;
+  /** Another program goes on writing to the file as it was before the last save. */
+  readonly isLate: boolean;
   /** What happened on disk and was not answered by a reload. */
   readonly disk: FileChanged | null;
   readonly place: Place;
@@ -181,6 +190,7 @@ export class TabPlace implements Place {
   query: string | null = null;
   refused: Refused | null = null;
   count: ViewCount | null = null;
+  editor: Editor | null = null;
   isBroken = false;
   /** Of a container inside the file. */
   #indexed: number | null = null;
@@ -250,6 +260,16 @@ export class TabPlace implements Place {
     Object.assign(this, { stage, anchor, fraction, editing: null, current: null, draft: '', refused: null });
   }
 
+  /**
+   * The file was saved. `anchors` has an entry for each view that was open: the records have
+   * other ids now. What nobody has translated keeps its share of the bytes.
+   */
+  moveTo(_anchors: readonly SavedAnchor[]): void {
+    this.anchor = null;
+    this.current = null;
+    for (const [stage, { fraction }] of this.left) this.left.set(stage, { anchor: null, fraction });
+  }
+
   /** Lets go of the view. The place itself stays, with its filter. */
   dropView(): void {
     this.windows?.close();
@@ -270,6 +290,8 @@ export class TabFile implements FileTab {
   info: OpenFile;
   indexed = 0;
   found = 0;
+  pending: Pending = NOTHING_PENDING;
+  isLate = false;
   disk: FileChanged | null = null;
   /** The user has moved what this file shows. */
   isMoved = false;

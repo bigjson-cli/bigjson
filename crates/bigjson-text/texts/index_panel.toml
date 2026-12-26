@@ -1,0 +1,6 @@
+# The drawer `Indexes`.
+
+[title]
+kind = "title"
+where = "the heading of the drawer, and its label"
+text = "Indexes"

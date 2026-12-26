@@ -188,10 +188,7 @@ it('no control of a later phase', async () => {
       control.getAttribute('aria-label'),
       control.getAttribute('title'),
     ]);
-  const later = ['Schema check', 'Bulk edit', 'Save', 'Undo', 'Delete record', 'Edit', 'Edit record as JSON'];
-  const check = () => {
-    for (const name of later) expect(controls()).not.toContain(name);
-  };
+  const check = () => expect(controls()).not.toContain('Schema check');
   check();
   button('More', $('files')).click();
   check();
