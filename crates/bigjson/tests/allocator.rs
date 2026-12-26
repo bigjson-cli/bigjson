@@ -25,12 +25,19 @@ fn errors_with(variables: &[(&str, &str)]) -> String {
     String::from_utf8(output.stderr).expect("the errors are UTF-8")
 }
 
+/// That the allocator is linked says nothing: `main` sets an option of it. So this looks
+/// at what the program has taken from it.
 #[test]
 fn the_static_program_has_an_allocator_of_its_own() {
-    let errors = errors_with(&[("MIMALLOC_VERBOSE", "1")]);
+    let errors = errors_with(&[("MIMALLOC_SHOW_STATS", "1")]);
+    let peak = errors.lines().find_map(|line| {
+        let (name, numbers) = line.split_once(':')?;
+        let peak = numbers.split_whitespace().next()?;
+        (name.trim() == "allocated").then(|| peak.parse::<f64>())
+    });
     assert!(
-        errors.lines().any(|line| line.starts_with("mimalloc:")),
-        "mimalloc says nothing: {errors:?}"
+        matches!(peak, Some(Ok(peak)) if peak > 0.0),
+        "nothing was allocated with mimalloc: {errors}"
     );
 }
 
