@@ -2066,6 +2066,19 @@ fn save_as_of_a_lost_file() {
             }
         }
     }
+    // A document can lose its name, too.
+    let place = Saved::new("[1]");
+    let source = place.open();
+    let watch = Before::each(|_, step| {
+        if step == SaveStep::Sync {
+            delete(&place);
+        }
+        Ok(())
+    });
+    asked! { kind: FileKind::Json, watch: &watch }
+        .save_as(&place.at("b.json"), false, &source)
+        .expect("it is still open");
+    assert_eq!(place.names(), ["b.json"]);
     // A document is another one when it has grown.
     let place = Saved::new("[1]");
     let source = place.open();
