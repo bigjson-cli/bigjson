@@ -10,6 +10,7 @@ use std::time::{Instant, SystemTime};
 
 use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, field_room, indexed_chunks};
 use bigjson_core::limits::{CHUNK_BYTES, PROGRESS_EVENTS_PER_SECOND, SESSION_INDEX_SAVE_INTERVAL};
+use bigjson_text::{filters, indexes};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, again, any_size, errors_in, field_files, fields, folder_of, gated, index,
@@ -331,13 +332,13 @@ fn what_is_refused() {
     // A list in a line comes first.
     let items = json!(["0", "items"]);
     let refused = |code: &str, message: &str| (code.to_owned(), message.to_owned());
-    let inside = "A list inside a record cannot be indexed. Go back to the file.";
+    let inside = indexes::LIST_IN_RECORD.as_str();
     assert_eq!(
         create(&mut tab, items.clone(), &["price"]),
         refused("index_refused", inside)
     );
     assert_eq!(listed(&mut tab, &file, &items)["refused"], "inside");
-    let no_field = "Expected a field path such as user.email";
+    let no_field = filters::EXPECTED_FIELD_PATH.as_str();
     for text in ["[].a", "[0]", ".", "level ==", "", "$line", "a == 1"] {
         assert_eq!(
             create(&mut tab, root(), &["level", text]),
@@ -347,7 +348,8 @@ fn what_is_refused() {
     }
     let names: Vec<String> = (0..17).map(|n| format!("f{n}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let full = "16 fields are indexed. Delete one to add another.";
+    let full = indexes::too_many(16);
+    let full = full.as_str();
     assert_eq!(
         create(&mut tab, root(), &names),
         refused("index_refused", full)
@@ -372,7 +374,7 @@ fn what_is_refused() {
         (&error["code"], &error["message"]),
         (
             &json!("index_refused"),
-            &json!("This file is small: filters on it are fast without an index.")
+            &json!(indexes::FILE_IS_SMALL.as_str())
         )
     );
     assert_eq!(listed(&mut tab, &file, &root())["refused"], "small");
