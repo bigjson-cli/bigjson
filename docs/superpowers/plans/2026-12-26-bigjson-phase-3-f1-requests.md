@@ -79,4 +79,4 @@ Files: the same.
 ## At the end
 
 - [x] Take each guard out once, see its test fail, put it back
-- [ ] Merge `origin/main`, all checks, one push, the report
+- [x] Merge `origin/main`, all checks, one push, the report
