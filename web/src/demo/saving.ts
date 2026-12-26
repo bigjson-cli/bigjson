@@ -62,7 +62,6 @@ interface Target {
 /** Before anything is written. */
 function look(server: DemoServer, file: DemoFile, force: boolean, target: Target | null): void {
   const { onDisk, info } = file;
-  if (file.saving) throw new Refusal('saving', editing.waitForSave);
   // What was opened can still be read when the file is gone, so it can be saved elsewhere.
   if (onDisk === 'changed' || (onDisk === 'gone' && !target)) throw new Refusal('changed', files.changed);
   if (onDisk === 'grown' && !target && !force) throw new Refusal('busy', saving.stillGrowing(info.name));
@@ -90,16 +89,17 @@ export async function saveFile(
   call: Call,
 ): Promise<SaveAnswer> {
   const { server, tab, signal } = call;
-  look(server, file, force, target);
+  if (file.saving) throw new Refusal('saving', editing.waitForSave);
   const { pending } = server;
   const overlay = pending.overlayOf(file);
   if (pending.count(file) === 0 && !target) {
-    // Nothing is written. For the pages it ends as every save does.
+    // Nothing is written, so the file on the disk does not matter. For the pages it ends as every save does.
     const anchors = anchorsIn(server, file, sameAnchor);
     server.closeViews(file);
     call.afterAnswer(() => tellDone(server, file, anchors));
     return { ...factsOf(server, file), anchors: anchors.get(tab) ?? [] };
   }
+  look(server, file, force, target);
 
   let stop = () => {};
   const stopped = new Promise<never>((_, reject) => {

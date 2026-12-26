@@ -331,6 +331,19 @@ it('a save of nothing writes nothing, and ends in all tabs', async () => {
   await expect(tab.ask('view.hint', { view: view.id, anchor: null })).rejects.toEqual(refusal('not_open'));
 });
 
+it.each(['changed', 'grown', 'gone'] as const)(
+  'a save of nothing is done when the file has %s',
+  async (what) => {
+    const { server, tab } = start();
+    server.changeOnDisk(1, what);
+    expect(await save(tab)).toMatchObject({ file: { id: 1, pending: 0 } });
+    // The file is still another one.
+    await expect(insert(tab, null, '1').then(() => save(tab))).rejects.toEqual(
+      refusal(what === 'grown' ? 'busy' : 'changed'),
+    );
+  },
+);
+
 it('an answer is never older than an event before it', async () => {
   const { server, tab, other } = start();
   const [zero = '', one = ''] = await idsOf(tab);
