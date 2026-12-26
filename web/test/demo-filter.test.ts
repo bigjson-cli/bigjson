@@ -568,7 +568,7 @@ it('a long pattern is refused before it is read', () => {
   expect(read('.'.repeat(LONGEST + 1))).toEqual(refusedUnread);
   // A short one is not refused for its length. The program names the flag "g"; the demo
   // takes it, as before.
-  expect(read(short, 'g')[0]).not.toBe(TOO_LARGE);
+  expect(read(short, 'g')).toEqual(taken);
 });
 
 it('a long list of words is taken', () => {
