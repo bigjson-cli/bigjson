@@ -58,5 +58,5 @@ In `edits_property.rs`, 20,000 random texts each, from the generator of `scan_pr
 
 ## End
 
-- [x] Each guard taken out once, and each rule of the cases broken once: 50 changes by hand, each found by a test but two that change nothing (an array under a name was let onto the path, which goes on nowhere from it; a new line behind `:` in a style that has none)
-- [ ] All checks, the merge of `origin/main`, all checks again, one push, the report
+- [x] Each guard taken out once, and each rule of the cases broken once: 52 changes by hand, each found by a test but two that change nothing (an array under a name was let onto the path, which goes on nowhere from it; a new line behind `:` in a style that has none)
+- [x] All checks, the merge of `origin/main`, all checks again, one push, the report
