@@ -15,6 +15,7 @@ import {
   write,
 } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
+import * as queries from '../src/texts/queries.ts';
 import { cases, type QueryCase, readSpec } from './queries/cases.ts';
 
 // As they are, and their calls are counted.
@@ -95,7 +96,7 @@ describe('reading', () => {
       return `$.map(r => r).map(r => ({${inner}, ${names.slice(5_000).join()}})).filter(r => true)`;
     };
     expect(columnsOf(parse(query(10_000)))).toHaveLength(10_000);
-    const error = { message: 'A table can have at most 10,000 columns', start: 14, end: 17 };
+    const error = { message: queries.tooManyColumns, start: 14, end: 17 };
     expect(errorOf(query(10_001), 'csv')).toEqual(error);
     expect(errorOf(query(10_001))).toBeNull();
     // A name that comes again is one column, and so is the same object in a list.
@@ -113,21 +114,25 @@ describe('reading', () => {
     };
     const left = 4 * 1024 * 1024 - 64 * (64_000 + 1 + 3);
     expect(columnsOf(parse(query(left)))).toHaveLength(65);
-    const error = { message: 'The names of these columns are too long', start: 14, end: 17 };
+    const error = { message: queries.columnNamesTooLong, start: 14, end: 17 };
     expect(errorOf(query(left + 1), 'csv')).toEqual(error);
     expect(errorOf(query(left + 1))).toBeNull();
     expect(errorOf(query(left, ', y: 1'), 'csv')).toEqual(error);
     // At one column the length goes before a doubled name, and the number before both.
     const doubled = `, "${long}.一": 1`;
     expect(errorOf(query(left, doubled), 'csv')).toEqual(error);
-    expect(errorOf(query(1, doubled), 'csv')?.message).toMatch(/^Two columns have the name/);
+    expect(errorOf(query(1, doubled), 'csv')?.message).toBe(queries.twoColumns(`${long}.一`));
     const many = Array.from({ length: 9_999 }, (_, at) => `c${at}: 1`).join();
     const wide = `$.map(r => ({${many}, a: {b: 1}, "a.b": 1}))`;
-    expect(errorOf(wide, 'csv')?.message).toBe('A table can have at most 10,000 columns');
+    expect(errorOf(wide, 'csv')?.message).toBe(queries.tooManyColumns);
   });
 
   it('a slash behind a character that starts no token begins a pattern', () => {
-    expect(errorOf('$.map(r => `${# /`/}`)')).toEqual({ message: 'Unexpected "#"', start: 14, end: 15 });
+    expect(errorOf('$.map(r => `${# /`/}`)')).toEqual({
+      message: queries.unexpected('#'),
+      start: 14,
+      end: 15,
+    });
     // Behind anything else that cannot be read it divides.
     expect(errorOf('$.map(r => `${01 /`/}`)')?.message).toMatch(/^Missing closing/);
   });
@@ -140,27 +145,25 @@ describe('reading', () => {
       ['r.a-b-c - 1', 'a-b-c'],
       ['r.a-b--1', 'a-b'],
     ]) {
-      const message = `Unknown name "b". Write r["${name}"] for a name with a hyphen`;
+      const message = queries.unknownNameHyphen(name as string, 'r', 'b');
       expect(errorOf(`$.map(r => ${value})`)?.message).toBe(message);
     }
   });
 
   it('a hint counts characters', () => {
     expect(errorOf('$.map(r => r.l.reduce((ab𝒳, b) => ab))')?.message).toBe(
-      'Unknown name "ab". Did you mean "ab𝒳"?',
+      queries.unknownNameMeant('ab𝒳', 'ab'),
     );
     // In lower case the name has three characters, but as it is written two.
-    expect(errorOf('$.map(İr => r)')?.message).toBe('Unknown name "r".');
+    expect(errorOf('$.map(İr => r)')?.message).toBe(queries.unknownName('r'));
     // Long names are no more work than they are long.
     const long = 'a'.repeat(100_000);
-    expect(errorOf(`$.map(${long}b => ${long})`)?.message).toBe(
-      `Unknown name "${long}". Did you mean "${long}b"?`,
-    );
+    expect(errorOf(`$.map(${long}b => ${long})`)?.message).toBe(queries.unknownNameMeant(`${long}b`, long));
   });
 
   it('a pattern has at most 8 KiB', () => {
     const query = (body: string, flags = '') => `$.map(r => /${body}/${flags}.test(r))`;
-    const message = 'This regular expression is too large';
+    const message = queries.patternTooLarge;
     expect(errorOf(query('a'.repeat(8 * 1024)))).toBeNull();
     expect(errorOf(query('a'.repeat(8 * 1024 + 1)))).toEqual({ message, start: 11, end: 8 * 1024 + 14 });
     expect(errorOf(query('é'.repeat(4 * 1024)))).toBeNull();
@@ -168,7 +171,7 @@ describe('reading', () => {
     // It goes before what is wrong in it, and behind the number of patterns.
     expect(errorOf(query('('.repeat(8 * 1024 + 1), 'gg'))?.message).toBe(message);
     const seventeen = `$.map(r => [${'/a/.test(r), '.repeat(16)}/${'a'.repeat(9_000)}/.test(r)])`;
-    expect(errorOf(seventeen)?.message).toBe('This query has more than 16 regular expressions');
+    expect(errorOf(seventeen)?.message).toBe(queries.tooManyPatterns(16));
   });
 
   it('a long chain is flat', () => {
@@ -179,60 +182,54 @@ describe('reading', () => {
   });
 
   it('errors that the cases do not have', () => {
-    const hyphen = (name: string) => ` for a name with a hyphen`.replace(/^/, ` Write ${name}`);
     const found = [
       // Two things that cannot be read: the one that starts first.
-      ['$.map(r => "a\\qb', 'Missing closing quote', 11, 16],
-      ['$.map(r => `a${ #', 'Missing closing "`"', 11, 17],
-      ['$.map(r => "a\\q" + #)', 'This text has an escape that is not known', 13, 15],
-      ['$.map(r => `a${"b\n}`)', 'A text in quotes ends with its line. Write \\n, or use backquotes', 15, 17],
+      ['$.map(r => "a\\qb', queries.missingQuote, 11, 16],
+      ['$.map(r => `a${ #', queries.missingBackquote, 11, 17],
+      ['$.map(r => "a\\q" + #)', queries.unknownEscape, 13, 15],
+      ['$.map(r => `a${"b\n}`)', queries.textEndsWithLine, 15, 17],
       // Numbers.
-      ['$.map(r => r.items.0.sku)', '"0.sku" is not a number. Write it as JSON does: 1, 0.5, 1e3', 19, 24],
+      ['$.map(r => r.items.0.sku)', queries.notANumber('0.sku'), 19, 24],
       // Words of functions.
       [
         '$.map(r => Number.isInteger(r.a))',
-        'Unknown function "Number.isInteger". Did you mean "Number"?',
+        queries.unknownFunctionMeant('Number', 'Number.isInteger'),
         11,
         27,
       ],
-      ['$.map(r => String)', 'Missing "("', 17, 18],
-      ['$.map(r => r.l.map(Math.pow))', 'Expected a function such as r => r.id', 19, 23],
-      ['$.map(r => is(r.a, ("string")))', '"is" needs a type in quotes, such as "string"', 19, 29],
-      ['$.map(r => is(r.a, `string`))', '"is" needs a type in quotes, such as "string"', 19, 27],
+      ['$.map(r => String)', queries.missing('('), 17, 18],
+      ['$.map(r => r.l.map(Math.pow))', queries.expectedFunction, 19, 23],
+      ['$.map(r => is(r.a, ("string")))', queries.isNeedsType, 19, 29],
+      ['$.map(r => is(r.a, `string`))', queries.isNeedsType, 19, 27],
       // Names.
-      ['$.map(r => r.x-forwarded-for)', `Unknown name "forwarded".${hyphen('r["x-forwarded-for"]')}`, 15, 24],
-      ['$.map(r => r.l[0].a-b)', `Unknown name "b".${hyphen('r.l[0]["a-b"]')}`, 20, 21],
-      ['$.map(r => r.l.map((item, i) => itm))', 'Unknown name "itm". Did you mean "item"?', 32, 35],
-      ['$.map((a, b) => a)', 'This function takes one name', 7, 11],
+      [
+        '$.map(r => r.x-forwarded-for)',
+        queries.unknownNameHyphen('x-forwarded-for', 'r', 'forwarded'),
+        15,
+        24,
+      ],
+      ['$.map(r => r.l[0].a-b)', queries.unknownNameHyphen('a-b', 'r.l[0]', 'b'), 20, 21],
+      ['$.map(r => r.l.map((item, i) => itm))', queries.unknownNameMeant('item', 'itm'), 32, 35],
+      ['$.map((a, b) => a)', queries.takesOneName, 7, 11],
       // Functions elsewhere.
-      [
-        '$.map(r => [() => 1])',
-        'A function can stand only in map, filter, flatMap, some, every, find and reduce',
-        13,
-        14,
-      ],
-      ['$.map(5 => 1)', 'Expected a function such as r => r.id', 6, 7],
+      ['$.map(r => [() => 1])', queries.functionOnlyInMethods, 13, 14],
+      ['$.map(5 => 1)', queries.expectedFunction, 6, 7],
       // The end of the text.
-      ['$.map(', 'Expected a function such as r => r.id', 6, 6],
-      ['$.map(r => [1,', 'Expected a value after ","', 14, 14],
-      ['$.map(r => {', 'Put ( ) around the object: r => ({ … })', 11, 12],
+      ['$.map(', queries.expectedFunction, 6, 6],
+      ['$.map(r => [1,', queries.expectedValueAfter(','), 14, 14],
+      ['$.map(r => {', queries.objectNeedsParentheses, 11, 12],
       // What fits nowhere.
-      ['$.map(r => ({a = 1}))', 'Nothing can be set in a query. Use == to compare', 15, 16],
-      ['$.map(r => r.a typeof)', 'Use is(x, "string") in place of typeof', 15, 21],
-      ['$.map(r => ({a$b}))', 'Missing ":"', 16, 17],
-      [
-        '$.map(r => ({$}))',
-        '"$" stands only at the start. Inside a function use its name, such as r',
-        13,
-        14,
-      ],
-      ['$.map(r => ({$foo}))', 'Unknown field "$foo". Use $line, $key, $bytes', 13, 17],
+      ['$.map(r => ({a = 1}))', queries.nothingIsSet, 15, 16],
+      ['$.map(r => r.a typeof)', queries.useIsNotTypeof, 15, 21],
+      ['$.map(r => ({a$b}))', queries.missing(':'), 16, 17],
+      ['$.map(r => ({$}))', queries.dollarOnlyAtStart, 13, 14],
+      ['$.map(r => ({$foo}))', queries.unknownField('$line, $key, $bytes', '$foo'), 13, 17],
       // `??` beside the others.
-      ['$.map(r => r.a || r.b && r.c ?? 1)', 'Put ( ) around "??" or around "&&"', 29, 31],
-      ['$.map(r => r.a ?? r.b && 1)', 'Put ( ) around "??" or around "&&"', 22, 24],
-      ['$.map(r => r.a ? 1 ?? 2 : r.b || 1 ?? 3)', 'Put ( ) around "??" or around "||"', 35, 37],
+      ['$.map(r => r.a || r.b && r.c ?? 1)', queries.elseNeedsParentheses('&&'), 29, 31],
+      ['$.map(r => r.a ?? r.b && 1)', queries.elseNeedsParentheses('&&'), 22, 24],
+      ['$.map(r => r.a ? 1 ?? 2 : r.b || 1 ?? 3)', queries.elseNeedsParentheses('||'), 35, 37],
       // An operator word begins no value.
-      ['$.map(r => r.a + in)', 'Expected a value after "+"', 17, 19],
+      ['$.map(r => r.a + in)', queries.expectedValueAfter('+'), 17, 19],
     ] as const;
     expect(found.map(([query]) => [query, errorOf(query)])).toEqual(
       found.map(([query, message, start, end]) => [query, { message, start, end }]),
@@ -255,7 +252,7 @@ describe('reading', () => {
 
   it('many names are read at once', () => {
     const names = Array.from({ length: 30_000 }, (_, at) => `n${at}`).join();
-    expect(errorOf(`$.map((${names}) => 1)`)?.message).toBe('This function takes one name');
+    expect(errorOf(`$.map((${names}) => 1)`)?.message).toBe(queries.takesOneName);
   });
 });
 
@@ -313,7 +310,7 @@ describe('patterns', () => {
     for (const one of ['(a)\\1', '\\0', '[\\8]', '\\1(?=a)']) {
       expect(readPattern(one, '')).toBe('Back-references such as \\1 are not supported');
     }
-    expect(readPattern('(?:a{1000}){1000}', '')).toBe('This regular expression is too large');
+    expect(readPattern('(?:a{1000}){1000}', '')).toBe(queries.patternTooLarge);
     expect(readPattern('('.repeat(300) + ')'.repeat(300), '')).toBe('This regular expression is not valid');
   });
 
@@ -372,7 +369,7 @@ describe('patterns', () => {
   });
 
   it('a pattern that the browser cannot hold is refused when it is read', () => {
-    const large = 'This regular expression is too large';
+    const large = queries.patternTooLarge;
     const nested = (levels: number) => `${'[a~~'.repeat(levels)}b${']'.repeat(levels)}`;
     for (const one of ['a'.repeat(120_000), nested(17), `[${'[a]'.repeat(2_000)}]`, nested(7).repeat(500)]) {
       expect(readPattern(one, '')).toBe(large);
@@ -889,13 +886,13 @@ describe('running', () => {
     };
     expect(refusal({ format: 'jsonl', query: '$.map(r => x)' })).toEqual([
       'query',
-      'Unknown name "x".',
+      queries.unknownName('x'),
       { start: 11, end: 12 },
     ]);
     expect(refusal({ format: 'csv', query: '$.map(r => r)' })?.[2]).toEqual({ start: 2, end: 5 });
     // What stands for a missing value is looked at behind the query.
     const missing = { value: 'x' };
-    expect(refusal({ format: 'jsonl', query: '$.map(r => x)', missing })?.[1]).toBe('Unknown name "x".');
+    expect(refusal({ format: 'jsonl', query: '$.map(r => x)', missing })?.[1]).toBe(queries.unknownName('x'));
     expect(() => openExport({ format: 'jsonl', query: '$.map(r => r)', missing })).toThrow(
       expect.objectContaining({
         code: 'bad_request',
@@ -915,11 +912,7 @@ describe('running', () => {
       );
     }
     // The fields come from the profile, which is not known here.
-    expect(refusal({ format: 'csv' })).toEqual([
-      'query',
-      'The fields of these records are not known. Write a query that ends in {…} with fixed names.',
-      undefined,
-    ]);
+    expect(refusal({ format: 'csv' })).toEqual(['query', queries.fieldsUnknown, undefined]);
   });
 
   it('a record above 64 MiB fails', () => {
