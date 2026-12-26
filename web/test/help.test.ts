@@ -76,11 +76,15 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', 'Into the card of a field and back'],
     ]),
   );
-  expect(keys).toHaveLength(33);
+  expect(keys).toHaveLength(37);
   expect(groups().map(({ title }) => title)).toEqual(['Filter', 'Move', 'Fold', helpDialog.edit, 'General']);
   expect(groups()[3]?.keys).toEqual([
     ['Enter', helpDialog.editCurrent],
     [helpDialog.doubleClick, helpDialog.editValue],
+    ['Enter', helpDialog.applyValue],
+    ['Esc', helpDialog.leaveValue],
+    ['Ctrl Enter', helpDialog.applyRecord],
+    ['Esc', helpDialog.leaveRecord],
     ['Ctrl Z', pending.undo],
     ['Ctrl Shift Z', pending.redo],
     ['Ctrl Y', pending.redo],

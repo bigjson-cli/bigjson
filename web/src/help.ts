@@ -67,6 +67,10 @@ const editing = (): Group => [
   [
     [data('Enter'), helpDialog.editCurrent], // not a text: the name of a key
     [helpDialog.doubleClick, helpDialog.editValue],
+    [data('Enter'), helpDialog.applyValue], // not a text: the name of a key
+    [data('Esc'), helpDialog.leaveValue], // not a text: the name of a key
+    [keyLabel('Enter'), helpDialog.applyRecord],
+    [data('Esc'), helpDialog.leaveRecord], // not a text: the name of a key
     [keyLabel('Z'), pending.undo],
     [keyLabel('Z', true), pending.redo],
     [keyLabel('Y'), pending.redo],

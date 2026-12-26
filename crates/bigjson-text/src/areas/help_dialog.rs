@@ -8,6 +8,12 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// help: Apply the new JSON of a record
+pub static APPLY_RECORD: Text = Text::fixed("Apply the new JSON of a record");
+
+/// help: Apply the new value
+pub static APPLY_VALUE: Text = Text::fixed("Apply the new value");
+
 /// label: Double-click
 pub static DOUBLE_CLICK: Text = Text::fixed("Double-click");
 
@@ -19,3 +25,9 @@ pub static EDIT_CURRENT: Text = Text::fixed("Edit the current value");
 
 /// help: Edit a value
 pub static EDIT_VALUE: Text = Text::fixed("Edit a value");
+
+/// help: Leave the record as it is
+pub static LEAVE_RECORD: Text = Text::fixed("Leave the record as it is");
+
+/// help: Leave the value as it is
+pub static LEAVE_VALUE: Text = Text::fixed("Leave the value as it is");

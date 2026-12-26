@@ -17,3 +17,23 @@ text = "Edit a value"
 kind = "label"
 where = "in the place of a key"
 text = "Double-click"
+
+[apply_value]
+kind = "help"
+where = "Enter in the field of a value"
+text = "Apply the new value"
+
+[leave_value]
+kind = "help"
+where = "Esc in the field of a value"
+text = "Leave the value as it is"
+
+[apply_record]
+kind = "help"
+where = "Ctrl Enter in the JSON editor"
+text = "Apply the new JSON of a record"
+
+[leave_record]
+kind = "help"
+where = "Esc in the JSON editor"
+text = "Leave the record as it is"
