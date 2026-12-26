@@ -9,3 +9,38 @@ text = "Saving needs about {needed:bytes}, and {free:bytes} are free"
 kind = "error"
 code = "locked"
 text = "Another program has this file open"
+
+[has_names]
+kind = "error"
+code = "cannot_replace"
+where = "a file with more than one hard link"
+text = "This file has {count:name}, and saving would change only one of them. Use Save as."
+
+[only_read]
+kind = "error"
+code = "cannot_replace"
+where = "a file that is write-protected"
+text = "This file can only be read. Use Save as."
+
+[not_writable]
+kind = "error"
+code = "cannot_replace"
+where = "the system does not open the file for writing"
+text = "You are not allowed to write to this file. Use Save as."
+
+[closed_folder]
+kind = "error"
+code = "cannot_replace"
+text = "The folder of this file takes no new file. Use Save as."
+
+[not_regular]
+kind = "error"
+code = "cannot_replace"
+where = "a link, a pipe or a device"
+text = "This is not a regular file. Use Save as."
+
+[own_name]
+kind = "error"
+code = "cannot_replace"
+where = "Save as with the name of the file itself"
+text = "This is the file that you are saving. Use Save."

@@ -3,3 +3,4 @@ file = { one = "file", other = "files" }
 record = { one = "record", other = "records" }
 match = { one = "match", other = "matches" }
 change = { one = "pending change", other = "pending changes" }
+name = { one = "name", other = "names" }
