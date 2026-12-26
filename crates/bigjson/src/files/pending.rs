@@ -734,6 +734,8 @@ mod tests {
         assert!(is_put_back.expect("the user knows of the change"));
         let new = place.files.get(old.id()).expect("it is open");
         assert_eq!((new.rev(), new.pending_now().count), (8, 0));
+        // Or the numbers of its changes would come a second time.
+        assert_eq!(new.pending_now().first_rev, 8);
     }
 
     #[test]
