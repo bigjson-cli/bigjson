@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, indexed_chunks};
+use bigjson_text::copies;
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, errors_in, field_files, fields, gated, index, listed as listed_indexes, logs,
@@ -1738,7 +1739,7 @@ fn a_copy_that_cannot_be_copied_is_told_as_that() {
     assert_eq!(error["code"], "write_failed", "{error}");
     let message = error["message"].as_str().expect("text");
     assert!(
-        message.starts_with("This file cannot be copied into the session: "),
+        message.starts_with(copies::file_not_copied("").as_str()),
         "{message}"
     );
 }
