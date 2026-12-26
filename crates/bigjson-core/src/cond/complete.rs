@@ -4,6 +4,8 @@
 
 use std::fmt::Write as _;
 
+use bigjson_text::filters;
+
 use super::lexer::{
     Arithmetic, Keyword, Lexeme, Lexical, Reason, follows_is, tokens_without_patterns,
 };
@@ -684,7 +686,10 @@ impl<'a> Cursor<'a> {
     /// `and` and `or`, but only when something is typed: otherwise `Enter` shall
     /// apply the filter.
     fn connectors(&self) -> Vec<Completion> {
-        let words = [("and", "both must pass"), ("or", "either may pass")];
+        let words = [
+            ("and", filters::BOTH_MUST_PASS.as_str()),
+            ("or", filters::EITHER_MAY_PASS.as_str()),
+        ];
         words
             .into_iter()
             .filter(|(word, _)| !self.typed.is_empty() && self.continues(word))
@@ -734,8 +739,8 @@ impl<'a> Cursor<'a> {
             _ if expected.is_pattern => return Vec::new(),
             Subject::Meta(MetaField::Valid) => {
                 return vec![
-                    (Scalar::Boolean(false), "broken lines".to_owned()),
-                    (Scalar::Boolean(true), "readable records".to_owned()),
+                    (Scalar::Boolean(false), filters::BROKEN_LINES.to_string()),
+                    (Scalar::Boolean(true), filters::READABLE_RECORDS.to_string()),
                 ];
             }
             Subject::Path(steps) => steps,
@@ -751,10 +756,10 @@ impl<'a> Cursor<'a> {
         {
             // Places to start from. They would be in the way of a typed number.
             return [
-                (&numbers.minimum, "minimum"),
-                (&numbers.median, "median"),
-                (&numbers.p95, "p95"),
-                (&numbers.maximum, "maximum"),
+                (&numbers.minimum, filters::MINIMUM.as_str()),
+                (&numbers.median, filters::MEDIAN.as_str()),
+                (&numbers.p95, filters::P95.as_str()),
+                (&numbers.maximum, filters::MAXIMUM.as_str()),
             ]
             .map(|(number, detail)| (Scalar::Number(number.clone()), detail.to_owned()))
             .into();
@@ -777,14 +782,14 @@ pub(crate) fn type_name(field: &Field) -> &'static str {
         .map(|(seen, _)| *seen)
         .filter(|seen| *seen != SeenType::Null);
     match (real.next(), real.next()) {
-        (Some(_), Some(_)) => "mix",
-        (Some(SeenType::String), None) => "str",
-        (Some(SeenType::Integer), None) => "int",
-        (Some(SeenType::Number), None) => "num",
-        (Some(SeenType::Boolean), None) => "bool",
-        (Some(SeenType::Array), None) => "arr",
-        (Some(SeenType::Object), None) => "obj",
-        _ => "null",
+        (Some(_), Some(_)) => filters::TYPE_MIX.as_str(),
+        (Some(SeenType::String), None) => filters::TYPE_STR.as_str(),
+        (Some(SeenType::Integer), None) => filters::TYPE_INT.as_str(),
+        (Some(SeenType::Number), None) => filters::TYPE_NUM.as_str(),
+        (Some(SeenType::Boolean), None) => filters::TYPE_BOOL.as_str(),
+        (Some(SeenType::Array), None) => filters::TYPE_ARR.as_str(),
+        (Some(SeenType::Object), None) => filters::TYPE_OBJ.as_str(),
+        _ => filters::TYPE_NULL.as_str(),
     }
 }
 
@@ -841,43 +846,43 @@ pub(crate) fn quoted(text: &str) -> String {
 
 fn function_detail(function: Function) -> &'static str {
     match function {
-        Function::Exists => "the field is present",
-        Function::Missing => "the field is absent",
-        Function::Len => "length of text, array, object",
-        Function::Type => "JSON type name",
-        Function::Lower => "text in lower case",
-        Function::Upper => "text in upper case",
-        Function::Any => "some element passes",
-        Function::All => "every element passes",
-        Function::Count => "how many elements pass",
+        Function::Exists => filters::FIELD_PRESENT.as_str(),
+        Function::Missing => filters::FIELD_ABSENT.as_str(),
+        Function::Len => filters::LENGTH_OF.as_str(),
+        Function::Type => filters::JSON_TYPE_NAME.as_str(),
+        Function::Lower => filters::LOWER_CASE.as_str(),
+        Function::Upper => filters::UPPER_CASE.as_str(),
+        Function::Any => filters::SOME_ELEMENT.as_str(),
+        Function::All => filters::EVERY_ELEMENT.as_str(),
+        Function::Count => filters::HOW_MANY_ELEMENTS.as_str(),
     }
 }
 
 fn meta_detail(field: MetaField) -> &'static str {
     match field {
-        MetaField::Line => "record number",
-        MetaField::Bytes => "size of the record",
-        MetaField::Valid => "false for broken lines",
-        MetaField::Raw => "the raw text",
-        MetaField::Key => "name of the member",
+        MetaField::Line => filters::RECORD_NUMBER.as_str(),
+        MetaField::Bytes => filters::RECORD_SIZE.as_str(),
+        MetaField::Valid => filters::FALSE_FOR_BROKEN.as_str(),
+        MetaField::Raw => filters::RAW_TEXT.as_str(),
+        MetaField::Key => filters::MEMBER_NAME.as_str(),
     }
 }
 
 fn operator_detail(operator: &str) -> &'static str {
     match operator {
-        "==" => "equals",
-        "!=" => "is not",
-        ">" => "greater than",
-        ">=" => "at least",
-        "<" => "less than",
-        "<=" => "at most",
-        "in" => "is one of",
-        "contains" => "holds",
-        "startswith" => "begins with",
-        "endswith" => "ends with",
-        "matches" => "regular expression",
-        "is" => "type or format",
-        "== null" => "is null",
+        "==" => filters::OP_EQUALS.as_str(),
+        "!=" => filters::OP_IS_NOT.as_str(),
+        ">" => filters::OP_GREATER.as_str(),
+        ">=" => filters::OP_AT_LEAST.as_str(),
+        "<" => filters::OP_LESS.as_str(),
+        "<=" => filters::OP_AT_MOST.as_str(),
+        "in" => filters::OP_IS_ONE_OF.as_str(),
+        "contains" => filters::OP_HOLDS.as_str(),
+        "startswith" => filters::OP_BEGINS_WITH.as_str(),
+        "endswith" => filters::OP_ENDS_WITH.as_str(),
+        "matches" => filters::OP_REGEX.as_str(),
+        "is" => filters::OP_TYPE_OR_FORMAT.as_str(),
+        "== null" => filters::OP_IS_NULL.as_str(),
         _ => "",
     }
 }
