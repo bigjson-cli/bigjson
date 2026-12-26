@@ -27,35 +27,36 @@ The plan and the spec leave these open. Each has a case in `cases.json`.
 
 ## Task 1: one value
 
-- [ ] `every_case_is_in_a_known_form`: the fields of each case, `do`, a group with a test
-- [ ] The groups of `cases.json`, each a test of the same name: `set_replaces_only_the_value`, `set_adds_a_member_at_the_end`, `set_goes_to_the_last_of_doubled_names`, `a_name_with_escapes_is_found`, `remove_takes_one_comma`, `remove_leaves_items`, `rename_drops_the_other`, `rename_to_itself_changes_nothing`, `a_path_with_brackets_takes_each_item`, `what_is_not_one_value_stays` (what is not UTF-8 stands in the test, as JSON cannot hold it)
-- [ ] added, `a_position_counts_from_both_ends`: `[0]`, `[-1]`, one too far, nested, `i64::MIN`; the item, or nothing
-- [ ] added, `a_name_is_written_as_json`: quotes, backslash, control characters, U+2028; read back it is the same
-- [ ] added, `a_record_has_at_most_so_many_splices`: 1,000,000 items and one more, set, remove, rename; taken; `TooLarge`; one more in a doubled member that does not count; one more in a broken text
-- [ ] added, `added_members_share_their_text`: 100 objects alike; one text in memory
-- [ ] added, `the_texts_of_added_members_have_a_limit`: a value of 1 MiB in objects that are all spaced in another way; taken below 64 MiB, `TooLarge` above
-- [ ] added, `a_long_path_reads_once`: a path of 30,000 steps in a record as deep; the bytes read, counted in the walk, are those of the record
-- [ ] Commits `test: add the cases of edits`, `feat: edit one value of a text`
+- [x] `every_case_is_in_a_known_form`: the fields of each case, `do`, a group with a test
+- [x] The groups of `cases.json`, each a test of the same name: `set_replaces_only_the_value`, `set_adds_a_member_at_the_end`, `set_goes_to_the_last_of_doubled_names`, `a_name_with_escapes_is_found`, `remove_takes_one_comma`, `remove_leaves_items`, `rename_drops_the_other`, `rename_to_itself_changes_nothing`, `a_path_with_brackets_takes_each_item`, `what_is_not_one_value_stays` (what is not UTF-8 stands in the test, as JSON cannot hold it)
+- [x] added, the group `a_position_counts_from_both_ends` and `a_position_far_from_the_end_is_nothing`: `[0]`, `[-1]`, one too far, nested, `i64::MIN`; the item, or nothing
+- [x] added, `a_name_is_written_as_json`: quotes, backslash, control characters, U+2028; read back it is the same
+- [x] added, `a_set_has_at_most_so_many_splices`, the same for `a_remove`, `a_rename` and `an_object`: 1,000,000 items and one more; taken; `TooLarge`; one more in a doubled member that does not count; one more in a broken text
+- [x] added, `added_members_share_their_text`: 100 objects alike; one text in memory
+- [x] added, `the_texts_of_added_members_have_a_limit`: a value of 1 MiB in objects that are all spaced in another way; taken below 64 MiB, `TooLarge` above
+- [x] added, `a_long_path_reads_once`: a path of 30,000 steps in a record as deep; the bytes read, counted in the walk, are those of the record
+- [x] Commits `test: add the cases of edits`, `feat: edit one value of a text`
 
 ## Task 2: spacing
 
-- [ ] The groups `a_line_keeps_its_habit`, `a_pretty_text_is_indented_like_its_place`, `digits_and_escapes_stay`, `a_new_value_with_line_ends_is_one_line`, `only_spacing_is_no_change`
-- [ ] added, `a_new_text_must_be_json`: empty, broken, a no-break space between two tokens; the fault and its place
-- [ ] added, `a_deep_text_does_not_fill_the_memory`: 500,000 levels in a pretty document; one line; and the size at the limit
-- [ ] Commit `feat: space a new text like its place`
+- [x] The groups `a_line_keeps_its_habit`, `a_pretty_text_is_indented_like_its_place`, `digits_and_escapes_stay`, `a_new_value_with_line_ends_is_one_line`, `only_spacing_is_no_change`
+- [x] added, `a_new_text_must_be_json`: empty, broken, a no-break space between two tokens; the fault and its place
+- [x] added, `a_deep_text_does_not_fill_the_memory`: 500,000 levels in a pretty document; one line. `a_pretty_text_has_a_largest_size`: at the limit and one byte above
+- [x] Commit `feat: space a new text like its place`
 
 ## Task 3: properties
 
 In `edits_property.rs`, 20,000 random texts each, from the generator of `scan_property.rs`.
 
-- [ ] `an_edit_is_what_a_model_does`: a model of ordered members, and a second one of maps in which the last of doubled names counts
-- [ ] `every_other_byte_stays`: splices in order, not overlapping, in the value; white space outside of them stays
-- [ ] `the_result_is_valid`
-- [ ] `an_edit_can_be_stopped`: a record of 32 MiB with a fault after a tenth: whoever reads so far says "nothing", and not `Cancelled`. In `walk.rs`, `nothing_is_read_after_the_stop` counts the bytes when the signal comes in the middle
-- [ ] added, `respacing_changes_only_spacing`: random texts in random styles; the same but for space, valid, and `Style::of` the result is the style
-- [ ] Commit `test: compare edits with a model`
+- [x] `an_edit_is_what_a_model_does`: a model of ordered members, and a second one of maps in which the last of doubled names counts
+- [x] `every_other_byte_stays`: splices in order, not overlapping, in the value; white space outside of them stays
+- [x] `the_result_is_valid`
+- [x] `an_edit_can_be_stopped`: a record of 32 MiB with a fault after a tenth: whoever reads so far says "nothing", and not `Cancelled`. In `walk.rs`, `nothing_is_read_after_the_stop` counts the pieces when the signal comes in the middle, and `a_piece_is_a_small_part_of_a_large_record` holds that one is less than a tenth
+- [x] added, `a_space_in_a_string_is_a_change`: a space more at a random place
+- [x] added, `respacing_changes_only_spacing`: random texts in random styles; the same but for space, valid, and `Style::of` the result is the style
+- [x] Commit `test: compare edits with a model`
 
 ## End
 
-- [ ] Each guard taken out once, and each rule of the cases broken once
+- [x] Each guard taken out once, and each rule of the cases broken once: 50 changes by hand, each found by a test but two that change nothing (an array under a name was let onto the path, which goes on nowhere from it; a new line behind `:` in a style that has none)
 - [ ] All checks, the merge of `origin/main`, all checks again, one push, the report
