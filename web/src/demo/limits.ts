@@ -127,3 +127,30 @@ export const STAGE_TEXTS_BYTES = MIB;
 
 /** Longest name of a stage, in characters: STAGE_NAME_MAX_CHARS. */
 export const STAGE_NAME_CHARS = SESSION_NAME_CHARS;
+
+/** Longest JSON text or name in a change, except for a duplicate: CHANGE_TEXT_MAX_BYTES. */
+export const CHANGE_TEXT_BYTES = LIMITS.rawEdit;
+
+/** Most pending changes of a file: PENDING_CHANGES_MAX. */
+export const PENDING_CHANGES = 100_000;
+
+/** Most bulk changes that are pending in a file: BULK_CHANGES_MAX. */
+export const BULK_CHANGES = 1_000;
+
+/** Most memory for the pending changes of all files together: PENDING_MAX_BYTES. */
+export const PENDING_BYTES = 512 * MIB;
+
+/** Most entries in an answer to `change.list`: CHANGE_LIST_MAX. */
+export const CHANGE_LIST = 1_000;
+
+/** Most ids in `touched` of `changes.updated`: TOUCHED_IDS_MAX. */
+export const TOUCHED_IDS = 1_000;
+
+/** Most paths in `changed` of a record: CHANGED_PATHS_MAX. */
+export const CHANGED_PATHS = 1_000;
+
+/** Characters of `before` and `after` in a list of changes: CHANGE_TEXT_MAX_CHARS. */
+export const CHANGE_TEXT_CHARS = 400;
+
+/** Records that the preview of a bulk change shows: BULK_PREVIEW_RECORDS. */
+export const BULK_PREVIEW = 3;

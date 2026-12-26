@@ -114,7 +114,7 @@ fn converted(analysis: Analysis) -> QueryAnalyzeAnswer {
             FilterError {
                 start: start as u64,
                 end: end as u64,
-                message: error.message,
+                message: error.message.into(),
             }
         }),
         completions: completions(analysis.completions),

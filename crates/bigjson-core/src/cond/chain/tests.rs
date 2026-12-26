@@ -1,3 +1,5 @@
+use bigjson_text::filters;
+
 use super::*;
 use crate::cond::columns::chunks::TestChunk;
 use crate::cond::{Content, Highlight, MetaField, Subject, compile};
@@ -195,7 +197,7 @@ fn patterns_count_in_the_whole_chain() {
     assert!(matches!(error.error, ConditionError::Pattern { .. }));
     assert_eq!(
         error.to_string(),
-        "These stages have more than 100 regular expressions"
+        filters::too_many_stage_patterns(100).to_string()
     );
     // Nothing is left for a third one.
     let error = refused(&[link(&sixty), link(&forty), link("/b/")]);

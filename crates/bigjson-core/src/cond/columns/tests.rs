@@ -1,3 +1,5 @@
+use bigjson_text::filters;
+
 use super::chunks::{Asked, TestChunk};
 use super::sets::Sets;
 use super::{Plan, field_path};
@@ -209,7 +211,7 @@ fn a_path_is_read_as_the_field_list_writes_it() {
         let error = field_path(text).expect_err(text);
         assert_eq!(
             error.to_string(),
-            "Expected a field path such as user.email",
+            filters::EXPECTED_FIELD_PATH.to_string(),
             "{text}"
         );
         assert!(matches!(error, ConditionError::Syntax { .. }));

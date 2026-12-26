@@ -47,6 +47,19 @@ it('a view of all places', () => {
   expect(JSON.stringify(view)).not.toMatch(/typed|and/);
 });
 
+it('the state of a place stays readable', () => {
+  const [one, two] = [file(1, 'one.json'), file(2, 'two.json')];
+  look(one, []);
+  const before = viewOf([one, two], one);
+  // Pending work is not kept in a session: neither the editor nor its draft.
+  one.place.editor = { id: '7', isNew: false, text: '{"half": ' };
+  two.placeAt([], 2).editor = { id: null, isNew: true, text: '{"new": ' };
+  const view = viewOf([one, two], one);
+  expect(view).toEqual(before);
+  expect(view.places).toHaveLength(1);
+  expect(JSON.stringify(view)).not.toMatch(/editor|half|new/);
+});
+
 it('it comes back as it was', () => {
   const [one, two] = tabs();
   const view = viewOf([one, two], one);
