@@ -17,18 +17,18 @@
 Each task is one file or one group. Each has two commits: first the texts move and the
 tests pass unchanged, then the tests name the messages.
 
-- [ ] 0. Build the release program of the start commit, for the proof.
-- [ ] 1. `failure.rs`
-- [ ] 2. `files.rs`, `files/conditions.rs`
-- [ ] 3. `files/indexes.rs`
-- [ ] 4. `prefs.rs`
-- [ ] 5. `session/{chain,message,stages}.rs`
-- [ ] 6. `cond/pattern.rs`, with the callers that pass its sentences on
-- [ ] 7. `cond/complete.rs`
-- [ ] 8. `query/analysis/complete.rs`
-- [ ] 9. `saved.rs`
-- [ ] 10. The launcher: `launcher.toml`, `texts.js`, `assemble.rs`, the test
+- [x] 0. Build the release program of the start commit, for the proof.
+- [x] 1. `failure.rs`
+- [x] 2. `files.rs`, `files/conditions.rs`
+- [x] 3. `files/indexes.rs`
+- [x] 4. `prefs.rs`
+- [x] 5. `session/{chain,message,stages}.rs`
+- [x] 6. `cond/pattern.rs`, with the callers that pass its sentences on
+- [x] 7. `cond/complete.rs`
+- [x] 8. `query/analysis/complete.rs`
+- [x] 9. `saved.rs`
+- [x] 10. The launcher: `launcher.toml`, `texts.js`, `assemble.rs`, the test
       `the package has the texts of its launcher`
-- [ ] 11. `not-moved.txt`, `old.txt`, `moved.mjs`
-- [ ] 12. The proof that no word changed: the core's strings and the program's answers
+- [x] 11. `not-moved.txt`, `old.txt`, `moved.mjs`
+- [x] 12. The proof that no word changed: the core's strings and the program's answers
 - [ ] 13. Merge `origin/main`, all checks, one push
