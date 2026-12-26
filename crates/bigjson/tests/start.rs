@@ -15,7 +15,7 @@ use std::time::Instant;
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
-use bigjson_text::copies;
+use bigjson_text::{copies, terminal};
 use serde_json::{Value, json};
 use support::http::send;
 use support::program::{Program, read_link, tab_at};
@@ -252,13 +252,13 @@ fn a_link_in_the_cache_is_named_once_in_the_terminal() {
     let lines: Vec<&str> = errors.lines().collect();
     assert_eq!(lines.len(), 2, "{errors}");
     for (line, name, effect) in [
-        (lines[0], "copies", "dropped files cannot be copied"),
-        (lines[1], "downloads", "exports cannot be downloaded"),
+        (lines[0], "copies", &terminal::NO_COPIES),
+        (lines[1], "downloads", &terminal::NO_DOWNLOADS),
     ] {
         let path = cache.join(name).display().to_string();
         assert!(line.starts_with(&path), "{line}");
         assert!(
-            line.contains("is a link") && line.contains(effect),
+            line.contains(terminal::A_LINK.as_str()) && line.contains(effect.as_str()),
             "{line}"
         );
     }
