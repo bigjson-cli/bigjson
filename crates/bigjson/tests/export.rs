@@ -7,10 +7,10 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bigjson::server::testing::{Gate, Hooks, PassGate, load, planned_exports};
+use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, load, planned_exports};
 use bigjson_core::limits::MIB;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
@@ -1148,24 +1148,28 @@ fn another_session_stops_a_query_export() {
 /// Without its index a document has no chunks, so the export would wait for ever.
 #[test]
 fn an_index_that_fails_ends_a_query_export() {
-    let gate = Gate::new();
-    let hooks = Hooks {
-        index_gate: Some(gate.clone()),
-        index_failure: Some(std::io::ErrorKind::TimedOut),
-        ..hooks()
-    };
-    let (server, mut tab, file) = opened("a.json", "[1,2,3]", hooks);
-    let _opened = OpenAtEnd(gate.clone());
-    let out = server.path("out");
-    let (all, some) = (tab.view(&file), tab.filter(&file, ". > 1"));
     // One without a query hears it from the pass.
-    for (view, query) in [
-        (&all, "$.map(r => r)"),
-        (&some, "$.map(r => r)"),
-        (&some, "$"),
+    for (filter, query) in [
+        (None, "$.map(r => r)"),
+        (Some(". > 1"), "$.map(r => r)"),
+        (Some(". > 1"), "$"),
     ] {
-        gate.close();
-        let id = tab.send("export", with(to(view, "jsonl", "out/a.jsonl"), query));
+        // A server for each: an index that has failed is begun again at any time, and could
+        // end the next export before the gate is closed.
+        let gate = Gate::new();
+        let hooks = Hooks {
+            index_gate: Some(gate.clone()),
+            index_failure: Some(std::io::ErrorKind::TimedOut),
+            ..hooks()
+        };
+        let (server, mut tab, file) = opened("a.json", "[1,2,3]", hooks);
+        let _opened = OpenAtEnd(gate.clone());
+        let out = server.path("out");
+        let view = match filter {
+            Some(filter) => tab.filter(&file, filter),
+            None => tab.view(&file),
+        };
+        let id = tab.send("export", with(to(&view, "jsonl", "out/a.jsonl"), query));
         wait_until("the export", || unfinished(&out) == 1);
         gate.open();
         let error = tab.answer(id);
@@ -1340,4 +1344,262 @@ fn exports_that_wait_for_an_index_take_no_place() {
     for id in waiting {
         assert_eq!(tab.answer(id)["records"], 2);
     }
+}
+
+/// A filter reads no record above 64 MiB. Whoever exports what it shows hears of those that
+/// it could not test, with a query and without one (design spec, sections 8 and 11a).
+#[test]
+fn records_that_the_filter_cannot_test_are_counted() {
+    let before = 2 * LINES_PER_CHUNK;
+    let large = format!("{{\"n\":0,\"s\":\"{}\"}}\n", "x".repeat(65 * MIB as usize));
+    let mut content = chunks_of_lines(2);
+    content.extend(b"{\"n\":1}\n");
+    content.extend(large.as_bytes());
+    content.extend(b"{\"n\":3}\n");
+    let (server, mut tab, file) = opened("a.jsonl", &content, hooks());
+    let number = before + 2;
+    let size = |path: &str| fs::metadata(server.path(path)).expect("a file").len();
+    let rest = json!({
+        "file": file["id"], "container": [],
+        "spec": { "mode": "filter", "text": "", "within": [{ "text": "n > 0", "rest": true }] },
+    });
+    for (what, view, records, failed) in [
+        // Every record is written as it is, whatever its size.
+        ("all", tab.view(&file), before + 3, 0),
+        ("n", tab.filter(&file, "n > 0"), before + 2, 1),
+        // These two know it without reading it.
+        ("$line", tab.filter(&file, "$line > 17"), 2, 0),
+        ("rest", tab.ask("view.open", rest)["view"].take(), 1, 0),
+    ] {
+        if what != "all" {
+            let count = tab.counted(&view);
+            let expected = (json!(records), json!(failed));
+            assert_eq!(
+                (count["matched"].clone(), count["skipped"].clone()),
+                expected
+            );
+        }
+        for format in ["jsonl", "json"] {
+            let answer = tab.ask("export", over(&view, format, "out/a"));
+            assert_eq!(
+                numbers(&answer),
+                [&json!(records), &json!(0), &json!(failed)],
+                "{what} {format}"
+            );
+            let first = (failed > 0).then(|| json!(number));
+            assert_eq!(answer.get("firstFailed"), first.as_ref(), "{what}");
+            // The large one is there, unless it could not be tested.
+            assert_eq!(size("out/a") > 65 * MIB, failed == 0, "{what} {format}");
+        }
+        if failed > 0 {
+            let answer = tab.ask(
+                "export",
+                with(over(&view, "jsonl", "out/a"), "$.map(r => r.n)"),
+            );
+            assert_eq!(numbers(&answer), [&json!(records), &json!(0), &json!(1)]);
+            assert_eq!(answer["firstFailed"], number);
+        }
+    }
+}
+
+/// The bytes that the open file has now are not those from before. A mixture of both is no
+/// export, although nothing of it is broken.
+#[test]
+fn a_file_that_is_rewritten_meanwhile_is_not_exported() {
+    let (gate, flush) = (PassGate::new(), Gate::new());
+    for query in [None, Some("$.map(r => r.n)")] {
+        for filter in [None, Some("n > 0")] {
+            flush.close();
+            gate.open();
+            let hooks = Hooks {
+                no_watcher: true,
+                pass_gate: Some(gate.clone()),
+                flush_gate: Some(flush.clone()),
+                ..hooks()
+            };
+            let content = numbered_lines(90);
+            let (server, mut tab, file) = opened("a.jsonl", &content, hooks);
+            let _opened = OpenAtEnd(flush.clone());
+            let view = match filter {
+                None => tab.view(&file),
+                Some(filter) => tab.filter(&file, filter),
+            };
+            let mut fields = to(&view, "jsonl", "out/a.jsonl");
+            if let Some(query) = query {
+                fields = with(fields, query);
+            }
+            let id = tab.send("export", fields.clone());
+            wait_until("the export", || flush.waiting() == 1);
+            // Of the same size, with the same places of the lines.
+            fs::write(server.path("in/a.jsonl"), content.replace('1', "7")).expect("a file");
+            flush.open();
+            let error = tab.answer(id);
+            assert_eq!(error["code"], "changed", "{error}");
+            tab.next_that("file.changed", |message| {
+                message["ev"] == "file.changed" && message["what"] == "changed"
+            });
+            assert!(is_empty(&server.path("out")));
+            // Read again, it is a file like any other.
+            let file = tab.ask("file.reload", json!({ "file": file["id"] }))["file"].take();
+            let view = tab.view(&file);
+            let answer = tab.ask("export", to(&view, "jsonl", "out/a.jsonl"));
+            assert_eq!(answer["records"], 90);
+        }
+    }
+}
+
+/// The open file is read, and not what lies at its path now.
+#[test]
+fn a_file_that_was_replaced_is_still_exported() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
+    let view = tab.view(&file);
+    let other = server.path("in/b.jsonl");
+    fs::write(&other, "7\n").expect("a file");
+    fs::rename(&other, server.path("in/a.jsonl")).expect("it takes its place");
+    let answer = tab.ask("export", to(&view, "jsonl", "out/a.jsonl"));
+    assert_eq!(answer["records"], 9);
+}
+
+/// Adds a line, as the program that writes a log.
+fn append(path: &Path, line: &str) {
+    let log = fs::OpenOptions::new().append(true).open(path);
+    let mut log = log.expect("the log");
+    log.write_all(line.as_bytes()).expect("a line");
+}
+
+/// The open file is read, whatever lies at its path. Nobody has looked at the disk yet.
+#[test]
+fn a_log_that_grew_and_was_rotated_is_exported() {
+    let query = "$.map(r => r.n)";
+    for is_deleted in [false, true] {
+        let hooks = Hooks {
+            no_watcher: true,
+            // No preview ends for the time.
+            clock: Some(Clock::new()),
+            ..hooks()
+        };
+        let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+        let (all, some) = (tab.view(&file), tab.filter(&file, "n > 2"));
+        let path = server.path("in/a.jsonl");
+        append(&path, "{\"n\":10}\n");
+        if is_deleted {
+            fs::remove_file(&path).expect("it is deleted");
+        } else {
+            fs::rename(&path, server.path("in/a.1")).expect("it is moved");
+            fs::write(&path, "{\"n\":77}\n").expect("a new one");
+        }
+        for (view, records) in [(&all, 9), (&some, 7)] {
+            for query in ["$", query] {
+                let fields = json!({ "format": "jsonl", "query": query });
+                let (answer, _) = downloaded(&server, &mut tab, view, fields);
+                assert_eq!(answer["records"], records, "{query} {is_deleted}");
+                let fields = with(json!({ "view": view["id"], "format": "jsonl" }), query);
+                assert_eq!(tab.ask("export.preview", fields)["outputs"], records);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_log_that_is_rotated_during_an_export() {
+    let (gate, flush) = (PassGate::new(), Gate::new());
+    let hooks = Hooks {
+        no_watcher: true,
+        pass_gate: Some(gate.clone()),
+        flush_gate: Some(flush.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", chunks_of_lines(4), hooks);
+    let _opened = (OpenPassesAtEnd(gate.clone()), OpenAtEnd(flush.clone()));
+    let view = tab.view(&file);
+    let query = "$.map(r => r.n)";
+    let id = tab.send("export", with(to(&view, "jsonl", "out/a.jsonl"), query));
+    wait_until("the threads", || gate.waiting() > 0);
+    let path = server.path("in/a.jsonl");
+    append(&path, "{\"n\":100}\n");
+    fs::rename(&path, server.path("in/a.1")).expect("it is moved");
+    gate.open();
+    wait_until("the end of the records", || flush.waiting() == 1);
+    // The program that writes has the old one open for a while.
+    append(&server.path("in/a.1"), "{\"n\":101}\n");
+    fs::write(&path, "{\"n\":77}\n").expect("a new one");
+    flush.open();
+    assert_eq!(tab.answer(id)["records"], 4 * LINES_PER_CHUNK);
+}
+
+/// Somebody writes all the time, and moves the log away now and then.
+#[test]
+fn a_busy_log_is_exported() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(1_000), hooks());
+    let path = server.path("in/a.jsonl");
+    let is_over = AtomicBool::new(false);
+    let view = tab.view(&file);
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            let mut n = 1_000;
+            while !is_over.load(Ordering::SeqCst) {
+                n += 1;
+                append(&path, &format!("{{\"n\":{n}}}\n"));
+                std::thread::sleep(Duration::from_millis(50));
+                if n == 1_010 {
+                    fs::rename(&path, path.with_extension("1")).expect("it is moved");
+                    fs::write(&path, "").expect("a new one");
+                }
+            }
+            n
+        });
+        let mut done = 0;
+        // Before the log is moved, and after it.
+        while done < 10 || !path.with_extension("1").exists() {
+            let id = tab.send(
+                "export",
+                with(over(&view, "jsonl", "out/a"), "$.map(r => r.n)"),
+            );
+            let answer = tab.answer(id);
+            let is_right = answer["records"]
+                .as_u64()
+                .is_some_and(|records| records >= 1_000);
+            if !is_right {
+                is_over.store(true, Ordering::SeqCst);
+                panic!("{answer}");
+            }
+            done += 1;
+        }
+        is_over.store(true, Ordering::SeqCst);
+        writer.join().expect("it writes");
+    });
+}
+
+/// A large record that the filter knows without reading it is none that it cannot test.
+#[test]
+fn only_what_cannot_be_tested_has_failed() {
+    let long = "x".repeat(65 * MIB as usize);
+    let large = format!("{{\"s\":\"{long}\"}}\n");
+    let content = format!("{large}{{\"n\":2}}\n{large}{{\"n\":4}}\n");
+    let (_server, mut tab, file) = opened("a.jsonl", &content, hooks());
+    // The first one is no match whatever it holds.
+    let view = tab.filter(&file, "n > 0 and $line > 1");
+    assert_eq!(tab.counted(&view)["skipped"], 1);
+    for query in ["$", "$.map(r => r.n)"] {
+        let answer = tab.ask("export", with(over(&view, "jsonl", "out/a"), query));
+        assert_eq!(
+            numbers(&answer),
+            [&json!(2), &json!(0), &json!(1)],
+            "{query}"
+        );
+        assert_eq!(answer["firstFailed"], 3, "{query}");
+    }
+}
+
+/// The same for the members of an object, which have names.
+#[test]
+fn a_member_that_cannot_be_tested_has_failed() {
+    let long = "x".repeat(65 * MIB as usize);
+    let content = format!("{{\"a\":\"{long}\",\"b\":2,\"c\":\"{long}\",\"d\":4}}");
+    let (_server, mut tab, file) = opened("a.json", &content, hooks());
+    let view = tab.filter(&file, ". > 0 and $key != \"a\"");
+    assert_eq!(tab.counted(&view)["skipped"], 1);
+    let answer = tab.ask("export", with(over(&view, "jsonl", "out/a"), "$"));
+    assert_eq!(numbers(&answer), [&json!(2), &json!(0), &json!(1)]);
+    assert_eq!(answer["firstFailed"], 3);
 }

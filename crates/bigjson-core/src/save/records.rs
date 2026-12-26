@@ -191,7 +191,7 @@ pub(super) fn on_one_line(text: &mut [u8]) {
 }
 
 /// Reads a large record to its end and says whether it is valid.
-fn is_valid(bytes: &dyn ReadAt, text: Span, cancel: &Cancel) -> Result<bool, Error> {
+pub(super) fn is_valid(bytes: &dyn ReadAt, text: Span, cancel: &Cancel) -> Result<bool, Error> {
     let mut check = Check::new(text.start);
     let mut at = text.start;
     while at < text.end {

@@ -53,6 +53,7 @@ The table of the phase plan, in `tests/export.rs`, with these additions:
 | `few_queries_wait_for_an_export` (added) | six exports with a query, two at a gate | four are read; one that waits before that can be stopped |
 | `an_export_that_waits_counts_nothing` (added) | a filter whose count was stopped, its export waits for a place, another count runs | no chunk is read for the first one |
 | `an_index_on_a_field_answers_for_an_export` (added) | a filter on an indexed field | the outputs; only the last chunk is read |
+| `records_that_the_filter_cannot_test_are_counted` (added, after the review) | a record above 64 MiB behind two chunks; no filter, `n > 0`, `$line > 17`, a rest; JSONL and JSON without a query | written as it is where the filter knows it; else `failed` and `firstFailed`, as many as `skipped` of the count of the view |
 | `a_file_that_changes_while_a_query_is_exported` (added) | the file grows, gets shorter, with a filter and without | the records from before; `changed`, no file |
 | `the_better_profile_is_waited_for` (added, `src/files/profiles.rs`) | a provisional profile, a failure, a file that is closed | the final one; the reason; `not_open` |
 
@@ -76,3 +77,33 @@ Commit with task 1. `tests/queries.rs`: the table of the phase plan, and `a_long
 ## Task 4: the analysis
 
 `tests/queries.rs`: `a_query_is_analysed`, `an_analysis_of_a_query_leaves_the_filter_bar_alone`, and in `src/session/query.rs` `a_long_analysis_is_cut` and `a_text_that_is_too_long_takes_no_place`, `a_query_and_a_filter_are_typed_apart` and `an_analysis_waits_for_room_in_the_tab` (added).
+
+## After the review
+
+Branch `claude/p2y-d3-followup`. What the points of the review have changed:
+
+- **A preview waits for nothing when its time is up.** Each record that is finished is kept, and the answer is put together from these by the same code. The thread goes on alone until it hears its signal, with its place and the turn of its tab. So a slow drive, or one that hangs, holds up no answer.
+- **Records above 64 MiB.** Without a query a preview shows the beginning of such a record, as the export writes all of it: `Maker::make_beginning` in the core. In an array it is read to its end first, because a broken one is left out.
+- **What a filter cannot test** is counted in `failed` by every export and by a preview, there as far as it came. These are no records of the view, so `looked` does not have them. An answer because the time was up does not count them.
+- **A file that was changed in place** has no export and no preview: `changed`. The open handle is asked when the last record is written, so more lines at its end, and another file at its path, are no reason.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_read_does_not_hold_a_preview` | a read that hangs at the third record | the two before it, in each form; the next preview of the tab gets no second thread |
+| `a_preview_counts_large_records_as_its_export_does` | two records above 64 MiB, one of them broken; with a filter and without, with a query and without | the beginning of the export, and its numbers |
+| `an_analysis_and_a_preview_do_not_end_each_other` | both in one tab | two answers |
+| `a_file_that_was_rewritten_has_no_preview`, `a_file_that_is_rewritten_meanwhile_is_not_exported` | the same size, other bytes | `changed`, `file.changed`, no file |
+| `a_file_that_was_replaced_is_still_exported` | another file at the path | the records of the open one |
+| `records_that_have_moved_are_a_change`, `a_record_that_is_gone_or_not_there_yet`, `the_first_reason_is_told` | the parts alone | `changed`; to be waited for; `cancelled` |
+
+After the second review:
+
+- **The open handle is asked whether it still reads the same bytes, and never the path.** A log can grow and then be moved away or deleted before anybody has looked: it is exported as it was opened. `SourceFile::has_grown` in the core is rule 3 of `compare` for the handle.
+- **No large record is read again** to find those that a filter could not test: the index tells where they lie. Only the members of an object are walked, for their names. When the time is up all the same, the answer says `time`, also when its text is full or 1,000 records were looked at, because a number can be missing.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_log_that_grew_and_was_rotated_is_exported`, `a_log_that_is_rotated_during_an_export`, `a_busy_log_is_exported` | lines added, then another file at the path or none; before, during, and 20 times a second | every record that was there |
+| `a_ready_preview_reads_no_large_record_again` | a large record before the first match | `failed` 1, no chunk read |
+| `only_what_cannot_be_tested_has_failed`, `a_member_that_cannot_be_tested_has_failed` | large records that the filter knows, and others | only the others are counted |
+| `long_outputs_are_kept_in_part` | outputs above the limit of the text | the same preview as of the whole ones |
