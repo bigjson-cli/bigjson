@@ -1,0 +1,173 @@
+// The contrast of WCAG AA in both themes, read from the style sheets. No browser.
+import { readdir, readFile } from 'node:fs/promises';
+import { describe, expect, it } from 'vitest';
+
+type Color = [number, number, number];
+interface Rule {
+  file: string;
+  selectors: string[];
+  declarations: Map<string, string>;
+}
+
+const FOLDER = 'src/styles';
+
+/** Every rule of every style sheet, also those inside `@media`; the steps of `@keyframes` too. */
+function rulesOf(file: string, css: string): Rule[] {
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...bare.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, selector = '', body = '']) => ({
+    file,
+    // A comma inside `:is()` or `:has()` does not end a selector.
+    selectors: selector
+      .trim()
+      .split(/,(?![^(]*\))/)
+      .map((one) => one.trim().replace(/\s+/g, ' ')),
+    declarations: new Map(
+      body
+        .split(';')
+        .filter((one) => one.includes(':'))
+        .map((one) => [one.slice(0, one.indexOf(':')).trim(), one.slice(one.indexOf(':') + 1).trim()]),
+    ),
+  }));
+}
+
+const names = (await readdir(FOLDER)).filter((name) => name.endsWith('.css'));
+const sheets = await Promise.all(
+  names.map(async (name) => rulesOf(name, await readFile(`${FOLDER}/${name}`, 'utf8'))),
+);
+const rules = sheets.flat();
+
+/** What a selector of one file declares; a later rule wins. */
+function declared(file: string, selector: string): Map<string, string> {
+  return new Map(
+    rules
+      .filter((rule) => rule.file === file && rule.selectors.includes(selector))
+      .flatMap((rule) => [...rule.declarations]),
+  );
+}
+
+const THEMES = ['dark', 'light'] as const;
+type Theme = (typeof THEMES)[number];
+
+function token(theme: Theme, name: string): string {
+  const value = declared('tokens.css', `:root[data-theme="${theme}"]`).get(name);
+  if (value === undefined) throw new Error(`${theme} has no ${name}`);
+  return value;
+}
+
+/** A token over what lies below it: `rgba()` is mixed in sRGB, as browsers do. */
+function over(value: string, below: Color): Color {
+  const hex = /^#([0-9a-f]{6})$/i.exec(value)?.[1];
+  if (hex) return [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as Color;
+  const parts = /^rgba\(([^)]*)\)$/.exec(value)?.[1]?.split(',').map(Number);
+  if (parts?.length !== 4) throw new Error(`not a color: ${value}`);
+  const alpha = parts[3] as number;
+  return below.map((was, at) => (parts[at] as number) * alpha + was * (1 - alpha)) as Color;
+}
+
+/** A token that stands for itself, with nothing below it. */
+const solid = (theme: Theme, name: string) => over(token(theme, name), [0, 0, 0]);
+
+function luminance(color: Color): number {
+  const [r, g, b] = color.map((part) => {
+    const share = part / 255;
+    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+  }) as Color;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(one: Color, other: Color): number {
+  const [high, low] = [luminance(one), luminance(other)].sort((a, b) => b - a) as [number, number];
+  return (high + 0.05) / (low + 0.05);
+}
+
+const PLAIN = ['--bg', '--bg-raised', '--bg-float', '--bg-hover', '--bg-active', '--bg-input'];
+const TEXTS = [
+  ...['--text', '--text-muted', '--text-faint', '--accent', '--accent-hover', '--focus'],
+  ...['--syn-key', '--syn-string', '--syn-number', '--syn-bool', '--syn-null', '--syn-punct'],
+  ...['--added', '--modified', '--deleted', '--danger', '--warn'],
+];
+
+/** The pairs below `least`, as sentences: an empty list says that all pass. */
+function short(least: number, pairs: [string, Color, Color][]): string[] {
+  return pairs
+    .filter(([, one, other]) => contrast(one, other) < least)
+    .map(([what, one, other]) => `${what}: ${contrast(one, other).toFixed(2)}`);
+}
+
+it('text reaches 4.5 on every background', () => {
+  const pairs = THEMES.flatMap((theme) => {
+    const backgrounds: [string, Color][] = [
+      ...PLAIN.map((name): [string, Color] => [name, solid(theme, name)]),
+      ['a found row', over(token(theme, '--accent-soft'), solid(theme, '--bg'))],
+    ];
+    return [
+      ...TEXTS.flatMap((text) =>
+        backgrounds.map(([name, color]): [string, Color, Color] => [
+          `${theme} ${text} on ${name}`,
+          solid(theme, text),
+          color,
+        ]),
+      ),
+      // The words of a primary button stand on the accent.
+      ...['--accent', '--accent-hover'].map((name): [string, Color, Color] => [
+        `${theme} --accent-fg on ${name}`,
+        solid(theme, '--accent-fg'),
+        solid(theme, name),
+      ]),
+    ];
+  });
+  expect(short(4.5, pairs)).toEqual([]);
+});
+
+describe('a chosen row in a dialog has no faint text', () => {
+  it('muted text passes on it', () => {
+    const pairs = THEMES.flatMap((theme) =>
+      ['--bg-raised', '--bg-float'].map((name): [string, Color, Color] => [
+        `${theme} --text-muted on --accent-soft over ${name}`,
+        solid(theme, '--text-muted'),
+        over(token(theme, '--accent-soft'), solid(theme, name)),
+      ]),
+    );
+    expect(short(4.5, pairs)).toEqual([]);
+  });
+
+  it('every row that is chosen with --accent-soft turns faint into muted', () => {
+    const chosen = rules
+      .filter(
+        (rule) =>
+          rule.declarations.get('background') === 'var(--accent-soft)' &&
+          rule.selectors.some((one) => one.includes('aria-selected')),
+      )
+      .flatMap((rule) => rule.selectors);
+    expect(chosen.length).toBeGreaterThanOrEqual(2);
+    const muted = rules
+      .filter((rule) => rule.declarations.get('--text-faint') === 'var(--text-muted)')
+      .flatMap((rule) => rule.selectors);
+    expect(chosen.filter((one) => !muted.includes(one))).toEqual([]);
+  });
+});
+
+it('marked text is readable', () => {
+  const pairs = THEMES.flatMap((theme) =>
+    ['--bg', '--bg-hover'].map((name): [string, Color, Color] => [
+      `${theme} --text on --mark-bg over ${name}`,
+      solid(theme, '--text'),
+      over(token(theme, '--mark-bg'), solid(theme, name)),
+    ]),
+  );
+  expect(short(4.5, pairs)).toEqual([]);
+  expect(declared('data.css', 'mark').get('color')).toBe('var(--text)');
+});
+
+it('the order of brightness stays', () => {
+  for (const theme of THEMES) {
+    const [text, muted, faint] = ['--text', '--text-muted', '--text-faint'].map((name) =>
+      contrast(solid(theme, name), solid(theme, '--bg')),
+    ) as Color;
+    expect([theme, text > muted, muted > faint]).toEqual([theme, true, true]);
+  }
+});
+
+it('a key in a primary button is as strong as its words', () => {
+  expect(declared('layout.css', '.btn.primary kbd').get('opacity')).toBeUndefined();
+});

@@ -58,6 +58,7 @@
 }
 .session-row:has([aria-selected="true"]) {
   background: var(--accent-soft);
+  --text-faint: var(--text-muted);
 }
 .session {
   display: grid;

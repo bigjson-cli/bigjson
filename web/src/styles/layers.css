@@ -335,6 +335,8 @@ code {
 }
 .browser-row[aria-selected="true"] {
   background: var(--accent-soft);
+  /* Faint text is not readable on it: here it is muted. */
+  --text-faint: var(--text-muted);
 }
 .browser-row .i {
   color: var(--text-muted);

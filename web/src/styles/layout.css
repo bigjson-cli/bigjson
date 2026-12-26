@@ -129,7 +129,6 @@ button:disabled {
 }
 .btn.primary kbd {
   color: inherit;
-  opacity: 0.75;
 }
 .btn.destructive {
   border-color: var(--danger);
