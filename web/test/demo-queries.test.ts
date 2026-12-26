@@ -912,11 +912,7 @@ describe('running', () => {
       );
     }
     // The fields come from the profile, which is not known here.
-    expect(refusal({ format: 'csv' })).toEqual([
-      'query',
-      'The fields of these records are not known. Write a query that ends in {…} with fixed names.',
-      undefined,
-    ]);
+    expect(refusal({ format: 'csv' })).toEqual(['query', queries.fieldsUnknown, undefined]);
   });
 
   it('a record above 64 MiB fails', () => {
