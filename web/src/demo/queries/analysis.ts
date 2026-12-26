@@ -10,6 +10,7 @@ import type {
   ValueType,
   ViewKind,
 } from '../../protocol/index.ts';
+import * as queries from '../../texts/queries.ts';
 import { QUERY_BYTES, QUERY_DEPTH, QUERY_FIELDS } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { FUNCTION_WORDS, type Lexeme, QueryError, read, tokensOf } from './lexer.ts';
@@ -29,7 +30,7 @@ export function analyzeQuery(
 ): QueryAnalyzeAnswer {
   if (utf8Length(text) > QUERY_BYTES) {
     // It is not read.
-    const error = { start: 0, end: 0, message: 'This query is too long' };
+    const error = { start: 0, end: 0, message: queries.tooLong };
     return { tokens: [], error, completions: [], whole: false };
   }
   return {
@@ -229,14 +230,10 @@ export function queryFromFields({ fields }: Profile): string {
     return typeof name === 'string' && inner.length === 0 ? [name] : [];
   });
   if (names.length === 0) {
-    throw new QueryError(
-      'The fields of these records are not known. Write a query that ends in {…} with fixed names.',
-    );
+    throw new QueryError(queries.fieldsUnknown);
   }
   if (names.length > QUERY_FIELDS) {
-    throw new QueryError(
-      'These records have more than 1,000 fields. Write a query with those that you want.',
-    );
+    throw new QueryError(queries.tooManyFields);
   }
   const members = names.map((name) => {
     const text = JSON.stringify(name);
@@ -247,9 +244,7 @@ export function queryFromFields({ fields }: Profile): string {
       ? `$.map(r => ({${members.join(', ')}}))`
       : `$.map(r => ({\n${members.map((member) => `  ${member}`).join(',\n')}\n}))`;
   if (utf8Length(made) > QUERY_BYTES) {
-    throw new QueryError(
-      'The names of these fields are too long for one query. Write a query with those that you want.',
-    );
+    throw new QueryError(queries.fieldNamesTooLong);
   }
   return made;
 }
@@ -666,7 +661,9 @@ const takesNames = (frame: Frame): boolean =>
 /** Most offers in an answer. */
 const OFFERS = 100;
 
+// not a text: names of methods
 const LIST_METHODS = 'map filter flatMap some every find reduce includes at slice concat join'.split(' ');
+// not a text: names of methods
 const TEXT_METHODS =
   'includes at slice startsWith endsWith toLowerCase toUpperCase trim split replaceAll padStart'.split(' ');
 
@@ -801,6 +798,7 @@ function offersForNothing({ profile, typed }: Place): Offer[] {
 
 const offersForStep = (): Offer[] =>
   ['map', 'filter', 'flatMap'].map((name) => ({
+    // not a text: the offer is syntax
     ...{ label: `${name}(`, insert: `${name}(`, kind: 'method', detail: '' },
   }));
 
@@ -818,6 +816,7 @@ const isKindNext = ({ frame: { callee, argument }, before }: Reader): boolean =>
 
 const offersForKind = (place: Place): Offer[] =>
   KINDS.map((kind) => ({
+    // not a text: the offer is syntax
     ...{ label: `"${kind}"`, insert: textOf(kind, place), kind: 'type', detail: '', word: kind },
   }));
 
@@ -835,6 +834,7 @@ function offersBehindDot(place: Place): Offer[] {
   const { frame, group, before } = place.reader;
   if (group !== null && before?.text !== '.') return [];
   if (group === '/') {
+    // not a text: the offer is syntax
     return [{ label: 'test(s)', insert: 'test(', kind: 'method', detail: '', word: 'test' }];
   }
   if (group !== null) {

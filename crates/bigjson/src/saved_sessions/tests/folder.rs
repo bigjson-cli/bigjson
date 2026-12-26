@@ -835,7 +835,7 @@ fn a_newer_session_is_found_by_its_name() {
     let failure = sessions.open(&made).err().expect("it is newer");
     assert_eq!(
         failure.message,
-        "The session New cannot be read: it was made by a newer version of bigjson"
+        sessions::cannot_be_read("New", &sessions::NEWER_VERSION).as_str()
     );
     assert_eq!(
         code(sessions.create("NEW", State::default())),

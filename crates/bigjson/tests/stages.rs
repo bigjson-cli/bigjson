@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::cond::{Link, joined_text};
 use bigjson_core::profile::Profile;
+use bigjson_text::stages;
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, wait_until};
@@ -217,8 +218,8 @@ fn a_wrong_filter_becomes_no_stage() {
     for (text, code, message, span) in [
         ("  a ==", "filter", None, Some((6, 6))),
         ("a matches /(?=b)/", "regex", None, Some((10, 17))),
-        ("", "filter", Some("A stage needs a filter"), None),
-        (" \t", "filter", Some("A stage needs a filter"), None),
+        ("", "filter", Some(stages::NEEDS_FILTER.as_str()), None),
+        (" \t", "filter", Some(stages::NEEDS_FILTER.as_str()), None),
     ] {
         for step_of in [
             json!({ "kind": "add", "text": text }),
@@ -419,7 +420,8 @@ fn a_wrong_link_of_a_copy_is_named() {
     assert_eq!(said, (&json!("stage_refused"), &json!(expected)));
     let error = refused(&mut tab, "stages.text", json!({ "within": [] }));
     let said = (&error["code"], &error["message"]);
-    assert_eq!(said, (&json!("filter"), &json!("A stage needs a filter")));
+    let needed = stages::NEEDS_FILTER.as_str();
+    assert_eq!(said, (&json!("filter"), &json!(needed)));
     assert_eq!(error.get("link"), None);
 }
 

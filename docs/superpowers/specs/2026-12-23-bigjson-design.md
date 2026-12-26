@@ -655,12 +655,13 @@ While a save runs, the file can be read and scrolled, and changes to it are refu
 ### Save as and export
 
 - **Save as** writes to a path the user gives, with the same writer and no swap, then opens that file. **Decision:** the new file takes the place of the old one in the UI; the old one is closed without being changed. If the target exists, the UI asks before replacing it, and the replacement uses the temporary file and rename above.
+- **Permission bits of a Save as file. Decision:** a new file is no more open to others than the old file and is always writable by its owner. When the target exists, the new file keeps the target's permission bits.
 - **Save as after a change on disk. Decision:** it is offered only if bigjson's open handle still reads the original bytes, that is, if the file was deleted or replaced by another file. If it was changed in place, the original bytes are gone and a copy would be damaged. Then only "Export pending changes" and Reload are offered.
 - **Export** writes only the records that match the current filter or schema check, with pending changes applied and without records marked deleted. It goes to a path or a download, in one of two formats:
   - **JSONL:** one record per line. A record that spans several lines gets one line: each newline in it becomes a space. Otherwise a broken record is written as it is.
   - **JSON array:** broken records are left out, because they would break the file. The dialog says before the export how many that will be; the result says how many it was. **Decision:** while that number is still being counted, the dialog says "Broken records are left out".
 
-  An export of the members of an object writes their values, without the names. An export never replaces a file that is open in bigjson, whatever path or link leads to it: it is refused with `write_failed`, and the user chooses another name.
+  An export of the members of an object writes their values, without the names. Before it writes, an export removes temporary files that an earlier, ended export or save left beside its own target, as Save does. An export never replaces a file that is open in bigjson, whatever path or link leads to it: it is refused with `write_failed`, and the user chooses another name.
 
 ## 11a. Export with a query
 
@@ -773,7 +774,7 @@ The export dialog gets a field for the query, of several lines. It colours the t
 | `--as`, `--no-cache` | As in [section 13](#13-command-line) |
 
 - `-` as the file reads standard input. It is copied to the disk to its end first, so a pipe that never ends gives nothing; the copy is deleted when the command ends.
-- Ctrl+C ends with code 1 and leaves no file.
+- Ctrl+C ends with code 1 and leaves no file. A signal that comes after the new file has its name ends with code 1 and leaves a complete file; bigjson says so.
 - **Decision:** `export` as the first word is this command. A file of that name is given as `./export`.
 - Progress and the closing sentence ("Wrote 1,204 records. Left out 3 broken ones.") go to the error output, so that standard output holds only the export. When the reader of standard output stops, as with `| head`, bigjson ends quietly with code 0.
 - Exit code 1: the file cannot be read or written. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.

@@ -6,6 +6,7 @@ use axum::Json;
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use bigjson_text::copies;
 use futures_util::StreamExt;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -54,10 +55,7 @@ pub(super) async fn upload(app: &App, headers: &HeaderMap, body: Body) -> Respon
             let _ = tokio::time::timeout(REST_TIME_MAX, rest).await;
             failure
         }
-        Err(Refusal::Stalled) => Failure::new(
-            ErrorCode::Upload,
-            "The copy was stopped, because nothing more of the file came",
-        ),
+        Err(Refusal::Stalled) => Failure::said(ErrorCode::Upload, copies::STALLED.clone()),
     };
     let report = json!({ "code": failure.code, "message": failure.message });
     (StatusCode::INTERNAL_SERVER_ERROR, Json(report)).into_response()
@@ -71,9 +69,9 @@ async fn copy(
     body: &mut BodyDataStream,
 ) -> Result<String, Refusal> {
     let name = name.ok_or_else(|| {
-        Refusal::Failed(Failure::new(
+        Refusal::Failed(Failure::said(
             ErrorCode::Upload,
-            "The name of the file cannot be read",
+            copies::NAME_UNREADABLE.clone(),
         ))
     })?;
     let pause_max = app.hooks.upload_pause_max.unwrap_or(PAUSE_MAX);
@@ -120,9 +118,9 @@ fn write(
             Some(Part::Bytes(bytes)) => upload.write(&bytes)?,
             Some(Part::End) => return upload.finish().map(|path| shown_path(&path)),
             None => {
-                return Err(Failure::new(
+                return Err(Failure::said(
                     ErrorCode::Upload,
-                    "The connection was lost during the copy",
+                    copies::CONNECTION_LOST.clone(),
                 ));
             }
         }
