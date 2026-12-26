@@ -1596,6 +1596,8 @@ fn a_last_record_that_goes_on() {
         assert!(is_saved("1\n23\n45\n", change.clone()), "{change:?}");
     }
     assert!(is_saved("", edit(0, 0, "0\n")));
+    // All lines behind a byte-order mark go.
+    assert!(is_saved("\u{feff}1\n", edit(3, 5, "")));
 }
 
 #[test]

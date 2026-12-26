@@ -220,8 +220,10 @@ impl<'a> Copying<'a> {
             return Ok(false);
         };
         let size = self.source.size();
+        // Behind a byte-order mark, if there is one.
+        let first = first_record_offset(self.source)?;
         let starts_line = |at: u64| -> Result<bool, Error> {
-            Ok(at == 0 || self.source.read_span(Span::new(at - 1, at))? == b"\n")
+            Ok(at <= first || self.source.read_span(Span::new(at - 1, at))? == b"\n")
         };
         let mut from = splice.span.end;
         while from < size {
