@@ -5,7 +5,8 @@
 //! that somebody else made: they can own anything, also something that asks the
 //! passes when it goes. So what a function here takes out or does not need, it
 //! hands back, and it is dropped when the lock is free. Containers are only asked
-//! questions that they answer at once.
+//! questions that they answer at once, and each through [`Pass::ask`]: a panic in an
+//! answer ends the pass and nothing else.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 use super::chunk::{Checked, Job};
 use super::density::{Density, SPOTS_MAX};
 use super::matches::Matches;
-use super::{News, RecordTest};
+use super::{News, RecordTest, guarded};
 use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Direction};
 use crate::error::Error;
@@ -73,6 +74,9 @@ pub(super) struct Pass {
     /// For the chunks in work. A new one when a kept result is used again.
     cancel: Cancel,
     failure: Option<Error>,
+    /// Whether the holds are still to be told of the failure, because it came while the
+    /// container was asked.
+    pub(super) is_failure_new: bool,
     /// When it had its last turn, and when it was last in use.
     turn: u64,
     last_use: u64,
@@ -364,7 +368,7 @@ impl State {
         let mut news = Vec::new();
         for pass in self.passes.values_mut() {
             if pass.is_for(container) && pass.failure.is_none() {
-                pass.revise(&**container);
+                pass.ask(|pass| pass.revise(&**container));
                 pass.refresh(&**container);
                 news.extend(pass.news());
             }
@@ -464,6 +468,15 @@ impl State {
             }
             (None, None) => None,
         };
+        // Also one that failed on the thread of a caller, who told nobody.
+        for pass in self.passes.values_mut() {
+            if std::mem::take(&mut pass.is_failure_new) {
+                self.version += 1;
+                news.extend(pass.news());
+                // The chunk was to be one of this pass, so others were not looked for.
+                asks_again = true;
+            }
+        }
         let next = job.map_or(Next::Nothing { asks_again }, |job| {
             Next::Test(Box::new(job))
         });
@@ -473,7 +486,7 @@ impl State {
     fn begin(&mut self, id: u64, index: u64) -> Option<Job> {
         let pass = self.passes.get_mut(&id)?;
         let container = pass.container.upgrade()?;
-        let chunk = container.chunk(index)?;
+        let chunk = pass.ask(|_| container.chunk(index)).flatten()?;
         let slot = pass.slots.get_mut(in_memory(index))?;
         let Slot::Open(before) = *slot else {
             return None;
@@ -513,11 +526,16 @@ impl State {
             Slot::Open(_) | Slot::Done(_) => return Vec::new(),
         };
         match result {
-            Ok(checked) if pass.failure.is_none() && !checked.is_stale(index, &*job.container) => {
-                pass.keep(index, before, checked);
+            Ok(checked) => {
+                let is_good = pass.failure.is_none()
+                    && pass.ask(|_| checked.is_stale(index, &*job.container)) == Some(false);
+                if is_good {
+                    pass.keep(index, before, checked);
+                } else {
+                    // The file has grown meanwhile, or the pass has ended.
+                    pass.reopen(index, before);
+                }
             }
-            // The file has grown meanwhile, or the pass has ended.
-            Ok(_) => pass.reopen(index, before),
             Err(error) => {
                 pass.reopen(index, before);
                 let was_stopped = job.cancel.is_cancelled();
@@ -554,6 +572,7 @@ impl Pass {
             wishes: BTreeMap::new(),
             cancel: Cancel::new(),
             failure: None,
+            is_failure_new: false,
             turn: 0,
             last_use: 0,
             running: 0,
@@ -593,6 +612,24 @@ impl Pass {
         self.cancel.cancel();
     }
 
+    /// Asks the container something, on any thread. When it panics, the pass fails, and the
+    /// answer is `None`. Whoever changes the pass on the way leaves it sound between two
+    /// questions. The holds are told by [`State::next`].
+    pub(super) fn ask<T>(&mut self, question: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        let answer = guarded(|| question(self));
+        if answer.is_none() {
+            self.fault();
+        }
+        answer
+    }
+
+    /// The container has panicked.
+    pub(super) fn fault(&mut self) {
+        // Once: who is told asks again, and the container can panic again.
+        self.is_failure_new |= self.failure.is_none();
+        self.fail(Error::Fault);
+    }
+
     pub(super) fn focus(&mut self, offset: u64) {
         self.focus = offset;
     }
@@ -606,10 +643,15 @@ impl Pass {
     /// The number of records of a chunk and those that match, when that is known for
     /// each of them and the container still has these records.
     pub(super) fn tested(
-        &self,
+        &mut self,
         chunk: &Chunk,
         container: &dyn Container,
     ) -> Option<(u32, Matches)> {
+        self.ask(|pass| pass.done_and_fresh(chunk, container))
+            .flatten()
+    }
+
+    fn done_and_fresh(&self, chunk: &Chunk, container: &dyn Container) -> Option<(u32, Matches)> {
         match self.slots.get(in_memory(chunk.index))? {
             Slot::Done(checked)
                 if self.failure.is_none()
@@ -666,6 +708,10 @@ impl Pass {
 
     /// Asks the container for chunks that are new.
     pub(super) fn refresh(&mut self, container: &dyn Container) {
+        self.ask(|pass| pass.take_new(container));
+    }
+
+    fn take_new(&mut self, container: &dyn Container) {
         let chunks = container.chunks();
         let known = in_memory(chunks.known);
         if self.is_complete && known > self.slots.len() {
@@ -724,7 +770,11 @@ impl Pass {
     }
 
     /// The chunks before this one can be tested.
-    fn ready(&self, container: &dyn Container) -> u64 {
+    fn ready(&mut self, container: &dyn Container) -> u64 {
+        self.ask(|pass| pass.numbered(container)).unwrap_or(0)
+    }
+
+    fn numbered(&self, container: &dyn Container) -> u64 {
         let known = self.slots.len() as u64;
         if !self.needs_number {
             return known;
@@ -748,9 +798,10 @@ impl Pass {
     }
 
     /// The open chunk that is nearest to the focus.
-    fn nearest(&self, container: &dyn Container, ready: u64) -> Option<u64> {
+    fn nearest(&mut self, container: &dyn Container, ready: u64) -> Option<u64> {
+        let focus = self.ask(|pass| container.chunk_at(pass.focus))?;
         // Not known yet: it lies behind all that are.
-        let focus = container.chunk_at(self.focus).unwrap_or(ready).min(ready);
+        let focus = focus.unwrap_or(ready).min(ready);
         let after = self.open.range(focus..ready).next().copied();
         let before = self.open.range(..focus).next_back().copied();
         match (before, after) {

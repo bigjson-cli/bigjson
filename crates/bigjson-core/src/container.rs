@@ -351,7 +351,7 @@ impl Extent {
 
 /// How far an index is. A snapshot: the caller asks again when it wants to know
 /// more.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
     /// Bytes of the container that are indexed. They need not be neighbours.
     pub bytes: u64,

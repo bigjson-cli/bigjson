@@ -8,13 +8,18 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 
+use super::state::Next;
 use super::test_support::*;
 use super::{Answered, Count, Filtered, Passes, RecordTest, Verdict};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Direction, End, LongRecords, Record, Walk};
+use crate::container::{
+    Chunk, Chunks, Container, Direction, End, Extent, Found, LongRecords, Progress, Query, Record,
+    SyntaxError, Walk, Walked,
+};
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
 use crate::error::{Error, ErrorCode};
+use crate::kind::ContainerKind;
 use crate::limits::{DENSITY_PARTS, MIB};
 use crate::record::RecordNumber;
 use crate::save::Matching;
@@ -1049,6 +1054,305 @@ fn a_test_that_panics_ends_the_pass() {
     });
     let failure = fails_alone(&file, test);
     assert_eq!(failure.code(), ErrorCode::Internal);
+}
+
+/// What a container can be asked by the passes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Question {
+    Walk,
+    Chunk,
+    Pick,
+    Chunks,
+    ChunkAt,
+    Extent,
+    Progress,
+}
+
+/// Lines whose container panics when it is asked one thing, for good.
+struct Panicking {
+    inner: Arc<crate::jsonl::Lines>,
+    at: Question,
+    /// How often it answers before.
+    left: AtomicUsize,
+}
+
+impl Panicking {
+    fn new(at: Question, left: usize) -> Arc<Self> {
+        Arc::new(Self {
+            inner: lines(numbered(10, |_| true)),
+            at,
+            left: AtomicUsize::new(left),
+        })
+    }
+
+    fn asked(&self, question: Question) {
+        if question == self.at {
+            let less = |left: usize| left.checked_sub(1);
+            let answers = self
+                .left
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, less);
+            assert!(answers.is_ok(), "a fault that a test makes");
+        }
+    }
+}
+
+impl Container for Panicking {
+    fn kind(&self) -> ContainerKind {
+        self.inner.kind()
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        self.inner.bytes()
+    }
+
+    fn extent(&self) -> Extent {
+        self.asked(Question::Extent);
+        self.inner.extent()
+    }
+
+    fn progress(&self) -> Progress {
+        self.asked(Question::Progress);
+        self.inner.progress()
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        None
+    }
+
+    fn focus(&self, _offset: u64) {}
+
+    fn index(&self, _cancel: &Cancel) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
+        self.inner.records(query, cancel)
+    }
+
+    fn chunks(&self) -> Chunks {
+        self.asked(Question::Chunks);
+        self.inner.chunks()
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        self.asked(Question::Chunk);
+        self.inner.chunk(index)
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        self.asked(Question::ChunkAt);
+        self.inner.chunk_at(offset)
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        self.asked(Question::Walk);
+        self.inner.walk(chunk, how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        self.asked(Question::Pick);
+        self.inner.pick(chunk, positions, cancel)
+    }
+}
+
+/// A test that knows a chunk but for one record, which the pass then picks.
+fn leaves_one_open(needs_number: bool) -> Arc<dyn RecordTest> {
+    let records: Arc<dyn RecordTest> = if needs_number {
+        // The numbers of a chunk are asked for before it is taken.
+        Asks::with_number(|_, _| verdict(true))
+    } else {
+        starts_with_x()
+    };
+    ByChunk::new(records, |container, chunk, how| {
+        answer(container, chunk, how, &*starts_with_x(), &|at| at == 3).map(Some)
+    })
+}
+
+#[test]
+fn a_panic_in_a_container_ends_one_pass() {
+    let all = [
+        Question::Walk,
+        Question::Chunk,
+        Question::Pick,
+        Question::Chunks,
+        Question::ChunkAt,
+        Question::Extent,
+        Question::Progress,
+    ];
+    for at in all {
+        // At once, and after some answers, so that each place where it is asked has its turn.
+        for (left, needs_number) in (0..10).flat_map(|left| [(left, false), (left, true)]) {
+            let file = Panicking::new(at, left);
+            let passes = Passes::new();
+            let good = lines(numbered(10, |number| number % 2 == 0));
+            let beside = open(&passes, &good, "x", starts_with_x());
+            let told = Arc::new(AtomicUsize::new(0));
+            let news: super::News = {
+                let told = Arc::clone(&told);
+                Arc::new(move || {
+                    told.fetch_add(1, Ordering::SeqCst);
+                })
+            };
+            let test = leaves_one_open(needs_number);
+            let failing = passes.open(&dynamic(&file), "x", test, 0, 0, news);
+            let mut threads = workers(&passes, 2);
+            // Whoever asks for the count gets one, also when the container panics in it.
+            wait_for("the failure", || {
+                let _ = failing.count();
+                failing.failure().is_some()
+            });
+            let failure = failing.failure().expect("it has failed");
+            let what = format!("{at:?} after {left}");
+            assert_eq!(
+                failure.to_string(),
+                "Something went wrong while filtering",
+                "{what}"
+            );
+            assert_eq!(failure.code(), ErrorCode::Internal, "{what}");
+            wait_for("the news", || told.load(Ordering::SeqCst) > 0);
+            let ended = failing
+                .search(0, Direction::Forward, true)
+                .next(1, &Cancel::new());
+            assert_eq!(
+                ended.expect_err("it has failed").code(),
+                ErrorCode::Internal
+            );
+            // The threads live on, and so does the other pass.
+            assert_eq!(wait_until_done(&beside).matched, 40, "{what}");
+            another_pass_runs(&passes);
+            assert!(
+                passes.state().passes.values().all(|pass| pass.is_sound()),
+                "{what}"
+            );
+            assert_eq!(threads.running(), 2, "{what}");
+            passes.stop();
+            threads.join();
+            // Nobody is told twice, however often the container panics.
+            let _ = failing.count();
+            assert!(
+                passes
+                    .state()
+                    .passes
+                    .values()
+                    .all(|pass| !pass.is_failure_new)
+            );
+        }
+    }
+}
+
+/// The threads have nothing to do, and the container panics when somebody asks the pass.
+#[test]
+fn a_panic_in_a_container_is_told_to_all_who_hold_the_pass() {
+    type Ask = fn(&Arc<Passes>, &Arc<Panicking>, &Filtered);
+    let count: Ask = |_, _, filtered| {
+        let _ = filtered.count();
+    };
+    let search: Ask = |_, _, filtered| {
+        let mut search = filtered.search(0, Direction::Forward, true);
+        let error = search.next(1, &Cancel::new()).expect_err("it has failed");
+        assert_eq!(error.code(), ErrorCode::Internal);
+    };
+    // One that is there already when the container begins to panic.
+    let search_on: Ask = |passes, file, filtered| {
+        file.left.store(usize::MAX, Ordering::SeqCst);
+        let mut search = filtered.search(0, Direction::Forward, true);
+        search.next(1, &Cancel::new()).expect("it reads");
+        wait_for("the threads to sleep", || passes.state().sleeping == 2);
+        file.left.store(0, Ordering::SeqCst);
+        let error = search.next(1, &Cancel::new()).expect_err("it fails");
+        assert_eq!(error.code(), ErrorCode::Internal);
+    };
+    let tested: Ask = |_, _, filtered| {
+        let chunk = lines(numbered(10, |_| true))
+            .chunk(0)
+            .expect("there is one");
+        assert_eq!(filtered.tested(&chunk), None);
+    };
+    let grown: Ask = |passes, file, _| passes.grown(&dynamic(file));
+    for (what, at, ask) in [
+        ("count", Question::Progress, count),
+        ("count", Question::Chunks, count),
+        ("search", Question::Chunks, search),
+        ("a search that was there", Question::Chunks, search_on),
+        ("tested", Question::Chunk, tested),
+        ("grown", Question::Chunk, grown),
+    ] {
+        let file = Panicking::new(at, usize::MAX);
+        let passes = Passes::new();
+        let _workers = workers(&passes, 2);
+        let filtered = open(&passes, &file, "x", starts_with_x());
+        wait_until_done(&filtered);
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&told);
+        let news: super::News = Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        let _other = passes.open(&dynamic(&file), "x", starts_with_x(), 0, 0, news);
+        wait_for("the threads to sleep", || passes.state().sleeping == 2);
+        told.store(0, Ordering::SeqCst);
+        file.left.store(0, Ordering::SeqCst);
+        ask(&passes, &file, &filtered);
+        wait_for(what, || told.load(Ordering::SeqCst) > 0);
+        let failure = filtered.failure().expect("it has failed");
+        assert_eq!(failure.code(), ErrorCode::Internal, "{what}");
+    }
+}
+
+/// The chunk that a thread was about to take is gone, so it looks for another one at once.
+#[test]
+fn a_panic_in_a_container_leaves_the_others_their_chunks() {
+    let passes = Passes::new();
+    let good = lines(numbered(10, |_| true));
+    let beside = open(&passes, &good, "x", starts_with_x());
+    let file = Panicking::new(Question::Chunk, 1);
+    let failing = open(&passes, &file, "x", starts_with_x());
+    // Nobody but a search wants its chunks, so its turn is first, and nobody is told.
+    let search = failing.search(0, Direction::Forward, true);
+    drop(failing);
+    let next = || passes.state().next();
+    let (first, _) = next();
+    let first = matches!(first, Next::Test(job) if Arc::ptr_eq(&job.container, &dynamic(&file)));
+    assert!(first);
+    let (panicked, news) = next();
+    assert!(news.is_empty());
+    assert!(matches!(panicked, Next::Nothing { asks_again: true }));
+    let (other, _) = next();
+    let Next::Test(job) = other else {
+        panic!("the other pass has chunks");
+    };
+    assert!(Arc::ptr_eq(&job.container, &dynamic(&good)));
+    drop((search, beside));
+}
+
+/// A search asks the container itself. The pass is not broken by that.
+#[test]
+fn a_panic_in_a_container_ends_one_search() {
+    for at in [Question::Pick, Question::Chunk] {
+        let file = Panicking::new(at, usize::MAX);
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let filtered = open(&passes, &file, "x", starts_with_x());
+        wait_until_done(&filtered);
+        let mut search = filtered.search(0, Direction::Forward, true);
+        file.left.store(0, Ordering::SeqCst);
+        let error = search.next(3, &Cancel::new()).expect_err("it panics");
+        assert_eq!(error.code(), ErrorCode::Internal, "{at:?}");
+        assert!(filtered.failure().is_none());
+        // It is where it was before.
+        file.left.store(usize::MAX, Ordering::SeqCst);
+        let found = search.next(3, &Cancel::new()).expect("it reads");
+        assert_eq!(starts(&found.records), [0, 8, 16], "{at:?}");
+    }
 }
 
 #[test]

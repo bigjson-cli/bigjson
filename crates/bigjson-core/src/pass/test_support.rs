@@ -457,6 +457,12 @@ pub(crate) fn workers(passes: &Arc<Passes>, count: usize) -> Workers {
 }
 
 impl Workers {
+    /// How many of its threads have not ended.
+    pub(crate) fn running(&self) -> usize {
+        let threads = self.threads.iter();
+        threads.filter(|thread| !thread.is_finished()).count()
+    }
+
     /// Waits until all threads have ended.
     pub(crate) fn join(&mut self) {
         let started = Instant::now();
