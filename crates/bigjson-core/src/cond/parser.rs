@@ -706,221 +706,237 @@ mod tests {
     fn every_message_of_section_12() {
         let cases = [
             // 12.1, from the lexer.
-            ("level == \"error", "Missing closing quote", 9, 15),
-            (
-                "\"a\\qb\"",
-                "This text has an escape that JSON does not allow",
-                0,
-                6,
-            ),
-            ("a matches /x", "Missing closing \"/\"", 10, 12),
+            ("level == \"error", filters::MISSING_QUOTE.clone(), 9, 15),
+            ("\"a\\qb\"", filters::BAD_ESCAPE.clone(), 0, 6),
+            ("a matches /x", filters::MISSING_SLASH.clone(), 10, 12),
             (
                 "a matches /(/",
-                "This regular expression is not valid",
+                // The words of `pattern.rs`, which l3c moves.
+                Text::data("This regular expression is not valid"),
                 10,
                 13,
             ),
-            ("a # 1", "Unexpected \"#\"", 2, 3),
-            ("a & b", "Unexpected \"&\"", 2, 3),
+            ("a # 1", filters::unexpected("#"), 2, 3),
+            ("a & b", filters::unexpected("&"), 2, 3),
             (
                 "user-agent == \"curl\"",
-                "Write .\"user-agent\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract",
+                filters::hyphen_in_name("user-agent"),
                 0,
                 10,
             ),
             (
                 "ts > 2026-12-1",
-                "\"2026-12-1\" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around \"-\" to subtract",
+                filters::not_a_date_or_number("2026-12-1"),
                 5,
                 14,
             ),
             // 12.2, from the parser.
-            ("", "Expected a field or a value", 0, 0),
-            (") a", "Expected a field or a value", 0, 1),
-            ("and", "Expected a field or a value", 0, 3),
-            ("[0]", "Expected a field or a value", 0, 1),
-            ("+5", "Expected a field or a value", 0, 1),
-            ("a >  ", "Expected a value after \">\"", 3, 3),
-            ("a and", "Expected a value after \"and\"", 5, 5),
-            ("a && or", "Expected a value after \"&&\"", 5, 7),
-            ("len(", "Expected a value after \"(\"", 4, 4),
-            ("()", "Expected a value after \"(\"", 1, 2),
-            ("a == not b", "Expected a value after \"==\"", 5, 8),
-            ("a + ", "Expected a value after \"+\"", 3, 3),
-            ("(a == 1", "Missing \")\"", 7, 7),
-            ("a in [1 2]", "Missing \"]\"", 8, 9),
-            ("len(a", "Missing \")\"", 5, 5),
-            ("a[1", "Missing \"]\"", 3, 3),
-            ("a == 1)", "This \")\" has no matching \"(\"", 6, 7),
+            ("", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 0),
+            (") a", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 1),
+            ("and", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 3),
+            ("[0]", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 1),
+            ("+5", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 1),
+            ("a >  ", filters::expected_value_after(">"), 3, 3),
+            ("a and", filters::expected_value_after("and"), 5, 5),
+            ("a && or", filters::expected_value_after("&&"), 5, 7),
+            ("len(", filters::expected_value_after("("), 4, 4),
+            ("()", filters::expected_value_after("("), 1, 2),
+            ("a == not b", filters::expected_value_after("=="), 5, 8),
+            ("a + ", filters::expected_value_after("+"), 3, 3),
+            ("(a == 1", filters::missing(")"), 7, 7),
+            ("a in [1 2]", filters::missing("]"), 8, 9),
+            ("len(a", filters::missing(")"), 5, 5),
+            ("a[1", filters::missing("]"), 3, 3),
+            ("a == 1)", filters::UNMATCHED_PARENTHESIS.clone(), 6, 7),
             (
                 "msg contain \"x\"",
-                "Unknown operator \"contain\". Did you mean \"contains\"?",
+                filters::unknown_operator_meant("contains", "contain"),
                 4,
                 11,
             ),
-            ("a foo.bar", "Unknown operator \"foo\".", 2, 5),
-            ("a + 1 zzzzzzzz", "Unknown operator \"zzzzzzzz\".", 6, 14),
+            ("a foo.bar", filters::unknown_operator("foo"), 2, 5),
+            (
+                "a + 1 zzzzzzzz",
+                filters::unknown_operator("zzzzzzzz"),
+                6,
+                14,
+            ),
             (
                 "\"a\" foo",
-                "Expected \"and\" or \"or\" before \"foo\"",
+                filters::expected_and_or_before_quoted("foo"),
                 4,
                 7,
             ),
-            ("(a) foo", "Expected \"and\" or \"or\" before \"foo\"", 4, 7),
-            ("/a/ foo", "Expected \"and\" or \"or\" before \"foo\"", 4, 7),
+            (
+                "(a) foo",
+                filters::expected_and_or_before_quoted("foo"),
+                4,
+                7,
+            ),
+            (
+                "/a/ foo",
+                filters::expected_and_or_before_quoted("foo"),
+                4,
+                7,
+            ),
             (
                 "a == 1 b == 2",
-                "Expected \"and\" or \"or\" before \"b\"",
+                filters::expected_and_or_before_quoted("b"),
                 7,
                 8,
             ),
-            ("a < b < c", "Expected \"and\" or \"or\" before \"<\"", 6, 7),
+            (
+                "a < b < c",
+                filters::expected_and_or_before_quoted("<"),
+                6,
+                7,
+            ),
             (
                 "a not contains \"x\"",
-                "Expected \"and\" or \"or\" before \"not\"",
+                filters::expected_and_or_before_quoted("not"),
                 2,
                 5,
             ),
-            ("a 'x'", "Expected \"and\" or \"or\" before 'x'", 2, 5),
-            ("a .b", "Expected \"and\" or \"or\" before \".\"", 2, 3),
-            ("a [0]", "Expected \"and\" or \"or\" before \"[\"", 2, 3),
-            (".[0]", "Expected \"and\" or \"or\" before \"[\"", 1, 2),
-            ("$raw[0]", "Expected \"and\" or \"or\" before \"[\"", 4, 5),
+            ("a 'x'", filters::expected_and_or_before("'x'"), 2, 5),
+            ("a .b", filters::expected_and_or_before_quoted("."), 2, 3),
+            ("a [0]", filters::expected_and_or_before_quoted("["), 2, 3),
+            (".[0]", filters::expected_and_or_before_quoted("["), 1, 2),
+            ("$raw[0]", filters::expected_and_or_before_quoted("["), 4, 5),
             (
                 "a matches \"x\" + 1",
-                "\"matches\" needs a pattern such as /time ?out/i",
+                filters::MATCHES_NEEDS_PATTERN.clone(),
                 10,
                 13,
             ),
             (
                 "a matches (/x/)",
-                "\"matches\" needs a pattern such as /time ?out/i",
+                filters::MATCHES_NEEDS_PATTERN.clone(),
                 10,
                 11,
             ),
             (
                 "a contains /x/",
-                "\"contains\" needs text, use \"matches\" for a pattern",
+                filters::needs_text_not_pattern("contains"),
                 11,
                 14,
             ),
             (
                 "a ENDSWITH /x/",
-                "\"endswith\" needs text, use \"matches\" for a pattern",
+                filters::needs_text_not_pattern("endswith"),
                 11,
                 14,
             ),
-            ("a is", "Expected a type or format after \"is\"", 4, 4),
-            ("a is 5", "Expected a type or format after \"is\"", 5, 6),
+            ("a is", filters::expected_kind_after("is"), 4, 4),
+            ("a is 5", filters::expected_kind_after("is"), 5, 6),
             (
                 "a is not \"x\"",
-                "Expected a type or format after \"is not\"",
+                filters::expected_kind_after("is not"),
                 9,
                 12,
             ),
             (
                 "a is STRNG",
-                "Unknown type \"strng\". Did you mean \"string\"?",
+                filters::unknown_type_meant("string", "strng"),
                 5,
                 10,
             ),
-            (
-                "a in 5",
-                "Expected a list such as [\"a\", \"b\"] after \"in\"",
-                5,
-                6,
-            ),
-            (
-                "a not in",
-                "Expected a list such as [\"a\", \"b\"] after \"in\"",
-                8,
-                8,
-            ),
-            ("a in [1, ]", "Expected a value in the list", 9, 10),
-            ("a in [b]", "Expected a value in the list", 6, 7),
-            ("a in [/x/]", "Expected a value in the list", 6, 9),
-            ("a in [", "Expected a value in the list", 6, 6),
-            ("a in [-b]", "Expected a value in the list", 6, 7),
+            ("a in 5", filters::EXPECTED_LIST.clone(), 5, 6),
+            ("a not in", filters::EXPECTED_LIST.clone(), 8, 8),
+            ("a in [1, ]", filters::EXPECTED_VALUE_IN_LIST.clone(), 9, 10),
+            ("a in [b]", filters::EXPECTED_VALUE_IN_LIST.clone(), 6, 7),
+            ("a in [/x/]", filters::EXPECTED_VALUE_IN_LIST.clone(), 6, 9),
+            ("a in [", filters::EXPECTED_VALUE_IN_LIST.clone(), 6, 6),
+            ("a in [-b]", filters::EXPECTED_VALUE_IN_LIST.clone(), 6, 7),
             (
                 "ts > 2026-13-40",
-                "\"2026-13-40\" is not a real date",
+                filters::not_a_real_date("2026-13-40"),
                 5,
                 15,
             ),
             (
                 "a in [2026-02-30]",
-                "\"2026-02-30\" is not a real date",
+                filters::not_a_real_date("2026-02-30"),
                 6,
                 16,
             ),
             (
                 "$Size > 1",
-                "Unknown field \"$Size\". Use $line, $bytes, $valid, $raw, $key",
+                filters::unknown_field("$line, $bytes, $valid, $raw, $key", "$Size"),
                 0,
                 5,
             ),
             (
                 "$",
-                "Unknown field \"$\". Use $line, $bytes, $valid, $raw, $key",
+                filters::unknown_field("$line, $bytes, $valid, $raw, $key", "$"),
                 0,
                 1,
             ),
-            ("Lenght(#", "Unexpected \"#\"", 7, 8),
+            ("Lenght(#", filters::unexpected("#"), 7, 8),
             (
                 "Lenght([) > 1",
-                "Unknown function \"Lenght\". Did you mean \"len\"?",
+                filters::unknown_function_meant("len", "Lenght"),
                 0,
                 6,
             ),
-            ("len(a, b)", "\"len\" is written len(value)", 0, 3),
-            ("Any()", "\"any\" is written any(array, condition)", 0, 3),
-            ("len(a, b c)", "Missing \")\"", 9, 10),
-            ("exists(\"a\")", "\"exists\" needs a field name", 0, 6),
-            ("exists((a))", "\"exists\" needs a field name", 0, 6),
-            ("missing($line)", "\"missing\" needs a field name", 0, 7),
-            ("a.", "Expected a field name after \".\"", 1, 2),
-            ("a. b", "Expected a field name after \".\"", 1, 2),
-            ("a.0", "Expected a field name after \".\"", 1, 2),
-            ("a[x]", "Expected a position such as [0], or [*]", 2, 3),
-            ("a[\"b\"]", "Expected a position such as [0], or [*]", 2, 5),
-            ("a[1.5]", "Expected a position such as [0], or [*]", 2, 5),
-            ("a[-1.5]", "Expected a position such as [0], or [*]", 2, 6),
-            ("a[", "Expected a position such as [0], or [*]", 2, 2),
+            (
+                "len(a, b)",
+                filters::function_signature("len", "len(value)"),
+                0,
+                3,
+            ),
+            (
+                "Any()",
+                filters::function_signature("any", "any(array, condition)"),
+                0,
+                3,
+            ),
+            ("len(a, b c)", filters::missing(")"), 9, 10),
+            ("exists(\"a\")", filters::needs_field_name("exists"), 0, 6),
+            ("exists((a))", filters::needs_field_name("exists"), 0, 6),
+            ("missing($line)", filters::needs_field_name("missing"), 0, 7),
+            ("a.", filters::EXPECTED_FIELD_NAME.clone(), 1, 2),
+            ("a. b", filters::EXPECTED_FIELD_NAME.clone(), 1, 2),
+            ("a.0", filters::EXPECTED_FIELD_NAME.clone(), 1, 2),
+            ("a[x]", filters::EXPECTED_POSITION.clone(), 2, 3),
+            ("a[\"b\"]", filters::EXPECTED_POSITION.clone(), 2, 5),
+            ("a[1.5]", filters::EXPECTED_POSITION.clone(), 2, 5),
+            ("a[-1.5]", filters::EXPECTED_POSITION.clone(), 2, 6),
+            ("a[", filters::EXPECTED_POSITION.clone(), 2, 2),
         ];
         for (text, message, start, end) in cases {
-            assert_eq!(mistake(text), (message.to_owned(), start, end), "{text}");
+            assert_eq!(mistake(text), (message.to_string(), start, end), "{text}");
         }
     }
 
     #[test]
     fn the_hints() {
-        let hint_of = |text: &str| {
-            let (message, ..) = mistake(text);
-            message
-                .split_once("Did you mean ")
-                .map(|(_, hint)| hint.to_owned())
+        let is_told = |text: &str, message: Text| {
+            assert_eq!(mistake(text).0, message.to_string(), "{text}");
         };
-        assert_eq!(hint_of("a is and").as_deref(), Some("\"int\"?"));
-        assert_eq!(hint_of("lenght(a)").as_deref(), Some("\"len\"?"));
-        assert_eq!(
-            hint_of("msg contain \"x\"").as_deref(),
-            Some("\"contains\"?")
+        is_told("a is and", filters::unknown_type_meant("int", "and"));
+        is_told(
+            "lenght(a)",
+            filters::unknown_function_meant("len", "lenght"),
         );
-        assert_eq!(
-            hint_of("msg CONTAINED \"x\"").as_deref(),
-            Some("\"contains\"?")
+        is_told(
+            "msg contain \"x\"",
+            filters::unknown_operator_meant("contains", "contain"),
         );
-        assert_eq!(hint_of("a is something"), None);
+        is_told(
+            "msg CONTAINED \"x\"",
+            filters::unknown_operator_meant("contains", "CONTAINED"),
+        );
+        is_told("a is something", filters::unknown_type("something"));
         // As far from `in` as it is long, and the first word that is nearest.
-        assert_eq!(hint_of("a zz"), None);
-        assert_eq!(hint_of("a ip").as_deref(), Some("\"in\"?"));
+        is_told("a zz", filters::unknown_operator("zz"));
+        is_told("a ip", filters::unknown_operator_meant("in", "ip"));
         assert_eq!(distance("kitten", "sitting"), 3);
         assert_eq!(distance("", "abc"), 3);
     }
 
     #[test]
     fn two_hundred_levels() {
-        let deep = "This condition is nested too deeply".to_owned();
+        let deep = filters::NESTED_TOO_DEEPLY.to_string();
         for (open, inner, close) in [
             ("(", "a", ")"),
             ("len(", "a", ")"),
