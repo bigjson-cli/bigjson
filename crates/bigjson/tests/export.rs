@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bigjson::server::testing::{Gate, Hooks, PassGate, load, planned_exports};
+use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, load, planned_exports};
 use bigjson_core::limits::MIB;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
@@ -1455,6 +1455,8 @@ fn a_log_that_grew_and_was_rotated_is_exported() {
     for is_deleted in [false, true] {
         let hooks = Hooks {
             no_watcher: true,
+            // No preview ends for the time.
+            clock: Some(Clock::new()),
             ..hooks()
         };
         let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);

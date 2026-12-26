@@ -26,9 +26,10 @@ const TIME: Duration = Duration::from_secs(2);
 
 const QUERY_MOST: usize = QUERY_MAX_BYTES as usize;
 
-/// The profile reads nothing.
+/// The profile reads nothing, and no preview ends for the time: the clock stands still.
 fn hooks() -> Hooks {
     Hooks {
+        clock: Some(Clock::new()),
         profile: Some(Arc::new(|_, _| Ok(Profile::default()))),
         ..Hooks::default()
     }
