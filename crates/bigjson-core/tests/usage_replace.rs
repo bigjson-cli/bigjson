@@ -2201,4 +2201,10 @@ fn a_new_file_is_no_more_open_than_the_old_one() {
         .save_as(&target, false, &place.open())
         .expect("it is saved");
     assert_eq!(mode(&target), 0o600);
+    // One that is there keeps its own bits all the same.
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o664)).expect("a mode");
+    asked! {}
+        .save_as(&target, true, &place.open())
+        .expect("it is saved");
+    assert_eq!(mode(&target), 0o664);
 }
