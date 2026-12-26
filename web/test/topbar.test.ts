@@ -5,6 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import { START_COMMAND } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
+import * as topBar from '../src/texts/top_bar.ts';
 import { until } from './backend.ts';
 import { button, closePages, openPage, setWidth, text } from './panels-page.ts';
 
@@ -17,7 +18,7 @@ afterEach(() => {
 
 it('the tab title', async () => {
   const { session } = await openPage({ samples: [events] });
-  expect(document.title).toBe('events-2026-12.jsonl · bigjson');
+  expect(document.title).toBe(topBar.tabTitle('events-2026-12.jsonl'));
   expect([text('file-dir'), text('file-name'), text('file-format')]).toEqual([
     '/var/log/shop/',
     'events-2026-12.jsonl',

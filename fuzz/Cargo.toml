@@ -1,0 +1,54 @@
+[package]
+name = "bigjson-fuzz"
+description = "Fuzz targets for the readers of untrusted text of bigjson."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own: `libfuzzer-sys` writes `unsafe` code, which the lints of the
+# repository forbid, and the lock file of the repository stays as it is.
+[workspace]
+
+[dependencies]
+bigjson-core = { path = "../crates/bigjson-core" }
+libfuzzer-sys = "0.4.13"
+serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
+
+[[bin]]
+name = "scan"
+path = "fuzz_targets/scan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "document"
+path = "fuzz_targets/document.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "conditions"
+path = "fuzz_targets/conditions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "queries"
+path = "fuzz_targets/queries.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "query_run"
+path = "fuzz_targets/query_run.rs"
+test = false
+doc = false
+bench = false

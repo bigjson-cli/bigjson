@@ -2,8 +2,10 @@
 // pattern of the user can take very long in a browser, so it never runs on the
 // page's own thread: `markworker.ts` tries it, one text at a time, and is ended
 // when a text takes too long. The rows are drawn without those marks first.
+import { say } from './doors.ts';
 import type { AppliedFilter } from './files.ts';
 import type { Highlight } from './protocol/index.ts';
+import { data } from './text.ts';
 
 /** Places that are marked in one line. */
 const PLACES_MAX = 1_000;
@@ -487,7 +489,7 @@ function fill(element: HTMLElement, text: string, ranges: readonly Range[], afte
   for (const { start, end } of ranges) {
     if (start > at) parts.push(text.slice(at, start));
     const mark = document.createElement('mark');
-    mark.textContent = text.slice(start, end);
+    say(mark, data(text.slice(start, end)));
     parts.push(mark);
     at = end;
   }
