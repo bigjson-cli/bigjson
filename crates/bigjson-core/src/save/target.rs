@@ -32,10 +32,10 @@ pub(super) struct System {
     /// Opens a file as if to append to it.
     pub open_to_append: fn(&Path) -> io::Result<File>,
     /// Gives a file this owner and this group.
-    #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
+    #[cfg_attr(not(unix), expect(dead_code))]
     pub give_owner: fn(&File, u32, u32) -> io::Result<()>,
     /// Takes the lock of a file, without waiting for it.
-    #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
+    #[cfg_attr(not(unix), expect(dead_code))]
     pub try_lock: fn(&File) -> Result<(), NoLock>,
     /// Returns when all of a file is on the disk.
     pub sync: fn(&File) -> io::Result<()>,
@@ -122,7 +122,7 @@ pub(super) struct Target<'a> {
     old: Option<Metadata>,
     /// The permission bits of the temporary file, before the system takes away those that
     /// no new file has. `None`: those of every new file.
-    #[cfg_attr(not(unix), expect(dead_code, reason = "Windows has none of this"))]
+    #[cfg_attr(not(unix), expect(dead_code))]
     bits: Option<u32>,
     system: System,
 }
