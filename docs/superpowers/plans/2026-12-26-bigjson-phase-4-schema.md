@@ -1,0 +1,2742 @@
+# bigjson phase 4: Schema check — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** The user checks the records of a list against an inferred or pasted JSON Schema, sees beside each record what is wrong with it, sees how many records have each kind of violation, and narrows the list to one kind. At the end of the phase a bulk change works on the records of one kind.
+
+**Architecture:** A schema check is another question that a pass asks about each record, so windows, counts, marks on the scrollbar, growth of the file, exports, queries and cancelling work as for a filter. The new module `schema` in the core reads a schema once into a flat tree and cuts each record into its values without building them; all its work has a limit. A pass can now note numbers beside its verdict: the kinds of violations, which it adds up chunk by chunk. The reasons beside the rows are worked out again for each window and are not kept. The schema belongs to the tab, like the filter: it goes into each `view.open`, and `session.save` remembers it. The page is built against the demo server, which has the same check in TypeScript.
+
+**Tech Stack:** as in phase 2y. No new crate in the program and no new npm package. One new crate for tests only: `jsonschema` 0.67.0 (MIT), without its default features, as a `dev-dependency` of `bigjson-core`. Rust 1.96.0 (edition 2024).
+
+**Where it stands:** written on `main` at `5222624`, to come after phase 3 (editing). Everything but package **q** can be built on that `main`.
+
+## What was tried before this plan was written
+
+The seams were built in a scratch copy of `main`, which is thrown away. They compiled on `5222624` in their last form.
+
+**The crate `jsonschema`, which the spec names as the engine** (0.67.0, default features off):
+
+| What | Result |
+|---|---|
+| Packages | 31 new ones in the lock file of bigjson |
+| Size of the stripped program | 11.47 MB grows to 17.00 MB; packed with gzip 4.60 to 6.68 MB, **+45 %** |
+| Speed on 1,000,000 events, 339 MB, one thread | 134 to 149 MB/s, reading the record included |
+| Outside references with the option `offline` | refused, nothing is opened |
+| **A schema of 2 KB, 28 levels of `anyOf` with two `$ref` each, on one short text** | **the memory grows above 4 GB and the program is ended by the system** |
+| 20 levels of `allOf` | 1,048,576 errors for one record |
+| Cancelling, or a limit on the work for one record | there is none |
+
+**An engine of bigjson's own** (about 2,000 lines of Rust as a trial, on the scanner that exists):
+
+| What | Result |
+|---|---|
+| Size of the stripped program | 11.47 MB grows to 11.78 MB; packed 4.60 to 4.73 MB, **+3 %**, with inference and the server part |
+| Speed on the same file | 147 to 173 MB/s with an inferred schema, one thread |
+| The schema of 28 levels | the record is "too large to test" after 10 ms |
+| A schema nested 5,000 deep; a record nested 200,000 deep; 4,000,001 values; `(a+)+$` on 30 MB of text | read in 4 ms; untested after 7 ms; untested after 72 ms; 92 ms |
+| 100 patterns of 167 bytes with large classes (16 KiB together) | 1.6 s and 429 MiB: this is why the patterns of a schema have a limit together |
+| **Random schemas over all keywords, against the crate `jsonschema`** | about 171,000 schemas, 1,026,912 checks, **no difference**. The first run found one fault of the trial, which was mended |
+| The same engine in TypeScript, without a package | 8,000 schemas, 30,556 checks compared with Rust in kinds, paths, messages and order: **no difference** |
+
+**The rest:**
+
+| What | Result |
+|---|---|
+| A schema inferred from the generated events, then checked | three kinds with 3,022, 4,037 and 473 records: exactly the numbers that `xtask gen` printed for `latency-as-text`, `bad-email` and broken lines. The other two oddities are not flagged |
+| The way through the server, in its test process | infer, open, count, windows with reasons, one kind, matches, a check within two stages, a file that grows, an outside reference while a socket listens: works |
+| `cargo clippy --workspace --all-targets` with warnings as errors, all Rust seams | clean |
+| `cargo test --workspace` with the Rust seams | only the two tests fail that say "phase 4 is not there" |
+| `tsc` with all seams of the page and of the demo server | no error |
+| 483 tests of the page near the seams | only three of `layout.test.ts` fail, which list the elements of the page |
+| 373 tests of the demo server with its hook | all pass |
+| Not run | the page in a browser; the speed of a whole pass on several threads; anything of package q |
+
+## Global Constraints
+
+- Product and command: `bigjson`. Crates: `bigjson-core` (a library with no network and no async code) and `bigjson` (the program). Nothing under `design/` is changed.
+- The design spec is the authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`, above all its section 9. This plan departs from it in the points of "Points about the spec", which the owner decides before the first package starts. Elsewhere: where plan and spec disagree, stop and report it. No package changes the design spec. Only package s1 adds the Schema reference, and only j adds a section to the UI reference.
+- `docs/HANDOFF.md`, "Rules of the owner", binds every session.
+- Rust: edition 2024, toolchain 1.96.0 as pinned. `unsafe` code is forbidden by the workspace lints.
+- **No new crate in the program and no new npm package.** Only package a changes `Cargo.lock`, for `jsonschema` as a dev-dependency. `web/package-lock.json` does not change. After package a, `cargo tree -p bigjson -e normal` prints the same packages as before.
+- No code of this phase opens a connection or a file because of what a schema says.
+- Every number of a limit is a constant in `crates/bigjson-core/src/limits.rs`. Package s2 puts all of this phase there; no other package changes that file.
+- Before every commit that touches Rust, these pass: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --no-fail-fast`.
+- Before every commit that touches `web/`, these pass, run in `web/`: `npm run check`, `npm run typecheck`, `npm test`, `npm run build`.
+- **The page is built before the program is compiled**, because the program takes the built page in: `npm run build` in `web/`, then `cargo build --release -p bigjson -p xtask`, then `npm run contract` and `npm run e2e -- --trace off --project=chromium`. In another order these tests prove nothing.
+- The files under `web/src/protocol/` are generated with `cargo protocol-types` and are never edited by hand.
+- Text files have LF line ends. English only, plain words. No personal data in code, tests or documents.
+- Commits: only with the identity that the brief gives; one line in the imperative with a prefix (`feat:`, `fix:`, `test:`, `chore:`, `docs:`); no trailer of any tool, no session link.
+
+---
+
+## How to read this plan
+
+- **You are one session with one package.** Read "Global Constraints", "Rules for every package", "Decided in the plan", "Seams" and your own section. The other sections are for your neighbours.
+- **First you write your own task list**, then you work through it test-first.
+- **Your work ends with a pushed branch and a report.** You open no pull request. The coordinator opens it, has it reviewed on Opus, sends findings back, and merges it with a merge commit.
+- "Spec" is the design spec, "UI reference" the document beside it, "2x plan" is `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-sessions-and-indexes.md`, "2z plan" is `docs/superpowers/plans/2026-12-25-bigjson-phase-2z-stages.md`. "Schema reference" is what package s1 writes.
+
+**Words of this plan**
+
+| Word | Meaning |
+|---|---|
+| check | A view with a schema: which records break it, or fit it. Also its state in the page (`Check`) |
+| kind | A violation kind: the place in the schema and the keyword, `user.email · format` |
+| other kinds | All kinds beyond the first 1,000, and those with a name above 256 bytes, counted as one |
+| own schema | One that the user has pasted or changed; the other one is the inferred schema |
+| untested record | One that cannot be checked: above 64 MiB, above 4,000,000 values, nested too deep, or too much work |
+| step | One unit of work on a record: a schema looks at a value, or 1 KiB of text is gone through |
+| oracle | The crate `jsonschema` in the tests: another program's opinion on the same schema and value |
+| reason | The text at the right of a row: what is wrong there |
+
+## Map
+
+A file marked "stub" is made by the seams package with the contents given under "Seams", and belongs to the package of this table from then on. A file marked "after s2" or "after s3" gets the lines given under "Seams" from that package first; nobody else is at work on it then.
+
+| Package | Files it owns | Needs on `main` | Model | Branch |
+|---|---|---|---|---|
+| **s1** Reference and cases | new `docs/superpowers/specs/2026-12-26-bigjson-schema-reference.md`, `docs/superpowers/specs/2026-12-26-bigjson-schema-cases.json`; core: new `tests/schema/cases.json` (an equal copy), `tests/schema_files.rs` | the owner's answers | Opus: both engines are built from it | `claude/p4-s1-reference` |
+| **s2** Seams in Rust | core: `src/limits.rs`, `src/pass.rs`, `src/pass/{chunk,state}.rs`, `tests/{limits,usage_pass,pass_property}.rs`; `crates/bigjson/`: `src/protocol/{views,fields,sessions}.rs`, `tests/protocol/`, `tests/typescript/usage.ts`, `src/saved_sessions/content.rs`, `src/saved_sessions/tests.rs`, `src/saved_sessions/tests/state.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs`, `src/stages/tests.rs`; the generated `web/src/protocol/` | the owner's answers | Opus: the pass counts what everything else shows, and a state file is the user's work | `claude/p4-s2-seams` |
+| **s3** Seams in the page | `web/`: `src/{files,savestate,session,layout,panels,limits,indexpanel}.ts`, new `src/drawers.ts`, `index.html`, `demo.html`, `src/demo/{passes,server,limits}.ts`, `src/demo/handlers/export.ts`, `test/{files,savestate,session,saved-session,layout,limits,indexpanel}.test.ts`, new `test/{drawers,check-hooks}.test.ts`; stubs `src/{schemacheck,schemapanel,reasons}.ts`, `src/styles/schema.css`, `src/demo/{schema,infer}.ts`, `src/demo/handlers/schema.ts` | s2 | Opus: it touches the core of the page | `claude/p4-s3-page-seams` |
+| **a** The engine | core: `src/schema.rs`, new `src/schema/`, `src/cond.rs`, `src/cond/watch.rs`, new `tests/{schema,schema_property,schema_limits}.rs`, new `benches/schema.rs`, `Cargo.toml`; the root `Cargo.toml` and `Cargo.lock` | s1, s2 | Opus: a wrong verdict hides a broken record, and a schema can come from anybody | `claude/p4-a-engine` |
+| **b** Inference | core: `src/profile.rs`, `src/profile/fields.rs`, new `src/profile/shape.rs`, new `tests/usage_inference.rs`; `crates/bigjson/src/files/convert.rs` (one line of a test) | s2 | Sonnet: a bounded piece with its rules written down | `claude/p4-b-inference` |
+| **c** The check in the program | `crates/bigjson/`: new `src/session/check.rs`, `src/session.rs`, `src/session/{filter,requests,windows}.rs`, `src/files.rs`, `src/files/{profiles,conditions,guess}.rs`, new `tests/check.rs`, `tests/{filter,requests}.rs` | a, b | Opus: memory, passes, tabs and growth meet here | `claude/p4-c-server` |
+| **d** The check in the demo server | `web/`: `src/demo/{schema,infer,sessions}.ts` (the first two stubs), `src/demo/handlers/schema.ts` (stub), `src/demo/handlers/view.ts` (after s3), new `test/{demo-schema,demo-infer,demo-check}.test.ts`, `test/{views,transport}.test.ts` | s1, s3 | Opus: the page is built on it, and it has to say what the program says | `claude/p4-d-demo` |
+| **w** Tab state | `web/`: `src/schemacheck.ts` (stub), new `test/{schemacheck,schemacheck-session}.test.ts` | d | Opus: answers, typing, files and tabs cross in every order | `claude/p4-w-tab-state` |
+| **f1** Bar and drawer | `web/`: `src/schemapanel.ts` (stub), `src/styles/schema.css` (stub), `src/{statusbar,suggestbar,sidebar,stagebar}.ts`, new `test/schemapanel.test.ts`, `test/{statusbar,suggestbar,sidebar,stagebar}.test.ts` | w | Sonnet: plain page work against the demo server | `claude/p4-f1-bar` |
+| **f2** Reasons in rows | `web/`: `src/reasons.ts` (stub), `src/{render,dataview,rowactions,bulk}.ts`, `src/styles/data.css`, new `test/reasons.test.ts`, `test/{render,states,rowactions,bulk}.test.ts` | w | Sonnet: the same | `claude/p4-f2-rows` |
+| **j** Joining | new `web/contract/schema.test.ts`, new `web/e2e/schema.spec.ts`, `README.md`, the UI reference (a new section 21) | c, f1, f2 | Opus: its faults lie between threads, tabs and two programs | `claude/p4-j-joining` |
+| **q** A bulk change on a kind | new `crates/bigjson/tests/check_bulk.rs`, new `web/e2e/schema-bulk.spec.ts`, and the files of phase 3 that its section names | j, **and phase 3** | Opus: a wrong set changes records that the user did not choose | `claude/p4-q-bulk` |
+
+"Core" is `crates/bigjson-core/`.
+
+```text
+the owner's answers
+      |  WAVE 1
+      +--> s1  reference and cases
+      +--> s2  seams in Rust
+      |  WAVE 2
+      +--> s3  seams in the page       (s2)
+      +--> a   the engine              (s1, s2)
+      +--> b   inference               (s2)
+      |  WAVE 3
+      +--> c   the program             (a, b)
+      +--> d   the demo server         (s1, s3)
+      |  WAVE 4
+      +--> w   tab state               (d)
+      |  WAVE 5
+      +--> f1  bar and drawer          (w)
+      +--> f2  reasons in rows         (w)
+      |  WAVE 6
+      +--> j   joining, acceptance 1 to 3   (c, f1, f2)
+      |  WAVE 7, when phase 3 is merged too
+      +--> q   acceptance 4
+```
+
+The packages 4a to 4d of the spec are: 4a = s1, a; 4b = b; 4c = s2, c; 4d = s3, d, w, f1, f2.
+
+**Between two waves** the coordinator merges the pull requests, each after its review, and has all checks of "Global Constraints" run once on `main`. If one fails, a repair session gets the branch `claude/p4-repair-<n>`. No release is made from `main` while a package before j is missing: after s3 the mode switch is on the page and is off.
+
+**Beside phase 3.** Phase 3 is planned at the same time and also changes `pass`, `session.ts`, `render.ts`, `bulk.ts` and the drawer. The two phases do not run side by side. If phase 3 is merged first, as planned:
+
+- The coordinator has "Seams" of this plan compared with `main` before s2 starts, and gives s2 and s3 a list of what has moved. The seams are additions, so they move but do not change.
+- **The one drawer.** Phase 3 has a drawer `Changes`, the page has one for `Indexes`, this phase adds `Schema`. If phase 3 has made a module that shares the element `#drawer`, s3 uses that one, makes no `drawers.ts`, and `mountSchemaPanel` takes it. If not, s3 makes `drawers.ts` as given here.
+- If phase 3 is late, all packages but q are built without it and 0.4 waits for q.
+
+## Rules for every package
+
+"Rules for every package" of the 2x plan hold as they stand (start, task list first, commits, one push at the end, tests that decide by state and can fail, threads, locks, report, "You must not"), with these changes:
+
+- The task list is `docs/superpowers/plans/2026-12-26-bigjson-phase-4-<id>-<short name>.md`; the first commit is `docs: add the task list of package <id>`.
+- **A test named here exists under that name.** In TypeScript the name is written with blanks.
+- **Every limit has a test that fails without it**: the test names the limit's constant, checks the value at the limit and one above, and you have seen it fail with the limit taken out. The same for **every guard**: reviewers take each guarded line out by hand and expect a red test.
+- **Assume a hostile page.** The server gets requests that the page never sends: a `kind` that no schema has, a schema of 1 MiB in each of 250 requests from a tab that reads nothing, `within` without `text`. It answers or refuses, and its memory stays bounded.
+- **Nothing is decided by time where state can decide it.** A test waits for the event or the state it needs, with a long limit, and fails with a sentence. It never hangs and never sleeps to judge. A speed is a benchmark in the report.
+- **What a check says is compared with another opinion**: the oracle, the other engine, or the records tested one by one; never only with a list written by hand.
+- **Names and texts are text.** A name in a schema or a record can hold markup, direction marks and control characters. It reaches the page as a text node inside `bdi`, and the terminal through `printable`. No schema and no record text goes into the log.
+- **The demo server says what the program says**, in the package named here. Where it cannot, the difference stands in the Schema reference, section "The demo server".
+- A package that finds that it must change a file of another package stops and reports it.
+- You push **once**, after all checks have passed on your last commit.
+
+Every package has the same first and last steps:
+
+- [ ] Write the task list, with an answer to each point under "Decisions left to the package", and commit it.
+- [ ] For each task: the tests, see them fail, the code, see them pass, the commit.
+- [ ] Run all checks, push once, report.
+
+## Decided in the plan
+
+**The engine**
+
+1. **bigjson has an engine of its own**, in the core and once more in TypeScript for the demo server. The crate `jsonschema` is the oracle in the tests and is not in the program. The reasons are in "What was tried": a small pasted schema ends the program with the crate and nothing can stop it; the crate makes the download 45 % larger; the demo server needs an engine in TypeScript in any case, and wording and kinds would have to be made from the crate's errors. The price is about 2,000 lines of our own that have to be right: that is why the property test against the crate is a duty of package a, with 100,000 schemas once and 2,000 in each run.
+2. **All of draft 2020-12 that asks something of a value**: `type`, `enum`, `const`, the keywords for numbers, texts, arrays and objects, `prefixItems`, `items`, `contains` with its two counts, `properties`, `patternProperties`, `additionalProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `allOf`, `anyOf`, `oneOf`, `not`, `if`/`then`/`else`, `unevaluatedItems`, `unevaluatedProperties`, `$ref`, `$dynamicRef`, `$id`, `$anchor`, `$dynamicAnchor`, `$defs`, and `format`. Every other keyword is ignored, `content…` and the words for people included.
+3. **`$schema` is not followed and not refused.** Any draft is accepted and read as 2020-12; the note in the drawer says so. Most schemas that people have say "draft-07" and use only what is the same in both. `definitions` works as a place that `$ref` leads to.
+4. **References.** `$ref` and `$dynamicRef` work inside the schema: `#`, `#/way/to`, `#name`, and the `$id` of a schema inside it. Everything else is refused with `schema_ref` before any record is looked at, also when no record would ever need it. One that leads to nothing inside the schema is refused with `schema`. So is a schema that leads back to itself without going into the value (`{"$ref": "#"}`): it says nothing about anything.
+5. **Patterns** are the regular expressions of the filter, with the same crate and the same limits. They search the text, they are not anchored. A schema has at most 100, each at most 8 KiB, all together at most 16 KiB. One that uses what this crate has not, such as `(?=a)`, is refused with `schema` and its place.
+6. **Numbers** compare as in the filter: whole numbers of 64 bits exactly, others as doubles; `1.0` is an `integer`. `multipleOf` counts in decimals, so 0.3 is a multiple of 0.1. A name that is twice in an object counts once, with its last value.
+7. **Formats that are checked:** `email`, `uuid`, `date-time`, `date` and `ipv4` by the module `formats`, as in the filter; `time`, `duration`, `hostname`, `ipv6`, `uri`, `uri-reference`, `iri`, `iri-reference`, `uri-template`, `json-pointer`, `relative-json-pointer` and `regex` by tests of the module `schema`, whose rules the Schema reference writes down. `idn-email` and `idn-hostname` are not checked: they need tables of Unicode that bigjson does not have. An unknown format is ignored, as the standard says.
+8. **Limits of the work for one record:** 10,000,000 steps and 10 more for each value; 4,000,000 values (24 bytes each while it is checked); 1,000 schemas inside one another. A record above one of them is untested.
+
+**Violations and kinds**
+
+9. **The order of the checks is fixed**, because the first violation is what the row shows, and both engines must give the same: for one value `type` first, and when it fails nothing else is asked about that value; then `enum`, `const`, `format`, the keywords for its type, its members in the order of the record, and last the keywords that join schemas. The exact list is in "The language of a check" under "Seams".
+10. **A kind is written** as the names on the way to the value, as the filter writes a path, without array positions, then ` · ` and the keyword: `user.email · format`, `tags · minItems`. For a missing member the name of the member is part of it: `user.id · required`. A name that the schema does not write, found by `patternProperties` or `additionalProperties`, is `*`: `labels.* · type`. Otherwise a map with a million keys would have a million kinds. The record itself is `.`: `. · type`. A schema `false` has the word `not allowed`. A broken record has only the kind `not valid JSON`.
+11. **1,000 kinds of a schema are counted apart**: the first that any thread finds. The others, and those whose name is above 256 bytes, are "other kinds" together. A record counts once for each kind and once for "other kinds". Which 1,000 are apart can differ from one run to the next when there are more; the sum of records cannot. "Other kinds" cannot be pressed.
+12. **`anyOf`, `oneOf` and `not` give one violation**, at the value: `fits none of the schemas in "anyOf"`. What each branch would have said is not told: it would be a list of things of which only one has to be mended. `allOf`, `$ref`, `if` and the dependent schemas hand on the violations that they find.
+13. **An untested record** is under neither Violations nor Matches, as the spec says for records above 64 MiB, and counts as "too large to test" in the status bar.
+
+**Views**
+
+14. **A check runs within the stage on the screen.** `spec` of `mode: "schema"` gets `within?`, as the filter has. So the user filters to `service == "api"`, makes it a stage, and checks only those records. A filter that is in the bar and is no stage does not narrow a check: the switch "Filter" goes back to it.
+15. **A check is no stage.** "Next stage" is off while a check is on. A chain of filters is texts of one language; a schema in it would change the session, "Copy as one filter" and the field indexes. See "Not in this phase".
+16. **Field indexes do not answer a check**, because a schema looks at whole records. `unindexed` and `fromIndex` are left out, and the status bar offers no index.
+17. **All views of one schema share one table of kinds**, so the counts of a kept result can be read later. A check has the same count of kinds whatever it shows: the list of kinds stays while one kind is chosen.
+18. **Closed checks keep numbers, not schemas.** A kept result has the matches and the numbers of kinds. The schema with its patterns is dropped with the last view, window or export that uses it. All open schemas together have the room that the conditions of filters have.
+19. **The reasons** in a window are worked out when the window is drawn: for at most 32 MiB of records and 100,000,000 steps in one window. A row beyond that says "too much to look at here to say what is wrong". `kinds` of a row has at most 20.
+20. **Exports and queries** of a check have its records, because they name a view. The file name is made as for a filter.
+21. **An object container** can be checked too: the value of each member is a record. The preview had the switch off there, and the filter bar of the product already works there. Inference then describes the values.
+
+**Inference**
+
+22. **From the sample, by the four rules of the spec.** What the spec leaves open:
+
+    | Case | What is written |
+    |---|---|
+    | Whole and other numbers in one field | `number`, and their shares count together |
+    | A field that is text or `null` | both types; the texts can still be an `enum`, then with `null` at its end |
+    | An `enum` with a text above 200 characters | no `enum`: 12 long texts say nothing and fill the drawer |
+    | A field that only some of the objects have | in `properties`, not in `required` |
+    | Lists | `items` for the items of all lists there together |
+    | An empty list everywhere | `"type": "array"` alone |
+    | A name that occurs twice in an object | once |
+    | Broken records and those too large to read | not in the sample's rules |
+
+    `additionalProperties` is never inferred: a field that the sample missed would become a violation.
+23. **The profile that is there is used**, as for the field list, and it is not made anew. The words `≈` and "sample" stand beside it only in the note of the drawer. `Reset to inferred` asks again and gets the newer one after the file has grown.
+24. **At most 1 MiB**, the size of a schema. A wider list gets the fields of the upper levels first, `partly` is said, and the bar shows `Inferred schema · N fields, partly`.
+
+**The page**
+
+25. **What a tab keeps for each list:** whether the check is on, the schema, whether it is the user's own, what is listed, the kind, and the filter to go back to. Each tab has its own, as with the filter.
+26. **The first time** the page asks `schema.infer`, shows all records and "Reading a sample…" until the answer is there, and opens the view then. Later the schema of the place is used at once.
+27. **Typing in the drawer** opens the view with the new text 300 ms after the last key. Refused: the view of before stays, the rows are dimmed to 60 %, and the reason stands under the text. A text that parses to the same JSON as before opens no view. A new schema clears the kind.
+28. **`Filter by this`, a suggestion and a filter from the history** go back to the filter and apply it there. **A click on a field** in the sidebar does nothing while a check is on (spec 15), and says nothing. **"Show in context"** goes back to the filter with none applied.
+29. **The export button stays**, against the UI reference, which hides `Bulk edit` in schema mode: spec 15 has it offered.
+30. **Kinds are pressed with the pointer or with `Enter`.** No new key is taken. The switch and the bar are in the tab order between the chain and the export button.
+
+**Sessions**
+
+31. **The place in a session gets one field, `check`**: whether it is on, the user's own schema, what is listed and the kind. An inferred schema is not saved; it is inferred again. `filter` is then the filter to go back to. `format` of the state stays 1. An older bigjson keeps the field and shows the filter.
+32. **An own schema is the user's work.** When places have to go because a file has too many or the state is too large, those with stages or an own schema go last. In what is told to the page when there is no room (spec 14a, "A state that is larger than a message"), places with stages go first, those with an own schema last: the page can ask for stages but not for a schema.
+33. **What is not trusted.** A state can come from anybody. A `check` whose schema is above 1 MiB, or whose kind is above 512 bytes, is left out, the place stays. A schema from a state is read only when its list is shown, as any other.
+34. **Without a session** a check lives as long as its tab. The stages live in the server because two tabs share them; a check is one tab's question, like the filter in the bar.
+
+## Seams
+
+Everything here is on `main` after s2 and s3, except the engine (a) and the inference (b), whose signatures are given for their neighbours. The code is from the scratch copy that compiled. The blocks marked `diff` show edits in files that exist; line numbers are left out.
+
+### Limits (`limits.rs`, written by s2)
+
+`VIOLATION_KINDS_MAX` (1,000), `VIOLATIONS_PER_RECORD_MAX` (20), `INFERRED_TYPE_MIN_SHARE`, `INFERRED_ENUM_MAX_VALUES` (12) and `INFERRED_FORMAT_MIN_SHARE` are there already. New, behind the first of them:
+
+```rust
+/// Longest text of a schema, as of a filter (spec section 20).
+pub const SCHEMA_MAX_BYTES: u64 = MIB;
+
+/// Most regular expressions in a schema, as in a filter (spec section 20).
+pub const SCHEMA_PATTERNS_MAX: usize = 100;
+
+/// Longest regular expression in a schema. The limit for the compiled one does not bound
+/// what is built before it (Schema reference, "Limits").
+pub const SCHEMA_PATTERN_MAX_BYTES: u64 = 8 * KIB;
+
+/// Most bytes of all regular expressions of a schema together: they stay in memory, compiled.
+pub const SCHEMA_PATTERNS_MAX_BYTES: u64 = 16 * KIB;
+
+/// Most steps of work on one record, beside [`SCHEMA_STEPS_PER_VALUE`] (spec section 20).
+pub const SCHEMA_MAX_STEPS: u64 = 10_000_000;
+
+/// So many more steps for each value of the record.
+pub const SCHEMA_STEPS_PER_VALUE: u64 = 10;
+
+/// Most values in a record that is checked: texts, numbers, lists and so on (spec section
+/// 20). Each takes 24 bytes while it is checked.
+pub const SCHEMA_VALUES_MAX: usize = 4_000_000;
+
+/// Deepest that schemas are applied inside each other (Schema reference, "Limits").
+pub const SCHEMA_CHECK_MAX_DEPTH: usize = 1_000;
+
+/// Longest name of a kind that is counted separately, in bytes (Schema reference, "Kinds").
+pub const VIOLATION_KIND_MAX_BYTES: usize = 256;
+
+/// Most kinds that are noted for one record. The others count as "other kinds".
+pub const KINDS_PER_RECORD_MAX: usize = VIOLATION_KINDS_MAX;
+
+/// Longest message of a violation, in characters (Schema reference, "Messages").
+pub const VIOLATION_MESSAGE_MAX_CHARS: usize = 400;
+
+/// Longest path of a violation that is sent, as the bytes of its names. A longer one ends
+/// earlier (spec section 12).
+pub const VIOLATION_PATH_MAX_BYTES: usize = 4 * 1_024;
+
+/// Most bytes of records that a window reads again to say why they break the schema
+/// (spec section 12, "Rules for windows").
+pub const EXPLAINED_MAX_BYTES: u64 = 32 * MIB;
+
+/// Most steps of that work for all rows of a window together.
+pub const EXPLAINED_MAX_STEPS: u64 = 100_000_000;
+
+/// Longest text in an inferred `enum` (spec section 9).
+pub const INFERRED_TEXT_MAX_CHARS: usize = 200;
+```
+
+
+And one that the trial wrote as a sum; s2 adds it:
+
+```rust
+/// Longest kind that a request or a state may name: the longest name of a kind, and its
+/// keyword behind it.
+pub const VIOLATION_KIND_ASKED_MAX_BYTES: usize = 512;
+```
+
+`SCHEMA_VALUES_MAX` and the 16 KiB for patterns are the two that a user could meet. A record of 64 MiB has 4,000,000 values when each takes 16 bytes.
+
+### The language of a check (the Schema reference by s1, both engines by a and d)
+
+The order for one value. "Kind" is what stands behind the ` · `; it is the keyword unless said.
+
+| # | Keyword | Message | Path of the violation |
+|---|---|---|---|
+| 1 | `false` as a schema | `nothing is allowed here`; kind `not allowed`; nothing more is asked | the value |
+| 2 | `type` | `expected T, got ACTUAL`, `expected T or U, got ACTUAL`, the types in the order string, number, integer, boolean, null, array, object; ACTUAL is never `integer`; nothing more is asked | the value |
+| 3 | `enum` | `not one of A, B, C, D, E`, with `, …` when there are more than 5 | the value |
+| 4 | `const` | `expected V` | the value |
+| 5 | `format` | `not a valid FORMAT` | the value |
+| 6 | `minLength`, `maxLength` | `shorter than N characters`, `longer than N characters` (counted as Unicode characters, not as UTF-16 units) | the value |
+| 7 | `pattern` | `does not match PATTERN` | the value |
+| 8 | `minimum`, `exclusiveMinimum`, `maximum`, `exclusiveMaximum`, `multipleOf` | `less than N`, `not more than N`, `more than N`, `not less than N`, `not a multiple of N`; N as the schema writes it | the value |
+| 9 | `minItems`, `maxItems`, `uniqueItems` | `fewer than N items`, `more than N items`, `two items are the same` | the list |
+| 10 | `prefixItems`, `items` | those of the items, in their order | the item |
+| 11 | `contains` (`minContains` when it is given), `maxContains` | `fewer than N items fit "contains"`, `more than N items fit "contains"` | the list |
+| 12 | `minProperties`, `maxProperties` | `fewer than N members`, `more than N members` | the object |
+| 13 | `required`, in the order of the schema | `missing "name"` | the object |
+| 14 | `dependentRequired`, in the order of the schema | `missing "name", because there is "other"` | the object |
+| 15 | each member in the order of the record: `properties`, then `patternProperties` in the order of the schema, then `additionalProperties` when neither knew it | those of the member; for `additionalProperties: false`: `unexpected "name"` | the member |
+| 16 | `propertyNames`, in the order of the record | `the name "x" is not allowed` | the member |
+| 17 | `dependentSchemas` | those that they find | |
+| 18 | `$ref`, `$dynamicRef`, `allOf` | those that they find | |
+| 19 | `anyOf` | `fits none of the schemas in "anyOf"` | the value |
+| 20 | `oneOf` | `fits none of the schemas in "oneOf"`, `fits more than one of the schemas in "oneOf"` | the value |
+| 21 | `not` | `fits the schema in "not"` | the value |
+| 22 | `if` with `then` or `else` | those that they find; `if` itself says nothing | |
+| 23 | `unevaluatedItems`, `unevaluatedProperties` | those of the item or member; with `false`: `unexpected item`, `unexpected "name"` | the item or member |
+
+A value from the schema or a name in a message is cut after 60 characters with `…`, a whole message after 400. **Kinds** are those of decision 10; for rows 14 and 13 the name of the missing member is part of it, for `additionalProperties: false`, `propertyNames` and `unevaluatedProperties: false` the kind is that of the object: `labels · additionalProperties`.
+
+**Refused schemas.** The message begins with one of three texts, then the reason:
+
+| Code | Message | When |
+|---|---|---|
+| `schema` | `Not valid JSON: REASON (line L, column C)` | the text is not one JSON value |
+| `schema` | `Not a valid schema: PLACE REASON`, PLACE as `#/properties/a/type`, cut after 200 bytes | a keyword has a value of the wrong form; a reference leads to nothing or back to itself; a pattern does not compile; a limit |
+| `schema_ref` | ``References to other files or URLs are not followed: `REFERENCE` `` | a `$ref` or `$dynamicRef` leads outside |
+
+A text that is JSON and neither an object nor `true` or `false`: `Not a valid schema: a schema is a JSON object`.
+
+### Core: the engine (`schema.rs`, written by a)
+
+```rust
+/// The kind of a record that is not one valid JSON value.
+pub const BROKEN_KIND: &str = "not valid JSON";
+
+/// Why a text is no schema that can be used. Its text is the sentence for the user.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SchemaError {
+    /// The text is not JSON.
+    #[error("Not valid JSON: {reason} (line {line}, column {column})")]
+    NotJson {
+        /// What is wrong.
+        reason: crate::scan::JsonFault,
+        /// Counted from 1.
+        line: u64,
+        /// Counted from 1, in UTF-16 units.
+        column: u64,
+    },
+    /// It is JSON and no schema.
+    #[error("Not a valid schema: {reason}")]
+    NotASchema {
+        /// The place in the schema and what is wrong there.
+        reason: String,
+    },
+    /// It needs something outside of itself.
+    #[error("References to other files or URLs are not followed: `{reference}`")]
+    Outside {
+        /// The reference, cut after 200 characters.
+        reference: String,
+    },
+}
+
+/// A schema that is ready to check records, by several threads at once.
+pub struct Schema {
+    tree: read::Tree,
+}
+
+/// What a schema says about a record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checked {
+    /// It fits.
+    Fits,
+    /// It is not one valid JSON value.
+    Broken,
+    /// It breaks the schema.
+    Breaks(Violations),
+    /// It has too many values, or it takes too much work: nobody knows.
+    Untested,
+}
+
+/// What breaks the schema in a record.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Violations {
+    /// Each kind once, in the order in which it was found.
+    pub kinds: Vec<String>,
+    /// There are kinds that are not in `kinds`: their name is too long, or there are
+    /// too many of them.
+    pub has_others: bool,
+    /// The first ones.
+    pub first: Vec<Violation>,
+}
+
+/// One way in which a record breaks the schema.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Violation {
+    /// The value at fault; for a missing member, the object around it.
+    pub path: Vec<PathStep>,
+    /// What is wrong, for the user.
+    pub message: String,
+}
+
+impl Schema {
+    /// Reads a schema of draft 2020-12. It needs no more stack than any other function: the
+    /// text can be nested in any way.
+    ///
+    /// # Errors
+    ///
+    /// The first thing that is wrong with it.
+    pub fn read(text: &str) -> Result<Self, SchemaError>;
+
+    /// The regular expressions in it, to guess what it takes in memory.
+    pub fn patterns(&self) -> impl Iterator<Item = &str>;
+
+    /// Checks one record; no violation is described. Needs the stack of
+    /// [`STACK_BYTES`](crate::cond::STACK_BYTES).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] soon after `cancel` is set.
+    pub fn check(&self, text: &[u8], cancel: &Cancel) -> Result<Checked, Error>;
+
+    /// The same, with the first `most` violations. `steps` is what may still be done for
+    /// several records together; it goes down by the work on this one. When it is not enough,
+    /// the answer is [`Checked::Untested`].
+    ///
+    /// # Errors
+    ///
+    /// As [`check`](Self::check).
+    pub fn explain(
+        &self,
+        text: &[u8],
+        most: usize,
+        steps: &mut u64,
+        cancel: &Cancel,
+    ) -> Result<Checked, Error>;
+}
+
+
+/// The number of "other kinds": of all that came when the table was full.
+pub const OTHER_KINDS: u32 = 0;
+
+/// Gives each kind a number, up to [`VIOLATION_KINDS_MAX`] of them. All passes that use one
+/// schema share one table, so a number means the same in each of their results.
+#[derive(Debug, Default)]
+pub struct KindTable {
+    known: RwLock<HashMap<Box<str>, u32>>,
+}
+
+impl KindTable {
+    /// The number of a kind, from 1. [`OTHER_KINDS`] when the table is full.
+    pub fn number(&self, kind: &str) -> u32 {
+        let known = self.known.read().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&number) = known.get(kind) {
+            return number;
+        }
+        let is_full = known.len() == VIOLATION_KINDS_MAX;
+        drop(known);
+        if is_full {
+            return OTHER_KINDS;
+        }
+        let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
+        let next = u32::try_from(known.len() + 1).unwrap_or(OTHER_KINDS);
+        match known.get(kind) {
+            Some(&number) => number,
+            None if known.len() == VIOLATION_KINDS_MAX => OTHER_KINDS,
+            None => {
+                known.insert(kind.into(), next);
+                next
+            }
+        }
+    }
+
+    /// The names of these numbers; `None` for [`OTHER_KINDS`].
+    #[must_use]
+    pub fn names(&self) -> HashMap<u32, String> {
+        let known = self.known.read().unwrap_or_else(PoisonError::into_inner);
+        let names = known.iter();
+        names
+            .map(|(kind, &number)| (number, kind.to_string()))
+            .collect()
+    }
+}
+```
+
+
+How it works inside is for package a. What the trial showed to be needed stands in its section.
+
+### Core: kinds in a pass (written by s2)
+
+`Count.kinds` is new, and so is `RecordTest::test_noting`. A test that notes nothing is as before.
+
+```diff
+--- crates/bigjson-core/src/pass.rs
+@@
+     fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error>;
+ 
++    /// The same, for a pass: the test can note more about the record than its verdict.
++    ///
++    /// # Errors
++    ///
++    /// Those of [`test`](Self::test).
++    fn test_noting(
++        &self,
++        record: &Candidate<'_>,
++        cancel: &Cancel,
++        _notes: &mut Notes,
++    ) -> Result<Verdict, Error> {
++        self.test(record, cancel)
++    }
++
+     /// Whether a record with this text surely does not match, found without
+     /// reading it as JSON. `false` says nothing. After `true` the record is not
+@@
+ }
+ 
++/// What a test notes about the records of a chunk beside its verdicts.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct Notes {
++    /// A number of the test's own, and how many records have it, by the number.
++    kinds: Vec<(u32, u32)>,
++    is_untested: bool,
++}
++
++impl Notes {
++    /// The record at hand is of this kind. The test says it once for each record and kind.
++    pub fn add_kind(&mut self, kind: u32) {
++        match self.kinds.binary_search_by_key(&kind, |&(known, _)| known) {
++            Ok(at) => self.kinds[at].1 += 1,
++            Err(at) => self.kinds.insert(at, (kind, 1)),
++        }
++    }
++
++    /// The record at hand was read and could not be tested to its end. It counts as too
++    /// large to test, and it is no match, whatever the verdict says.
++    pub fn is_not_tested(&mut self) {
++        self.is_untested = true;
++    }
++}
++
+ /// What a test knows of a chunk that it did as a whole. The records are counted
+ /// from 0; bit `n % 64` of word `n / 64` belongs to record `n`.
+@@
+                 density: draw(pass.densities().flat_map(Density::spots), extent),
+                 from_index: part(tally.answered),
++                kinds: pass.kinds(),
+             }
+         })
+@@
+     /// from 0 to 1. A chunk counts also when the test left records of it open.
+     pub from_index: f64,
++    /// How many records have each kind that the test has noted, by the number of the
++    /// kind. Empty for a test that notes none.
++    pub kinds: Vec<(u32, u64)>,
+ }
+--- crates/bigjson-core/src/pass/chunk.rs
+@@
+ use super::density::Density;
+ use super::matches::{Collector, Matches};
+-use super::{Answered, Candidate, RecordTest};
++use super::{Answered, Candidate, Notes, RecordTest};
+ use crate::cancel::Cancel;
+ use crate::container::{Chunk, Container, Record, Walk};
+@@
+     /// Whether the test did the chunk as a whole.
+     pub(super) is_answered: bool,
++    /// See [`Notes`], by the number of the kind.
++    pub(super) kinds: Box<[(u32, u32)]>,
+ }
+ 
+@@
+     /// The bytes that it takes.
+     pub(super) fn bytes(&self) -> u64 {
+-        size_of::<Self>() as u64 + self.matches.bytes() + self.density.bytes()
++        let kinds = size_of_val(&*self.kinds) as u64;
++        size_of::<Self>() as u64 + self.matches.bytes() + self.density.bytes() + kinds
+     }
+ 
+@@
+     too_large: u32,
+     broken: u32,
++    notes: Notes,
+ }
+ 
+@@
+             too_large: 0,
+             broken: 0,
++            notes: Notes::default(),
+         }
+     }
+@@
+                 return Ok(());
+             }
+-            match self.ask(&walked.record, walked.key.as_deref(), walked.text)? {
++            let notes = &mut findings.notes;
++            match self.ask(&walked.record, walked.key.as_deref(), walked.text, notes)? {
+                 Said::No => {}
+                 Said::Match { is_broken } => {
+@@
+     /// record costs a pass with many matches about 3 in 100.
+     #[inline(always)]
+-    fn ask(&self, record: &Record, key: Option<&str>, text: Option<&[u8]>) -> Result<Said, Error> {
++    fn ask(
++        &self,
++        record: &Record,
++        key: Option<&str>,
++        text: Option<&[u8]>,
++        notes: &mut Notes,
++    ) -> Result<Said, Error> {
+         let candidate = Candidate {
+             text,
+@@
+             key,
+         };
+-        let verdict = self.test.test(&candidate, &self.cancel)?;
++        let verdict = self.test.test_noting(&candidate, &self.cancel, notes)?;
++        if std::mem::take(&mut notes.is_untested) {
++            return Ok(Said::TooLarge);
++        }
+         Ok(match (verdict.truth, text) {
+             (Truth::True, text) => {
+@@
+             too_large,
+             broken,
++            notes,
+         } = findings;
+         density.shrink();
+@@
+             open_end,
+             is_answered,
++            kinds: notes.kinds.into(),
+         }
+     }
+@@
+         // The open ones that match: position, start, and whether it is broken.
+         let mut more: Vec<(u32, u64, bool)> = Vec::new();
+-        self.test_open(answered, how, &mut |position, start, said| match said {
+-            Said::No => {}
+-            Said::Match { is_broken } => more.push((position, start, is_broken)),
+-            Said::TooLarge => findings.too_large += 1,
+-        })?;
++        let mut notes = Notes::default();
++        self.test_open(
++            answered,
++            how,
++            &mut notes,
++            &mut |position, start, said| match said {
++                Said::No => {}
++                Said::Match { is_broken } => more.push((position, start, is_broken)),
++                Said::TooLarge => findings.too_large += 1,
++            },
++        )?;
++        findings.notes = notes;
+         let mut more = more.into_iter().peekable();
+         for position in ones(&answered.matches) {
+@@
+         answered: &Answered,
+         how: Walk<'_>,
++        notes: &mut Notes,
+         each: &mut dyn FnMut(u32, u64, Said),
+     ) -> Result<(), Error> {
+@@
+             for (position, record) in positions.into_iter().zip(records) {
+                 answered.check_start(position, record.start)?;
+-                let said = self.read_and_ask(&*bytes, &record, &mut buffer, how)?;
++                let said = self.read_and_ask(&*bytes, &record, &mut buffer, how, notes)?;
+                 each(position, record.start, said);
+             }
+@@
+             answered.check_start(walked.position, walked.record.start)?;
+             if !self.is_passed_over(walked.text)? {
+-                let said = self.ask(&walked.record, walked.key.as_deref(), walked.text)?;
++                let said = self.ask(&walked.record, walked.key.as_deref(), walked.text, notes)?;
+                 each(walked.position, walked.record.start, said);
+             }
+@@
+         buffer: &mut Vec<u8>,
+         how: Walk<'_>,
++        notes: &mut Notes,
+     ) -> Result<Said, Error> {
+         let span = record.text().ok_or(Error::Changed)?;
+@@
+                 return Ok(Said::No);
+             }
+-            return self.ask(record, None, None);
++            return self.ask(record, None, None, notes);
+         }
+         let is_large = span.len() > TESTED_ALONE_ABOVE_BYTES;
+@@
+             Ok(Said::No)
+         } else {
+-            self.ask(record, None, Some(buffer))
++            self.ask(record, None, Some(buffer), notes)
+         };
+         if is_large {
+--- crates/bigjson-core/src/pass/state.rs
+@@
+     told_complete: bool,
+     pub(super) tally: Tally,
++    /// The records of each kind that the test has noted, over all chunks that are done.
++    kinds: BTreeMap<u32, u64>,
+     /// The size of the cells of the density.
+     cell: u64,
+@@
+             told_complete: false,
+             tally: Tally::default(),
++            kinds: BTreeMap::new(),
+             cell: 1,
+             spots: 0,
+@@
+     }
+ 
++    pub(super) fn kinds(&self) -> Vec<(u32, u64)> {
++        self.kinds
++            .iter()
++            .map(|(&kind, &records)| (kind, records))
++            .collect()
++    }
++
+     pub(super) fn failure(&self) -> Option<Error> {
+         self.failure.as_ref().map(again)
+@@
+             {
+                 self.tally.remove(checked);
++                for &(kind, records) in &checked.kinds {
++                    if let Some(all) = self.kinds.get_mut(&kind) {
++                        *all -= u64::from(records);
++                    }
++                }
++                self.kinds.retain(|_, records| *records > 0);
+                 self.spots -= checked.density.spots().len();
+                 let records = checked.records;
+@@
+         }
+         self.tally.add(&checked);
++        for &(kind, records) in &checked.kinds {
++            *self.kinds.entry(kind).or_default() += u64::from(records);
++        }
+         self.spots += checked.density.spots().len();
+         self.slots[in_memory(index)] = Slot::Done(Box::new(checked));
+```
+
+
+### Core: inference (written by b)
+
+`Profile` gets `pub shape: Shape`, "What a schema is made from. Of an object container, the shape of the values of its members."
+
+```rust
+/// What the sampled records look like, as far as a schema can say it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shape {
+    /// The first one is the record itself.
+    pub(super) nodes: Vec<Node>,
+}
+
+/// A schema that was made from a sample.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inferred {
+    /// Indented by two blanks, as `JSON.stringify` writes it.
+    pub text: String,
+    /// Fields were left out, so that the text is not too long.
+    pub is_partly: bool,
+}
+
+impl Shape {
+    /// The schema, at most `most` bytes long. What has no room is left out, the deepest
+    /// fields first: the schema then says nothing about them.
+    #[must_use]
+    pub fn to_schema(&self, most: usize) -> Inferred;
+}
+```
+
+
+### Protocol (written by s2)
+
+```diff
+--- crates/bigjson/src/protocol/fields.rs
+@@
+     /// The text of the schema, indented.
+     pub schema: String,
++    /// Fields were left out, because the text would be too long. Absent means no.
++    #[serde(default, skip_serializing_if = "is_false")]
++    #[ts(as = "Option<bool>", optional)]
++    pub partly: bool,
+ }
+--- crates/bigjson/src/protocol/sessions.rs
+@@
+ use super::events::ErrorCode;
+ use super::stages::{Stage, StageId};
++use super::views::SchemaShow;
+ 
+ /// The name of a session's folder. It stays when the session is renamed. Taken from
+@@
+     #[ts(optional)]
+     pub stage: Option<StageId>,
++    /// Its schema check. Absent: it was never used, or it is as it is at first.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    #[ts(optional)]
++    pub check: Option<SessionCheck>,
++}
++
++/// The schema check of a container. `filter` is then the filter to which the user goes back.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
++pub struct SessionCheck {
++    /// The check is on the screen, and not the filter.
++    #[serde(default, skip_serializing_if = "is_false")]
++    #[ts(as = "Option<bool>", optional)]
++    pub on: bool,
++    /// The text that the user has written. Absent: the inferred schema.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    #[ts(optional)]
++    pub schema: Option<String>,
++    pub show: SchemaShow,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    #[ts(optional)]
++    pub kind: Option<String>,
+ }
+ 
+--- crates/bigjson/src/protocol/views.rs
+@@
+         #[ts(optional)]
+         kind: Option<String>,
++        /// The chain of stages, as for a filter: only their records are checked. Absent:
++        /// all records are.
++        #[serde(default, skip_serializing_if = "Vec::is_empty")]
++        #[ts(as = "Option<Vec<StageFilter>>", optional)]
++        within: Vec<StageFilter>,
+     },
+ }
+```
+
+
+`ViewCount.kinds`, `ViewRecord.{reason, violations, kinds}`, `BulkWhere::Schema` and the codes `schema` and `schema_ref` are there since phase 0. `kinds` of a count is there in every `view.count` of a check, also when it is empty; it never names a kind without records. `kind` in a spec wins over `show`.
+
+**The state of a session** (written by s2):
+
+```diff
+--- crates/bigjson/src/saved_sessions/content.rs
+@@
+ use crate::failure::Failure;
+ use crate::protocol::{
+-    ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionPlace, SessionStage,
+-    SessionView, StageId,
++    ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionCheck, SessionPlace,
++    SessionStage, SessionView, StageId,
+ };
+ 
+@@
+     #[serde(skip_serializing_if = "Option::is_none")]
+     stage: Option<StageId>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    check: Option<SessionCheck>,
+     #[serde(flatten)]
+     unknown: Others,
+@@
+             stages: place.take("stages")?.unwrap_or_default(),
+             stage: place.take("stage")?,
++            check: place.take("check")?,
+             container,
+         });
+@@
+         stages: place.stages.clone(),
+         stage: place.stage,
++        check: place.check.clone(),
+     }
+ }
+```
+
+
+### Server (`session/check.rs`, written by c)
+
+For q and for whoever reads c: `CompiledCheck { shared, wanted, within }` is to a check what `CompiledFilter` is to a filter. `Filter::open_check(files, track, check, rev)` gives a `Filter` like any other view with a test, so `count`, `windows`, `again` and everything that hangs on a `Filter` is one path. `BySchema` is the `RecordTest`; its `test` is the plain verdict, its `test_noting` notes the kinds as numbers of the `KindTable` in `Shared`. The name of its pass is `schema:[number, wanted, within]`, where the number is that of the `Shared`.
+
+As the trial had it. `Filter` changes so that its test can be of either kind:
+
+```diff
+--- crates/bigjson/src/session/filter.rs
+@@
+ 
+ use super::chain::Chain;
++use super::check::{BySchema, CompiledCheck, Shared, kinds_of};
+ use super::tab::{Event, Tab};
+ use crate::failure::Failure;
+@@
+ 
+ impl CompiledFilter {
++    pub(super) fn name(&self) -> String {
++        self.name.clone()
++    }
++
+     /// `list` is what the view will show.
+     ///
+@@
+     /// These three name its pass: see [`again`](Self::again).
+     name: String,
+-    test: Arc<ByCondition>,
++    test: Arc<dyn RecordTest>,
+     rev: u64,
++    /// The schema, when the view is a schema check.
++    check: Option<Arc<Shared>>,
+     highlights: Vec<Highlight>,
+     /// See [`View::unindexed`](crate::protocol::View::unindexed).
+@@
+ }
+ 
++/// What a view asks its pass, a filter as well as a schema check.
++struct Asked {
++    name: String,
++    test: Arc<dyn RecordTest>,
++    check: Option<Arc<Shared>>,
++    highlights: Vec<Highlight>,
++    unindexed: Vec<String>,
++    keeps: Option<(Placed, Room)>,
++}
++
+ /// A part of a pass that keeps it going, and is counted.
+ ///
+@@
+ pub(crate) struct Held<T> {
+     pub pass: T,
+-    condition: Placed,
++    condition: Option<Placed>,
+     in_use: InUse,
+ }
+@@
+             room,
+         } = filter;
+-        let highlights = condition
+-            .condition()
+-            .highlights()
+-            .iter()
+-            .map(highlight)
+-            .collect();
++        let highlights = condition.condition().highlights();
++        let highlights = highlights.iter().map(highlight).collect();
++        let test = Arc::new(ByCondition::new(&condition, files.reader_for(track)));
++        let unindexed = files.unindexed(track, condition.condition().reads());
++        let asked = Asked {
++            name,
++            test,
++            check: None,
++            highlights,
++            unindexed,
++            keeps: Some((condition, room)),
++        };
++        Self::open_asked(files, track, asked, rev)
++    }
++
++    /// The same for a schema check. No text is marked in it, and no index answers it.
++    ///
++    /// # Errors
++    ///
++    /// As [`open`](Self::open).
++    pub(crate) fn open_check(
++        files: &Files,
++        track: &Arc<Track>,
++        check: CompiledCheck,
++        rev: u64,
++    ) -> Result<Self, Failure> {
++        let name = check.name();
++        let CompiledCheck {
++            shared,
++            wanted,
++            within,
++        } = check;
++        let mut inner: Option<Arc<dyn RecordTest>> = None;
++        let mut keeps = None;
++        if let Some(filter) = within {
++            inner = Some(Arc::new(ByCondition::new(&filter.condition, None)));
++            keeps = Some((filter.condition, filter.room));
++        }
++        let test = Arc::new(BySchema {
++            shared: Arc::clone(&shared),
++            wanted,
++            within: inner,
++        });
++        let asked = Asked {
++            name,
++            test,
++            check: Some(shared),
++            highlights: Vec::new(),
++            unindexed: Vec::new(),
++            keeps,
++        };
++        Self::open_asked(files, track, asked, rev)
++    }
++
++    fn open_asked(
++        files: &Files,
++        track: &Arc<Track>,
++        asked: Asked,
++        rev: u64,
++    ) -> Result<Self, Failure> {
++        let Asked {
++            name,
++            test,
++            check,
++            highlights,
++            unindexed,
++            keeps,
++        } = asked;
++        let (condition, room) = keeps.unzip();
+         let (sender, news) = watch::channel(());
+         // It owns nothing but the sender, so nothing that a pass calls or drops
+@@
+         });
+         let passes = files.passes();
+-        let test = Arc::new(ByCondition::new(&condition, files.reader_for(track)));
+-        let asked = Arc::<ByCondition>::clone(&test);
+-        let unindexed = files.unindexed(track, condition.condition().reads());
++        let asked = Arc::clone(&test);
+         let failures_before = track.index_failures();
+         let held = Held {
+@@
+             test,
+             rev,
++            check,
+             highlights,
+             unindexed,
+             failures_before,
+             held: Mutex::new(Some(held)),
+-            room: Mutex::new(Some(room)),
++            room: Mutex::new(room),
+             news,
+             told: Mutex::new(Told::Nothing),
+@@
+     }
+ 
++    /// The schema, when the view is a schema check.
++    pub(super) fn check(&self) -> Option<&Arc<Shared>> {
++        self.check.as_ref()
++    }
++
+     pub(super) fn highlights(&self) -> Vec<Highlight> {
+         self.highlights.clone()
+@@
+             (held.condition.clone(), held.in_use.clone())
+         };
+-        let test: Arc<dyn RecordTest> = Arc::<ByCondition>::clone(&self.test);
++        let test = Arc::clone(&self.test);
+         let asked = Arc::clone(&test);
+         let passes = files.passes();
+@@
+         self.with(|filtered| {
+             let failure = filtered.failure();
+-            (view_count(view, filtered.count()), failure)
++            let count = filtered.count();
++            let kinds = (self.check.as_deref()).map(|shared| kinds_of(shared, &count.kinds));
++            let mut told = view_count(view, count);
++            told.kinds = kinds;
++            (told, failure)
+         })
+     }
+```
+
+
+What a pass asks, and the reasons (`session/check.rs`). `shared.schema` was in the kept test there; see "Decisions left to the package" of c for what has to be different:
+
+```rust
+/// Which records a check shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    Violations,
+    Matches,
+    Kind(String),
+}
+
+/// A schema check that is ready to be opened.
+pub(crate) struct CompiledCheck {
+    pub shared: Arc<Shared>,
+    pub wanted: Wanted,
+    /// The stages above it.
+    pub within: Option<CompiledFilter>,
+}
+
+impl CompiledCheck {
+    /// Two checks with one name have the same records and the same numbers of kinds.
+    pub fn name(&self) -> String {
+        let wanted = match &self.wanted {
+            Wanted::Violations => "violations".to_owned(),
+            Wanted::Matches => "matches".to_owned(),
+            Wanted::Kind(kind) => format!("kind:{kind}"),
+        };
+        let within = self.within.as_ref().map(CompiledFilter::name);
+        let number = self.shared.number;
+        format!("schema:{}", serde_json::json!([number, wanted, within]))
+    }
+}
+
+/// A schema asks a pass about each record.
+pub(crate) struct BySchema {
+    pub shared: Arc<Shared>,
+    pub wanted: Wanted,
+    /// Only the records that it lets through are checked.
+    pub within: Option<Arc<dyn RecordTest>>,
+}
+
+impl BySchema {
+    fn is_wanted(&self, checked: &Checked, notes: &mut Notes) -> bool {
+        let table = &self.shared.kinds;
+        match checked {
+            Checked::Fits => self.wanted == Wanted::Matches,
+            Checked::Untested => {
+                notes.is_not_tested();
+                false
+            }
+            Checked::Broken => {
+                notes.add_kind(table.number(BROKEN_KIND));
+                match &self.wanted {
+                    Wanted::Violations => true,
+                    Wanted::Matches => false,
+                    Wanted::Kind(kind) => kind == BROKEN_KIND,
+                }
+            }
+            Checked::Breaks(found) => {
+                let mut has_others = found.has_others;
+                for kind in &found.kinds {
+                    match table.number(kind) {
+                        OTHER_KINDS => has_others = true,
+                        number => notes.add_kind(number),
+                    }
+                }
+                if has_others {
+                    notes.add_kind(OTHER_KINDS);
+                }
+                match &self.wanted {
+                    Wanted::Violations => true,
+                    Wanted::Matches => false,
+                    Wanted::Kind(kind) => found.kinds.contains(kind),
+                }
+            }
+        }
+    }
+}
+
+impl RecordTest for BySchema {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        self.test_noting(record, cancel, &mut Notes::default())
+    }
+
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        if let Some(within) = &self.within {
+            let verdict = within.test(record, cancel)?;
+            if verdict.truth != Truth::True {
+                return Ok(verdict);
+            }
+        }
+        let Some(text) = record.text else {
+            return Ok(Verdict {
+                truth: Truth::Unknown,
+                valid: None,
+            });
+        };
+        let checked = self.shared.schema.check(text, cancel)?;
+        Ok(Verdict {
+            valid: Some(checked != Checked::Broken),
+            truth: self.is_wanted(&checked, notes).into(),
+        })
+    }
+
+    fn cannot_match(&self, text: &[u8]) -> bool {
+        let within = self.within.as_ref();
+        within.is_some_and(|within| within.cannot_match(text))
+    }
+
+    fn needs_number(&self) -> bool {
+        let within = self.within.as_ref();
+        within.is_some_and(|within| within.needs_number())
+    }
+}
+
+/// Says beside the rows of one window why their records break the schema.
+pub(super) struct Reasons<'a> {
+    shared: &'a Shared,
+    /// Bytes of records that may still be read again for it.
+    left: u64,
+    /// Steps of work that may still be done for it.
+    steps: u64,
+}
+
+const TOO_MUCH_TO_SAY: &str = "too much to look at here to say what is wrong";
+
+impl<'a> Reasons<'a> {
+    pub fn new(shared: &'a Shared) -> Self {
+        Self {
+            shared,
+            left: EXPLAINED_MAX_BYTES,
+            steps: EXPLAINED_MAX_STEPS,
+        }
+    }
+
+    /// Reads the record again and puts its violations into its row. Gives the bytes of
+    /// what it has put there. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// Those of reading, and [`Error::Cancelled`].
+    pub fn put_into(
+        &mut self,
+        row: &mut ViewRecord,
+        container: &dyn Container,
+        record: &Record,
+        cancel: &Cancel,
+    ) -> Result<u64, Error> {
+        let Some(span) = record.text() else {
+            return Ok(0);
+        };
+        let Some(left) = self.left.checked_sub(span.len()) else {
+            if row.valid != Some(false) {
+                row.reason = Some(TOO_MUCH_TO_SAY.to_owned());
+            }
+            return Ok(0);
+        };
+        self.left = left;
+        let text = container.bytes().read_span(span)?;
+        let schema = &self.shared.schema;
+        match schema.explain(&text, VIOLATIONS_PER_RECORD_MAX, &mut self.steps, cancel)? {
+            Checked::Fits => row.valid = Some(true),
+            Checked::Untested => row.reason = Some(TOO_MUCH_TO_SAY.to_owned()),
+            Checked::Broken => row.kinds = vec![BROKEN_KIND.to_owned()],
+            Checked::Breaks(found) => {
+                row.valid = Some(true);
+                row.kinds = found.kinds;
+                row.kinds.truncate(VIOLATIONS_PER_RECORD_MAX);
+                let violations = found.first.into_iter().map(|one| Violation {
+                    path: ValuePath(one.path.into_iter().map(step).collect()),
+                    message: one.message,
+                });
+                row.violations = violations.collect();
+                row.reason = row.violations.first().map(|one| one.message.clone());
+            }
+        }
+        Ok(length_of(&row.violations) as u64)
+    }
+}
+```
+
+
+### TypeScript: the check of a place (`schemacheck.ts`; the types and the four functions by s3, the class by w)
+
+```ts
+// The schema check of a container: the schema, which records are listed, and what the user
+// can do with it (UI reference, section 6). The tab keeps it; the server only sees views.
+import type { Client, RequestError } from './client.ts';
+import type { Place, TabPlace } from './files.ts';
+import type { SchemaShow, SessionCheck, StageFilter, ViewSpec } from './protocol/index.ts';
+
+const nothing = () => {};
+
+/** The schema check of a place, from its first use on. It stays while the filter is on the screen. */
+export interface Check {
+  /** The check is on the screen, and not the filter. */
+  readonly isOn: boolean;
+  /** The text that the records are checked with. `null`: it is still being inferred. */
+  readonly schema: string | null;
+  /** The user has written it. Otherwise it was inferred. */
+  readonly isEdited: boolean;
+  /** Fields were left out of the inferred schema. */
+  readonly isPartly: boolean;
+  readonly show: SchemaShow;
+  /** Only records with this kind of violation are listed. */
+  readonly kind: string | null;
+  /** The filter to which the user goes back. */
+  readonly filter: string;
+}
+
+/** What stands in the drawer. It is not part of the view. */
+export interface CheckDraft {
+  readonly text: string;
+  /** Why it is not used. `null`: it is, or nobody has looked yet. */
+  readonly refused: string | null;
+}
+
+/** What the actions need of the session. `Session` makes one; nobody else does. */
+export interface CheckHost {
+  readonly client: Client;
+  /** The place on the screen. */
+  readonly place: TabPlace | null;
+  /**
+   * Opens the view of a place with this check, in the stage on the screen. The view of
+   * before stays until then. `'open'`: it is on the screen. `'replaced'`: a newer request has
+   * come. Otherwise why it was refused; the view of before stays.
+   */
+  open(place: TabPlace, check: Check): Promise<'open' | 'replaced' | RequestError>;
+  /** Tells `check`, and what else hangs on it. */
+  changed(place: TabPlace): void;
+  /** The user did something here: only then the tab saves what it shows. */
+  moved(): void;
+  tell(message: string): void;
+}
+
+/** As a check is when it is used for the first time. */
+export const newCheck = (filter: string): Check => ({
+  ...{ isOn: true, schema: null, isEdited: false, isPartly: false },
+  ...{ show: 'violations', kind: null, filter },
+});
+
+/** The records of a check. `null` while the schema is not known: then all records are listed. */
+export function specOf(check: Check, within: readonly StageFilter[]): ViewSpec | null {
+  const { schema, show, kind } = check;
+  if (schema === null) return null;
+  return {
+    ...{ mode: 'schema', schema, show },
+    ...(kind !== null && { kind }),
+    ...(within.length > 0 && { within: [...within] }),
+  };
+}
+
+/** What a session remembers of it. `undefined`: nothing that is worth it. */
+export function savedCheck({ check }: Place): SessionCheck | undefined {
+  if (!check || (!check.isOn && !check.isEdited)) return undefined;
+  const { isOn, isEdited, schema, show, kind } = check;
+  return {
+    ...(isOn && { on: true }),
+    ...(isEdited && schema !== null && { schema }),
+    show,
+    ...(kind !== null && { kind }),
+  };
+}
+
+/** The other way round. Anybody can have written the state. */
+export function restoredCheck(saved: SessionCheck | undefined, filter: string): Check | null {
+  if (!saved) return null;
+  const { on = false, schema, show, kind } = saved;
+  return {
+    ...{ isOn: on, schema: schema ?? null, isEdited: schema !== undefined, isPartly: false },
+    ...{ show, kind: kind ?? null, filter },
+  };
+}
+
+export class SchemaChecks {
+  readonly #host: CheckHost;
+
+  constructor(host: CheckHost) {
+    this.#host = host;
+  }
+
+  /** The mode switch. `false` goes back to the filter of before. */
+  async setOn(_isOn: boolean): Promise<void> {
+    nothing();
+  }
+
+  /** `Violations`, `Matches` (both clear the kind), a kind, or every kind (`null`). */
+  async showOnly(_what: { show: SchemaShow } | { kind: string | null }): Promise<void> {
+    nothing();
+  }
+
+  /** What was typed in the drawer. It is used when it is a schema. */
+  async edit(_text: string): Promise<void> {
+    nothing();
+  }
+
+  /** `Reset to inferred`: asks for the schema again. */
+  async reset(): Promise<void> {
+    nothing();
+  }
+
+  /** Asks for the inferred schema when a place needs it and has none. */
+  async load(place: TabPlace): Promise<void> {
+    if (place.check?.isOn && place.check.schema === null) this.#host.changed(place);
+  }
+}
+```
+
+
+### TypeScript: hooks (written by s3)
+
+```diff
+--- web/src/files.ts
+@@
+   ViewCount,
+ } from './protocol/index.ts';
++import { type Check, type CheckDraft, restoredCheck } from './schemacheck.ts';
+ import type { Left, Shown } from './stages.ts';
+ import type { Windows } from './windows.ts';
+@@
+   /** The indexes of the container. `null` until they are known. */
+   readonly indexes: ContainerIndexes | null;
+-  /** `null`: all records of the container are shown. */
++  /**
++   * `null`: all records of the container are shown. While a schema check is on, its text is
++   * empty: the filter to which the user goes back is in `check`.
++   */
+   readonly filter: AppliedFilter | null;
++  /** The schema check. `null`: it was never used here. */
++  readonly check: Check | null;
++  /** What stands in the drawer; `null`: the schema that is used. */
++  readonly schemaDraft: CheckDraft | null;
+   /** The tree of the container. Empty: there is none, or it is not known yet. */
+   readonly stages: readonly Stage[];
+@@
+   found = 0;
+   filter: AppliedFilter | null = null;
++  check: Check | null = null;
++  schemaDraft: CheckDraft | null = null;
+   stages: readonly Stage[] = [];
+   stage: Shown = null;
+@@
+    * older request is dropped.
+    */
+-  opening: { readonly text: string; readonly stage: Shown } | null = null;
++  opening: { readonly text: string; readonly stage: Shown; readonly check: Check | null } | null = null;
+   /** The newest request for the profile. */
+   profileRequest: symbol | null = null;
+@@
+     this.#startAgain(depth);
+     // The newest one comes last, and the file shows it.
+-    for (const { container, filter, query, anchor, fraction, stages = [], stage } of places.toReversed()) {
++    for (const saved of places.toReversed()) {
++      const { container, filter, query, anchor, fraction, stages = [], stage, check } = saved;
+       const place = this.placeAt(container, depth);
+       this.place = place;
+@@
+         place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
+       }
+-      const isFiltered = Boolean(filter) || place.stage !== null;
+-      place.filter = isFiltered ? { text: filter ?? '', highlights: [], unindexed: [] } : null;
+-      place.draft = filter ?? '';
++      place.check = restoredCheck(check, filter ?? '');
++      const text = place.check?.isOn ? '' : (filter ?? '');
++      const isFiltered = text !== '' || place.stage !== null || Boolean(place.check?.isOn);
++      place.filter = isFiltered ? { text, highlights: [], unindexed: [] } : null;
++      place.draft = text;
+       place.query = query ?? null;
+       place.anchor = anchor ? { ...anchor } : null;
+--- web/src/panels.ts
+@@
+ import { mountBanners } from './banner.ts';
+ import { mountExport } from './bulk.ts';
++import { makeDrawers } from './drawers.ts';
+ import { mountDrop } from './drop.ts';
+ import { mountFilterBar, showNotices } from './filterbar.ts';
+@@
+ import { mountOpenFiles } from './openfiles.ts';
+ import { mountRowActions } from './rowactions.ts';
++import { mountSchemaPanel } from './schemapanel.ts';
+ import type { Session } from './session.ts';
+ import { mountSessions } from './sessionspanel.ts';
+@@
+   mountFilterBar(session, signal);
+   mountStageBar(session, signal);
++  const drawers = makeDrawers();
++  mountSchemaPanel(session, drawers, signal);
+   mountSuggestBar(session);
+   mountExport(session);
+--- web/src/savestate.ts
+@@
+ import type { Anchor, FileTab, Place, TabPlace } from './files.ts';
+ import { SESSION_PLACES_MAX } from './limits.ts';
++import { savedCheck } from './schemacheck.ts';
+ import type { SessionPlace, SessionStage, SessionView, Stage } from './protocol/index.ts';
+ 
+@@
+ 
+ /** Whether a place is another one than that of a container nobody has looked at. */
+-const isMoved = ({ anchor, filter, query, fraction, stages }: Place) =>
+-  anchor !== null || filter !== null || query !== null || fraction !== 0 || stages.length > 0;
++const isMoved = (place: Place) => {
++  const { anchor, filter, query, fraction, stages } = place;
++  const isLookedAt = anchor !== null || filter !== null || query !== null || fraction !== 0;
++  return isLookedAt || stages.length > 0 || savedCheck(place) !== undefined;
++};
+ 
+ const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: anchor.line, px: anchor.px };
+@@
+   const { path, filter, query, anchor, fraction, stages, stage } = place;
+   const at = savedAnchor(anchor);
++  const text = place.check?.isOn ? place.check.filter : filter?.text;
++  const check = savedCheck(place);
+   return {
+     ...{ file, container: path },
+-    ...(filter?.text && { filter: filter.text }),
++    ...(text && { filter: text }),
+     ...(query !== null && { query }),
+     ...(at && { anchor: at }),
+@@
+     ...(stages.length > 0 && { stages: stages.map((one) => savedStage(one, place)) }),
+     ...(stage !== null && { stage }),
++    ...(check && { check }),
+   };
+ }
+ 
++/** A tree and a schema are work of the user, and come back from nowhere else. */
++const hasWork = ({ stages, check }: Place) => stages.length > 0 || Boolean(check?.isEdited);
++
+ /** The place that the file shows comes first, then the others, the newest first. */
+ function placesOf({ info, place: shown, places }: FileTab): SessionPlace[] {
+@@
+   // With too many, those go first that have no tree: a tree is work of the user.
+   const all = [shown, ...others];
+-  const drops = all.filter((place) => place !== shown && place.stages.length === 0).toReversed();
++  const drops = all.filter((place) => place !== shown && !hasWork(place)).toReversed();
+   const dropped = new Set(drops.slice(0, Math.max(0, all.length - SESSION_PLACES_MAX)));
+   const stay = all.filter((place) => !dropped.has(place)).slice(0, SESSION_PLACES_MAX);
+--- web/src/session.ts
+@@
+ } from './protocol/index.ts';
+ import { placesFor, viewOf } from './savestate.ts';
++import { type Check, type CheckHost, SchemaChecks, specOf } from './schemacheck.ts';
+ import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
+ import type { Fields } from './transport.ts';
+@@
+   /** The tree of the container on the screen, the stage that is shown, what is edited, a count. */
+   | 'stages'
++  /** The schema check: whether it is on, its schema, what is listed, what is typed. */
++  | 'check'
+   /** The named session that is open, its name, its files that are missing. */
+   | 'session'
+@@
+   /** Goes to this stage. */
+   stage?: Shown;
++  /** With this check in place of the one that is there. */
++  check?: Check | null;
+ }
+ 
+@@
+ 
+ /** What tells that something else may be on the screen. */
+-const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter', 'stages'];
++const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter', 'stages', 'check'];
+ 
+ /** Without the white space and the comments at its start. */
+@@
+   readonly client: Client;
+   readonly stages: Stages;
++  readonly checks: SchemaChecks;
+   readonly look = { wrap: false, colours: true };
+   #files: TabFile[] = [];
+@@
+   /** The newest filter that the user asked for in each place, also when there is no answer yet. */
+   readonly #wishes = new WeakMap<TabPlace, symbol>();
++  /** Why the newest check of a place was refused. */
++  readonly #checkRefused = new WeakMap<TabPlace, RequestError>();
+   /** The places in lists that the index has not reached, with what is to be shown there. */
+   readonly #unreached = new Map<TabPlace, { text: string; stage: Shown }>();
+@@
+     this.client = client;
+     this.stages = new Stages(this.#stageHost());
++    this.checks = new SchemaChecks(this.#checkHost());
+     this.#theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+     client.on('files.updated', ({ files }) => {
+@@
+   }
+ 
++  #checkHost(): CheckHost {
++    const session = this;
++    return {
++      client: this.client,
++      get place() {
++        return session.#place;
++      },
++      open: async (place, check) => {
++        this.#wishes.delete(place);
++        const text = check.isOn ? '' : check.filter;
++        const isOpen = await this.#open(place, text, { check });
++        if (isOpen) return 'open';
++        return this.#checkRefused.get(place) ?? 'replaced';
++      },
++      changed: (place) => {
++        if (place === this.#place) this.emit('check');
++      },
++      moved: () => this.#moved(),
++      tell: (message) => this.tell(message),
++    };
++  }
++
+   get files(): readonly FileTab[] {
+     return this.#files;
+@@
+           place.stage,
+           place.stageChanges,
++          place.check,
+         ])
+       : '';
+@@
+    */
+   async #open(place: TabPlace, text = place.filter?.text ?? '', to: Opening = {}): Promise<boolean> {
+-    const { held, stage = place.stage } = to;
++    const { held, stage = place.stage, check = place.check } = to;
+     const { client } = this;
+     const { limits } = client.hello ?? {};
+     if (client.state !== 'open' || !limits) return false; // done when the connection is back
+-    const request = { text, stage };
++    const request = { text, stage, check };
++    this.#checkRefused.delete(place);
+     place.opening = request;
+     place.failed = null;
+@@
+     const isWanted = () => place.opening === request;
+     const within = chainOf(place.stages, stage);
+-    const isFiltered = text !== '' || within.length > 0;
+-    const spec = isFiltered ? { mode: 'filter' as const, text, ...(within.length > 0 && { within }) } : null;
++    const checked = check?.isOn ? specOf(check, within) : null;
++    const isFiltered = text !== '' || within.length > 0 || checked !== null;
++    const spec =
++      checked ??
++      (isFiltered ? { mode: 'filter' as const, text, ...(within.length > 0 && { within }) } : null);
+     this.#unreached.delete(place);
+     const wasIndexed = place.file.indexed === 1;
+@@
+     place.opening = null;
+     place.takeView(windows, stopCount);
++    place.check = check;
+     if (stage !== place.stage) {
+       const typed = place.draft;
+@@
+     }
+     this.#wishes.delete(place); // it is answered, and what is wrong is told here
++    if (code === 'schema' || code === 'schema_ref') this.#checkRefused.set(place, error);
+     this.#act(() => {
+       const isOnScreen = place === this.#place;
+```
+
+
+The drawer (if phase 3 has none that is shared: see "Beside phase 3"). s3 also lets `indexpanel.ts` take it in place of `#drawer`; what that panel does and shows does not change:
+
+```ts
+// The one drawer at the right, for several panels: one of them has it at a time.
+import { $ } from './dom.ts';
+
+/** A panel that shows itself in the drawer. */
+export interface DrawerPanel {
+  /** The label of the drawer. */
+  readonly label: string;
+  /** Fills the drawer and puts the focus into it. Called each time the panel gets the drawer. */
+  show(): void;
+  /** Another panel gets the drawer, or it closes. What was opened from the panel closes here. */
+  leave(): void;
+}
+
+export interface Drawers {
+  /** Gives the drawer to a panel, or closes it when this one has it. */
+  toggle(panel: DrawerPanel): void;
+  open(panel: DrawerPanel): void;
+  /** Only when this panel has the drawer. The focus goes back to where it was before. */
+  close(panel: DrawerPanel): void;
+  isOpen(panel: DrawerPanel): boolean;
+}
+
+export function makeDrawers(): Drawers {
+  let shown: DrawerPanel | null = null;
+  const element = $('drawer');
+  const drawers: Drawers = {
+    isOpen: (panel) => shown === panel,
+    open(panel) {
+      if (shown === panel) return;
+      shown?.leave();
+      shown = panel;
+      element.hidden = false;
+      element.setAttribute('aria-label', panel.label);
+      panel.show();
+    },
+    close(panel) {
+      if (shown !== panel) return;
+      panel.leave();
+      shown = null;
+      element.hidden = true;
+    },
+    toggle(panel) {
+      if (shown === panel) drawers.close(panel);
+      else drawers.open(panel);
+    },
+  };
+  return drawers;
+}
+```
+
+
+Stubs, for f1 and f2:
+
+```ts
+// The schema bar, and the drawer with the schema and the kinds of violations (UI
+// reference, section 6).
+import type { Drawers } from './drawers.ts';
+import type { Session } from './session.ts';
+
+export function mountSchemaPanel(_session: Session, _drawers: Drawers, _signal: AbortSignal): void {}
+```
+
+
+```ts
+// Where the violations of a record stand among its lines (UI reference, section 6,
+// "Reasons beside records"). No DOM.
+import type { Line } from './lines.ts';
+import { pathText } from './paths.ts';
+import type { ValuePath, ViewRecord } from './protocol/index.ts';
+
+/** The reason beside a line; `null`: none. */
+export function reasonAt(line: Line, record: ViewRecord): string | null {
+  const [first] = record.violations ?? [];
+  if (!first || line.kind !== 'compact') return null;
+  return saidWith(first.path, first.message);
+}
+
+/** `path: message`; only the message for the record itself. */
+export function saidWith(path: ValuePath, message: string): string {
+  return path.length > 0 ? `${pathText(path)}: ${message}` : message;
+}
+```
+
+
+**Elements** (`layout.ts`, by s3), with the ids and classes of the preview. The mode switch stays `disabled` until f1:
+
+```diff
+--- web/src/layout.ts
+@@
+       <nav class="stage-chain" id="stage-chain" aria-label="Stages" hidden></nav>
+       <div class="filter-row">
++        <div class="seg" id="modes" role="group" aria-label="Mode">
++          <button id="mode-filter" type="button" aria-pressed="true">Filter</button><button id="mode-schema" type="button" aria-pressed="false">Schema check</button>
++        </div>
+         <div class="query" id="query-box">
+           <div class="query-field">
+@@
+           <button class="icon-btn" id="filter-help" aria-label="Filter syntax" title="Filter syntax"><svg class="i"><use href="#i-help"/></svg></button>
+         </div>
++        <div class="schema-bar" id="schema-bar" hidden>
++          <span class="name" id="schema-name"></span>
++          <div class="seg" role="group" aria-label="Which records">
++            <button id="show-violations" type="button" aria-pressed="true">Violations</button><button id="show-matches" type="button" aria-pressed="false">Matches</button>
++          </div>
++          <span class="kind-tag" id="schema-kind" hidden><span id="schema-kind-name"></span><button class="icon-btn" id="schema-kind-clear" type="button" aria-label="Show every kind" title="Show every kind"><svg class="i"><use href="#i-close"/></svg></button></span>
++          <span class="grow"></span>
++          <span class="summary" id="schema-summary" role="status"></span>
++          <button class="btn" id="edit-schema" type="button">Edit schema</button>
++        </div>
+         <button class="btn" id="next-stage" type="button" disabled>Next stage</button>
+         <button class="btn" id="bulk-edit" disabled>Export…</button>
+```
+
+
+New style sheet `styles/schema.css`, the eleventh, with `.schema-bar`, `.kind-tag`, `.schema-tab`, `.schema-text`, `.schema-kinds`; `.seg` is in `layout.css` already.
+
+### The demo server (hooks by s3, bodies by d)
+
+`DemoView.filter` becomes `test: RecordTest | null`. `handlers/view.ts` and `handlers/export.ts` ask `test.test(record, position, () => {})` where they called `matches`; `view.ts` makes it with `byCondition(filter)`.
+
+```diff
+--- web/src/demo/passes.ts
+@@
+ // view, and the pace at which the demo server tests. What the product does with
+ // chunks and threads is one loop over the records here.
+-import type { ViewCount } from '../protocol/index.ts';
++import type { KindCount, ViewCount, ViewRecord } from '../protocol/index.ts';
+ import type { Container, DemoRecord } from './containers.ts';
+ import type { Condition, Tested } from './evaluate.ts';
+@@
+ }
+ 
++/** What a view asks about each record: a filter, or a schema check. */
++export interface RecordTest {
++  /**
++   * `null`: the record is too large to say. `note` gets each kind of violation of the record
++   * once; `null` stands for "other kinds". A filter notes nothing.
++   */
++  test(record: DemoRecord, position: number, note: (kind: string | null) => void): boolean | null;
++  /** Only a schema check: what stands beside a record in a window. */
++  explain?(record: DemoRecord): Pick<ViewRecord, 'valid' | 'reason' | 'violations' | 'kinds'>;
++}
++
++export const byCondition = (condition: Condition): RecordTest => ({
++  test: (record, position) => matches(condition, record, position),
++});
++
+ /** Counts the matches of a view, from the first record to the last. */
+ export class Count {
+   readonly #container: Container;
+-  readonly #condition: Condition;
++  readonly #test: RecordTest;
+   readonly #index: Index;
+   readonly #pace: Pace;
+@@
+   #matched = 0;
+   #skipped = 0;
++  readonly #kinds = new Map<string | null, number>();
+   #broken = 0;
+   readonly #ticks = new Array<number>(DENSITY_PARTS).fill(0);
+@@
+   constructor(
+     container: Container,
+-    condition: Condition,
++    test: RecordTest,
+     index: Index,
+     pace: Pace,
+@@
+   ) {
+     this.#container = container;
+-    this.#condition = condition;
++    this.#test = test;
+     this.#index = index;
+     this.#pace = pace;
+@@
+   }
+ 
++  readonly #note = (kind: string | null) => this.#kinds.set(kind, (this.#kinds.get(kind) ?? 0) + 1);
++
+   #testSome(): void {
+     const { start, end } = this.#container;
+@@
+     for (; this.#at < last; this.#at++) {
+       const record = this.#container.record(this.#at);
+-      const isMatch = matches(this.#condition, record, this.#at);
++      const isMatch = this.#test.test(record, this.#at, this.#note);
+       if (isMatch === null) this.#skipped += 1;
+       if (!isMatch) continue;
+@@
+       elapsed: Math.round(this.#toldAt - this.#startedAt),
+       ticks: this.#ticks,
++      ...(this.#test.explain && { kinds: kindsOf(this.#kinds) }),
+     });
+   }
+ }
++
++/** The most frequent first, those with one count by name, "other kinds" last: as the program. */
++function kindsOf(counted: ReadonlyMap<string | null, number>): KindCount[] {
++  const kinds = [...counted].map(([kind, count]) => ({ kind, count }));
++  return kinds.sort((one, other) => {
++    if (one.kind === null || other.kind === null) return Number(one.kind === null) - Number(other.kind === null);
++    return other.count - one.count || (one.kind < other.kind ? -1 : 1);
++  });
++}
+```
+
+
+```ts
+// demo/schema.ts: a stub that throws `new SchemaError('This version of bigjson cannot do this yet.')`
+export class SchemaError extends Error {
+  readonly code: 'schema' | 'schema_ref';
+}
+export type Checked =
+  | { is: 'fits' | 'broken' | 'untested' }
+  | { is: 'breaks'; kinds: string[]; hasOthers: boolean; first: Violation[] };
+/** As `Schema` in the core. Throws a `SchemaError`. */
+export class Schema {
+  constructor(text: string);
+  check(record: string, most: number): Checked;
+}
+// demo/infer.ts
+/** As `Shape::to_schema`, of the records that the profile of the demo reads. */
+export function inferSchema(container: Container): { schema: string; partly: boolean };
+// demo/handlers/schema.ts: `schema.infer`
+```
+
+---
+
+## Package s1: The Schema reference and its cases
+
+**Goal:** what a check says about any schema and any record is written down once, with cases that both engines run.
+
+**Read first:** spec 9 and 20; "The language of a check"; "Decided in the plan" 1 to 13, 22 to 24; `docs/superpowers/specs/2026-12-25-bigjson-queries-reference.md` and its cases, for the form; `crates/bigjson-core/tests/queries_files.rs`; `formats.rs`; `design/mockup/js/schema.js`; JSON Schema draft 2020-12, "Core" and "Validation", if the network allows it, otherwise from memory and with the oracle.
+
+**Files:** those of the map. Must not touch: any other document, any product code.
+
+**Interfaces.** Consumes: nothing. Produces: the reference, and the cases in this form, for a, d and j:
+
+```json
+{ "group": "required", "note": "a missing member names itself",
+  "schema": "{\"required\":[\"id\"]}", "record": "{}",
+  "says": "breaks", "kinds": ["id · required"], "others": false,
+  "violations": [{ "path": [], "message": "missing \"id\"" }] }
+{ "group": "references", "note": "a file", "schema": "{\"$ref\":\"other.json\"}",
+  "refused": { "code": "schema_ref", "message": "References to other files or URLs are not followed: `other.json`" } }
+```
+
+`says` is `fits`, `breaks`, `broken` or `untested`. `schema` and `record` are texts, so that digits and doubled names stay. `"demo": false` marks a case that the demo server cannot give, with the reason in `note`.
+
+**Sections of the reference:** 1 What a check is; 2 Reading a schema (JSON, doubled names, unknown keywords, `$schema`); 3 References, with how an `$id` resolves; 4 Each keyword, in the order of the check; 5 Formats, with the exact rule of each; 6 Numbers; 7 Regular expressions; 8 Messages; 9 Kinds; 10 Limits; 11 Refused schemas, with every sentence; 12 Inference; 13 The demo server; 14 The cases.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-s1-reference.md`
+
+*Task 1: the reference.* The sentences for refused schemas are written here once, for example: `#/type names a type that is not there`, `#/minimum must be a number`, `#/minLength must be a whole number from 0`, `#/anyOf must be a list of schemas`, `#/pattern is a regular expression that is too large`, `#/allOf/3/pattern is one regular expression too many: a schema has at most 100`, `#/$ref leads to nothing`, `#/properties/a leads back to itself`.
+
+*Task 2: the cases*, at least 400: for each keyword the value that just fits and the one that just does not, on every type that it does not ask about, next to `type`; each format with 10 texts; each sentence of section 11; the order of two and three violations; kinds with names that need quotes, `*`, `.`, and with 256 and 257 bytes; names with `<b>`, U+202E and `\n`; numbers beyond 2^53 and of 200 digits; doubled names; each `unevaluated…` with `$ref`, `if` and `anyOf` around it; `$dynamicRef` with the example of the standard; inference: 30 lists of records with the text of their schema.
+
+`says` for schemas without formats of our own is checked with the oracle, in a program outside of the repository that is thrown away. Kinds and messages are written by hand.
+
+*Task 3: the file is sound* (`tests/schema_files.rs`).
+
+| Test | Input | Result |
+|---|---|---|
+| `the_copy_is_equal` | both `cases.json` | the same bytes |
+| `the_cases_have_their_form` | each case | only known fields; `kinds` and `violations` only with `breaks`; no case twice; the number of cases, written into the test |
+| `every_keyword_has_cases` | the list of decision 2 | each fits once and breaks once |
+
+- [ ] Commits `docs: write the Schema reference`, `docs: add the cases of the Schema reference`
+
+**Decisions left to the package:** the exact rule of the twelve formats that are not shared. Rules: a test that can be written as a regular expression with at most a few lines beside it; where the oracle is stricter or laxer the case says so.
+
+**Pitfalls**
+
+- `minLength` counts Unicode characters: `"😀"` has length 1.
+- `1.0` is an integer, `1e400` is a number above every double, `-0` equals `0`.
+- `required` with a member whose value is `null`: it is there.
+- `then` without `if` is ignored.
+- `unevaluatedItems` beside `unevaluatedProperties` in one schema: the trial had its one fault there.
+- A reference that leads to nothing is refused by us also in a `$defs` that nobody uses; the oracle accepts it.
+
+**Done when** every sentence of "The language of a check" stands in the reference and the three tests pass.
+
+**Model:** Opus. **Needs:** the owner's answers. **Branch:** `claude/p4-s1-reference`.
+
+## Package s2: Seams in Rust
+
+**Goal:** the messages, the limits and the state of a session have what the phase needs, and a pass counts kinds.
+
+**Read first:** "Seams"; spec 6, 9, 12, 14a; `pass.rs`, `pass/{chunk,state}.rs`, `saved_sessions/content.rs`, `session/saved.rs`.
+
+**Files:** those of the map. In `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs` and the tests beside them only `check: None` where a place is written out. Must not touch: `src/schema.rs`, `src/profile*`, `src/session/requests.rs`, `src/session/filter.rs`.
+
+**Interfaces.** Consumes: nothing. Produces: the limits, `Notes`, `test_noting`, `Count::kinds`, the messages, for a, b, c and s3.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-s2-seams.md`
+
+*Task 1: the messages and the limits* (`tests/protocol/`, `tests/typescript/usage.ts`).
+
+| Test | Input | Result |
+|---|---|---|
+| `a_check_without_stages_is_as_before` | `{"mode":"schema","schema":"{}","show":"violations"}` | read; written without `kind` and `within` |
+| `a_check_can_be_within_stages` | `within` with a stage and a rest | the same list in both directions |
+| `an_inferred_schema_can_be_partly` | with and without | `"partly":true`; no field |
+| `a_place_has_its_check` | `SessionCheck` with all fields; only `show` | as given; `on`, `schema` and `kind` left out |
+| `an_old_place_has_no_check` | a place of phase 2z as text | read; written as it was |
+
+- [ ] Commit `feat: add the messages of the schema check`
+
+*Task 2: a pass counts kinds* (`tests/usage_pass.rs`, `tests/pass_property.rs`, with a `RecordTest` of the test's own that notes `record mod n`).
+
+| Test | Input | Result |
+|---|---|---|
+| `kinds_are_counted_over_chunks` | three kinds over 50 chunks | the sums, sorted by number; no kind with 0 |
+| `a_test_without_notes_has_no_kinds` | a filter | empty |
+| `kinds_go_with_a_chunk_that_is_read_again` | a file grows in its last chunk, so that a record changes its kind; the last record of a kind goes | the sums of a new pass; that kind is gone from the list |
+| `a_record_that_is_not_tested_is_no_match` | `is_not_tested` with a verdict `True`; then a record that is tested | counts as too large, is no match; the next one is tested |
+| `kinds_of_open_records_are_counted` | `whole_chunk` answers a chunk and leaves records open that note | their kinds are counted, those of answered records are not |
+| `kinds_take_part_in_the_limit_of_memory` | 1,000 kinds in each of many chunks | the bytes of the pass grow by 8 for each; the oldest result goes earlier |
+| `a_thousand_kinds_in_each_record` | 20,000 records that note 1,000 kinds each, in random order | the right sums. The report has the time: it must grow with the number of notes, not with its square |
+| `kinds_equal_those_of_a_plain_loop` (proptest) | random records, chunks, growth and cancelling | the sums over the chunks that are done |
+
+- [ ] Commit `feat: let a test note kinds that a pass counts`
+
+*Task 3: the session keeps a check* (`saved_sessions/tests/state.rs`, tests of `session/saved.rs`).
+
+| Test | Input | Result |
+|---|---|---|
+| `the_state_keeps_a_check` | a place with an own schema, a kind, `on`; one with an inferred one | equal after writing and reading; without `check` the bytes are those of phase 2z |
+| `a_check_that_is_too_long_is_left_out` | a schema of 1 MiB and one byte more; a kind of 512 and 513 bytes (`VIOLATION_KIND_ASKED_MAX_BYTES`); by `session.save` and in a state from the disk | kept; the place without its check, all four times |
+| `an_own_schema_is_dropped_last` | 25 places, 2 with a tree, 2 with an own schema, 2 with an inferred check | the first place, the 4, and the newest others |
+| `a_place_with_a_schema_is_told_last_to_go` | a view that is too large for a message | places with stages go from the message first, those with an own schema last; the state on the disk has all |
+| `an_older_bigjson_keeps_the_check` | a place with a field `check2` that nobody knows | it is there after writing |
+| `a_check_goes_with_its_list` | a reload moves the list; the list is gone; the other kind | at the new path; gone; gone |
+| `a_query_that_is_too_long_is_not_saved` | the `query` of a place at `QUERY_MAX_BYTES` and one byte more | kept; the place without its query (left over from phase 2y) |
+| `a_check_survives_a_kill` | saved, waited for on the disk, ended without closing | there |
+
+- [ ] Commit `feat: keep the schema check of a list in the session`
+
+**Decisions left to the package:** none.
+
+**Pitfalls**
+
+- `is_untested` is one mark for the record at hand: it has to be taken back after each record, or the next one counts as too large.
+- `revise` in `state.rs` takes a chunk out of the sums. What `keep` adds and `revise` takes has to be the same list: both read `checked.kinds`.
+- `save/ordered/work.rs` calls `test`, not `test_noting`. That is right: an export counts no kinds.
+
+**Done when** all checks pass, `cargo protocol-types` changes nothing more, and the checks of `web/` pass.
+
+**Model:** Opus. **Needs:** the owner's answers. **Branch:** `claude/p4-s2-seams`.
+
+## Package s3: Seams in the page
+
+**Goal:** a place of the page has a check, every hook is there, one drawer serves several panels, and the demo server can ask something else than a filter. Nothing of it can be used yet.
+
+**Read first:** "Seams", the TypeScript parts; "Beside phase 3"; "Decided in the plan" 25 to 34; `web/src/{session,files,savestate,indexpanel}.ts` with their tests.
+
+**Files:** those of the map. Must not touch: `crates/`, `web/src/protocol/`, `filterbar.ts`, `stages.ts`.
+
+**Interfaces.** Consumes: the generated types of s2. Produces: `Check`, `CheckDraft`, `CheckHost`, `newCheck`, `specOf`, `savedCheck`, `restoredCheck`, `Drawers`, the elements, the topic `check`, `RecordTest` of the demo server, for d, w, f1 and f2.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-s3-page-seams.md`
+
+*Task 1: the check in a place, and in the session* (`test/files.test.ts`, `test/savestate.test.ts`).
+
+| Test | Input | Result |
+|---|---|---|
+| `a spec says what is checked` | schema `null`; violations; a kind; within two stages | `null`; the three specs, without fields that say nothing |
+| `a check is saved` | never used; inferred and off; inferred and on; own and off | `undefined` twice; `on` without `schema`; `schema` without `on` |
+| `a check comes back` | each of the four | the same `Check`; an inferred one with `schema: null` |
+| `the filter behind a check is saved` | a filter, then a check on | `filter` is that text, and after restoring it is `check.filter`, the bar is empty |
+| `places with a schema are dropped last` | 25 places | as `an_own_schema_is_dropped_last` in Rust |
+
+*Task 2: the session opens a check* (`test/check-hooks.test.ts`, with a `TestBackend` that answers by hand).
+
+| Test | Input | Result |
+|---|---|---|
+| `a check opens its view` | `CheckHost.open` in a stage | one `view.open` with the spec; `'open'`; the topic `check` |
+| `a refused check leaves the view` | `schema`, `schema_ref` | the error is given back, no notice, no red filter bar; rows and count stay |
+| `an older check is replaced` | two at once, answered in the other order | `'replaced'` for the first; the second is on the screen |
+| `a check survives a lost connection` | the connection is lost and comes back; `not_open` after a reload | the view is opened again with the same check |
+| `a filter ends a check` | `setFilter`, `useCondition`, a filter of the history while a check is on | the spec of the filter; `check.isOn` is false, its schema stays |
+
+`setFilter` and what comes to it goes through one place that turns the check off: write it once.
+
+*Task 3: one drawer* (`test/drawers.test.ts`, `test/indexpanel.test.ts`).
+
+| Test | Input | Result |
+|---|---|---|
+| `one panel has the drawer` | open A, open B | A is told `leave` once; the label is that of B |
+| `closing gives the focus back` | from a button; the button is gone | the button; the records |
+| `a panel closes only its own` | `close(A)` while B has it | nothing |
+| `the drawer follows Esc and its button` | both | closed, `leave` once |
+| `the indexes are as before` | the tests that exist | pass unchanged |
+
+*Task 4: elements, the style sheet, limits, the demo's hook.* `test/layout.test.ts`: `LATER` loses `modes`, `schema-bar` and `edit-schema`; eleven style sheets. `demo/limits.ts` gets the limits of the check that the demo needs, each compared with the Rust file by `limits.test.ts`. All tests of the demo server pass unchanged: that is the test of the hook.
+
+- [ ] Commits `feat: give a list of the page a schema check`, `feat: let several panels use the drawer`, `feat: let the demo server ask more than a filter`
+
+**Decisions left to the package:** which of the limits stand in `src/limits.ts` too (those that the page itself asks: none is known).
+
+**Pitfalls**
+
+- `#noteScreen` compares what was on the screen: without `place.check` in it a change of the kind is not saved.
+- While a check is on, `place.filter` is there with an empty text: code that asks `filter !== null` sees a view with a count, and code that asks for the text sees no filter. Both are right. Look at every place that reads `filter.text === ''` and means "a stage": `rowactions.ts`, `dataview.ts` and `bulk.ts` belong to f2, `statusbar.ts` to f1; list what else you find in the report.
+- `Session` is one object for years of events: `#checkRefused` is asked right after its own request and is cleared at the next one.
+
+**Done when** all checks of `web/` pass, and the end-to-end tests that exist pass on a program that was built after the page.
+
+**Model:** Opus. **Needs:** s2. **Branch:** `claude/p4-s3-page-seams`.
+
+## Package a: The engine
+
+**Goal:** `Schema::read` and `Schema::check` say what the Schema reference says, for any schema and any record, in bounded time and memory.
+
+**Read first:** the Schema reference; "The language of a check"; "Decided in the plan" 1 to 13; `scan/machine.rs`, `cond/{watch,value,pattern}.rs`, `cond.rs` (`equal`, `read`, `Val`, `Number`, `quoted`), `formats.rs`, `path.rs`.
+
+**Files:** those of the map. In `cond.rs` and `cond/watch.rs` only two functions are handed out: `is_unique(array, watch)`, and `Watch::units_left()`, which is 0 when the units are spent. Must not touch: `formats.rs`, `limits.rs`, `scan/`.
+
+**Interfaces.** Consumes: the limits, the reference and its cases. Produces: `Schema`, `Checked`, `Violations`, `Violation`, `SchemaError`, `KindTable`, `OTHER_KINDS`, `BROKEN_KIND`, for c. Beside the signatures under "Seams":
+
+```rust
+impl Schema {
+    /// The regular expressions of a schema, without compiling one: what it takes in memory
+    /// can be guessed before it is read. It stands in place of `patterns` of the trial.
+    pub fn patterns_of(text: &str) -> Result<Vec<String>, SchemaError>;
+}
+```
+
+**How the trial did it**, and what it showed:
+
+- *The record as a tape.* One run of `scan::machine::Machine` writes a list of values: start, end, the index behind all that is inside, its key, its kind; 24 bytes each. Nothing else is built. The list is kept by the thread for the next record, but not when it has grown large.
+- *The schema as a list of nodes.* It is read with the same tape, breadth first, without recursion. A place in the text is one node, however many references lead to it.
+- *Kinds and messages are made only when something breaks*, and a branch of `anyOf` that is only asked makes none. A record that fits costs no memory.
+- *Every value that is looked at, every member, every KiB of text and every violation is a step* of a limited `Watch`.
+- *Texts in an `enum`* are compared as bytes when neither side has an escape: most of the time went there.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-a-engine.md`
+
+*Task 1: the cases* (`tests/schema.rs`).
+
+| Test | Input | Result |
+|---|---|---|
+| `every_case_of_the_reference` | `cases.json`, but for the group of inference | what each says; all that differ are listed, not only the first |
+| `a_schema_is_used_by_many_threads` | 8 threads, one schema, all cases | the same answers |
+| `no_more_violations_than_asked_for` | a record with 50 violations, `most` 0, 1, 20 | as many; the kinds are the same three times |
+| `a_schema_opens_nothing` | outside references of every form: `http:`, `https:`, `file:`, `//host/a`, a relative path, `$dynamicRef`, an `$id` with a host and a relative `$ref`, a `$schema` of an unknown host; while a socket listens | refused, but for `$schema`; no connection. `cargo tree -p bigjson -e normal` has no package that can open one: the report shows it |
+
+*Task 2: against another opinion* (`tests/schema_property.rs`, with `jsonschema` 0.67.0, `default-features = false`, `.offline()`, formats on, its `regex` engine).
+
+| Test | Input | Result |
+|---|---|---|
+| `random_schemas_agree_with_the_oracle` (proptest) | random schemas over all keywords, with references, anchors and nested `unevaluated…`, and values made to fit nearly; formats only those with equal rules | fits or breaks as the oracle; 2,000 schemas in each run, 100,000 once by hand with the environment variable that proptest has for it |
+| `random_schemas_refuse_alike` | the same, with one keyword spoiled | both refuse, but for the differences that the reference names |
+| `kinds_do_not_depend_on_most` (proptest) | the same cases | the kinds of `most` 0 and 20 are equal; `Breaks` has at least one kind or `has_others` |
+| `a_check_is_the_same_on_any_spacing` (proptest) | the record with other white space and escapes | equal |
+
+*Task 3: the limits* (`tests/schema_limits.rs`). Each test names the constant, works at the limit and one above, and gives up with a message after 20 seconds.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_schema_that_multiplies_is_stopped` | 28 levels of `anyOf` with two `$ref` each; `allOf`; `oneOf`; `if`; `dependentSchemas`; `unevaluatedProperties` around them | `Untested`; the memory of the process grows by less than 64 MiB |
+| `steps_are_counted_for_each_record` | a cheap record after an untested one | is tested |
+| `large_records_get_more_steps` | 3,900,000 numbers with `items: {type, minimum}` | tested |
+| `a_record_has_a_most_of_values` | 4,000,000 and 4,000,001 values | tested, `Untested` |
+| `the_room_of_a_large_record_is_given_back` | a record of 4,000,000 values, then a small one | the thread holds less than 1 MiB |
+| `nesting_is_bounded` | a recursive schema on records nested 999 and 1,001 deep; a record nested 200,000 deep under `{}`; a schema nested 5,000 deep | tested, `Untested`; fits; read; no stack overflow, on a thread of `STACK_BYTES` |
+| `patterns_are_bounded` | 100 and 101 of them; 8 KiB and one byte more; 16 KiB together and one byte more; names of `patternProperties` count too | read, refused with their place |
+| `a_pattern_is_not_built_before_its_length_is_known` | `\W1` 87,000 times | refused; the memory grows by less than 16 MiB |
+| `long_texts_are_counted` | a text of 30 MB with `[a-z]{1,200}x$` | `Untested` or an answer; cancelled in between: `Cancelled` |
+| `kinds_are_bounded` | an object with 20,000 missing members; one name of 300 bytes | 1,000 kinds and `has_others`; `has_others` |
+| `messages_and_paths_are_cut` | names and values of 1 MiB, with quotes and U+202E; a path of 1,000 names | at most 400 characters, never in the middle of an escape; at most 4 KiB of names |
+| `cancelling_ends_a_check_soon` | the signal is set by the 1,000th step, through a `Cancel` that the test turns | `Cancelled`, before the next 100,000 steps |
+| `the_table_of_kinds_is_bounded` | 8 threads ask for 5,000 names | numbers 1 to 1,000, each once; the others get `OTHER_KINDS`; a name keeps its number |
+
+*Task 4: the speed* (`benches/schema.rs`): an inferred schema on 60,000 generated events, with and without violations; `{}`; a wide `enum`; a schema of 200 properties. The table goes into the report. No goal is fixed in the spec; the trial had 147 to 173 MB/s on one thread of the machine of the session. Below half of that, look for the reason.
+
+- [ ] Commits `feat: read a JSON Schema`, `feat: check a record against a schema`, `test: compare the schema check with another program`, `test: bound the work of a schema check`
+
+**Decisions left to the package:** how the modules are cut; whether a node that a record has asked about already is remembered. If it is, the limit of steps stays.
+
+**Pitfalls**
+
+- **Do not build violations inside `anyOf`, `oneOf`, `not`, `if` and `contains`.** The crate does, and that is where its memory goes.
+- A kind is looked up in a set, not in a list: 20,000 missing members took 189 ms for one record in the first trial.
+- `unevaluated…` has to look into every joined schema that fits, `$ref`, `if` and `dependentSchemas` included, and only into those. The path through `not` says nothing.
+- `$dynamicRef` goes to the outermost schema in which the anchor is dynamic. It needs the resources on the way, not the nodes.
+- The last member of a doubled name counts; the order is that of the last one.
+- `$id`, `$anchor` and references inside `enum` and `const` are data.
+- An error of a regular expression quotes the pattern: cut it.
+- A check runs on the threads of passes and of windows. Both have the stack of `STACK_BYTES`; a test thread has not.
+- A dev-dependency in the workspace turns on features of shared crates in a build of all targets. Build the program alone (`-p bigjson`) before you compare its size.
+
+**Done when** all checks pass, the property test has run once with 100,000 schemas, each limit was taken out once and its test failed, and `cargo tree -p bigjson -e normal` is as before.
+
+**Model:** Opus. **Needs:** s1, s2. **Branch:** `claude/p4-a-engine`.
+
+## Package b: Inference
+
+**Goal:** a profile gives a schema that its sample fits, by the four rules of the spec.
+
+**Read first:** spec 8 (the field profile) and 9; "Decided in the plan" 22 to 24; section 12 of the Schema reference, when it is merged; `profile.rs`, `profile/fields.rs`.
+
+**Files:** those of the map. Must not touch: `profile/{sample,suggest,number,members}.rs`, `formats.rs`.
+
+**Interfaces.** Consumes: `INFERRED_*`, `SCHEMA_MAX_BYTES`. Produces: `Profile::shape`, `Shape::to_schema`, `Inferred`, for c.
+
+Why a new part of the profile: `Profile::fields` does not say whether a field is in *every object directly around it*, how many different texts it has, and it splits lists inside lists. `Tree`, from which it is made, knows all three.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-b-inference.md`
+
+*Task 1: the rules* (`tests/usage_inference.rs`; each test compares the whole text of the schema).
+
+| Test | Input | Result |
+|---|---|---|
+| `one_type_or_all` | 99 of 100 texts and 1 number; 98 and 2 | `"string"`; both, the more frequent first |
+| `whole_and_other_numbers` | only whole; one of 100 is `1.5` | `integer`; `number` |
+| `required_means_in_all_of_them` | in 100 of 100; in 99; inside an object that only half of the records have, in each of those | required; not; required inside, and the object itself not |
+| `few_texts_are_an_enum` | 12 and 13 different ones; 12 with one of 201 characters; numbers; booleans | `enum` in the order of the sample's values; none, four times |
+| `texts_and_null` | 60 texts of 3 kinds and 40 `null` | both types, `enum` with `null` at the end |
+| `a_format_from_99_percent_on` | 99 e-mail addresses of 100; 98; dates without time; 5 different e-mail addresses | `email`; none; none, because only three formats are inferred; `enum` and no `format` |
+| `lists_and_lists_of_lists` | items that are objects, numbers and lists; only empty lists | `items` with `items`; `"type": "array"` alone |
+| `names_are_quoted` | names with quotes, U+202E, `</script>` and `\u0000`; one that occurs twice in an object | JSON that parses to those names; once |
+| `an_object_container_describes_its_values` | a document of members | the shape of a value, no member names |
+| `nothing_was_read` | an empty file; only broken records | `{ "$schema": … }` alone |
+
+*Task 2: the whole text.*
+
+| Test | Input | Result |
+|---|---|---|
+| `the_text_is_as_json_writes_it` (proptest) | random shapes | it parses; written again by `serde_json` with two blanks it is the same bytes |
+| `a_wide_list_is_partly_described` | 5,000 fields with long names; `most` of 1 MiB, of 1,000 and of 0 bytes | at most as long; the upper levels first; `is_partly`; `required` names only what is in `properties` |
+| `the_cases_of_the_reference` | the group of inference | equal |
+
+- [ ] Commits `feat: keep the shape of the sample in a profile`, `feat: infer a schema from a profile`
+
+**Decisions left to the package:** none.
+
+**Pitfalls**
+
+- A node of the tree can have counted nothing, because its only record was left out later: it gives `"type": []`, which is no schema. Leave it out. A test for it.
+- A name that occurs twice in one object is counted twice, so the field is in "101 of 100 objects": it is required all the same.
+- `to_schema` must not recurse on the way of the names without a limit; the tree is at most as deep as the profile reads.
+- `Profile` is written out in a test of `files/convert.rs`: add `shape: Shape::default()` there.
+
+**Done when** all checks pass, and the profile of the largest sample takes no more than 5 % longer than before (`cargo bench`, in the report).
+
+**Model:** Sonnet. **Needs:** s2. **Branch:** `claude/p4-b-inference`.
+
+## Package c: The check in the program
+
+**Goal:** a view can be a check, with all that a view can do; `schema.infer` answers; and no page can use more memory with it than with filters.
+
+**Read first:** "Seams"; "Decided in the plan" 14 to 21, 23; spec 6 ("Records above 64 MiB"), 12 ("Rules for windows"); `session/{filter,requests,windows,chain,export}.rs`, `files/{conditions,guess,passes,profiles}.rs`.
+
+**Files:** those of the map. Must not touch: `pass`, `protocol/`, `saved_sessions/`, `session/export.rs` and `export.rs`: when an export of a check needs a change there, stop and report it.
+
+**Interfaces.** Consumes: a, b, `Notes`, the messages. Produces: `CheckAsked`, `CompiledCheck`, `Shared`, `BySchema`, `Filter::open_check`, `Filter::check`, for q.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-c-server.md`
+
+*Task 1: a view is a check* (`tests/check.rs`, a server in the test process; the expected records and kinds come from `Schema::check`, record by record, on the texts that the test has written).
+
+| Test | Input | Result |
+|---|---|---|
+| `a_check_has_the_records_of_its_schema` | valid, broken, blank and violating lines; `violations`, `matches`, each kind | windows in both directions, count, kinds; violations and matches are all records but the untested ones |
+| `kinds_do_not_depend_on_what_is_shown` | the five views of one schema | the same `kinds` in the last count |
+| `kinds_come_in_their_order` | equal counts; "other kinds" with the highest count | by count, then by name; `null` last |
+| `a_kind_that_nobody_has` | `kind: "nothing · here"`; one of 513 bytes; one with U+202E | no records; `bad_request`; no records |
+| `a_row_says_what_is_wrong` | 25 violations in a record; a broken one; one that fits, under `matches` | 20 `violations`, `reason` is the first message; `not valid JSON` in `kinds`, and `reason` with why it is broken, as without a check; neither field |
+| `a_check_within_stages` | a stage and a rest, then a check | the records of the chain that break; a wrong link gives `filter` with `link` |
+| `an_object_can_be_checked` | the members of a document | as a list |
+| `a_schema_that_is_refused` | not JSON; no schema; an outside reference while a socket listens; 1 MiB and one byte more | `schema` with line and column, `schema`, `schema_ref`, `schema`; no view; the views of before stay; no connection |
+| `large_records_are_not_tested` | a record above 64 MiB, one with 4,000,001 values | in no view; `skipped` counts them |
+| `an_export_has_the_records_of_a_check` | an export to a path, to a download, and with a query `$` | those records, twice byte for byte |
+| `the_other_tab_has_its_own_check` | two tabs, two kinds of one schema | each its own windows and counts |
+
+`a_schema_view_is_refused` in `tests/filter.rs` and the row of `schema.infer` in `tests/requests.rs` go.
+
+- [ ] Commit `feat: open a view on a JSON Schema`
+
+*Task 2: the life of a check.*
+
+| Test | Input | Result |
+|---|---|---|
+| `a_check_goes_on_after_growth` | lines are appended, the last one completed to a violation | a new `view.count` with the kinds of a new check |
+| `a_file_that_changes_under_a_check` | cut, replaced, deleted, closed while the pass is held at a gate | as the same test for a filter in `tests/filter.rs`; no kind of the old file stays |
+| `a_check_can_be_stopped` | `cancel` of the `view.open`; windows after it | `cancelled: true` with the kinds so far; the windows still find records |
+| `a_kept_check_is_not_counted_again` | violations, a kind, violations again | the third is `done` in its first count; no record is tested |
+| `the_same_schema_is_read_once` | two tabs at the same time, held at a gate while reading | one `Shared`; both answers |
+| `a_kept_result_holds_no_schema` | open, count, close; ask the registry | the schema is dropped, the numbers of the kinds stay; opened again: the kept count with the right names |
+| `a_second_schema_has_its_own_kinds` | the text changes by one keyword | no kind of the first one |
+
+- [ ] Commit `feat: keep what a schema check has counted`
+
+*Task 3: the reasons and their price.*
+
+| Test | Input | Result |
+|---|---|---|
+| `reasons_have_a_limit_of_bytes` | rows of 10 MiB that all break the schema | the first three have violations, the others `too much to look at here to say what is wrong`; the window answers whole |
+| `reasons_have_a_limit_of_steps` | rows that each take 9,000,000 steps and break | the first 11 have violations, the others the sentence |
+| `reasons_count_in_the_size_of_a_window` | 1,000 rows with 20 violations of 400 characters | at most 4 MiB; the row that would go over it is left out, and `end` is `null` |
+| `a_window_of_a_check_can_be_cancelled` | `cancel` while the reasons are made, at a gate | `cancelled`, and the thread is free |
+
+- [ ] Commit `feat: say beside each row what breaks the schema`
+
+*Task 4: a hostile page.*
+
+| Test | Input | Result |
+|---|---|---|
+| `open_schemas_have_a_limit_together` | schemas with 16 KiB of patterns with large classes, opened until one is refused; one is closed | `schema`, "The open schemas need too much memory. Close one of them first."; then it opens |
+| `requests_from_a_tab_that_reads_nothing` | 250 `view.open` with different schemas of 1 MiB from a tab that reads no answer; another tab filters | the other tab is answered; the memory of the process grows by no more than with 250 filters of 1 MiB, measured as `tests/memory.rs` does it |
+| `a_schema_is_read_on_a_work_thread` | a schema of 1.6 s, at a gate; a window of another tab | the window is answered meanwhile |
+| `a_schema_is_never_logged` | refused and accepted ones with a word that stands nowhere else, all levels of the log | the word is not in the log and not on the terminal |
+
+- [ ] Commit `feat: bound what open schemas take`
+
+*Task 5: `schema.infer`.*
+
+| Test | Input | Result |
+|---|---|---|
+| `a_schema_is_inferred` | a list, a list inside, an object | the text of `Shape::to_schema`; each sampled record fits it, but for those that broke the 99 % |
+| `inferring_waits_for_the_first_profile` | asked before the index has a record, at a gate; two tabs | one profile is taken; both answers |
+| `inferring_from_nothing` | an empty file; a file that is closed meanwhile; a list that is gone | the empty schema; `not_open`; `container_gone` |
+| `inferred_after_growth` | the file grows, `profile.ready` comes, asked again | from the newer sample |
+| `the_oddities_of_the_generator` | 20,000 records that the test writes with known numbers of latencies as text, wrong e-mail addresses, broken lines and missing user ids | the first three as kinds with their numbers, and no other kind |
+
+- [ ] Commit `feat: infer a schema from the sample`
+
+**Decisions left to the package:** how a kept result lets go of the schema while a pass on many threads asks for it cheaply (`files/conditions.rs` has the pattern: a slot that is empty when nobody uses it, and a thread that keeps what it has until the end of its walk). The trial kept the whole `Shared` in the test: that is the one part of it that must not be taken over.
+
+**Pitfalls**
+
+- `Held` dropped its condition after the pass on purpose. With two kinds of tests the order of the fields still counts.
+- A test that says `Unknown` with a text counts as "too large" only for records without text. For a record that was read and could not be checked it has to say `is_not_tested`.
+- `Verdict.valid` is what the pass counts as broken: `Some(false)` only for `Checked::Broken`.
+- The registry has a race: two requests read the same schema. The second one takes the first one's, or the kinds of one text would have two tables.
+- `cannot_match` of a check may only ask the stages. A check itself has no shortcut.
+- The number of a pass has to be in its name. Otherwise a kept result of a schema that was dropped is read with the numbers of a new table.
+- The name of a check holds the kind, which the page sends: it goes through JSON, so no text can look like another name.
+- The room for a schema is taken before it is compiled, from `Schema::patterns_of`.
+
+**Done when** all checks pass, and each limit was taken out once and its test failed.
+
+**Model:** Opus. **Needs:** a, b. **Branch:** `claude/p4-c-server`.
+
+## Package d: The check in the demo server
+
+**Goal:** the demo server answers `view.open` with a schema, its windows and counts, and `schema.infer`, with the words of the program.
+
+**Read first:** the Schema reference with section 13; "The language of a check"; `demo/queries/{values,number,pattern}.ts` (`readJson`, `Members`, `List`, `WrittenNumber`, `WrittenText`, `Budget`, `isEqual`, `orderOfNumbers`, `readPattern`), `demo/evaluate.ts` (`FORMATS`), `demo/profile.ts`, `demo/handlers/view.ts`.
+
+**Files:** those of the map. Must not touch: `demo/queries/`, `demo/passes.ts`, `demo/server.ts`: when a hook is missing, stop and report it.
+
+**Interfaces.** Consumes: `RecordTest`, the cases, the limits. Produces: a demo server for w, f1 and f2.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-d-demo.md`
+
+*Task 1: the engine* (`test/demo-schema.test.ts`). It is written from the reference on the values of `demo/queries/values.ts`, which keep digits, doubled names and the order of members. In the trial it had about 250 dense lines.
+
+| Test | Input | Result |
+|---|---|---|
+| `every case of the reference` | the cases without `"demo": false` | equal in what it says, kinds, violations, order, code and message |
+| `the cases that the demo leaves out are few` | the cases with it | only the groups that section 13 names |
+| `a schema that multiplies is stopped` | 28 levels | `untested`, by its budget |
+| `a schema is never fetched` | outside references, with `fetch` replaced by one that throws | `schema_ref`, not called |
+
+*Task 2: inference* (`test/demo-infer.test.ts`): the group of inference; the sample files of the demo.
+
+*Task 3: the requests* (`test/demo-check.test.ts`).
+
+| Test | Input | Result |
+|---|---|---|
+| `a check answers like the program` | the table of `a_check_has_the_records_of_its_schema` and `a_row_says_what_is_wrong` in `tests/check.rs` | the same fields |
+| `the kinds climb with the count` | a `Stepper` | each `view.count` has the kinds so far |
+| `a check within stages` | a stage and a rest | only their records |
+| `a check can be stopped and exported` | `cancel`; `export` and its preview | as for a filter |
+| `a session keeps a check` | save, open again | the same place |
+| `kinds are ordered as in the program` | names that differ beyond U+FFFF | by code points, not by UTF-16 units |
+
+The rows of `views.test.ts` and `transport.test.ts` that say "phase 4 is refused" go.
+
+- [ ] Commits `feat: check records in the demo server`, `feat: infer a schema in the demo server`
+
+**Decisions left to the package:** how line and column of a fault are found: `JSON.parse` words it differently in each browser, so the demo needs a loop of its own. The reason may be one word for all faults.
+
+**Differences that stay**, in section 13 of the reference: the regular expressions of the browser (as for queries); the reason inside `Not valid JSON: …`; the sample of the profile, which is smaller, so an inferred schema can differ on long files.
+
+**Pitfalls**
+
+- `demo/handlers/view.ts` must send `kinds` and `violations` only in a check, or existing tests of windows fail.
+- `"length"` of a text in JavaScript counts UTF-16 units: `[...text].length`.
+- A name `__proto__` in a schema or a record: use `Map`, never a plain object.
+
+**Done when** all checks of `web/` pass.
+
+**Model:** Opus. **Needs:** s1, s3. **Branch:** `claude/p4-d-demo`.
+
+## Package w: Tab state
+
+**Goal:** everything that a user does with a check goes through `session.checks`, in every order of answers, typing, files and tabs.
+
+**Read first:** "Seams", `schemacheck.ts` and the hooks; "Decided in the plan" 25 to 34; `web/src/stages.ts` for the pattern; `web/test/{check-hooks,stages-session}.test.ts`.
+
+**Files:** those of the map. Must not touch: `session.ts`, `files.ts`, `savestate.ts`. When a hook is wrong or missing, stop and report it.
+
+**Interfaces.** Consumes: `CheckHost`, the demo server. Produces: `SchemaChecks`, for f1 and f2.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-w-tab-state.md`
+
+*Task 1: on and off* (`test/schemacheck-session.test.ts`, on the demo server with `delay`).
+
+| Test | Input | Result |
+|---|---|---|
+| `the first time it infers` | `setOn(true)` with a filter | one `schema.infer`; all records of the stage until the answer; then one `view.open` with it, violations, no kind |
+| `the schema stays` | off, on; another list and back | no second `schema.infer`; what was listed and the kind are as before |
+| `off goes back to the filter` | a filter, a draft that was not applied, on, off | that filter is applied; the draft stands in the bar again |
+| `leaving while it infers` | another list, another file, off, the file is closed, before the answer | nothing is opened for it; the answer is kept for the place when it still is there |
+| `inferring fails` | `io`, a lost connection, `container_gone` | the reason is told; the switch stays on and `load` asks again when the place is shown or the connection is back |
+| `the record on the top stays` | on, off, a kind, matches | as for a filter: the same record, or the next visible one |
+
+*Task 2: what is listed.*
+
+| Test | Input | Result |
+|---|---|---|
+| `violations matches and kinds` | `showOnly` with each | the spec; both `show` clear the kind; the same again opens nothing |
+| `a kind is taken and given back` | a kind, then `null` | the view of before, with what it had counted |
+| `two quick presses` | two kinds, the answers in the other order | the last one is on the screen |
+
+*Task 3: the drawer's text* (`test/schemacheck.test.ts` for what needs no server).
+
+| Test | Input | Result |
+|---|---|---|
+| `a schema is used when it is one` | text by text to a good schema, with a clock that the test turns | one `view.open`, 300 ms after the last key; `isEdited`, the kind is cleared |
+| `a wrong schema changes nothing` | not JSON; `schema_ref`; the view of before counts on | `refused` has the sentence; the rows and the count stay; mended: the reason goes |
+| `the same schema is not opened again` | other spacing; typed and taken back | no request; the draft keeps its spacing |
+| `an old refusal does not hide a new schema` | a wrong text, then a good one, answered in the other order | the good one is used, nothing is refused |
+| `typing ends with the place` | typing, then another list before the 300 ms are over | the draft stays with its list; it is used when that list is shown again |
+| `reset asks again` | own schema, `reset`; the file has grown | the newer inferred one; `isEdited` is off, draft and kind are gone |
+| `a schema that is too long is refused here` | 1 MiB and one byte more, counted in UTF-8 | the sentence, no request |
+
+*Task 4: sessions and tabs.*
+
+| Test | Input | Result |
+|---|---|---|
+| `a check comes back with the session` | own schema, a kind, on; inferred and on; own and off | the first is opened at once at its place; the second is inferred; the third shows the filter and keeps the schema |
+| `a check from somebody else` | a state with a wrong own schema | the drawer has the text and the reason; all records are listed |
+| `each tab has its own check` | two tabs on one server | a kind in one changes nothing in the other |
+| `a stage under a check` | another stage is shown; the stage is deleted in another tab; its filter is edited | the check goes on in the stage that is shown then |
+| `the file changes under a check` | reload, growth, closing, Rebuild | the same check on the new records; an inferred schema stays until `reset` |
+| `only the user's doing is saved` | an answer of `schema.infer`; a kind | no `session.save`; one |
+
+- [ ] Commits `feat: switch between filter and schema check`, `feat: use a schema while it is typed`
+
+**Decisions left to the package:** how `edit` waits, so that a test turns the clock (an interval from the caller).
+
+**Pitfalls**
+
+- `Check` is replaced and never changed: `place.check === check` tells whether an answer still fits.
+- A refusal of the *restored* schema leaves no good schema to go back to: the place has none, not the wrong one.
+- `setOn(false)` must not go through `setFilter` when it would write the filter into the history again.
+
+**Done when** all checks of `web/` pass, and a test with 500 random steps (switch, press, type, other list, reload, growth, lost connection) ends each time with the view that a fresh page would open for the same `Check`.
+
+**Model:** Opus. **Needs:** d. **Branch:** `claude/p4-w-tab-state`.
+
+## Package f1: Bar and drawer
+
+**Goal:** the user switches to the check, sees its state, edits the schema and presses kinds, with pointer or keyboard.
+
+**Read first:** UI reference, section 6 and 3; `design/mockup/js/schemapanel.js` and its CSS; "Decided in the plan" 23 to 30; `web/src/{stagebar,indexpanel,statusbar}.ts` for the style.
+
+**Files:** those of the map. Must not touch: `schemacheck.ts`, `layout.ts`, `drawers.ts`, `filterbar.ts`.
+
+**Interfaces.** Consumes: `session.checks`, `place.check`, `place.schemaDraft`, `place.count`, the topics `check`, `count`, `place`, `profile`, `Drawers`. Produces: `mountSchemaPanel`.
+
+**The bar** is as in section 6 of the UI reference. What is new:
+
+| Part | Text |
+|---|---|
+| Name | `Reading a sample…`; `Inferred schema · N fields`, `Edited schema · N fields`, with `, partly` behind an inferred one that left fields out. N is the number of fields that the schema names |
+| Summary | `N with violations · P%`, `N match · P%`, `N so far`; `N with <kind> · P%` for a kind; empty when stopped |
+| Status bar | `N with violations · P% · counted in S s`, and as now `N too large to test` |
+| Drawer, footnote | `Draft 2020-12, with "format" checked. References to other files or URLs are not followed.` For an inferred schema before it: `Made from a sample of N records.` |
+| Drawer, status | `Valid schema`, or the sentence of the refusal, whole, in the danger colour, `role="status"` |
+| Kinds, last row | `other kinds` with its count, no button, with the tooltip `Only the first 1,000 kinds are counted one by one` |
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-f1-bar.md`
+
+*Task 1: the switch and the bar* (`test/schemapanel.test.ts`).
+
+| Test | Result |
+|---|---|
+| `the switch changes the bar` | the query box, the suggestion strip and the error line go, the schema bar comes; `aria-pressed`; the focus stays on the switch |
+| `the switch is off without a list` | no file, an unread file: disabled; an object container: enabled |
+| `the bar says what is checked` | the texts of the table, each |
+| `a kind is shown and cleared` | the tag, its `×` with the focus afterwards on `Violations`; neither of the two is pressed meanwhile |
+| `next stage waits` | off while a check is on; `N` and `Ctrl Enter` do nothing |
+| `a field does nothing during a check` | click and `Enter` on a field of the sidebar: no request, the draft of the filter as before |
+
+*Task 2: the drawer.*
+
+| Test | Result |
+|---|---|
+| `the text can be edited` | typing calls `edit`; `Tab` leaves the field; the text is not replaced while it has the focus and the user types |
+| `a refusal stands under the text` | each of the three sentences whole; gone when mended |
+| `reset puts the inferred text there` | the text, the name in the bar |
+| `the kinds are a list` | most first; the pressed one; press again shows all; `Counting…`; `Every record counted so far fits the schema.` |
+| `the list keeps its focus while it counts` | the order changes: the focus stays on the kind, not on the place |
+| `a thousand kinds are drawn` | 1,000 and the row for the others |
+| `the drawer is left` | switch off, another list without a check, another panel, `Esc`, a narrow window |
+| `names are text` | kinds with `<img>`, U+202E, a line break and 256 bytes: text nodes in `bdi`, one line each |
+| `another list is another schema` | the drawer is open and the user goes to another list with a check: its text and its kinds |
+
+- [ ] Commits `feat: switch to the schema check in the filter bar`, `feat: edit the schema and press kinds in a drawer`
+
+**Decisions left to the package:** how the 1,000 rows stay fast while the count climbs.
+
+**Pitfalls**
+
+- The summary is a live region: tell it when the count is done, not ten times a second.
+- `value` of a `textarea` turns `\r\n` into `\n`: compare with what the field gives back, not with what was put in.
+- WebKit cuts the text of a one-line field at 524,288 characters (pull request 74). Nobody has tried it with a `textarea`: compare the length of what was put in with what is there, and say "too long to edit here" when it is less, or an edit would cut the schema.
+
+**Done when** all checks of `web/` pass, and the report has three pictures of the demo page: the bar, the drawer with a refusal, the kinds.
+
+**Model:** Sonnet. **Needs:** w. **Branch:** `claude/p4-f1-bar`.
+
+## Package f2: Reasons in rows
+
+**Goal:** each record that breaks the schema says where and why, and everything else on a row works in a check.
+
+**Read first:** UI reference, section 6 "Reasons beside records", 4 "States", 7; "Decided in the plan" 10, 19, 28, 29; `web/src/{render,lines,dataview,rowactions,bulk}.ts`.
+
+**Files:** those of the map. Must not touch: `lines.ts`, `windows.ts`, `schemapanel.ts`.
+
+**Interfaces.** Consumes: `ViewRecord.{violations, kinds, reason}`, `place.check`, `place.schemaDraft.refused`. Produces: `reasonAt`, `saidWith`.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-f2-rows.md`
+
+*Task 1: where a reason stands* (`test/reasons.test.ts`, `test/render.test.ts`).
+
+| Test | Input | Result |
+|---|---|---|
+| `a closed record says its first violation` | `user.email: not a valid email`; at the record itself | with the path; only the message |
+| `an open record says each at its line` | two at one line, one inside a folded object, one inside a folded list | `a; b`; the first inside it, with its path from there |
+| `a missing member is said by its object` | `required` two levels down | at the line that opens the object; at the record's first line for the record |
+| `a line that is not there` | a violation behind "Show more", and in a cut text | at the line that holds the place: the nearest one above that is shown |
+| `closing lines say nothing` | an object with a violation, open | nothing at its closing bracket |
+| `a broken line is as before` | with and without a check | `reason` at the right |
+| `a record that was not looked at` | `reason` without `violations` | the sentence, without the red dot |
+| `the dot marks the first line` | an open record that breaks; one that fits | only there; none |
+| `reasons are text` | markup, direction marks, a message of 400 characters | text nodes in `bdi`; at most 45 % of the width; the whole text as a tooltip and for a screen reader |
+| `reasons are not copied` | select and copy, `Copy` in the menu | the text of the record alone |
+
+*Task 2: the view* (`test/states.test.ts`, `test/rowactions.test.ts`, `test/bulk.test.ts`).
+
+| Test | Input | Result |
+|---|---|---|
+| `nothing breaks and nothing fits` | an empty check of each | `No record breaks the schema`, `No record fits the schema`, a kind: `No record is of this kind`; the button `Back to the filter` |
+| `a refused schema dims the rows` | refused, mended | 60 %; not |
+| `no text is marked in a check` | a filter with a mark, then a check | no mark |
+| `show in context leaves the check` | from a violation | the filter, none applied, the record at its place and flashed; the hint `leaves the schema check` |
+| `filter by this leaves the check` | a value of a violation | that filter is applied, and the check is off |
+| `an export says what it has` | violations, matches, a kind, within a stage | the title `Export matching records`; `In <chain>`; `Records that break the schema`, `Records that fit the schema`, `Records of the kind <kind>` |
+
+- [ ] Commits `feat: say beside a record what breaks the schema`, `feat: let exports and row actions know a schema check`
+
+**Pitfalls**
+
+- Rows are drawn while scrolling: work out the lines of the violations of a record once for its folds, not for each line.
+- `path` names a member by name; of a doubled name the last one is meant. It can also lead to what the text on the screen does not have, because the file has changed.
+- `place.filter.text === ''` means "a stage" today: ask `place.check?.isOn` first.
+
+**Done when** all checks of `web/` pass, `the frame time of the scroller` in the report is as before, and the report has a picture of open and closed records with reasons.
+
+**Model:** Sonnet. **Needs:** w. **Branch:** `claude/p4-f2-rows`.
+
+## Package j: Joining
+
+**Goal:** the program, the demo server and the page do the same, and acceptance points 1 to 3 have a result.
+
+**Read first:** `web/contract/`, `web/e2e/{program,page,faults}.ts`; HANDOFF, how the checks are run; the reports of all packages.
+
+**Files:** those of the map. A fault that is found goes back to the session of its package or to a repair session, never into this branch in silence.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-j-joining.md`
+
+*Task 1: the contract* (`web/contract/schema.test.ts`), the built program against the demo server.
+
+| Test | Input | Result |
+|---|---|---|
+| `both say the same about each case` | the cases of the reference that both have: each schema on a file with the records of its group | the same `violations`, `kinds`, `reason`, count and order, or the same refusal |
+| `both infer the same` | 20 small files, whose sample holds every record in both | the same text |
+| `both check within stages` | a chain with a rest | the same windows and counts |
+| `both refuse the same requests` | no `schema`, a wrong `show`, a kind that is too long, a schema of 1 MiB and one byte more | the same code |
+
+How violations are compared: as whole lists in their order, paths as JSON and messages as text. Left out are only the words inside `Not valid JSON: …` and what section 13 of the reference names.
+
+*Task 2: in the real page* (`web/e2e/schema.spec.ts`).
+
+| Test | What is done | Expected |
+|---|---|---|
+| `finds the oddities of the generator` | `cargo xtask gen` with 100,000 events; infer; read the kinds in the drawer | for `latency-as-text`, `bad-email` and the broken lines exactly the numbers that the generator printed, and no other kind (**acceptance 1**) |
+| `long notes break nothing` | the data set `orders`, its list `orders`; infer | no kind, although the generator printed `long-notes` (**acceptance 1**) |
+| `words the kinds as the preview` | the same | `latency_ms · type`, `user.email · format`, `not valid JSON` (**acceptance 2**) |
+| `narrows to one kind and back` | a kind, scroll to the end, `×` | the number of rows is its count; each row has its reason |
+| `opens nothing outside` | paste a schema with `$ref` to a server of the test, by `http:` and by a relative path | the sentence; the server got no connection; the log of the page has no request (**acceptance 3**) |
+| `keeps the last good schema` | break the text, look at the rows, mend it | dimmed, then as before |
+| `checks a stage` | filter, `N`, check | the count is that of the filter written with the check by a loop in the test |
+| `finds everything again` | own schema, a kind, a place in the middle; the program is killed with `SIGKILL` and started with the same session | the check, its kind, its place |
+| `follows a file that grows` | append violating lines | the counts climb |
+| `two tabs check on their own` | two tabs, two schemas, a kind in one | each keeps its own rows and counts |
+| `exports a kind` | to a download, and through a query | the records |
+| `does all of it by keyboard` | switch, drawer, type, kinds, back | the focus is never lost |
+| `is safe with names from a file` | keys and values with `<img onerror>`, direction marks | text; no dialog, no request |
+
+*Task 3: numbers, once by hand:* 1,000,000 events (339 MB): infer, count, press a kind; memory of the process with 20 checks open; the size of the program before and after the phase.
+
+*Task 4: documents.* `README.md`: a part on the schema check with its limits. UI reference, new section 21 "Schema check": what differs from section 6 (the texts of f1 and f2, the kinds, the drawer, the session). HANDOFF belongs to the coordinator.
+
+- [ ] Commits `test: compare the schema check of program and demo server`, `test: check records against a schema in the real page`, `docs: tell of the schema check`
+
+**Pitfalls**
+
+- The page is built before the program is compiled. After each change of the page: both.
+- The generator says "latency as text" and the kind is a type error. The numbers are equal only when no record has two oddities at one field and a broken line is only broken: read `xtask/src/generate.rs` before you compare, and say it in the test.
+- Chromium alone is here. The report names what runs only when the owner turns the other browsers and systems on.
+
+**Done when** all checks pass, in the order of "Global Constraints", and the report has a line for each acceptance point.
+
+**Model:** Opus. **Needs:** c, f1, f2. **Branch:** `claude/p4-j-joining`.
+
+## Package q: A bulk change on a kind
+
+**Goal:** the records of one kind, or all that break the schema, are changed in one step, undone and saved.
+
+**What it needs of phase 3.** Phase 3 is not on `main` when this is written. These are the seams that it has to have; its plan and this one are compared before q starts:
+
+| Seam of phase 3 | Why | If it is not so |
+|---|---|---|
+| The frozen set of a bulk change is made from the finished `Filtered` of the view that the request names, whatever its test is | A check is a `Filtered` like a filter | q lets it take one |
+| A record that was changed is tested again through `RecordTest::test_noting`, and the kinds that the old text had are taken out of `Count::kinds` | Otherwise the list of kinds is wrong after the first change | q adds the kinds to the re-evaluation in `pass` |
+| `change.add` of a bulk change names a `view`, and `change.list` gives `where` as `BulkWhere`, which has `Schema { show, kind? }` since phase 0 | The Changes drawer says what was chosen | q fills it |
+| `bulk.preview` takes any view with a count | the dialog | q lets it take a check |
+| The line "Where …" of the dialog comes from the view, as in `bulk.ts` | f2 has the words | q uses them |
+
+**Files:** those of the map, and of phase 3 the files behind the rows above, which the coordinator names in the brief.
+
+**Steps**
+
+- [ ] The task list: `2026-12-26-bigjson-phase-4-q-bulk.md`
+
+| Test | Input | Result |
+|---|---|---|
+| `a_bulk_change_on_a_kind` (`tests/check_bulk.rs`) | a kind with 300 of 20,000 records; "convert to number" on `latency_ms` | exactly those records have a change; the others are byte for byte as before |
+| `the_set_is_frozen` | the change makes the records fit; a second change on the same view | the first still has its 300 records; undo gives them back |
+| `the_count_must_be_done` | asked while the pass is held at a gate | the refusal of phase 3, nothing is changed |
+| `kinds_follow_a_change` | after the bulk change; after undo; after a change that makes a new kind | the kinds of a new check on the changed texts, each time |
+| `untested_records_are_never_changed` | a record of 4,000,001 values | not in the set |
+| `matches_can_be_changed_too` | `show: "matches"` | the records that fit |
+| `a_file_that_changed_under_a_kind` | cut, replaced before `change.add` | the refusal of phase 3 |
+| `random_bulk_changes_on_checks` (proptest) | random schemas, kinds and actions, undo, save | the file is that of a naive loop |
+
+And in the page (`web/e2e/schema-bulk.spec.ts`): infer, press `latency_ms · type`, `Bulk edit`, convert to number, save; the check of the new file has no such kind, and the other two have their numbers (**acceptance 4**). `Bulk edit` says the kind in its dialog.
+
+- [ ] Commits `feat: change the records of one kind of violation`, `test: change a kind in the real page`
+
+**Pitfalls**
+
+- A record that has two kinds is in the set of each. The second change starts from what the first one left.
+- A changed record that fits now stays on the screen until the check is opened again (`no longer matches`): spec 10. Its reasons must be those of its new text.
+- The set comes from the pass, not from the rows: records on no screen are in it.
+
+**Done when** all checks pass and the report has the line for acceptance point 4.
+
+**Model:** Opus. **Needs:** j, and phase 3 with its joining package. **Branch:** `claude/p4-q-bulk`.
+
+## Acceptance
+
+| Point (spec, section 19, phase 4) | In a cloud session | Not possible there, and who checks it |
+|---|---|---|
+| **1.** On generated files the numbers of violations equal those that the generator printed: `latency-as-text`, `bad-email`, broken lines; `missing-user-id` and `long-notes` are not flagged | `the_oddities_of_the_generator` (c), `finds the oddities of the generator`, `long notes break nothing` (j) | Windows, macOS, Firefox, WebKit: only when the owner turns the workflows on |
+| **2.** Kinds are worded as in the preview | `every_case_of_the_reference` (a), `every case of the reference` (d), `words the kinds as the preview` (j) | nothing |
+| **3.** A schema with an outside reference is refused, and no connection is opened | `a_schema_opens_nothing` (a), `a_schema_that_is_refused` (c), `a schema is never fetched` (d), `opens nothing outside` (j); and no package that can open one is in the program | nothing |
+| **4.** A bulk change on the records of one kind works | `a_bulk_change_on_a_kind`, `kinds_follow_a_change`, the test in the real page (q) | nothing. It waits for phase 3 |
+
+Unproven until the owner turns the workflows on or tries it: everything on macOS and Windows, in Firefox and WebKit, and with a screen reader. Files above 1 GB are for phase 5 (package 5c).
+
+## Spec coverage
+
+| Sentence of the spec | Package and task |
+|---|---|
+| **9.** "A second mode of the same view." | s3 1, 2; w 1; f1 1; c 1 |
+| "It shows the records that break, or fit, a JSON Schema." | c 1; w 2 |
+| "The reason is beside each record." | c 1, 3; f2 1 |
+| "It counts the records per kind of violation, and can narrow to one kind." | s2 2; c 1; w 2; f1 2 |
+| "The schema is pasted by the user or inferred." | w 1, 3; b; c 5; f1 2 |
+| "Draft 2020-12." | s1; a 1, 2; decisions 2, 3 |
+| "References to other files or to URLs are not followed, and the error says so." | a 1; c 1; d 1; f1 2; j 2 |
+| "`$defs` inside the schema work." | s1 2; a 1 |
+| "`format` is checked … and says so in the UI." | a 1; f1 (footnote) |
+| "**Engine:** the `jsonschema` crate on fully parsed records, so it is slower than a filter." | **changed:** decision 1, points about the spec 1. The crate checks the engine: a 2 |
+| "It uses the same pass machinery: chunks, matches, counts, cancel." | s2 2; c 1, 2 |
+| "`pattern` uses the same regular expressions as the filter." | a 1, 3; decision 5 |
+| "**Formats.** … Both use one implementation, the module `formats`" | a 1 (`formats::Format` for the five) |
+| "Other formats use the `jsonschema` crate's own tests." | **changed:** decision 7, points about the spec 2 |
+| "A violation kind is the place in the schema plus the keyword that failed, worded as in the preview" | s1; a 1; decision 10 |
+| "A broken record has one violation, of the kind `not valid JSON`." | c 1; d 3 |
+| "at most 1,000 kinds are counted separately. The others … as 'other kinds'" | a 3; c 1; f1 2; decision 11 |
+| Inference: `type`, `required`, `enum`, `format` | b 1, each rule; d 2 |
+| **6.** "A schema check lists it [a record above 64 MiB] under neither Violations nor Matches. The status bar says how many …" | c 1; f1 (status bar); s2 2 |
+| "Records above 16 MiB are tested one at a time" | c 1: the walk of the pass does it, unchanged |
+| **8.** `profile`: "schema inference" | b |
+| **10.** "the records that matched the applied filter or schema check when the change was added" | q |
+| **11.** "Export writes only the records that match the current filter or schema check" | c 1; d 3; f2 2; j 2 |
+| **12.** `schema.infer` with `file`, `container`, answer `schema` | s2 1; c 5; d 3 |
+| `spec` with `mode: "schema"`, `schema`, `show`, `kind?`; "Until phase 4 … refused" | s2 1; c 1 (the refusal and its tests go) |
+| Record fields `reason`, `violations` (at most 20), `kinds` | c 1, 3; f2 1 |
+| `view.count` with `kinds?` | s2 2; c 1; d 3 |
+| `change.list`: "`where` (the filter text, or the schema check)" | q |
+| **14.** The module map of the page: `schemapanel` carried over, `schema` replaced by the server | f1; c |
+| **15.** "Bulk edit in Schema check: offered, on the records the check shows" | f2 2 (the button stays); q |
+| "Inferred `enum` … 12 distinct texts", "Inferred `required` … all of the sample" | b 1 |
+| "Schema keywords: all of draft 2020-12, without outside references" | a 1, 2; decision 2 |
+| "Click on a field in Schema check: no effect on the filter" | f1 1 |
+| **17.** `schema`: "Not valid JSON: …" or "Not a valid schema: …" in the drawer; keeps the last good schema | a 1; w 3; f1 2 |
+| `schema_ref` with its sentence | a 1; f1 2 |
+| **18.** Property tests | a 2; s2 2; q |
+| **19, phase 4.** "check records against an inferred or pasted schema, see each reason, and narrow to one kind" | j 2 |
+| **20.** The limits: 64 MiB, outside references, 1,000 kinds, sample | c 1; a 1, 3; f1 (`Made from a sample of N records`) |
+| **22.** "Phase 4 must turn off its default features", "with the linear-time `regex` engine", "a custom test replace a built-in format" | Answered by "What was tried"; the crate is only in the tests |
+| UI reference 4: rows dimmed, empty messages, no marks in schema mode | f2 2 |
+| UI reference 6: bar, reasons, drawer | f1; f2 |
+
+## Not in this phase
+
+| What | Where it comes, or why not |
+|---|---|
+| A check as a stage, and filters on what breaks a schema | Not asked for. A stage is a text of the filter language in the session, in "Copy as one filter" and in the field indexes. An export of a check is a file that can be filtered |
+| Pressing a kind reads only the records that break the schema | Would make a second look at a large file fast. The pass can do it (`whole_chunk` from the matches of the first pass), but it was not tried. Phase 5a, if its numbers ask for it |
+| Schemas from a file, or several schemas in one session | Paste is there; not asked for |
+| Schemas of other drafts with their own meaning (`dependencies`, lists in `items`) | They are ignored as unknown keywords. Spec: draft 2020-12 |
+| Following references, also to files beside the opened one | Spec: never |
+| `bigjson check --schema` on the command line | Not asked for; the parts for it are there after c |
+| Folding all records of one kind, jumping from a kind to its place | Not asked for |
+| Field indexes for a check | Decision 16 |
+| Speed goals for a check | Phase 5a |
+
+## Points about the spec
+
+Nothing here stops the packages s1 and s2 once question 1 is answered. The coordinator settles them with a pull request on the spec before wave 1. The new sentences:
+
+1. **Section 9, "Engine".** In place of the first sentence: "**Engine:** bigjson's own, in the module `schema`. It cuts a record into its values once and looks at those that the schema names, so it is slower than a filter. Its work for one record has a limit; a record above it counts as too large to test. The tests compare it with the crate `jsonschema`, which is not in the program: one small schema can make that crate use all memory of the computer, it cannot be cancelled, and it would make the download 45 % larger." The rest of the point stays.
+2. **Section 9, "Formats".** In place of "Other formats use the `jsonschema` crate's own tests.": "The other formats of draft 2020-12 have tests of their own, which the Schema reference defines. `idn-email` and `idn-hostname` are not checked."
+3. **Section 9, a new point:** "**The Schema reference** (`2026-12-26-bigjson-schema-reference.md`) says in which order the keywords are asked, how violations are worded and which sentences refuse a schema. Its cases are run by the program and by the demo server."
+4. **Section 9, "A violation kind".** Add: "Array positions are left out. A name that the schema does not write is `*`: `labels.* · type`. The record itself is `.`. A name above 256 bytes counts under 'other kinds'."
+5. **Section 9, a new point:** "**With stages.** A check looks at the records of the stage on the screen. It is no stage itself. A schema that is not used any more leaves memory; what was counted with it is kept as for a filter."
+6. **Section 9, the table of inference.** `type`: add "Whole and other numbers together are `number`." `enum`: "Text fields with at most 12 distinct sampled values of at most 200 characters; `null` is one more value where it occurs". Below the table: "An inferred schema has at most 1 MiB; a wider one leaves out the deepest fields and says so."
+7. **Section 12, the row `schema.infer`:** the answer is "`schema` (text), `partly?`". **`spec`:** `{mode: "schema", schema, show: "violations" | "matches", kind?, within?}`; the last sentence, "Until phase 4 …", goes. Add: "`kind` wins over `show`." **`session.save`:** a place gets "`check?` (`on?`, `schema?`, `show`, `kind?`)".
+8. **Section 12, the table of record fields.** `reason`: "Why it is broken, or the message of the first violation, or that there was too much to look at to say it". `kinds`: "Kinds of violation, at most 20".
+9. **Section 14a, the table of what a session holds:** a new row "The schema check | For each place: whether it is on, the schema if the user has changed it, what is listed". And in "A state that is larger than a message": places with a schema of the user go last.
+10. **Section 4.** `schema` uses `cancel`, `cond`, `error`, `formats`, `kind`, `limits`, `path`, `scan`. The intended crates: `jsonschema` moves to the crates for tests.
+11. **Section 19, the table of phase 4**, and **section 22**, the three points on `jsonschema`: as this plan has them.
+12. **Section 20**, new rows: "A schema has at most 1 MiB, 100 regular expressions, 8 KiB in each and 16 KiB in all", "A record with more than 4,000,000 values, or that takes more than 10,000,000 steps, is not checked | It counts as too large to test".
+13. **UI reference, section 3**, says that `Bulk edit` is hidden in schema mode, and that the switch is off in an object container. The spec says otherwise for the first, and this plan for the second. Section 21, by j, says what holds.
+
+## Questions for the owner
+
+The plan is built on the defaults. The first one has the most weight: it has to be answered before wave 1.
+
+| # | Question | Default of this plan |
+|---|---|---|
+| 1 | The spec names the crate `jsonschema` as the engine. Tried out, a pasted schema of 2 KB makes it use all memory until the system ends bigjson; it cannot be stopped, and it makes the download 45 % larger (4.6 to 6.7 MB). May bigjson have an engine of its own (3 % larger), with that crate only in the tests to check it? | **Yes.** The trial agreed with the crate on 171,000 random schemas. The price: about 2,000 lines of our own to keep right |
+| 2 | May `jsonschema` with its 31 packages come into the lock file for the tests? Nothing of it is in the program. | Yes: without another opinion the engine would only be checked by itself |
+| 3 | A check looks at the records of the stage on the screen, not at those of a filter that only stands in the bar. Right? | Yes: the switch back to "Filter" brings that filter again. To check only filtered records, make the filter a stage |
+| 4 | A check cannot be a stage, so nobody can filter what breaks a schema, short of exporting it. Enough for 0.4? | Yes |
+| 5 | Is the schema that the user wrote kept in the session? It can hold names of fields and values. | Yes, as filters are. An inferred one is not kept but made again |
+| 6 | For `anyOf` and `oneOf` the row says only that no branch fits, not why each of them does not. Right? | Yes: the list would name things of which only one has to be mended |
+| 7 | A schema that says "draft-07" is read by the rules of 2020-12, and the drawer says so. Or should it be refused? | Read it: most are the same in both |
+| 8 | Texts above 200 characters are not inferred as an `enum`. Right? | Yes |
+| 9 | Pressing a kind reads the file again, at the speed of a check. May the faster way wait for phase 5? | Yes |
+| 10 | `idn-email` and `idn-hostname` are not checked. Right? | Yes: they need large tables, and hardly anybody uses them |
+| 11 | If phase 3 is late: does release 0.4 wait for the bulk change on a kind (package q)? | Yes: it is acceptance point 4 |
