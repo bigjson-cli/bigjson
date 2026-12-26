@@ -500,8 +500,7 @@ impl Current {
     // ------------------------------------------------------------ for the pages
 
     /// The session for the pages: with these files it has room in one message. The state can
-    /// have more. What is left out here stays there and in the hub, and the page asks for the
-    /// stages of a list when the user goes there.
+    /// have more. What is left out here stays there and in the hub: see [`hold_view`].
     pub fn session_to_send(&self, files: &[OpenFile]) -> OpenSession {
         let mut session = self.open_session();
         let mut view = std::mem::take(&mut session.view);

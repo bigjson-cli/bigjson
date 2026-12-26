@@ -15,6 +15,8 @@ import type {
   ContainerPath,
   FileId,
   OpenSession,
+  SessionPlace,
+  SessionView,
   Stage,
   StageChange,
   StageFilter,
@@ -22,7 +24,7 @@ import type {
   ViewOpenAnswer,
   ViewRecord,
 } from '../src/protocol/index.ts';
-import { SESSION_VIEW_MAX_BYTES, viewOf } from '../src/savestate.ts';
+import { placesFor, SESSION_VIEW_MAX_BYTES, viewOf } from '../src/savestate.ts';
 import type { Fields, Op, ServerMessage } from '../src/transport.ts';
 import { demo, program, RECORDS, Refused, type Server, type Tab } from './servers.ts';
 
@@ -565,13 +567,14 @@ describe('stages in a named session', () => {
   }
   interface SavedState {
     name: string;
-    view: { places: { file: string; stages?: unknown[] }[] };
+    view: { places: { file: string; stages?: { text: string }[] }[] };
   }
-  const treesIn = (places: readonly { file: string; stages?: unknown[] }[]): Map<string, number> => {
+  /** Of a message, only those with their filters: one without them, the page has to ask for. */
+  const treesIn = (places: readonly { file: string; stages?: { text: string }[] }[]): Map<string, number> => {
     const counts = new Map<string, number>();
     for (const { file, stages } of places) {
       const name = /[^/\\]+$/.exec(file)?.[0] ?? file;
-      if (stages) counts.set(name, (counts.get(name) ?? 0) + 1);
+      if (stages?.[0]?.text) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     return counts;
   };
@@ -733,18 +736,48 @@ describe('stages in a named session', () => {
         for (const list of LISTS.slice(0, 9)) await addTo(page, id(name), list, LARGE[1]);
       for (const name of small) await addTo(page, id(name), [], 'a == 1');
       const active = path('small9.json');
-      const view = { active, places: [{ file: active, container: [], fraction: 0.5 }] };
+      // In each list the user was at a stage, with a filter in the bar.
+      const at = (name: string, container: ContainerPath): SessionPlace => {
+        const anchor = { id: container[0] as string, line: 0, px: 1.5 };
+        const stages = [{ id: 1, text: 'the server knows it', anchor, fraction: 0.5 }];
+        return {
+          file: path(name),
+          container,
+          filter: `a > ${name.length}`,
+          anchor,
+          fraction: 0.5,
+          stages,
+          stage: 1,
+        };
+      };
+      const inLists = large.flatMap((name) => LISTS.slice(0, 9).map((list) => at(name, list)));
+      const view = { active, places: [{ file: active, container: [], fraction: 0.5 }, ...inLists] };
       await page.ask('session.save', { view });
       await again();
       expect(sum(onDisk(folder))).toBe(46);
       const next = await tab();
-      const { sent } = await filesOf(next);
+      const { sent, files, session } = await filesOf(next);
+      /** All but the filters of the stages. */
+      const placesOf = (told: SessionView | undefined) =>
+        (told?.places ?? [])
+          .filter(({ container }) => container.length > 0)
+          .map((place) => ({ ...place, stages: place.stages?.map((stage) => ({ ...stage, text: '' })) }));
+      expect(placesOf(session?.view)).toEqual(placesOf(view));
       expect(sent.get('small9.json')).toBe(1);
-      // No list with stages goes as long as there is room: a message takes 40 MiB.
+      // As many as there is room for: a message takes 40 MiB.
       expect(sum(sent)).toBeGreaterThan(38);
-      await next.ask('session.save', { view });
+      // A page that has looked at nothing says all of it again.
+      const tabs = files.map((info) => {
+        const file = new TabFile(info, 2);
+        file.restore(session ? placesFor(session.view, info.path) : [], 2);
+        return file;
+      });
+      const shown = tabs.find(({ info }) => info.path === active) ?? null;
+      await next.ask('session.save', { view: viewOf(tabs, shown) });
       await again();
       expect(sum(onDisk(folder))).toBe(46);
+      const { session: last } = await filesOf(await tab());
+      expect(placesOf(last?.view)).toEqual(placesOf(view));
     });
   });
 
