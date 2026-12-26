@@ -675,16 +675,20 @@ fn a_preview_ends_with_its_view() {
 
 #[test]
 fn an_index_that_fails_ends_a_preview() {
-    let index = Gate::new();
-    let with = Hooks {
-        index_gate: Some(index.clone()),
-        index_failure: Some(std::io::ErrorKind::TimedOut),
-        ..hooks()
-    };
-    let (server, mut tab, file) = opened("a.json", "[1,2,3]", with);
-    let _opened = OpenAtEnd(index.clone());
-    for view in [tab.view(&file), tab.filter(&file, ". > 1")] {
-        index.close();
+    for filter in [None, Some(". > 1")] {
+        // A server for each: an index that has failed is begun again at any time.
+        let index = Gate::new();
+        let with = Hooks {
+            index_gate: Some(index.clone()),
+            index_failure: Some(std::io::ErrorKind::TimedOut),
+            ..hooks()
+        };
+        let (server, mut tab, file) = opened("a.json", "[1,2,3]", with);
+        let _opened = OpenAtEnd(index.clone());
+        let view = match filter {
+            Some(filter) => tab.filter(&file, filter),
+            None => tab.view(&file),
+        };
         let id = tab.send("export.preview", on(&view, "jsonl", "$.map(r => r)"));
         wait_until("the preview", || running_previews(server.running()) == 1);
         index.open();
@@ -1008,4 +1012,22 @@ fn a_file_that_was_rewritten_has_no_preview() {
             message["ev"] == "file.changed" && message["what"] == "changed"
         });
     }
+}
+
+/// Its text is ready, and only the number of what could not be tested is missing. No large
+/// record is read for that: the pass gate counts the chunks that are.
+#[test]
+fn a_ready_preview_reads_no_large_record_again() {
+    let long = "x".repeat(65 << 20);
+    let small: String = (1..40).map(|n| format!("{{\"n\":{n}}}\n")).collect();
+    let content = format!("{{\"s\":\"{long}\"}}\n{small}");
+    let mut held = held("a.jsonl", content, hooks());
+    held.index.open();
+    held.gate.open();
+    let view = held.tab.filter(&held.file, "n > 0");
+    held.tab.counted(&view);
+    let read = held.gate.read();
+    let answer = preview(&mut held.tab, on(&view, "jsonl", "$"));
+    assert_eq!(facts(&answer), (20, 20, 0, 1, "limit"));
+    assert_eq!(held.gate.read(), read);
 }

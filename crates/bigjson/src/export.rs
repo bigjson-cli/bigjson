@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, End, Place, Query, Record, Walk};
+use bigjson_core::container::{Chunk, Container, Direction, End, Place, Query, Record, Walk};
 use bigjson_core::error::Error;
-use bigjson_core::kind;
-use bigjson_core::limits::QUERY_MAX_BYTES;
+use bigjson_core::kind::{self, ContainerKind};
+use bigjson_core::limits::{QUERY_MAX_BYTES, TESTED_RECORD_MAX_BYTES};
 use bigjson_core::pass::{Candidate, Filtered, InOrder, RecordTest, Search};
 use bigjson_core::profile::Profile;
 use bigjson_core::query::{self, Outputs};
@@ -283,11 +283,40 @@ impl Taken {
     fn untested(&self, cancel: &Cancel) -> Result<Untested, Error> {
         let count = self.untested_count();
         let mut first = None;
-        self.each_untested(u64::MAX, cancel, &mut |number| {
-            first.get_or_insert(number);
+        self.each_untested(u64::MAX, cancel, &mut |record| {
+            first.get_or_insert(*record);
             ControlFlow::Break(())
         })?;
+        let first = first
+            .map(|first| self.number_of(first, cancel))
+            .transpose()?;
         Ok(Untested { count, first })
+    }
+
+    /// The number of a record of a pass. The index can still be on its way there.
+    fn number_of(&self, mut record: Record, cancel: &Cancel) -> Result<u64, Error> {
+        loop {
+            if let Some(number) = record.number.exact() {
+                return Ok(number);
+            }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            // That of the index, if it has failed.
+            let matches = self.matches.as_ref();
+            if let Some(error) = matches.and_then(|matches| matches.held.pass.failure()) {
+                return Err(error);
+            }
+            std::thread::sleep(INDEX_LOOK_INTERVAL);
+            let query = Query {
+                from: Place::Record(record.start),
+                direction: Direction::Forward,
+                count: 1,
+                inclusive: true,
+            };
+            let found = self.track.records(&query, cancel).map_err(moved)?;
+            record = *found.records.first().ok_or(Error::Changed)?;
+        }
     }
 
     /// How many records the filter could not test, of those that its pass has come to.
@@ -310,23 +339,22 @@ impl Taken {
         Ok(count)
     }
 
-    /// Gives the numbers of these records before the offset `end`, in their order, until
-    /// `each` wants no more.
+    /// Gives these records before the offset `end`, in their order, until `each` wants no
+    /// more.
     fn each_untested(
         &self,
         end: u64,
         cancel: &Cancel,
-        each: &mut dyn FnMut(u64) -> ControlFlow<()>,
+        each: &mut dyn FnMut(&Record) -> ControlFlow<()>,
     ) -> Result<(), Error> {
-        let Some(Matches { held, test, .. }) = &self.matches else {
+        let Some(Matches { held, .. }) = &self.matches else {
             return Ok(());
         };
         if self.untested_count() == 0 {
             return Ok(());
         }
         // The pass knows how many there are and not which. It tells the matches of every
-        // chunk but those that have one, so only these are read again.
-        let mut before = 0;
+        // chunk but those that have one, so only these are looked at again.
         for index in 0..self.track.chunks().known {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -335,37 +363,102 @@ impl Taken {
             if chunk.span.start >= end {
                 break;
             }
-            if let Some(tested) = held.pass.tested(&chunk) {
-                before += u64::from(tested.records);
+            if held.pass.tested(&chunk).is_some() {
                 continue;
             }
-            let mut next = ControlFlow::Continue(());
-            let alone = Mutex::new(());
-            let how = Walk {
-                cancel,
-                alone: &alone,
+            let next = match self.track.kind() {
+                ContainerKind::List => self.untested_items(&chunk, end, cancel, each)?,
+                // The name of a member is only known to a walk.
+                ContainerKind::Object => self.untested_members(&chunk, end, cancel, each)?,
             };
-            let records = self.track.walk(&chunk, how, &mut |walked| {
-                if next.is_break() || walked.text.is_some() || walked.record.start >= end {
-                    return Ok(());
-                }
-                let record = Candidate {
-                    text: None,
-                    bytes: walked.record.text().map_or(0, Span::len),
-                    number: walked.record.number.exact(),
-                    key: walked.key.as_deref(),
-                };
-                if test.test(&record, cancel)?.truth == Truth::Unknown {
-                    next = each(before + u64::from(walked.position) + 1);
-                }
-                Ok(())
-            })?;
             if next.is_break() {
                 break;
             }
-            before += u64::from(records);
         }
         Ok(())
+    }
+
+    /// Those of a chunk. The index tells where records begin and end, so none is read: they
+    /// are large, and a preview has no time for that.
+    fn untested_items(
+        &self,
+        chunk: &Chunk,
+        end: u64,
+        cancel: &Cancel,
+        each: &mut dyn FnMut(&Record) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, Error> {
+        let end = end.min(chunk.span.end);
+        let mut query = Query {
+            from: Place::Offset(chunk.span.start),
+            direction: Direction::Forward,
+            count: RECORDS_AT_ONCE,
+            inclusive: true,
+        };
+        loop {
+            let found = self.track.records(&query, cancel).map_err(moved)?;
+            for record in &found.records {
+                if record.start >= end {
+                    return Ok(ControlFlow::Continue(()));
+                }
+                let is_large = record
+                    .text()
+                    .is_some_and(|text| text.len() > TESTED_RECORD_MAX_BYTES);
+                if is_large && self.is_untested(record, None, cancel)? && each(record).is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+            }
+            let Some(last) = found.records.last() else {
+                return Ok(ControlFlow::Continue(()));
+            };
+            query.from = Place::Record(last.start);
+            query.inclusive = false;
+        }
+    }
+
+    fn untested_members(
+        &self,
+        chunk: &Chunk,
+        end: u64,
+        cancel: &Cancel,
+        each: &mut dyn FnMut(&Record) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, Error> {
+        let mut next = ControlFlow::Continue(());
+        let alone = Mutex::new(());
+        let how = Walk {
+            cancel,
+            alone: &alone,
+        };
+        self.track.walk(chunk, how, &mut |walked| {
+            let record = &walked.record;
+            if next.is_continue()
+                && walked.text.is_none()
+                && record.start < end
+                && self.is_untested(record, walked.key.as_deref(), cancel)?
+            {
+                next = each(record);
+            }
+            Ok(())
+        })?;
+        Ok(next)
+    }
+
+    /// Whether the filter says nothing about a record that is not read for its size.
+    fn is_untested(
+        &self,
+        record: &Record,
+        key: Option<&str>,
+        cancel: &Cancel,
+    ) -> Result<bool, Error> {
+        let Some(Matches { test, .. }) = &self.matches else {
+            return Ok(false);
+        };
+        let record = Candidate {
+            text: None,
+            bytes: record.text().map_or(0, Span::len),
+            number: record.number.exact(),
+            key,
+        };
+        Ok(test.test(&record, cancel)?.truth == Truth::Unknown)
     }
 
     /// Looks for the matches from the first record on. `None` when every record is taken.

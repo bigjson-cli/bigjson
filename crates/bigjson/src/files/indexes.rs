@@ -32,17 +32,16 @@ use bigjson_core::limits::{
 use bigjson_core::pass::{Answered, Candidate, Filtered, News, RecordTest, Verdict};
 use bigjson_core::path::{self, FieldPath};
 use bigjson_core::saved::{IndexFolder, Seal};
-use bigjson_core::source::{DiskState, compare};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
 
 use super::track::{count_walks, key};
-use super::{File, Files, Track, WeakFiles, convert, lock, not_open, to_core};
+use super::{File, Files, Track, WeakFiles, convert, lock, not_open};
 use crate::failure::Failure;
 use crate::folders::is_real_folder;
 use crate::protocol::{
-    ContainerIndexes, ContainerPath, ErrorCode, FieldIndexInfo, FileId, IndexInfo, IndexRefused,
-    IndexState, ServerEvent,
+    ContainerIndexes, ContainerPath, ErrorCode, FieldIndexInfo, FileId, FileKind, IndexInfo,
+    IndexRefused, IndexState, ServerEvent,
 };
 use crate::saved_sessions::{
     IndexedFields, NamedContainer, SavedFile, State as SessionState, is_folder_name,
@@ -849,14 +848,15 @@ impl File {
     /// end changes nothing. `None` when the disk does not say. Blocks.
     pub(crate) fn is_as_it_was_read(&self) -> Option<bool> {
         let source = Arc::clone(&lock(&self.disk).source);
-        // The open handle is what is read, also when something else lies at the path now.
+        // The open handle is what is read, also when nothing or something else lies at the
+        // path now: a log can grow and be moved away before anybody has looked.
         if source.is_intact().ok()? {
             return Some(true);
         }
         let files = self.files.upgrade();
         let _still = files.as_ref().map(|files| files.own_copy.hold(&self.path));
-        let state = compare(&self.path, source.identity(), to_core(self.kind)).ok()?;
-        Some(matches!(state, DiskState::Same | DiskState::Grown(_)))
+        // A document that grew is another one.
+        Some(self.kind == FileKind::Jsonl && source.has_grown().ok()?)
     }
 
     /// The file on the disk is another one than the indexes are about. They answer nothing

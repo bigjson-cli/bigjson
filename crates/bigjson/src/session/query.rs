@@ -426,14 +426,8 @@ impl Kept {
         let again = Self(Mutex::new(kept));
         let cancel = Cancel::new();
         let preview = first_outputs(&nothing, &mut records, &again, frame, MOST, &cancel)?;
-        // Its thread was about to say this, or was looking whether one more record follows.
-        let is_limit = !preview.is_all || looked as u64 >= PREVIEW_RECORDS_MAX;
-        let end = if is_limit {
-            PreviewEnd::Limit
-        } else {
-            PreviewEnd::Time
-        };
-        Ok(answer_of(preview, frame, end))
+        // Also when no more would be shown: its thread knows all numbers, and was not ready.
+        Ok(answer_of(preview, frame, PreviewEnd::Time))
     }
 }
 
@@ -684,6 +678,31 @@ mod tests {
         assert_eq!(found.records.len(), 1);
         let lines = Lines::new(Arc::new(text), 0, None);
         assert!(matches!(ask(&lines), Err(Error::Changed)));
+    }
+
+    /// What is cut before it is kept cannot be seen.
+    #[test]
+    fn long_outputs_are_kept_in_part() {
+        let form = |format| Form::new(format, Missing::Omit, Vec::new()).frame();
+        for (format, lead, end) in [(Format::Jsonl, "", "\n"), (Format::Json, ",\n", "")] {
+            for before in 0..3 {
+                let small = format!("{lead}{}{end}", "1".repeat(before + 1));
+                let long = format!("{lead}\"{}\"{end}", "é".repeat(200_000));
+                let (kept, whole) = (Kept::default(), Kept::default());
+                for out in [&small, &long] {
+                    kept.add(Made::Outputs(1), out.as_bytes());
+                    let out = out.clone().into_bytes();
+                    lock(&whole.0).push_back((Made::Outputs(1), out));
+                }
+                let bytes: usize = lock(&kept.0).iter().map(|(_, out)| out.len()).sum();
+                assert!(bytes < 2 * PREVIEW_TEXT_MAX_BYTES as usize, "{bytes}");
+                let frame = form(format);
+                let answer = kept.answer(&frame).expect("a preview");
+                assert!(answer.text.ends_with("é…"), "{format:?} {before}");
+                assert_eq!((answer.outputs, answer.looked), (2, 2));
+                assert_eq!(answer, whole.answer(&frame).expect("a preview"));
+            }
+        }
     }
 
     /// Neither the tokens, nor the offers, nor the columns can take more than a message may.

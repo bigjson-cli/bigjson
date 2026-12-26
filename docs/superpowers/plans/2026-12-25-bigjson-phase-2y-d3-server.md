@@ -95,3 +95,15 @@ Branch `claude/p2y-d3-followup`. What the points of the review have changed:
 | `a_file_that_was_rewritten_has_no_preview`, `a_file_that_is_rewritten_meanwhile_is_not_exported` | the same size, other bytes | `changed`, `file.changed`, no file |
 | `a_file_that_was_replaced_is_still_exported` | another file at the path | the records of the open one |
 | `records_that_have_moved_are_a_change`, `a_record_that_is_gone_or_not_there_yet`, `the_first_reason_is_told` | the parts alone | `changed`; to be waited for; `cancelled` |
+
+After the second review:
+
+- **The open handle is asked whether it still reads the same bytes, and never the path.** A log can grow and then be moved away or deleted before anybody has looked: it is exported as it was opened. `SourceFile::has_grown` in the core is rule 3 of `compare` for the handle.
+- **No large record is read again** to find those that a filter could not test: the index tells where they lie. Only the members of an object are walked, for their names. When the time is up all the same, the answer says `time`, also when its text is full or 1,000 records were looked at, because a number can be missing.
+
+| Test | Input | Result |
+|---|---|---|
+| `a_log_that_grew_and_was_rotated_is_exported`, `a_log_that_is_rotated_during_an_export`, `a_busy_log_is_exported` | lines added, then another file at the path or none; before, during, and 20 times a second | every record that was there |
+| `a_ready_preview_reads_no_large_record_again` | a large record before the first match | `failed` 1, no chunk read |
+| `only_what_cannot_be_tested_has_failed`, `a_member_that_cannot_be_tested_has_failed` | large records that the filter knows, and others | only the others are counted |
+| `long_outputs_are_kept_in_part` | outputs above the limit of the text | the same preview as of the whole ones |
