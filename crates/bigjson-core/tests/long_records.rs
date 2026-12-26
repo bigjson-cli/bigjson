@@ -593,22 +593,6 @@ fn an_export_has_room_of_its_own() {
     }
 }
 
-/// Finds every record.
-struct Every;
-
-impl RecordTest for Every {
-    fn test(&self, _record: &Candidate<'_>, _cancel: &Cancel) -> Result<Verdict, Error> {
-        Ok(Verdict {
-            truth: Truth::True,
-            valid: Some(true),
-        })
-    }
-
-    fn needs_number(&self) -> bool {
-        false
-    }
-}
-
 /// A file whose first chunk has a record `a` and a long one behind it, and four more chunks
 /// each a record `c`, `d`, `e` or `f` and a long one. Also gives where the last four long ones
 /// begin.
@@ -641,8 +625,9 @@ fn five_with_a_long_name() -> (Vec<u8>, Vec<u64>) {
     (text, starts.split_off(1))
 }
 
-/// A thread of an export that waits until its chunk is the first, or for room, has no place
-/// then. Else four of them could have all places, and the first one needs one.
+/// A thread of an export that waits until its chunk is the first has no place then. Else four
+/// of them could have all places, and the first one needs one. For records that are picked,
+/// `threads_that_wait_have_no_place` in `save/ordered/tests.rs` holds it.
 #[test]
 fn a_place_is_not_held_while_waiting_for_a_turn() {
     const LONG: u64 = 5 * MIB;
@@ -650,11 +635,10 @@ fn a_place_is_not_held_while_waiting_for_a_turn() {
     // place for that, although the text is not above 4 MiB.
     let mut at_the_border = vec![b'l'; size(LONG_RECORD_ABOVE_BYTES)];
     at_the_border.extend(b"\r\n");
-    for (what, (text, starts), is_known) in [
-        ("lines", five_with_a_long_one(&line(b'l', LONG)), false),
-        ("picked", five_with_a_long_one(&line(b'l', LONG)), true),
-        ("the border", five_with_a_long_one(&at_the_border), false),
-        ("names", five_with_a_long_name(), false),
+    for (what, (text, starts)) in [
+        ("lines", five_with_a_long_one(&line(b'l', LONG))),
+        ("the border", five_with_a_long_one(&at_the_border)),
+        ("names", five_with_a_long_name()),
     ] {
         let (bytes, reached) = Reached::new(text, &starts);
         let file: Arc<dyn Container> = if what == "names" {
@@ -665,10 +649,9 @@ fn a_place_is_not_held_while_waiting_for_a_turn() {
             lines_of(bytes)
         };
         file.index(&Cancel::new()).expect("it reads");
-        let passes = Passes::new();
-        let _workers = workers(&passes, 1);
-        let known = open(&passes, &file, "every", Every);
-        wait_until_done(&known);
+        for line in &*reached {
+            lock(&line.read).clear();
+        }
 
         let four_began = Signal::default();
         let maker = make(|record, out, _| {
@@ -676,22 +659,14 @@ fn a_place_is_not_held_while_waiting_for_a_turn() {
             let letter = *text.iter().find(|&&byte| byte != b'"').expect("a letter");
             let output = match letter {
                 b'a' => {
-                    // Their marks are from now on, and not from when they were looked for.
-                    four_began.wait_for(4, "the four");
-                    // The four then have their places, if they take them. If they do not,
-                    // there is nothing to see, so it goes on after a while.
+                    // A walk reads on behind 4 MiB with a place only, and before it can know
+                    // whether it has to wait. So the four have all places by then.
                     let have_read = |line: &Watched| line.reached() > BEFORE_A_PLACE;
-                    let started = Instant::now();
-                    while !reached.iter().all(have_read)
-                        && started.elapsed() < Duration::from_millis(500)
-                    {
-                        thread::sleep(Duration::from_millis(1));
-                    }
+                    wait_until("the four places", || reached.iter().all(have_read));
                     1
                 }
                 // One of these takes all the room there is before the first chunk is done.
                 b'c'..=b'f' => {
-                    lock(&reached[usize::from(letter - b'c')].read).clear();
                     four_began.add();
                     four_began.wait_for(4, "the four");
                     size(40 * MIB)
@@ -704,15 +679,7 @@ fn a_place_is_not_held_while_waiting_for_a_turn() {
         });
         let stream = Stopped::default();
         stream.goes_on.add();
-        let choice = if is_known {
-            Choice::Matching {
-                test: &Every,
-                known: Some(&known),
-            }
-        } else {
-            Choice::Every
-        };
-        let done = export(&file, choice, &maker, 6, &stream);
+        let done = export(&file, Choice::Every, &maker, 6, &stream);
         assert_eq!(done.expect("it is written").outputs, 10, "{what}");
         assert_eq!(stream.bytes.into_inner(), 160 * MIB + 6, "{what}");
     }

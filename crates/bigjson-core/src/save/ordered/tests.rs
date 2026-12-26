@@ -449,6 +449,67 @@ fn threads_that_wait_keep_no_memory() {
     }
 }
 
+/// Two threads that wait for room before a long record that is picked have no place. With one
+/// in its hands, the first of them could never go on: others can have all places.
+#[test]
+fn threads_that_wait_have_no_place() {
+    let long = "x".repeat(5 << 20);
+    let text = format!("x\n{long}\n").repeat(2);
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(text.into_bytes()), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    // It knows all of each chunk, so all records are picked.
+    let test = ByChunk::new(starts_with_x(), |container, chunk, how| {
+        answer(container, chunk, how, &*starts_with_x(), &|_| false).map(Some)
+    });
+    /// Fills all room with each record, and counts them.
+    struct Fills(AtomicUsize);
+    impl Maker for Fills {
+        fn needs_number(&self) -> bool {
+            false
+        }
+
+        fn make(
+            &self,
+            _record: &Candidate<'_>,
+            out: &mut Vec<u8>,
+            _cancel: &Cancel,
+        ) -> Result<Made, Error> {
+            out.resize(out.len() + (10 << 20), b'x');
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Made::Outputs(1))
+        }
+    }
+    let maker = Fills(AtomicUsize::new(0));
+    let cancel = Cancel::new();
+    let (desk, long) = (Desk::new(2, &cancel), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Matching {
+            test: &*test,
+            known: None,
+        },
+        maker: &maker,
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: false,
+    };
+    let places = thread::scope(|scope| {
+        let _ends = super::EndsThreads(&desk);
+        for _ in 0..2 {
+            scope.spawn(|| work.run());
+        }
+        // Both have made the outputs of their short record, and nobody writes them.
+        wait_for("both threads to wait", || {
+            maker.0.load(Ordering::SeqCst) == 2 && long.awake() == 0
+        });
+        long.taken()
+    });
+    assert_eq!(places, 0);
+}
+
 /// The text of a long record that is picked is read into the memory of its place.
 #[test]
 fn a_picked_record_has_the_memory_of_its_place() {
