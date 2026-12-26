@@ -9,6 +9,7 @@ use bigjson::prefs::Store;
 use bigjson::protocol::{Empty, ErrorCode, HistoryEntry, Prefs, PrefsSet, Theme};
 use bigjson::server::testing::{Clock, Gate, Hooks};
 use bigjson_core::limits::MESSAGE_MAX_BYTES;
+use bigjson_text::{filters, queries};
 use serde_json::{Value, json};
 use support::PATIENCE;
 use support::server::{OpenAtEnd, Place, wait_until};
@@ -328,7 +329,7 @@ fn a_filter_that_is_too_long_is_not_kept() {
     let too_long = PrefsSet::HistoryUse(format!("{longest}x"));
     let failure = store.set(too_long).expect_err("it is too long");
     assert_eq!(failure.code, ErrorCode::Filter);
-    assert_eq!(failure.message, "This filter is too long");
+    assert_eq!(failure.message, filters::TOO_LONG.as_str());
     // Not compared with `assert_eq`: its message would have both texts.
     assert!(history(folder.path(), &store) == [(longest, false)]);
 }
@@ -396,10 +397,7 @@ fn a_history_full_of_stars_takes_no_more() {
         .set(PrefsSet::HistoryUse("a".to_owned()))
         .expect_err("there is no room");
     assert_eq!(failure.code, ErrorCode::Filter);
-    assert_eq!(
-        failure.message,
-        "The filter history is full. Remove a starred filter first."
-    );
+    assert_eq!(failure.message, filters::HISTORY_FULL.as_str());
     let before = [("3", true), ("2", true), ("1", true), ("0", true)];
     assert_eq!(beginnings(&store.prefs().history), before);
     assert_eq!(beginnings(&open(folder.path()).prefs().history), before);
@@ -811,10 +809,7 @@ fn the_history_of_queries_has_its_limits() {
     let refusal = store.set(PrefsSet::QueryUse("a".to_owned()));
     let refusal = refusal.expect_err("there is no room");
     assert_eq!(refusal.code, ErrorCode::Query);
-    assert_eq!(
-        refusal.message,
-        "The query history is full. Remove a starred query first."
-    );
+    assert_eq!(refusal.message, queries::HISTORY_FULL.as_str());
     assert!(store.prefs() == before);
     assert!(open(folder.path()).prefs() == before);
     // One of them needs no more room, and the filters have their own.
@@ -832,7 +827,7 @@ fn a_query_that_is_too_long_is_refused() {
     let too_long = store.set(PrefsSet::QueryUse(format!("{longest}x")));
     let failure = too_long.expect_err("it is too long");
     assert_eq!(failure.code, ErrorCode::Query);
-    assert_eq!(failure.message, "This query is too long");
+    assert_eq!(failure.message, queries::TOO_LONG.as_str());
     assert!(queries(folder.path(), &store) == [(longest, false)]);
 }
 
@@ -961,16 +956,8 @@ fn a_full_history_refuses_and_says_so() {
     assert_eq!(both_in(&mut tab), full);
 
     for (key, code, message) in [
-        (
-            "historyUse",
-            "filter",
-            "The filter history is full. Remove a starred filter first.",
-        ),
-        (
-            "queryUse",
-            "query",
-            "The query history is full. Remove a starred query first.",
-        ),
+        ("historyUse", "filter", filters::HISTORY_FULL.as_str()),
+        ("queryUse", "query", queries::HISTORY_FULL.as_str()),
     ] {
         let id = tab.send("prefs.set", json!({ "key": key, "value": "a" }));
         let error = tab.answer(id);

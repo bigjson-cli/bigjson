@@ -1,5 +1,7 @@
 // The query language of the demo server, part 4: tree -> outputs of a record (Queries
 // reference, sections 5 to 10), and a whole export (sections 12 to 14).
+
+import * as queries from '../../texts/queries.ts';
 import type { Fields } from '../../transport.ts';
 import { FORMATS } from '../evaluate.ts';
 import { Refusal } from '../handler.ts';
@@ -872,9 +874,7 @@ function openWithoutQuery(format: ExportSettings['format']): OpenExport {
     return { columns: null, outputsOf, textOf: asArray };
   }
   // Whoever knows the profile makes a query of it first.
-  throw new QueryError(
-    'The fields of these records are not known. Write a query that ends in {…} with fixed names.',
-  );
+  throw new QueryError(queries.fieldsUnknown);
 }
 
 /** The value that stands for one that is not there. */

@@ -4,17 +4,33 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $, h } from '../src/dom.ts';
 import type { TabPlace } from '../src/files.ts';
+import * as helpDialog from '../src/texts/help_dialog.ts';
+import * as pending from '../src/texts/pending.ts';
 import { closePages, openPage, press } from './panels-page.ts';
 
 /** The tree in the sidebar is there only as far as the key goes. */
 const focusTree = vi.hoisted(() => vi.fn());
 vi.mock('../src/stagespanel.ts', () => ({ mountStagesPanel: () => ({ focus: focusTree }) }));
 
+/** What the panel of the pending changes does with the key is its own matter. */
+const save = vi.hoisted(() => vi.fn());
+vi.mock('../src/pending.ts', () => ({ mountPending: () => ({ save }) }));
+
 const [, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
 afterEach(closePages);
+afterEach(() => save.mockClear());
 
 const help = () => document.querySelector('dialog[aria-label="Keyboard shortcuts"]');
+/** The groups of the dialog, each with its keys and what they do. */
+const groups = () =>
+  [...(help()?.querySelectorAll('section') ?? [])].map((group) => ({
+    title: group.querySelector('h3')?.textContent,
+    keys: [...group.querySelectorAll('.shortcut')].map((row) => [
+      row.querySelector('kbd')?.textContent,
+      row.querySelector('span')?.textContent,
+    ]),
+  }));
 const browser = () => document.querySelector('dialog.browser');
 const goTo = () => document.querySelector('.goto');
 const closeAll = () => {
@@ -60,11 +76,23 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', 'Into the card of a field and back'],
     ]),
   );
-  expect(keys).toHaveLength(27);
-  const all = help()?.textContent ?? '';
-  for (const later of ['Save', 'Undo', 'Redo', 'Edit']) {
-    expect(all).not.toContain(later);
-  }
+  expect(keys).toHaveLength(40);
+  expect(groups().map(({ title }) => title)).toEqual(['Filter', 'Move', 'Fold', helpDialog.edit, 'General']);
+  expect(groups()[1]?.keys).toContainEqual(['. ,', helpDialog.nextValue]);
+  expect(groups()[2]?.keys).toContainEqual(['Shift →', helpDialog.unfoldRecord]);
+  expect(groups()[4]?.keys).toContainEqual(['Shift Enter', helpDialog.addWithAnd]);
+  expect(groups()[3]?.keys).toEqual([
+    ['Enter', helpDialog.editCurrent],
+    [helpDialog.doubleClick, helpDialog.editValue],
+    ['Enter', helpDialog.applyValue],
+    ['Esc', helpDialog.leaveValue],
+    ['Ctrl Enter', helpDialog.applyRecord],
+    ['Esc', helpDialog.leaveRecord],
+    ['Ctrl Z', pending.undo],
+    ['Ctrl Shift Z', pending.redo],
+    ['Ctrl Y', pending.redo],
+    ['Ctrl S', pending.save],
+  ]);
 });
 
 it('global keys', async () => {
@@ -196,4 +224,101 @@ it('the keys of stages', async () => {
   await session.close(session.files[0] as never);
   for (const name of ['n', 't']) expect(key(name)).toBe(false);
   expect(calls()).toEqual([2, 2]);
+});
+
+/** Presses a key, and says whether it was taken from the browser. */
+const isTaken = (name: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
+  const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+const [ctrl, shift] = [{ ctrlKey: true }, { ctrlKey: true, shiftKey: true }];
+
+/** A page with an open file, and what is called of its changes. */
+async function editing() {
+  const { session } = await openPage({ samples: [orders] });
+  const undo = vi.spyOn(session.changes, 'undo').mockResolvedValue();
+  const redo = vi.spyOn(session.changes, 'redo').mockResolvedValue();
+  const calls = () => [save, undo, redo].map(({ mock }) => mock.calls.length);
+  return { session, calls };
+}
+
+it('save works while typing', async () => {
+  const { session, calls } = await editing();
+  const area = h('textarea');
+  document.body.append(area);
+  let times = 0;
+  for (const target of [$('query'), area, document.body]) {
+    expect(isTaken('s', ctrl, target)).toBe(true);
+    times += 1;
+    expect(calls()).toEqual([times, 0, 0]);
+  }
+  expect(isTaken('s', { metaKey: true })).toBe(true);
+  // With Caps Lock.
+  expect(isTaken('S', ctrl)).toBe(true);
+  expect(calls()).toEqual([5, 0, 0]);
+  // Another key of the browser, and a letter of some keyboards.
+  expect(isTaken('S', shift)).toBe(false);
+  expect(isTaken('s', { ...ctrl, altKey: true })).toBe(false);
+  expect(isTaken('s')).toBe(false);
+  expect(calls()).toEqual([5, 0, 0]);
+  // Without a file too, the browser would save the page.
+  await session.close(session.files[0] as never);
+  expect(isTaken('s', ctrl)).toBe(true);
+});
+
+it('undo belongs to the field while typing', async () => {
+  const { calls } = await editing();
+  const keys = [['z', ctrl] as const, ['Z', shift] as const, ['y', ctrl] as const];
+  const area = h('textarea');
+  document.body.append(area);
+  for (const field of [$('query'), area]) {
+    for (const [name, init] of keys) expect(isTaken(name, init, field)).toBe(false);
+  }
+  expect(calls()).toEqual([0, 0, 0]);
+  expect(isTaken('z', ctrl)).toBe(true);
+  expect(isTaken('z', { metaKey: true })).toBe(true);
+  expect(isTaken('Z', ctrl)).toBe(true); // with Caps Lock
+  expect(calls()).toEqual([0, 3, 0]);
+});
+
+it('redo has two keys', async () => {
+  const { session, calls } = await editing();
+  expect(isTaken('Z', shift)).toBe(true);
+  expect(isTaken('z', { metaKey: true, shiftKey: true })).toBe(true);
+  expect(isTaken('y', ctrl)).toBe(true);
+  expect(calls()).toEqual([0, 0, 3]);
+  expect(isTaken('Y', shift)).toBe(false);
+  for (const name of ['z', 'y']) {
+    expect(isTaken(name)).toBe(false);
+    expect(isTaken(name, { ...ctrl, altKey: true })).toBe(false);
+  }
+  await session.close(session.files[0] as never);
+  for (const name of ['z', 'y']) expect(isTaken(name, ctrl)).toBe(false);
+  expect(calls()).toEqual([0, 0, 3]);
+});
+
+it('a dialog keeps its keys', async () => {
+  const { calls } = await editing();
+  $('show-help').click();
+  const keys = [['s', ctrl] as const, ['z', ctrl] as const, ['Z', shift] as const, ['y', ctrl] as const];
+  for (const [name, init] of keys) expect(isTaken(name, init)).toBe(false);
+  expect(calls()).toEqual([0, 0, 0]);
+  closeAll();
+  for (const [name, init] of keys) expect(isTaken(name, init)).toBe(true);
+  expect(calls()).toEqual([1, 1, 2]);
+});
+
+it('read-only has no keys of editing', async () => {
+  const { session, calls } = await editing();
+  vi.spyOn(session, 'readOnly', 'get').mockReturnValue(true);
+  // The browser would save the page.
+  expect(isTaken('s', ctrl)).toBe(true);
+  expect(isTaken('s', ctrl, $('query'))).toBe(true);
+  expect(isTaken('z', ctrl)).toBe(false);
+  expect(isTaken('Z', shift)).toBe(false);
+  expect(isTaken('y', ctrl)).toBe(false);
+  expect(calls()).toEqual([0, 0, 0]);
+  $('show-help').click();
+  expect(groups().map(({ title }) => title)).toEqual(['Filter', 'Move', 'Fold', 'General']);
 });

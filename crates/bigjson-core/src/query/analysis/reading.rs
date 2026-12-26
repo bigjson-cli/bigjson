@@ -9,6 +9,8 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
+use bigjson_text::Text;
+
 use super::super::lexer::{Bad, Lexeme, Lexical, Mistake, tokens, tokens_before};
 use super::super::parser::parse;
 use super::super::{Query, QueryError, compile};
@@ -44,7 +46,7 @@ pub(super) fn read(text: &str) -> Reading {
             && let Lexical::Bad(Bad { mistake, .. }) = &mut tokens[at].kind
             && (mistake.start, mistake.end) == (pattern.start, pattern.end)
         {
-            mistake.message.clone_from(message);
+            mistake.message = message.clone();
         }
     }
     // The first bad token is the error, so nobody needs to cut the text once more.
@@ -69,7 +71,7 @@ struct Known {
     /// Behind the second slash.
     flags: usize,
     end: usize,
-    message: Option<String>,
+    message: Option<Text>,
 }
 
 /// Looks at the patterns of a text up to the first bad one, as the reader does. New ones are
@@ -110,7 +112,7 @@ fn check_patterns(text: &str) -> Vec<Known> {
 }
 
 /// A pattern with its slashes and flags, and what is wrong with it.
-type Checked = (String, Option<String>);
+type Checked = (String, Option<Text>);
 
 /// The patterns that were looked at last, the newest at the end.
 static REMEMBERED: Mutex<Remembered> = Mutex::new(Remembered {
@@ -126,7 +128,7 @@ struct Remembered {
 
 impl Remembered {
     /// What is known of a pattern. It becomes the newest one.
-    fn find(&mut self, literal: &str) -> Option<Option<String>> {
+    fn find(&mut self, literal: &str) -> Option<Option<Text>> {
         let at = self.all.iter().rposition(|(known, _)| known == literal)?;
         let checked = self.all.remove(at)?;
         let message = checked.1.clone();
@@ -147,11 +149,11 @@ impl Remembered {
 }
 
 fn size((literal, message): &Checked) -> usize {
-    literal.len() + message.as_ref().map_or(0, String::len)
+    literal.len() + message.as_ref().map_or(0, |message| message.as_str().len())
 }
 
 /// What is wrong with a pattern. It is compiled only when nobody remembers it.
-fn check(literal: &str, source: &str, flags: &str) -> Option<String> {
+fn check(literal: &str, source: &str, flags: &str) -> Option<Text> {
     let remembered = || REMEMBERED.lock().unwrap_or_else(PoisonError::into_inner);
     let known = remembered().find(literal);
     if let Some(message) = known {

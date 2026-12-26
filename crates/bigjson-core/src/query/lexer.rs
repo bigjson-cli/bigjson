@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use bigjson_text::{Text, queries};
 use regex::Regex;
 
 use super::hint::is_keyword;
@@ -64,7 +65,7 @@ pub(super) struct Bad {
 /// A mistake in a text, in bytes.
 #[derive(Clone, Debug)]
 pub(super) struct Mistake {
-    pub(super) message: String,
+    pub(super) message: Text,
     pub(super) start: usize,
     pub(super) end: usize,
 }
@@ -224,7 +225,7 @@ impl<'a> Lexer<'a> {
         if let Some(first) = outermost {
             self.at = self.tokens[first].start;
             self.tokens.truncate(first);
-            self.push_open("Missing closing \"`\"");
+            self.push_open(queries::MISSING_BACKQUOTE.clone());
         }
     }
 
@@ -254,18 +255,13 @@ impl<'a> Lexer<'a> {
     }
 
     /// Adds a literal that cannot be read. The mistake is the whole of it.
-    fn push_bad(&mut self, length: usize, message: impl Into<String>) {
+    fn push_bad(&mut self, length: usize, message: Text) {
         self.push_bad_part(length, message, (self.at, self.at + length));
     }
 
-    fn push_bad_part(
-        &mut self,
-        length: usize,
-        message: impl Into<String>,
-        (start, end): (usize, usize),
-    ) {
+    fn push_bad_part(&mut self, length: usize, message: Text, (start, end): (usize, usize)) {
         let mistake = Mistake {
-            message: message.into(),
+            message,
             start,
             end,
         };
@@ -278,9 +274,9 @@ impl<'a> Lexer<'a> {
     }
 
     /// Adds all the rest as something that is never closed.
-    fn push_open(&mut self, message: &str) {
+    fn push_open(&mut self, message: Text) {
         let mistake = Mistake {
-            message: message.to_owned(),
+            message,
             start: self.at,
             end: self.text.len(),
         };
@@ -305,7 +301,7 @@ impl<'a> Lexer<'a> {
             }
             '/' if rest.starts_with("/*") => match rest[2..].find("*/") {
                 Some(length) => self.push(length + "/**/".len(), Lexical::Comment),
-                None => self.push_open("Missing closing \"*/\""),
+                None => self.push_open(queries::MISSING_COMMENT_END.clone()),
             },
             '/' if !self.ends_a_value => self.read_pattern(),
             '0'..='9' => self.read_number(),
@@ -329,10 +325,10 @@ impl<'a> Lexer<'a> {
                 Err(escape) => self.push_bad_escape(at + 1, 1, escape),
             },
             TextEnd::Line(at) => {
-                let message = "A text in quotes ends with its line. Write \\n, or use backquotes";
+                let message = queries::TEXT_ENDS_WITH_LINE.clone();
                 self.push_bad(at, message);
             }
-            TextEnd::Nowhere => self.push_open("Missing closing quote"),
+            TextEnd::Nowhere => self.push_open(queries::MISSING_QUOTE.clone()),
         }
     }
 
@@ -340,7 +336,7 @@ impl<'a> Lexer<'a> {
     fn push_bad_escape(&mut self, length: usize, before: usize, escape: (usize, usize)) {
         let from = self.at + before;
         let place = (from + escape.0, from + escape.1);
-        self.push_bad_part(length, "This text has an escape that is not known", place);
+        self.push_bad_part(length, queries::UNKNOWN_ESCAPE.clone(), place);
     }
 
     /// The characters of a template up to its end or the next `${`, and that `${`.
@@ -396,7 +392,7 @@ impl<'a> Lexer<'a> {
     fn read_pattern(&mut self) {
         let rest = self.rest();
         let Some(body) = pattern_length(rest) else {
-            self.push_open("Missing closing \"/\"");
+            self.push_open(queries::MISSING_SLASH.clone());
             return;
         };
         let flags = rest[body..].bytes();
@@ -407,12 +403,10 @@ impl<'a> Lexer<'a> {
             return;
         }
         let read = if self.patterns > QUERY_PATTERNS_MAX {
-            Err(format!(
-                "This query has more than {QUERY_PATTERNS_MAX} regular expressions"
-            ))
+            Err(queries::too_many_patterns(QUERY_PATTERNS_MAX as u64))
         } else if (body - 2) as u64 > QUERY_PATTERN_MAX_BYTES {
             // To read such a one can take more than a gigabyte.
-            Err("This regular expression is too large".to_owned())
+            Err(queries::PATTERN_TOO_LARGE.clone())
         } else {
             Pattern::new(&rest[1..body - 1], &rest[body..length])
         };
@@ -432,7 +426,7 @@ impl<'a> Lexer<'a> {
         let number = NUMBER.find(rest).map_or("", |number| number.as_str());
         if let Some(more) = NUMBER_RUN.find(&rest[number.len()..]) {
             let run = &rest[..number.len() + more.len()];
-            let message = format!("\"{run}\" is not a number. Write it as JSON does: 1, 0.5, 1e3");
+            let message = queries::not_a_number(run);
             self.push_bad(run.len(), message);
             return;
         }
@@ -440,10 +434,7 @@ impl<'a> Lexer<'a> {
         if value.as_double().is_finite() {
             self.push(number.len(), Lexical::Number(value));
         } else {
-            self.push_bad(
-                number.len(),
-                format!("\"{number}\" is too large for a number"),
-            );
+            self.push_bad(number.len(), queries::number_too_large(number));
         }
     }
 
@@ -455,7 +446,7 @@ impl<'a> Lexer<'a> {
         else {
             let bad = Bad {
                 mistake: Mistake {
-                    message: format!("Unexpected \"{first}\""),
+                    message: queries::unexpected(first),
                     start: self.at,
                     end: self.at + first.len_utf8(),
                 },
@@ -638,6 +629,8 @@ fn code(text: &str) -> Result<(u32, usize), usize> {
 mod tests {
     use proptest::prelude::*;
 
+    use bigjson_text::filters;
+
     use super::*;
 
     /// A token as `kind:text`, with the value where it differs from the text.
@@ -678,7 +671,7 @@ mod tests {
     /// The message and the place of the first mistake.
     fn mistake(text: &str) -> (String, usize, usize) {
         let mistake = Mistake::first(&tokens(text)).unwrap_or_else(|| panic!("{text} is right"));
-        (mistake.message, mistake.start, mistake.end)
+        (String::from(mistake.message), mistake.start, mistake.end)
     }
 
     #[test]
@@ -698,7 +691,7 @@ mod tests {
             ("(a).0", "symbol:( word:a symbol:) symbol:. number:0=0"),
             (
                 "in .5",
-                "word:in bad:.5|.5|\".5\" is not a number. Write it as JSON does: 1, 0.5, 1e3",
+                &format!("word:in bad:.5|.5|{}", queries::not_a_number(".5")),
             ),
             ("[...5]", "symbol:[ symbol:... number:5=5 symbol:]"),
             // Texts and templates.
@@ -726,7 +719,10 @@ mod tests {
             ),
             (
                 "a+++b-->=>>/=",
-                "word:a symbol:++ symbol:+ word:b symbol:-- symbol:>= symbol:>> bad:/=|/=|Missing closing \"/\"",
+                &format!(
+                    "word:a symbol:++ symbol:+ word:b symbol:-- symbol:>= symbol:>> bad:/=|/=|{}",
+                    queries::MISSING_SLASH.as_str()
+                ),
             ),
         ] {
             assert_eq!(all(text, &tokens(text)), expected, "{text}");
@@ -841,7 +837,7 @@ mod tests {
                 assert_eq!(*value, format!("a{expected}b"), "{text}");
             }
         }
-        let bad = "This text has an escape that is not known";
+        let bad = queries::UNKNOWN_ESCAPE.clone();
         for (escape, length) in [
             (r"\u{110000}", 10),
             (r"\u{99999999999999999999}", 24),
@@ -865,7 +861,7 @@ mod tests {
                 let start = before.len();
                 assert_eq!(
                     mistake(&text),
-                    (bad.to_owned(), start, start + length),
+                    (bad.to_string(), start, start + length),
                     "{text}"
                 );
             }
@@ -874,61 +870,70 @@ mod tests {
 
     #[test]
     fn what_cannot_be_read_has_its_place() {
-        let line = "A text in quotes ends with its line. Write \\n, or use backquotes";
+        let line = queries::TEXT_ENDS_WITH_LINE.clone();
         for (text, message, place, last) in [
-            ("a \"b' c ", "Missing closing quote", "\"b' c ", None),
-            ("a 'b\\' ", "Missing closing quote", "'b\\' ", None),
-            ("a \"b\\", "Missing closing quote", "\"b\\", None),
+            ("a \"b' c ", queries::MISSING_QUOTE.clone(), "\"b' c ", None),
+            ("a 'b\\' ", queries::MISSING_QUOTE.clone(), "'b\\' ", None),
+            ("a \"b\\", queries::MISSING_QUOTE.clone(), "\"b\\", None),
             (
                 "a `b${\"c\"} ",
-                "Missing closing \"`\"",
+                queries::MISSING_BACKQUOTE.clone(),
                 "`b${\"c\"} ",
                 None,
             ),
             // The outermost one, and whatever is wrong in it.
             (
                 "`a${`b` + # + \"c} ",
-                "Missing closing \"`\"",
+                queries::MISSING_BACKQUOTE.clone(),
                 "`a${`b` + # + \"c} ",
                 None,
             ),
-            ("a + /b[/] ", "Missing closing \"/\"", "/b[/] ", None),
-            ("a /* b / ", "Missing closing \"*/\"", "/* b / ", None),
-            ("/*/", "Missing closing \"*/\"", "/*/", None),
-            ("\"a\nb", line, "\"a", Some("word:b")),
-            ("'a\r\nb", line, "'a", Some("word:b")),
-            ("\"a\\\r\nb", line, "\"a\\", Some("word:b")),
+            ("a + /b[/] ", queries::MISSING_SLASH.clone(), "/b[/] ", None),
+            (
+                "a /* b / ",
+                queries::MISSING_COMMENT_END.clone(),
+                "/* b / ",
+                None,
+            ),
+            ("/*/", queries::MISSING_COMMENT_END.clone(), "/*/", None),
+            ("\"a\nb", line.clone(), "\"a", Some("word:b")),
+            ("'a\r\nb", line.clone(), "'a", Some("word:b")),
+            ("\"a\\\r\nb", line.clone(), "\"a\\", Some("word:b")),
             (
                 "/(/ / b",
-                "This regular expression is not valid",
+                filters::PATTERN_NOT_VALID.clone(),
                 "/(/",
                 Some("word:b"),
             ),
             (
                 "1.x5 / b",
-                "\"1.x5\" is not a number. Write it as JSON does: 1, 0.5, 1e3",
+                queries::not_a_number("1.x5"),
                 "1.x5",
                 Some("word:b"),
             ),
-            (
-                "1é b",
-                "\"1é\" is not a number. Write it as JSON does: 1, 0.5, 1e3",
-                "1é",
-                Some("word:b"),
-            ),
+            ("1é b", queries::not_a_number("1é"), "1é", Some("word:b")),
             (
                 "1e999 b",
-                "\"1e999\" is too large for a number",
+                queries::number_too_large("1e999"),
                 "1e999",
                 Some("word:b"),
             ),
-            ("#b", "Unexpected \"#\"", "#", Some("word:b")),
-            ("\\b", "Unexpected \"\\\"", "\\", Some("word:b")),
-            ("\u{1}b", "Unexpected \"\u{1}\"", "\u{1}", Some("word:b")),
-            ("😀b", "Unexpected \"😀\"", "😀", Some("word:b")),
+            ("#b", queries::unexpected("#"), "#", Some("word:b")),
+            ("\\b", queries::unexpected("\\"), "\\", Some("word:b")),
+            (
+                "\u{1}b",
+                queries::unexpected("\u{1}"),
+                "\u{1}",
+                Some("word:b"),
+            ),
+            ("😀b", queries::unexpected("😀"), "😀", Some("word:b")),
         ] {
             let (found, start, end) = mistake(text);
-            assert_eq!((&*found, &text[start..end]), (message, place), "{text}");
+            assert_eq!(
+                (&*found, &text[start..end]),
+                (message.as_str(), place),
+                "{text}"
+            );
             let tokens = tokens(text);
             let behind = tokens.last().map(|token| shown(text, token));
             let behind = behind.filter(|last| !last.starts_with("bad:"));
@@ -938,7 +943,7 @@ mod tests {
         let patterns = patterns.replace(' ', ",");
         assert!(Mistake::first(&tokens(&patterns)).is_none());
         let (message, start, end) = mistake(&format!("{patterns}/b/i"));
-        assert_eq!(message, "This query has more than 16 regular expressions");
+        assert_eq!(message, queries::too_many_patterns(16).to_string());
         assert_eq!((start, end), (patterns.len(), patterns.len() + 4));
     }
 
@@ -948,7 +953,7 @@ mod tests {
         // Bytes: an `é` has two.
         let longest = format!("/{}/i", "é".repeat(4_096));
         assert!(Mistake::first(&tokens(&longest)).is_none());
-        let too_large = "This regular expression is too large".to_owned();
+        let too_large = queries::PATTERN_TOO_LARGE.to_string();
         for pattern in [
             format!("/{}a/i", "é".repeat(4_096)),
             // Not looked at, so nothing else that is wrong is told.
@@ -966,14 +971,17 @@ mod tests {
         let text = "/a/, /(/, /b/, /(/g, `${/c/}`, /d/";
         assert_eq!(
             all(text, &tokens(text)),
-            "pattern:/a/ symbol:, bad:/(/|/(/|This regular expression is not valid symbol:, \
-             left:/b/ symbol:, left:/(/g symbol:, characters:` symbol:${ left:/c/ symbol:} \
-             characters:` symbol:, left:/d/"
+            format!(
+                "pattern:/a/ symbol:, bad:/(/|/(/|{} symbol:, left:/b/ symbol:, left:/(/g \
+                 symbol:, characters:` symbol:${{ left:/c/ symbol:}} characters:` symbol:, \
+                 left:/d/",
+                filters::PATTERN_NOT_VALID.as_str()
+            )
         );
         // Another mistake stops nothing: there the rest still gets its colours.
         assert_eq!(
             all("# /a/", &tokens("# /a/")),
-            "bad:#|#|Unexpected \"#\" pattern:/a/"
+            format!("bad:#|#|{} pattern:/a/", queries::unexpected("#"))
         );
     }
 

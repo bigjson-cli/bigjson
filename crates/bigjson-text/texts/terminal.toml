@@ -11,3 +11,246 @@ text = "Port {port:plain} is in use. Choose another with --port."
 [nothing_piped]
 kind = "error"
 text = "Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe"
+
+[no_token]
+kind = "error"
+text = "Open the link that bigjson printed in the terminal."
+
+[not_from_page]
+kind = "error"
+text = "This request does not come from the page of bigjson, so it is refused."
+
+[no_page]
+kind = "error"
+text = 'This bigjson was built without its page. Run "npm ci" and "npm run build" in web/, then build again.'
+
+[server_stopped]
+kind = "error"
+text = "bigjson has stopped."
+
+[not_possible]
+kind = "error"
+text = "This is not possible here."
+
+[nothing_here]
+kind = "error"
+text = "There is nothing here."
+
+[no_current_folder]
+kind = "error"
+code = "internal"
+text = "The current folder cannot be used: {error:system}"
+
+[no_home_folder]
+kind = "error"
+code = "internal"
+text = "Your home folder cannot be found"
+
+[secret_unusable]
+kind = "error"
+code = "internal"
+text = "The secret for your sessions, {path}, cannot be used: {reason:system}"
+
+[secret_damaged]
+kind = "reason"
+text = "it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else."
+
+[cache_not_emptied]
+kind = "error"
+code = "internal"
+text = "The cache cannot be emptied: {error:system}"
+
+[folder_left_as_is]
+kind = "reason"
+text = "{path} is not a folder but a link or a file, so it is left as it is"
+
+[left_alone]
+kind = "warning"
+text = "{path} is {kind:text}, so {effect:text}."
+
+[a_link]
+kind = "part"
+text = "a link"
+
+[not_a_folder]
+kind = "part"
+text = "not a folder"
+
+[not_emptied]
+kind = "part"
+text = "--clear-cache does not empty it"
+
+[no_copies]
+kind = "part"
+text = "nothing in it is used or deleted, and dropped files cannot be copied"
+
+[no_downloads]
+kind = "part"
+text = "nothing in it is used or deleted, and exports cannot be downloaded"
+
+[about]
+kind = "help"
+text = "View, filter and edit very large JSON and JSONL files in the browser"
+
+[after_help]
+kind = "help"
+text = "bigjson export writes records to a file or to standard output. See bigjson export --help."
+
+[help_host]
+kind = "help"
+text = "Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files"
+
+[help_no_open]
+kind = "help"
+text = "Do not open the browser"
+
+[help_read_only]
+kind = "help"
+text = "No editing and no saving"
+
+[help_root]
+kind = "help"
+text = "Limit file access to this folder. Can be given more than once"
+
+[help_kind_of_files]
+kind = "help"
+text = "Treat the given files as this kind"
+
+[help_no_cache]
+kind = "help"
+text = "Do not read or write the index cache"
+
+[help_clear_cache]
+kind = "help"
+text = "Empty the cache folder first"
+
+[help_session]
+kind = "help"
+text = "Open this session, or make it. It remembers the files, their filters, places and indexes. Files that are given too are added to it"
+
+[help_session_dir]
+kind = "help"
+text = "Keep the sessions in this folder instead of your data folder"
+
+[help_sessions]
+kind = "help"
+text = "List the sessions and exit"
+
+[help_verbose]
+kind = "help"
+text = "Log what the server does to the terminal, never the content of records"
+
+[export_about]
+kind = "help"
+text = "Write the records of a file, or what a query makes of them, without the browser"
+
+[help_file]
+kind = "help"
+text = "The file to read, or - for standard input. That is first copied to the disk, to its end, and the copy is deleted when the command ends. One line alone is read as a document: for a log, give --as jsonl"
+
+[help_filter]
+kind = "help"
+text = "Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT"
+
+[help_query]
+kind = "help"
+text = "Write what this query makes of the records, such as '$.map(r => ({{id: r.id}}))'. Without a query they are written as they are"
+
+[help_query_file]
+kind = "help"
+text = "Read the query from this file"
+
+[help_format]
+kind = "help"
+text = "Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl"
+
+[help_missing]
+kind = "help"
+text = "What stands for a value that is not there: omit leaves it out, and any JSON is written in its place, such as null or '\"-\"'"
+
+[help_no_guard]
+kind = "help"
+text = "Do not put a ' before texts that begin with =, +, - or @. Spreadsheets run such cells of a table as formulas"
+
+[help_excel]
+kind = "help"
+text = "Begin a table with the mark that Excel needs to read UTF-8"
+
+[help_in]
+kind = "help"
+text = "Export this list inside a JSON document, not its top, such as data.orders"
+
+[help_out]
+kind = "help"
+text = "Write to this file instead of standard output"
+
+[help_overwrite]
+kind = "help"
+text = "Replace the file of --out if it exists"
+
+[help_kind_of_file]
+kind = "help"
+text = "Treat the file as this kind"
+
+[help_input_data]
+kind = "help"
+text = "JSON or JSONL to show"
+
+[help_input_paths]
+kind = "help"
+text = "A list of files to open, one path on each line"
+
+[help_input_paths0]
+kind = "help"
+text = "The same with a zero byte after each path, as from `find -print0`"
+
+[help_files]
+kind = "help"
+text = "Files to open. For a folder, the file dialog opens there"
+
+[help_from_file]
+kind = "help"
+text = 'Open the files that this JSON file names: ["a.json", "logs/b.jsonl"]. Relative paths count from its folder. An entry can also be {{"path": "a.log", "as": "jsonl"}}. Can be given more than once'
+
+[help_from_dir]
+kind = "help"
+text = "Open the JSON and JSONL files in this folder. Can be given more than once"
+
+[help_recursive]
+kind = "help"
+text = "With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links"
+
+[help_from_pipe]
+kind = "help"
+text = "Read what is piped into bigjson. Data is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open"
+
+[help_yes]
+kind = "help"
+text = "Open more than 100 files from --from-file, --from-dir and --from-pipe"
+
+[missing_wants]
+kind = "error"
+text = "give omit or JSON, such as null"
+
+[missing_none]
+kind = "error"
+text = "a value is required for '--missing <omit|JSON>' but none was supplied"
+
+[joined_to_option]
+kind = "hint"
+text = "a text that begins with - is joined to its option: {option}='…'"
+
+[not_yet]
+kind = "error"
+code = "internal"
+text = "This version of bigjson cannot do this yet."
+
+[read_only]
+kind = "error"
+code = "read_only"
+text = "bigjson was started with --read-only, so nothing can be changed"
+
+[message_unreadable]
+kind = "error"
+code = "bad_request"
+text = "The message cannot be read: {reason:system}"

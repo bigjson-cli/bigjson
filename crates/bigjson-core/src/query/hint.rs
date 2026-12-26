@@ -209,9 +209,12 @@ pub(super) fn is_kept(word: &str) -> bool {
     ) || is_group(word)
 }
 
-/// ` Did you mean "trim"?` when a known word is close, otherwise nothing (Conditions
-/// reference, section 12.3).
-pub(super) fn hint<'a>(word: &str, known: impl Iterator<Item = &'a str> + Clone) -> String {
+/// The word of ` Did you mean "trim"?` when a known one is close, otherwise `None`
+/// (Conditions reference, section 12.3).
+pub(super) fn hint<'a>(
+    word: &str,
+    known: impl Iterator<Item = &'a str> + Clone,
+) -> Option<&'a str> {
     let word: Vec<char> = word.to_lowercase().chars().collect();
     let lower = |name: &str| -> Vec<char> { name.to_lowercase().chars().collect() };
     let mut nearest = None;
@@ -224,13 +227,10 @@ pub(super) fn hint<'a>(word: &str, known: impl Iterator<Item = &'a str> + Clone)
         }
     }
     let close = nearest.filter(|(distance, name)| *distance < name.chars().count());
-    close
-        .map(|(_, name)| name)
-        .or_else(|| {
-            let mut known = known;
-            known.find(|name| name.chars().count() > 2 && word.starts_with(&lower(name)))
-        })
-        .map_or_else(String::new, |name| format!(" Did you mean \"{name}\"?"))
+    close.map(|(_, name)| name).or_else(|| {
+        let mut known = known;
+        known.find(|name| name.chars().count() > 2 && word.starts_with(&lower(name)))
+    })
 }
 
 /// How many characters must be put in, taken out or replaced to turn one word into the
@@ -305,10 +305,7 @@ mod tests {
             ("a", &[], ""),
             (&longer, &[&long], &long),
         ] {
-            let expected = match expected {
-                "" => String::new(),
-                name => format!(" Did you mean \"{name}\"?"),
-            };
+            let expected = Some(expected).filter(|name| !name.is_empty());
             assert_eq!(hint(word, known.iter().copied()), expected, "{known:?}");
         }
     }

@@ -188,7 +188,7 @@ fn said(code: ErrorCode, message: &str) -> (ErrorCode, String) {
 }
 
 fn is_gone() -> (ErrorCode, String) {
-    said(ErrorCode::StageRefused, "This stage is no longer there")
+    said(ErrorCode::StageRefused, texts::GONE.as_str())
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn a_stage_and_its_rest_have_one_filter() {
         let expected = expected.map(|(id, text)| (id, text.to_owned()));
         assert_eq!(one.texts(), expected);
     }
-    let there = "There is a stage with this filter already";
+    let there = texts::SAME_FILTER.as_str();
     let there = said(ErrorCode::StageRefused, there);
     for (id, text) in [(1, "z"), (2, " z"), (1, "y"), (4, "c"), (5, "z")] {
         assert_eq!(one.refuses(edit(id, text)), there, "{id} {text}");
@@ -302,7 +302,7 @@ fn names_are_checked() {
         assert!(!one.does(rename(1, given)), "{given:?}");
     }
     assert!(one.does(rename(1, Some("errors"))));
-    let bad = said(ErrorCode::BadName, "A name has 1 to 64 characters");
+    let bad = said(ErrorCode::BadName, texts::name_length(64).as_str());
     for given in [&*format!("{longest}a"), "a\nb", "a\u{7f}"] {
         assert_eq!(one.refuses(rename(1, Some(given))), bad, "{given:?}");
     }
@@ -317,15 +317,15 @@ fn the_limits_hold() {
     for depth in 0..20 {
         assert_eq!(one.adds(add((depth > 0).then_some(depth), "a")), depth + 1);
     }
-    let too_deep = said(ErrorCode::StageRefused, "A chain has at most 20 stages");
+    let too_deep = said(ErrorCode::StageRefused, texts::chain_too_deep(20).as_str());
     assert_eq!(one.refuses(add(Some(20), "a")), too_deep);
     assert_eq!(one.adds(add_rest(Some(19), "a")), 21);
 
     for number in 22..=500 {
         assert_eq!(one.adds(add(None, &format!("a == {number}"))), number);
     }
-    let too_many = "A list has at most 500 stages. Delete some first.";
-    let too_many = said(ErrorCode::StageRefused, too_many);
+    let too_many = texts::too_many_stages(500);
+    let too_many = said(ErrorCode::StageRefused, too_many.as_str());
     assert_eq!(one.refuses(add(None, "b")), too_many);
     // One that is there is found all the same.
     let there = one.change(add(None, "a == 500")).expect("it is there");
@@ -337,7 +337,7 @@ fn the_limits_hold() {
 #[test]
 fn the_filters_and_names_of_a_tree_have_a_limit() {
     let most = usize::try_from(STAGE_TEXTS_MAX_BYTES).expect("it fits");
-    let too_long = "The filters of these stages are too long together. Delete some stages first.";
+    let too_long = texts::FILTERS_TOO_LONG.as_str();
     let too_long = said(ErrorCode::StageRefused, too_long);
     let text = |length: usize| "a".repeat(length);
     let half = most / 2;
@@ -380,7 +380,7 @@ fn a_stage_that_is_gone() {
             assert_eq!(one.refuses(change), is_gone(), "{id}");
         }
     }
-    let blank = said(ErrorCode::Filter, "A stage needs a filter");
+    let blank = said(ErrorCode::Filter, texts::NEEDS_FILTER.as_str());
     for change in [add(None, ""), add(Some(1), " \t"), edit(1, "\u{feff}")] {
         assert_eq!(one.refuses(change), blank);
     }
@@ -554,7 +554,7 @@ fn a_huge_tree_costs_little() {
 #[test]
 fn the_last_id_of_all_is_no_overflow() {
     let mut one = One::with(vec![stage(u32::MAX, "a"), stage(1, "b")]);
-    let none = "This list cannot have more stages. Close the file and open it again.";
+    let none = texts::NO_MORE_IDS.as_str();
     let none = said(ErrorCode::StageRefused, none);
     assert_eq!(one.refuses(add(None, "c")), none);
     assert!(one.does(edit(u32::MAX, "c")));
@@ -726,8 +726,8 @@ fn a_file_has_so_many_trees() {
             .change(FILE, &name(number), add(None, "a"))
             .expect("it is added");
     }
-    let full = "A file has at most 100 lists with stages. Delete the stages of some first.";
-    let full = said(ErrorCode::StageRefused, full);
+    let full = texts::too_many_lists(100);
+    let full = said(ErrorCode::StageRefused, full.as_str());
     let refused = trees.change(FILE, &list("new"), add(None, "a"));
     assert_eq!(refused.map_err(say), Err(full));
     assert_eq!(trees.get(FILE, &list("new")), None);
@@ -753,7 +753,7 @@ fn a_file_has_so_many_trees() {
             .change(FILE, &name(number), delete(last))
             .expect("it is there");
     }
-    let more = "This file cannot have stages in more lists. Close it and open it again.";
+    let more = texts::NO_MORE_LISTS.as_str();
     let refused = trees.change(FILE, &list("new"), add(None, "a"));
     assert_eq!(
         refused.map_err(say),

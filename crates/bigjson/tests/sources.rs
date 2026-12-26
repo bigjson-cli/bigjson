@@ -8,6 +8,7 @@ use std::fs;
 use bigjson::browse::shown_path;
 use bigjson::server::StartError;
 use bigjson::server::testing::{Gate, Hooks, lists_told};
+use bigjson_text::paths;
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server};
@@ -185,45 +186,45 @@ fn the_kind_of_an_entry_wins() {
 }
 
 /// The options, and what the message about them holds.
-const FAULTS: [(&[&str], &str); 13] = [
-    (&["--from-file", "none.json"], "No file at none.json"),
-    (
-        &["--from-file", "folder"],
-        "folder is not a manifest: it is not a file",
-    ),
-    (
-        &["--from-file", "text.txt"],
-        "text.txt is not a manifest: it is not JSON (expected",
-    ),
-    (
-        &["--from-file", "object.json"],
-        "object.json is not a manifest: it is not an array",
-    ),
-    (
-        &["--from-file", "wrong.json"],
-        "wrong.json is not a manifest: entry 2 must be a path",
-    ),
-    (
-        &["--from-file", "empty.json"],
-        "empty.json is not a manifest: it names no files",
-    ),
-    (
-        &["--from-file", "large.json"],
-        "large.json is not a manifest: it is larger than 4 MiB",
-    ),
-    (&["--from-file", "missing.json"], "No file at"),
-    (&["--from-file", "folders.json"], "is a folder"),
-    (&["--from-dir", "none"], "none is not a folder"),
-    (&["--from-dir", "text.txt"], "text.txt is not a folder"),
-    (
-        &["--from-dir", "folder"],
-        "No JSON or JSONL files in folder",
-    ),
-    (
-        &["--from-dir", "folder", "--recursive"],
-        "No JSON or JSONL files in folder",
-    ),
-];
+fn faults() -> [(&'static [&'static str], String); 13] {
+    let text = str::to_owned;
+    let no_files = paths::no_json_files("folder").to_string();
+    let [none, text_file] = ["none", "text.txt"].map(|path| paths::not_a_folder(path).to_string());
+    let manifest = |file: &str, reason: &str| paths::not_a_manifest(file, reason).to_string();
+    // What the reader of JSON says goes on inside the message.
+    let not_json = paths::not_json("expected").to_string();
+    let not_json = not_json.trim_end_matches(')');
+    [
+        (&["--from-file", "none.json"], text("No file at none.json")),
+        (
+            &["--from-file", "folder"],
+            manifest("folder", paths::NOT_A_FILE.as_str()),
+        ),
+        (&["--from-file", "text.txt"], manifest("text.txt", not_json)),
+        (
+            &["--from-file", "object.json"],
+            manifest("object.json", paths::NOT_AN_ARRAY.as_str()),
+        ),
+        (
+            &["--from-file", "wrong.json"],
+            manifest("wrong.json", paths::bad_entry(2).as_str()),
+        ),
+        (
+            &["--from-file", "empty.json"],
+            manifest("empty.json", paths::NAMES_NO_FILES.as_str()),
+        ),
+        (
+            &["--from-file", "large.json"],
+            manifest("large.json", paths::list_too_large(4).as_str()),
+        ),
+        (&["--from-file", "missing.json"], text("No file at")),
+        (&["--from-file", "folders.json"], text("is a folder")),
+        (&["--from-dir", "none"], none),
+        (&["--from-dir", "text.txt"], text_file),
+        (&["--from-dir", "folder"], no_files.clone()),
+        (&["--from-dir", "folder", "--recursive"], no_files),
+    ]
+}
 
 fn place_with_faults() -> Place {
     let place = Place::new();
@@ -241,43 +242,43 @@ fn place_with_faults() -> Place {
 
 #[test]
 fn faults_of_a_source_do_not_stop_the_others() {
-    for (args, message) in FAULTS {
+    for (args, message) in faults() {
         let server = place_with_faults().start(&[args, &["good.json"]].concat());
         let (mut tab, hello) = server.greeted_tab();
         assert_eq!(each(&hello, "name"), ["good.json"], "{args:?}");
         assert_eq!(hello.get("openDialog"), None, "{args:?}");
         let failures = server.running().failures();
         assert_eq!(failures.len(), 1, "{failures:?}");
-        assert!(failures[0].message.contains(message), "{failures:?}");
+        assert!(failures[0].message.contains(&message), "{failures:?}");
         assert_eq!(tab.event("error")["message"], failures[0].message);
     }
 }
 
 #[test]
 fn only_faults_end_with_code_1() {
-    for (args, message) in FAULTS {
+    for (args, message) in faults() {
         let found = failures(place_with_faults(), args);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].contains(message), "{found:?}");
+        assert!(found[0].contains(&message), "{found:?}");
     }
-    let (code, out, errors) = Program::start(place_with_faults(), FAULTS[5].0).end();
+    let (code, out, errors) = Program::start(place_with_faults(), faults()[5].0).end();
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert_eq!(
         errors,
-        format!("{}\nNone of the files can be opened.", FAULTS[5].1)
+        format!("{}\nNone of the files can be opened.", faults()[5].1)
     );
     // An empty list, and one without an end.
     for (list, message) in [
         (
             &b"\n"[..],
-            "Standard input is not a list of paths: it names no files",
+            paths::not_a_list(paths::NAMES_NO_FILES.as_str()),
         ),
-        (&[b'a'; (4 << 20) + 1], "it is larger than 4 MiB"),
+        (&[b'a'; (4 << 20) + 1], paths::list_too_large(4)),
     ] {
         let program = Program::fed(Place::new(), &["--from-pipe=paths"], list);
         let (code, _, errors) = program.end();
         assert_eq!(code, Some(1));
-        assert!(errors.contains(message), "{errors}");
+        assert!(errors.contains(message.as_str()), "{errors}");
     }
 }
 
@@ -488,7 +489,7 @@ fn nothing_outside_the_roots_is_opened() {
     }
     // A link that leads outside is not even there.
     let found = failures(place(), &["--root", "in", "--from-dir", "in/b"]);
-    assert_eq!(found, ["No JSON or JSONL files in in/b"]);
+    assert_eq!(found, [paths::no_json_files("in/b").as_str()]);
 
     let full = shown_path(&Place::new().path("a.json"));
     let list = format!("out/x.json\nin/../out/x.json\n{full}\n");

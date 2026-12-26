@@ -4,12 +4,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import previewPage from '../../design/mockup/index.html?raw';
 import demoPage from '../demo.html?raw';
 import page from '../index.html?raw';
+import { mountBanners } from '../src/banner.ts';
 import { boot } from '../src/boot.ts';
+import { mountExport } from '../src/bulk.ts';
+import { mountBulkEdit } from '../src/bulkedit.ts';
 import { h } from '../src/dom.ts';
+import { type Editing, mountEditing } from '../src/editing.ts';
 import { mountHelp } from '../src/help.ts';
 import { mountIndexes } from '../src/indexpanel.ts';
-import { buildLayout } from '../src/layout.ts';
+import { buildLayout, text as inMarkup } from '../src/layout.ts';
 import { mountPanels } from '../src/panels.ts';
+import { mountPending } from '../src/pending.ts';
+import { mountRecordEditor } from '../src/recordeditor.ts';
+import { mountSaveAs } from '../src/saveas.ts';
 import type { Session } from '../src/session.ts';
 import { mountSessions } from '../src/sessionspanel.ts';
 import { mountSidebar } from '../src/sidebar.ts';
@@ -17,18 +24,27 @@ import { mountStageBar } from '../src/stagebar.ts';
 import { mountStagesPanel } from '../src/stagespanel.ts';
 import { mountStatusBar } from '../src/statusbar.ts';
 import { mountStorage } from '../src/storagepanel.ts';
+import { data } from '../src/text.ts';
+import * as bulkEdit from '../src/texts/bulk_edit.ts';
+import * as pending from '../src/texts/pending.ts';
 import { mountTopbar } from '../src/topbar.ts';
 
 // Stand-ins for all that `panels.ts` mounts.
 vi.mock('../src/banner.ts', () => ({ mountBanners: vi.fn() }));
 vi.mock('../src/bulk.ts', () => ({ mountExport: vi.fn() }));
+vi.mock('../src/bulkedit.ts', () => ({ mountBulkEdit: vi.fn() }));
+vi.mock('../src/drawers.ts', () => ({ makeDrawers: vi.fn(() => 'the drawers') }));
 vi.mock('../src/drop.ts', () => ({ mountDrop: vi.fn() }));
+vi.mock('../src/editing.ts', () => ({ mountEditing: vi.fn() }));
 vi.mock('../src/filterbar.ts', () => ({ mountFilterBar: vi.fn(), showNotices: vi.fn() }));
 vi.mock('../src/help.ts', () => ({ mountHelp: vi.fn() }));
 vi.mock('../src/indexpanel.ts', () => ({ mountIndexes: vi.fn() }));
 vi.mock('../src/layers.ts', () => ({ resetLayers: vi.fn(), toast: vi.fn() }));
 vi.mock('../src/openfiles.ts', () => ({ mountOpenFiles: vi.fn(() => ({ open: vi.fn() })) }));
+vi.mock('../src/pending.ts', () => ({ mountPending: vi.fn() }));
+vi.mock('../src/recordeditor.ts', () => ({ mountRecordEditor: vi.fn(() => 'the editor') }));
 vi.mock('../src/rowactions.ts', () => ({ mountRowActions: vi.fn() }));
+vi.mock('../src/saveas.ts', () => ({ mountSaveAs: vi.fn() }));
 vi.mock('../src/sessionspanel.ts', () => ({ mountSessions: vi.fn() }));
 vi.mock('../src/sidebar.ts', () => ({ mountSidebar: vi.fn() }));
 vi.mock('../src/stagebar.ts', () => ({ mountStageBar: vi.fn() }));
@@ -80,14 +96,14 @@ it('the theme of the system counts without a choice', () => {
 });
 
 describe('the layout', () => {
-  const LATER = ['modes', 'schema-bar', 'edit-schema', 'pending'];
+  const LATER = ['modes', 'schema-bar', 'edit-schema'];
 
   it('the page has every element', () => {
     const preview = new DOMParser().parseFromString(
       previewPage.slice(previewPage.indexOf('<body>')), // its head wants to load files
       'text/html',
     );
-    for (const later of preview.querySelectorAll('#modes, .schema-bar, #pending')) later.remove();
+    for (const later of preview.querySelectorAll('#modes, .schema-bar')) later.remove();
     const wanted = [...preview.querySelectorAll('[id]')].map(({ id }) => id);
     expect(wanted.length).toBeGreaterThan(55);
 
@@ -97,6 +113,7 @@ describe('the layout', () => {
       ...['empty-command', 'file-search', 'close-listed'],
       ...['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'i-layers'],
       ...['stage-chain', 'next-stage', 'stages-panel', 'stages-title', 'stage-count', 'stage-tree'],
+      ...['bulk-menu', 'pending-stop'],
     ];
     expect(ids.toSorted()).toEqual([...wanted, ...added].toSorted());
     expect(new Set(ids).size).toBe(ids.length);
@@ -146,6 +163,50 @@ describe('the layout', () => {
     ]);
   });
 
+  it('the page has the parts for editing', () => {
+    buildLayout(document.body);
+    const at = (id: string) => document.getElementById(id) as HTMLElement;
+    const menu = at('bulk-menu');
+    expect(menu).toMatchObject({ hidden: true, tagName: 'BUTTON', type: 'button' });
+    expect(menu.textContent?.trim()).toBe(bulkEdit.bulkEdit);
+    expect(['aria-haspopup', 'aria-expanded'].map((name) => menu.getAttribute(name))).toEqual([
+      'menu',
+      'false',
+    ]);
+    expect(menu.previousElementSibling).toBe(at('bulk-edit'));
+
+    const bar = at('pending');
+    expect(bar.hidden).toBe(true);
+    expect(['role', 'aria-label'].map((name) => bar.getAttribute(name))).toEqual(['group', pending.bar]);
+    // Below the records, at the end of what is beside the sidebar.
+    expect(bar.previousElementSibling).toBe(at('viewport'));
+    expect(at('content').lastElementChild).toBe(bar);
+    expect(at('pending-text').getAttribute('role')).toBe('status');
+    expect(at('pending-text').textContent).toBe('');
+    const buttons = [...bar.querySelectorAll('button')];
+    expect(buttons.map(({ id, textContent, hidden }) => [id, textContent?.trim(), hidden])).toEqual([
+      ['pending-review', pending.changes, false],
+      ['pending-undo', pending.undo, false],
+      ['pending-redo', pending.redo, false],
+      ['pending-discard', pending.discardAll, false],
+      ['pending-stop', pending.stopSaving, true],
+      ['pending-save', pending.save, false],
+    ]);
+    // The key is that of the system: package i writes it.
+    expect(at('pending-save').querySelector('kbd')?.textContent).toBe('');
+    expect(at('pending-progress').hidden).toBe(true);
+  });
+
+  it('a text in the markup is escaped', () => {
+    const words = `<img src=x onerror="alert(1)"> & 'more' &lt;`;
+    const holder = document.createElement('div');
+    const html = inMarkup(data(words));
+    holder.innerHTML = `<p title="${html}">${html}</p>`;
+    expect(holder.children).toHaveLength(1);
+    expect(holder.querySelector('p')).toMatchObject({ title: words, textContent: words });
+    expect(holder.querySelector('p')?.childElementCount).toBe(0);
+  });
+
   it('has no style attribute and no script', () => {
     buildLayout(document.body);
     expect(document.body.querySelectorAll('[style], script, style')).toHaveLength(0);
@@ -156,7 +217,7 @@ it('the tag for the theme is there once', () => {
   expect(page.split('<html lang="en">')).toHaveLength(2);
 });
 
-it('both pages link the ten style sheets, in the same order', () => {
+it('both pages link the fourteen style sheets, in the same order', () => {
   const names = [
     'tokens',
     'layout',
@@ -167,6 +228,10 @@ it('both pages link the ten style sheets, in the same order', () => {
     'sessions',
     'indexes',
     'export',
+    'editing',
+    'recordeditor',
+    'pending',
+    'bulkedit',
     'layers',
   ];
   const sheets = names.map((name) => `/src/styles/${name}.css`);
@@ -196,12 +261,21 @@ it('`h` sets properties, attributes and texts, and makes no HTML out of a text',
 it('every way leads to its place', () => {
   const open = {
     ...{ sessions: vi.fn(), indexes: vi.fn(), storage: vi.fn(), saveAs: vi.fn(), add: vi.fn() },
-    ...{ next: vi.fn(), tree: vi.fn() },
+    ...{
+      next: vi.fn(),
+      tree: vi.fn(),
+      save: vi.fn(),
+      commit: vi.fn(),
+      saveFileAs: vi.fn(),
+      exports: vi.fn(),
+    },
   };
-  const session = { stages: { next: open.next } } as unknown as Session;
+  const attachEditors = vi.fn();
+  const session = { stages: { next: open.next }, attachEditors } as unknown as Session;
   const mounts = {
     ...{ mountTopbar, mountSidebar, mountStatusBar, mountStorage, mountSessions, mountIndexes },
-    ...{ mountStageBar, mountStagesPanel },
+    ...{ mountStageBar, mountStagesPanel, mountExport, mountBulkEdit, mountSaveAs, mountPending },
+    ...{ mountRecordEditor, mountEditing, mountBanners },
   };
   const early: string[] = [];
   vi.mocked(mountStorage).mockImplementation(() => {
@@ -217,6 +291,11 @@ it('every way leads to its place', () => {
     return { open: open.indexes, add: open.add };
   });
   vi.mocked(mountStagesPanel).mockImplementation(() => ({ focus: open.tree }));
+  vi.mocked(mountExport).mockImplementation(() => ({ open: open.exports }));
+  vi.mocked(mountSaveAs).mockImplementation(() => ({ open: open.saveFileAs }));
+  vi.mocked(mountPending).mockImplementation(() => ({ save: open.save }));
+  const editing = { commit: open.commit } as unknown as Editing;
+  vi.mocked(mountEditing).mockImplementation(() => editing);
   // The top bar is still the first one, before what it opens is there.
   vi.mocked(mountTopbar).mockImplementation(() => {
     expect(early).toEqual([]);
@@ -238,8 +317,27 @@ it('every way leads to its place', () => {
   expect(leads(mountSessions, 'openStorage')).toEqual([['storage']]);
   expect(leads(mountIndexes, 'openStorage')).toEqual([['storage']]);
   expect(leads(mountIndexes, 'saveAs')).toEqual([['saveAs']]);
+  expect(vi.mocked(mountIndexes).mock.calls[0]?.[1].drawers).toBe('the drawers');
   expect(leads(mountHelp, 'openSessions')).toEqual([['sessions']]);
   expect(leads(mountHelp, 'openIndexes')).toEqual([['indexes']]);
   expect(leads(mountHelp, 'nextStage')).toEqual([['next']]);
   expect(leads(mountHelp, 'focusStages')).toEqual([['tree']]);
+  expect(leads(mountHelp, 'save')).toEqual([['save']]);
+  expect(leads(mountPending, 'commit')).toEqual([['commit']]);
+  expect(leads(mountPending, 'saveAs', 'why')).toEqual([['saveFileAs', undefined, 'why']]);
+  // The save of a file can fail when another one is on the screen.
+  const file = { info: { id: 2 } };
+  expect(leads(mountPending, 'saveAs', 'why', file)).toEqual([['saveFileAs', file, 'why']]);
+
+  // The editors know each other, and the session knows both.
+  const editor = 'the editor';
+  expect(mountEditing).toHaveBeenCalledWith(session, editor);
+  expect(attachEditors).toHaveBeenCalledExactlyOnceWith({ editing, editor });
+  expect(vi.mocked(mountHelp).mock.calls[0]?.[1].editing).toBe(editing);
+  expect(vi.mocked(mountPending).mock.calls[0]?.[1].drawers).toBe('the drawers');
+  for (const one of Object.values(open)) one.mockClear();
+  vi.mocked(mountBulkEdit).mock.calls[0]?.[1]();
+  expect(open.exports).toHaveBeenCalledExactlyOnceWith();
+  vi.mocked(mountBanners).mock.calls[0]?.[1]('why');
+  expect(open.saveFileAs).toHaveBeenCalledExactlyOnceWith(undefined, 'why');
 });

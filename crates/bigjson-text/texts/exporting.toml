@@ -1,0 +1,41 @@
+# The export that a page downloads.
+
+[download_not_written]
+kind = "error"
+code = "write_failed"
+text = "The download cannot be written: {error:system}"
+
+[folder_is_link]
+kind = "reason"
+text = "its folder is a link"
+
+[not_in_folder]
+kind = "reason"
+text = "the file is not in its folder"
+
+[stopped]
+kind = "reason"
+text = "bigjson has stopped"
+
+[too_many_downloads]
+kind = "error"
+code = "write_failed"
+text = "{max:plain} downloads are waiting already. Try again in a minute."
+
+[download_not_offered]
+kind = "error"
+code = "internal"
+text = "The download cannot be offered: {reason:system}"
+
+[file_name]
+kind = "label"
+text = "download"
+
+[no_space_for_download]
+kind = "error"
+code = "no_space"
+text = "There is not enough space for the download"
+
+[name_taken]
+kind = "reason"
+text = "its name is taken"

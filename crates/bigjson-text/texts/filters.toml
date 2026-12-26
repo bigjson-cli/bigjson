@@ -1,0 +1,438 @@
+# Why a filter does not compile.
+
+[expected_field_or_value]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Expected a field or a value"
+
+[too_many_stage_patterns]
+kind = "error"
+code = "regex"
+where = "under the filter field, for a chain of stages"
+text = "These stages have more than {max:plain} regular expressions"
+
+[expected_field_path]
+kind = "error"
+code = "filter"
+where = "where the path of a field is typed"
+text = "Expected a field path such as user.email"
+
+[missing_quote]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Missing closing quote"
+
+[bad_escape]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "This text has an escape that JSON does not allow"
+
+[missing_slash]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Missing closing "/"'
+
+[too_many_patterns]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "This filter has more than {max:plain} regular expressions"
+
+[not_a_date_or_number]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract'
+
+[hyphen_in_name]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract'
+
+[unexpected]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unexpected "{sign}"'
+
+[missing]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Missing "{sign}"'
+
+[nested_too_deeply]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "This condition is nested too deeply"
+
+[unmatched_parenthesis]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'This ")" has no matching "("'
+
+[unknown_operator]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown operator "{source}".'
+
+[unknown_operator_meant]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown operator "{source}". Did you mean "{meant}"?'
+
+[expected_and_or_before]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected "and" or "or" before {source}'
+
+[expected_and_or_before_quoted]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected "and" or "or" before "{source}"'
+
+[needs_text_not_pattern]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{name}" needs text, use "matches" for a pattern'
+
+[matches_needs_pattern]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"matches" needs a pattern such as /time ?out/i'
+
+[expected_kind_after]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected a type or format after "{after}"'
+
+[unknown_type]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown type "{name}".'
+
+[unknown_type_meant]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown type "{name}". Did you mean "{meant}"?'
+
+[expected_list]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected a list such as ["a", "b"] after "in"'
+
+[expected_value_in_list]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Expected a value in the list"
+
+[not_a_real_date]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{source}" is not a real date'
+
+[unknown_field]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown field "{source}". Use {known}'
+
+[expected_value_after]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected a value after "{before}"'
+
+[unknown_function]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown function "{source}".'
+
+[unknown_function_meant]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unknown function "{source}". Did you mean "{meant}"?'
+
+[function_signature]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{name}" is written {signature}'
+
+[needs_field_name]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{name}" needs a field name'
+
+[expected_field_name]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Expected a field name after "."'
+
+[expected_position]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Expected a position such as [0], or [*]"
+
+[needs_too_much_memory]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "This filter needs too much memory. Use fewer or simpler regular expressions."
+
+[no_room]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "The open filters need too much memory. Clear one of them first."
+
+[too_long]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "This filter is too long"
+
+[history_full]
+kind = "error"
+code = "filter"
+where = "when a filter is used"
+text = "The filter history is full. Remove a starred filter first."
+
+[pattern_too_large]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "This regular expression is too large"
+
+[pattern_not_valid]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "This regular expression is not valid"
+
+[flag_not_supported]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = 'The flag "{flag}" is not supported. Use i, m, s or x'
+
+[look_around]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "Look-around such as (?=…) is not supported"
+
+[back_references]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = 'Back-references such as \1 are not supported'
+
+[both_must_pass]
+kind = "part"
+where = "beside an offer of the completion"
+text = "both must pass"
+
+[either_may_pass]
+kind = "part"
+where = "beside an offer of the completion"
+text = "either may pass"
+
+[readable_records]
+kind = "part"
+where = "beside an offer of the completion"
+text = "readable records"
+
+[minimum]
+kind = "part"
+where = "beside an offer of the completion"
+text = "minimum"
+
+[median]
+kind = "part"
+where = "beside an offer of the completion"
+text = "median"
+
+[p95]
+kind = "part"
+where = "beside an offer of the completion"
+text = "p95"
+
+[maximum]
+kind = "part"
+where = "beside an offer of the completion"
+text = "maximum"
+
+[type_mix]
+kind = "part"
+where = "beside an offer of the completion"
+text = "mix"
+
+[type_str]
+kind = "part"
+where = "beside an offer of the completion"
+text = "str"
+
+[type_int]
+kind = "part"
+where = "beside an offer of the completion"
+text = "int"
+
+[type_num]
+kind = "part"
+where = "beside an offer of the completion"
+text = "num"
+
+[type_bool]
+kind = "part"
+where = "beside an offer of the completion"
+text = "bool"
+
+[type_arr]
+kind = "part"
+where = "beside an offer of the completion"
+text = "arr"
+
+[type_obj]
+kind = "part"
+where = "beside an offer of the completion"
+text = "obj"
+
+[type_null]
+kind = "part"
+where = "beside an offer of the completion"
+text = "null"
+
+[field_present]
+kind = "part"
+where = "beside an offer of the completion"
+text = "the field is present"
+
+[field_absent]
+kind = "part"
+where = "beside an offer of the completion"
+text = "the field is absent"
+
+[length_of]
+kind = "part"
+where = "beside an offer of the completion"
+text = "length of text, array, object"
+
+[json_type_name]
+kind = "part"
+where = "beside an offer of the completion"
+text = "JSON type name"
+
+[lower_case]
+kind = "part"
+where = "beside an offer of the completion"
+text = "text in lower case"
+
+[upper_case]
+kind = "part"
+where = "beside an offer of the completion"
+text = "text in upper case"
+
+[some_element]
+kind = "part"
+where = "beside an offer of the completion"
+text = "some element passes"
+
+[every_element]
+kind = "part"
+where = "beside an offer of the completion"
+text = "every element passes"
+
+[how_many_elements]
+kind = "part"
+where = "beside an offer of the completion"
+text = "how many elements pass"
+
+[false_for_broken]
+kind = "part"
+where = "beside an offer of the completion"
+text = "false for broken lines"
+
+[member_name]
+kind = "part"
+where = "beside an offer of the completion"
+text = "name of the member"
+
+[op_is_not]
+kind = "part"
+where = "beside an offer of the completion"
+text = "is not"
+
+[op_greater]
+kind = "part"
+where = "beside an offer of the completion"
+text = "greater than"
+
+[op_at_least]
+kind = "part"
+where = "beside an offer of the completion"
+text = "at least"
+
+[op_less]
+kind = "part"
+where = "beside an offer of the completion"
+text = "less than"
+
+[op_at_most]
+kind = "part"
+where = "beside an offer of the completion"
+text = "at most"
+
+[op_is_one_of]
+kind = "part"
+where = "beside an offer of the completion"
+text = "is one of"
+
+[op_holds]
+kind = "part"
+where = "beside an offer of the completion"
+text = "holds"
+
+[op_begins_with]
+kind = "part"
+where = "beside an offer of the completion"
+text = "begins with"
+
+[op_ends_with]
+kind = "part"
+where = "beside an offer of the completion"
+text = "ends with"
+
+[op_type_or_format]
+kind = "part"
+where = "beside an offer of the completion"
+text = "type or format"
+
+[op_is_null]
+kind = "part"
+where = "beside an offer of the completion"
+text = "is null"

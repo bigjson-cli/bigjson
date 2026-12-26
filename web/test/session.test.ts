@@ -766,6 +766,63 @@ describe('how often a list is asked for that the index has not reached', () => {
   });
 });
 
+it('text that was typed back stays', async () => {
+  const { session, backend } = await start();
+  const filter = 'level == "error"';
+  /** "Show in context", and before its view is there a letter is typed and taken away. */
+  const showInContext = async (typed: string) => {
+    const id = await recordAt(session, 0);
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const asked = backend.count('view.open');
+    const shown = session.showInContext(line(id));
+    await until(() => backend.count('view.open') > asked, 'the view');
+    session.draftFilter(`${typed}x`);
+    session.draftFilter(typed);
+    backend.release();
+    await shown;
+  };
+  await session.setFilter(filter);
+  await showInContext(filter);
+  expect(session.place).toMatchObject({ filter: null, draft: filter });
+  // With an empty bar it is the stage that is left, for the one above.
+  await session.setFilter(filter);
+  await session.stages.next();
+  session.draftFilter('total');
+  await showInContext('total');
+  expect(session.place).toMatchObject({ stage: null, draft: 'total' });
+});
+
+it('a changed file is told once in each tab', async () => {
+  const path = (file: SampleFile) => file.dir + file.name;
+  const samples = [events, users, orders];
+  const files = samples.map(path);
+  const changed = [path(events), path(users)];
+  const sessions = [{ name: 'used', files, state: 'open' as const, changed }];
+  const { session, backend } = await start({ samples, sessions });
+  const [first, second, third] = session.files as [FileTab, FileTab, FileTab];
+  // What the page tells under the file on the screen.
+  const isTold = () => session.saved?.changed?.includes(session.active?.info.path ?? '') ?? false;
+  expect([session.active, isTold()]).toEqual([first, true]);
+  for (const file of [third, second]) {
+    session.activate(file);
+    await isOpen(session);
+  }
+  const other = testClient(new TestBackend(backend.server));
+  clients.push(other);
+  await until(() => other.state === 'open', 'the other tab');
+  await settle();
+  backend.sent.length = 0;
+  await other.request('file.reload', { file: first.info.id });
+  await settle();
+  // One question for the view that the note is about, one for the view on the screen, and
+  // none for the third, about which there is nothing to tell.
+  expect(backend.count('view.hint')).toBe(2);
+  // Back at the file that was read again: there is nothing to tell a second time.
+  session.activate(first);
+  expect(isTold()).toBe(false);
+  await isOpen(session);
+});
+
 describe('opening and closing files', () => {
   const pathOf = ({ dir, name }: SampleFile) => dir + name;
 

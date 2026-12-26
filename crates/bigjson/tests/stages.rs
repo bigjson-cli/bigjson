@@ -7,6 +7,8 @@ use std::sync::Arc;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::cond::{Link, joined_text};
 use bigjson_core::profile::Profile;
+use bigjson_text::filters;
+use bigjson_text::stages;
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, wait_until};
@@ -217,8 +219,8 @@ fn a_wrong_filter_becomes_no_stage() {
     for (text, code, message, span) in [
         ("  a ==", "filter", None, Some((6, 6))),
         ("a matches /(?=b)/", "regex", None, Some((10, 17))),
-        ("", "filter", Some("A stage needs a filter"), None),
-        (" \t", "filter", Some("A stage needs a filter"), None),
+        ("", "filter", Some(stages::NEEDS_FILTER.as_str()), None),
+        (" \t", "filter", Some(stages::NEEDS_FILTER.as_str()), None),
     ] {
         for step_of in [
             json!({ "kind": "add", "text": text }),
@@ -236,7 +238,7 @@ fn a_wrong_filter_becomes_no_stage() {
     }
     let long = json!({ "kind": "add", "text": "a".repeat((1 << 20) + 1) });
     let error = refused(&mut one, "stages.change", step(&file, &top(), long));
-    assert_eq!(error["message"], "This filter is too long");
+    assert_eq!(error["message"], filters::TOO_LONG.as_str());
     for (step_of, code) in [
         (json!({ "kind": "delete", "stage": 2 }), "stage_refused"),
         (
@@ -391,7 +393,7 @@ fn a_chain_as_one_text() {
         let within = json!({ "within": vec![link; length] });
         let error = refused(&mut tab, "stages.text", within);
         let said = (&error["code"], &error["message"]);
-        let expected = json!("This chain is too long for one filter");
+        let expected = json!(stages::TOO_LONG_FOR_ONE_FILTER.as_str());
         assert_eq!(said, (&json!("filter"), &expected), "{}", &text[..20]);
         assert_eq!(error.get("link"), None);
     }
@@ -415,11 +417,12 @@ fn a_wrong_link_of_a_copy_is_named() {
         json!({ "within": vec![sound; 21] }),
     );
     let said = (&error["code"], &error["message"]);
-    let expected = "A chain has at most 20 stages";
-    assert_eq!(said, (&json!("stage_refused"), &json!(expected)));
+    let expected = stages::chain_too_deep(20);
+    assert_eq!(said, (&json!("stage_refused"), &json!(expected.as_str())));
     let error = refused(&mut tab, "stages.text", json!({ "within": [] }));
     let said = (&error["code"], &error["message"]);
-    assert_eq!(said, (&json!("filter"), &json!("A stage needs a filter")));
+    let needed = stages::NEEDS_FILTER.as_str();
+    assert_eq!(said, (&json!("filter"), &json!(needed)));
     assert_eq!(error.get("link"), None);
 }
 

@@ -2,14 +2,26 @@
 // To write it again: cargo texts
 
 pub mod banners;
+pub mod bulk_edit;
 pub mod common;
+pub mod copies;
 pub mod dropping;
 pub mod editing;
+pub mod exporting;
 pub mod files;
 pub mod filter_bar;
+pub mod filters;
+pub mod help_dialog;
+pub mod index_panel;
+pub mod indexes;
 pub mod json;
 pub mod paths;
+pub mod pending;
+pub mod queries;
+pub mod records;
 pub mod saving;
+pub mod sessions;
+pub mod stages;
 pub mod status_bar;
 pub mod storage;
 pub mod suggestions;

@@ -3,6 +3,7 @@
 use std::io;
 
 use bigjson_core::limits::SESSION_NAME_MAX_CHARS;
+use bigjson_text::sessions;
 
 use crate::failure::Failure;
 use crate::folders::{LOCK_FILE_EXTENSION, NAME_FILE_EXTENSION, random_name};
@@ -33,9 +34,9 @@ pub(crate) fn checked_name(name: &str) -> Result<String, Failure> {
     if is_right {
         Ok(name.to_owned())
     } else {
-        Err(Failure::new(
+        Err(Failure::said(
             ErrorCode::BadName,
-            format!("A name has 1 to {SESSION_NAME_MAX_CHARS} characters, without / and \\"),
+            sessions::name_length(SESSION_NAME_MAX_CHARS as u64),
         ))
     }
 }

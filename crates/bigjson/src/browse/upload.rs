@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use bigjson_core::limits::{COPY_NAME_MAX_BYTES, MIB};
+use bigjson_text::{Text, copies};
 use percent_encoding::percent_decode_str;
 
 use super::{Access, Browser};
@@ -45,9 +46,8 @@ impl Browser {
     /// `upload` when `name` cannot be decoded or when the file cannot be
     /// created.
     pub fn begin_upload(&self, name: &str) -> Result<Upload, Failure> {
-        let name = decoded(name).ok_or_else(|| {
-            Failure::new(ErrorCode::Upload, "The name of the file cannot be read")
-        })?;
+        let name = decoded(name)
+            .ok_or_else(|| Failure::said(ErrorCode::Upload, copies::NAME_UNREADABLE.clone()))?;
         let name = last_part(&name);
         let session = self.access.copies_of_session();
         let (path, file) = self
@@ -106,9 +106,9 @@ impl Browser {
 
     fn copies(&self) -> io::Result<&Path> {
         // Looked at each time: a link can have been put there since the start.
-        self.folders.own_copies().ok_or_else(|| {
-            io::Error::other("the folder for copies is a link or a file, so it is left alone")
-        })
+        self.folders
+            .own_copies()
+            .ok_or_else(|| io::Error::other(copies::FOLDER_LEFT_ALONE.as_str()))
     }
 }
 
@@ -144,21 +144,15 @@ pub(crate) fn copy_into(
 ) -> Result<PathBuf, Failure> {
     /// After so many bytes `is_over` is asked. The system copies them by itself if it can.
     const PART_BYTES: u64 = 16 * MIB;
-    let (no_space, not_copied) = match purpose {
-        CopyFor::NewSession => (
-            "There is not enough space to copy the copies into the session",
-            "The session cannot be saved: a copy cannot be copied",
-        ),
-        CopyFor::OpenFile => (
-            "There is not enough space to copy this file into the session",
-            "This file cannot be copied into the session",
-        ),
+    let (no_space, not_copied): (&Text, fn(io::Error) -> Text) = match purpose {
+        CopyFor::NewSession => (&copies::NO_SPACE_FOR_COPIES, copies::copy_not_saved),
+        CopyFor::OpenFile => (&copies::NO_SPACE_FOR_FILE, copies::file_not_copied),
     };
     let failure = |error: io::Error| match error.kind() {
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
-            Failure::new(ErrorCode::NoSpace, no_space)
+            Failure::said(ErrorCode::NoSpace, no_space.clone())
         }
-        _ => Failure::new(ErrorCode::WriteFailed, format!("{not_copied}: {error}")),
+        _ => Failure::said(ErrorCode::WriteFailed, not_copied(error)),
     };
     let extension = from.extension().and_then(|extension| extension.to_str());
     let to = new_place(copies, extension.map(str::to_owned)).map_err(failure)?;
@@ -245,9 +239,9 @@ impl Upload {
     /// not keep it.
     fn look_at_session(&mut self) {
         if self.failed.is_none() && self.access.copies_of_session() != self.session {
-            self.failed = Some(Failure::new(
+            self.failed = Some(Failure::said(
                 ErrorCode::Upload,
-                "Another session was opened during the copy. Drop the file again.",
+                copies::OTHER_SESSION.clone(),
             ));
         }
     }
@@ -272,10 +266,7 @@ impl Drop for Upload {
 }
 
 fn failure(error: &io::Error) -> Failure {
-    Failure::new(
-        ErrorCode::Upload,
-        format!("The file could not be copied: {error}"),
-    )
+    Failure::said(ErrorCode::Upload, copies::copy_failed(error))
 }
 
 /// `None` when a `%` is not followed by two hex digits, or when the bytes are

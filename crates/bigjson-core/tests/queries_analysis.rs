@@ -15,6 +15,7 @@ use bigjson_core::query::{
     Analysis, Completion, CompletionKind, QueryError, TextSpan, TokenKind, analyze, compile,
     from_fields, is_all,
 };
+use bigjson_text::{Text, filter_bar, filters, queries};
 use proptest::prelude::*;
 use serde_json::{Map, Value};
 
@@ -122,25 +123,16 @@ fn a_query_from_the_fields() {
         let query = compile(&text).unwrap_or_else(|error| panic!("{error:?}"));
         assert_eq!(query.columns().expect("it has columns").len(), 1_000);
 
-        let not_known = "The fields of these records are not known. Write a query that ends in \
-                         {…} with fixed names.";
+        let not_known = queries::FIELDS_UNKNOWN.as_str();
         let items = field(&["[]", "a"], 1.0, &[SeenType::String]);
         for (profile, message) in [
             (Profile::default(), not_known),
             (profile_of(vec![items]), not_known),
-            (
-                many(1_001, 10),
-                "These records have more than 1,000 fields. Write a query with those that you \
-                 want.",
-            ),
-            (
-                many(1_000, 200),
-                "The names of these fields are too long for one query. Write a query with those \
-                 that you want.",
-            ),
+            (many(1_001, 10), queries::TOO_MANY_FIELDS.as_str()),
+            (many(1_000, 200), queries::FIELD_NAMES_TOO_LONG.as_str()),
         ] {
             let expected = QueryError {
-                message: message.to_owned(),
+                message: Text::data(message),
                 span: None,
             };
             assert_eq!(from_fields(&profile), Err(expected));
@@ -351,7 +343,11 @@ fn every_place_has_its_offers() {
     with_a_stack(|| {
         let kinds = KINDS.map(|kind| format!("\"{kind}\""));
         let kinds: Vec<_> = kinds.iter().map(String::as_str).collect();
-        let starts = ["Start from the fields", "$.map(r => ", "$.filter(r => "];
+        let starts = [
+            queries::START_FROM_FIELDS.as_str(),
+            "$.map(r => ",
+            "$.filter(r => ",
+        ];
         let steps = ["map(", "filter(", "flatMap("];
         let levels = ["\"info\"", "\"error\"", r#""a\"'\\\n""#];
         let nothing: Vec<&str> = Vec::new();
@@ -670,15 +666,26 @@ fn an_offer_says_what_it_is() {
             (label.to_owned(), kind, detail.to_owned())
         };
         use CompletionKind::{Field, Function, Method, Query, Record, Type, Value};
-        assert_eq!(described("")[0], one("Start from the fields", Query, ""));
+        assert_eq!(
+            described("")[0],
+            one(queries::START_FROM_FIELDS.as_str(), Query, "")
+        );
         assert_eq!(described("$.fi"), [one("filter(", Method, "")]);
         assert_eq!(
             described("$.map(r => r.lev"),
-            [one("level", Field, "str · 100%")]
+            [one(
+                "level",
+                Field,
+                &format!("{} · 100%", filters::TYPE_STR)
+            )]
         );
         assert_eq!(
             described("$.map(r => r.lat"),
-            [one("latency_ms", Field, "mix · ≈>99.9%")]
+            [one(
+                "latency_ms",
+                Field,
+                &format!("{} · ≈>99.9%", filters::TYPE_MIX)
+            )]
         );
         assert_eq!(
             described("$.map(r => r.ts.tri"),
@@ -693,27 +700,27 @@ fn an_offer_says_what_it_is() {
                 "$.map(r => ({a: r.level, b: {}, c: [1].filter(x => x), d: 1, e: r.none, ...r.user})).map(x => x."
             ),
             [
-                one("a", Field, "str · 100%"),
-                one("b", Field, "obj"),
+                one("a", Field, &format!("{} · 100%", filters::TYPE_STR)),
+                one("b", Field, filters::TYPE_OBJ.as_str()),
                 one("c", Field, ""),
                 one("d", Field, ""),
                 one("e", Field, ""),
-                one("id", Field, "str · ≈50%"),
-                one("name", Field, "str · ≈40%"),
+                one("id", Field, &format!("{} · ≈50%", filters::TYPE_STR)),
+                one("name", Field, &format!("{} · ≈40%", filters::TYPE_STR)),
             ]
         );
         assert_eq!(
             described("$.map(rr => rr.items.reduce((ra, rb, rc) => r")[..4],
             [
-                one("ra", Field, "result so far"),
-                one("rb", Field, "item"),
-                one("rc", Field, "position"),
-                one("rr", Field, "record"),
+                one("ra", Field, queries::NAME_RESULT.as_str()),
+                one("rb", Field, queries::NAME_ITEM.as_str()),
+                one("rc", Field, queries::NAME_POSITION.as_str()),
+                one("rr", Field, queries::NAME_RECORD.as_str()),
             ]
         );
         assert_eq!(
             described("$.map(r => $l"),
-            [one("$line", Record, "record number")]
+            [one("$line", Record, filter_bar::RECORD_NUMBER.as_str())]
         );
         assert_eq!(
             described("$.filter(r => r.level == inf"),
@@ -731,7 +738,10 @@ fn an_offer_says_what_it_is() {
         };
         let text = "$.map(r => r.ok";
         let exact = analyze(&text[..14], 14, ContainerKind::List, false, Some(&whole));
-        assert_eq!(exact.completions[0].detail, "bool · 50%");
+        assert_eq!(
+            exact.completions[0].detail,
+            format!("{} · 50%", filters::TYPE_BOOL)
+        );
 
         // The name of the member, and an analysis without a profile.
         let bare = |text: &str, container| -> Vec<_> {
@@ -1014,10 +1024,25 @@ fn signs_stand_for_what_turns_a_text() {
                 "\"x\u{200f}\u{85}y\"".to_owned()
             )
         );
-        let error = |text: &str| analysed(text).error.expect("it is wrong").message;
-        assert_eq!(error("$.map(r => \u{202e})"), "Unexpected \"\u{fffd}\"");
-        assert_eq!(error("$.map(r => \u{61c})"), "Unexpected \"\u{fffd}\"");
-        assert_eq!(error("$.map(r => \u{200b})"), "Unexpected \"\u{200b}\"");
+        let error = |text: &str| {
+            analysed(text)
+                .error
+                .expect("it is wrong")
+                .message
+                .to_string()
+        };
+        assert_eq!(
+            error("$.map(r => \u{202e})"),
+            queries::unexpected("\u{fffd}").as_str()
+        );
+        assert_eq!(
+            error("$.map(r => \u{61c})"),
+            queries::unexpected("\u{fffd}").as_str()
+        );
+        assert_eq!(
+            error("$.map(r => \u{200b})"),
+            queries::unexpected("\u{200b}").as_str()
+        );
     });
 }
 
@@ -1031,7 +1056,7 @@ fn a_text_that_is_too_long_is_not_read() {
                 let profile = events();
                 let found = analyze(&text, end, ContainerKind::List, is_table, Some(&profile));
                 let error = QueryError {
-                    message: "This query is too long".to_owned(),
+                    message: queries::TOO_LONG.clone(),
                     span: None,
                 };
                 let expected = Analysis {
@@ -1149,17 +1174,17 @@ fn ended(text: &str) -> Result<String, QueryError> {
         // The place is that behind the last token.
         let end = text.trim_end().encode_utf16().count();
         let is_at_the_end = error.span.is_some_and(|span| span.start == end);
-        let missing = error.message.strip_prefix("Missing \"");
+        let missing = error.message.as_str().strip_prefix("Missing \"");
         if let Some(missing) = missing.and_then(|rest| rest.strip_suffix('"'))
             && is_at_the_end
         {
             text += missing;
-        } else if error.message.starts_with("Expected a function") && is_at_the_end {
+        } else if error.message.as_str().starts_with("Expected a function") && is_at_the_end {
             let is_reduce = text.trim_end().ends_with("reduce(");
             text += if is_reduce { "(t, u) => 1" } else { "u => 1" };
-        } else if error.message.starts_with("Expected a value") && is_at_the_end {
+        } else if error.message.as_str().starts_with("Expected a value") && is_at_the_end {
             text += " 1";
-        } else if error.message.contains(" is written ") && text.ends_with(')') {
+        } else if error.message.as_str().contains(" is written ") && text.ends_with(')') {
             // The call that was ended just now needs one argument more.
             text.pop();
             text += ", \"int\")";
@@ -1204,7 +1229,9 @@ fn check_offers(query: &str) -> Result<(), TestCaseError> {
         let analysis = analyze(before, cut, ContainerKind::List, false, Some(&profile));
         for offer in &analysis.completions {
             let text = taken(before, offer);
-            if compile(&text).is_err_and(|error| error.message == "Missing closing \"`\"") {
+            if compile(&text)
+                .is_err_and(|error| error.message.as_str() == queries::MISSING_BACKQUOTE.as_str())
+            {
                 // An open template hides every other error. What stands in it is looked at
                 // alone, with names for those that hold there.
                 let alone = format!("$.map(r => r.a.map((i, n) => ({}", in_the_template(&text));
@@ -1623,18 +1650,21 @@ fn a_message_fits_the_page() {
         let name = "n".repeat(200_000);
         let error = |text: &str| analysed(text).error.expect("it is wrong");
         let found = error(&format!("$.map(r => {name})"));
-        assert_eq!(found.message.chars().count(), 299);
-        assert!(found.message.starts_with("Unknown name \"nnn"), "{found:?}");
-        assert!(found.message.ends_with("nnn\"."), "{found:?}");
-        assert!(found.message.contains('…'));
+        assert_eq!(found.message.as_str().chars().count(), 299);
+        assert!(
+            found.message.as_str().starts_with("Unknown name \"nnn"),
+            "{found:?}"
+        );
+        assert!(found.message.as_str().ends_with("nnn\"."), "{found:?}");
+        assert!(found.message.as_str().contains('…'));
         assert_eq!(found.span.map(|span| span.end - span.start), Some(200_000));
         assert_eq!(
-            error("$.map(r => \u{1})").message,
-            "Unexpected \"\u{2401}\""
+            error("$.map(r => \u{1})").message.as_str(),
+            queries::unexpected("\u{2401}").as_str()
         );
         assert_eq!(
-            error("$.map(r => \u{7f})").message,
-            "Unexpected \"\u{2421}\""
+            error("$.map(r => \u{7f})").message.as_str(),
+            queries::unexpected("\u{2421}").as_str()
         );
     });
 }

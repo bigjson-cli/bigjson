@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use bigjson_text::{Text, filters};
 use regex::Regex;
 
 use super::number::Number;
@@ -71,7 +72,7 @@ impl Lexical {
 /// A piece that is no token.
 #[derive(Clone, Debug)]
 pub(super) struct Bad {
-    pub(super) message: String,
+    pub(super) message: Text,
     pub(super) reason: Reason,
 }
 
@@ -183,10 +184,11 @@ pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
 /// To compile them costs much more than all the rest, so each of them is left as
 /// one that is refused.
 pub(super) fn tokens_without_patterns(text: &str) -> Vec<Lexeme> {
-    read(text, |_, _| Err(String::new()))
+    // not a text: an empty message that nobody reads, for a token that stays refused
+    read(text, |_, _| Err(Text::data("")))
 }
 
-fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, String>) -> Vec<Lexeme> {
+fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, Text>) -> Vec<Lexeme> {
     let mut lexer = Lexer {
         text,
         at: 0,
@@ -209,7 +211,7 @@ struct Lexer<'a> {
     at: usize,
     tokens: Vec<Lexeme>,
     /// Compiles the source and the flags of a regular expression.
-    pattern: fn(&str, &str) -> Result<Pattern, String>,
+    pattern: fn(&str, &str) -> Result<Pattern, Text>,
     /// How many regular expressions there were.
     patterns: usize,
 }
@@ -230,8 +232,7 @@ impl<'a> Lexer<'a> {
         });
     }
 
-    fn push_error(&mut self, length: usize, reason: Reason, message: impl Into<String>) {
-        let message = message.into();
+    fn push_error(&mut self, length: usize, reason: Reason, message: Text) {
         self.push(length, Lexical::Error(Bad { message, reason }));
     }
 
@@ -262,23 +263,21 @@ impl<'a> Lexer<'a> {
     fn read_string(&mut self, quote: char) {
         let rest = self.rest();
         let Some(length) = string_length(rest, quote) else {
-            self.push_error(rest.len(), Reason::OpenQuote, "Missing closing quote");
+            let message = filters::MISSING_QUOTE.clone();
+            self.push_error(rest.len(), Reason::OpenQuote, message);
             return;
         };
         match decode(&rest[1..length - 1], quote) {
             Some(value) => self.push(length, Lexical::String(value)),
-            None => self.push_error(
-                length,
-                Reason::Other,
-                "This text has an escape that JSON does not allow",
-            ),
+            None => self.push_error(length, Reason::Other, filters::BAD_ESCAPE.clone()),
         }
     }
 
     fn read_regex(&mut self) {
         let rest = self.rest();
         let Some(body) = regex_length(rest) else {
-            self.push_error(rest.len(), Reason::Other, "Missing closing \"/\"");
+            let message = filters::MISSING_SLASH.clone();
+            self.push_error(rest.len(), Reason::Other, message);
             return;
         };
         let flags = rest[body..]
@@ -288,7 +287,7 @@ impl<'a> Lexer<'a> {
         let length = body + flags;
         self.patterns += 1;
         if self.patterns > PATTERNS_MAX {
-            let message = format!("This filter has more than {PATTERNS_MAX} regular expressions");
+            let message = filters::too_many_patterns(PATTERNS_MAX as u64);
             self.push_error(length, Reason::Pattern, message);
             return;
         }
@@ -351,13 +350,9 @@ impl<'a> Lexer<'a> {
             last.end = last.end.min(start);
         }
         let message = if run.starts_with(char::is_numeric) {
-            format!(
-                "\"{run}\" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around \"-\" to subtract"
-            )
+            filters::not_a_date_or_number(run)
         } else {
-            format!(
-                "Write .\"{run}\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract"
-            )
+            filters::hyphen_in_name(run)
         };
         self.at = start;
         self.push_error(run.len(), Reason::Hyphen, message);
@@ -416,7 +411,7 @@ impl<'a> Lexer<'a> {
             ('%', _) => (1, Lexical::Calculate(Arithmetic::Remainder)),
             ('(' | ')' | '[' | ']' | ',', _) => (1, Lexical::Punctuation(first)),
             _ => {
-                let message = format!("Unexpected \"{first}\"");
+                let message = filters::unexpected(first);
                 return self.push_error(first.len_utf8(), Reason::Other, message);
             }
         };
@@ -572,7 +567,7 @@ fn decode_unit(rest: &mut std::str::Chars<'_>) -> Option<char> {
 /// A mistake in a text, in bytes.
 #[derive(Clone, Debug)]
 pub(super) struct Mistake {
-    pub(super) message: String,
+    pub(super) message: Text,
     pub(super) start: usize,
     pub(super) end: usize,
     /// Whether it is about a regular expression.
@@ -710,7 +705,11 @@ mod tests {
             ("a is date-time", &["field a", "Is", "kind date-time"]),
             (
                 "a;\u{a0}b",
-                &["field a", "error Unexpected \";\"", "field b"],
+                &[
+                    "field a",
+                    &format!("error {}", filters::unexpected(';')),
+                    "field b",
+                ],
             ),
         ];
         for (text, expected) in cases {
@@ -725,19 +724,18 @@ mod tests {
 
     #[test]
     fn the_first_bad_token_wins() {
-        assert_eq!(mistake("a # \"x"), ("Unexpected \"#\"".to_owned(), 2, 3));
+        assert_eq!(
+            mistake("a # \"x"),
+            (filters::unexpected('#').to_string(), 2, 3)
+        );
     }
 
     fn a_name(run: &str) -> String {
-        format!(
-            "Write .\"{run}\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract"
-        )
+        filters::hyphen_in_name(run).into()
     }
 
     fn a_digit(run: &str) -> String {
-        format!(
-            "\"{run}\" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around \"-\" to subtract"
-        )
+        filters::not_a_date_or_number(run).into()
     }
 
     #[test]
@@ -822,14 +820,17 @@ mod tests {
     fn spans_count_utf16() {
         assert_eq!(
             mistake("\"😀\" == #"),
-            ("Unexpected \"#\"".to_owned(), 8, 9)
+            (filters::unexpected('#').to_string(), 8, 9)
         );
-        assert_eq!(mistake("a 😀"), ("Unexpected \"😀\"".to_owned(), 2, 4));
+        assert_eq!(
+            mistake("a 😀"),
+            (filters::unexpected('😀').to_string(), 2, 4)
+        );
     }
 
     #[test]
     fn quotes_have_their_own_escapes() {
-        let bad = "This text has an escape that JSON does not allow";
+        let bad = &filters::BAD_ESCAPE;
         for text in [
             r#""a\qb""#,
             r#""it\'s""#,
@@ -837,17 +838,17 @@ mod tests {
             "\"a\nb\"",
             r#""\u12""#,
         ] {
-            assert_eq!(mistake(text), (bad.to_owned(), 0, text.len()), "{text}");
+            assert_eq!(mistake(text), (bad.to_string(), 0, text.len()), "{text}");
         }
         assert_eq!(shown("\"a\tb\""), ["string a\tb"]);
         assert_eq!(shown(r#""\ud800x""#), ["string \u{fffd}x"]);
         assert_eq!(
             mistake("level == \"error"),
-            ("Missing closing quote".to_owned(), 9, 15)
+            (filters::MISSING_QUOTE.to_string(), 9, 15)
         );
         assert_eq!(
             mistake(r#""a\""#),
-            ("Missing closing quote".to_owned(), 0, 4)
+            (filters::MISSING_QUOTE.to_string(), 0, 4)
         );
     }
 
@@ -858,7 +859,7 @@ mod tests {
             shown("2026-12-15T08:30:0"),
             [
                 "date 2026-12-15T08:30",
-                "error Unexpected \":\"",
+                &format!("error {}", filters::unexpected(':')),
                 "number 0"
             ]
         );
@@ -869,32 +870,30 @@ mod tests {
     fn every_message_about_a_pattern() {
         let huge = "/(?:a{1000}){1000}/";
         for (text, message) in [
-            ("/a/g", "The flag \"g\" is not supported. Use i, m, s or x"),
-            (
-                "/a/iug",
-                "The flag \"u\" is not supported. Use i, m, s or x",
-            ),
-            ("/(?=a)/", "Look-around such as (?=…) is not supported"),
-            ("/(?!a)/", "Look-around such as (?=…) is not supported"),
-            ("/(?<=a)b/", "Look-around such as (?=…) is not supported"),
-            ("/(?<!a)b/", "Look-around such as (?=…) is not supported"),
-            (r"/(a)\1/", "Back-references such as \\1 are not supported"),
-            (huge, "This regular expression is too large"),
-            ("/(/", "This regular expression is not valid"),
-            ("/a/ii", "This regular expression is not valid"),
-            (
-                "/error: look-around(/",
-                "This regular expression is not valid",
-            ),
+            ("/a/g", filters::flag_not_supported('g')),
+            ("/a/iug", filters::flag_not_supported('u')),
+            ("/(?=a)/", filters::LOOK_AROUND.clone()),
+            ("/(?!a)/", filters::LOOK_AROUND.clone()),
+            ("/(?<=a)b/", filters::LOOK_AROUND.clone()),
+            ("/(?<!a)b/", filters::LOOK_AROUND.clone()),
+            (r"/(a)\1/", filters::BACK_REFERENCES.clone()),
+            (huge, filters::PATTERN_TOO_LARGE.clone()),
+            ("/(/", filters::PATTERN_NOT_VALID.clone()),
+            ("/a/ii", filters::PATTERN_NOT_VALID.clone()),
+            ("/error: look-around(/", filters::PATTERN_NOT_VALID.clone()),
         ] {
             let found = tokens(text);
             let error = Mistake::first(&found).expect("it is refused");
             assert!(error.pattern, "{text}");
-            assert_eq!(mistake(text), (message.to_owned(), 0, text.len()), "{text}");
+            assert_eq!(
+                mistake(text),
+                (message.to_string(), 0, text.len()),
+                "{text}"
+            );
         }
         assert_eq!(
             mistake("a matches /x"),
-            ("Missing closing \"/\"".to_owned(), 10, 12)
+            (filters::MISSING_SLASH.to_string(), 10, 12)
         );
     }
 }

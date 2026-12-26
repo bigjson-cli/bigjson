@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bigjson::cli;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
+use bigjson_text::{copies, filters, paths};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
@@ -456,6 +457,7 @@ fn what_is_wrong_is_told_with_its_place() {
     let unknown = "The fields of these records are not known. \
                    Write a query that ends in {…} with fixed names.";
     let unknown = format!("--query: {unknown}");
+    let look_around = format!("--filter: {} (line 1, column 11)", filters::LOOK_AROUND);
     for (args, message) in [
         (
             &["a.jsonl", "--filter", "a == 1 and"][..],
@@ -463,7 +465,7 @@ fn what_is_wrong_is_told_with_its_place() {
         ),
         (
             &["a.jsonl", "--filter", "a matches /(?=b)/"],
-            "--filter: Look-around such as (?=…) is not supported (line 1, column 11)",
+            look_around.as_str(),
         ),
         (
             &["a.jsonl", "--query", "$.map(r => ({a: x}))"],
@@ -616,10 +618,11 @@ fn a_target_that_cannot_be_written() {
     place.write("a.jsonl", "1\n");
     place.write("folder/b.jsonl", "1\n");
     let deep = format!("{}b.jsonl", "x/".repeat(2_500));
+    let [none, a_file] = ["none", "a.jsonl"].map(paths::not_a_folder);
     for (out, code, message) in [
         ("folder", 1, "folder is a folder"),
-        ("none/b.jsonl", 1, "none is not a folder"),
-        ("a.jsonl/b.jsonl", 1, "a.jsonl is not a folder"),
+        ("none/b.jsonl", 1, none.as_str()),
+        ("a.jsonl/b.jsonl", 1, a_file.as_str()),
         (&deep, 1, "The path is too long"),
         (
             "-",
@@ -1295,7 +1298,7 @@ fn standard_input_that_cannot_be_read() {
     let (code, said) = ended.refused();
     assert_eq!(code, Some(1));
     assert!(
-        said.starts_with("Standard input cannot be read: "),
+        said.starts_with(copies::stdin_unreadable("").as_str()),
         "{said}"
     );
     assert!(is_empty(&place.folders().copies));
