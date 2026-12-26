@@ -39,6 +39,7 @@ Files: `PROG/src/files/{pending,hub}.rs`, `PROG/src/session/{changes,tab,request
 | `an_answer_fits_a_message` | 1,000 changes with texts of 1 MiB | each cut after 400 characters; below 2 MiB |
 | `find_gives_the_path_in_the_file` | after an insert before it, after a rename above it; a new value | the path of the file; `container_gone` |
 | `a_change_needs_a_view_of_this_state` (added) | another tab reads the file again; no view; a view that is opened behind the change; `revert`, `find` | `not_open`, nothing has changed; taken with the new view |
+| `a_change_from_before_the_answer_is_refused` (added) | `change.add` and `view.open` on their way together, in both orders | `not_open`; taken after the answer |
 | `only_spacing_changes_nothing` (added) | another spacing | `seq: 0`, no event |
 | `other_lists_hear_of_a_change` (added) | a zoomed list and the record around it, each in a tab | ids of both in `touched` |
 | `with_many_lists_any_record_is_touched`, `the_ids_of_all_lists_are_counted` (added) | 16 lists on the screens and 17; 1,000 ids in two lists and one more | the ids; `null` |
@@ -77,5 +78,5 @@ Files: the same.
 
 ## At the end
 
-- [ ] Take each guard out once, see its test fail, put it back
+- [x] Take each guard out once, see its test fail, put it back
 - [ ] Merge `origin/main`, all checks, one push, the report

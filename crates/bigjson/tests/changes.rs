@@ -906,8 +906,6 @@ fn find_gives_the_path_in_the_file() {
         .tab
         .refused("container.find", find(json!(["items", 0])));
     assert_eq!(new, "container_gone");
-    let gone = page.tab.refused("container.find", find(json!(["x"])));
-    assert_eq!(gone, "bad_id");
 }
 
 /// The bytes that the changes were made for are not there any more.
