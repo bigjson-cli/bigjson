@@ -192,8 +192,9 @@ async fn previewed(
     };
     let (plan, turn, place) = tokio::select! {
         biased;
-        ready = ready => ready?,
+        // First: others end at this moment too, and their places are of no use any more.
         () = time.is_over() => return Ok(nothing_yet()),
+        ready = ready => ready?,
     };
 
     let (file, taken) = (Arc::clone(&view.file), taken_of(files, &view)?);

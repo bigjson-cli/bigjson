@@ -633,7 +633,8 @@ fn few_previews_run_at_once() {
         let answer = tab.answer(id);
         assert_eq!(
             (&answer["end"], &answer["looked"]),
-            (&json!("time"), &json!(0))
+            (&json!("time"), &json!(0)),
+            "{answer}"
         );
     }
     wait_until("the threads", || running_previews(server) == 0);
