@@ -15,7 +15,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **What stays open there:** a page that sends a change while the answer to `view.open` is on its way to it. Only the `rev` that the page saw could tell; that is a change of a seam, so it is reported and not made.
 - **Taking a step in** has three parts, all under `steps`. Under the hub it is looked whether the file is still the open one and not changed on the disk, and the bytes are counted in; then the list takes the step in, and `touched` is found, which can read the file; then under the hub the new state, the views, the answer and the events. So nothing is read under the hub, and nothing can fail once the list has taken the step in, but the end of the file itself.
 - **A stale `Prepared`** cannot come: `steps` is held over both halves. `seq: 0` means that only the spacing would change.
-- **`touched`** has the records of the file's own container and of each list on which a tab has a view. It is `null` with more than 1,000 ids, with more than 16 lists, when a view was opened meanwhile, and when it cannot be found out. The neighbour of a new record is not named.
+- **`touched`** has the records of the file's own container and of each list on which a tab has a view. It is `null` with more than 1,000 ids, with more than 16 lists, when a view was opened meanwhile, when the index of a list is not done (of lines it does not matter), and when it cannot be found out. The neighbour of a new record is not named.
 - **The limit of memory** holds for what adds: a change, a bulk change and a revert. Undo, redo and discard are always taken: they add no text, and somebody who has no room must be able to go back.
 - **`set` with an empty path** is taken as `replace`, and the list says `replace`: an empty path is the whole record.
 - **A key that is not there** in a single `set`: `bad_id`, as the core says.
@@ -45,6 +45,7 @@ Files: `PROG/src/files/{pending,hub}.rs`, `PROG/src/session/{changes,tab,request
 | `too_many_places_are_no_bytes` (added) | a key that an object has 1,000,001 times; a duplicate one byte too large | each its own sentence |
 | `a_file_that_was_changed_in_place_takes_no_change`, `a_step_notices_that_the_file_is_another_one` (added) | known before the step; found out by it | `changed`; all tabs are told |
 | `a_value_that_is_not_in_the_file_has_no_way` (added) | `container.find` | `container_gone`, `bad_id` |
+| `of_a_list_that_is_being_indexed_any_record_is_touched`, `lines_are_named_without_their_index` (added) | an index at a gate | `null`; the ids |
 | `a_record_ahead_of_the_index_is_waited_for` (added) | an index at a gate | the change is made when it goes on |
 | `long_ways_fit_a_message` (added) | ways of megabytes | the newest that fit, `older` for the rest |
 

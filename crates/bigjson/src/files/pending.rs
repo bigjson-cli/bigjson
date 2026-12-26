@@ -285,9 +285,6 @@ impl Files {
         if let Some(prepare) = &self.hooks().prepare {
             prepare(cancel);
         }
-        if cancel.is_cancelled() {
-            return Err(Error::Cancelled.into());
-        }
         let step = step(file)?;
         // The others take no new text in, and lead out of a place without room.
         let is_limited = matches!(step, Step::Add { .. } | Step::Bulk { .. } | Step::Revert(_));
@@ -316,7 +313,6 @@ impl Files {
     /// The last look before a step is taken in, and its bytes are counted.
     fn take_room(&self, file: &Arc<File>, bytes: u64, is_limited: bool) -> Result<(), Failure> {
         let hub = self.hub();
-        is_open(&hub, file)?;
         if file.is_known_changed() {
             return Err(Error::Changed.into());
         }
@@ -358,6 +354,12 @@ impl Files {
         let mut ids = Vec::new();
         let mut known = HashSet::new();
         for list in &lists {
+            // Lines are found without their index. A record that any other index has not come
+            // to is not named.
+            let is_of_lines = file.lines.is_some() && Arc::ptr_eq(list, &file.root);
+            if !is_of_lines && !list.progress().done {
+                return None;
+            }
             let place = File::place(list);
             let touched = now.touched_since(before, &place, TOUCHED_IDS_MAX, cancel);
             // The step is made, so an error of reading is no reason to refuse it.
@@ -1196,9 +1198,14 @@ mod tests {
             let touched = Some(Touched { ids, lists });
             let shown = place.files.show(&file, &steps, &applied(), touched, |_| ());
             shown.expect("it is open");
-            let event = tab.next().now_or_never().flatten().expect("an event");
-            let event: serde_json::Value = serde_json::from_str(&event).expect("JSON");
-            event["touched"].clone()
+            // What the index has to say can be in line, too.
+            loop {
+                let event = tab.next().now_or_never().flatten().expect("an event");
+                let event: serde_json::Value = serde_json::from_str(&event).expect("JSON");
+                if event["ev"] == "changes.updated" {
+                    return event["touched"].clone();
+                }
+            }
         };
         let known = vec![Arc::clone(&file.root)];
         assert_eq!(show(known.clone()), serde_json::json!(["0"]));

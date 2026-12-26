@@ -74,9 +74,28 @@ impl Page {
         self.tab.event("changes.updated")
     }
 
+    /// Waits for whatever the server is just telling all tabs: a step does that in one go, and
+    /// this answer cannot come between.
+    fn settle(&mut self) {
+        self.tab.ask("hello", json!({}));
+    }
+
+    /// Opens a view on a list and waits for its index.
+    fn view_in(&mut self, tab: Option<&mut Tab>, container: Value) {
+        let tab = tab.unwrap_or(&mut self.tab);
+        let view = tab.view_in(&self.file, container.clone());
+        if view["end"].is_null() {
+            tab.next_that("the end of an index", |message| {
+                message["ev"] == "index.progress"
+                    && message["container"] == container
+                    && message["done"] == true
+            });
+        }
+    }
+
     /// What the server has said until now and nobody has asked for. It is empty then.
     fn events(&mut self) -> Vec<Value> {
-        self.tab.settle();
+        self.settle();
         self.forget_profiles();
         self.tab.waiting.drain(..).collect()
     }
@@ -438,7 +457,7 @@ fn the_answer_comes_before_the_events() {
         let names = page.tab.names();
         assert_eq!(names, [format!("answer {id}")], "{op}: before the event");
         page.tab.answer(id);
-        page.tab.settle();
+        page.settle();
         page.forget_profiles();
         assert_eq!(page.tab.names(), events[1..], "{op}: after it");
         page.tab.waiting.clear();
@@ -689,8 +708,8 @@ fn other_lists_hear_of_a_change() {
     let mut page = Page::new(&server, "a.jsonl", content);
     let mut other = server.tab();
     // Where they start: `[1,` 9, `[2,3]` 12, `2` 13, `[4]` 24.
-    other.view_in(&page.file, json!(["4", "a"]));
-    other.view_in(&page.file, json!(["4", "b"]));
+    page.view_in(Some(&mut other), json!(["4", "a"]));
+    page.view_in(Some(&mut other), json!(["4", "b"]));
     page.events();
     let change = json!({ "kind": "delete", "container": ["4", "a", 1], "id": "13" });
     page.add(change);
@@ -707,6 +726,53 @@ fn other_lists_hear_of_a_change() {
     assert_eq!(page.updated()["touched"], Value::Null);
 }
 
+/// The index of a list has not come to a record that has changed, so nobody can name it.
+#[test]
+fn of_a_list_that_is_being_indexed_any_record_is_touched() {
+    let gate = Gate::new();
+    gate.open();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let mut page = Page::new(&server, "a.jsonl", "[1]\n{\"a\":[1,2]}\n");
+    gate.close();
+    let list = json!(["4", "a"]);
+    let view = page.tab.view_in(&page.file, list.clone());
+    assert_eq!(view["end"], Value::Null);
+    page.add(set("4", json!(["a", 1]), "3"));
+    assert_eq!(page.updated()["touched"], Value::Null);
+    gate.open();
+    page.tab.next_that("the end of the index", |message| {
+        message["ev"] == "index.progress" && message["container"] == list && message["done"] == true
+    });
+    page.add(set("4", json!(["a", 1]), "4"));
+    assert_eq!(page.updated()["touched"], json!(["4", "12"]));
+}
+
+/// Of lines every record is found, however far the index is.
+#[test]
+fn lines_are_named_without_their_index() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate);
+    let path = server.write("a.jsonl", "1\n2\n");
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    tab.view(&file);
+    let change = json!({ "file": file["id"], "change": delete("2") });
+    assert_eq!(tab.ask("change.add", change)["seq"], 1);
+    assert_eq!(tab.event("changes.updated")["touched"], json!(["2"]));
+    let list = tab.ask("change.list", json!({ "file": file["id"] }));
+    assert_eq!(list["changes"][0]["number"], Value::Null);
+}
+
 /// More lists than are looked through: any record may be another one.
 #[test]
 fn with_many_lists_any_record_is_touched() {
@@ -715,13 +781,13 @@ fn with_many_lists_any_record_is_touched() {
     let mut page = Page::new(&server, "a.jsonl", content);
     // With that of the file these are 16.
     for n in 0..15 {
-        page.tab.view_in(&page.file, json!([(4 * n).to_string()]));
+        page.view_in(None, json!([(4 * n).to_string()]));
     }
     page.add(delete("0"));
     assert_eq!(page.updated()["touched"], Value::Null, "its list is gone");
     page.add(delete("64"));
     assert_eq!(page.updated()["touched"], json!(["64"]));
-    page.tab.view_in(&page.file, json!(["60"]));
+    page.view_in(None, json!(["60"]));
     page.step("change.undo");
     assert_eq!(page.updated()["touched"], Value::Null);
 }
@@ -1127,8 +1193,9 @@ fn any_request(chance: &mut Chance, file: &Value, value: u64) -> (&'static str, 
         0..=9 => {
             fields["change"] = match chance.below(6) {
                 0..=2 => set(&id, json!(["n"]), &value.to_string()),
-                3 => json!({ "kind": "replace", "container": [], "id": id,
-                    "text": format!("{{\"n\":{value}}}") }),
+                // Not a new text for the whole record: when that is taken back, the later
+                // changes in it rest, and the list does not tell.
+                3 => json!({ "kind": "duplicate", "container": [], "id": id }),
                 4 => insert(Some(&id), &value.to_string()),
                 _ => delete(&id),
             };
@@ -1200,10 +1267,9 @@ fn requests_of_every_kind_at_once() {
         }
 
         page.tab.view(&page.file);
-        page.tab.settle();
-        let last = page.tab.waiting.iter().rev();
+        page.settle();
+        let mut last = page.tab.waiting.iter().rev();
         let last = last
-            .clone()
             .find(|message| message["ev"] == "changes.updated")
             .cloned();
         let list = page.list();
@@ -1236,7 +1302,7 @@ fn is_what_the_list_says(page: &mut Page, list: &Value, seed: u64) {
         assert!(seq > last, "seed {seed}: {list}");
         last = seq;
         let id = entry["id"].as_str().expect("an id");
-        if entry["kind"] == "insert" {
+        if entry["kind"] == "insert" || entry["kind"] == "duplicate" {
             records.push((id.to_owned(), Some(number(&entry["after"]))));
             continue;
         }
@@ -1334,7 +1400,7 @@ fn the_ids_of_all_lists_are_counted() {
     let content = format!("{}[{list}]\n", "1\n".repeat(half + 1));
     let start = 2 * (half + 1);
     let mut page = Page::new(&server, "a.jsonl", content);
-    page.tab.view_in(&page.file, json!([start.to_string()]));
+    page.view_in(None, json!([start.to_string()]));
     let item = |n: usize| {
         json!({ "kind": "delete", "container": [start.to_string()],
             "id": (start + 1 + 2 * n).to_string() })
