@@ -187,11 +187,11 @@ export default {
       plan = planFromFields(view, index.records, settings);
     }
 
-    const { outcomeOf, isPlain } = plan;
+    const { outcomeOf } = plan;
     let [records, skipped, failed] = [0, 0, 0];
     let firstFailed: number | undefined;
     await walk(view, call, (record, number, isMatch) => {
-      if (isMatch === null && isPlain) return true;
+      // The filter cannot test it for its size, so nobody knows whether it belongs there.
       const outcome = isMatch ? outcomeOf(record, number) : 'failed';
       if (outcome === 'broken') skipped += 1;
       else if (outcome !== 'failed') records += outcome.length;
@@ -234,7 +234,11 @@ export default {
       view,
       call,
       (record, number, isMatch) => {
-        if (isMatch === null) return true;
+        if (isMatch === null) {
+          // As an export counts it. It is none of the records of the view.
+          if (looked < PREVIEW_RECORDS) failed += 1;
+          return true;
+        }
         // One more than are looked at: so it is known whether these are all.
         if (looked === PREVIEW_RECORDS || shown.isFull) return false;
         looked += 1;

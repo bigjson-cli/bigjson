@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the texts are queries
 // Queries in the requests of the demo server: the editor, exports, previews and the history.
 import { afterEach, describe, expect, it } from 'vitest';
-import { SAMPLE_FILES, type SampleFile, type SampleRecord } from '../src/demo/data.ts';
+import { SAMPLE_FILES, type SampleFile, type SampleMember, type SampleRecord } from '../src/demo/data.ts';
 import { analyzeQuery, type Profile, queryFromFields } from '../src/demo/queries/analysis.ts';
 import { QueryError } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
@@ -1127,6 +1127,14 @@ describe('exports and previews', () => {
     });
   });
 
+  const manyAndLarge: SampleFile = {
+    ...ORDERS,
+    content: [
+      ...Array.from({ length: 30 }, (_, at) => ({ key: `k${at}`, value: '{"a":1}' })),
+      ...(ORDERS.content as SampleMember[]).filter(({ key }) => key === 'orders'),
+    ],
+  };
+
   it('records that fail are counted', async () => {
     const endless = '$.map(r => r.n == 1 || r.n == 2 ? r.l.map(a => r.l.map(b => r.l.map(c => 1))) : 1)';
     const lines = numbered(4, (n) => `{"n":${n},"l":[${Array(300).fill(0)}]}`);
@@ -1152,9 +1160,17 @@ describe('exports and previews', () => {
     // The filter cannot test it either.
     const currency = { ...keys, view: await viewOf(orders, 'currency == "USD"') };
     expect(await orders.ask('export', currency)).toMatchObject({ records: 1, failed: 1, firstFailed: 3 });
-    expect(await orders.ask('export', { view: currency.view, format: 'json' })).toMatchObject({
-      ...{ records: 1, failed: 0 },
-    });
+    expect(await orders.ask('export.preview', currency)).toMatchObject({ looked: 1, failed: 1, end: 'all' });
+    // Also without a query, by which nothing can fail: the user has to know that it is missing.
+    for (const op of ['export', 'export.preview'] as const) {
+      const answer = await orders.ask(op, { view: currency.view, format: 'json' });
+      expect(answer).toMatchObject({ failed: 1, skipped: 0 });
+    }
+    // One that is not looked for any more is not counted.
+    const many = open(new DemoServer({ samples: [manyAndLarge] }));
+    const some = { ...keys, view: await viewOf(many, 'a == 1') };
+    expect(await many.ask('export.preview', some)).toMatchObject({ outputs: 20, failed: 0, end: 'limit' });
+    expect(await many.ask('export', some)).toMatchObject({ records: 30, failed: 1, firstFailed: 31 });
   });
 
   it('a query that does not parse is refused', async () => {
