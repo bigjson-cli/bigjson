@@ -705,7 +705,11 @@ mod tests {
             ("a is date-time", &["field a", "Is", "kind date-time"]),
             (
                 "a;\u{a0}b",
-                &["field a", "error Unexpected \";\"", "field b"],
+                &[
+                    "field a",
+                    &format!("error {}", filters::unexpected(';')),
+                    "field b",
+                ],
             ),
         ];
         for (text, expected) in cases {
@@ -720,19 +724,18 @@ mod tests {
 
     #[test]
     fn the_first_bad_token_wins() {
-        assert_eq!(mistake("a # \"x"), ("Unexpected \"#\"".to_owned(), 2, 3));
+        assert_eq!(
+            mistake("a # \"x"),
+            (filters::unexpected('#').to_string(), 2, 3)
+        );
     }
 
     fn a_name(run: &str) -> String {
-        format!(
-            "Write .\"{run}\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract"
-        )
+        filters::hyphen_in_name(run).into()
     }
 
     fn a_digit(run: &str) -> String {
-        format!(
-            "\"{run}\" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around \"-\" to subtract"
-        )
+        filters::not_a_date_or_number(run).into()
     }
 
     #[test]
@@ -817,14 +820,17 @@ mod tests {
     fn spans_count_utf16() {
         assert_eq!(
             mistake("\"😀\" == #"),
-            ("Unexpected \"#\"".to_owned(), 8, 9)
+            (filters::unexpected('#').to_string(), 8, 9)
         );
-        assert_eq!(mistake("a 😀"), ("Unexpected \"😀\"".to_owned(), 2, 4));
+        assert_eq!(
+            mistake("a 😀"),
+            (filters::unexpected('😀').to_string(), 2, 4)
+        );
     }
 
     #[test]
     fn quotes_have_their_own_escapes() {
-        let bad = "This text has an escape that JSON does not allow";
+        let bad = &filters::BAD_ESCAPE;
         for text in [
             r#""a\qb""#,
             r#""it\'s""#,
@@ -832,17 +838,17 @@ mod tests {
             "\"a\nb\"",
             r#""\u12""#,
         ] {
-            assert_eq!(mistake(text), (bad.to_owned(), 0, text.len()), "{text}");
+            assert_eq!(mistake(text), (bad.to_string(), 0, text.len()), "{text}");
         }
         assert_eq!(shown("\"a\tb\""), ["string a\tb"]);
         assert_eq!(shown(r#""\ud800x""#), ["string \u{fffd}x"]);
         assert_eq!(
             mistake("level == \"error"),
-            ("Missing closing quote".to_owned(), 9, 15)
+            (filters::MISSING_QUOTE.to_string(), 9, 15)
         );
         assert_eq!(
             mistake(r#""a\""#),
-            ("Missing closing quote".to_owned(), 0, 4)
+            (filters::MISSING_QUOTE.to_string(), 0, 4)
         );
     }
 
@@ -853,7 +859,7 @@ mod tests {
             shown("2026-12-15T08:30:0"),
             [
                 "date 2026-12-15T08:30",
-                "error Unexpected \":\"",
+                &format!("error {}", filters::unexpected(':')),
                 "number 0"
             ]
         );
@@ -889,7 +895,7 @@ mod tests {
         }
         assert_eq!(
             mistake("a matches /x"),
-            ("Missing closing \"/\"".to_owned(), 10, 12)
+            (filters::MISSING_SLASH.to_string(), 10, 12)
         );
     }
 }
