@@ -586,7 +586,7 @@ export class Windows {
       this.#trim();
     } else {
       this.#edges[1].ended = isCertain;
-      this.#edges[-1].ended = rev === this.#rev;
+      this.#edges[-1].ended = true;
     }
     search.found(found);
     this.#changed();

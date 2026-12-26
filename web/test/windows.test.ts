@@ -1029,13 +1029,19 @@ describe('records of another change state', () => {
       if (!inclusive) at += dir;
       const [start, stop] = dir === 1 ? [at, at + count] : [Math.max(0, at + 1 - count), at + 1];
       const isEnd = dir === 1 ? stop >= rows.length : at + 1 - count <= 0;
-      return { records: rows.slice(start, stop), end: isEnd ? 'end' : null, checked: 0, rev };
+      return {
+        records: structuredClone(rows.slice(start, stop)),
+        end: isEnd ? 'end' : null,
+        checked: 0,
+        rev,
+      };
     }
   }
 
   /** A view of that list, with the records 0 to 19 on the screen. `count` is that of a window. */
-  async function show({ count = 200, isFiltered = false, top = 0 } = {}) {
+  async function show({ count = 200, isFiltered = false, top = 0, rev = 0 } = {}) {
     const list = new Edited();
+    list.rev = rev;
     const backend = new TestBackend(new DemoServer());
     backend.reply = (message) => (message.op === 'view.window' ? list.answer(message) : undefined);
     const client = testClient(backend);
@@ -1054,12 +1060,13 @@ describe('records of another change state', () => {
     await until(() => !windows.seeking, 'the first records');
     await until(() => windows.next(screen.top, -1) !== 'pending', 'what is above');
     await settle();
+    const atStart = backend.count('view.window');
     backend.sent.length = 0;
     const asked = () => backend.requests('view.window');
     const text = (id: RecordId) => windows.record(id)?.text;
     /** The last record in the cache. */
     const last = () => list.rows.findLast(({ id }) => windows.record(id))?.id ?? '';
-    return { list, backend, windows, failed, screen, look, asked, text, last };
+    return { list, backend, windows, failed, screen, look, asked, text, last, atStart };
   }
 
   it('a touched record is asked for again', async () => {
@@ -1189,6 +1196,12 @@ describe('records of another change state', () => {
     expect(asked()).toHaveLength(before);
   });
 
+  it('a view of a file with changes asks no more than another one', async () => {
+    const [before, after] = [await show({ count: 30 }), await show({ count: 30, rev: 3 })];
+    expect(after.windows.rev).toBe(3);
+    expect(after.atStart).toBe(before.atStart);
+  });
+
   it('a pending window of an older state', async () => {
     const { list, backend, windows, asked, last } = await show({ count: 20, isFiltered: true });
     const real = backend.reply;
@@ -1251,10 +1264,58 @@ describe('records of another change state', () => {
     windows.refresh(3, ['0']);
     open('0');
     windows.refresh(4, ['0']);
+    await settle(); // it comes while nobody looks
     list.rev = 4;
     texts.set('0', 'newest');
     await until(() => open('0').text !== 'ZERO', 'the newest text');
     expect(open('0').text).toBe('newest');
+  });
+
+  it('a text that was faster than its event is asked for once', async () => {
+    const { list, backend, windows } = await show();
+    list.rows = list.rows.map((row) => ({ ...row, cut: true }));
+    list.rev = 1;
+    windows.refresh(1, null);
+    await until(() => windows.record('0')?.cut === true, 'cut records');
+    const answer = backend.reply;
+    backend.reply = (message) =>
+      message.op === 'record.get' ? { rev: 2, text: 'of now', bytes: 6, valid: null } : answer(message);
+    windows.opened('0');
+    await until(() => windows.opened('0').state === 'text', 'the text');
+    windows.refresh(2, ['0']);
+    windows.opened('0');
+    await settle();
+    expect(backend.count('record.get')).toBe(1);
+  });
+
+  it('nothing is certain of the way that was tried before a change', async () => {
+    const { list, backend, windows } = await show({ isFiltered: true });
+    const { rows } = list;
+    list.rows = [];
+    list.rev = 1;
+    windows.refresh(1, null);
+    await until(() => windows.record('0') === null, 'no records');
+    await settle();
+    list.rev = 2;
+    windows.refresh(2, null);
+    const answer = backend.reply;
+    const found = vi.fn();
+    backend.reply = (message) => {
+      // Below there was nothing. The change comes while it looks above, and that answer knows it.
+      if (message.op === 'view.window' && message.dir === -1) {
+        list.rev = 3;
+        windows.refresh(3, ['500']);
+      }
+      return answer(message);
+    };
+    windows.seek({ fraction: 0.5 }, 1, found);
+    await until(() => found.mock.calls.length > 0, 'the end of the search');
+    expect(found).toHaveBeenLastCalledWith(null);
+    backend.reply = answer;
+    list.rows = rows;
+    windows.seek({ fraction: 0.5 }, 1, found);
+    await until(() => found.mock.calls.length > 1, 'the record');
+    expect(found.mock.lastCall).toMatchObject([{ id: '500' }]);
   });
 
   it('a server that stays behind', async () => {
@@ -1321,8 +1382,13 @@ describe('records of another change state', () => {
   });
 
   it('a stopped search stays stopped', async () => {
-    const { list, backend, windows, asked, text, look, last } = await show({ count: 20, isFiltered: true });
+    const { list, backend, windows, asked, text, look, last, screen } = await show({
+      count: 70,
+      isFiltered: true,
+    });
     const end = last();
+    Object.assign(screen, { top: '100', bottom: '290' });
+    const here = list.rows.findIndex(({ id }) => id === end) + 1;
     const real = backend.reply;
     const waiting = { records: [], end: 'pending', checked: 7, rev: 0 };
     backend.reply = (message) => (message.op === 'view.window' ? waiting : undefined);
@@ -1330,31 +1396,45 @@ describe('records of another change state', () => {
     await until(() => windows.searching, 'the search');
     windows.stopSearching();
     backend.reply = real;
-    list.step('0', 'new');
-    windows.refresh(1, ['0']);
-    await until(() => text('0') === 'new', 'the new text');
+    list.step('100', 'new');
+    windows.refresh(1, ['100']);
+    await until(() => text('100') === 'new', 'the new text');
     await settle();
     expect(windows.stopped).toBe(7);
-    expect(asked().at(-1)).toMatchObject({ from: { id: '0' }, count: 20 });
+    expect(asked().at(-1)).toMatchObject({ from: { id: '100' }, count: here - 10 });
     // When nothing is found at once, the rows stay as they are, and nobody asks again.
     backend.reply = (message) => (message.op === 'view.window' ? { ...waiting, rev: 2 } : undefined);
-    windows.refresh(2, ['0']);
+    windows.refresh(2, ['100']);
     await settle();
     const before = asked().length;
     look();
     await settle();
     expect(asked()).toHaveLength(before);
-    expect([windows.searching, text('0')]).toEqual([false, 'new']);
+    expect([windows.searching, text('100')]).toEqual([false, 'new']);
     // Moving on takes it up.
     backend.reply = real;
-    list.step('0', 'newest');
+    list.step('100', 'newest');
     windows.moved();
     look();
-    await until(() => text('0') === 'newest', 'the newest text');
+    await until(() => text('100') === 'newest', 'the newest text');
+  });
+
+  it('a file that grows meanwhile', async () => {
+    const { list, backend, windows, text } = await show();
+    list.step('0', 'new');
+    windows.refresh(1, ['0']);
+    const added = { id: '1000', at: 1_000, number: 101, bytes: 9, valid: true, text: 'added' };
+    list.rows = [...list.rows, added];
+    await Promise.resolve(); // the part on the screen is asked for
+    backend.push({ ev: 'index.progress', file: 1, container: [], bytes: 1_010, records: 101, done: true });
+    await until(() => text('0') === 'new', 'the new text');
+    await until(() => windows.next('990', 1) !== 'pending', 'the new record');
+    expect(text('1000')).toBe('added');
+    expect(windows.isOutdated).toBe(false);
   });
 
   it('an index that ends meanwhile', async () => {
-    const { list, backend, windows, text } = await show();
+    const { list, backend, windows, asked, text } = await show();
     list.rows = list.rows.map((row) => ({ ...row, number: null, estimate: 7 }));
     list.rev = 1;
     windows.refresh(1, null);
@@ -1363,7 +1443,15 @@ describe('records of another change state', () => {
     list.rows = new Edited().rows;
     list.step('0', 'new');
     windows.refresh(2, ['0']);
+    const before = asked().length;
     backend.push({ ev: 'index.progress', file: 1, container: [], bytes: 1_010, records: 101, done: true });
     await until(() => text('0') === 'new' && windows.record('100')?.number === 11, 'all of it');
+    await settle();
+    // One window brings the change and the numbers.
+    expect(
+      asked()
+        .slice(before)
+        .filter(({ dir }) => dir === 1),
+    ).toHaveLength(1);
   });
 });

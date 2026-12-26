@@ -509,8 +509,8 @@ export class TabFile implements FileTab {
     return { gone, isDraftLost: hadEditor && !this.places.some(({ editor }) => editor) };
   }
 
+  /** A list stays as deep as it was. */
   #moveLabels(labels: ReadonlyMap<string, string>, from: ContainerPath, to: ContainerPath): void {
-    if (from.length !== to.length) return;
     for (let length = 1; length <= to.length; length++) {
       const label = labels.get(keyOf(from.slice(0, length)));
       // A line is named by its number. Behind other bytes than before it can have another one.

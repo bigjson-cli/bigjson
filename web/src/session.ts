@@ -428,7 +428,6 @@ export class Session {
       if (place !== this.#place) {
         windows.refresh(rev, touched);
       } else {
-        this.#pins.delete(windows);
         if (pin) this.#view.update(() => windows.refresh(rev, touched), pin);
         else windows.refresh(rev, touched);
         if (pin && windows.isOutdated) this.#pins.set(windows, pin);

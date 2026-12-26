@@ -104,3 +104,17 @@ it('leaving a stage remembers its place', () => {
   expect(place).toMatchObject({ stage: null, ...at('10', 0.1) });
   expect(place.left.get(2)).toEqual(at('30', 0.3));
 });
+
+it('only what is folded by hand is to be kept', () => {
+  const [info] = new DemoServer().files;
+  if (!info) throw new Error('no file');
+  const { place } = new TabFile(info, 2);
+  place.folds.setOpen('5', [], true);
+  place.folds.openFully('6');
+  place.folds.showInFull('7', ['a']);
+  expect(place.kept()).toEqual(['7', '6', '5']);
+  // "Fold all" forgets what was done to single records, but not that a text is shown in full.
+  place.folds.setAll(false);
+  expect(place.kept()).toEqual(['7']);
+  expect(place.folds.isFull('7', ['a'])).toBe(true);
+});

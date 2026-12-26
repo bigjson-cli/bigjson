@@ -263,7 +263,7 @@ it('a change while saving is not sent', async () => {
 });
 
 it('with `--read-only` nothing is asked for', async () => {
-  const { changes, client, one, sent, notices } = await show();
+  const { changes, client, session, backend, one, sent, notices } = await show();
   Object.assign(client.hello as object, { readOnly: true });
   one.pending = { ...one.pending, count: 1 };
   expect(changes.mayEdit('0')).toBe(false);
@@ -277,6 +277,36 @@ it('with `--read-only` nothing is asked for', async () => {
   ]);
   await changes.save(one);
   expect([sent(), notices]).toEqual([[], []]);
+  // There is no save for which anything would have to be kept.
+  session.toggleFold(lineOf('0'));
+  one.place.windows?.look('0', '0', 1);
+  one.place.windows?.hintNow();
+  expect(backend.requests('view.hint').every(({ keep }) => keep === undefined)).toBe(true);
+  expect(one.place.kept()).toEqual(['0']);
+});
+
+it('the line of a change keeps its place once', async () => {
+  const { changes, view, answer, updated } = await show();
+  const update = vi.spyOn(view, 'update');
+  const pins = () => update.mock.calls.map(([, pin]) => pin).filter((pin) => pin !== undefined);
+  const pin = lineOf('0');
+  const added = changes.add(set('0'), pin);
+  await answer('change.add', { seq: 1 });
+  await added;
+  updated(1, 1);
+  expect(pins()).toEqual([pin]);
+  await settle();
+  update.mockClear();
+  updated(2, 2); // of another tab
+  await settle();
+  expect(pins()).toEqual([]);
+  // One that was refused holds nothing.
+  const refused = changes.add(set('0'), pin);
+  await answer('change.add', failure('change_refused'));
+  await refused;
+  updated(3, 3);
+  await settle();
+  expect(pins()).toEqual([]);
 });
 
 it('only spacing', async () => {
@@ -467,6 +497,26 @@ describe('the list', () => {
     await more;
     expect(one.pending).toMatchObject({ rev: 11, count: 5 });
     expect(one.pending.entries?.map(({ seq }) => seq)).toEqual([7, 8, 9, 11]);
+  });
+  it('the file is saved, or closed, in between', async () => {
+    const { changes, session, one, updated, answer, progress, backend } = await show();
+    updated(3, 2);
+    let done = changes.list(one);
+    await until(() => backend.count('change.list') > 0);
+    progress(100, { done: true, anchors: [] });
+    // Nobody has told the state after the save. This one is from before it.
+    await answer('change.list', listed(3, [inserted(1), inserted(2)]));
+    expect(one.pending).toMatchObject({ count: 0, entries: null });
+    await answer('change.list', listed(4, []));
+    await done;
+    expect(one.pending).toMatchObject({ count: 0, rev: 4, entries: [] });
+    done = changes.list(one);
+    await until(() => backend.count('change.list') > 2);
+    await session.close(one);
+    const { pending } = one;
+    await answer('change.list', listed(5, [inserted(3)]));
+    await done;
+    expect(one.pending).toBe(pending);
   });
   it('a server that stays behind is not asked without end', async () => {
     const { changes, one, updated, answers, backend } = await show();
@@ -763,6 +813,14 @@ describe('a record is found by its id', () => {
     const second = session.goToRecord([], idOf(page, 200));
     expect(await Promise.all([first, second])).toEqual([false, true]);
     await until(() => numbers()[0] === '200', 'the newer one');
+    // Also when the older one has begun to look, and its record comes with the newer one.
+    Object.assign(session.client.hello?.limits as object, { windowRecords: 20 });
+    await session.reload(page.one);
+    await until(() => Boolean(session.place?.windows?.record(idOf(page, 200))), 'the records');
+    const older = session.goToRecord([], idOf(page, 105));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    const newer = session.goToRecord([], idOf(page, 100));
+    expect(await Promise.all([older, newer])).toEqual([false, true]);
   });
   it('the connection is lost', async () => {
     const page = await show();
@@ -911,7 +969,7 @@ describe('after a save each place is where it was', () => {
     await until(() => notices.length > 0, 'the message');
     expect(notices).toEqual(['This part of the file is gone.']);
   });
-  it('a list without a viewId follows its record', async () => {
+  it('a list without a view follows its record', async () => {
     const page = await showAt200();
     const { session, one, viewId, progress } = page;
     const [from, to] = [idAt(page, 200), idAt(page, 203)];
@@ -954,6 +1012,14 @@ it('the server learns what to keep', async () => {
   expect(kept().at(-1)?.keep).toEqual(wanted);
   progress(1);
   expect(kept()).toHaveLength(before + 1);
+  // What the server knows is not told again.
+  const hints = backend.count('view.hint');
+  place.windows?.hintNow();
+  expect(backend.count('view.hint')).toBe(hints);
+  place.windows?.look(idAt(page, 201), idAt(page, 210), 1);
+  place.windows?.hintNow();
+  expect(backend.requests('view.hint').at(-1)).toMatchObject({ anchor: idAt(page, 201) });
+  expect(backend.requests('view.hint').at(-1)).not.toHaveProperty('keep');
   // As many as the server takes.
   Object.assign(session.client.hello?.limits as object, { keepIds: 2 });
   changes.closeEditor();
@@ -997,6 +1063,17 @@ describe('a save of this tab', () => {
     progress(100, { done: true, anchors: next });
     await topIs(page, 180);
   });
+  it('another change comes before the answer', async () => {
+    const page = await showAt200();
+    const { changes, one, updated, answer, progress } = page;
+    const saved = changes.save(one);
+    await until(() => page.backend.count('save') > 0);
+    progress(100, { done: true, anchors: done(page).anchors });
+    updated(9, 1, []);
+    await answer('save', done(page));
+    await saved;
+    expect(one.pending).toMatchObject({ count: 1, rev: 9 });
+  });
   it('there was nothing to save any more', async () => {
     const page = await showAt200();
     const { changes, one, updated, answer, viewId } = page;
@@ -1028,7 +1105,13 @@ describe('a save of this tab', () => {
     await refuse('save', 'busy');
     await expect(saved).rejects.toMatchObject({ code: 'busy' });
     expect(one.pending.saving).toBeNull();
-    // Another tab was faster, and its save goes on.
+    // Another tab was faster. Nothing tells how far it is, so nothing may block the page.
+    saved = changes.save(one);
+    saved.catch(() => {});
+    await refuse('save', 'saving');
+    await expect(saved).rejects.toMatchObject({ code: 'saving' });
+    expect(one.pending.saving).toBeNull();
+    // The same, and its save goes on.
     saved = changes.save(one);
     saved.catch(() => {});
     await settle();
@@ -1119,13 +1202,15 @@ it('a save of another tab', async () => {
   await topIs(page, 190);
   expect(one.pending).toMatchObject({ count: 0, saving: null, undoable: false, rev: 3 });
   expect(sent()).toEqual([]);
-  // One that this tab has no viewId on.
+  // One that this tab has no view on.
   updated(9, 1, [], two);
   progress(100, { done: true, anchors: [] }, two);
   expect(two.pending).toMatchObject({ count: 0, rev: 9 });
   expect(session.active).toBe(one);
   progress(5, { total: 0 }, two);
   expect(two.pending.saving).toBe(0);
+  progress(150, {}, two); // the total is an estimate
+  expect(two.pending.saving).toBe(1);
 });
 
 it('not_open before the event', async () => {
@@ -1156,7 +1241,7 @@ it('not_open before the event', async () => {
   delete answers['view.window'];
   expect(notices).toEqual([]);
 
-  // Nobody has told of a save, so the viewId is opened again at once. The event still counts.
+  // Nobody has told of a save, so the view is opened again at once. The event still counts.
   page.updated(7, 1, []);
   const second = viewOf(one.place);
   answers['view.window'] = (message) =>
@@ -1244,6 +1329,18 @@ describe('a lost connection', () => {
     expect(page.notices).toEqual([editing.draftLost]);
     expect(one.pending.count).toBe(0);
   }, 20_000);
+  it('what tells that the file was saved meanwhile', async () => {
+    const { changes, one } = await show();
+    const { info } = one;
+    const isOther = (pending: number, size: number, count: number) => {
+      one.info = { ...info, pending, size };
+      return changes.isOther(one, info, count);
+    };
+    expect(isOther(2, info.size, 2)).toBe(false);
+    expect(isOther(2, info.size + 1, 2)).toBe(true); // saved, and changed again
+    expect(isOther(0, info.size, 2)).toBe(true);
+    expect(isOther(0, info.size + 1, 0)).toBe(false); // it has grown
+  });
   it('and another run', async () => {
     const page = await showAt200();
     const { backend, client, notices } = page;

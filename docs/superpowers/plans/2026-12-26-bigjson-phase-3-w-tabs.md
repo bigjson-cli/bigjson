@@ -15,6 +15,8 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - **An answer that is older than the request was sent for** is taken: a server that breaks its promise must not make the page ask for ever. Every other older answer is dropped and asked for again, so each new question needs a new event.
 - **`Pending.rev` comes from events and from `change.list`**, never from windows. After a save or a reload it stays as it is, because nobody tells the new one; it is only compared with.
 - **`moveTo` hangs on the event `done`**, in the same turn. The answer to `save` does the same when it comes first, and the second of the two finds nothing left to do.
+- **After a save or a reload an answer to a question from before says nothing.** Nobody tells the state that follows, so its number cannot tell; the page counts these moments itself.
+- **A view that is unknown to the server while a save runs** is left as it is: the end of the save tells where its records are. When the save fails, the view is opened again.
 - **An answer to `save.as` has no anchors**, so it waits for the event, with a limit.
 - **`drop`** is what the user was asked about. `close`, `closeAll` and `reload` take it with a function `busy`: with it `busy` goes back to the caller, without it the sentence is told as every other. So no caller had to change. `rebuildIndexes` rejects already, and takes only the number.
 - **`keep` of `view.hint`** carries what was folded by hand, the current line, the record of the editor, and for the file itself the records in which other lists lie. It goes with the next hint, and at once when a save begins.
@@ -24,6 +26,7 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 ## Where the plan's text and the code differ
 
 - The leftover "`show in context after typing the same text`" is done by package k of phase 5 (`text that was typed back stays`, `test/session.test.ts`). ~~Test: `show in context after typing the same text`.~~
+- "A bulk change deletes this record. Revert it in Changes" is two sentences, so the second has its full stop, too (the same rule).
 - "Pending changes are lost." is one sentence, so it stands without its full stop (style guide, rule 10).
 
 ## Task 1: windows of another `rev`
@@ -41,9 +44,13 @@ Files: `web/src/windows.ts`, `web/test/windows.test.ts`.
 | `what is open stays open` | folds, openings in parts, of a record that is not touched, and of one that is | kept; asked again |
 | `a server that stays behind` (added) | each answer is older than what the page knows | taken; no question without end |
 | `a new record that is gone` (added) | the top record was new and is taken back | the place is found by its share |
+| `what lies above a touched record stays`, `a touched record far above the screen does not move the place`, `a new record is found where nobody knew of it` (added) | which part is read again | as decided above |
+| `a view of a file with changes asks no more than another one`, `a text that was faster than its event is asked for once` (added) | an answer before its event | one question |
+| `nothing matched, and now something does`, `nothing is certain of the way that was tried before a change` (added) | a filter without a match, then a change | it is looked for again |
+| `a file that grows meanwhile`, `an index that ends meanwhile` (added) | `index.progress` while the part is read again | all of it is there |
 | `a stopped search stays stopped` (added) | the user has stopped the search, then a change | the rows that are there, no more |
 
-- [ ] Commit `feat: show records again after a change`
+- [x] Commit `feat: show records again after a change`
 
 ## Task 2: the actions
 
@@ -58,7 +65,7 @@ The table of the plan, as it stands, and:
 | `a record is found by its id` (added) | in this list, in another one, gone, hidden by the filter | current, at the top; the list opens; `false` |
 | `a zoom into a record with changes` (added) | `zoomIn` on a touched and an untouched record | `container.find` only for the first |
 
-- [ ] Commit `feat: make changes from the page`
+- [x] Committed together with task 3
 
 ## Task 3: save
 
@@ -70,15 +77,15 @@ The table of the plan, as it stands, and:
 |---|---|---|
 | `the server learns what to keep` (added) | folds, the current line, the editor | `keep`, once for each change of it; at once when a save begins |
 
-- [ ] Commit `feat: stay in place after a save`
+- [x] Commit `feat: make changes from the page, and stay in place after a save`: the two tasks share the class, so neither passed its checks alone
 
 ## Task 4: random orders
 
 `web/test/changes-random.test.ts`, as `stages-random.test.ts`: two tabs, random steps, answers and events delayed in every order: at the end both show what a new tab shows. The server is a model in the test: the demo server learns to edit in package v.
 
-- [ ] Commit `test: mix the changes of two tabs at random`
+- [x] Commit `test: mix the changes of two tabs at random`
 
 ## At the end
 
-- [ ] Take each guard out once, see its test fail, put it back
+- [x] Take each guard out once, see its test fail, put it back
 - [ ] Merge `origin/main`, all checks, one push, the report

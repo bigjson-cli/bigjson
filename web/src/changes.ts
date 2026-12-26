@@ -161,7 +161,7 @@ export class Changes {
     if (done) this.#moved.delete(file);
     if (!done) {
       // Who saves in another tab does not know what this one shows.
-      if (file.pending.saving === null) this.#host.hint(file);
+      this.#host.hint(file);
       if (own) own.isTold = true;
       this.#setSaving(file, total > 0 ? Math.min(1, written / total) : 0);
     } else if (failed) {
@@ -220,7 +220,7 @@ export class Changes {
    * event tells that its changes are gone.
    */
   check(file: TabFile): void {
-    if (!file.isPendingKnown || (file.info.pending === 0) === (file.pending.count === 0)) return;
+    if ((file.info.pending === 0) === (file.pending.count === 0)) return;
     this.#askAnew(file);
   }
 
