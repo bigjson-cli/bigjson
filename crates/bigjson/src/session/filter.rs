@@ -702,7 +702,7 @@ mod tests {
     use crate::protocol::{ContainerPath, FileId, PathStep};
     use crate::server::testing::{Hooks, PassGate, runtime};
     use crate::session::requests::show;
-    use crate::session::tab::Call;
+    use crate::session::tab::{Call, Stops};
     use futures_util::FutureExt;
     use serde_json::Value;
 
@@ -769,7 +769,7 @@ mod tests {
 
         fn call(&self) -> Arc<Call> {
             self.requests.set(self.requests.get() + 1);
-            let call = self.tab.begin(self.requests.get(), true);
+            let call = self.tab.begin(self.requests.get(), Stops::AtOnce);
             call.expect("there is room")
         }
 

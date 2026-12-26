@@ -57,6 +57,7 @@ pub(crate) struct Tab {
     news: Notify,
     load: watch::Sender<Load>,
     calls: Mutex<Calls>,
+    asked: Mutex<Vec<(FileId, u64)>>,
     /// One for each [`Kind`].
     turns: [Arc<Semaphore>; 5],
 }
@@ -111,13 +112,26 @@ pub(crate) struct Call {
     serial: u64,
     /// The `id` that the page gave it.
     id: u64,
-    /// What `cancel` can stop.
-    is_stoppable: bool,
+    stops: Stops,
     /// What it ends with, apart from its tab.
     holder: Mutex<Option<Holder>>,
     /// Set when nobody needs the work any more.
     pub cancel: Cancel,
     has_ended: watch::Sender<bool>,
+}
+
+/// What `cancel` and the end of its tab do to a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stops {
+    /// `cancel` does nothing.
+    Never,
+    /// It is answered with `cancelled`, and its work is dropped.
+    AtOnce,
+    /// Its work is told, and gives the one answer: it knows what was done already.
+    WhenItCan,
+    /// The same, but the end of the tab does not stop it: a save goes on when the page is
+    /// loaded again.
+    WhenItCanAndOnlyIfTold,
 }
 
 /// Something without which a request makes no sense.
@@ -163,6 +177,7 @@ impl Tab {
             news: Notify::new(),
             load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
+            asked: Mutex::default(),
             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
         }
     }
@@ -170,7 +185,7 @@ impl Tab {
     // --------------------------------------------------------------- requests
 
     /// Notes a request. `None` when there are too many: it was answered then.
-    pub fn begin(&self, id: u64, is_stoppable: bool) -> Option<Arc<Call>> {
+    pub fn begin(&self, id: u64, stops: Stops) -> Option<Arc<Call>> {
         let mut calls = lock(&self.calls);
         if calls.open.len() >= OPEN_MAX {
             drop(calls);
@@ -187,7 +202,7 @@ impl Tab {
         let call = Arc::new(Call {
             serial: calls.last,
             id,
-            is_stoppable,
+            stops,
             holder: Mutex::new(None),
             cancel: Cancel::new(),
             has_ended: watch::Sender::new(false),
@@ -284,7 +299,16 @@ impl Tab {
     /// stopped. Returns whether it was so.
     pub fn stop(&self, id: u64) -> bool {
         let failure = Failure::new(ErrorCode::Cancelled, "This was cancelled");
-        self.stop_all(&failure, |call| call.is_stoppable && call.id == id)
+        let calls: Vec<Arc<Call>> = lock(&self.calls).open.values().cloned().collect();
+        let mut is_told = false;
+        for call in calls.iter().filter(|call| call.id == id) {
+            if matches!(call.stops, Stops::WhenItCan | Stops::WhenItCanAndOnlyIfTold) {
+                call.cancel.cancel();
+                is_told = true;
+            }
+        }
+        let ends = |call: &Call| call.stops == Stops::AtOnce && call.id == id;
+        self.stop_all(&failure, ends) || is_told
     }
 
     /// The view is gone, and with it the windows that wait for it.
@@ -306,6 +330,19 @@ impl Tab {
         calls.open.values().any(|call| call.is_export())
     }
 
+    /// The server has asked this tab whether the changes of these files may be lost.
+    #[allow(dead_code, reason = "package q calls it")]
+    pub fn was_asked(&self, files: Vec<(FileId, u64)>) {
+        *lock(&self.asked) = files;
+    }
+
+    /// Whether this tab was asked about these changes of a file, and no newer ones. `force`
+    /// says yes to that question and to no other.
+    #[allow(dead_code, reason = "package q calls it")]
+    pub fn knows_of(&self, file: FileId, rev: u64) -> bool {
+        lock(&self.asked).contains(&(file, rev))
+    }
+
     /// Ends the exports as `cancel` does.
     pub fn stop_exports(&self) {
         let failure = Failure::new(ErrorCode::Cancelled, "Another session was opened");
@@ -325,8 +362,9 @@ impl Tab {
         };
         let mut is_any = false;
         for call in calls {
-            call.cancel.cancel();
+            // In this order: work that sees its `cancel` would answer first.
             is_any |= self.fail(&call, failure);
+            call.cancel.cancel();
         }
         is_any
     }
@@ -396,7 +434,8 @@ impl Tab {
             outbox.messages.clear();
         }
         self.news.notify_one();
-        self.stop_all(&not_open("tab"), |_| true);
+        let goes_on = Stops::WhenItCanAndOnlyIfTold;
+        self.stop_all(&not_open("tab"), |call| call.stops != goes_on);
         // Whoever waits for room finds out that its request has ended.
         self.load.send_modify(|load| load.unsent_bytes = 0);
     }
@@ -939,7 +978,7 @@ mod tests {
     #[test]
     fn a_request_ends_once() {
         let tab = Tab::new(1);
-        let call = tab.begin(7, true).expect("there is room");
+        let call = tab.begin(7, Stops::AtOnce).expect("there is room");
         assert!(tab.answer_in_part(&call, &serde_json::json!({ "part": 1 })));
         tab.stop(7);
         assert!(call.cancel.is_cancelled());
@@ -952,5 +991,66 @@ mod tests {
             (&lines[1]["re"], &lines[1]["code"]),
             (&7.into(), &"cancelled".into())
         );
+    }
+
+    /// Work that sees its `cancel` answers, too, and would say only that it was cancelled.
+    #[test]
+    fn the_reason_comes_before_the_stop() {
+        let cancelled = Failure::new(ErrorCode::Cancelled, "This was cancelled");
+        for _ in 0..1_000 {
+            let tab = Tab::new(1);
+            let call = tab.begin(7, Stops::AtOnce).expect("there is room");
+            call.end_with(Holder::File(FileId(1)));
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                    while !call.cancel.is_cancelled() && std::time::Instant::now() < until {
+                        std::hint::spin_loop();
+                    }
+                    tab.fail(&call, &cancelled);
+                });
+                tab.end_file(FileId(1), false);
+            });
+            let lines = in_line(&tab);
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0]["code"], "not_open");
+        }
+    }
+
+    #[test]
+    fn how_a_request_is_stopped() {
+        for (stops, is_told, is_answered, is_stopped_with_its_tab) in [
+            (Stops::Never, false, false, true),
+            (Stops::AtOnce, true, true, true),
+            (Stops::WhenItCan, true, false, true),
+            (Stops::WhenItCanAndOnlyIfTold, true, false, false),
+        ] {
+            let tab = Tab::new(1);
+            let call = tab.begin(7, stops).expect("there is room");
+            assert!(!tab.stop(8));
+            assert_eq!(tab.stop(7), is_told, "{stops:?}");
+            assert_eq!(call.cancel.is_cancelled(), is_told, "{stops:?}");
+            assert_eq!(in_line(&tab).len(), usize::from(is_answered), "{stops:?}");
+
+            let tab = Tab::new(1);
+            let call = tab.begin(7, stops).expect("there is room");
+            tab.close();
+            let is_stopped = call.cancel.is_cancelled();
+            assert_eq!(is_stopped, is_stopped_with_its_tab, "{stops:?}");
+        }
+    }
+
+    /// `force` says yes to what the user has read, and to no newer change.
+    #[test]
+    fn a_tab_knows_what_it_was_asked() {
+        let tab = Tab::new(1);
+        assert!(!tab.knows_of(FileId(1), 0));
+        tab.was_asked(vec![(FileId(1), 4), (FileId(2), 9)]);
+        assert!(tab.knows_of(FileId(1), 4) && tab.knows_of(FileId(2), 9));
+        assert!(!tab.knows_of(FileId(1), 5) && !tab.knows_of(FileId(3), 4));
+        // Only the last question counts.
+        tab.was_asked(vec![(FileId(1), 5)]);
+        assert!(tab.knows_of(FileId(1), 5));
+        assert!(!tab.knows_of(FileId(1), 4) && !tab.knows_of(FileId(2), 9));
     }
 }

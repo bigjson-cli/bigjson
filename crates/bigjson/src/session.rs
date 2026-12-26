@@ -8,7 +8,9 @@ use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 
 mod analyze;
+mod bulk;
 pub(crate) mod chain;
+mod changes;
 mod export;
 pub(crate) mod filter;
 mod indexes;
@@ -16,6 +18,8 @@ mod message;
 mod query;
 mod records;
 mod requests;
+mod save;
+mod save_as;
 pub(crate) mod saved;
 mod stages;
 mod storage;

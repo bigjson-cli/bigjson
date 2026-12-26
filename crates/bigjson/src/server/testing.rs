@@ -134,6 +134,12 @@ pub fn load(server: &Running) -> Load {
     }
 }
 
+/// For the tests of the requests, which are in this crate.
+#[cfg(test)]
+pub(crate) fn app(server: &Running) -> Arc<super::App> {
+    Arc::clone(&server.app)
+}
+
 /// How often the state of the open session was written, or was tried to, and what it does
 /// not name was deleted. 0 without a session.
 #[must_use]

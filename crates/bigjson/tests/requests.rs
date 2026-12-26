@@ -2,13 +2,14 @@
 
 mod support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bigjson::protocol::{ClientRequest, RequestMessage};
 use bigjson::server::testing::{Gate, Hooks, Load, load, opening, waiting_for_profiles};
+use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
     RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
@@ -678,6 +679,218 @@ fn read_only_refuses_every_change() {
         }
     }
     assert_eq!(refused.len(), 9, "{refused:?}");
+}
+
+/// Stands in for the handlers of this phase. Each request waits at the gate of its name, or
+/// goes on at once without one. What happens is noted.
+#[derive(Clone, Default)]
+struct Steps {
+    gates: Arc<BTreeMap<&'static str, Gate>>,
+    noted: Arc<Mutex<Vec<String>>>,
+}
+
+impl Steps {
+    fn held(names: &[&'static str]) -> Self {
+        let gates = names.iter().map(|&name| (name, Gate::new())).collect();
+        Self {
+            gates: Arc::new(gates),
+            noted: Arc::default(),
+        }
+    }
+
+    /// With `next`, the request lets the one behind it begin before it waits.
+    fn hooks(&self, next: &'static [&'static str]) -> Hooks {
+        let steps = self.clone();
+        Hooks {
+            stub: Some(Arc::new(move |op, cancel, next_may_begin| {
+                steps.note(format!("{op} begins"));
+                if next.contains(&op) {
+                    next_may_begin();
+                }
+                if let Some(gate) = steps.gates.get(op) {
+                    gate.wait(cancel);
+                }
+                let how = if cancel.is_cancelled() {
+                    "is stopped"
+                } else {
+                    "ends"
+                };
+                steps.note(format!("{op} {how}"));
+            })),
+            ..Hooks::default()
+        }
+    }
+
+    fn note(&self, what: String) {
+        self.noted.lock().expect("no panic").push(what);
+    }
+
+    fn noted(&self) -> Vec<String> {
+        self.noted.lock().expect("no panic").clone()
+    }
+
+    fn has(&self, what: &str) -> bool {
+        self.noted().iter().any(|noted| noted == what)
+    }
+
+    /// Until so many requests wait there.
+    fn wait_at(&self, name: &str) {
+        wait_until(name, || self.gates[name].waiting() == 1);
+    }
+
+    /// Opens all gates when the test ends, also by a failure.
+    fn open_at_end(&self) -> Vec<OpenAtEnd> {
+        self.gates.values().cloned().map(OpenAtEnd).collect()
+    }
+}
+
+fn delete_first(file: &Value) -> Value {
+    let change = json!({ "kind": "delete", "container": [], "id": "0" });
+    json!({ "file": file["id"], "change": change })
+}
+
+/// How many messages are about this request, those in line.
+fn about(tab: &Tab, id: u64) -> usize {
+    let waiting = tab.waiting.iter();
+    waiting.filter(|message| message["re"] == id).count()
+}
+
+#[test]
+fn requests_of_a_file_keep_their_order() {
+    let steps = Steps::held(&["change.add", "change.undo"]);
+    let server = Place::new().start_with(&[], steps.hooks(&[]));
+    let _opened = steps.open_at_end();
+    let paths = ["a.jsonl", "b.jsonl"].map(|name| server.write(name, "1\n2\n"));
+    let (mut tab, mut other_tab) = (server.tab(), server.tab());
+    let [file, other] = paths.each_ref().map(|path| tab.open(path));
+    let of_file = json!({ "file": file["id"] });
+
+    let add = tab.send("change.add", delete_first(&file));
+    steps.wait_at("change.add");
+    let undo = tab.send("change.undo", of_file.clone());
+    let save = tab.send("save", of_file.clone());
+    let close = tab.send("file.close", of_file.clone());
+    // Another file, another tab, and what changes nothing do not wait.
+    tab.ask("change.redo", json!({ "file": other["id"] }));
+    other_tab.ask("change.discard", of_file.clone());
+    let view = tab.view(&file);
+    assert_eq!(
+        steps.noted(),
+        [
+            "change.add begins",
+            "change.redo begins",
+            "change.redo ends",
+            "change.discard begins",
+            "change.discard ends",
+        ]
+    );
+
+    steps.gates["change.add"].open();
+    tab.answer(add);
+    steps.wait_at("change.undo");
+    let begun = ["change.add ends", "change.undo begins"];
+    assert_eq!(steps.noted()[5..], begun);
+    // It is still open: its close is the last one in line.
+    let shown = tab.window(&view, json!({ "fraction": 0 }), 1, 9);
+    assert_eq!(each(&shown, "text"), ["1", "2"]);
+    for id in [undo, save, close] {
+        assert_eq!(about(&tab, id), 0);
+    }
+    steps.gates["change.undo"].open();
+    let answered = |message: &Value| [undo, save, close].iter().any(|&id| message["re"] == id);
+    for id in [undo, save, close] {
+        let next = tab.next_that("the next answer", answered);
+        assert_eq!((&next["re"], next.get("code")), (&json!(id), None));
+    }
+    assert_eq!(
+        steps.noted()[7..],
+        ["change.undo ends", "save begins", "save ends"]
+    );
+    assert_eq!(tab.refused("file.reload", of_file), "not_open");
+}
+
+/// It has noted that it runs, so the next one hears `saving` and need not wait for long.
+#[test]
+fn a_save_lets_the_next_one_begin() {
+    let steps = Steps::held(&["save"]);
+    let server = Place::new().start_with(&[], steps.hooks(&["save"]));
+    let _opened = steps.open_at_end();
+    let path = server.write("a.jsonl", "1\n");
+    let mut tab = server.tab();
+    let file = json!({ "file": tab.open(&path)["id"] });
+    let save = tab.send("save", file.clone());
+    tab.ask("change.undo", file);
+    steps.wait_at("save");
+    assert_eq!(about(&tab, save), 0);
+    steps.gates["save"].open();
+    assert_eq!(tab.answer(save).get("code"), None);
+}
+
+/// The work knows what was done already, so it gives the answer, and there is only one.
+#[test]
+fn a_cancel_is_told_and_not_answered() {
+    let steps = Steps::held(&["change.add"]);
+    let told = Gate::new();
+    let mut hooks = steps.hooks(&[]);
+    let (work, held) = (hooks.stub.take().expect("a stub"), told.clone());
+    hooks.stub = Some(Arc::new(move |op, cancel, next| {
+        work(op, cancel, next);
+        if op == "change.add" {
+            held.wait(&Cancel::new());
+        }
+    }));
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = (steps.open_at_end(), OpenAtEnd(told.clone()));
+    let path = server.write("a.jsonl", "1\n");
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let of_file = json!({ "file": file["id"] });
+
+    // One that is done.
+    let done = tab.send("change.redo", of_file.clone());
+    assert_eq!(tab.answer(done).get("code"), None);
+    tab.ask("cancel", json!({ "target": done }));
+    // One at work, and one behind it.
+    let add = tab.send("change.add", delete_first(&file));
+    steps.wait_at("change.add");
+    let undo = tab.send("change.undo", of_file);
+    tab.ask("cancel", json!({ "target": undo }));
+    tab.ask("cancel", json!({ "target": add }));
+    wait_until("the stop", || steps.has("change.add is stopped"));
+    tab.settle();
+    for id in [done, add, undo] {
+        assert_eq!(about(&tab, id), 0, "nobody but the work answers");
+    }
+    told.open();
+    for id in [add, undo] {
+        assert_eq!(tab.answer(id)["code"], "cancelled");
+    }
+    assert!(steps.has("change.undo is stopped"));
+    tab.settle();
+    for id in [done, add, undo] {
+        assert_eq!(about(&tab, id), 0, "a second answer");
+    }
+}
+
+/// The user has asked for it, and loads the page again.
+#[test]
+fn a_save_outlives_its_tab() {
+    let steps = Steps::held(&["save", "change.add"]);
+    let server = Place::new().start_with(&[], steps.hooks(&[]));
+    let _opened = steps.open_at_end();
+    let paths = ["a.jsonl", "b.jsonl"].map(|name| server.write(name, "1\n"));
+    let mut tab = server.tab();
+    let [file, other] = paths.each_ref().map(|path| tab.open(path));
+    tab.send("save", json!({ "file": file["id"] }));
+    tab.send("change.add", delete_first(&other));
+    steps.wait_at("save");
+    steps.wait_at("change.add");
+    drop(tab);
+    wait_until("the stop", || steps.has("change.add is stopped"));
+    // The tab is gone, and the save goes on.
+    assert_eq!(steps.gates["save"].waiting(), 1);
+    steps.gates["save"].open();
+    wait_until("the end of the save", || steps.has("save ends"));
 }
 
 /// The number of the change state that a view shows.

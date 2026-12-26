@@ -298,6 +298,12 @@ pub(crate) fn pretend(file: &File, count: u64, rev: u64) {
     (now.count, now.rev) = (count, rev);
 }
 
+/// As a step that is being made.
+#[cfg(test)]
+pub(crate) fn hold_steps(file: &File) -> NoStep<'_> {
+    file.steps_of_save()
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;

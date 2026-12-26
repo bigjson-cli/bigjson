@@ -3,6 +3,7 @@
 //! After the last message of a request nothing may be awaited: a request that
 //! can be stopped is dropped then.
 
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -17,13 +18,17 @@ use bigjson_core::limits::{
 };
 use futures_util::FutureExt;
 use serde::Serialize;
+use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use super::chain::Chain;
 use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
-use super::tab::{Call, Holder, Kind, Tab};
-use super::{analyze, export, indexes, query, records, saved, stages, storage, switch, windows};
+use super::tab::{Call, Holder, Kind, Stops, Tab};
+use super::{
+    analyze, bulk, changes, export, indexes, query, records, save, save_as, saved, stages, storage,
+    switch, windows,
+};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
@@ -50,6 +55,8 @@ pub(super) struct Reader {
     /// Closed when the last request about preferences has ended. They are worked
     /// off one after the other, because the newest value has to win.
     last_prefs: Option<oneshot::Receiver<()>>,
+    /// The same for what changes, saves or closes a file, for each file.
+    last_steps: HashMap<FileId, oneshot::Receiver<()>>,
 }
 
 impl Reader {
@@ -59,6 +66,7 @@ impl Reader {
             tab,
             intake: Arc::new(Semaphore::new(INTAKE_BYTES)),
             last_prefs: None,
+            last_steps: HashMap::new(),
         }
     }
 
@@ -104,16 +112,8 @@ impl Reader {
         {
             filter::stop_counts(&self.app.files, &self.tab, cancel.target);
         }
-        let is_stoppable = matches!(
-            request,
-            ClientRequest::ViewWindow(_)
-                | ClientRequest::ViewOpen(_)
-                | ClientRequest::RecordGet(_)
-                | ClientRequest::ProfileGet(_)
-                | ClientRequest::Export(_)
-                | ClientRequest::ExportPreview(_)
-        );
-        let Some(call) = self.tab.begin(id, is_stoppable) else {
+        let stops = stops(&request);
+        let Some(call) = self.tab.begin(id, stops) else {
             return;
         };
         // In the order in which they came.
@@ -132,15 +132,23 @@ impl Reader {
             before = self.last_prefs.replace(receiver);
             done = Some(sender);
         }
+        if let Some(file) = in_order(&request) {
+            let (sender, receiver) = oneshot::channel::<()>();
+            // Of a file that has none at work any more, nothing is kept.
+            self.last_steps
+                .retain(|_, last| matches!(last.try_recv(), Err(TryRecvError::Empty)));
+            before = self.last_steps.insert(file, receiver);
+            done = Some(sender);
+        }
+        let done = Arc::new(Mutex::new(done));
         let context = Context {
+            turn: done,
             app: Arc::clone(&self.app),
             tab: Arc::clone(&self.tab),
             call,
             number,
         };
         tokio::spawn(async move {
-            // Until the request has ended.
-            let _done = done;
             let work = async {
                 if let Some(before) = before {
                     // It is closed, not sent.
@@ -153,7 +161,7 @@ impl Reader {
                 context.work(request, charge).await
             };
             let work = AssertUnwindSafe(work).catch_unwind();
-            let outcome = if is_stoppable {
+            let outcome = if stops == Stops::AtOnce {
                 tokio::select! {
                     outcome = work => outcome,
                     () = context.call.ended() => return,
@@ -179,9 +187,69 @@ pub(super) struct Context {
     pub call: Arc<Call>,
     /// Of a `session.save`: which one it is.
     pub number: u64,
+    /// The next request that has to wait for this one begins when it is dropped.
+    turn: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+}
+
+/// How a request ends before its time.
+fn stops(request: &ClientRequest) -> Stops {
+    match request {
+        ClientRequest::ViewWindow(_)
+        | ClientRequest::ViewOpen(_)
+        | ClientRequest::RecordGet(_)
+        | ClientRequest::ProfileGet(_)
+        | ClientRequest::Export(_)
+        | ClientRequest::ExportPreview(_) => Stops::AtOnce,
+        ClientRequest::ChangeAdd(_)
+        | ClientRequest::ChangeUndo(_)
+        | ClientRequest::ChangeRedo(_)
+        | ClientRequest::ChangeRevert(_)
+        | ClientRequest::ChangeDiscard(_) => Stops::WhenItCan,
+        ClientRequest::Save(_) | ClientRequest::SaveAs(_) => Stops::WhenItCanAndOnlyIfTold,
+        _ => Stops::Never,
+    }
+}
+
+/// The file whose requests of this kind are worked off in the order in which they came.
+/// Each has done or refused its work before the next one begins; a save lets it begin when
+/// it has noted that it runs, so that the next one hears `saving`.
+fn in_order(request: &ClientRequest) -> Option<FileId> {
+    match request {
+        ClientRequest::ChangeAdd(request) => Some(request.file),
+        ClientRequest::ChangeUndo(request) => Some(request.file),
+        ClientRequest::ChangeRedo(request) => Some(request.file),
+        ClientRequest::ChangeRevert(request) => Some(request.file),
+        ClientRequest::ChangeDiscard(request) => Some(request.file),
+        ClientRequest::Save(request) => Some(request.file),
+        ClientRequest::SaveAs(request) => Some(request.file),
+        ClientRequest::FileClose(request) => Some(request.file),
+        ClientRequest::FileReload(request) => Some(request.file),
+        ClientRequest::IndexRebuild(request) => Some(request.file),
+        _ => None,
+    }
 }
 
 impl Context {
+    /// Lets the next request of this file begin. A save calls it once it is noted.
+    #[allow(dead_code, reason = "package g1 calls it")]
+    pub fn next_may_begin(&self) {
+        drop(lock(&self.turn).take());
+    }
+
+    /// Until a handler is written: `internal`, or what a test does in its place.
+    pub async fn stub(&self, op: &'static str) -> Result<(), Failure> {
+        let Some(stub) = self.app.hooks.stub.clone() else {
+            return Err(Failure::not_yet());
+        };
+        let (cancel, turn) = (self.call.cancel.clone(), Arc::clone(&self.turn));
+        apart(move || stub(op, &cancel, &|| drop(lock(&turn).take()))).await;
+        if self.call.cancel.is_cancelled() {
+            return Err(bigjson_core::error::Error::Cancelled.into());
+        }
+        self.answer(&Empty {});
+        Ok(())
+    }
+
     /// Answers the request, or gives the reason why it cannot be answered.
     /// `charge` is given back when the message is no longer needed.
     async fn work(
@@ -239,6 +307,17 @@ impl Context {
             ClientRequest::StagesGet(request) => stages::get(self, request).await,
             ClientRequest::StagesChange(request) => stages::change(self, request).await,
             ClientRequest::StagesText(request) => stages::text(self, request).await,
+            ClientRequest::ChangeAdd(request) => changes::add(self, request).await,
+            ClientRequest::ChangeUndo(request) => changes::undo(self, request).await,
+            ClientRequest::ChangeRedo(request) => changes::redo(self, request).await,
+            ClientRequest::ChangeDiscard(request) => changes::discard(self, request).await,
+            ClientRequest::ChangeRevert(request) => changes::revert(self, request).await,
+            ClientRequest::ChangeList(request) => changes::list(self, request).await,
+            ClientRequest::BulkPreview(request) => bulk::preview(self, request).await,
+            ClientRequest::ContainerFind(request) => changes::find(self, request).await,
+            ClientRequest::ChangesExport(request) => bulk::export(self, request).await,
+            ClientRequest::Save(request) => save::save(self, request).await,
+            ClientRequest::SaveAs(request) => save_as::save_as(self, request).await,
             // Done when it was read.
             ClientRequest::Cancel(_) => {
                 self.answer(&Empty {});
@@ -643,5 +722,276 @@ fn limits() -> Limits {
         keep_ids: KEPT_IDS_MAX as u64,
         hash: IDENTITY_PART_BYTES,
         message: MESSAGE_MAX_BYTES,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use clap::Parser;
+    use serde_json::{Value, json};
+    use tokio::runtime::{Builder, Runtime};
+
+    use super::*;
+    use crate::cli::Options;
+    use crate::files::pending::{hold_steps, pretend};
+    use crate::folders::Folders;
+    use crate::protocol::{RecordId, ViewId};
+    use crate::server::Running;
+    use crate::server::testing::{Hooks, app, start_with};
+
+    /// After this time a test ends, whatever it waits for.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// A server whose requests come from here and not from a connection.
+    struct Place {
+        /// `None` when it has ended.
+        running: Option<Running>,
+        runtime: Runtime,
+        folder: tempfile::TempDir,
+    }
+
+    impl Place {
+        fn new(args: &[&str]) -> Self {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let mut runtime = Builder::new_multi_thread();
+            // So few that they are all gone when requests wait on them.
+            let runtime = runtime.worker_threads(2).enable_all().build();
+            let runtime = runtime.expect("a runtime");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let args = [&["bigjson", "--port", "0"], args].concat();
+            let options = Options::try_parse_from(args).expect("the options are right");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let running = runtime.block_on(start_with(options, folders, hooks));
+            Self {
+                running: Some(running.expect("it starts")),
+                runtime,
+                folder,
+            }
+        }
+
+        fn page(&self) -> Page<'_> {
+            let app = app(self.running.as_ref().expect("it runs"));
+            let tab = app.files.hub().add_tab().expect("it runs");
+            Page {
+                reader: Reader::new(app, tab),
+                runtime: &self.runtime,
+                last_id: 0,
+                waiting: VecDeque::new(),
+            }
+        }
+
+        fn write(&self, name: &str) -> PathBuf {
+            let path = self.folder.path().join(name);
+            std::fs::write(&path, "1\n2\n3\n").expect("it is written");
+            path
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            if let Some(running) = self.running.take() {
+                self.runtime.block_on(running.stop());
+            }
+        }
+    }
+
+    struct Page<'a> {
+        reader: Reader,
+        runtime: &'a Runtime,
+        last_id: u64,
+        waiting: VecDeque<Value>,
+    }
+
+    impl Page<'_> {
+        fn send(&mut self, op: &str, mut fields: Value) -> u64 {
+            self.last_id += 1;
+            fields["id"] = self.last_id.into();
+            fields["op"] = op.into();
+            let text = fields.to_string();
+            self.runtime.block_on(self.reader.receive(text.into()));
+            self.last_id
+        }
+
+        /// Looks again and again: when all threads of the runtime are held, no timer runs.
+        fn answer(&mut self, id: u64) -> Value {
+            let until = Instant::now() + PATIENCE;
+            loop {
+                let mut waiting = self.waiting.iter();
+                if let Some(at) = waiting.position(|message| message["re"] == id) {
+                    return self.waiting.remove(at).expect("it was just there");
+                }
+                match self.reader.tab.next().now_or_never() {
+                    Some(text) => {
+                        let text = text.expect("the tab is open");
+                        self.reader.tab.sent(text.len());
+                        let message = serde_json::from_str(&text).expect("JSON");
+                        self.waiting.push_back(message);
+                    }
+                    None => std::thread::sleep(Duration::from_millis(1)),
+                }
+                assert!(Instant::now() < until, "no answer to {id} came");
+            }
+        }
+
+        fn ask(&mut self, op: &str, fields: Value) -> Value {
+            let id = self.send(op, fields);
+            let answer = self.answer(id);
+            assert_eq!(answer.get("code"), None, "{op}: {answer}");
+            answer
+        }
+
+        fn refused(&mut self, op: &str, fields: Value) -> String {
+            let id = self.send(op, fields);
+            let answer = self.answer(id);
+            let code = answer["code"].as_str();
+            code.unwrap_or_else(|| panic!("{op}: {answer}")).to_owned()
+        }
+
+        fn open(&mut self, path: &Path) -> Arc<File> {
+            let path = shown_path(path);
+            let file = self.ask("file.open", json!({ "path": path }));
+            let id = FileId(file["file"]["id"].as_u64().expect("an id"));
+            self.reader.app.files.get(id).expect("it is open")
+        }
+
+        fn view(&mut self, file: &File) -> ViewId {
+            let fields = json!({ "file": file.id(), "container": [], "spec": null });
+            let view = self.ask("view.open", fields);
+            ViewId(view["view"]["id"].as_u64().expect("an id"))
+        }
+
+        /// What is noted of the hints of a view.
+        fn hinted(&self, view: ViewId) -> (Option<RecordId>, Vec<RecordId>) {
+            let view = self.reader.app.files.hub().view(&self.reader.tab, view);
+            let view = view.expect("it is open");
+            let hinted = lock(&view.hinted);
+            (hinted.anchor.clone(), hinted.keep.clone())
+        }
+    }
+
+    fn ids(ids: &[&str]) -> Vec<RecordId> {
+        ids.iter().map(|id| RecordId((*id).to_owned())).collect()
+    }
+
+    #[test]
+    fn a_hint_is_kept_for_its_view() {
+        let place = Place::new(&[]);
+        let mut page = place.page();
+        let file = page.open(&place.write("a.jsonl"));
+        let [one, other] = [(); 2].map(|()| page.view(&file));
+        assert_eq!(page.hinted(one), (None, Vec::new()));
+        for (view, anchor, keep) in [
+            (one, json!("0"), json!(["0", "2"])),
+            (other, json!("2"), json!(["4"])),
+        ] {
+            page.ask(
+                "view.hint",
+                json!({ "view": view, "anchor": anchor, "keep": keep }),
+            );
+        }
+        let anchor = |id: &str| Some(RecordId(id.to_owned()));
+        assert_eq!(page.hinted(one), (anchor("0"), ids(&["0", "2"])));
+        assert_eq!(page.hinted(other), (anchor("2"), ids(&["4"])));
+        // Without a list the one before stays. The place is always the new one.
+        page.ask("view.hint", json!({ "view": other, "anchor": "4" }));
+        assert_eq!(page.hinted(other), (anchor("4"), ids(&["4"])));
+        page.ask(
+            "view.hint",
+            json!({ "view": other, "anchor": null, "keep": [] }),
+        );
+        assert_eq!(page.hinted(other), (None, Vec::new()));
+        page.ask(
+            "view.hint",
+            json!({ "view": other, "anchor": "2", "keep": ["2"] }),
+        );
+        // One that is refused changes nothing.
+        let many = vec!["0"; KEPT_IDS_MAX + 1];
+        let hint = json!({ "view": other, "anchor": "0", "keep": many });
+        assert_eq!(page.refused("view.hint", hint), "bad_request");
+
+        page.ask("view.close", json!({ "view": one }));
+        let gone = json!({ "view": one, "anchor": "0", "keep": ["0"] });
+        assert_eq!(page.refused("view.hint", gone), "not_open");
+        assert_eq!(page.hinted(other), (anchor("2"), ids(&["2"])));
+    }
+
+    #[test]
+    fn nothing_is_kept_of_requests_that_have_ended() {
+        let place = Place::new(&[]);
+        let mut page = place.page();
+        for file in 1..=10_000 {
+            page.refused("change.undo", json!({ "file": file }));
+        }
+        // The end of a request is a moment after its answer.
+        let until = Instant::now() + PATIENCE;
+        while page.reader.last_steps.len() > 1 {
+            page.refused("change.undo", json!({ "file": 1 }));
+            assert!(Instant::now() < until, "{}", page.reader.last_steps.len());
+        }
+    }
+
+    /// Whoever holds the steps of a file holds up only what is about this file.
+    #[test]
+    fn closing_never_waits_on_the_runtime() {
+        for op in ["file.close", "file.reload"] {
+            let place = Place::new(&[]);
+            let (mut page, mut other) = (place.page(), place.page());
+            let files: Vec<_> = (0..8)
+                .map(|number| page.open(&place.write(&format!("{number}.jsonl"))))
+                .collect();
+            let steps: Vec<_> = files.iter().map(|file| hold_steps(file)).collect();
+            let ended: Vec<_> = files
+                .iter()
+                .map(|file| page.send(op, json!({ "file": file.id() })))
+                .collect();
+            for _ in 0..20 {
+                other.ask("fs.recent", json!({}));
+                page.ask("fs.recent", json!({}));
+            }
+            let is_answered = |message: &Value| ended.iter().any(|&id| message["re"] == id);
+            assert!(!page.waiting.iter().any(is_answered), "{op}");
+            assert!(files.iter().all(|file| !file.is_closed()), "{op}");
+            drop(steps);
+            for id in &ended {
+                let answer = page.answer(*id);
+                assert_eq!(answer.get("code"), None, "{op}: {answer}");
+            }
+            assert!(files.iter().all(|file| file.is_closed()), "{op}");
+        }
+    }
+
+    /// The indexes are deleted before the file is read, so it is asked before that.
+    #[test]
+    fn a_refused_rebuild_leaves_the_indexes() {
+        let place = Place::new(&["--session", "a"]);
+        let mut page = place.page();
+        let file = page.open(&place.write("a.jsonl"));
+        let folder = file.index_folder().expect("a session has one");
+        assert!(folder.identity().is_some());
+        // Whoever deletes the indexes gives the folder up.
+        let is_kept = || {
+            let kept = folder.while_current(|| Ok(()));
+            kept.expect("nothing is written").is_some()
+        };
+        pretend(&file, 1, 3);
+        for drop in [json!({}), json!({ "drop": 2 })] {
+            let mut fields = drop;
+            fields["file"] = json!(file.id());
+            assert_eq!(page.refused("index.rebuild", fields.clone()), "busy");
+            assert_eq!(page.refused("file.reload", fields), "busy");
+        }
+        assert!(is_kept());
+        assert!(!file.is_closed());
+        page.ask("index.rebuild", json!({ "file": file.id(), "drop": 3 }));
+        let new = page.reader.app.files.get(file.id()).expect("it is open");
+        assert_eq!((new.rev(), new.pending_now().count), (4, 0));
+        assert!(!is_kept());
     }
 }
