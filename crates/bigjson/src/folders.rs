@@ -14,6 +14,7 @@ use directories::{ProjectDirs, UserDirs};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::protocol::ErrorCode;
+use bigjson_text::terminal;
 
 /// For tests: everything of bigjson lies below the folder that it names.
 const DATA_DIR_VARIABLE: &str = "BIGJSON_DATA_DIR";
@@ -64,10 +65,7 @@ impl Folders {
     /// `internal` when the system names no home folder or no current folder.
     pub fn find() -> Result<Self, Failure> {
         let start = std::env::current_dir().map_err(|error| {
-            Failure::new(
-                ErrorCode::Internal,
-                format!("The current folder cannot be used: {error}"),
-            )
+            Failure::said(ErrorCode::Internal, terminal::no_current_folder(error))
         })?;
         Self::find_from(std::env::var_os(DATA_DIR_VARIABLE), &start)
     }
@@ -78,9 +76,9 @@ impl Folders {
         }
         let (Some(own), Some(user)) = (ProjectDirs::from("", "", "bigjson"), UserDirs::new())
         else {
-            return Err(Failure::new(
+            return Err(Failure::said(
                 ErrorCode::Internal,
-                "Your home folder cannot be found",
+                terminal::NO_HOME_FOLDER.clone(),
             ));
         };
         // On Linux the system may name none of the three, although they exist.
@@ -136,12 +134,9 @@ impl Folders {
     pub fn seal(&self) -> Result<Seal, Failure> {
         let path = self.data.join(SECRET_FILE);
         let failure = |reason: &str| {
-            Failure::new(
+            Failure::said(
                 ErrorCode::Internal,
-                format!(
-                    "The secret for your sessions, {}, cannot be used: {reason}",
-                    shown_path(&path)
-                ),
+                terminal::secret_unusable(shown_path(&path), reason),
             )
         };
         let secret = match read_secret(&path) {
@@ -155,10 +150,7 @@ impl Folders {
                 self.remove_first_names();
                 Ok(Seal::new(secret))
             }
-            Ok(None) => Err(failure(
-                "it is damaged. If you delete it, bigjson makes a new one, and your \
-                 sessions count as made by somebody else.",
-            )),
+            Ok(None) => Err(failure(terminal::SECRET_DAMAGED.as_str())),
             Err(error) => Err(failure(&error.to_string())),
         }
     }
@@ -222,12 +214,7 @@ impl Folders {
         results
             .into_iter()
             .collect::<io::Result<()>>()
-            .map_err(|error| {
-                Failure::new(
-                    ErrorCode::Internal,
-                    format!("The cache cannot be emptied: {error}"),
-                )
-            })
+            .map_err(|error| Failure::said(ErrorCode::Internal, terminal::cache_not_emptied(error)))
     }
 
     /// Exports that wait for their download. The folder lies beside the copies,
@@ -255,22 +242,20 @@ impl Folders {
     #[must_use]
     pub fn left_alone(&self) -> Vec<String> {
         [
-            (&self.index, "--clear-cache does not empty it"),
-            (
-                &self.named_copies(),
-                "nothing in it is used or deleted, and dropped files cannot be copied",
-            ),
-            (
-                &self.downloads(),
-                "nothing in it is used or deleted, and exports cannot be downloaded",
-            ),
+            (&self.index, &terminal::NOT_EMPTIED),
+            (&self.named_copies(), &terminal::NO_COPIES),
+            (&self.downloads(), &terminal::NO_DOWNLOADS),
         ]
         .into_iter()
         .filter(|(folder, _)| is_something_else(folder))
         .map(|(folder, effect)| {
             let is_link = folder.is_symlink();
-            let kind = if is_link { "a link" } else { "not a folder" };
-            format!("{} is {kind}, so {effect}.", folder.display())
+            let kind = if is_link {
+                &terminal::A_LINK
+            } else {
+                &terminal::NOT_A_FOLDER
+            };
+            terminal::left_alone(effect, kind, folder.display()).into()
         })
         .collect()
     }
@@ -531,10 +516,9 @@ pub(crate) fn is_something_else(folder: &Path) -> bool {
 /// The folder itself must not be a link. What `stays` is left there.
 fn empty(folder: &Path, stays: impl Fn(&Path) -> bool) -> io::Result<()> {
     if is_something_else(folder) {
-        return Err(io::Error::other(format!(
-            "{} is not a folder but a link or a file, so it is left as it is",
-            folder.display()
-        )));
+        return Err(io::Error::other(String::from(terminal::folder_left_as_is(
+            folder.display(),
+        ))));
     }
     let entries = match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),

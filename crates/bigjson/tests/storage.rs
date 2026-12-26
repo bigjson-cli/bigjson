@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Hooks, field_room};
+use bigjson_text::copies;
 use serde_json::{Value, json};
 use support::indexes::{
     any_size, fields, gated, index, listed, logs, on_the_disk, pass_threads, ready, with_logs,
@@ -135,7 +136,7 @@ fn clearing_spares_what_is_open() {
         hello["files"][0]["size"] == 6
     });
     tab.open(&shown_path(&is_open));
-    let own = 6 + "stdin".len() as u64;
+    let own = 6 + copies::STDIN_NAME.as_str().len() as u64;
     let before = storage(&mut tab)["copies"].as_u64();
     assert_eq!(before, Some(340 + 2 * DROPPED + 5 + own));
     assert_eq!(clear(&mut tab, "copies"), 300 + DROPPED);

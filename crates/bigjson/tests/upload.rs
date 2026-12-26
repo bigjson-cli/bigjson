@@ -10,6 +10,7 @@ use bigjson::browse::{Access, Browser, shown_name};
 use bigjson::folders::Folders;
 use bigjson::protocol::ErrorCode;
 use bigjson_core::limits::COPY_NAME_MAX_BYTES;
+use bigjson_text::copies;
 use tempfile::TempDir;
 
 const CONTENT: &[u8] = b"{\"a\":1}\n";
@@ -222,10 +223,11 @@ fn nothing_is_copied_behind_a_link() {
         let browser = Browser::new(folders.clone(), access);
         let failure = browser.begin_upload("a.json").expect_err("it is refused");
         assert_eq!(failure.code, ErrorCode::Upload);
+        // What the system says follows.
         assert!(
             failure
                 .message
-                .starts_with("The file could not be copied: ")
+                .starts_with(copies::copy_failed("").as_str())
         );
         assert!(!failure.message.contains("theirs"), "{}", failure.message);
         assert_eq!(fs::read_dir(&theirs).expect("the folder").count(), 0);

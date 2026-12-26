@@ -1,12 +1,14 @@
 //! The command line of section 13 of the design spec.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr};
 use std::process;
 
 use bigjson::cli::{Command, ExportOptions, Input, Options, Source, Sources};
 use bigjson::protocol::{ExportFormat, FileKind};
-use clap::Parser;
+use bigjson_text::terminal;
+use clap::{CommandFactory, Parser};
 
 /// `_` stands for a blank in an argument.
 fn read(arguments: &str) -> Result<Options, clap::Error> {
@@ -434,10 +436,7 @@ fn the_help_tells_of_the_command() {
         let text = help.to_string();
         assert_eq!(
             text.trim_end().lines().last(),
-            Some(
-                "bigjson export writes records to a file or to standard output. \
-                 See bigjson export --help."
-            )
+            Some(terminal::AFTER_HELP.as_str())
         );
 
         let help = export(&[form]).expect_err("help is not a set of options");
@@ -484,7 +483,7 @@ fn a_text_that_begins_with_a_dash_is_joined() {
         let error = export(&["a", option, text]).expect_err("it looks like an option");
         assert_eq!(error.exit_code(), 2);
         let told = error.to_string();
-        let tip = format!("tip: a text that begins with - is joined to its option: {option}='…'");
+        let tip = format!("tip: {}", terminal::joined_to_option(option));
         assert!(told.contains(&tip), "{told}");
         // The tip of clap, which does not help here.
         assert!(!told.contains("-- -"), "{told}");
@@ -569,4 +568,95 @@ fn the_program_knows_the_command() {
     let (code, out, err) = run(&["export"]);
     assert_eq!((code, out.as_str()), (Some(2), ""));
     assert!(err.contains("Usage: bigjson export "), "{err}");
+}
+
+/// The help texts of a command, each with where it stands: the command itself, an option,
+/// or a value of an option.
+fn helps(command: &mut clap::Command) -> BTreeMap<String, String> {
+    command.build();
+    let name = command.get_name().to_owned();
+    let mut found = BTreeMap::new();
+    let mut add = |place: String, help: Option<&clap::builder::StyledStr>| {
+        if let Some(help) = help {
+            found.insert(format!("{name}: {place}"), help.to_string());
+        }
+    };
+    add("about".to_owned(), command.get_about());
+    add("long about".to_owned(), command.get_long_about());
+    add("before help".to_owned(), command.get_before_help());
+    add(
+        "long before help".to_owned(),
+        command.get_before_long_help(),
+    );
+    add("after help".to_owned(), command.get_after_help());
+    add("long after help".to_owned(), command.get_after_long_help());
+    for argument in command.get_arguments() {
+        let id = argument.get_id().as_str();
+        // The words that clap adds itself.
+        if ["help", "version"].contains(&id) {
+            continue;
+        }
+        add(id.to_owned(), argument.get_help());
+        add(format!("{id}, long"), argument.get_long_help());
+        for value in argument.get_possible_values() {
+            add(format!("{id}={}", value.get_name()), value.get_help());
+        }
+    }
+    found
+}
+
+#[test]
+fn every_help_text_is_in_the_catalogue() {
+    let server = [
+        ("about", &terminal::ABOUT),
+        ("after help", &terminal::AFTER_HELP),
+        ("port", &terminal::PORT),
+        ("host", &terminal::HELP_HOST),
+        ("no_open", &terminal::HELP_NO_OPEN),
+        ("read_only", &terminal::HELP_READ_ONLY),
+        ("root", &terminal::HELP_ROOT),
+        ("kind", &terminal::HELP_KIND_OF_FILES),
+        ("no_cache", &terminal::HELP_NO_CACHE),
+        ("clear_cache", &terminal::HELP_CLEAR_CACHE),
+        ("session", &terminal::HELP_SESSION),
+        ("session_dir", &terminal::HELP_SESSION_DIR),
+        ("sessions", &terminal::HELP_SESSIONS),
+        ("verbose", &terminal::HELP_VERBOSE),
+        ("files", &terminal::HELP_FILES),
+        ("from_file", &terminal::HELP_FROM_FILE),
+        ("from_dir", &terminal::HELP_FROM_DIR),
+        ("recursive", &terminal::HELP_RECURSIVE),
+        ("from_pipe", &terminal::HELP_FROM_PIPE),
+        ("from_pipe=data", &terminal::HELP_INPUT_DATA),
+        ("from_pipe=paths", &terminal::HELP_INPUT_PATHS),
+        ("from_pipe=paths0", &terminal::HELP_INPUT_PATHS0),
+        ("yes", &terminal::HELP_YES),
+    ];
+    let export = [
+        ("about", &terminal::EXPORT_ABOUT),
+        ("file", &terminal::HELP_FILE),
+        ("filter", &terminal::HELP_FILTER),
+        ("query", &terminal::HELP_QUERY),
+        ("query_file", &terminal::HELP_QUERY_FILE),
+        ("format", &terminal::HELP_FORMAT),
+        ("missing", &terminal::HELP_MISSING),
+        ("no_guard", &terminal::HELP_NO_GUARD),
+        ("excel", &terminal::HELP_EXCEL),
+        ("container", &terminal::HELP_IN),
+        ("out", &terminal::HELP_OUT),
+        ("overwrite", &terminal::HELP_OVERWRITE),
+        ("kind", &terminal::HELP_KIND_OF_FILE),
+        ("no_cache", &terminal::HELP_NO_CACHE),
+    ];
+    for (mut command, messages) in [
+        (Options::command(), &server[..]),
+        (ExportOptions::command(), &export[..]),
+    ] {
+        let name = command.get_name().to_owned();
+        let wanted: BTreeMap<String, String> = messages
+            .iter()
+            .map(|(place, message)| (format!("{name}: {place}"), message.to_string()))
+            .collect();
+        assert_eq!(helps(&mut command), wanted);
+    }
 }

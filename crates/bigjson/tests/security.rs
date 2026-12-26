@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Hooks, offer_download};
+use bigjson_text::terminal;
 use serde_json::{Value, json};
 use support::http::{Answer, connect, read_answer, send, write_head};
 use support::server::{Place, Server, is_empty};
@@ -17,8 +18,6 @@ use support::server::{Place, Server, is_empty};
 use support::session::hello_that;
 use support::session::{forge, missing, open, state_of};
 use support::tab::Tab;
-
-const NO_TOKEN: &str = "Open the link that bigjson printed in the terminal.";
 
 fn assert_refused(answer: &Answer, status: u16) {
     assert_eq!(answer.status, status, "{}", answer.text());
@@ -60,7 +59,7 @@ fn no_token_is_refused() {
         upload,
     ] {
         assert_refused(&answer, 401);
-        assert_eq!(answer.text(), NO_TOKEN);
+        assert_eq!(answer.text(), terminal::NO_TOKEN.as_str());
     }
     let refused = Tab::upgrade(server.address(), &[&host, &origin]);
     assert_eq!(refused.err(), Some(401));

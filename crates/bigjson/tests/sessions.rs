@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Handles, Hooks, lists_told, session_writes};
 use bigjson_core::limits::{SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
+use bigjson_text::sessions;
 use serde_json::{Value, json};
 #[cfg(unix)]
 use support::program::Program;
@@ -1565,7 +1566,7 @@ fn a_folder_that_cannot_be_written_is_told_once() {
     );
     let message = error["message"].as_str().expect("text");
     assert!(
-        message.starts_with("The session cannot be saved: "),
+        message.starts_with(sessions::not_saved("").as_str()),
         "{message}"
     );
     // It goes on, tries again at the next change, and does not say it again.
@@ -1692,7 +1693,8 @@ fn what_is_not_remembered_is_told() {
     assert_eq!(open(&hello).len(), 2);
     let said = server.running().failures();
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].message.contains("not valid UTF-8"), "{said:?}");
+    let reason = sessions::PATH_NOT_UTF8.as_str();
+    assert!(said[0].message.contains(reason), "{said:?}");
     assert_eq!(tab.event("error")["message"], said[0].message);
     // It can be closed as any other.
     for file in hello["files"].as_array().expect("a list") {
