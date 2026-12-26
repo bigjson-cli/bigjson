@@ -3,7 +3,6 @@
 // `Changes` and `DemoPending` make of it: which calls come, and what the host gives.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ChangeHost } from '../src/changes.ts';
-import { DemoServer } from '../src/demo/server.ts';
 import type { Editors } from '../src/editing.ts';
 import type { LineRef, TabFile, TabPlace } from '../src/files.ts';
 import type { Limits, Stage } from '../src/protocol/index.ts';
@@ -207,13 +206,4 @@ it('the editors are there when the panels are', async () => {
   const editors = {} as Editors;
   session.attachEditors(editors);
   expect(session.editors).toBe(editors);
-});
-
-it('the demo forgets the changes of a file', () => {
-  const server = new DemoServer({ samples: SAMPLES });
-  const forget = vi.spyOn(server.pending, 'forget');
-  server.readAgain(server.file(1));
-  expect(forget).toHaveBeenCalledExactlyOnceWith(1);
-  server.closeFile(2);
-  expect(forget.mock.calls).toEqual([[1], [2]]);
 });

@@ -42,33 +42,50 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
+/* The buttons lie on the rows and are not in them: a listbox holds options alone. In both
+   columns each row is as high as the highest, so that a button stands at its session. */
 .session-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   max-height: min(320px, 50vh);
   overflow-y: auto;
 }
-.session-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-right: 4px;
-  border-radius: 5px;
+.session-options,
+.session-buttons {
+  display: grid;
+  grid-row: 1;
+  grid-auto-rows: 1fr;
 }
-.session-row:hover {
+.session-options {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+}
+.session-buttons {
+  grid-column: 2;
+  align-items: center;
+  padding-right: 4px;
+  pointer-events: none;
+}
+.session-buttons > * {
+  pointer-events: auto;
+}
+.session:hover {
   background: var(--bg-hover);
 }
-.session-row:has([aria-selected="true"]) {
+.session[aria-selected="true"] {
   background: var(--accent-soft);
   --text-faint: var(--text-muted);
 }
 .session {
   display: grid;
-  flex: 1;
+  align-content: center;
   grid-template:
     "name state count" auto
     "names size used" auto / minmax(0, 1fr) auto minmax(64px, auto);
   gap: 0 12px;
   min-width: 0;
-  padding: 6px 8px;
+  /* At the right there is room for the button. */
+  padding: 6px 38px 6px 8px;
   border-radius: 5px;
   cursor: default;
 }

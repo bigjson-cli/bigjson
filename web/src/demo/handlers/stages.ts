@@ -10,7 +10,10 @@ export default {
   'stages.change': ({ file: id, container, change }, { server, tab }) => {
     const file = server.file(id);
     const before = server.stages.get(file, container);
-    const answer = server.stages.change(file, container, change, () => follow(file.root, container));
+    const answer = server.stages.change(file, container, change, () => {
+      server.checkReached(file, container);
+      return follow(file.root, container);
+    });
     if (server.stages.get(file, container) !== before) {
       const { stages } = answer;
       for (const other of server.tabs) {

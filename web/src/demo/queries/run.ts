@@ -79,7 +79,8 @@ import {
 /** A record as the demo has it. */
 export interface QueryRecord {
   text: string;
-  number: number;
+  /** A record that is not in the file has none. */
+  number?: number;
   key?: string;
 }
 
@@ -128,7 +129,7 @@ function buildNode(node: Node, isRecord: boolean): Run {
       return () => value;
     }
     case 'line':
-      return ({ record }) => BigInt(record.number);
+      return ({ record }) => (record.number === undefined ? undefined : BigInt(record.number));
     case 'key':
       return ({ record }) => (record.key === undefined ? undefined : heldText(record.key));
     case 'bytes':

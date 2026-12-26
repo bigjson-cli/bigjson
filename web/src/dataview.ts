@@ -8,7 +8,7 @@ import { buildLines, errorLine, type Line } from './lines.ts';
 import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { numberText, renderLine } from './render.ts';
-import { LINE, Scroller, type Source } from './scroller.ts';
+import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
 import { shownLabel } from './stagebar.ts';
@@ -100,6 +100,10 @@ class Rows implements Source {
 
   has(id: RecordId): boolean {
     return id === NO_RECORD ? this.windows.syntaxError !== null : this.windows.record(id) !== null;
+  }
+
+  record(id: RecordId): ViewRecord | null {
+    return this.windows.record(id);
   }
 
   lines(id: RecordId): readonly Line[] {
@@ -308,6 +312,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const share = formatPercent(fraction);
       return number ? `record ${number} · ${share}` : share;
     },
+    isOff: () => isOff(),
   });
 
   const topRecord = () => (scroller.anchor && rows?.windows.record(scroller.anchor.id)) ?? null;
@@ -626,10 +631,14 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** For the current line, unless the rows are out of date. */
   const ofCurrent = (run: (line: Line, event: KeyboardEvent) => void) => (event: KeyboardEvent) => {
-    if (scroller.current && !isOff()) run(scroller.current, event);
+    if (!scroller.current || isOff()) return;
+    run(scroller.current, event);
+    scroller.sayCurrent();
   };
   const toNeighbour = (dir: Direction) => () => {
-    if (!isOff()) scroller.selectNeighbour(dir);
+    if (isOff()) return;
+    scroller.selectNeighbour(dir);
+    scroller.sayCurrent();
   };
   const keys: Record<string, (event: KeyboardEvent) => void> = {
     ArrowDown: toNeighbour(1),
@@ -645,23 +654,22 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     End: () => session.goTo('last'),
   };
 
-  /** Scrolls just enough to show the line in which the picked value begins. */
-  function showPicked(): void {
-    const value = host.querySelector('.picked')?.getClientRects()[0];
+  /** Shows the picked value, and says it. */
+  function tellPicked(): void {
+    const value = host.querySelector<HTMLElement>('.picked');
     if (!value) return;
-    const view = host.getBoundingClientRect();
-    const room = (LINE - value.height) / 2;
-    const above = value.top - room - view.top;
-    const below = value.bottom + room - view.bottom;
-    // A line has no whole number of pixels around its text.
-    if (above < -1) scroller.moveBy(above);
-    else if (below > 1) scroller.moveBy(below);
+    scroller.showElement(value);
+    // An empty list or object is two brackets, and behind a value that is cut comes `…`.
+    const next = value.nextElementSibling?.textContent ?? '';
+    const hasMore = value.classList.contains('p') || next === '…';
+    const text = `${value.textContent}${hasMore ? next : ''}`;
+    scroller.sayValue(JSON.parse(value.dataset.path ?? '[]'), text);
   }
 
   host.addEventListener('keydown', (event) => {
     if (event.target !== host || event.metaKey || event.ctrlKey || event.altKey) return;
     // `rowactions.ts` picks the value, and gets the key after this.
-    if (event.key === '.' || event.key === ',') requestAnimationFrame(showPicked);
+    if ((event.key === '.' || event.key === ',') && !isOff()) requestAnimationFrame(tellPicked);
     const run = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
     if (!run) return;
     event.preventDefault();

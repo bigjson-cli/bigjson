@@ -15,7 +15,7 @@
 import type { RecordId, ViewKind } from '../protocol/index.ts';
 import type { SampleFile, SampleList, SampleMember, SampleRecord } from './data.ts';
 import { DRAW_CHECK_BYTES, LIMITS, ONE_LINE_BYTES, TESTED_BYTES } from './limits.ts';
-import { childrenOf, cutToBytes, utf8Length, withoutSpace } from './text.ts';
+import { childrenOf, cutToBytes, nameOf, utf8Length, withoutSpace } from './text.ts';
 
 /** A record with its place in the file. */
 export interface DemoRecord {
@@ -41,6 +41,8 @@ export interface DemoRecord {
 /** A list of records at known places in a file. */
 export interface Container {
   kind: ViewKind;
+  /** How its records stand in the file. Absent: it lies inside of a record. */
+  form?: Form;
   /** Offset of the container's first byte. */
   start: number;
   /** Offset after its last byte. */
@@ -51,6 +53,19 @@ export interface Container {
   /** The position of the first record that starts at `offset` or later; `count` if there is none. */
   indexFrom: (offset: number) => number;
 }
+
+/** Lines of a file, items of a long array, or members of the object that a document is. */
+export type Form = 'lines' | 'array' | 'object';
+
+/**
+ * The bytes of a container beside its records: before the first one; that follow each at least,
+ * such as a line end, or `,`, a line end and four blanks; and behind the last one at least.
+ */
+export const FORMS: Record<Form, { first: number; gap: number; tail: number }> = {
+  lines: { first: 0, gap: 1, tail: 1 },
+  array: { first: 6, gap: 6, tail: 1 },
+  object: { first: 4, gap: 4, tail: 2 },
+};
 
 const BLOCK_RECORDS = 64;
 const KEPT_BLOCKS = 256;
@@ -76,44 +91,44 @@ function document(members: SampleMember[]): FileLayout {
   let offset = 2; // after `{` and a line end
   for (const { key, value } of members) {
     const at = offset + 2; // two blanks
-    const name = `${JSON.stringify(key)}: `;
-    const valueAt = at + utf8Length(name);
-    let record: DemoRecord;
-    if (typeof value === 'string') {
-      record = smallRecord(value, at, valueAt, key);
-    } else {
-      const list = longList(value, valueAt, 'array');
-      record = {
-        id: String(at),
-        at,
-        bytes: list.end - list.start,
-        key,
-        valid: list.end - list.start > DRAW_CHECK_BYTES ? null : true,
-        text: startOf(list, BLOCK_RECORDS),
-        whole: () => {
-          const text = startOf(list, list.count);
-          return `${text}${' '.repeat(record.bytes - 1 - utf8Length(text))}]`;
-        },
-        inside: () => list,
-      };
-    }
+    const valueAt = at + utf8Length(memberName(key));
+    const record =
+      typeof value === 'string'
+        ? smallRecord(value, at, valueAt, key)
+        : listRecordOf(longList(value, valueAt, 'array'), at, key);
     records.push(record);
     offset = valueAt + record.bytes + 2; // a comma, or nothing after the last, and a line end
   }
   // The last member has no comma, so `}` stands at `offset` - 1. A line end follows.
-  return { size: offset + 1, root: shortList(records, 'object', 0, offset) };
+  return { size: offset + 1, root: { ...shortList(records, 'object', 0, offset), form: 'object' } };
+}
+
+/** What stands before the value of a member of a document. */
+export const memberName = (key: string | undefined): string =>
+  key === undefined ? '' : `${JSON.stringify(key)}: `;
+
+/** The member that a long list is, in a document. */
+export function listRecordOf(list: Container, at: number, key: string | undefined): DemoRecord {
+  const bytes = list.end - list.start;
+  return {
+    ...{ id: String(at), at, bytes },
+    ...(key !== undefined && { key }),
+    valid: bytes > DRAW_CHECK_BYTES ? null : true,
+    text: startOf(list, BLOCK_RECORDS),
+    whole: () => {
+      const text = startOf(list, list.count);
+      return `${text}${' '.repeat(bytes - 1 - utf8Length(text))}]`;
+    },
+    inside: () => list,
+  };
 }
 
 // ---------------------------------------------------------------- long lists
 
-/** Bytes that follow each record at least: a line end; or `,`, a line end and four blanks. */
-const GAP = { lines: 1, array: 6 };
-
 function longList(list: SampleList, start: number, form: 'lines' | 'array'): Container {
   const { count } = list;
   const blockBytes = Math.round(list.recordBytes * BLOCK_RECORDS);
-  // In an array, `[`, a line end and four blanks stand before the first item.
-  const first = form === 'lines' ? start : start + 6;
+  const first = start + FORMS[form].first;
   const blockStart = (block: number) => first + block * blockBytes;
   const lastBlock = Math.floor((count - 1) / BLOCK_RECORDS);
   const lastBlockRecords = count - lastBlock * BLOCK_RECORDS;
@@ -126,7 +141,7 @@ function longList(list: SampleList, start: number, form: 'lines' | 'array'): Con
       list.make(block * BLOCK_RECORDS + i),
     );
     const sizes = samples.map((sample) => utf8Length(sample.text));
-    const used = sizes.reduce((sum, size) => sum + size + GAP[form], 0);
+    const used = sizes.reduce((sum, size) => sum + size + FORMS[form].gap, 0);
     const spare = (isLast ? recordsEnd : blockStart(block + 1)) - blockStart(block) - used;
     if (spare < 0) throw new Error(`block ${block} needs ${-spare} more bytes`);
     const takers = form === 'lines' ? samples.filter((sample) => sample.valid).length : samples.length;
@@ -139,7 +154,7 @@ function longList(list: SampleList, start: number, form: 'lines' | 'array'): Con
         taken += 1;
       }
       const record = listRecord(sample, offset, form === 'lines' ? blanks : 0);
-      offset += (sizes[i] as number) + blanks + GAP[form];
+      offset += (sizes[i] as number) + blanks + FORMS[form].gap;
       return record;
     });
   }
@@ -156,6 +171,7 @@ function longList(list: SampleList, start: number, form: 'lines' | 'array'): Con
 
   return {
     kind: 'list',
+    form,
     start,
     end: form === 'lines' ? recordsEnd : recordsEnd + 1, // `]`
     count,
@@ -204,7 +220,25 @@ function startOf(list: Container, most: number): string {
   return text;
 }
 
+/** The same of a list whose places nobody has worked out. */
+export function startOfList(texts: Iterable<string>): string {
+  let text = '[';
+  let count = 0;
+  for (const one of texts) {
+    if (count === BLOCK_RECORDS) break;
+    text += `${count > 0 ? ',' : ''}\n    ${one}`;
+    count += 1;
+  }
+  return text;
+}
+
 // --------------------------------------------------- values that fit in memory
+
+/** A record of the file whose text is another one now. */
+export function recordOf(one: { text: string; at: number; key?: string | undefined }): DemoRecord {
+  const { text, at, key } = one;
+  return smallRecord(text, at, at + utf8Length(memberName(key)), key);
+}
 
 function smallRecord(text: string, at: number, valueAt: number, key?: string): DemoRecord {
   return {
@@ -232,7 +266,7 @@ function valueContainer(text: string, valueAt: number): Container | null {
   const records = children.map((child) => {
     const at = offsetOf(child.start);
     const childAt = offsetOf(child.valueStart);
-    const key = child.name === undefined ? undefined : (JSON.parse(child.name) as string);
+    const key = child.name === undefined ? undefined : nameOf(child.name);
     return smallRecord(text.slice(child.valueStart, child.end), at, childAt, key);
   });
   const value = text.trimEnd();

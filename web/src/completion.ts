@@ -71,9 +71,10 @@ export class CompletionList {
   /**
    * Its listeners come before those added later: what it takes, they do not see. `id` is
    * that of the list, which stands in `host`: outside of an open dialog it would lie under it.
+   * Without one it stands in the part of the page that has the field.
    */
   constructor(input: TextField, source: CompletionSource, options: { id?: string; host?: Element } = {}) {
-    const { id = 'completion', host = document.body } = options;
+    const { id = 'completion', host = input.closest('main') ?? document.body } = options;
     const { signal } = this.#listeners;
     this.#input = input;
     this.#source = source;

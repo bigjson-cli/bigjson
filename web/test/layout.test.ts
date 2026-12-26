@@ -207,6 +207,34 @@ describe('the layout', () => {
     expect(holder.querySelector('p')?.childElementCount).toBe(0);
   });
 
+  it('the page has its landmarks', () => {
+    buildLayout(document.body);
+    const mains = [...document.querySelectorAll<HTMLElement>('main')];
+    expect(mains.map(({ id }) => id)).toEqual(['content', 'empty']);
+    const shown = () => mains.filter(({ hidden }) => !hidden).map(({ id }) => id);
+    expect(shown()).toEqual(['content']);
+    // As the top bar does it without a file: `no file is open` in `topbar.test.ts`.
+    for (const main of mains) main.hidden = !main.hidden;
+    expect(shown()).toEqual(['empty']);
+    const headings = [...document.querySelectorAll('h1')];
+    expect(headings.map(({ textContent, className }) => [textContent, className])).toEqual([
+      ['bigjson', 'said'],
+    ]);
+    expect(headings[0]?.closest('main, [hidden]')).toBeNull(); // so it is there with a file and without
+    expect(document.querySelector('.wordmark')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('names hold what is seen', () => {
+    buildLayout(document.body);
+    const named = [...document.querySelectorAll('[aria-label]')].filter((element) =>
+      element.matches('button, a, input'),
+    );
+    expect(named.length).toBeGreaterThan(10);
+    for (const element of named) {
+      expect(element.getAttribute('aria-label')).toContain(element.textContent?.trim());
+    }
+  });
+
   it('has no style attribute and no script', () => {
     buildLayout(document.body);
     expect(document.body.querySelectorAll('[style], script, style')).toHaveLength(0);
