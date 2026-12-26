@@ -249,9 +249,12 @@ export class FieldIndexes {
     return known.fields.length < before;
   }
 
+  needSession(): void {
+    if (!this.#server.sessions.isOpen) throw new Refusal('no_session', REASONS.session);
+  }
+
   /** All indexes on fields of a file begin again. */
   startAgain({ info }: DemoFile): void {
-    if (!this.#server.sessions.isOpen) throw new Refusal('no_session', REASONS.session);
     for (const container of this.#server.sessions.fileAt(info.path)?.indexed ?? []) {
       container.run = null;
       for (const field of container.fields)

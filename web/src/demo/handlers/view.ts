@@ -8,13 +8,14 @@ import type {
   WindowFrom,
 } from '../../protocol/index.ts';
 import type { Fields } from '../../transport.ts';
-import { type Container, type DemoRecord, textToSend } from '../containers.ts';
+import { type Container, textToSend } from '../containers.ts';
 import type { Condition } from '../evaluate.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import type { Index } from '../indexing.ts';
 import { DRAW_CHECK_BYTES, LIMITS, WINDOW_TEXT_BYTES } from '../limits.ts';
-import { Count, matches, type Pace } from '../passes.ts';
-import type { DemoView } from '../server.ts';
+import type { Cursor, DemoRow, DemoRows } from '../overlay.ts';
+import { Count, Kept, matches, type Pace } from '../passes.ts';
+import type { DemoServer, DemoView } from '../server.ts';
 import { conditionOf } from '../stages.ts';
 import { utf8Length } from '../text.ts';
 
@@ -22,10 +23,12 @@ export default {
   'view.open': ({ file: fileId, container: path, spec }, { id: openedBy, server, tab, afterAnswer }) => {
     const filter = filterOf(spec);
     const file = server.file(fileId);
-    const container = follow(file.root, path);
+    const { container } = server.pending.rowsThere(file, path);
     const index = server.index(file, path, container);
     const view: DemoView = {
-      ...{ id: server.nextViewId(), file, path, container, openedBy, filter, count: null },
+      ...{ id: server.nextViewId(), file, path, container, openedBy, filter, spec, count: null },
+      kept: filter && new Kept(filter),
+      hint: { anchor: null, keep: [] },
     };
     const { id } = view;
     const { unindexed, fromIndex } =
@@ -42,7 +45,14 @@ export default {
       const isOpen = () => tab.views.has(id) && server.tabs.has(tab);
       const tell = (count: Omit<ViewCount, 'view'>) =>
         tab.send({ ev: 'view.count', view: id, ...count, ...(fromIndex > 0 && { fromIndex }) });
-      const count = new Count(container, filter, index, server.pace, isOpen, tell);
+      const count = new Count(
+        () => server.pending.rowsOf(file, path),
+        filter,
+        index,
+        server.pace,
+        isOpen,
+        tell,
+      );
       view.count = count;
       // Not waited for: the request ends with its answer.
       afterAnswer(() => void count.run());
@@ -59,7 +69,7 @@ export default {
 
   'view.window': (fields, { id: re, server, tab, signal, send, afterAnswer }) => {
     const view = tab.view(fields.view);
-    const search = new Search(view, server.index(view.file, view.path, view.container), server.pace, fields);
+    const search = new Search(server, view, fields);
     const answer = search.next();
     if (answer.end === 'pending') {
       afterAnswer(async () => {
@@ -111,10 +121,11 @@ class Search {
   #isFirst = true;
   /** The rest is not read from the file yet. Otherwise a `pending` search goes on with the next records. */
   waitsForIndex = false;
-  /** The position of the next record. `null` until the index has reached it. */
-  #at: number | null = null;
+  /** The place of the next record. `null` until the index has reached it. */
+  #at: Cursor | null = null;
+  readonly #server: DemoServer;
 
-  constructor(view: DemoView, index: Index, pace: Pace, fields: Fields<'view.window'>) {
+  constructor(server: DemoServer, view: DemoView, fields: Fields<'view.window'>) {
     const { from, dir, count } = fields;
     if (dir !== 1 && dir !== -1) throw new Refusal('bad_request', '`dir` must be 1 or -1.');
     if (!Number.isInteger(count) || count < 0) {
@@ -126,9 +137,10 @@ class Search {
     if ('number' in from && !Number.isInteger(from.number)) {
       throw new Refusal('bad_request', '`number` must be a whole number.');
     }
+    this.#server = server;
     this.#view = view;
-    this.index = index;
-    this.#pace = pace;
+    this.index = server.index(view.file, view.path, view.container);
+    this.#pace = server.pace;
     this.#fields = fields;
     this.#isDocument = view.file.info.kind === 'json' || view.path.length > 0;
     this.#wanted = Math.min(count, LIMITS.windowRecords);
@@ -136,7 +148,9 @@ class Search {
 
   /** The records that can be sent now. */
   next(): ViewWindowAnswer {
-    const { container, file, filter } = this.#view;
+    const { container, file, filter, kept, path } = this.#view;
+    // As they look at this moment: an answer never has records of two states.
+    const rows = this.#server.pending.rowsThere(file, path);
     const { from, dir, inclusive, whole = false } = this.#fields;
     // Without a filter no record is tested.
     let budget = this.#isFirst ? this.#pace.recordsAtOnce : this.#pace.records;
@@ -153,21 +167,26 @@ class Search {
         this.waitsForIndex = true;
         return answer([], 'pending');
       }
-      this.#at = placeOf(container, from) + (inclusive ? 0 : dir);
+      this.#at = placeOf(rows, from);
+      if (!inclusive) this.#at = rows.beside(this.#at, dir);
     }
     const records: ViewRecord[] = [];
     let end: WindowEnd | null = null;
     let textBytes = 0;
-    for (; ; this.#at += dir) {
-      if (this.#at < 0 || this.#at >= container.count) {
+    for (; ; this.#at = rows.beside(this.#at, dir)) {
+      const { index } = this.#at;
+      const row = rows.rowAt(this.#at);
+      if (!row && index >= 0 && index < container.count) continue; // it was taken back meanwhile
+      if (!row) {
+        // Behind the start stands the first record.
+        if (dir > 0 && index < 0) continue;
         // Whether more follow in a document is known when its end was seen.
         this.waitsForIndex = dir > 0 && this.#isDocument && !this.index.done;
         end = this.waitsForIndex ? 'pending' : 'end';
         break;
       }
       if (this.#wanted === 0) break;
-      const record = container.record(this.#at);
-      if (this.#isDocument && !this.index.done && record.at >= this.index.reached) {
+      if (this.#isDocument && !this.index.done && row.record.at >= this.index.reached) {
         this.waitsForIndex = true;
         end = 'pending';
         break;
@@ -179,9 +198,12 @@ class Search {
         }
         budget -= 1;
         this.#checked += 1;
-        if (!matches(filter, record, this.#at)) continue;
       }
-      const sent = this.#toSend(record, this.#at, whole);
+      const isMatch = !filter || matches(filter, row);
+      if (!isMatch && !kept?.has(row.key)) continue;
+      const sent = this.#toSend(row, whole);
+      // One that is marked deleted is listed where it was, and that says enough.
+      if (!isMatch && row.state !== 'deleted') sent.kept = true;
       textBytes += utf8Length(sent.text);
       if (textBytes > WINDOW_TEXT_BYTES && records.length > 0) break;
       records.push(sent);
@@ -197,17 +219,18 @@ class Search {
     return !this.#isDocument || offsetOf(this.#view.container, from.fraction) < this.index.reached;
   }
 
-  #toSend(record: DemoRecord, position: number, whole: boolean): ViewRecord {
+  #toSend({ id, key: place, record, state, changed }: DemoRow, whole: boolean): ViewRecord {
     const { index } = this;
-    const { id, at, key, reason } = record;
+    const { at, key, reason } = record;
     const { text, cut } = textToSend(record, whole);
-    const hasEnd = index.done || !this.#isDocument || at + record.bytes <= index.reached;
-    const hasNumber = index.done || position < index.records;
+    const isNew = typeof place === 'string';
+    const hasEnd = isNew || index.done || !this.#isDocument || at + record.bytes <= index.reached;
+    const hasNumber = !isNew && (index.done || place < index.records);
     return {
       id,
       at,
-      number: hasNumber ? position + 1 : null,
-      ...(!hasNumber && { estimate: this.#estimate(record) }),
+      number: hasNumber ? place + 1 : null,
+      ...(!hasNumber && !isNew && { estimate: this.#estimate(at, record.bytes) }),
       ...(key !== undefined && { key }),
       bytes: hasEnd ? record.bytes : null,
       ...(hasEnd && record.bytes <= DRAW_CHECK_BYTES
@@ -215,11 +238,13 @@ class Search {
         : { valid: null }),
       text,
       ...(cut && { cut }),
+      ...(state && { state }),
+      ...(changed.length > 0 && { changed: changed.map((path) => [...path]) }),
     };
   }
 
   /** The offset divided by the average size of a record so far. */
-  #estimate({ at, bytes }: DemoRecord): number {
+  #estimate(at: number, bytes: number): number {
     const { records, bytes: indexed } = this.index;
     const average = records > 0 ? indexed / records : bytes + 1;
     return Math.round((at - this.#view.container.start) / average) + 1;
@@ -258,16 +283,21 @@ export function indexOfStep(container: Container, step: string | number): number
   return null;
 }
 
-/** The position of the record that `from` names. */
-function placeOf(container: Container, from: WindowFrom): number {
+/** The place of the record that `from` names. */
+function placeOf(rows: DemoRows, from: WindowFrom): Cursor {
+  const { container } = rows;
   const last = Math.max(0, container.count - 1);
   if ('id' in from) {
-    const index = indexOfId(container, from.id);
-    if (index === null) throw new Refusal('bad_id', 'This record is no longer there.');
-    return index;
+    const place = rows.find(from.id);
+    if (!place) throw new Refusal('bad_id', 'This record is no longer there.');
+    return place;
   }
-  if ('fraction' in from) return Math.min(last, container.indexFrom(offsetOf(container, from.fraction)));
-  return Math.min(last, Math.max(0, from.number - 1));
+  if ('number' in from) return { index: Math.min(last, Math.max(0, from.number - 1)), id: null };
+  const offset = offsetOf(container, from.fraction);
+  // New records at either end belong to it.
+  if (offset <= container.start) return rows.end(1);
+  const index = container.indexFrom(offset);
+  return index >= container.count ? rows.end(-1) : { index, id: null };
 }
 
 /**

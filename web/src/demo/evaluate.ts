@@ -21,8 +21,8 @@ export interface Tested {
   state: 'valid' | 'broken' | 'large';
   /** Only of a `valid` record. */
   value?: unknown;
-  /** Counted from 1. */
-  line: number;
+  /** Counted from 1. A record that is not in the file has none. */
+  line: number | undefined;
   bytes: number;
   raw: string;
   /** The name of a member. */

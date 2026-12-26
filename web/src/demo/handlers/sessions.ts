@@ -16,13 +16,13 @@ export default {
   'session.open': ({ session, force = false }, call) => {
     const { sessions } = call.server;
     if (session === undefined) throw new Refusal('bad_request', 'missing field `session`');
-    if (sessions.open(session, force)) tellAll(call);
+    if (sessions.open(session, force, call.tab)) tellAll(call);
     return { session: sessions.opened };
   },
 
   'session.create': ({ name, files, force = false }, call) => {
     const { sessions } = call.server;
-    sessions.create(name, files, force);
+    sessions.create(name, files, force, call.tab);
     tellAll(call);
     return { session: sessions.opened };
   },

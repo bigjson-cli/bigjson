@@ -7,23 +7,28 @@
 import type {
   ContainerPath,
   ErrorReport,
+  FileChange,
   FileId,
+  FileKind,
   OpenFile,
   Prefs,
+  RecordId,
   RequestMessage,
   ServerEvent,
   ViewId,
+  ViewSpec,
 } from '../protocol/index.ts';
 import type { Op, ServerMessage } from '../transport.ts';
 import { type Container, layOut } from './containers.ts';
 import { SAMPLE_FILES, type SampleFile } from './data.ts';
 import type { Condition } from './evaluate.ts';
 import { FieldIndexes } from './fieldindexes.ts';
-import { type Call, type Handler, type Handlers, Refusal } from './handler.ts';
+import { type Call, type Handler, type Handlers, Refusal, TAB_CLOSED } from './handler.ts';
 import { Index, type IndexingOptions } from './indexing.ts';
-import { DRAW_CHECK_BYTES, FIELD_INDEX_BYTES } from './limits.ts';
-import { type Count, type Filtering, Pace } from './passes.ts';
+import { DRAW_CHECK_BYTES, FIELD_INDEX_BYTES, PENDING_BYTES } from './limits.ts';
+import { type Count, type Filtering, type Kept, Pace } from './passes.ts';
 import { DemoPending } from './pending.ts';
+import type { SaveStep, SavingOptions } from './saving.ts';
 import { DEMO_SESSIONS, type DemoSession, DemoSessions } from './sessions.ts';
 import { DemoStages } from './stages.ts';
 
@@ -51,6 +56,10 @@ export interface DemoFile {
   root: Container;
   /** The number of the latest change state. */
   rev: number;
+  /** A save runs. */
+  saving: { stop(): void } | null;
+  /** What another program has done to it since it was opened. */
+  onDisk: FileChange | null;
 }
 
 /** An open view. It belongs to one tab. */
@@ -63,7 +72,21 @@ export interface DemoView {
   openedBy: number;
   /** `null`: all records are shown. */
   filter: Condition | null;
+  spec: ViewSpec | null;
   count: Count | null;
+  /** What it lists although it does not match. `null`: it has no filter. */
+  kept: Kept | null;
+  /** From the last `view.hint`: what a save translates. */
+  hint: { anchor: RecordId | null; keep: readonly RecordId[] };
+}
+
+/** A file after a save. */
+export interface SavedFile {
+  name: string;
+  kind: FileKind;
+  size: number;
+  mtime: number;
+  root: Container;
 }
 
 export interface DemoOptions {
@@ -90,6 +113,12 @@ export interface DemoOptions {
   indexableFrom?: number;
   /** An export runs, so that leaving a session answers `busy`. */
   exporting?: boolean;
+  /** Most bytes that the pending changes of all files take together. Those of the product, if absent. */
+  pendingBytes?: number;
+  /** A save writes in this many steps, `every` milliseconds apart, or when the test calls `step`. Absent: at once. */
+  saving?: SavingOptions;
+  /** The next save fails in this step. Can be set again: `DemoServer.failSaveAt`. */
+  failSaveAt?: SaveStep;
   /** Asked at the start of a preview: resolves when it must answer with what it has. After 2 seconds, if absent. */
   previewEnds?: () => Promise<void>;
 }
@@ -108,6 +137,11 @@ export class DemoServer {
   readonly previewEnds: () => Promise<void>;
   readonly indexing: IndexingOptions | undefined;
   readonly indexableFrom: number;
+  readonly pendingBytes: number;
+  readonly saves: SavingOptions | undefined;
+  failSaveAt: SaveStep | null;
+  /** What was saved, by its path: it is in the place of the sample. */
+  readonly saved = new Map<string, SavedFile>();
   readonly startedAt = Date.now();
   /** Those of the user. While a session is open, the histories are its own. */
   readonly prefs: Prefs = {
@@ -131,6 +165,9 @@ export class DemoServer {
     this.samples = options.samples ?? SAMPLE_FILES;
     this.indexing = options.indexing;
     this.indexableFrom = options.indexableFrom ?? FIELD_INDEX_BYTES;
+    this.pendingBytes = options.pendingBytes ?? PENDING_BYTES;
+    this.saves = options.saving;
+    this.failSaveAt = options.failSaveAt ?? null;
     this.pace = new Pace(options.filtering);
     this.previewEnds =
       options.previewEnds ?? (() => new Promise((resolve) => setTimeout(resolve, PREVIEW_MS)));
@@ -147,10 +184,15 @@ export class DemoServer {
   }
 
   /** What the page is told about a file. */
-  infoOf({ info }: DemoFile): OpenFile {
+  infoOf(file: DemoFile): OpenFile {
+    const { info } = file;
     const stored = this.sessions.fileAt(info.path);
     const indexes = stored ? this.fields.bytesOf(stored) : 0;
-    return { ...info, ...(indexes > 0 && { indexes }) };
+    return { ...info, pending: this.pending.count(file), ...(indexes > 0 && { indexes }) };
+  }
+
+  has(id: FileId): boolean {
+    return this.#files.has(id);
   }
 
   isOpen(file: DemoFile): boolean {
@@ -173,7 +215,7 @@ export class DemoServer {
   }
 
   #laidOut(path: string): ReturnType<typeof layOut> | null {
-    const known = this.#layouts.get(path);
+    const known = this.saved.get(path) ?? this.#layouts.get(path);
     if (known) return known;
     const sample = this.samples.find(({ dir, name }) => dir + name === path);
     if (!sample) return null;
@@ -189,18 +231,20 @@ export class DemoServer {
     return file;
   }
 
-  /** Opens a sample file that is not open yet. */
+  /** Opens a sample file, or one that was saved, that is not open yet. */
   openFile(path: string): DemoFile {
+    const saved = this.saved.get(path);
     const sample = this.samples.find(({ dir, name }) => dir + name === path);
-    if (!sample) throw new Refusal('not_found', `No file at \`${path}\``);
-    const { size, root } = layOut(sample);
+    const found = saved ?? sample;
+    if (!found) throw new Refusal('not_found', `No file at \`${path}\``);
+    const { size, root } = saved ?? layOut(sample as SampleFile);
     this.#lastFile += 1;
-    const { name, kind } = sample;
+    const { name, kind } = found;
     const records = this.indexing ? null : root.count;
     const file: DemoFile = {
       info: { id: this.#lastFile, path, name, kind, size, pending: 0, records },
       root,
-      rev: 0,
+      ...{ rev: 0, saving: null, onDisk: null },
     };
     this.#files.set(file.info.id, file);
     this.index(file, [], root);
@@ -217,6 +261,7 @@ export class DemoServer {
       const isEndKnown = () => isFile || this.index(file, [], file.root).reached >= container.end;
       const inSteps = isFile || container.end - container.start > DRAW_CHECK_BYTES;
       index = new Index(container, inSteps ? this.indexing : undefined, ({ bytes, records, done }) => {
+        if (isFile && container !== file.root) return; // it was saved meanwhile
         if (isFile && done) file.info = { ...file.info, records };
         for (const tab of this.tabs) {
           if (!isFile && ![...tab.views.values()].some((view) => view.container === container)) continue;
@@ -243,12 +288,47 @@ export class DemoServer {
 
   /** Indexes the records of a file anew. Its views and its pending changes are gone. */
   readAgain(file: DemoFile): void {
+    file.onDisk = null;
     this.closeViews(file);
     this.pending.forget(file.info.id);
     this.index(file, [], file.root).stop();
     this.#indexes.delete(file.root);
     file.info = { ...file.info, records: this.indexing ? null : file.root.count };
     this.index(file, [], file.root);
+  }
+
+  /**
+   * A file was saved, under another name when there is a `path`: this is what it holds now.
+   * `follow` says where a container is.
+   */
+  takeSaved(
+    file: DemoFile,
+    root: Container,
+    path: string | null,
+    follow: (container: ContainerPath) => ContainerPath | null,
+  ): void {
+    const { info } = file;
+    const size = info.size + root.end - file.root.end;
+    const place = path ?? info.path;
+    const name = place.slice(place.lastIndexOf('/') + 1);
+    this.closeViews(file);
+    this.sessions.followSave(info.path, place, follow);
+    this.stages.followSave(info.id, follow);
+    this.saved.set(place, { name, kind: info.kind, size, root, mtime: Date.now() });
+    file.root = root;
+    file.onDisk = null;
+    // The lines were counted while they were written. A document is indexed again.
+    if (info.kind === 'jsonl') this.#indexes.set(root, new Index(root));
+    const records = this.index(file, [], root).done ? root.count : null;
+    file.info = { ...info, path: place, name, size, records };
+    this.pending.forget(info.id);
+  }
+
+  /** For a test: another program has changed an open file. */
+  changeOnDisk(id: FileId, what: FileChange = 'changed'): void {
+    const file = this.file(id);
+    file.onDisk = what;
+    this.sendToAll({ ev: 'file.changed', file: id, what, canSaveAs: what !== 'changed' });
   }
 
   closeViews(file: DemoFile): void {
@@ -269,7 +349,7 @@ export class DemoServer {
 }
 
 /** Of these only the newest one of a tab matters: it ends the older ones. */
-const REPLACED = ['analyze', 'query.analyze', 'export.preview'] as const;
+const REPLACED = ['analyze', 'query.analyze', 'export.preview', 'bulk.preview'] as const;
 const isReplaced = (op: string): op is (typeof REPLACED)[number] =>
   (REPLACED as readonly string[]).includes(op);
 
@@ -320,7 +400,7 @@ export class DemoTab {
 
   close(): void {
     this.#server.tabs.delete(this);
-    for (const { stop } of this.#running.values()) stop.abort();
+    for (const { stop } of this.#running.values()) stop.abort(TAB_CLOSED);
   }
 
   async #work(message: RequestMessage, signal: AbortSignal): Promise<void> {

@@ -34,6 +34,12 @@ export const noSuchChange: Text = /* @__PURE__ */ made(`This change is no longer
 /** error: Not valid JSON: {reason:text} */
 export const notJson = (reason: Text): Text => made(`Not valid JSON: ${reason}`);
 
+/** error: Still counting */
+export const stillCounting: Text = /* @__PURE__ */ made(`Still counting`);
+
+/** question: {file} is being saved. Stop the save, discard the changes and switch? */
+export const stopSaveAndSwitch = (file: string): Text => made(`${file} is being saved. Stop the save, discard the changes and switch?`);
+
 /** error: There are too many bulk changes. Save, or discard some. */
 export const tooManyBulk: Text = /* @__PURE__ */ made(`There are too many bulk changes. Save, or discard some.`);
 

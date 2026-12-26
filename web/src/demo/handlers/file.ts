@@ -25,8 +25,10 @@ export default {
     return { file: call.server.infoOf(file) };
   },
 
-  'file.close': ({ file }, call) => {
-    const { path } = call.server.file(file).info;
+  'file.close': ({ file, drop }, call) => {
+    const open = call.server.file(file);
+    call.server.pending.mayBeDropped(open, drop);
+    const { path } = open.info;
     call.server.closeFile(file);
     call.server.sessions.removed(path);
     tellAll(call);

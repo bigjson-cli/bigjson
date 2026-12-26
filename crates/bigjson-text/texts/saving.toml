@@ -9,3 +9,27 @@ text = "Saving needs about {needed:bytes}, and {free:bytes} are free"
 kind = "error"
 code = "locked"
 text = "Another program has this file open"
+
+[still_growing]
+kind = "error"
+code = "busy"
+where = "a save of a file that has grown since it was opened"
+text = "{file} is still being written to. What is added after the save is lost if that program keeps the file open."
+
+[more_than_one_name]
+kind = "error"
+code = "cannot_replace"
+where = "a save of a file with several hard links"
+text = "This file has more than one name on the disk, so it cannot be saved in its place. Use Save as."
+
+[own_path]
+kind = "error"
+code = "write_failed"
+where = "Save as onto the file itself"
+text = "This is the path of the file itself. Use Save."
+
+[target_is_open]
+kind = "error"
+code = "write_failed"
+where = "Save as onto another open file"
+text = "{file} is open in bigjson. Choose another name."

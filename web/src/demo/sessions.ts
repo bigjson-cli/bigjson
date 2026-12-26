@@ -1,6 +1,7 @@
 // The named sessions of the demo server. They are kept in memory. A session holds
 // paths, the view that a tab has saved, histories of filters and queries, and indexes on fields.
 import type {
+  ContainerPath,
   HistoryEntry,
   MendHow,
   MissingFile,
@@ -15,7 +16,7 @@ import type {
 import type { IndexedContainer } from './fieldindexes.ts';
 import { Refusal } from './handler.ts';
 import { SESSION_INDEX_FILE_BYTES, SESSION_NAME_CHARS, SESSION_UNUSED_AGE } from './limits.ts';
-import type { DemoServer } from './server.ts';
+import type { DemoServer, DemoTab } from './server.ts';
 
 /** A session that the demo server starts with. */
 export interface DemoSession {
@@ -183,6 +184,41 @@ export class DemoSessions {
     if (file) file.isChanged = false;
   }
 
+  /**
+   * A file was saved: what the session knows of it goes along, its indexes are built again.
+   * The records have other ids, so a place keeps only its share of the bytes.
+   */
+  followSave(from: string, to: string, follow: (container: ContainerPath) => ContainerPath | null): void {
+    const session = this.#current;
+    const file = this.fileAt(from);
+    if (!session || !file) return;
+    // What was at the new path is another file now.
+    session.files = session.files.filter((other) => other === file || other.path !== to);
+    Object.assign(file, { path: to, isChanged: false });
+    file.indexed = file.indexed.flatMap(({ path, fields }) => {
+      const now = follow(path);
+      const again = fields.map(({ names }) => ({
+        names,
+        state: 'building' as const,
+        step: 0,
+        builtAt: null,
+      }));
+      return now ? [{ path: now, run: null, fields: again }] : [];
+    });
+    const { active, places } = session.view;
+    session.view = {
+      active: active === from ? to : active,
+      places: places.flatMap((place) => {
+        if (place.file !== from) return place.file === to ? [] : [place];
+        const container = follow(place.container);
+        if (!container) return [];
+        const { anchor: _, stages, ...rest } = place;
+        const settled = stages?.map(({ anchor: __, ...stage }) => stage);
+        return [{ ...rest, file: to, container, ...(settled && { stages: settled }) }];
+      }),
+    };
+  }
+
   /** A file was closed: the session has it no longer. */
   removed(path: string): void {
     const session = this.#current;
@@ -225,10 +261,10 @@ export class DemoSessions {
   // ------------------------------------------------------- opening, leaving
 
   /** Says whether anything has changed. */
-  open(id: SessionId | null, force: boolean): boolean {
+  open(id: SessionId | null, force: boolean, tab?: DemoTab): boolean {
     const next = id === null ? null : this.#usable(id);
     if (next === this.#current) return false;
-    this.#stopExport(force);
+    this.#leave(force, tab);
     this.#switchTo(next);
     return true;
   }
@@ -239,10 +275,10 @@ export class DemoSessions {
     if (found) this.#switchTo(found);
   }
 
-  create(given: string, files: SessionFiles, force: boolean): void {
+  create(given: string, files: SessionFiles, force: boolean, tab?: DemoTab): void {
     const name = this.#freeName(given);
     const before = this.#current;
-    if (files === 'none') this.#stopExport(force);
+    if (files === 'none') this.#leave(force, tab);
     const { history, queries } = before ?? this.#server.prefs;
     const made: Stored = {
       ...{ id: this.#newId(name), name, state: 'free', files: [], view: NO_VIEW, copies: 0, leftover: 0 },
@@ -460,8 +496,16 @@ export class DemoSessions {
     return name;
   }
 
-  #stopExport(force: boolean): void {
-    if (this.isExporting && !force) throw new Refusal('busy', 'An export is running.');
+  /**
+   * Before all files are closed: one question after the other, and a yes is for the last one.
+   * Without a tab nobody is asked about changes.
+   */
+  #leave(force: boolean, tab?: DemoTab): void {
+    const { pending } = this.#server;
+    const isForExport = force && !(tab && pending.hasAsked(tab));
+    if (tab) pending.mayLeave(tab, force);
+    if (this.isExporting && !isForExport) throw new Refusal('busy', 'An export is running.');
+    pending.stopSaves();
     this.isExporting = false;
   }
 
