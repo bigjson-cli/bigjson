@@ -1,5 +1,6 @@
 //! What a page shows, and the trees of stages that go with it.
 
+use bigjson_core::limits::QUERY_MAX_BYTES;
 use tempfile::TempDir;
 
 use super::*;
@@ -590,5 +591,55 @@ fn a_place_of_a_file_that_is_open_elsewhere_stays() {
     );
     let expected = [&[place_in(X, "list 0")], &all[sent.len()..]].concat();
     assert!(places(&current) == expected);
+    files.stop();
+}
+
+/// No export takes such a query, so no page sends one. A state would keep it for ever.
+#[test]
+fn a_place_with_a_long_query_is_refused() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("a.json");
+    fs::write(&path, "[1,2]").expect("a file");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    let file = files.open(&path, None).expect("it opens");
+    let shown = shown_path(file.path());
+    let save = |query: String| {
+        let tab = files.hub().add_tab().expect("it runs");
+        let asked = Asked {
+            files: &files,
+            work: files.work(),
+            tab: &tab,
+            cancel: &Cancel::new(),
+            number: files.number_of_view(),
+        };
+        let long = SessionPlace {
+            query: Some(query),
+            ..place_in(&shown, "")
+        };
+        // One that is fine before it.
+        let request = SessionSave {
+            session: None,
+            view: view(vec![place_in(&shown, "users"), long]),
+        };
+        runtime.block_on(keep_view(asked, request))
+    };
+    // The queries of the state, as their lengths.
+    let kept = || {
+        let places = places(&current).into_iter();
+        let lengths = places.map(|place| place.query.map(|query| query.len()));
+        lengths.collect::<Vec<_>>()
+    };
+    let most = usize::try_from(QUERY_MAX_BYTES).expect("it fits");
+
+    let failure = save("x".repeat(most + 1)).expect_err("it is too long");
+    assert_eq!(failure.code, ErrorCode::BadRequest);
+    assert_eq!(failure.message, "This query is too long");
+    assert_eq!(kept(), []);
+    assert_eq!(save("x".repeat(most)), Ok(()));
+    assert_eq!(kept(), [None, Some(most)]);
+    assert!(save("y".repeat(most + 1)).is_err());
+    assert_eq!(kept(), [None, Some(most)]);
     files.stop();
 }
