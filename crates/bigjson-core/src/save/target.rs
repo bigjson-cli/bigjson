@@ -4,6 +4,7 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use super::not_written;
@@ -29,6 +30,9 @@ pub enum Left {
     /// An export is just giving its file the name, on a disk that takes long. It can have
     /// it already, so it was left alone.
     Finishing,
+    /// A new file has its name and all of its bytes. The disk takes long to bring the
+    /// name itself to its place.
+    Finished,
 }
 
 /// Deletes every file that an export of this process has not finished. For a program that
@@ -42,7 +46,11 @@ pub fn delete_unfinished() -> Left {
     for one in &*unfinished {
         // Held while the file gets its name. It gets none after this.
         if let Err(TryLockError::WouldBlock) = one.naming.try_lock().map(|_naming| one.delete()) {
-            return Left::Finishing;
+            return if one.is_named.load(Ordering::Acquire) {
+                Left::Finished
+            } else {
+                Left::Finishing
+            };
         }
         left = Left::Deleted;
     }
@@ -75,13 +83,19 @@ impl<'a> Target<'a> {
             if !overwrite {
                 return Err(exists(path));
             }
-            // A link is replaced itself, but not one to a pipe or a device: whoever names it
-            // wants the bytes to go there. One that leads nowhere has no such facts.
+            // A link is replaced itself, but not one to a pipe or a device, or to a file that
+            // has lost its name: whoever names it wants the bytes to go there. One that leads
+            // nowhere has no such facts.
             let there = if old.is_symlink() {
                 fs::metadata(path).ok()
             } else {
                 Some(old.clone())
             };
+            if there.is_some() && fs::canonicalize(path).is_err() {
+                let reason = "it leads to something that has no name";
+                let reason = io::Error::new(io::ErrorKind::InvalidInput, reason);
+                return Err(not_written(path, reason));
+            }
             if let Some(there) = there.filter(|there| !there.is_file()) {
                 let reason = if there.is_dir() {
                     io::Error::new(io::ErrorKind::IsADirectory, "it is a folder")
@@ -139,14 +153,30 @@ impl<'a> Target<'a> {
     /// Others can have a right to write to the folder. So the temporary name is
     /// not trusted: what has it now must still be the file that was written.
     pub fn finish(&self, temporary: Temporary, size: u64) -> Result<(), Error> {
-        let Unfinished { path, own, naming } = &*temporary.0;
-        // Until this returns. Whoever deletes what is unfinished has done so before.
-        let naming = lock(naming);
         let give_name = if self.overwrite {
             |from: &Path, to: &Path| fs::rename(from, to)
         } else {
             name_new
         };
+        self.finish_by(temporary, size, give_name, || self.sync_folder())
+    }
+
+    /// `give_name` as in [`name`](Self::name), and `sync_folder` comes at the end.
+    fn finish_by(
+        &self,
+        temporary: Temporary,
+        size: u64,
+        give_name: impl FnOnce(&Path, &Path) -> io::Result<()>,
+        sync_folder: impl FnOnce(),
+    ) -> Result<(), Error> {
+        let Unfinished {
+            path,
+            own,
+            naming,
+            is_named,
+        } = &*temporary.0;
+        // Until this returns. Whoever deletes what is unfinished has done so before.
+        let naming = lock(naming);
         self.name(path, own, size, give_name).map_err(|error| {
             // Only without `overwrite` does the system say this.
             if error.kind() == io::ErrorKind::AlreadyExists {
@@ -155,8 +185,9 @@ impl<'a> Target<'a> {
                 not_written(self.path, error)
             }
         })?;
+        is_named.store(true, Ordering::Release);
         own.delete(path);
-        self.sync_folder();
+        sync_folder();
         temporary.0.forget();
         drop(naming);
         Ok(())
@@ -212,6 +243,8 @@ struct Unfinished {
     own: Own,
     /// Held while the file gets its name.
     naming: Mutex<()>,
+    /// It has got it.
+    is_named: AtomicBool,
 }
 
 impl Unfinished {
@@ -230,6 +263,7 @@ impl Temporary {
             path,
             own,
             naming: Mutex::new(()),
+            is_named: AtomicBool::new(false),
         });
         lock(&UNFINISHED).push(Arc::clone(&one));
         Self(one)
@@ -480,29 +514,36 @@ mod tests {
         let path = folder.path().join("late");
         let late = Target::look_at(&path, false).expect("nothing is there");
         let (_, temporary) = late.begin().expect("a temporary file");
-        let naming = lock(&temporary.0.naming);
-        assert_eq!(delete_unfinished(), Left::Finishing);
-        name_new(&temporary.0.path, &path).expect("it gets its name");
-        assert_eq!(delete_unfinished(), Left::Finishing);
-        assert!(path.exists());
-        drop(naming);
+        let first = temporary.0.path.clone();
+        let give_name = |from: &Path, to: &Path| {
+            assert_eq!(delete_unfinished(), Left::Finishing);
+            assert!(first.exists());
+            name_new(from, to)
+        };
+        let sync_folder = || assert_eq!(delete_unfinished(), Left::Finished);
+        late.finish_by(temporary, 0, give_name, sync_folder)
+            .expect("it gets its name");
+        assert!(path.exists() && !first.exists());
+        assert_eq!(delete_unfinished(), Left::Nothing);
     }
 
     /// What a link leads to would never get a byte, and the link would be gone.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_link_to_a_pipe_is_not_replaced() {
+    fn a_link_to_no_file_with_a_name_is_not_replaced() {
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::symlink;
 
         let folder = tempfile::tempdir().expect("a temporary folder");
         let (_reader, writer) = io::pipe().expect("a pipe");
-        let [pipe, device, nothing] =
-            ["pipe", "device", "nothing"].map(|name| folder.path().join(name));
+        let [pipe, device, lost, nothing] =
+            ["pipe", "device", "lost", "nothing"].map(|name| folder.path().join(name));
+        let gone = tempfile::tempfile().expect("a file without a name");
+        symlink(format!("/proc/self/fd/{}", gone.as_raw_fd()), &lost).expect("a link");
         symlink(format!("/proc/self/fd/{}", writer.as_raw_fd()), &pipe).expect("a link");
         symlink("/dev/null", &device).expect("a link");
         symlink("none", &nothing).expect("a link");
-        for path in [&pipe, &device] {
+        for path in [&pipe, &device, &lost] {
             let looked = Target::look_at(path, true).map(drop);
             assert!(matches!(looked, Err(Error::Write { .. })), "{looked:?}");
         }

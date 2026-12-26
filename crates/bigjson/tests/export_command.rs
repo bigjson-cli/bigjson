@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -625,7 +626,7 @@ fn a_target_that_cannot_be_written() {
         (
             "/dev/null",
             1,
-            "null is not a regular file, so it cannot be replaced. To write to standard output",
+            "null is not a regular file, so it cannot be replaced.",
         ),
     ] {
         for extra in [&[][..], &["--overwrite"]] {
@@ -660,10 +661,12 @@ fn a_link_to_no_regular_file_is_not_replaced() {
     for (link, to) in links {
         for extra in [&[][..], &["--overwrite"]] {
             let ended = export(&place, &[&["a.jsonl", "-o", link], extra].concat());
-            let said = format!(
-                "{link} is not a regular file, so it cannot be replaced. To write to standard \
-                 output, leave --out away."
-            );
+            let hint = if ["stdout", "chain"].contains(&link) {
+                " To write to standard output, leave --out away."
+            } else {
+                ""
+            };
+            let said = format!("{link} is not a regular file, so it cannot be replaced.{hint}");
             assert_eq!(ended.refused(), (Some(1), said.as_str()));
             assert_eq!(
                 fs::read_link(place.path(link)).expect("a link"),
@@ -671,6 +674,15 @@ fn a_link_to_no_regular_file_is_not_replaced() {
             );
         }
     }
+    // Standard output can be a file that has lost its name.
+    let gone = tempfile::tempfile().expect("a file without a name");
+    let mut to_gone = command(&place, &["a.jsonl", "-o", "stdout", "--overwrite"]);
+    let ended = start(to_gone.stdout(gone)).end();
+    let said = "stdout leads to a file that has no name any more, so it cannot be replaced. \
+                To write to standard output, leave --out away.";
+    assert_eq!(ended.refused(), (Some(1), said));
+    let link = fs::read_link(place.path("stdout")).expect("a link");
+    assert_eq!(link, Path::new("/proc/self/fd/1"));
     // One that leads nowhere is replaced itself, as in the page.
     std::os::unix::fs::symlink("none", place.path("nowhere")).expect("a link");
     let ended = export(&place, &["a.jsonl", "-o", "nowhere", "--overwrite"]);
@@ -863,10 +875,18 @@ fn a_file_that_changes_meanwhile() {
             .open(place.path("a.jsonl"));
         file.expect("a file").set_len(100).expect("it is shorter");
     };
-    let changes: [(Change<'_>, bool); 4] = [
+    let changes: [(Change<'_>, bool); 5] = [
         (&shorten, false),
         (&|place| write(place, false, "{\"n\":9"), false),
         (&|place| write(place, true, "{\"n\":1}\n"), true),
+        (
+            // A log that is rotated.
+            &|place| {
+                write(place, true, "{\"n\":1}\n");
+                rename(place);
+            },
+            true,
+        ),
         // Not on Windows, where the name of an open file is not free.
         (if cfg!(unix) { &rename } else { &|_| () }, true),
     ];
@@ -901,6 +921,76 @@ fn a_file_that_changes_meanwhile() {
                     "{what}"
                 );
             }
+        }
+    }
+}
+
+/// Its last line can be at work at any moment.
+#[test]
+fn a_log_that_never_stops() {
+    let place = Place::new();
+    let line = b"{\"n\":1234567}\n";
+    place.write("a.jsonl", line.repeat(500_000));
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        /// Also when the test fails.
+        struct Ends<'a>(&'a AtomicBool);
+        impl Drop for Ends<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let _ends = Ends(&is_over);
+        scope.spawn(|| {
+            let log = fs::OpenOptions::new()
+                .append(true)
+                .open(place.path("a.jsonl"));
+            let mut log = log.expect("a file");
+            while !is_over.load(Ordering::Acquire) {
+                log.write_all(line).expect("it is written");
+                std::thread::sleep(Duration::from_micros(100));
+            }
+        });
+        for query in ["", "$.map(r => r)"] {
+            let args = ["a.jsonl", "--query", query, "--overwrite", "-o", "b.jsonl"];
+            let ended = export(&place, &args);
+            assert_eq!((ended.code, ended.out()), (Some(0), ""), "{}", ended.errors);
+            let written = fs::read(place.path("b.jsonl")).expect("a file");
+            assert!(written.len() >= 500_000 * line.len());
+            assert!(written.chunks(line.len()).all(|one| one == line));
+        }
+    });
+}
+
+/// The page and the command count a record that is too large to be tested alike, without a
+/// query, too.
+#[test]
+fn a_record_that_is_too_large_to_be_tested_is_told() {
+    let place = Place::new();
+    let large = "x".repeat(65 << 20);
+    let path = place.write(
+        "a.jsonl",
+        format!("{{\"n\":1}}\n{{\"n\":2,\"s\":\"{large}\"}}\n{{\"n\":3}}\n"),
+    );
+    let server = place.start_with(&[], Hooks::default());
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    for filter in ["n > 0", "not (n == 9)"] {
+        let view = tab.filter(&file, filter);
+        for format in ["jsonl", "json"] {
+            let fields = json!({
+                "view": view["id"], "format": format, "path": "page", "overwrite": true,
+            });
+            let answer = tab.ask("export", fields);
+            let told = ["records", "skipped", "failed", "firstFailed"].map(|key| &answer[key]);
+            assert_eq!(told, [&json!(2), &json!(0), &json!(1), &json!(2)]);
+            let ended = export(
+                &server.place,
+                &["a.jsonl", "--filter", filter, "--format", format],
+            );
+            let said = "Wrote 2 records. Left out 1 that is too large or took too much work: \
+                        it is record 2.";
+            assert_eq!(ended.done(said), read(&server.place, "page"));
         }
     }
 }
@@ -1002,27 +1092,36 @@ fn standard_input_is_exported() {
     assert!(is_empty(&copies));
 }
 
-/// They can be uploads of a server that runs. The next start of bigjson looks after them.
+/// Others can be uploads of a server that runs, or be read at this moment.
 #[test]
-fn old_copies_of_others_stay() {
+fn only_a_copy_that_a_crash_has_left_is_deleted() {
     let place = Place::new();
     let copies = place.folders().copies;
     fs::create_dir_all(&copies).expect("a folder");
-    let old = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
-    for name in [
-        "upload.jsonl",
-        "upload.jsonl.name",
-        "pipe",
-        "pipe.name",
-        "pipe.lock",
-    ] {
-        fs::write(copies.join(name), "1\n").expect("a file");
-        let file = fs::OpenOptions::new().write(true).open(copies.join(name));
-        file.expect("a file").set_modified(old).expect("a time");
+    let days = |count: u64| SystemTime::now() - Duration::from_secs(count * 24 * 60 * 60);
+    let make = |name: &str, time: SystemTime| {
+        let file = fs::File::create(copies.join(name)).expect("a file");
+        file.set_modified(time).expect("a time");
+        file
+    };
+    for (copy, age) in [("left", 8), ("held", 8), ("new", 6)] {
+        for name in [
+            copy.to_owned(),
+            format!("{copy}.name"),
+            format!("{copy}.lock"),
+        ] {
+            make(&name, days(age));
+        }
     }
-    let before = names(&copies);
+    for name in ["upload.jsonl", "upload.jsonl.name", "lost.name"] {
+        make(name, days(8));
+    }
+    let lock = fs::File::open(copies.join("held.lock")).expect("a file");
+    lock.lock().expect("nobody has it");
+    let mut stays = names(&copies);
+    stays.retain(|name| !name.starts_with("left"));
     fed(&place, &["-"], b"1\n").done("Wrote 1 record.");
-    assert_eq!(names(&copies), before);
+    assert_eq!(names(&copies), stays);
 }
 
 /// What a program has written until it was killed is its output, as for everything that
