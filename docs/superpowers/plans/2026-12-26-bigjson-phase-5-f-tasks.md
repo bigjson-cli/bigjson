@@ -17,28 +17,28 @@ Work is test-first. The program is not changed: what the fuzzer finds is reporte
 
 ## Task 1: the crate (`fuzz/`)
 
-- [ ] `every_seed_holds`, `every_find_holds`, `the_oracles_can_fail` against functions that do nothing: see them fail
-- [ ] the oracles of `scan`, `document`, `conditions`, `queries`, `query_run`; the fuzz targets; `seeds.mjs`; dictionaries; the first find input of `query_run` (24 doublings)
-- [ ] `cargo fmt` and `clippy` in `fuzz/` and in the workspace
-- [ ] Commit `test: fuzz the scanner, documents and both languages`
+- [x] `every_seed_holds`, `every_find_holds`, `the_oracles_can_fail` against functions that do nothing: see them fail
+- [x] the oracles of `scan`, `document`, `conditions`, `queries`, `query_run`; the fuzz targets; `seeds.mjs`; dictionaries; the first find input of `query_run` (24 doublings)
+- [x] `cargo fmt` and `clippy` in `fuzz/` and in the workspace
+- [x] Commit `test: fuzz the scanner, documents and both languages`
 
 ## Task 2: the command (`xtask/src/fuzz.rs`)
 
-- [ ] tests: what libFuzzer prints is read; a find, a time limit and a hang are told apart, with a script in place of the fuzzer; rows are kept or not; missing tools are named
-- [ ] the command
-- [ ] Commit `feat: run the fuzz targets and write down the result`
+- [x] tests: what libFuzzer prints is read; a find, a time limit and a hang are told apart, with a script in place of the fuzzer; rows are kept or not; missing tools are named
+- [x] the command
+- [x] Commit `feat: run the fuzz targets and write down the result`
 
 ## Task 3: see it find
 
-- [ ] break the program by hand in one place for each target, run it, note the time, put it back
+- [x] break the program by hand in one place for each target, run it, note the time, put it back
 
 ## Task 4: the hour
 
-- [ ] `cargo xtask fuzz --minutes 60 --write docs/measurements/fuzzing.md`, apart from the session, nothing beside it
-- [ ] Commit `docs: record an hour of fuzzing`
+- [x] `cargo xtask fuzz --minutes 60 --write docs/measurements/fuzzing.md`, apart from the session, nothing beside it
+- [x] Commit `docs: record an hour of fuzzing`
 
 ## At the end
 
-- [ ] Take out each guard once and see a test fail
-- [ ] All checks of "Global Constraints", the web ones too
-- [ ] Push once, report
+- [x] Take out each guard once and see a test fail
+- [x] All checks of "Global Constraints", the web ones too
+- [x] Push once, report
