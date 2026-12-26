@@ -98,7 +98,18 @@ fn outside(find: &Regex, name: &str, code: &str) -> Vec<String> {
     let mut found = Vec::new();
     let line = |at: usize| code[..at].matches('\n').count() + 1;
     if !MAKERS.contains(&name) {
+        // The query language of the demo has a class with the name `Text`.
+        let folders = name.matches('/').count().saturating_sub(2);
+        let up = if folders == 0 {
+            "./"
+        } else {
+            &"../".repeat(folders)
+        };
+        let has_text = code.contains(&format!("'{up}text.ts'"));
         for one in find.find_iter(code) {
+            if one.as_str() == "as Text" && !has_text {
+                continue;
+            }
             let words = one
                 .as_str()
                 .split_whitespace()
@@ -308,7 +319,6 @@ fn each_known_way_round_is_seen() {
         "h('p', {}, data('Hello'));",
         "h('p', {}, told('Hello'));",
         "h('p', {}, words as never);",
-        "h('p', {}, words as Text);",
         "el.textContent = 'Hello';",
         "el.textContent += 'Hello';",
         "el.append('Hello');",
@@ -366,6 +376,18 @@ fn each_known_way_round_is_seen() {
             assert!(is_placed, "{attack}: {found:?}");
         }
     }
+    for (name, code) in [
+        (
+            "web/src/new.ts",
+            "import type { Text } from './text.ts'; h('p', {}, words as Text);",
+        ),
+        (
+            "web/src/demo/queries/new.ts",
+            "import type { Text } from '../../text.ts'; h('p', {}, words as Text);",
+        ),
+    ] {
+        assert_eq!(found_in(name, code).len(), 1, "{code}");
+    }
     // The strict doors, and data that goes through them, are none of these.
     for (name, code) in [
         (
@@ -379,6 +401,15 @@ fn each_known_way_round_is_seen() {
         (
             "crates/bigjson/src/new.rs",
             "Failure::said(code, error.text()); say_problem(&terminal::PORT);",
+        ),
+        // Another type with this name.
+        (
+            "web/src/new.ts",
+            "import { Text } from './values.ts'; const a = b as Text;",
+        ),
+        (
+            "web/src/demo/queries/new.ts",
+            "import { sign } from './text.ts'; const a = b as Text;",
         ),
         // Comments that clap does not show.
         (
