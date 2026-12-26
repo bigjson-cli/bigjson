@@ -8,7 +8,7 @@ use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
@@ -236,6 +236,24 @@ impl Facts {
             entry_changed,
         })
     }
+
+    /// When anything about it was changed last, since 1970. On Unix each change of the bytes
+    /// or of the time is one of the entry, too, and nobody can set that time.
+    pub fn last_change(&self) -> Duration {
+        match self.entry_changed {
+            Some((seconds, nanoseconds)) => {
+                let whole = Duration::from_secs(u64::try_from(seconds).unwrap_or(0));
+                whole + Duration::from_nanos(u64::try_from(nanoseconds).unwrap_or(0))
+            }
+            None => since_1970(self.modified),
+        }
+    }
+}
+
+/// The time since 1970. Earlier is 0.
+pub(crate) fn since_1970(time: SystemTime) -> Duration {
+    let since = time.duration_since(SystemTime::UNIX_EPOCH);
+    since.unwrap_or_default()
 }
 
 impl SourceFile {
@@ -476,7 +494,6 @@ mod tests {
     use std::fs::{self, OpenOptions};
     use std::io::Write;
     use std::path::PathBuf;
-    use std::time::Duration;
 
     use tempfile::TempDir;
 

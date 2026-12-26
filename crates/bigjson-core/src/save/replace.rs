@@ -8,6 +8,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use bigjson_text::saving;
 
@@ -93,6 +94,12 @@ pub trait SaveWatch: Send + Sync {
     ///
     /// What the test wants to happen.
     fn before(&self, step: SaveStep) -> io::Result<()>;
+
+    /// Lets a short time pass: the file was changed just now, and what comes next must get
+    /// another time.
+    fn wait(&self, time: Duration) {
+        std::thread::sleep(time);
+    }
 
     /// The free space, when a test decides it.
     fn free_space(&self) -> Option<u64> {
@@ -225,8 +232,14 @@ impl Steps<'_> {
 ///
 /// What another program writes to the old file between the last look and the rename, or
 /// later, is not in the new one. No call closes this gap. [`Written::is_late`] says it, as
-/// far as it can be seen when this returns. A change that keeps the size and all times is not
-/// found either: a system can give two changes of the same few milliseconds one time.
+/// far as it can be seen when this returns.
+///
+/// Changes are found by the times of the file, and a system gives all changes within one
+/// tick of its clock the same time: some milliseconds, or a whole second or two. So a save
+/// of a file that was changed just now waits until that tick is over before it reads
+/// anything, and once more before a second reading. After the last look it does not wait: a
+/// change in the tick of the last growth is told only if it changes the size. On a network
+/// drive whose clock is behind that of this computer the wait can be too short.
 ///
 /// # Errors
 ///
@@ -270,6 +283,7 @@ fn save_with(
     looks.look(Some(&state))?;
     target::may_be_written(path, system)?;
     let state = looks.look(None)?.facts;
+    looks.wait_for_the_clock(&state, &steps)?;
     let target = Target::in_place(path, system);
     Work {
         looks,
@@ -298,13 +312,24 @@ pub fn save_as(
     new: NewContent<'_>,
     how: SaveHow<'_>,
 ) -> Result<Written, Error> {
+    save_as_with(target, overwrite, new, how, System::default())
+}
+
+/// [`save_as`] with calls that a test lets fail.
+fn save_as_with(
+    target: &Path,
+    overwrite: bool,
+    new: NewContent<'_>,
+    how: SaveHow<'_>,
+    system: System,
+) -> Result<Written, Error> {
     let source = new.source;
     let steps = Steps {
         watch: how.watch,
         target,
         cancel: how.cancel,
     };
-    let looks = Looks::at_handle(source, new.kind);
+    let looks = Looks::at_handle(source, new.kind, system);
     steps.begin(SaveStep::Compare)?;
     let state = looks.look(None)?.facts;
     steps.begin(SaveStep::Allow)?;
@@ -320,15 +345,16 @@ pub fn save_as(
     }
     let place = Target::look_at(target, overwrite)?.closed_like(&source.metadata()?);
     steps.begin(SaveStep::Clear)?;
-    target::clear(target, System::default());
+    target::clear(target, system);
     steps.begin(SaveStep::Room)?;
     room(target, new.size, how.watch)?;
+    looks.wait_for_the_clock(&state, &steps)?;
     Work {
         looks,
         state,
         steps,
         target: place,
-        system: System::default(),
+        system,
         follows: false,
     }
     .write(new, how)
@@ -427,6 +453,7 @@ impl Work<'_> {
                 // bytes that are copied already. From here on they do again: this state is
                 // from before the second reading.
                 state = look.facts;
+                looks.wait_for_the_clock(&state, &steps)?;
                 copy.read_again(&mut new)?;
             }
             break;
@@ -492,11 +519,15 @@ mod tests {
     use std::fs::{File, OpenOptions, TryLockError};
     use std::io::{Seek, SeekFrom, Write};
     use std::path::PathBuf;
+    use std::sync::atomic::AtomicU32;
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     use tempfile::TempDir;
 
     use super::*;
     use crate::overlay::Edit;
+    use crate::source::since_1970;
 
     struct Nothing;
 
@@ -729,6 +760,159 @@ mod tests {
         chown(&path, Some(0), Some(0)).expect("root may");
         save_through(system, &path, &mut || Ok(())).expect("it is saved");
         assert_eq!(CALLS.get(), 1);
+    }
+
+    /// A clock that goes on every tenth of a second, as if the file system kept no more.
+    const COARSE: Duration = Duration::from_millis(100);
+
+    fn coarse() -> System {
+        fn round(time: Duration) -> Duration {
+            let more = time.subsec_nanos() % COARSE.subsec_nanos();
+            time - Duration::from_nanos(more.into())
+        }
+        System {
+            facts: |facts| {
+                let entry = round(facts.last_change());
+                let seconds = i64::try_from(entry.as_secs()).expect("it is small");
+                Facts {
+                    modified: UNIX_EPOCH + round(since_1970(facts.modified)),
+                    entry_changed: Some((seconds, entry.subsec_nanos().into())),
+                    ..facts
+                }
+            },
+            tick: |_| COARSE,
+            ..System::default()
+        }
+    }
+
+    /// Does something before the steps of a save.
+    struct Acts<F>(F);
+
+    impl<F: Fn(SaveStep) + Send + Sync> SaveWatch for Acts<F> {
+        fn before(&self, step: SaveStep) -> io::Result<()> {
+            (self.0)(step);
+            Ok(())
+        }
+    }
+
+    /// Bytes of the same length, and the time put back: only the time of the entry tells it.
+    fn change_quietly(path: &Path, at: u64) {
+        let mut file = OpenOptions::new().write(true).open(path).expect("a file");
+        let time = file.metadata().and_then(|facts| facts.modified());
+        file.seek(SeekFrom::Start(at)).expect("it goes there");
+        file.write_all(b"theirs!").expect("it is written");
+        file.set_modified(time.expect("a time")).expect("a time");
+    }
+
+    fn add_a_line(path: &Path) {
+        let file = OpenOptions::new().append(true).open(path);
+        let written = file.and_then(|mut file| file.write_all(b"2\n"));
+        written.expect("it is written");
+    }
+
+    /// Another program has just written to the file, and does so again when a part of it is
+    /// read, the first time or the second. Both can have the same time.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_in_the_same_tick_is_found() {
+        let old = b"1234567\n".repeat(400_000);
+        for (grows, is_save_as) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (_folder, path) = some_file(&old);
+            let source = SourceFile::open(&path).expect("it opens");
+            let watch = Acts(|step| match step {
+                SaveStep::Write(1_048_576) if !grows => change_quietly(&path, 160_000),
+                SaveStep::Reopen if grows => add_a_line(&path),
+                _ => {}
+            });
+            let (mut last, mut is_changed) = (0, false);
+            let new = NewContent {
+                source: &source,
+                kind: FileKind::Jsonl,
+                edits: Box::new(Nothing),
+                size: 0,
+                may_grow: true,
+                wanted: &[],
+            };
+            let how = SaveHow {
+                // The same number once more: the first part was just read again.
+                progress: &mut |bytes, _| {
+                    if grows && bytes == last && !is_changed {
+                        change_quietly(&path, 160_000);
+                        is_changed = true;
+                    }
+                    last = bytes;
+                },
+                last_moment: &mut || Ok(()),
+                watch: &watch,
+                cancel: &Cancel::new(),
+            };
+            let result = if is_save_as {
+                save_as_with(&path.with_file_name("b"), false, new, how, coarse())
+            } else {
+                save_with(&path, new, how, coarse())
+            };
+            let result = result.map(drop);
+            assert!(
+                matches!(result, Err(Error::Changed)),
+                "{grows} {is_save_as}: {result:?}"
+            );
+            let left = fs::read(&path).expect("a file");
+            assert_eq!(&left[160_000..160_007], b"theirs!");
+        }
+    }
+
+    /// It is told in short parts, and whoever wants to stop is heard between them.
+    #[test]
+    fn the_wait_for_the_clock() {
+        struct Waits {
+            cancel: Cancel,
+            stops_at: u32,
+            count: AtomicU32,
+        }
+        impl SaveWatch for Waits {
+            fn before(&self, _step: SaveStep) -> io::Result<()> {
+                Ok(())
+            }
+            fn wait(&self, time: Duration) {
+                assert!(time <= Duration::from_millis(20));
+                if self.count.fetch_add(1, Relaxed) + 1 == self.stops_at {
+                    self.cancel.cancel();
+                }
+            }
+        }
+        let (_folder, path) = some_file(b"1\n");
+        let source = SourceFile::open(&path).expect("it opens");
+        let waits = |time: Duration, stops_at| {
+            let watch = Waits {
+                cancel: Cancel::new(),
+                stops_at,
+                count: AtomicU32::new(0),
+            };
+            let steps = Steps {
+                watch: &watch,
+                target: &path,
+                cancel: &watch.cancel,
+            };
+            let state = Facts {
+                size: 2,
+                modified: UNIX_EPOCH + time,
+                place: None,
+                entry_changed: None,
+            };
+            let looks = Looks::at_handle(&source, FileKind::Jsonl, System::default());
+            let result = looks.wait_for_the_clock(&state, &steps);
+            let is_stopped = matches!(result, Err(Error::Cancelled));
+            (watch.count.load(Relaxed), is_stopped)
+        };
+        let second = Duration::from_secs(1);
+        let now = Duration::from_secs(since_1970(SystemTime::now()).as_secs());
+        // Long ago: nothing. A clock that is far ahead: one tick, and no more. It is a long
+        // one when the time has no part of a second.
+        assert_eq!(waits(now - 9 * second, 0), (0, false));
+        assert_eq!(waits(now - 9 * second + second / 2, 0), (0, false));
+        assert_eq!(waits(now + 900 * second, 0), (100, false));
+        assert_eq!(waits(now + 900 * second + second / 2, 0), (1, false));
+        assert_eq!(waits(now + 900 * second, 3), (3, true));
     }
 
     thread_local! {

@@ -12,6 +12,7 @@ use bigjson_text::{Text, saving};
 
 use super::not_written;
 use crate::error::Error;
+use crate::source::Facts;
 
 /// How much of the name of the target is in the name of the temporary file. All
 /// of it could make a name that is too long for the system.
@@ -41,6 +42,10 @@ pub(super) struct System {
     pub sync: fn(&File) -> io::Result<()>,
     /// Waits before a further look.
     pub pause: fn(Duration),
+    /// The facts of a file as a system says them that writes down its times less exactly.
+    pub facts: fn(Facts) -> Facts,
+    /// How long two changes of a file with such facts can have the same time.
+    pub tick: fn(&Facts) -> Duration,
     /// A number for a temporary name.
     pub number: fn() -> u64,
 }
@@ -59,8 +64,23 @@ impl Default for System {
             try_lock: File::try_lock,
             sync: File::sync_all,
             pause: std::thread::sleep,
+            facts: |facts| facts,
+            tick: tick_of,
             number: || RandomState::new().hash_one(0),
         }
+    }
+}
+
+/// The clock of a system for the times of files goes on every few milliseconds. Some file
+/// systems keep whole seconds only, or every second one. A time without a part of a second
+/// is taken for one of those.
+fn tick_of(facts: &Facts) -> Duration {
+    const OF_THE_SYSTEM: Duration = Duration::from_millis(20);
+    const OF_SECONDS: Duration = Duration::from_secs(2);
+    if facts.last_change().subsec_nanos() == 0 {
+        OF_SECONDS
+    } else {
+        OF_THE_SYSTEM
     }
 }
 
