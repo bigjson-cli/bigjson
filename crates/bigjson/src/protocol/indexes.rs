@@ -95,6 +95,10 @@ pub struct IndexCreate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct IndexRebuild {
     pub file: FileId,
+    /// As in `file.close`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub drop: Option<u64>,
 }
 
 /// `index.stop`: stops the building of indexes. What is built stays.

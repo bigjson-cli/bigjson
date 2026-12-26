@@ -5,37 +5,12 @@ use bigjson::protocol::{
     ViewOpen, ViewWindow, WindowEnd, WindowFrom,
 };
 
+use crate::examples::views::WINDOW;
 use crate::{answer, refusal, request};
-
-/// The first example of the "Transport" part of the spec.
-const WINDOW: &str = r#"{"id": 7, "op": "view.window", "view": 3, "from": {"id": "8421376"}, "dir": 1, "count": 200, "inclusive": true}"#;
 
 /// The second example of the "Transport" part of the spec.
 const WINDOW_ANSWER: &str =
     r#"{"re": 7, "rev": 12, "records": [], "end": "pending", "checked": 51200}"#;
-
-pub const REQUESTS: &[&str] = &[
-    WINDOW,
-    r#"{"id": 8, "op": "view.window", "view": 3, "from": {"fraction": 0.25}, "dir": -1,
-        "count": 50, "inclusive": false, "whole": true}"#,
-    r#"{"id": 9, "op": "view.window", "view": 3, "from": {"number": 1204331}, "dir": 1,
-        "count": 50, "inclusive": true}"#,
-    r#"{"id": 10, "op": "view.open", "file": 1, "container": [], "spec": null}"#,
-    r#"{"id": 11, "op": "view.open", "file": 1, "container": ["8421376", "items", 3],
-        "spec": {"mode": "filter", "text": "level == \"error\""}}"#,
-    r#"{"id": 12, "op": "view.open", "file": 1, "container": [],
-        "spec": {"mode": "schema", "schema": "{}", "show": "matches"}}"#,
-    r#"{"id": 13, "op": "view.open", "file": 1, "container": [],
-        "spec": {"mode": "schema", "schema": "{}", "show": "violations",
-                 "kind": "user.email · format"}}"#,
-    r#"{"id": 14, "op": "view.hint", "view": 3, "anchor": "8421376"}"#,
-    r#"{"id": 15, "op": "view.hint", "view": 3, "anchor": null, "keep": [], "focus": true}"#,
-    r#"{"id": 16, "op": "view.hint", "view": 3, "anchor": "0", "keep": ["0", "start+1"]}"#,
-    r#"{"id": 17, "op": "view.close", "view": 3}"#,
-    r#"{"id": 18, "op": "record.get", "file": 1, "container": [], "record": "8421376"}"#,
-    r#"{"id": 19, "op": "record.get", "file": 1, "container": ["0", "items"], "record": "52",
-        "path": ["tags", 0], "full": true}"#,
-];
 
 #[test]
 fn a_window_request_is_read_as_written_in_the_spec() {
