@@ -20,6 +20,9 @@ pub fn folder_unusable(error: impl Display, path: impl Display) -> Text { Text::
 /// error: The session {name} is open
 pub fn is_open(name: impl Display) -> Text { Text::made(format!("The session {name} is open")) }
 
+/// reason: a path in it leads outside of its project
+pub static LEADS_OUTSIDE: Text = Text::fixed("a path in it leads outside of its project");
+
 /// reason: {name} in its folder is a link, or of another kind
 pub fn link_in_folder(name: impl Display) -> Text { Text::made(format!("{name} in its folder is a link, or of another kind")) }
 

@@ -36,7 +36,6 @@
 30 crates/bigjson/src/saved_sessions/content.rs
 5 crates/bigjson/src/saved_sessions/entry.rs
 1 crates/bigjson/src/saved_sessions/locked.rs
-1 crates/bigjson/src/saved_sessions/project.rs
 33 crates/bigjson/src/server.rs
 20 crates/bigjson/src/server/program.rs
 4 crates/bigjson/src/server/work.rs

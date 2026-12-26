@@ -65,3 +65,7 @@ text = "There is no such session"
 kind = "error"
 code = "bad_name"
 text = 'A name has 1 to {max:plain} characters, without / and \'
+
+[leads_outside]
+kind = "reason"
+text = "a path in it leads outside of its project"

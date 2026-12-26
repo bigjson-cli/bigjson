@@ -15,6 +15,9 @@ export const folderUnusable = (error: string, path: string): Text => made(`The f
 /** error: The session {name} is open */
 export const isOpen = (name: string): Text => made(`The session ${name} is open`);
 
+/** reason: a path in it leads outside of its project */
+export const leadsOutside: Text = /* @__PURE__ */ made(`a path in it leads outside of its project`);
+
 /** reason: {name} in its folder is a link, or of another kind */
 export const linkInFolder = (name: string): Text => made(`${name} in its folder is a link, or of another kind`);
 
