@@ -325,6 +325,9 @@ it('every way leads to its place', () => {
   expect(leads(mountHelp, 'save')).toEqual([['save']]);
   expect(leads(mountPending, 'commit')).toEqual([['commit']]);
   expect(leads(mountPending, 'saveAs', 'why')).toEqual([['saveFileAs', undefined, 'why']]);
+  // The save of a file can fail when another one is on the screen.
+  const file = { info: { id: 2 } };
+  expect(leads(mountPending, 'saveAs', 'why', file)).toEqual([['saveFileAs', file, 'why']]);
 
   // The editors know each other, and the session knows both.
   const editor = 'the editor';

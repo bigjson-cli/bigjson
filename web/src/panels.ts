@@ -7,6 +7,7 @@ import { mountBulkEdit } from './bulkedit.ts';
 import { makeDrawers } from './drawers.ts';
 import { mountDrop } from './drop.ts';
 import { mountEditing } from './editing.ts';
+import type { FileTab } from './files.ts';
 import { mountFilterBar, showNotices } from './filterbar.ts';
 import { mountHelp } from './help.ts';
 import { mountIndexes } from './indexpanel.ts';
@@ -51,7 +52,7 @@ export function mountPanels(session: Session): void {
   mountBulkEdit(session, () => exports.open());
   const drawers = makeDrawers();
   const saveAs = mountSaveAs(session);
-  const openSaveAs = (reason?: string) => saveAs.open(undefined, reason);
+  const openSaveAs = (reason?: string, file?: FileTab) => saveAs.open(file, reason);
   const editor = mountRecordEditor(session);
   const editing = mountEditing(session, editor);
   session.attachEditors({ editing, editor });
