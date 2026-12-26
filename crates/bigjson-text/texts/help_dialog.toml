@@ -37,3 +37,18 @@ text = "Apply the new JSON of a record"
 kind = "help"
 where = "Esc in the JSON editor"
 text = "Leave the record as it is"
+
+[next_value]
+kind = "help"
+where = ". and , on a closed record"
+text = "Next, previous value of a record"
+
+[unfold_record]
+kind = "help"
+where = "Shift → on a line"
+text = "Unfold a record fully"
+
+[add_with_and]
+kind = "help"
+where = "Shift Enter on a filter in a list"
+text = "Add a filter with \"and\""
