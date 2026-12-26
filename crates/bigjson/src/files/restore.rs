@@ -566,6 +566,8 @@ impl Files {
                 Seat::new(file.key.clone(), file.origin == Origin::Pipe),
             )),
             is_anew: false,
+            rev: 0,
+            handle: None,
         };
         match self.read(reading, current.stopping()) {
             Ok((file, since)) => match self.look_for(&file, state, since, search) {

@@ -4,13 +4,6 @@ use bigjson::protocol::{Analyze, ProfileGet, SchemaInfer};
 
 use crate::answer;
 
-pub const REQUESTS: &[&str] = &[
-    r#"{"id": 1, "op": "profile.get", "file": 1, "container": []}"#,
-    r#"{"id": 2, "op": "analyze", "file": 1, "container": ["0", "items"], "text": "a > ",
-        "cursor": 4}"#,
-    r#"{"id": 3, "op": "schema.infer", "file": 1, "container": []}"#,
-];
-
 #[test]
 fn profiles() {
     answer::<ProfileGet>(

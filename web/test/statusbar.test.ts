@@ -10,6 +10,8 @@ import { Marks } from '../src/marks.ts';
 import type { ViewCount, ViewRecord } from '../src/protocol/index.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget } from '../src/session.ts';
+import * as common from '../src/texts/common.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
 import { failure, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -31,15 +33,15 @@ it('the count', async () => {
   progress(size * 0.001234, 1234, false);
   expect([text('st-format'), text('st-records'), text('st-size'), text('st-index')]).toEqual([
     'JSONL',
-    '1,234 records',
+    statusBar.records(1_234),
     '560 MB',
-    'indexing 0%',
+    statusBar.indexingPercent(0),
   ]);
   progress(size, 1_000_000, true);
-  expect([text('st-records'), text('st-index')]).toEqual(['1,000,000 records', 'indexed']);
+  expect([text('st-records'), text('st-index')]).toEqual([statusBar.records(1_000_000), statusBar.indexed]);
   closePages();
   await openPage({ samples: [orders] });
-  expect([text('st-records'), text('st-index')]).toEqual(['3 members', 'indexed']);
+  expect([text('st-records'), text('st-index')]).toEqual([statusBar.members(3), statusBar.indexed]);
 });
 
 it('the position', async () => {
@@ -51,15 +53,15 @@ it('the position', async () => {
     session.emit('frame');
     return text('st-position');
   };
-  expect(show({ number: 12 })).toBe('record 12 · 3%');
-  expect(show({ number: null, estimate: 12 })).toBe('record ≈12 · 3%');
+  expect(show({ number: 12 })).toBe(statusBar.recordAt(12, 0.03));
+  expect(show({ number: null, estimate: 12 })).toBe(statusBar.recordAbout(12, 0.03));
   expect(show({ number: null })).toBe('3%');
   closePages();
   const members = await openPage({ samples: [orders] });
   Object.defineProperty(members.session.view, 'top', { get: () => top });
   top = { record: { number: 2 } as ViewRecord, fraction: 0.5 };
   members.session.emit('frame');
-  expect(text('st-position')).toBe('member 2 · 50%');
+  expect(text('st-position')).toBe(statusBar.memberAt(2, 0.5));
 });
 
 const goToInput = () => document.querySelector('.goto input') as HTMLInputElement;
@@ -92,16 +94,14 @@ it('go to reads its input', async () => {
   for (const value of ['abc', '101%']) {
     enter(value);
     const note = document.querySelector('.goto .form-note');
-    expect(note?.textContent).toBe('Enter a number, a percentage, first or last');
+    expect(note?.textContent).toBe(statusBar.goBad);
     expect(note?.classList.contains('bad')).toBe(true);
     press('Escape');
     expect(document.querySelector('.goto')).toBeNull();
   }
   expect(jump).not.toHaveBeenCalled();
   $('st-position').click();
-  expect(document.querySelector('.goto .form-note')?.textContent).toBe(
-    'A record number up to 1,000,000, a percentage, first or last',
-  );
+  expect(document.querySelector('.goto .form-note')?.textContent).toBe(statusBar.goHintUpTo(1_000_000));
   expect(document.activeElement).toBe(goToInput());
 });
 
@@ -112,8 +112,8 @@ it('waiting for the index', async () => {
   expect(waiting()).toBeNull();
   session.goTo({ number: 900_000 });
   await until(() => waiting() !== null);
-  expect(waiting()?.textContent).toBe('Looking for record 900,000…Cancel');
-  button('Cancel', waiting() as ParentNode).click();
+  expect(waiting()?.textContent).toBe(`${statusBar.lookingFor(900_000)}${common.cancel}`);
+  button(common.cancel, waiting() as ParentNode).click();
   expect(stop).toHaveBeenCalled();
   expect(waiting()).toBeNull();
 });
@@ -129,11 +129,11 @@ it('a zoomed container that is indexed shows its count', async () => {
   await until(() => Boolean(session.place?.windows), 'the view');
   const progress = (bytes: number, records: number, done: boolean) =>
     backend.push({ ev: 'index.progress', file: 1, container: [id], bytes, records, done });
-  expect([text('st-records'), text('st-index')]).toEqual(['', 'indexing']);
+  expect([text('st-records'), text('st-index')]).toEqual(['', statusBar.indexing]);
   progress(1_000, 4_321, false);
-  expect([text('st-records'), text('st-index')]).toEqual(['4,321 records', 'indexing']);
+  expect([text('st-records'), text('st-index')]).toEqual([statusBar.records(4_321), statusBar.indexing]);
   progress(2_000, 9_999, false);
-  expect(text('st-records')).toBe('9,999 records');
+  expect(text('st-records')).toBe(statusBar.records(9_999));
 });
 
 it('a reload forgets the count of a zoomed container', async () => {
@@ -145,12 +145,12 @@ it('a reload forgets the count of a zoomed container', async () => {
   session.zoomTo([id]);
   await until(() => Boolean(session.place?.windows), 'the view');
   backend.push({ ev: 'index.progress', file: 1, container: [id], bytes: 1_000, records: 4_321, done: false });
-  expect(text('st-records')).toBe('4,321 records');
+  expect(text('st-records')).toBe(statusBar.records(4_321));
   // The file is read anew, and nothing of the new index is known yet.
   const old = session.place?.windows;
   await session.reload(session.files[0] as never);
   await until(() => Boolean(session.place?.windows) && session.place?.windows !== old, 'the new view');
-  expect([text('st-records'), text('st-index')]).toEqual(['', 'indexing']);
+  expect([text('st-records'), text('st-index')]).toEqual(['', statusBar.indexing]);
 });
 
 /** A page with a filter whose count is told by the test. */
@@ -172,16 +172,14 @@ const DONE = { matched: 1_234, checked: 102_833, total: 102_833, share: 1, done:
 it('the status bar counts', async () => {
   const { backend, session, tell } = await counting();
   const isRunning = () => !$('st-cancel').hidden;
-  expect(tell({ share: 0.4099, matched: 500, checked: 40_000 })).toBe('counting… 40%');
+  expect(tell({ share: 0.4099, matched: 500, checked: 40_000 })).toBe(statusBar.counting(40));
   expect([$('st-filter').hidden, isRunning()]).toEqual([false, true]);
   $('st-cancel').click();
   await until(() => session.place?.count?.cancelled === true, 'the stop');
   expect(backend.count('cancel')).toBe(1);
-  expect(tell({ share: 0.4, matched: 500, checked: 40_000, cancelled: true })).toBe(
-    'counting stopped at 40%',
-  );
+  expect(tell({ share: 0.4, matched: 500, checked: 40_000, cancelled: true })).toBe(statusBar.stoppedAt(0.4));
   expect(isRunning()).toBe(false);
-  expect(tell(DONE)).toBe('1,234 match · 1.2% · counted in 3.1 s');
+  expect(tell(DONE)).toBe(`${statusBar.matches(1_234)} · 1.2% · ${statusBar.countedIn(3_100)}`);
   expect(isRunning()).toBe(false);
   await session.setFilter('');
   expect($('st-filter').hidden).toBe(true);
@@ -190,17 +188,17 @@ it('the status bar counts', async () => {
 it('records too large are told', async () => {
   const { tell } = await counting();
   expect(tell({ ...DONE, skipped: 2 })).toBe(
-    '1,234 match · 1.2% · counted in 3.1 s · 2 records too large to test',
+    `${statusBar.matches(1_234)} · 1.2% · ${statusBar.countedIn(3_100)} · ${statusBar.tooLarge(2)}`,
   );
-  expect(tell({ ...DONE, skipped: 1 })).toMatch(/ · 1 record too large to test$/);
-  expect(tell(DONE)).not.toContain('too large');
+  expect(tell({ ...DONE, skipped: 1 })?.endsWith(` · ${statusBar.tooLarge(1)}`)).toBe(true);
+  expect(tell(DONE)).not.toContain(statusBar.tooLarge(2).replace('2 ', ''));
 });
 
 it('a rare match is not nothing', async () => {
   const { tell } = await counting();
   const rare = { ...DONE, checked: 1_000_000, total: 1_000_000 };
-  expect(tell({ ...rare, matched: 1 })).toMatch(/^1 match · <0\.01% · /);
-  expect(tell({ ...rare, matched: 0 })).toMatch(/^0 match · 0% · /);
+  expect(tell({ ...rare, matched: 1 })?.startsWith(`${statusBar.matches(1)} · <0.01% · `)).toBe(true);
+  expect(tell({ ...rare, matched: 0 })?.startsWith(`${statusBar.matches(0)} · 0% · `)).toBe(true);
 });
 
 it('the line under the bar shows the progress', async () => {
@@ -227,7 +225,7 @@ it('the status bar says that a pattern is not marked', async () => {
     [...$('st-filter').querySelectorAll<HTMLElement>(':scope > :not([hidden])')]
       .map(({ textContent }) => textContent)
       .join(' ');
-  expect(said()).not.toContain('not marked');
+  expect(said()).not.toContain(statusBar.unmarked);
   const marks = new Marks(session.place?.filter as AppliedFilter, () => {
     throw new Error('no worker here');
   });
@@ -235,9 +233,9 @@ it('the status bar says that a pattern is not marked', async () => {
   marks.put(value.firstElementChild as HTMLElement, 'a', marks.newLine());
   marks.look(value);
   session.emit('frame');
-  expect(said()).toContain('Matches of the pattern are not marked');
+  expect(said()).toContain(statusBar.unmarked);
   await session.setFilter('msg matches /b/');
-  expect(said()).not.toContain('not marked');
+  expect(said()).not.toContain(statusBar.unmarked);
 });
 
 it('a zoomed container shows a percentage', async () => {
@@ -250,10 +248,10 @@ it('a zoomed container shows a percentage', async () => {
     backend.push({ ev: 'index.progress', file: 1, container: [id], records: 5, done: false, ...facts });
     return text('st-index');
   };
-  expect(tell({ bytes: 400 })).toBe('indexing');
-  expect(tell({ bytes: 400, size: 1_000 })).toBe('indexing 40%');
+  expect(tell({ bytes: 400 })).toBe(statusBar.indexing);
+  expect(tell({ bytes: 400, size: 1_000 })).toBe(statusBar.indexingPercent(40));
   expect(session.place?.indexed).toBe(0.4);
-  expect(tell({ bytes: 1_000, size: 1_000, done: true })).toBe('indexed');
+  expect(tell({ bytes: 1_000, size: 1_000, done: true })).toBe(statusBar.indexed);
 });
 
 // ------------------------------------------------------------ what indexes did
@@ -315,28 +313,22 @@ describe.each([
       await settle();
       seen.push(fromIndex().hidden ? null : (fromIndex().textContent ?? ''));
     }
-    expect(seen).toEqual(['· index', '· index', null, null]);
+    expect(seen).toEqual([statusBar.indexMark, statusBar.indexMark, null, null]);
     counted({ fromIndex: 1 });
     await settle();
-    expect(fromIndex().title).toBe('Answered from the index on level');
+    expect(fromIndex().title).toBe(statusBar.fromIndexOn('level'));
     const titled = async (fields: ReturnType<typeof built>[], title: string) => {
       indexes(fields);
       await until(() => fromIndex().title === title, title);
     };
-    const both = 'Answered from the indexes on level, msg';
+    const both = statusBar.fromIndexesOn('level, msg');
     await titled([built('level', 'ready', 1), built('msg', 'ready', 1)], both);
     // What is built answers too, whatever stopped the rest.
     await titled([built('level', 'building', 0.9), built('msg', 'ready', 1)], both);
-    await titled(
-      [built('level', 'building', 0), built('msg', 'stopped', 0.3)],
-      'Answered from the index on msg',
-    );
-    await titled(
-      [built('level', 'failed', 0.2), built('msg', 'failed', 0)],
-      'Answered from the index on level',
-    );
+    await titled([built('level', 'building', 0), built('msg', 'stopped', 0.3)], statusBar.fromIndexOn('msg'));
+    await titled([built('level', 'failed', 0.2), built('msg', 'failed', 0)], statusBar.fromIndexOn('level'));
     // None that the filter reads is built: none is named.
-    await titled([built('level', 'building', 0), built('latency_ms', 'ready', 1)], 'Answered from indexes');
+    await titled([built('level', 'building', 0), built('latency_ms', 'ready', 1)], statusBar.fromIndexes);
     // Not before the count is done.
     counted({ fromIndex: 1, done: false });
     await settle();
@@ -350,7 +342,7 @@ describe.each([
     expect(offer().hidden).toBe(true);
     counted({ elapsed: 1_001 });
     await until(() => !offer().hidden, 'the offer');
-    expect(offer().textContent).toBe('Index level');
+    expect(offer().textContent).toBe(statusBar.indexField('level'));
     // It stays while the count is the same one.
     counted({ elapsed: 1_200 });
     await settle();
@@ -358,7 +350,7 @@ describe.each([
 
     await apply('level == "error" and msg == "m2"');
     counted({ elapsed: 1_001 });
-    await until(() => offer().textContent === 'Index 2 fields', 'two fields');
+    await until(() => offer().textContent === statusBar.indexFields(2), 'two fields');
     expect(offer().hidden).toBe(false);
 
     await apply('');
@@ -424,7 +416,7 @@ describe.each([
     indexes(ready('msg', 'service', 'level'));
     counted({ fromIndex: 1, elapsed: 2_000 });
     await until(() => !fromIndex().hidden, 'the credit');
-    expect(fromIndex().title).toBe('Answered from the indexes on service, level');
+    expect(fromIndex().title).toBe(statusBar.fromIndexesOn('service, level'));
     expect(offer().hidden).toBe(true);
 
     /** What is offered on a stage whose count was slow. */
@@ -435,9 +427,9 @@ describe.each([
       await settle();
       return offer().hidden ? null : offer().textContent;
     };
-    expect(await offered(2)).toBe('Index service');
+    expect(await offered(2)).toBe(statusBar.indexField('service'));
     // Each stage has its own offer, and has it once.
-    expect(await offered(3)).toBe('Index service');
+    expect(await offered(3)).toBe(statusBar.indexField('service'));
     expect(await offered(2)).toBeNull();
   });
 
@@ -447,7 +439,7 @@ describe.each([
     await until(() => !offer().hidden, 'the offer');
     offer().focus();
     indexes([{ path: 'level', state: 'building' }]);
-    await until(() => offer().textContent === 'Index msg', 'one is left');
+    await until(() => offer().textContent === statusBar.indexField('msg'), 'one is left');
     indexes([
       { path: 'level', state: 'ready' },
       { path: 'msg', state: 'ready' },
@@ -488,6 +480,6 @@ describe.each([
     shown.backend.push({ ...shown.session.place?.count, ev: 'view.count', elapsed: 2_000, fromIndex: 1 });
     await settle();
     expect(offer().hidden).toBe(true);
-    expect(fromIndex().title).toBe('Answered from indexes');
+    expect(fromIndex().title).toBe(statusBar.fromIndexes);
   });
 });

@@ -11,10 +11,12 @@ use bigjson_core::doc::Containers;
 use bigjson_core::error::Error;
 use bigjson_core::fields::{FieldIndexes, FieldReader, Room};
 use bigjson_core::jsonl::{Kept, Lines};
+use bigjson_core::overlay::changes::{Changes, Overlay, Step};
+use bigjson_core::overlay::{Current, Differs, Edits, Frozen, Laid, Untouched};
 use bigjson_core::pass::{Filtered, InOrder, Passes, RecordTest, Search};
 use bigjson_core::profile::Profile;
 use bigjson_core::query::{Outputs, Query};
-use bigjson_core::save::{AsIs, Maker, Matching};
+use bigjson_core::save::{AsIs, Maker, Matching, SaveWatch, Unwatched, Written};
 use bigjson_core::saved::{IndexFolder, Seal};
 use bigjson_core::scan::Picker;
 use bigjson_core::source::{FirstBytes, ReadAt, SourceFile};
@@ -27,19 +29,23 @@ fn what_threads_share_can_be_shared() {
     shared::<Cancel>();
     shared::<ChainError>();
     shared::<Chunk>();
+    shared::<Changes>();
     shared::<Column>();
     shared::<Condition>();
     shared::<Containers>();
+    shared::<Current>();
     shared::<Error>();
     shared::<FieldIndexes>();
     shared::<FieldReader>();
     shared::<Filtered>();
     shared::<FirstBytes>();
     shared::<Form>();
+    shared::<Frozen>();
     shared::<IndexFolder>();
     shared::<Kept>();
     shared::<Lines>();
     shared::<Outputs>();
+    shared::<Overlay>();
     shared::<Passes>();
     shared::<Picker>();
     shared::<Plan>();
@@ -49,19 +55,25 @@ fn what_threads_share_can_be_shared() {
     shared::<Room>();
     shared::<Seal>();
     shared::<SourceFile>();
+    shared::<Step>();
     shared::<Summary>();
     shared::<Walk<'static>>();
     shared::<dyn Container>();
+    shared::<dyn Differs>();
+    shared::<dyn Laid>();
     shared::<dyn Maker>();
     shared::<dyn ReadAt>();
     shared::<dyn RecordTest>();
+    shared::<dyn SaveWatch>();
 }
 
 #[test]
 fn what_one_thread_uses_can_go_to_another() {
-    fn sent<T: Send + 'static>() {}
+    fn sent<T: Send + 'static + ?Sized>() {}
     sent::<InOrder>();
     sent::<Search>();
+    sent::<Written>();
+    sent::<dyn Edits>();
 }
 
 #[test]
@@ -74,6 +86,14 @@ fn files_and_lines_implement_their_traits() {
     source::<Vec<u8>>();
     container::<Lines>();
     matching::<InOrder>();
+}
+
+#[test]
+fn what_stands_for_nothing_implements_its_trait() {
+    fn laid<T: Laid>() {}
+    fn watch<T: SaveWatch>() {}
+    laid::<Untouched>();
+    watch::<Unwatched>();
 }
 
 #[test]

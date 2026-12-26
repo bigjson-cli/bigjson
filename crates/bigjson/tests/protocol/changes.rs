@@ -1,49 +1,13 @@
 //! `change.*`, `changes.export`, `bulk.preview`, `save`, `save.as` and `export`.
 
 use bigjson::protocol::{
-    BulkPreview, ChangeAdd, ChangeDiscard, ChangeList, ChangeRedo, ChangeRevert, ChangeUndo,
-    ChangesExport, ClientRequest, Export, ExportTarget, Save, SaveAs,
+    BulkPreview, BulkWhere, ChangeAdd, ChangeDiscard, ChangeList, ChangeListAnswer, ChangeRedo,
+    ChangeRevert, ChangeUndo, ChangesExport, ClientRequest, ContainerFind, Export, ExportTarget,
+    FileId, PathStep, Save, SaveAs, SaveProgress, SchemaShow, ServerEvent,
 };
+use serde_json::{Value, json};
 
-use crate::{answer, refusal};
-
-pub const REQUESTS: &[&str] = &[
-    r#"{"id": 1, "op": "change.add", "file": 1, "change": {"kind": "set", "container": [],
-        "id": "0", "path": ["user", "tags", 0], "text": "\"pro\""}}"#,
-    r#"{"id": 2, "op": "change.add", "file": 1, "change": {"kind": "rename",
-        "container": ["0"], "id": "12", "path": [], "to": "tier"}}"#,
-    r#"{"id": 3, "op": "change.add", "file": 1, "change": {"kind": "replace", "container": [],
-        "id": "0", "text": "{}"}}"#,
-    r#"{"id": 4, "op": "change.add", "file": 1, "change": {"kind": "insert", "container": [],
-        "after": "0", "text": "{}"}}"#,
-    r#"{"id": 5, "op": "change.add", "file": 1, "change": {"kind": "insert", "container": [],
-        "after": null, "text": "{}"}}"#,
-    r#"{"id": 6, "op": "change.add", "file": 1, "change": {"kind": "duplicate",
-        "container": [], "id": "0"}}"#,
-    r#"{"id": 7, "op": "change.add", "file": 1, "change": {"kind": "delete", "container": [],
-        "id": "0+1"}}"#,
-    r#"{"id": 8, "op": "change.add", "file": 1, "change": {"kind": "bulk", "view": 3,
-        "action": {"op": "set", "path": "items[].price", "text": "0"}}}"#,
-    r#"{"id": 9, "op": "change.add", "file": 1, "change": {"kind": "bulk", "view": 3,
-        "action": {"op": "remove", "path": "user.plan"}}}"#,
-    r#"{"id": 10, "op": "change.add", "file": 1, "change": {"kind": "bulk", "view": 3,
-        "action": {"op": "rename", "path": "user.plan", "to": "tier"}}}"#,
-    r#"{"id": 11, "op": "change.add", "file": 1, "change": {"kind": "bulk", "view": 3,
-        "action": {"op": "delete"}}}"#,
-    r#"{"id": 12, "op": "change.undo", "file": 1}"#,
-    r#"{"id": 13, "op": "change.redo", "file": 1}"#,
-    r#"{"id": 14, "op": "change.discard", "file": 1}"#,
-    r#"{"id": 15, "op": "change.revert", "file": 1, "seq": 4}"#,
-    r#"{"id": 16, "op": "change.list", "file": 1}"#,
-    r#"{"id": 17, "op": "changes.export", "file": 1}"#,
-    r#"{"id": 18, "op": "bulk.preview", "view": 3, "action": {"op": "delete"}}"#,
-    r#"{"id": 19, "op": "save", "file": 1}"#,
-    r#"{"id": 20, "op": "save.as", "file": 1, "path": "/data/b.jsonl"}"#,
-    r#"{"id": 21, "op": "save.as", "file": 1, "path": "/data/b.jsonl", "overwrite": true}"#,
-    r#"{"id": 22, "op": "export", "view": 3, "format": "jsonl"}"#,
-    r#"{"id": 23, "op": "export", "view": 3, "format": "json", "path": "/data/c.json",
-        "overwrite": true}"#,
-];
+use crate::{answer, refusal, request, round_trip};
 
 /// The table "Requests" in section 12 of the design spec, in its order.
 #[test]
@@ -96,6 +60,7 @@ fn the_requests_are_those_of_the_spec() {
         "change.list",
         "changes.export",
         "bulk.preview",
+        "container.find",
         "save",
         "save.as",
         "schema.infer",
@@ -126,7 +91,7 @@ fn changes() {
 #[test]
 fn the_list_of_changes() {
     let list = answer::<ChangeList>(
-        r#"{"re": 16, "undoable": true, "redoable": false, "changes": [
+        r#"{"re": 16, "older": 4, "rev": 20, "undoable": true, "redoable": false, "changes": [
             {"seq": 1, "kind": "set", "container": [], "id": "0", "number": 1,
              "path": ["user", 0], "before": "1", "after": "2"},
             {"seq": 2, "kind": "rename", "container": [], "id": "9", "number": null,
@@ -144,10 +109,18 @@ fn the_list_of_changes() {
             {"seq": 8, "kind": "bulk", "container": [], "count": 3, "action": {"op": "delete"},
              "where": {"mode": "schema", "show": "violations"}},
             {"seq": 9, "kind": "bulk", "container": [], "count": 3, "action": {"op": "delete"},
-             "where": {"mode": "schema", "show": "violations", "kind": "a · type"}}]}"#,
+             "where": {"mode": "schema", "show": "violations", "kind": "a · type"}},
+            {"seq": 10, "kind": "bulk", "container": [], "count": 3, "action": {"op": "delete"},
+             "where": {"mode": "filter", "text": "b", "within": [
+                {"text": "a"}, {"text": "c", "rest": true}]}},
+            {"seq": 11, "kind": "bulk", "container": [], "count": 3, "action": {"op": "delete"},
+             "where": {"mode": "schema", "show": "matches", "within": [{"text": "a"}]}}]}"#,
     );
-    assert_eq!(list.changes.len(), 9);
-    answer::<ChangeList>(r#"{"re": 16, "undoable": false, "redoable": true, "changes": []}"#);
+    assert_eq!(list.changes.len(), 11);
+    assert_eq!((list.older, list.rev), (Some(4), 20));
+    answer::<ChangeList>(
+        r#"{"re": 16, "rev": 0, "undoable": false, "redoable": true, "changes": []}"#,
+    );
 }
 
 #[test]
@@ -187,4 +160,92 @@ fn exporting() {
         r#"{"re": 22, "records": 812, "skipped": 0, "failed": 0, "download": "5f3c"}"#,
     );
     assert_eq!(download.target, ExportTarget::Download("5f3c".to_owned()));
+}
+
+/// A page of the version before knows nothing of what may be lost, and of no stages.
+#[test]
+fn older_messages_are_read() {
+    let ClientRequest::FileClose(close) = request(r#"{"id": 1, "op": "file.close", "file": 1}"#)
+    else {
+        panic!("not a file.close");
+    };
+    assert_eq!(close.drop, None);
+    let reload = request(r#"{"id": 1, "op": "file.reload", "file": 1, "as": "json"}"#);
+    let ClientRequest::FileReload(reload) = reload else {
+        panic!("not a file.reload");
+    };
+    assert_eq!(reload.drop, None);
+    let rebuild = request(r#"{"id": 1, "op": "index.rebuild", "file": 1}"#);
+    let ClientRequest::IndexRebuild(rebuild) = rebuild else {
+        panic!("not an index.rebuild");
+    };
+    assert_eq!(rebuild.drop, None);
+    let ClientRequest::Save(save) = request(r#"{"id": 1, "op": "save", "file": 1}"#) else {
+        panic!("not a save");
+    };
+    assert!(!save.force);
+    let ClientRequest::ChangeList(list) = request(r#"{"id": 1, "op": "change.list", "file": 1}"#)
+    else {
+        panic!("not a change.list");
+    };
+    assert_eq!(list.before, None);
+
+    let filter: BulkWhere = round_trip(r#"{"mode": "filter", "text": "a == 1"}"#);
+    let text = "a == 1".to_owned();
+    let within = Vec::new();
+    assert_eq!(filter, BulkWhere::Filter { text, within });
+    let schema: BulkWhere = round_trip(r#"{"mode": "schema", "show": "violations"}"#);
+    let expected = BulkWhere::Schema {
+        show: SchemaShow::Violations,
+        kind: None,
+        within: Vec::new(),
+    };
+    assert_eq!(schema, expected);
+}
+
+fn written(value: &impl serde::Serialize) -> Value {
+    serde_json::to_value(value).expect("it can be written")
+}
+
+#[test]
+fn absent_fields_are_not_written() {
+    let list = ChangeListAnswer {
+        changes: Vec::new(),
+        older: None,
+        rev: 3,
+        undoable: false,
+        redoable: false,
+    };
+    assert_eq!(
+        written(&list),
+        json!({ "changes": [], "rev": 3, "undoable": false, "redoable": false })
+    );
+    let progress = ServerEvent::SaveProgress(SaveProgress {
+        file: FileId(1),
+        written: 1,
+        total: 2,
+        done: false,
+        failed: false,
+        anchors: None,
+    });
+    assert_eq!(
+        written(&progress),
+        json!({ "ev": "save.progress", "file": 1, "written": 1, "total": 2, "done": false })
+    );
+}
+
+/// `lines` was renamed to `items`: the page asks where that list is in the file.
+#[test]
+fn container_find_goes_round() {
+    let asked = request(
+        r#"{"id": 7, "op": "container.find", "file": 1, "container": [], "record": "120",
+            "path": ["items"]}"#,
+    );
+    let ClientRequest::ContainerFind(find) = asked else {
+        panic!("not a container.find");
+    };
+    assert_eq!(find.record.0, "120");
+    assert_eq!(find.path.0, [PathStep::Key("items".to_owned())]);
+    let found = answer::<ContainerFind>(r#"{"re": 7, "container": ["120", "lines"]}"#);
+    assert_eq!(found.container.0.len(), 2);
 }

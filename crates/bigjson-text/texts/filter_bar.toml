@@ -1,0 +1,268 @@
+# The filter bar with its history and its syntax list, the stages above it, and the query field.
+
+[query_placeholder]
+kind = "placeholder"
+text = "Optional: what to make of each record, such as $.map(r => ({{id: r.id}}))"
+
+[query_label]
+kind = "label"
+text = "Query"
+
+[at_line_column]
+kind = "error"
+where = "under the query field"
+text = "{message} (line {line:plain}, column {column:plain})"
+
+[placeholder]
+kind = "placeholder"
+text = 'Filter records, e.g. level == "error" and latency_ms > 500'
+
+[at_column]
+kind = "error"
+where = "under the filter bar"
+text = "{message} (column {column:plain})"
+
+[applying]
+kind = "status"
+text = "applying…"
+
+[enter_to_apply]
+kind = "hint"
+text = "Enter to apply"
+
+[remove_star]
+kind = "action"
+text = "Remove star"
+
+[star]
+kind = "reader"
+text = "Star"
+
+[keep_at_top]
+kind = "hint"
+text = "Keep at the top"
+
+[history_empty]
+kind = "empty"
+text = "Filters you use appear here."
+
+[clear_history]
+kind = "action"
+text = "Clear history"
+
+[recent_filters]
+kind = "reader"
+text = "Recent filters"
+
+[click_to_use]
+kind = "hint"
+where = "tooltip of an example and of a suggestion"
+text = 'Click to use, Shift-click to add with "and"'
+
+[syntax]
+kind = "reader"
+text = "Filter syntax"
+
+[so_far]
+kind = "status"
+text = "{count:number} so far"
+
+[matches]
+kind = "status"
+text = "{count:number} match · {share:percent2}"
+
+[compare]
+kind = "help"
+text = "Compare"
+
+[equals]
+kind = "help"
+text = "equals"
+
+[is_not_or_missing]
+kind = "help"
+text = "is not, or is missing"
+
+[also_comparisons]
+kind = "help"
+text = "also >= < <="
+
+[dates_need_no_quotes]
+kind = "help"
+text = "dates need no quotes"
+
+[text_group]
+kind = "help"
+text = "Text"
+
+[icontains_ignores_case]
+kind = "help"
+text = "icontains ignores case"
+
+[also_endswith]
+kind = "help"
+text = "also endswith"
+
+[regular_expression]
+kind = "help"
+text = "regular expression"
+
+[anywhere]
+kind = "help"
+text = "anywhere in the record"
+
+[sets]
+kind = "help"
+text = "Sets"
+
+[one_of_these]
+kind = "help"
+text = "one of these"
+
+[none_of_these]
+kind = "help"
+text = "none of these"
+
+[existence_and_types]
+kind = "help"
+text = "Existence and types"
+
+[also_exists]
+kind = "help"
+text = "also exists(…)"
+
+[present_but_null]
+kind = "help"
+text = "present, but null"
+
+[type_of_value]
+kind = "help"
+text = "type of the value"
+
+[type_as_text]
+kind = "help"
+text = "type as text"
+
+[formats]
+kind = "help"
+text = "Formats"
+
+[also_uuid]
+kind = "help"
+text = "also uuid, date-time, url"
+
+[also_ipv4]
+kind = "help"
+text = "also ipv4, json, int"
+
+[arrays]
+kind = "help"
+text = "Arrays"
+
+[any_element]
+kind = "help"
+text = "any element"
+
+[one_element_both]
+kind = "help"
+text = "one element, both"
+
+[how_many_elements]
+kind = "help"
+text = "how many elements"
+
+[holds_this_value]
+kind = "help"
+text = "holds this value"
+
+[value_length]
+kind = "help"
+text = "length"
+
+[combine]
+kind = "help"
+text = "Combine"
+
+[either]
+kind = "help"
+text = "either"
+
+[opposite]
+kind = "help"
+text = "opposite"
+
+[grouped]
+kind = "help"
+text = "group"
+
+[record_info]
+kind = "help"
+text = "Record info"
+
+[record_number]
+kind = "help"
+text = "record number"
+
+[size_of_record]
+kind = "help"
+text = "size of the record"
+
+[broken_lines]
+kind = "help"
+text = "broken lines"
+
+[raw_text]
+kind = "help"
+text = "the raw text"
+
+[calculate_and_names]
+kind = "help"
+text = "Calculate and names"
+
+[numbers_with_minus]
+kind = "help"
+text = "numbers, with spaces around the minus"
+
+[name_in_object]
+kind = "help"
+text = "the name, in an object"
+
+[all_records]
+kind = "label"
+text = "All records"
+
+[rest_of]
+kind = "hint"
+text = "The rest of {filter}"
+
+[count_unknown]
+kind = "status"
+where = "the count of a stage that is not counted yet"
+text = "…"
+
+[make_stage]
+kind = "hint"
+text = "Make this filter a stage (N)"
+
+[middle_stages]
+kind = "action"
+where = "the button for the stages that have no room"
+text = "…"
+
+[stages_between]
+kind = "reader"
+text = "Stages between"
+
+[more_stages]
+kind = "reader"
+text = "{count:number} more stages"
+
+[editing]
+kind = "status"
+where = "the name of the stage follows"
+text = "Editing "
+
+[editing_keys]
+kind = "status"
+where = "behind the name of the stage that is edited"
+text = " · Enter changes it, Esc leaves it"

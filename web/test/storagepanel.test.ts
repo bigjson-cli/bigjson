@@ -6,6 +6,8 @@ import type { DemoOptions } from '../src/demo/server.ts';
 import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import type { StorageGetAnswer } from '../src/protocol/index.ts';
+import * as common from '../src/texts/common.ts';
+import * as storage from '../src/texts/storage.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
@@ -88,7 +90,7 @@ describe.each([
     $('session-button').click();
     await until(() => items().length > 0, 'the menu');
     item('Storage…').click();
-    await until(() => dialog()?.getAttribute('aria-label') === 'Storage', 'the dialog');
+    await until(() => dialog()?.getAttribute('aria-label') === storage.title, 'the dialog');
   };
   const shown = async () => {
     await openStorage();
@@ -103,7 +105,7 @@ describe.each([
       b.reply = ({ op }) => (op === 'storage.get' ? 'hold' : undefined);
     });
     await openStorage();
-    expect(body().textContent).toContain('Adding up…');
+    expect(body().textContent).toContain(storage.addingUp);
     expect(stored()).toHaveLength(0);
     backend.release();
     await until(() => stored().length === 3, 'the sizes');
@@ -115,28 +117,31 @@ describe.each([
     await shown();
     // The largest first.
     expect(stored().map(parts)).toEqual([
-      ['api errors', 'open', 'indexes 1.2 GB', 'copies –'],
-      ['march import', '', 'indexes 96.0 MB', 'copies –'],
-      ['old audit', 'open elsewhere', 'indexes –', 'copies 4.0 MB'],
+      ['api errors', 'open', storage.rowIndexes('1.2 GB'), storage.rowCopies('–')],
+      ['march import', '', storage.rowIndexes('96.0 MB'), storage.rowCopies('–')],
+      ['old audit', 'open elsewhere', storage.rowIndexes('–'), storage.rowCopies('4.0 MB')],
     ]);
-    expect(body().querySelector('h3')?.textContent).toBe('Sessions1.3 GB');
+    expect(body().querySelector('h3')?.textContent).toBe(`${storage.sessions}1.3 GB`);
     expect(outside()).toEqual([
-      'Indexes not used for 30 days',
+      storage.unusedIndexes,
       '96.0 MB',
-      'Clear',
-      'Index cache of files without a session',
+      storage.clear,
+      storage.cacheWithoutSession,
       '310 MB',
-      'Clear',
-      'Copies outside of sessions',
+      storage.clear,
+      storage.copiesOutside,
       '12.0 MB',
-      'Clear',
+      storage.clear,
     ]);
-    expect(body().textContent).toContain('Indexes on fields: 1.2 GB of 50.0 GB');
-    expect(body().textContent).toContain('In ~/.local/share/bigjson');
+    expect(body().textContent).toContain(storage.fieldIndexes(50_000_000_000, 1_200_000_000));
+    expect(body().textContent).toContain(storage.inFolder('~/.local/share/bigjson'));
     // The open session has nothing that could be done with it here.
     expect(stored()[0]?.querySelector('.more')?.hasAttribute('hidden')).toBe(true);
     (stored()[1] as HTMLElement).querySelector<HTMLElement>('.more')?.click();
-    expect(items().map((one) => one.querySelector('.text')?.textContent)).toEqual(['Open', 'Delete…']);
+    expect(items().map((one) => one.querySelector('.text')?.textContent)).toEqual([
+      storage.openSession,
+      storage.deleteSession,
+    ]);
   });
 
   it('clearing tells what it freed', async () => {
@@ -146,28 +151,26 @@ describe.each([
     expect(cache()).toBe('310 MB');
     backend.reply = ({ op }) => (op === 'storage.clear' ? 'hold' : undefined);
     clear(1).click();
-    expect([clear(1).textContent, clear(1).disabled]).toEqual(['Clearing…', true]);
+    expect([clear(1).textContent, clear(1).disabled]).toEqual([storage.clearing, true]);
     backend.release();
     await until(() => cache() === '0 B', 'the row');
-    expect(toasts()).toBe('Freed 310 MB');
-    expect([clear(1).textContent, clear(1).disabled]).toEqual(['Clear', true]);
+    expect(toasts()).toBe(storage.freed(310_000_000));
+    expect([clear(1).textContent, clear(1).disabled]).toEqual([storage.clear, true]);
     // Without a question.
-    expect(dialog()?.getAttribute('aria-label')).toBe('Storage');
+    expect(dialog()?.getAttribute('aria-label')).toBe(storage.title);
   });
 
   it('copies are asked about', async () => {
     const { backend } = await open(three());
     await shown();
     clear(2).click();
-    expect(title()).toBe('Delete the copies (12.0 MB)?');
-    expect(dialog()?.textContent).toContain(
-      'Copies of dropped files are deleted. Your own files stay as they are.',
-    );
-    button('Cancel', dialog() as HTMLElement).click();
+    expect(title()).toBe(storage.deleteCopiesTitle(12_000_000));
+    expect(dialog()?.textContent).toContain(storage.deleteCopiesWarning);
+    button(common.cancel, dialog() as HTMLElement).click();
     expect(backend.count('storage.clear')).toBe(0);
     clear(2).click();
-    button('Delete', dialog() as HTMLElement).click();
-    await until(() => toasts() === 'Freed 12.0 MB', 'the toast');
+    button(common.doDelete, dialog() as HTMLElement).click();
+    await until(() => toasts() === storage.freed(12_000_000), 'the toast');
     expect(backend.requests('storage.clear')).toMatchObject([{ what: 'copies' }]);
     expect(outside()[7]).toBe('0 B');
   });
@@ -192,11 +195,11 @@ describe.each([
     await settle();
     // Still there after that answer.
     expect(complaint()).toBe('It cannot be cleared.');
-    expect([clear(1).textContent, clear(1).disabled]).toEqual(['Clear', false]);
+    expect([clear(1).textContent, clear(1).disabled]).toEqual([storage.clear, false]);
     backend.reply = ({ op }) => (op === 'storage.clear' ? 'hold' : undefined);
     clear(1).click();
     backend.lose();
-    await until(() => clear(1).textContent === 'Clear', 'the end');
+    await until(() => clear(1).textContent === storage.clear, 'the end');
     expect(clear(1).disabled).toBe(false);
   });
 
@@ -214,7 +217,7 @@ describe.each([
     await until(() => complaint() === 'No.', 'the reason');
     const row = stored().find((each) => parts(each)[0] === 'march import') as HTMLElement;
     row.querySelector<HTMLElement>('.more')?.click();
-    item('Delete…').click();
+    item(storage.deleteSession).click();
     await until(() => title() === 'Delete march import?', 'the question');
     primary().click();
     await until(() => stored().length === 2 && complaint() === null, 'the list without it');
@@ -246,7 +249,7 @@ describe.each([
     expect(stored()).toContain(first);
     // A session that another tab deleted while its question was shown.
     (row().querySelector('.more') as HTMLElement).click();
-    item('Delete…').click();
+    item(storage.deleteSession).click();
     await until(() => title() === 'Delete march import?', 'the question');
     await session.client.request('session.delete', {
       session: answerIdOf(await session.sessions(), 'march import'),
@@ -262,13 +265,13 @@ describe.each([
     await shown();
     const row = (name: string) => stored().find((each) => parts(each)[0] === name) as HTMLElement;
     (row('march import').querySelector('.more') as HTMLElement).click();
-    item('Delete…').click();
+    item(storage.deleteSession).click();
     await until(() => title() === 'Delete march import?', 'the question');
     primary().click();
     await until(() => stored().length === 2, 'it to go');
     expect(backend.count('session.delete')).toBe(1);
     (row('old audit').querySelector('.more') as HTMLElement).click();
-    expect(item('Open').disabled).toBe(true);
+    expect(item(storage.openSession).disabled).toBe(true);
     press('Escape');
     await settle();
     expect(row('old audit').querySelector<HTMLElement>('.name')?.title).toBe('old audit');
@@ -278,7 +281,7 @@ describe.each([
       'the list',
     );
     (row('api errors').querySelector('.more') as HTMLElement).click();
-    item('Open').click();
+    item(storage.openSession).click();
     await until(() => session.saved?.name === 'api errors', 'the session');
     expect(dialog()).toBeUndefined();
     expect(backend.requests('session.open').at(-1)?.session).not.toBeNull();
@@ -312,7 +315,7 @@ describe.each([
   it('clearing by keyboard keeps the focus in the dialog', async () => {
     const { backend } = await open(three());
     await shown();
-    const close = button('Close', dialog()?.querySelector('footer') as HTMLElement);
+    const close = button(common.close, dialog()?.querySelector('footer') as HTMLElement);
     clear(1).focus();
     clear(1).click();
     expect(document.activeElement).toBe(close);
@@ -329,7 +332,7 @@ describe.each([
     clear(2).focus();
     clear(2).click();
     // A browser gives the button that is pressed the focus.
-    const remove = button('Delete', dialog() as HTMLElement);
+    const remove = button(common.doDelete, dialog() as HTMLElement);
     remove.focus();
     remove.click();
     expect([document.activeElement, document.querySelectorAll('dialog').length]).toEqual([close, 1]);

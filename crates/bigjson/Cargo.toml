@@ -40,5 +40,10 @@ tracing-subscriber.workspace = true
 # does not know. Here they never change the shape of the JSON.
 ts-rs = { workspace = true, features = ["no-serde-warnings"] }
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+# Lets a browser that is started have the huge pages that the allocator switches off.
+rustix.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true

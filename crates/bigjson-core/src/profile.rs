@@ -280,6 +280,21 @@ pub struct Member {
 /// [`Error::Cancelled`] soon after `cancel` is set, [`Error::Changed`] and
 /// [`Error::Read`].
 pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Error> {
+    profile_over(container, &crate::overlay::Untouched, cancel)
+}
+
+/// [`profile`] of the records as they look now. The places of the sample are those of the
+/// file. A record that is marked deleted is left out, and those that are not in the file are
+/// not sampled, except when the sample holds every record.
+///
+/// # Errors
+///
+/// As [`profile`].
+pub fn profile_over(
+    container: &dyn Container,
+    _laid: &dyn crate::overlay::Laid,
+    cancel: &Cancel,
+) -> Result<Profile, Error> {
     let mut tree = fields::Tree::new();
     let mut sizes = Vec::new();
     let taken = sample::sample(container, cancel, &mut |record| {

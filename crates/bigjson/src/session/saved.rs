@@ -1069,6 +1069,10 @@ pub(super) struct Asked<'a> {
 }
 
 /// Puts what a page shows into the state, with the trees of the hub.
+///
+/// # Errors
+///
+/// `no_session`, and `bad_request` for a query that is too long. Nothing is kept then.
 pub(super) async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<(), Failure> {
     let files = asked.files;
     let current = files.current().ok_or_else(no_session)?;
@@ -1080,6 +1084,14 @@ pub(super) async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<
         return Ok(());
     }
     let mut view = request.view;
+    for place in &view.places {
+        let query = place.query.as_deref().unwrap_or_default();
+        // No export takes one, so none comes from a page.
+        prefs::check_query_length(query).map_err(|failure| Failure {
+            code: ErrorCode::BadRequest,
+            ..failure
+        })?;
+    }
     let open: HashMap<String, Arc<File>> = {
         let hub = files.hub();
         let open = hub.files().iter();

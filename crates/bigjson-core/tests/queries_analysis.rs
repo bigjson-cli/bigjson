@@ -530,6 +530,50 @@ fn every_place_has_its_offers() {
     });
 }
 
+/// A `!` behind a value is half of a `!=`, and a name is missing behind a `.` or stands
+/// there already.
+#[test]
+fn nothing_is_offered_where_nothing_fits() {
+    with_a_stack(|| {
+        for value in [
+            "r.a",
+            "r.level",
+            "r.items[0]",
+            "r?.a",
+            "(r.a)",
+            "r",
+            "\"a\"",
+            "1",
+        ] {
+            for typed in ["", "r", "$l", "Ma"] {
+                for behind in [" ", " !", " ! ", "!"] {
+                    let text = format!("$.filter(r => {value}{behind}{typed}");
+                    let expected: [&str; 0] = [];
+                    assert_eq!(labels(&text), expected, "{text}");
+                }
+            }
+        }
+        for behind in [
+            ".[", ".[r", ".[\"", ".[\"le", ".[ ", ".[0, ", "?.a.[", ".items.[",
+        ] {
+            let text = format!("$.filter(r => r{behind}");
+            assert!(labels(&text).is_empty(), "{text}: {:?}", labels(&text));
+        }
+        // What is behind the whole sign, or behind a sign before a value, is offered.
+        let levels = labels("$.filter(r => r.level != ");
+        assert_eq!(levels, labels("$.filter(r => r.level !="));
+        assert_eq!(levels.first().map(String::as_str), Some("\"info\""));
+        assert!(levels.iter().any(|label| label == "r"));
+        for text in [
+            "$.filter(r => !",
+            "$.filter(r => r.a && !",
+            "$.filter(r => r?.[",
+        ] {
+            assert!(labels(text).iter().any(|label| label == "r"), "{text}");
+        }
+    });
+}
+
 #[test]
 fn what_is_put_in_is_what_is_meant() {
     with_a_stack(|| {
