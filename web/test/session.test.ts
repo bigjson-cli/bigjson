@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startApp } from '../src/app.ts';
 import { type Client, RequestError } from '../src/client.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
-import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
+import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { LineKind, LineRef, Place } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
 import type {
@@ -205,6 +205,86 @@ describe('a container that is gone', () => {
     await until(() => notices.length > 0);
     expect(session.place?.path).toEqual([]);
     expect(notices).toEqual([PART_GONE]);
+  });
+});
+
+describe('a list that the index has not reached', () => {
+  const NOT_READ_YET = 'This part is shown as soon as the file has been read so far.';
+  const path = orders.dir + orders.name;
+  /**
+   * A session that was on a stage of the list `orders`. Until `reached` says so, the server
+   * does not know the list, as the program while it reads.
+   */
+  async function restart() {
+    const { root } = new DemoServer({ samples: [orders], sessions: [] }).file(1);
+    const list = Array.from({ length: root.count }, (_, at) => root.record(at)).find(
+      ({ key }) => key === 'orders',
+    )?.id as string;
+    const stages = [{ id: 1, text: 'total > 1', fraction: 0.5 }];
+    const place = { file: path, container: [list], filter: 'total > 2', fraction: 0.5, stages, stage: 1 };
+    const step = new Stepper();
+    let isReached = false;
+    const sessions = [
+      { name: 'work', files: [path], state: 'open' as const, view: { active: path, places: [place] } },
+    ];
+    const asked: string[] = [];
+    const backend = new TestBackend(
+      new DemoServer({ samples: [orders], sessions, indexing: { steps: 4, step } }),
+    );
+    backend.reply = (message) => {
+      if (message.op !== 'view.open' || message.container.length === 0) return undefined;
+      asked.push(JSON.stringify([message.container, message.spec]));
+      return isReached ? undefined : failure('container_gone');
+    };
+    const client = testClient(backend);
+    clients.push(client);
+    const session = new Session(client);
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    await session.start();
+    await until(() => notices.length > 0, 'the refusal');
+    return {
+      ...{ session, notices, asked, list },
+      step: async (reached = isReached) => {
+        isReached = reached;
+        step.next();
+        await settle();
+      },
+    };
+  }
+
+  it('is opened as it was left when the index is there', async () => {
+    const { session, notices, asked, step, list } = await restart();
+    expect(notices).toEqual([NOT_READ_YET]);
+    const isAsLeft = { path: [list], stage: 1, fraction: 0.5, filter: { text: 'total > 2' }, windows: null };
+    expect(session.place).toMatchObject(isAsLeft);
+    expect(session.place?.stages).toHaveLength(1);
+    for (let at = 0; at < 3; at++) await step();
+    expect(session.place).toMatchObject(isAsLeft);
+    expect(notices.every((notice) => notice === NOT_READ_YET)).toBe(true);
+    await step(true);
+    await until(() => session.place?.windows != null, 'the view');
+    expect(session.place).toMatchObject({ path: [list], stage: 1, filter: { text: 'total > 2' } });
+    expect(new Set(asked).size).toBe(1);
+  });
+
+  it('is gone when the whole file has none', async () => {
+    const { session, notices, step } = await restart();
+    for (let at = 0; at < 4; at++) await step();
+    await until(() => session.place?.path.length === 0, 'the list around it');
+    expect(notices.at(-1)).toBe(PART_GONE);
+    expect(notices.filter((notice) => notice === PART_GONE)).toHaveLength(1);
+  });
+
+  it('calls nobody back who has gone elsewhere', async () => {
+    const { session, step, list } = await restart();
+    session.up();
+    await isOpen(session);
+    for (let at = 0; at < 4; at++) await step(true);
+    expect(session.place?.path).toEqual([]);
+    session.zoomTo([list]);
+    await isOpen(session);
+    expect(session.place).toMatchObject({ path: [list], stage: 1 });
   });
 });
 
