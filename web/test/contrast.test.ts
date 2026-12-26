@@ -248,3 +248,46 @@ describe('small targets are 24 pixels large', () => {
     }
   });
 });
+
+/** What may be below 1, and why: nothing of it is text that is there to be read. */
+const FADED: Record<string, string> = {
+  'data.css .viewport .flow.waiting': 'placeholder: rows that the next frame replaces',
+  'export.css .query-lines:has(.query-area:disabled)': 'disabled',
+  'layout.css button:disabled': 'disabled',
+  'layers.css from': 'the first moment of a box that fades in',
+  'panels.css .file .row-button': 'hidden until hovered or focused',
+  'stages.css .stage .more': 'hidden until hovered or focused',
+};
+
+it('no text is made transparent', () => {
+  const faded = rules
+    .filter((rule) => {
+      const opacity = rule.declarations.get('opacity');
+      // What is no number, such as `var()`, counts too.
+      return opacity !== undefined && !(Number(opacity) >= 1);
+    })
+    .flatMap((rule) => rule.selectors.map((selector) => `${rule.file} ${selector}`));
+  expect(faded.sort()).toEqual(Object.keys(FADED).sort());
+});
+
+/** Colors that are written out on purpose. */
+const WRITTEN_OUT = [
+  // The shade over the page behind a dialog: no text stands on it.
+  'layers.css .dialog::backdrop background: rgba(0, 0, 0, 0.4)',
+];
+
+it('every colour is a token', () => {
+  const allowed =
+    /^(var\(--[\w-]+\)|color-mix\(in srgb, var\(--[\w-]+\) \d+%, transparent\)|none|transparent|inherit|currentColor)( !important)?$/;
+  const other = rules
+    .filter((rule) => rule.file !== 'tokens.css')
+    .flatMap((rule) =>
+      ['color', 'background', 'background-color'].flatMap((name) => {
+        const value = rule.declarations.get(name);
+        return value === undefined || allowed.test(value)
+          ? []
+          : [`${rule.file} ${rule.selectors.join(', ')} ${name}: ${value}`];
+      }),
+    );
+  expect(other).toEqual(WRITTEN_OUT);
+});
