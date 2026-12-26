@@ -375,10 +375,8 @@ fn a_relative_path_cannot_climb() {
     for path in paths {
         let entry = json!({"key": key(1).0, "path": path, "origin": {"from": "named"}});
         let message = assert_damaged(&place, format!("{}\n", one_file(entry)));
-        assert!(
-            message.starts_with("The session a cannot be read: "),
-            "{message}"
-        );
+        let begins = sessions::cannot_be_read("a", &Text::data(""));
+        assert!(message.starts_with(begins.as_str()), "{message}");
         // The same where nothing is opened from it.
         let mut state = small("a");
         state["view"]["active"] = json!(path);
@@ -694,10 +692,9 @@ fn a_path_that_is_not_utf8_is_not_remembered() {
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].code, ErrorCode::WriteFailed);
-    assert_eq!(
-        refused[0].message,
-        "The session does not remember /data/b\u{fffd}.jsonl: its path is not valid UTF-8"
-    );
+    let path = "/data/b\u{fffd}.jsonl";
+    let not_kept = sessions::not_remembered(path, &sessions::PATH_NOT_UTF8);
+    assert_eq!(refused[0].message, not_kept.as_str());
     // It is told once.
     assert_eq!(locked.refused(), []);
     drop(locked);
@@ -884,7 +881,7 @@ fn queries_go_before_files_when_the_state_is_full() {
     assert_eq!(failure.code, ErrorCode::WriteFailed);
     assert_eq!(
         failure.message,
-        "The session cannot be saved: its filters and queries with a star take too much room"
+        sessions::not_saved(&sessions::STARS_TOO_LARGE).as_str()
     );
     assert_eq!(locked.state(), full);
 }
@@ -1195,10 +1192,8 @@ fn at_most_500_files_are_remembered() {
     let locked = sessions.create("a", with_files(files)).expect("a session");
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
-    assert_eq!(
-        refused[0].message,
-        "The session does not remember /data/500.jsonl: a session has at most 500 files"
-    );
+    let not_kept = sessions::not_remembered("/data/500.jsonl", &sessions::too_many_files(500));
+    assert_eq!(refused[0].message, not_kept.as_str());
     let state = locked.state();
     assert_eq!((state.files.len(), &state.files[499].key), (500, &key(499)));
     // One is closed: there is room again.
@@ -1371,19 +1366,16 @@ fn what_cannot_be_read_is_not_written_over() {
             format!("\"{}\"", "\\u001b[2J".repeat(10_000)),
             "invalid type",
         ),
-        (
-            newer.to_string(),
-            "it was made by a newer version of bigjson",
-        ),
+        (newer.to_string(), sessions::NEWER_VERSION.as_str()),
         (no_format.to_string(), "format"),
         (zero.to_string(), "format"),
         (control.to_string(), "name"),
         (origin.to_string(), "unknown variant"),
         (
             files((0..501).map(|number| key(number).0).collect()),
-            "500 files",
+            sessions::more_files_than(500).as_str(),
         ),
-        (files(vec![key(1).0, key(1).0]), "the same key"),
+        (files(vec![key(1).0, key(1).0]), sessions::SAME_KEY.as_str()),
         (files(vec!["123".to_owned()]), "key"),
         (files(vec!["../../../../../..".to_owned()]), "key"),
         (files(vec![key(1).0.replace('0', "A")]), "key"),
@@ -1511,7 +1503,7 @@ fn a_state_that_cannot_be_written_is_tried_again() {
     assert_eq!(failure.code, ErrorCode::WriteFailed);
     assert_eq!(
         failure.message,
-        "The session cannot be saved: the disk is gone"
+        sessions::not_saved("the disk is gone").as_str()
     );
     // A new name that cannot be stored is not the name.
     assert_eq!(
@@ -1668,8 +1660,7 @@ fn places_with_a_tree_stay() {
         (refused[0].code, &*refused[0].message),
         (
             ErrorCode::TooLarge,
-            "The session has no room for the stages of 1 list in /data/a.json. They are gone when you \
-             close the file, leave the session or end bigjson."
+            sessions::no_room_for_stages("/data/a.json", 1).as_str()
         )
     );
     let state = locked.state();
@@ -1703,10 +1694,7 @@ fn the_first_place_of_a_file_stays() {
     let messages: Vec<_> = locked.refused().into_iter().map(|it| it.message).collect();
     assert_eq!(
         messages,
-        [
-            "The session has no room for the stages of 4 lists in /data/a.json. They are gone when you \
-             close the file, leave the session or end bigjson."
-        ]
+        [sessions::no_room_for_stages("/data/a.json", 4).as_str()]
     );
     // Once for each file.
     locked.change(|state| state.view.places = places);
@@ -1928,4 +1916,18 @@ fn the_file_on_the_screen_leaves_a_state_last() {
         "",
     ];
     assert_eq!(steps(4_000, held), expected);
+}
+
+/// A count of lists has no separator of thousands, and one list is not "lists".
+#[test]
+fn a_count_of_lists_is_written_as_it_is() {
+    for (lists, counted) in [(1, "1 list"), (1_000, "1000 lists")] {
+        assert_eq!(
+            content::no_room_for_trees("a.json", lists).message,
+            format!(
+                "The session has no room for the stages of {counted} in a.json. They are gone \
+                 when you close the file, leave the session or end bigjson."
+            )
+        );
+    }
 }
