@@ -21,6 +21,7 @@ import {
   LIMITS,
   PENDING_BYTES,
   PENDING_CHANGES,
+  TESTED_BYTES,
   TOUCHED_IDS,
 } from '../src/demo/limits.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
@@ -1168,6 +1169,80 @@ describe('undo and redo walk the states', () => {
 
 // ---------------------------------------------------------------------- limits
 
+it('a request of a wrong form is not read', async () => {
+  const { tab } = start([lines()]);
+  const id = await idIn(tab, [], 0);
+  const at = { container: [], id };
+  const view = await openAndCount(tab, [], 'n >= 0');
+  const set = { op: 'set', path: 'n', text: '1' };
+  const actions = [
+    null,
+    { op: 'no' },
+    { op: 'toString' },
+    { ...set, path: 1 },
+    { op: 'set', path: 'n' },
+    { op: 'rename', path: 'n', to: 1 },
+  ];
+  const wrong = [
+    ...[null, {}, { kind: 'no', ...at }, { kind: 'toString', ...at }],
+    ...[
+      { kind: 'set', ...at, text: '1' },
+      { kind: 'set', ...at, path: ['n'] },
+    ],
+    ...[
+      { kind: 'set', ...at, path: 'n', text: '1' },
+      { kind: 'set', ...at, path: [-1], text: '1' },
+    ],
+    { kind: 'rename', ...at, path: ['n'], to: 1 },
+    ...[
+      { kind: 'replace', ...at },
+      { kind: 'replace', container: [], text: '1' },
+    ],
+    ...[
+      { kind: 'insert', container: [], text: '1' },
+      { kind: 'delete', id },
+      { kind: 'duplicate', container: [] },
+    ],
+    ...actions.map((action) => ({ kind: 'bulk', view: view.id, action })),
+    { kind: 'bulk', view: 'x', action: set },
+  ];
+  for (const change of wrong) await expect(add(tab, change as never)).rejects.toEqual(refusal('bad_request'));
+  for (const action of actions) {
+    const asked = tab.ask('bulk.preview', { view: view.id, action: action as never });
+    await expect(asked).rejects.toEqual(refusal('bad_request'));
+  }
+  for (const one of [
+    { container: [], path: 'n' },
+    { container: 'n', path: [] },
+  ]) {
+    const asked = tab.ask('container.find', { file: 1, record: id, ...one } as never);
+    await expect(asked).rejects.toEqual(refusal('bad_request'));
+  }
+  expect((await tab.ask('change.list', { file: 1 })).changes).toEqual([]);
+});
+
+it('a bulk change is refused for a view that does not fit it', async () => {
+  const two = { ...lines(), name: 'two.jsonl' };
+  const { tab } = start([lines(['{"n":1,"l":[1,2]}']), two]);
+  const action: BulkAction = { op: 'set', path: 'n', text: '1' };
+  const other = await tab.ask('view.open', {
+    file: 2,
+    container: [],
+    spec: { mode: 'filter', text: 'n >= 0' },
+  });
+  await counted(tab, other.view);
+  await expect(bulk(tab, other.view, action)).rejects.toEqual(refusal('bad_request'));
+  // Its list has gone since.
+  const id = await idIn(tab, [], 0);
+  const inside = await openAndCount(tab, [id, 'l'], '. >= 0');
+  await add(tab, { kind: 'set', container: [], id, path: ['l'], text: '[3]' });
+  await counted(tab, inside);
+  await expect(bulk(tab, inside, { op: 'delete' })).rejects.toEqual(refusal('container_gone'));
+  await expect(tab.ask('bulk.preview', { view: inside.id, action })).rejects.toEqual(
+    refusal('container_gone'),
+  );
+});
+
 it('an edit in the first of two members with one name is shown in their object', async () => {
   const { tab } = start([lines(['{"o":{"a":1,"a":[2],"b":3}}'])]);
   const id = await idIn(tab, [], 0);
@@ -1208,6 +1283,13 @@ describe('limits are those of the program', () => {
     const view = await openAndCount(tab, [], 'tag == "a"');
     const action: BulkAction = { op: 'set', path: 'tag', text: quoted(max + 1) };
     await expect(bulk(tab, view, action)).rejects.toEqual(TOO_LARGE(max + 1, max));
+    const long = 'x'.repeat(max + 1);
+    for (const one of [
+      { op: 'remove', path: long },
+      { op: 'rename', path: 'tag', to: long },
+    ] as const) {
+      await expect(bulk(tab, view, one)).rejects.toEqual(TOO_LARGE(max + 1, max));
+    }
 
     const large = LIMITS.duplicate;
     // The first line gets the one blank that is left over, and it belongs to the record.
@@ -1218,6 +1300,33 @@ describe('limits are those of the program', () => {
     expect(await copy(fits?.id)).toMatchObject({ seq: 1 });
     await expect(copy(above?.id)).rejects.toEqual(TOO_LARGE(large + 1, large));
   }, 30_000);
+
+  it('a list that a bulk change sets anew', async () => {
+    const large = (bytes: number) => ({
+      count: 1,
+      recordBytes: bytes,
+      make: () => ({ text: '1', valid: true as const }),
+    });
+    const file = documentOf({ list: ['1'] });
+    // Around its one item it has a few more bytes.
+    const content = [
+      { key: 'fits', value: large(TESTED_BYTES - 100) },
+      { key: 'above', value: large(TESTED_BYTES) },
+    ];
+    const { tab } = start([{ ...file, content } as SampleFile]);
+    const view = await openAndCount(tab, [], '$key == "fits" or $key == "above"');
+    await bulk(tab, view, { op: 'set', path: '.', text: '[]' });
+    expect((await read(tab)).map(({ state }) => state)).toEqual(['edited', undefined]);
+  }, 30_000);
+
+  it('the ids that a view keeps', async () => {
+    const { tab } = start([lines()]);
+    const view = await openView(tab);
+    const hint = (count: number) =>
+      tab.ask('view.hint', { view: view.id, anchor: null, keep: Array.from({ length: count }, () => '0') });
+    await hint(LIMITS.keepIds);
+    await expect(hint(LIMITS.keepIds + 1)).rejects.toEqual(refusal('bad_request'));
+  });
 
   it('the ids and the ways that are told', async () => {
     const [most, above] = [TOUCHED_IDS, TOUCHED_IDS + 1];
@@ -1476,8 +1585,10 @@ it('the export has the changes', async () => {
 
   // Changes that come while it runs do not reach it.
   const all = await openView(tab);
+  // It has begun once it waits for the first step.
+  const waits = vi.spyOn(step, 'wait');
   const running = tab.ask('export', { view: all.id, format: 'jsonl' });
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await until(() => waits.mock.calls.length > 0, 'the start of the export');
   step.next();
   await tab.ask('change.discard', { file: 1 });
   let isDone = false;
