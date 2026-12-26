@@ -4,6 +4,7 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
 use super::not_written;
 use crate::error::Error;
@@ -14,6 +15,43 @@ const NAME_PART_MAX_BYTES: usize = 100;
 
 /// How often another random name is tried.
 const NAMES_MAX: usize = 100;
+
+/// The temporary files of this process that are still there.
+static UNFINISHED: Mutex<Vec<Arc<Unfinished>>> = Mutex::new(Vec::new());
+
+/// What [`delete_unfinished`] has found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Left {
+    /// Nothing: no export has begun its file, or all have ended.
+    Nothing,
+    /// Unfinished files, which are gone now. Their exports fail.
+    Deleted,
+    /// An export is just giving its file the name, on a disk that takes long. It can have
+    /// it already, so it was left alone.
+    Finishing,
+}
+
+/// Deletes every file that an export of this process has not finished. For a program that
+/// ends at once: an export that brings its last bytes to the disk, or works on a large
+/// record, does not hear its signal before that is done.
+///
+/// It never waits for an export.
+pub fn delete_unfinished() -> Left {
+    let unfinished = lock(&UNFINISHED);
+    let mut left = Left::Nothing;
+    for one in &*unfinished {
+        // Held while the file gets its name. It gets none after this.
+        if let Err(TryLockError::WouldBlock) = one.naming.try_lock().map(|_naming| one.delete()) {
+            return Left::Finishing;
+        }
+        left = Left::Deleted;
+    }
+    left
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Where a new file is to go.
 pub(super) struct Target<'a> {
@@ -37,8 +75,15 @@ impl<'a> Target<'a> {
             if !overwrite {
                 return Err(exists(path));
             }
-            if !old.is_file() && !old.is_symlink() {
-                let reason = if old.is_dir() {
+            // A link is replaced itself, but not one to a pipe or a device: whoever names it
+            // wants the bytes to go there. One that leads nowhere has no such facts.
+            let there = if old.is_symlink() {
+                fs::metadata(path).ok()
+            } else {
+                Some(old.clone())
+            };
+            if let Some(there) = there.filter(|there| !there.is_file()) {
+                let reason = if there.is_dir() {
                     io::Error::new(io::ErrorKind::IsADirectory, "it is a folder")
                 } else {
                     io::Error::new(io::ErrorKind::InvalidInput, "it is not a regular file")
@@ -79,7 +124,7 @@ impl<'a> Target<'a> {
             match options.open(&path) {
                 Ok(file) => {
                     let own = Own::of(&file, &path)?;
-                    return Ok((file, Temporary { path, own }));
+                    return Ok((file, Temporary::new(path, own)));
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
@@ -94,7 +139,9 @@ impl<'a> Target<'a> {
     /// Others can have a right to write to the folder. So the temporary name is
     /// not trusted: what has it now must still be the file that was written.
     pub fn finish(&self, temporary: Temporary, size: u64) -> Result<(), Error> {
-        let Temporary { path, own } = &temporary;
+        let Unfinished { path, own, naming } = &*temporary.0;
+        // Until this returns. Whoever deletes what is unfinished has done so before.
+        let naming = lock(naming);
         let give_name = if self.overwrite {
             |from: &Path, to: &Path| fs::rename(from, to)
         } else {
@@ -108,8 +155,10 @@ impl<'a> Target<'a> {
                 not_written(self.path, error)
             }
         })?;
-        drop(temporary);
+        own.delete(path);
         self.sync_folder();
+        temporary.0.forget();
+        drop(naming);
         Ok(())
     }
 
@@ -156,16 +205,41 @@ impl<'a> Target<'a> {
 
 /// The temporary file. Dropped, it is deleted; once it has another name, nothing
 /// is there to delete.
-pub(super) struct Temporary {
+pub(super) struct Temporary(Arc<Unfinished>);
+
+struct Unfinished {
     path: PathBuf,
     own: Own,
+    /// Held while the file gets its name.
+    naming: Mutex<()>,
+}
+
+impl Unfinished {
+    fn delete(&self) {
+        self.own.delete(&self.path);
+    }
+
+    fn forget(&self) {
+        lock(&UNFINISHED).retain(|one| !std::ptr::eq(&**one, self));
+    }
+}
+
+impl Temporary {
+    fn new(path: PathBuf, own: Own) -> Self {
+        let one = Arc::new(Unfinished {
+            path,
+            own,
+            naming: Mutex::new(()),
+        });
+        lock(&UNFINISHED).push(Arc::clone(&one));
+        Self(one)
+    }
 }
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        if self.own.is_at(&self.path, None) {
-            let _ = fs::remove_file(&self.path);
-        }
+        self.0.delete();
+        self.0.forget();
     }
 }
 
@@ -207,6 +281,13 @@ impl Own {
         fs::symlink_metadata(path).is_ok_and(|facts| {
             facts.is_file() && size.is_none_or(|size| size == facts.len()) && self.is_same(&facts)
         })
+    }
+
+    /// Deletes the file, if it still has this name.
+    fn delete(&self, path: &Path) {
+        if self.is_at(path, None) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     /// Whether the path leads to this file after it was given this name.
@@ -351,6 +432,85 @@ mod tests {
         assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 0);
     }
 
+    /// The other tests of this process can have unfinished files, too, and none of them
+    /// may lose one. So this asks for the rule about one file, and once, in a process of
+    /// its own, for all of them.
+    #[test]
+    fn what_is_unfinished_can_be_deleted() {
+        const OWN_PROCESS: &str = "BIGJSON_TEST_DELETE_UNFINISHED";
+        if std::env::var_os(OWN_PROCESS).is_none() {
+            let name = "save::target::tests::what_is_unfinished_can_be_deleted";
+            let program = std::env::current_exe().expect("this program");
+            let run = std::process::Command::new(program)
+                .args(["--exact", name])
+                .env(OWN_PROCESS, "1")
+                .output()
+                .expect("it starts");
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let paths = ["left", "done", "taken"].map(|name| folder.path().join(name));
+        let targets = paths
+            .each_ref()
+            .map(|path| Target::look_at(path, false).expect("nothing is there"));
+        let [left, done, taken] = targets.each_ref().map(|target| {
+            let (mut file, temporary) = target.begin().expect("a temporary file");
+            file.write_all(b"new").expect("it is written");
+            temporary
+        });
+        targets[1].finish(done, 3).expect("it gets its name");
+        let theirs = taken.0.path.clone();
+        fs::remove_file(&theirs).expect("it is there");
+        fs::write(&theirs, "theirs").expect("another file");
+
+        assert_eq!(delete_unfinished(), Left::Deleted);
+        assert!(!left.0.path.exists());
+        // Its export has not heard of it yet.
+        assert_eq!(delete_unfinished(), Left::Deleted);
+        targets[0].finish(left, 3).expect_err("it is gone");
+        assert!(!paths[0].exists());
+        assert_eq!(fs::read_to_string(&paths[1]).expect("a file"), "new");
+        assert_eq!(fs::read_to_string(&theirs).expect("a file"), "theirs");
+        drop(taken);
+        assert_eq!(delete_unfinished(), Left::Nothing);
+
+        // One that gets its name at this moment is left alone, whatever name it has.
+        let path = folder.path().join("late");
+        let late = Target::look_at(&path, false).expect("nothing is there");
+        let (_, temporary) = late.begin().expect("a temporary file");
+        let naming = lock(&temporary.0.naming);
+        assert_eq!(delete_unfinished(), Left::Finishing);
+        name_new(&temporary.0.path, &path).expect("it gets its name");
+        assert_eq!(delete_unfinished(), Left::Finishing);
+        assert!(path.exists());
+        drop(naming);
+    }
+
+    /// What a link leads to would never get a byte, and the link would be gone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_to_a_pipe_is_not_replaced() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let (_reader, writer) = io::pipe().expect("a pipe");
+        let [pipe, device, nothing] =
+            ["pipe", "device", "nothing"].map(|name| folder.path().join(name));
+        symlink(format!("/proc/self/fd/{}", writer.as_raw_fd()), &pipe).expect("a link");
+        symlink("/dev/null", &device).expect("a link");
+        symlink("none", &nothing).expect("a link");
+        for path in [&pipe, &device] {
+            let looked = Target::look_at(path, true).map(drop);
+            assert!(matches!(looked, Err(Error::Write { .. })), "{looked:?}");
+        }
+        Target::look_at(&nothing, true)
+            .map(drop)
+            .expect("it can be replaced");
+    }
+
     /// Between the first look and the new name, somebody puts another file in
     /// the place of the temporary one.
     #[test]
@@ -365,7 +525,7 @@ mod tests {
                 let (mut file, temporary) = target.begin().expect("a temporary file");
                 file.write_all(b"new").expect("it is written");
                 drop(file);
-                let named = target.name(&temporary.path, &temporary.own, 3, |from, to| {
+                let named = target.name(&temporary.0.path, &temporary.0.own, 3, |from, to| {
                     fs::remove_file(from)?;
                     fs::write(from, theirs)?;
                     fs::rename(from, to)
