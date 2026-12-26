@@ -40,6 +40,7 @@ const guarded = (condition: string): string => (hasOr(condition) ? `(${condition
 /** `(a or b) and c`: a side with `or` or `||` outside quotes gets parentheses. An empty `applied` gives `text`. */
 export function combine(applied: string, text: string): string {
   const sides = [applied.trim(), text.trim()].filter((side) => side !== '');
+  // not a text: syntax of the filter language
   return sides.length < 2 ? (sides[0] ?? '') : sides.map(guarded).join(' and ');
 }
 
@@ -66,6 +67,7 @@ export function conditionsFor(picked: Picked, path: ValuePath): string[] {
   const [first, ...rest] = path;
   if (typeof first === 'number' && (rest.length > 0 || kindOf(picked) !== 'scalar')) {
     // The record is a list. The language has no path for its items, only `any`.
+    // not a text: syntax of the filter language
     return conditionsFor(picked, rest).map((condition) => `any(., ${condition})`);
   }
   const name = nameOf(path);
@@ -84,7 +86,9 @@ export function conditionsFor(picked: Picked, path: ValuePath): string[] {
   if (picked.is === 'part') return presence(around);
   const value = picked.text.trim();
   if (isItem) {
+    // not a text: syntax of the filter language
     const contains = `${nameOf(around)} contains ${value}`;
+    // not a text: syntax of the filter language
     return [contains, `not (${contains})`, ...presence(around)];
   }
   return [...ofScalar(name, value), ...presence(path)];
@@ -103,11 +107,13 @@ function ofScalar(name: string, value: string): string[] {
     const start = unquoted(value)
       .slice(0, SHORT_TEXT)
       .replace(/[\ud800-\udbff]$/, '');
+    // not a text: syntax of the filter language
     return [`${name} startswith ${JSON.stringify(start)}`];
   }
   return [
     ...[`${name} == ${value}`, `${name} != ${value}`],
     ...(/^[-\d]/.test(value) ? [`${name} > ${value}`, `${name} < ${value}`] : []),
+    // not a text: syntax of the filter language
     ...(isText(value) && value !== '""' ? [`${name} contains ${value}`] : []),
   ];
 }
