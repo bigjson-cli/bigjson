@@ -628,6 +628,15 @@ it('. and , begin at the start and at the end', async () => {
   expect(document.querySelector('.flow img')).toBeNull();
 });
 
+it('a key takes the actions back from the row under the pointer', async () => {
+  const { session, key, rows } = await withKeys(['{"a":1}', '{"a":2}']);
+  const copyValue = vi.spyOn(session, 'copyValue').mockResolvedValue();
+  rows()[1]?.dispatchEvent(new Event('pointermove', { bubbles: true }));
+  await key('.');
+  button('Copy value').click();
+  expect(copyValue).toHaveBeenCalledExactlyOnceWith(session.place?.current?.id, ['a'], 'value');
+});
+
 it('a click and the keys go on from each other', async () => {
   const { key, picked, pick } = await withKeys(['{"a":1,"b":2,"c":3}']);
   await pick(0, ['b']);

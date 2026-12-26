@@ -480,6 +480,18 @@ describe('the keys of the current line', () => {
     expect(zoomIn).toHaveBeenCalledExactlyOnceWith(line);
   });
 
+  it('Shift → asks again for a record that could not be read', async () => {
+    const shown = await show(fileOf([`{"a":{"b":{"c":1}},"s":"${long}"}`]));
+    const { backend, key, texts } = shown;
+    backend.reply = ({ op }) => (op === 'record.get' ? failure('read_failed') : undefined);
+    key('ArrowDown');
+    key('ArrowRight', { shiftKey: true });
+    await until(() => texts().includes('The server says read_failed.'), 'the reason');
+    backend.release();
+    key('ArrowRight', { shiftKey: true });
+    await until(() => texts().includes('"c": 1'), 'the lines');
+  });
+
   it('Shift → on a record with a stub does as Alt click', async () => {
     const stub = { path: ['big'], kind: 'object' as const, bytes: 9_000, children: 2 };
     const outline = { parts: ['{"big":', stub, ',"o":{"p":{"q":1}}}'], cut: false };

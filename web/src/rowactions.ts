@@ -14,8 +14,8 @@ import type { Session } from './session.ts';
 import * as records from './texts/records.ts';
 import type { Opened, Windows } from './windows.ts';
 
-/** The end of a line that is not wrapped fades out over so many pixels, as in data.css. */
-const FADE = 56;
+/** So many pixels at the end of a line are under the actions. It fades out there, too. */
+const COVERED = 100;
 /** So long without scrolling before the actions come back. */
 const SETTLE = 140;
 
@@ -168,21 +168,16 @@ function isValue(part: HTMLElement): boolean {
 
 /**
  * Moves the text of a line that is not wrapped until a value in it can be seen. Of a value
- * that is wider than the line, the start is shown.
+ * that is wider than the line, the start is shown. Not by scrolling: the browser would cut
+ * the text for the `…` first, and nothing would be left to scroll to.
  */
 function reveal(value: HTMLElement): void {
   const code = value.closest<HTMLElement>('.code');
-  if (!code) return;
+  if (!code || code.closest('.wrap')) return;
+  code.style.textIndent = '';
   const { offsetLeft, offsetWidth } = value;
-  const beyond = offsetLeft + offsetWidth - (code.clientWidth - FADE);
-  code.scrollLeft = beyond > 0 ? Math.min(offsetLeft, beyond) : 0;
-  // The last value can stand where the line fades out.
-  code.style.maskImage = beyond > 0 ? 'none' : '';
-}
-
-function moveBack(code: HTMLElement): void {
-  code.scrollLeft = 0;
-  code.style.maskImage = '';
+  const beyond = offsetLeft + offsetWidth - (code.clientWidth - COVERED);
+  if (beyond > 0) code.style.textIndent = `${-Math.min(offsetLeft, beyond)}px`;
 }
 
 export function mountRowActions(session: Session): void {
@@ -362,7 +357,7 @@ export function mountRowActions(session: Session): void {
   function pick(line: LineRef, element: HTMLElement | null, isByKey = false): void {
     picked?.element.classList.remove('picked');
     const code = picked?.element.closest<HTMLElement>('.code');
-    if (code && !(element && code.contains(element))) moveBack(code);
+    if (code && !(element && code.contains(element))) code.style.textIndent = '';
     const json = element?.dataset.path;
     const row = element?.closest('.row');
     if (!element || !json || !row) {
@@ -396,9 +391,8 @@ export function mountRowActions(session: Session): void {
     const from = picked && isHere ? Math.min(picked.at, parts.length) : dir > 0 ? -1 : parts.length;
     let at = from + dir;
     while (parts[at] && !isValue(parts[at] as HTMLElement)) at += dir;
-    const value = parts[at] ?? parts[from];
-    if (!value) return true;
-    pick(line, value, true);
+    const value = parts[at];
+    if (value) pick(line, value, true);
     setTarget(line);
     return true;
   }

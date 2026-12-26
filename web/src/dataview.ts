@@ -610,9 +610,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function unfoldFully(line: Line): void {
     if (!rows || line.kind === 'syntax-error') return;
     const [first] = rows.lines(line.id);
-    if (!first?.foldable) return;
+    if (!first) return;
     rows.forgetFailure(first);
-    if (first.kind === 'lazy' || first.kind === 'raw') right(first);
+    if (first.kind === 'lazy')
+      right(first); // which zooms in
     else update(() => place?.folds.openFully(line.id), line);
   }
 
