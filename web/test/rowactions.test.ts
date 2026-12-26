@@ -10,6 +10,7 @@ import { $, h } from '../src/dom.ts';
 import type { LineKind, LineRef } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
 import { buildLayout } from '../src/layout.ts';
+import { UI_ONE_LINE_CHARS } from '../src/limits.ts';
 import { mountPanels } from '../src/panels.ts';
 import type { ValuePath } from '../src/protocol/index.ts';
 import { isFilled } from '../src/rowactions.ts';
@@ -610,6 +611,39 @@ it('. and , go through the values of a closed record', async () => {
   // Before the first value there is none either.
   for (let i = 0; i < 3; i++) await key(',');
   expect(picked()).toEqual([['["a"]', '1']]);
+});
+
+it('the picked value is said', async () => {
+  const long = 'é'.repeat(200);
+  const { key } = await withKeys([`{"a":1,"b":{"c":2},"d":[3,[]],"<i>":"${long}"}`]);
+  const status = () => $('viewport').querySelector('.said')?.textContent ?? '';
+  const heard = async (name: string) => {
+    await key(name); // which takes the sentence before it away
+    await until(() => status() !== '', `a sentence after ${name}`);
+    return status();
+  };
+  expect(await heard('.')).toBe('a: 1');
+  expect(await heard('.')).toBe('b.c: 2');
+  expect(await heard('.')).toBe('d[0]: 3');
+  expect(await heard('.')).toBe('d[1]: []');
+  const last = `."<i>": "${'é'.repeat(99)}…`;
+  expect(await heard('.')).toBe(last);
+  expect(await heard('.')).toBe(last); // the last one
+  expect(await heard(',')).toBe('d[1]: []');
+  // An open record has no pick.
+  expect(await heard('ArrowRight')).toBe('Record 1, unfolded, 4 keys');
+  expect(await heard('ArrowDown')).toBe('a: 1');
+  await key('.');
+  expect(status()).toBe('a: 1');
+});
+
+it('a picked value that the line does not show whole says so', async () => {
+  // The line ends within the text, after fewer signs than are said.
+  const { key } = await withKeys([`{"a":"${'x'.repeat(UI_ONE_LINE_CHARS - 50)}","b":"${'y'.repeat(400)}"}`]);
+  const status = () => $('viewport').querySelector('.said')?.textContent ?? '';
+  await key(',');
+  await until(() => status() !== '', 'the value');
+  expect(status()).toMatch(/^b: "y{10,60}…$/);
 });
 
 it('. and , begin at the start and at the end', async () => {

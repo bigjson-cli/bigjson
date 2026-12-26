@@ -1,0 +1,73 @@
+# What is said to screen readers when a key has moved the line. A sentence begins with what
+# the line is: a record by its number, a value by its key.
+
+[record]
+kind = "reader"
+where = "begins the sentence on a line of this record"
+text = "Record {number:number}"
+
+[about_record]
+kind = "reader"
+where = "the same, while the number is an estimate"
+text = "About record {number:number}"
+
+[record_without_number]
+kind = "reader"
+where = "the same, while nothing is known about the number"
+text = "Record"
+
+[record_with_key]
+kind = "reader"
+where = "the same, for a record that is a key of an object"
+text = "{record:text}, {key}"
+
+[value]
+kind = "reader"
+where = "a value with its key, its path or its record"
+text = "{name:text}: {value}"
+
+[long_text]
+kind = "reader"
+where = "a text of which nothing is on the screen yet"
+text = "{name:text}, a text of {size:bytes}"
+
+[folded]
+kind = "reader"
+where = "a record, list or object on one line"
+text = "{name:text}, folded"
+
+[folded_keys]
+kind = "reader"
+text = "{name:text}, folded, {count:key}"
+
+[folded_items]
+kind = "reader"
+text = "{name:text}, folded, {count:item}"
+
+[unfolded]
+kind = "reader"
+where = "a record, list or object with its values below it"
+text = "{name:text}, unfolded"
+
+[unfolded_keys]
+kind = "reader"
+text = "{name:text}, unfolded, {count:key}"
+
+[unfolded_items]
+kind = "reader"
+text = "{name:text}, unfolded, {count:item}"
+
+[end]
+kind = "reader"
+where = "the last line of an unfolded record, list or object"
+text = "{name:text}, end"
+
+[not_json]
+kind = "reader"
+where = "a broken record"
+text = "{record:text}, not valid JSON"
+
+[not_json_because]
+kind = "reader"
+where = "a broken record"
+text = "{record:text}, not valid JSON: {reason:text}"

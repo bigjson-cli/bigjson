@@ -4,7 +4,7 @@
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import { SAMPLE_FILES, type SampleFile, type SampleList, type SampleRecord } from '../src/demo/data.ts';
 import type { LineRef } from '../src/files.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import { Scroller, type Source } from '../src/scroller.ts';
@@ -946,6 +946,250 @@ describe('keys', () => {
   });
 });
 
+describe('what a screen reader is told', () => {
+  const IMAGE = '<img src=x onerror="alert(1)">';
+  const keys = (count: number) => Array.from({ length: count }, (_, i) => `"k${i}":${i}`).join(',');
+  const LONG = 'é'.repeat(500);
+  /** Record 41 has 14 keys, 42 is broken, 43 is a list, 44 a plain value. */
+  const mixed = (): SampleFile => {
+    const texts = Array.from({ length: 100 }, (_, i) => `{"n":${i + 1}}`);
+    texts[40] = `{"level":"error","text":"${LONG}","user":{"id":7},"tags":[],"list":[1,2],${keys(9)}}`;
+    texts[42] = '[3,{"a":1}]';
+    texts[43] = '44';
+    const file = fileOf(texts);
+    const { make } = file.content as SampleList;
+    const broken = {
+      text: '{"a":\n<b>',
+      valid: false,
+      reason: 'a value is\nmissing',
+    } as unknown as SampleRecord;
+    return { ...file, content: { ...file.content, make: (i: number) => (i === 41 ? broken : make(i)) } };
+  };
+  const status = ({ host }: Shown) => host.querySelector('.said') as HTMLElement;
+  /** What is said after a key. The element is empty until then. */
+  async function heard(shown: Shown, key: string, more?: KeyboardEventInit): Promise<string | null> {
+    shown.key(key, more);
+    expect(status(shown).textContent).toBe('');
+    await until(() => status(shown).textContent !== '', `a sentence after ${key}`);
+    return status(shown).textContent;
+  }
+  /** The clock of the test goes on for so long that everything has been said. */
+  const wait = () => vi.advanceTimersByTimeAsync(2_000);
+
+  it('the current line is said', async () => {
+    const shown = await show({ samples: [mixed()] });
+    expect(status(shown).getAttribute('role')).toBe('status');
+    await goTo(shown, { number: 40 });
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 41, folded, 14 keys');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 41, unfolded, 14 keys');
+    expect(await heard(shown, 'ArrowDown')).toBe('level: "error"');
+    expect(await heard(shown, 'ArrowDown')).toBe(`text: "${'é'.repeat(99)}…`);
+    expect(await heard(shown, 'ArrowDown')).toBe('user, unfolded, 1 key');
+    expect(await heard(shown, 'ArrowLeft')).toBe('user, folded, 1 key');
+    expect(await heard(shown, 'ArrowRight')).toBe('user, unfolded, 1 key');
+    expect(await heard(shown, 'ArrowDown')).toBe('id: 7');
+    expect(await heard(shown, 'ArrowDown')).toBe('user, end');
+    expect(await heard(shown, 'ArrowDown')).toBe('tags: []');
+    expect(await heard(shown, 'ArrowDown')).toBe('list, unfolded, 2 items');
+    await goTo(shown, { number: 41 });
+    expect(await heard(shown, 'ArrowLeft')).toBe('Record 41, folded, 14 keys');
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 42, not valid JSON: a value is missing');
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 43, folded, 2 items');
+    expect(await heard(shown, 'ArrowRight', { shiftKey: true })).toBe('Record 43, unfolded, 2 items');
+    expect(await heard(shown, 'ArrowDown')).toBe('[0]: 3');
+    for (let i = 0; i < 4; i++) shown.key('ArrowDown');
+    expect(await heard(shown, 'ArrowUp')).toBe('[1], end');
+    shown.key('ArrowDown');
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 44: 44');
+    expect(await heard(shown, 'ArrowUp')).toBe('Record 43, end');
+  });
+
+  it('a number that is not known yet is about', async () => {
+    const shown = await show({ samples: [events], ...SLOW });
+    await goTo(shown, { fraction: 0.5 });
+    const about = shown.numbers()[1]?.replace('≈', '') ?? '';
+    expect(about).toMatch(/^[\d,]+$/);
+    shown.key('ArrowDown');
+    expect(await heard(shown, 'ArrowDown')).toMatch(new RegExp(`^About record ${about}, folded, \\d+ keys$`));
+  });
+
+  it('a record without a number, and one that is a key of an object', async () => {
+    const shown = await show({ samples: [orders] });
+    const record = shown.place().windows?.record(shown.line(0).id);
+    expect(record?.key).toBeDefined();
+    expect(await heard(shown, 'ArrowDown')).toMatch(new RegExp(`^Record 1, ${record?.key}(:|,) `));
+    Object.assign(record as object, { number: null });
+    expect(await heard(shown, 'ArrowUp')).toMatch(new RegExp(`^Record, ${record?.key}(:|,) `));
+  });
+
+  it('values that are not here have a size or the state of their reading', async () => {
+    const list = JSON.stringify(Array(3_000).fill(1));
+    const shown = await show({ samples: [fileOf([list, '2'])] });
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    // Its text is cut: how many items there are, nobody knows yet.
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 1, folded');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded');
+    expect(await heard(shown, 'ArrowDown')).toBe('reading…');
+    shown.backend.release();
+    await until(() => shown.rows().length > 10, 'the items');
+    await goTo(shown, 'first');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded, 3,000 items');
+
+    const { place } = shown;
+    const outline = {
+      parts: [
+        '{"text":',
+        { path: ['text'], kind: 'string', bytes: 5_200_000, children: null },
+        ',"many":',
+        { path: ['many'], kind: 'array', bytes: 9_000_000, children: 1_234 },
+        '}',
+      ],
+      cut: true,
+    };
+    vi.spyOn(place().windows as object as { opened(): unknown }, 'opened').mockReturnValue({
+      state: 'outline',
+      outline,
+    });
+    shown.session.foldAll(false);
+    await settle();
+    await goTo(shown, 'first');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded'); // the outline is cut
+    expect(await heard(shown, 'ArrowDown')).toBe('text, a text of 5.2 MB');
+    expect(await heard(shown, 'ArrowDown')).toBe('many, folded, 1,234 items');
+    shown.key('ArrowDown');
+    expect(await heard(shown, 'ArrowUp')).toBe('many, folded, 1,234 items');
+  });
+
+  it('held keys say the last one', async () => {
+    const shown = await showSmall();
+    vi.useFakeTimers();
+    const told = vi.fn();
+    const watch = new MutationObserver(() => {
+      if (status(shown).textContent) told(status(shown).textContent);
+    });
+    watch.observe(status(shown), { childList: true, characterData: true, subtree: true });
+    for (let i = 0; i < 30; i++) {
+      shown.key('ArrowDown', { repeat: i > 0 });
+      await vi.advanceTimersByTimeAsync(100); // a slow repeat
+    }
+    expect(told).not.toHaveBeenCalled();
+    await wait();
+    watch.disconnect();
+    expect(told.mock.calls).toEqual([['Record 30, folded, 3 keys']]);
+  });
+
+  it('at the end the same sentence comes again', async () => {
+    const shown = await show({ samples: [records(2)] });
+    shown.key('ArrowDown');
+    for (let i = 0; i < 2; i++) expect(await heard(shown, 'ArrowDown')).toBe('Record 2, folded, 3 keys');
+  });
+
+  it('the pointer says nothing', async () => {
+    const shown = await showSmall();
+    vi.useFakeTimers();
+    shown.click(shown.rows()[3]);
+    await wait();
+    expect(shown.place().current?.id).toBe(idOf(shown, 3));
+    expect(status(shown).textContent).toBe('');
+    // What a key was about to say, or has said, is not about the new line.
+    shown.key('ArrowDown');
+    shown.click(shown.rows()[8]);
+    await wait();
+    expect(status(shown).textContent).toBe('');
+    shown.key('ArrowDown');
+    await wait();
+    expect(status(shown).textContent).toBe('Record 10, folded, 3 keys');
+    shown.click(shown.rows()[8]);
+    expect(status(shown).textContent).toBe('');
+  });
+
+  it('home and go to are said when they were done by key', async () => {
+    const shown = await showSmall();
+    vi.useFakeTimers();
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    shown.session.goTo({ number: 500 }); // as from the list of keys in the sidebar
+    await wait();
+    expect(shown.place().current?.id).toBe(idOf(shown, 499));
+    expect(status(shown).textContent).toBe('');
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    shown.session.goTo({ number: 600 });
+    await wait();
+    expect(status(shown).textContent).toBe('Record 600, folded, 3 keys');
+    shown.key('Home');
+    await wait();
+    expect(status(shown).textContent).toBe('Record 1, folded, 3 keys');
+  });
+
+  it('values are text', async () => {
+    const line = `{"${IMAGE.replaceAll('"', '\\"')}":"${IMAGE.replaceAll('"', '\\"')}","c\u2028d":"a\u2028b\u202ec","":1}`;
+    const shown = await show({ samples: [fileOf([line])] });
+    shown.key('ArrowDown');
+    await press(shown, 'ArrowRight');
+    expect(await heard(shown, 'ArrowDown')).toBe(`${IMAGE}: "${IMAGE.replaceAll('"', '\\"')}"`);
+    expect(status(shown).childElementCount).toBe(0);
+    expect(await heard(shown, 'ArrowDown')).toBe('c\ufffdd: "a\ufffdb\ufffdc"');
+    expect(await heard(shown, 'ArrowDown')).toBe('"": 1');
+  });
+
+  it('nothing is said of rows that are out of date', async () => {
+    const shown = await showSmall();
+    vi.useFakeTimers();
+    shown.key('ArrowDown');
+    const { waiting } = shown.view;
+    expect(waiting).toBe(false);
+    // A search that takes long: its rows are out of date before the moment is over.
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    shown.session.goTo({ fraction: 0.9 });
+    await wait();
+    expect(shown.view.waiting).toBe(true);
+    expect(status(shown).textContent).toBe('');
+    shown.key('ArrowDown');
+    await wait();
+    expect(status(shown).textContent).toBe('');
+  });
+
+  it('another list takes back what was to be said', async () => {
+    const shown = await show({ samples: [small, records(5)] });
+    vi.useFakeTimers();
+    shown.key('ArrowDown');
+    await wait();
+    expect(status(shown).textContent).not.toBe('');
+    shown.key('ArrowDown');
+    shown.session.activate(shown.session.files[1] as never);
+    expect(status(shown).textContent).toBe('');
+    await wait();
+    expect(status(shown).textContent).toBe('');
+  });
+
+  it('a growing file says nothing', async () => {
+    const shown = await showSmall();
+    vi.useFakeTimers();
+    shown.key('ArrowDown');
+    await wait();
+    const told = vi.fn();
+    const watch = new MutationObserver(told);
+    watch.observe(status(shown), { childList: true, characterData: true, subtree: true });
+    for (let i = 0; i < 5; i++) {
+      shown.session.emit('profile'); // each row is looked at again
+      await wait();
+    }
+    watch.disconnect();
+    expect(told).not.toHaveBeenCalled();
+  });
+
+  it('the current row is marked for readers', async () => {
+    const shown = await showSmall();
+    const marked = () =>
+      shown.rows().flatMap((row, i) => (row.getAttribute('aria-current') === 'true' ? [i] : []));
+    expect(marked()).toEqual([]);
+    await press(shown, 'ArrowDown');
+    await press(shown, 'ArrowDown');
+    expect(marked()).toEqual([1]);
+    await select(shown, 5);
+    expect(marked()).toEqual([5]);
+  });
+});
+
 describe('clicks', () => {
   const act = (shown: Shown, row: number, action: string) =>
     shown.rows()[row]?.querySelector(`[data-act="${action}"]`);
@@ -1083,7 +1327,7 @@ it('a stopped search is not made again when the record on top is gone', async ()
     isEmpty: false,
     seek,
   } as unknown as Source;
-  const events = { frame() {}, current() {}, drag() {}, release() {}, tip: () => '' };
+  const events = { frame() {}, current() {}, drag() {}, release() {}, tip: () => '', isOff: () => false };
   const scroller = new Scroller(document.createElement('div'), events);
   scroller.show(source, { anchor: { id: '1', line: 0, px: 0 }, fraction: 0, current: null }, false);
   state.stopped = true;

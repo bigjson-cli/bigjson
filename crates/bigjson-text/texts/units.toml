@@ -3,5 +3,6 @@ file = { one = "file", other = "files" }
 record = { one = "record", other = "records" }
 match = { one = "match", other = "matches" }
 item = { one = "item", other = "items" }
+key = { one = "key", other = "keys" }
 member = { one = "member", other = "members" }
 change = { one = "pending change", other = "pending changes" }

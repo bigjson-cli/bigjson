@@ -14,10 +14,16 @@
 // Records come from the server, so a neighbour may be `pending`. The frame then
 // draws what it has, and `changed` tells when to go on.
 import { h } from './dom.ts';
+import { say } from './doors.ts';
 import type { Anchor, LineRef } from './files.ts';
+import { ROOT, tokensOf } from './jsontext.ts';
 import { findLine, type Line } from './lines.ts';
-import type { Direction, RecordId, WindowFrom } from './protocol/index.ts';
+import { pathText } from './paths.ts';
+import type { Direction, RecordId, ValuePath, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { Scrollbar } from './scrollbar.ts';
+import { shownText } from './stagebar.ts';
+import { data, type Text, told } from './text.ts';
+import * as reader from './texts/reader.ts';
 
 /** The height of a line that is not wrapped, as `--line` in tokens.css. */
 export const LINE = 22;
@@ -28,11 +34,18 @@ const POOL = 400;
 const FLASH_TIME = 900;
 /** Milliseconds a search may take before the rows on screen count as out of date. */
 const PATIENCE = 150;
+/** Milliseconds without a further key before a line is said. A held key comes again sooner. */
+const MOMENT = 200;
+/** So many characters of a value or a name are said. */
+const SAID = 100;
+/** So many of a sentence that a line shows itself, such as a fault. */
+const SAID_FAULT = 300;
 
 /** What the scroller reads: the records of one container. */
 export interface Source {
   /** The record is in the cache. */
   has(id: RecordId): boolean;
+  record(id: RecordId): ViewRecord | null;
   /** Its lines. The same array as before, as long as nothing in it has changed. */
   lines(id: RecordId): readonly Line[];
   draw(line: Line): HTMLElement;
@@ -71,6 +84,8 @@ export interface ScrollerEvents {
   release(): void;
   /** The text beside the thumb. */
   tip(fraction: number): string;
+  /** The rows are out of date, or something stands over them: nothing is said of them. */
+  isOff(): boolean;
 }
 
 interface Row {
@@ -98,6 +113,80 @@ const NO_ROWS: Layout = { rows: [], tail: null, bottom: 0 };
 
 const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === undefined;
 
+// ------------------------------------------------------- what is said of a line
+
+const recordText = ({ number, estimate, key }: ViewRecord): Text => {
+  let record = reader.recordWithoutNumber;
+  if (number !== null) record = reader.record(number);
+  else if (estimate !== undefined) record = reader.aboutRecord(estimate);
+  return key === undefined ? record : reader.recordWithKey(shownText(key, SAID), record);
+};
+
+/** A value in a record by its key, an item by its position, as in a path: `[0]`. */
+function nameText({ at: { step } }: Line): Text {
+  if (typeof step === 'number') return data(pathText([step]));
+  return data(shownText(step || '""', SAID)); // a key can be an empty text
+}
+
+/** The items or keys of a line that has some. `null`: not all of them are here. */
+function sizeOf(line: Line, lines: readonly Line[]): number | null {
+  if (line.kind === 'compact') {
+    if (line.isCut) return null;
+    let size = 0;
+    for (const { kind, at } of tokensOf(line.text)) {
+      if (at.depth === 1 && !['name', 'colon', 'comma', 'close', 'space'].includes(kind)) size += 1;
+    }
+    return size;
+  }
+  if (line.kind !== 'open') return line.size;
+  let size = 0;
+  for (const { at, kind } of lines) {
+    const isRest = kind === 'waiting' || kind === 'more';
+    if (isRest && at === line.at) return null;
+    if (!isRest && kind !== 'close' && at.parent === line.at) size += 1;
+  }
+  return size;
+}
+
+function foldText(line: Line, lines: readonly Line[], name: Text): Text {
+  const { isOpen, isList } = line;
+  const size = sizeOf(line, lines);
+  if (size === null) return isOpen ? reader.unfolded(name) : reader.folded(name);
+  if (isOpen) return isList ? reader.unfoldedItems(size, name) : reader.unfoldedKeys(size, name);
+  return isList ? reader.foldedItems(size, name) : reader.foldedKeys(size, name);
+}
+
+/** One sentence for a reader. Of the file, only data is in it: on one line, and cut. */
+function lineText(line: Line, lines: readonly Line[], record: ViewRecord | null): Text | null {
+  const { kind, text, reason, bytes } = line;
+  // They show a sentence of their own.
+  if (kind === 'waiting' || kind === 'more' || kind === 'syntax-error') {
+    return told(shownText(reason ?? text, SAID_FAULT));
+  }
+  if (!record) return null;
+  const name = line.at === ROOT ? recordText(record) : nameText(line);
+  switch (kind) {
+    case 'raw':
+      if (reason === undefined) return reader.notJson(name);
+      return reader.notJsonBecause(told(shownText(reason, SAID_FAULT)), name);
+    case 'value':
+      return reader.value(name, shownText(text, SAID));
+    case 'stub':
+      // Of a list or object it has no text.
+      return text && bytes !== null ? reader.longText(name, bytes) : foldText(line, lines, name);
+    case 'close':
+      return reader.end(name);
+    case 'compact':
+    case 'open':
+    case 'folded':
+    case 'lazy':
+      return foldText(line, lines, name);
+    case 'editor':
+    case 'gone':
+      return null;
+  }
+}
+
 export class Scroller {
   readonly #host: HTMLElement;
   readonly #on: ScrollerEvents;
@@ -106,6 +195,8 @@ export class Scroller {
   readonly #headEl = h('div.edge-note.head', { hidden: true });
   readonly #flow = h('div.flow', {}, this.#rowsEl, this.#tailEl);
   readonly #measureEl = h('div.rows.measure', { 'aria-hidden': 'true' });
+  /** The one way in which the records speak to a screen reader. */
+  readonly #saidEl = h('div.said', { role: 'status' });
   readonly #bar: Scrollbar;
 
   #source: Source | null = null;
@@ -144,12 +235,16 @@ export class Scroller {
   #flashing: { id: RecordId; look: (typeof LOOKS)[number] } | null = null;
   #isScheduled = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  /** What is said when no further key comes. */
+  #toSay: ReturnType<typeof setTimeout> | undefined;
+  /** The user has pressed a key last, and not the pointer. */
+  #isByKey = false;
 
   constructor(host: HTMLElement, on: ScrollerEvents) {
     this.#host = host;
     this.#on = on;
     const track = h('div.track');
-    host.append(this.#flow, this.#headEl, this.#measureEl, track);
+    host.append(this.#flow, this.#headEl, this.#measureEl, track, this.#saidEl);
     this.#bar = new Scrollbar(track, {
       seek: (fraction) => on.drag(fraction),
       page: (dir) => this.page(dir),
@@ -160,12 +255,20 @@ export class Scroller {
       tip: (fraction) => on.tip(fraction),
     });
     host.addEventListener('wheel', (event) => this.#wheeled(event), { passive: false });
+    // Anywhere on the page: "Go to" has a field of its own.
+    for (const type of ['keydown', 'pointerdown']) {
+      document.addEventListener(type, () => this.#noteUse(type === 'keydown'), true);
+    }
     // Selecting text can make the browser scroll the clipped content.
     host.addEventListener('scroll', () => host.scrollTo(0, 0));
     new ResizeObserver(() => {
       if (host.clientWidth !== this.#width) this.#forgetHeights();
       this.schedule();
     }).observe(host);
+  }
+
+  #noteUse(isByKey: boolean): void {
+    this.#isByKey = isByKey;
   }
 
   // -------------------------------------------------------------- the state
@@ -221,6 +324,7 @@ export class Scroller {
     place: { anchor: Anchor | null; fraction: number; current: LineRef | null },
     keepRows: boolean,
   ): void {
+    this.#hush();
     this.#source = source;
     this.#search = null;
     this.#again = null;
@@ -471,6 +575,7 @@ export class Scroller {
     this.#wheel = 0;
     this.#toEnd = false;
     this.#isPlaceWaiting = false;
+    const isByKey = this.#isByKey;
     this.#seek(from, dir, (id) => {
       const lines = this.#source?.lines(id) ?? [];
       const last = lines.length - 1;
@@ -478,7 +583,9 @@ export class Scroller {
       this.#dir = dir;
       if (to === 'top' || to === 'select') {
         this.#place(id, 0, 0);
-        if (to === 'select') this.#setCurrent(lines[0] as Line);
+        if (to !== 'select') return;
+        this.#setCurrent(lines[0] as Line);
+        if (isByKey) this.sayCurrent();
         return;
       }
       this.#toEnd = to === 'bottom';
@@ -693,7 +800,10 @@ export class Scroller {
     for (const element of [...this.#rowsEl.children]) if (!kept.has(element)) element.remove();
     let cursor = this.#rowsEl.firstChild;
     shown.forEach((element, index) => {
-      element.classList.toggle('current', rows[index]?.line === this.#current);
+      const isCurrent = rows[index]?.line === this.#current;
+      element.classList.toggle('current', isCurrent);
+      if (isCurrent) element.setAttribute('aria-current', 'true');
+      else element.removeAttribute('aria-current');
       for (const look of LOOKS) {
         element.classList.toggle(
           look,
@@ -785,6 +895,7 @@ export class Scroller {
   // -------------------------------------------------------- the current line
 
   #setCurrent(line: Line): void {
+    this.#hush();
     this.#current = line;
     this.#currentRef = null;
     this.#currentLines = this.#source?.lines(line.id) ?? null;
@@ -810,6 +921,19 @@ export class Scroller {
       this.#place(line.id, findLine(this.#source.lines(line.id), line), this.#height / 3);
     }
     this.schedule();
+  }
+
+  /** Scrolls just enough to show the line in which a part of a row begins. */
+  showElement(element: Element): void {
+    const part = element.getClientRects()[0];
+    if (!part) return;
+    const view = this.#host.getBoundingClientRect();
+    const room = (LINE - part.height) / 2;
+    const above = part.top - room - view.top;
+    const below = part.bottom + room - view.bottom;
+    // A line has no whole number of pixels around its text.
+    if (above < -1) this.moveBy(above);
+    else if (below > 1) this.moveBy(below);
   }
 
   #reveal(y: number, height: number): void {
@@ -855,5 +979,36 @@ export class Scroller {
     return (
       lines.slice(0, lines.indexOf(line)).findLast((other) => other.isOpen && other.depth === depth) ?? null
     );
+  }
+  // ------------------------------------------------- for those who cannot see it
+
+  /** Says what the current line is. Only a key asks for it: else a growing file would never be silent. */
+  sayCurrent(): void {
+    this.#sayAfterAMoment(() => {
+      const line = this.#current;
+      const source = this.#source;
+      if (!line || !source?.has(line.id)) return null;
+      return lineText(line, source.lines(line.id), source.record(line.id));
+    });
+  }
+
+  /** Says a value in the current line that a key has picked. */
+  sayValue(path: ValuePath, value: string): void {
+    const name = data(shownText(pathText(path), SAID));
+    this.#sayAfterAMoment(() => reader.value(name, shownText(value, SAID)));
+  }
+
+  /** Of keys that come fast, only what the last one did is said. */
+  #sayAfterAMoment(sentence: () => Text | null): void {
+    this.#hush();
+    this.#toSay = setTimeout(() => {
+      if (!this.#on.isOff()) say(this.#saidEl, sentence() ?? '');
+    }, MOMENT);
+  }
+
+  /** An empty element first: the same sentence twice would be silent the second time. */
+  #hush(): void {
+    clearTimeout(this.#toSay);
+    say(this.#saidEl, '');
   }
 }
