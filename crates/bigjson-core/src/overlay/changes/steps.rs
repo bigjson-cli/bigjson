@@ -438,7 +438,11 @@ impl Steps {
     fn enter(&mut self, entries: &Entries, is_back: bool) {
         match (entries, is_back) {
             (Entries::Added(change), false) => self.list.push(Arc::clone(change)),
-            (Entries::Added(change), true) => self.list.retain(|one| one.seq != change.seq),
+            // No other change was made after it: that one was undone before.
+            (Entries::Added(change), true) => {
+                let last = self.list.pop();
+                debug_assert!(last.is_some_and(|last| Arc::ptr_eq(&last, change)));
+            }
             (Entries::Taken(taken), false) => {
                 let mut taken = taken.iter().map(|change| change.seq).peekable();
                 self.list

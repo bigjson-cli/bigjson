@@ -24,43 +24,46 @@
 - **A value above 64 MiB** can be replaced. A record above it is looked at up to the end of the value only, so a fault behind it does not refuse the change.
 - **Spacing.** The style is that of the record. When it tells nothing (a number, an empty list), that of the list around it.
 - **`needs_last_record`** is `true` only when the file has no line end at its end. With one, growth never touches a change.
-- **`Seen`.** Every entry has the hash of the bytes around it, from the change that first touched them. A change that swallows older ones, and a revert, compare these first; when they differ, the answer is `Changed`.
+- **`Seen`.** Every entry has the hash of the bytes around it. A change that swallows older ones, and a revert, compare these first; when they differ, the answer is `Changed`.
+- **The way to one of several members with the same name** in `changed` is that to all of them: a path cannot say which it means.
 
 ## Task 1: single changes and splices (`usage_overlay.rs`)
 
-- [ ] `an_edit_shows_from_both_sides`: set in a zoomed list, look at the record around it; the other way round; both edited, `changed` with the path of each
-- [ ] `edits_of_edits_join`: set `a` to an object, set a value in it, rename a key in it, remove it; the text of a plain model after each
-- [ ] `a_deleted_owner_closes_what_is_inside`: a container in a value that is replaced, deleted; `path_after` is `None`, all is deleted, no panic
-- [ ] `an_edit_of_a_deleted_record_is_refused`: the record; a value in it through a zoomed list; `IsDeleted`
-- [ ] `a_new_record_stands_at_its_place`: after a record, at the start, after a new one, in an empty container, twice at one place; the order; the ids; no number twice, also after undo
-- [ ] `a_duplicate_is_a_copy_of_now`: of an edited record; of a new one; 16 MiB, one byte more
-- [ ] `objects_take_no_new_record`: `IsObject`; `IsOneValue`
-- [ ] `a_member_can_be_renamed_and_deleted`: rename, a name that is there, delete, set
-- [ ] `a_broken_record_is_replaced_or_deleted`: `IsBroken` for set, rename and duplicate; done; done
-- [ ] `the_first_mebibyte`: 1 MiB, one byte more; for a text and a name
-- [ ] added, `doubled_names_follow_the_rule`: set, rename, from both sides
-- [ ] added, `a_new_text_is_spaced_like_its_place`: lines, a pretty document, a number in a list, the start, an empty list
-- [ ] added, `commas_go_with_deleted_items`: first, middle, last, only, runs in every order, with new ones between; the text of the record around them
-- [ ] added, `an_object_above_64_mib_can_be_renamed`: the first of doubled names is set, all are renamed, a name that is there
-- [ ] added, `a_place_that_does_not_fit_is_refused`: hostile ids, paths, containers
-- [ ] Commits `feat: join edits into splices`, `feat: insert, duplicate and delete records`
+- [x] `an_edit_shows_from_both_sides`: set in a zoomed list, look at the record around it; the other way round; both edited, `changed` with the path of each
+- [x] `edits_of_edits_join`: set `a` to an object, set a value in it, rename a key in it, remove it; the text of a plain model after each
+- [x] `a_deleted_owner_closes_what_is_inside`: a container in a value that is replaced, deleted; `path_after` is `None`, all is deleted, no panic
+- [x] `an_edit_of_a_deleted_record_is_refused`: the record; a value in it through a zoomed list; `IsDeleted`
+- [x] `a_new_record_stands_at_its_place`: after a record, at the start, after a new one, in an empty container, twice at one place; the order; the ids; no number twice, also after undo
+- [x] `a_duplicate_is_a_copy_of_now`: of an edited record; of a new one; 16 MiB, one byte more
+- [x] `objects_take_no_new_record`: `IsObject`; `IsOneValue`
+- [x] `a_member_can_be_renamed_and_deleted`: rename, a name that is there, delete, set
+- [x] `a_broken_record_is_replaced_or_deleted`: `IsBroken` for set, rename and duplicate; done; done
+- [x] `the_first_mebibyte`: 1 MiB, one byte more; for a text and a name
+- [x] added, `doubled_names_follow_the_rule`: set, rename, from both sides
+- [x] added, `a_new_text_is_spaced_like_its_place`: lines, a pretty document, a number in a list, the start, an empty list
+- [x] added, `commas_go_with_deleted_items`: first, middle, last, only, runs in every order, with new ones between; the text of the record around them
+- [x] added, `an_object_above_64_mib_can_be_renamed`: the first of doubled names is set, all are renamed, a name that is there
+- [x] added, `white_space_is_not_copied_without_end`, `a_fault_stays_as_it_is`: 4 KiB between two records and one byte more; a list and an object with a syntax error behind their last good record
+- [x] added, `a_place_that_does_not_fit_is_refused`: hostile ids, paths, containers
+- [x] Commit `feat: join edits into splices, and undo, redo and revert them`: the three sets and the steps need each other to compile
 
 ## Task 2: steps
 
-- [ ] `undo_and_redo_walk_the_states`, `a_new_step_ends_redo`, `reverting_an_insert_takes_its_edits`, `a_change_without_its_target_rests`, `a_step_costs_what_it_changes`, `the_list_has_a_limit`, `what_differs_is_what_was_changed`, `a_change_remembers_its_place` (in `steps.rs`: only b2's `edits` shows a `Seen`), `prepare_changes_nothing`: inputs and results as in the plan
-- [ ] added, `the_list_says_what_was_done`: every kind of entry; texts of 400 characters and one more
-- [ ] added, `growth_keeps_what_it_does_not_touch`: `needs_last_record` with and without a line end; marks of a chunk that has grown
-- [ ] added, `a_file_that_changes_is_noticed`: cut, or changed in place, between two steps
-- [ ] added, `a_long_past_is_let_go`: a reader that held the first moment of very many lets go
-- [ ] Commit `feat: undo, redo and revert changes`
+- [x] `undo_and_redo_walk_the_states`, `a_new_step_ends_redo`, `reverting_an_insert_takes_its_edits`, `a_change_without_its_target_rests`, `a_step_costs_what_it_changes`, `the_list_has_a_limit`, `what_differs_is_what_was_changed`, `a_change_remembers_its_place` (in `steps.rs`: only b2's `edits` shows a `Seen`), `prepare_changes_nothing`: inputs and results as in the plan
+- [x] added, `the_list_says_what_was_done`: every kind of entry; texts of 400 characters and one more
+- [x] added, `growth_keeps_what_it_does_not_touch`: `needs_last_record` with and without a line end; marks of a chunk that has grown
+- [x] added, `a_file_that_changes_is_noticed`: cut, or changed in place, between two steps
+- [x] added, `a_step_can_be_stopped_while_it_reads`, `a_record_whose_end_is_not_known_can_be_changed`: the signal comes in the middle of a record of 24 MiB; a list that the index is still in
+- [x] added, `a_long_past_is_let_go`: a reader that held the first moment of very many lets go
 
 ## Task 3: a model
 
-- [ ] added, `random_steps_do_what_a_model_does`: random lines and documents, random steps of all kinds with undo, redo, revert and discard. The model keeps a tree of plain texts and applies the list from the start. After each step every record of every container, `marks`, `inserted`, `deleted`, `touched_since` and `differs_from` are compared
-- [ ] added, `joined_edits_are_those_of_a_string` (in `join.rs`): splices of splices against a plain string
-- [ ] Commit `test: compare single changes with a model`
+- [x] added, `random_steps_do_what_a_model_does`: random lines and documents, random steps of all kinds with undo, redo, revert and discard. The model keeps a tree of plain texts and applies the list from the start. After each step every record of every container, `marks`, `inserted`, `deleted`, `touched_since` and `differs_from` are compared
+- [x] added, `joined_edits_are_those_of_a_string` (in `join.rs`): splices of splices against a plain string
+- [x] added, in `laid.rs`: `marks_do_not_depend_on_the_chunks` (chunks of 1 to 40 bytes, with an index, with a part of it, without), `a_record_with_too_many_changes_is_a_row` (1,000,000 places and one more)
+- [x] Commit `test: compare single changes with a model`
 
 ## End
 
-- [ ] Each guard taken out once, and its test fails
-- [ ] All checks, the merge of `origin/main`, all checks again, one push, the report
+- [x] Each guard taken out once, and its test fails
+- [x] All checks, the merge of `origin/main`, all checks again, one push, the report
