@@ -369,11 +369,12 @@ function linesOf(path: string, lines: string[]): string {
   return path;
 }
 
-/** Whether the start of an element, and its end when it is short, can be seen. */
+/** Whether an element, or of one with several lines the first, can be seen from its start to its end. */
 function isPainted(element: Element): boolean {
-  const { left, right, top, height } = element.getBoundingClientRect();
-  const isThere = (x: number) => element.contains(document.elementFromPoint(x, top + height / 2));
-  return isThere(left + 2) && (right - left > 500 || isThere(right - 2));
+  const [line] = element.getClientRects();
+  if (!line) return false;
+  const isThere = (x: number) => element.contains(document.elementFromPoint(x, line.top + line.height / 2));
+  return isThere(line.left + 2) && (line.width > 500 || isThere(line.right - 2));
 }
 
 test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) => {
@@ -466,6 +467,78 @@ test.describe('a picked value is brought into the view', () => {
     await expect(picked(page)).toHaveAttribute('data-path', last ?? '');
   });
 
+  test('clear of the actions with Wrap', async ({ page, run }, testInfo) => {
+    const many = JSON.stringify(Object.fromEntries(Array.from({ length: 80 }, (_, n) => [`k${n}`, n])));
+    const lines = Array.from({ length: 60 }, () => many);
+    await open(page, run({ files: [linesOf(testInfo.outputPath('many.jsonl'), lines)] }));
+    await toggle(page, 'Wrap');
+    for (const width of [1_280, 1_000, 700]) {
+      await page.setViewportSize({ width, height: 720 });
+      await page.keyboard.press('Home');
+      await expect(current(page)).toBeVisible();
+      await screen(page);
+      for (let n = 0; n < 80; n++) {
+        await page.keyboard.press('.');
+        await expect(picked(page)).toHaveText([String(n)]);
+        await isSeen(page);
+      }
+      // For the next width from the start again.
+      await page.keyboard.press('ArrowDown');
+      await expect(picked(page)).toHaveCount(0);
+    }
+  });
+
+  test('clear of the actions on the last line of the view', async ({ page, run }, testInfo) => {
+    const many = JSON.stringify(Object.fromEntries(Array.from({ length: 80 }, (_, n) => [`k${n}`, n])));
+    const lines = Array.from({ length: 60 }, () => many);
+    await open(page, run({ files: [linesOf(testInfo.outputPath('many.jsonl'), lines)] }));
+    await toggle(page, 'Wrap');
+    await goTo(page, '30');
+    await expect(current(page).locator('.num')).toHaveText('30');
+    await screen(page);
+    const view = await page.locator('#viewport').boundingBox();
+    if (!view) throw new Error('no view');
+    await wheel(page, 22 - Math.floor(view.height));
+    await screen(page);
+    const actions = page.getByRole('group', { name: 'Actions for this line' });
+    // Up to the last value of the first line, which alone is in the view.
+    const y = (await current(page).boundingBox())?.y ?? 0;
+    for (let n = 0; n < 15; n++) {
+      await page.keyboard.press('.');
+      await expect(picked(page)).toHaveText([String(n)]);
+      await isSeen(page);
+      const box = await actions.boundingBox();
+      if (!box) throw new Error('no actions');
+      // They are a little higher than a line.
+      expect(box.y + box.height).toBeLessThanOrEqual(view.y + view.height + 3);
+      if (n < 13) expect((await current(page).boundingBox())?.y).toBeCloseTo(y, 0);
+    }
+  });
+
+  test('without moving a record that stands at the edge', async ({ page, run }, testInfo) => {
+    const lines = Array.from({ length: 60 }, (_, n) => `{"n":${n}}`);
+    await open(page, run({ files: [linesOf(testInfo.outputPath('top.jsonl'), lines)] }));
+    // Not the first record: nothing is above that one.
+    await goTo(page, '20');
+    await expect(current(page)).toHaveText('20{"n":19}');
+    const flow = page.locator('#viewport .flow');
+    const look = async () => {
+      const texts = await screen(page); // when they have stopped moving
+      return [await flow.getAttribute('style'), ...texts];
+    };
+    const stays = async () => {
+      const before = await look();
+      await page.keyboard.press('.');
+      await isSeen(page);
+      expect(await look()).toEqual(before);
+    };
+    await stays();
+    // The key brings the next line just into the view, so it stands at the lower edge.
+    const height = (await page.locator('#viewport').boundingBox())?.height ?? 0;
+    for (let i = 0; i < Math.floor(height / 22); i++) await page.keyboard.press('ArrowDown');
+    await stays();
+  });
+
   test('in a row beside the view', async ({ page, run }, testInfo) => {
     const lines = Array.from({ length: 200 }, (_, n) => `{"n":${n},"text":"${'x'.repeat(400)}"}`);
     await open(page, run({ files: [linesOf(testInfo.outputPath('rows.jsonl'), lines)] }));
@@ -540,6 +613,10 @@ test.describe('a picked value is brought into the view', () => {
     const names = record(page, '1').locator('.k');
     await expect(names.nth(1)).toHaveText('"second"');
     expect(await names.nth(1).evaluate(isPainted)).toBe(true);
+    // The value goes on under the actions, which stay with their row.
+    const actions = page.getByRole('group', { name: 'Actions for this line' });
+    const [box, row] = [await actions.boundingBox(), await current(page).boundingBox()];
+    expect(Math.abs((box?.y ?? 0) - (row?.y ?? 1_000))).toBeLessThan(4);
     // A name that leaves no room for its value has to go.
     await page.keyboard.press('.');
     await isSeen(page);
@@ -619,6 +696,7 @@ test('Shift Enter adds with and', async ({ page, run }) => {
     await filterBy(page, first);
     await matches(page);
     await page.locator('#viewport').focus();
+    await screen(page); // the count can be there before the rows
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('.');
