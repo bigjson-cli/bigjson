@@ -1483,6 +1483,18 @@ fn a_preview_leaves_out_what_an_export_leaves_out() {
     let of_lines_ = first_of(FileKind::Jsonl, of_lines(), few(19));
     assert_eq!(of_lines_, (format!("[1]\n[2\n{begun}"), 3, 3, 0, 0));
 
+    // A line break between two tokens of a document becomes a blank, as in an export.
+    let mut text = b"[{\n\"a\":\n\"".to_vec();
+    text.extend(vec![b'x'; 65 * MIB as usize]);
+    text.extend(b"\"}]");
+    let found = first(
+        &*document(text),
+        &AsIs(FileKind::Jsonl),
+        &of_lines(),
+        few(14),
+    );
+    assert_eq!(found.text, "{ \"a\": \"xxx…");
+
     // The names of members and the numbers reach the maker.
     let object = document("{\"a\\u0062\": 1, \"c\": [\n2]}");
     let maker = Make {
