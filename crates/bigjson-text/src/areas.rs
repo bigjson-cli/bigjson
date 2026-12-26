@@ -3,6 +3,7 @@
 
 pub mod banners;
 pub mod copies;
+pub mod exporting;
 pub mod files;
 pub mod json;
 pub mod paths;

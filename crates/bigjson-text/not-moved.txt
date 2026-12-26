@@ -41,7 +41,6 @@
 2 crates/bigjson/src/saved_sessions/names.rs
 1 crates/bigjson/src/saved_sessions/project.rs
 33 crates/bigjson/src/server.rs
-10 crates/bigjson/src/server/download.rs
 8 crates/bigjson/src/server/http.rs
 20 crates/bigjson/src/server/program.rs
 4 crates/bigjson/src/server/work.rs
