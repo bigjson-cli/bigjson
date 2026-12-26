@@ -1,7 +1,7 @@
 // What a session remembers of the places of a tab.
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { TabFile } from '../src/files.ts';
-import type { OpenFile, Stage } from '../src/protocol/index.ts';
+import type { OpenFile, SessionView, Stage } from '../src/protocol/index.ts';
 import { placesFor, SESSION_VIEW_MAX_BYTES, viewOf } from '../src/savestate.ts';
 
 const file = (id: number, name: string): TabFile => {
@@ -181,24 +181,45 @@ it('a stage that is not in the tree is not on the screen', () => {
   }
 });
 
-it('a save fits into a message', () => {
+describe('a save fits into a message', () => {
   // Each of these blanks takes six bytes in JSON.
   const text = `a ==${'\v'.repeat(1024 * 1024 - 100)}1`;
-  const names = ['one.json', 'two.json', 'three.json'];
-  const [one, two, three] = names.map((name, at) => {
-    const tab = file(at + 1, name);
-    for (let n = 0; n < 4; n++) {
+  /** A file with lists that were looked at, the last one of them last. */
+  const withLists = (id: number, name: string, trees: readonly boolean[]) => {
+    const tab = file(id, name);
+    for (const [n, hasTree] of trees.entries()) {
       look(tab, [String(n)]);
-      Object.assign(tab.place, { stages: [{ id: 1, text }], stage: 1 });
+      if (hasTree) Object.assign(tab.place, { stages: [{ id: 1, text }], stage: 1 });
     }
     return tab;
-  }) as [TabFile, TabFile, TabFile];
-  const view = viewOf([one, two, three], two);
-  const bytes = new TextEncoder().encode(JSON.stringify(view)).length;
-  expect(bytes).toBeGreaterThan(SESSION_VIEW_MAX_BYTES - 7 * 1024 * 1024);
-  expect(bytes).toBeLessThan(SESSION_VIEW_MAX_BYTES + 1_000);
-  // The file on the screen is there with all of its lists; of each other one, those in front.
-  const named = view.places.map(({ file, container }) => `${file} ${container[0]}`);
-  const two_ = ['/two.json 3', '/two.json 2', '/two.json 1', '/two.json 0'];
-  expect(named).toEqual(['/one.json 3', ...two_]);
+  };
+  const named = (view: SessionView) => view.places.map(({ file, container }) => `${file} ${container[0]}`);
+  const bytesOf = (view: SessionView) => new TextEncoder().encode(JSON.stringify(view)).length;
+
+  it('a file is named with all of its places, or not at all', () => {
+    const one = withLists(1, 'one.json', [true, false, true]);
+    const two = withLists(2, 'two.json', [true, true, true, false]);
+    const three = withLists(3, 'three.json', [false]);
+    const view = viewOf([one, two, three], two);
+    expect(bytesOf(view)).toBeLessThan(SESSION_VIEW_MAX_BYTES);
+    // The two trees of the first file fit, too.
+    expect(named(view).filter((name) => name.startsWith('/one'))).toHaveLength(3);
+    // In the first file they do not, and in the last one nothing is large.
+    const more = viewOf([withLists(4, 'four.json', [true, true, true]), two, three], two);
+    expect(named(more)).toEqual([
+      '/two.json 3',
+      '/two.json 2',
+      '/two.json 1',
+      '/two.json 0',
+      '/three.json 0',
+    ]);
+  });
+
+  it('of the file on the screen, the list on it comes first, and trees last', () => {
+    const lists = [false, ...Array.from({ length: 7 }, () => true), false, true];
+    const view = viewOf([withLists(1, 'one.json', lists)], null);
+    expect(view.places).toEqual([]); // nothing is on the screen
+    const tab = withLists(1, 'one.json', lists);
+    expect(named(viewOf([tab], tab))).toEqual([9, 8, 7, 6, 5, 4, 0].map((n) => `/one.json ${n}`));
+  });
 });

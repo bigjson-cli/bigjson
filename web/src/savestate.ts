@@ -5,8 +5,8 @@ import { SESSION_PLACES_MAX } from './limits.ts';
 import type { SessionPlace, SessionStage, SessionView, Stage } from './protocol/index.ts';
 
 /**
- * The most that the places of a view take in a message. The server holds the view of a session
- * to the same number: `VIEW_MAX_BYTES` in `crates/bigjson/src/saved_sessions/content.rs`.
+ * The most that the places of a view take in a message. It stays well below what the server
+ * takes (`hello.limits.message`): the message says more than the places.
  */
 export const SESSION_VIEW_MAX_BYTES = 32 * 1024 * 1024;
 
@@ -54,25 +54,35 @@ function placesOf({ info, place: shown, places }: FileTab): SessionPlace[] {
 
 const encoder = new TextEncoder();
 
+/** What a place takes in the message, with its comma. */
+const bytesOf = (place: SessionPlace): number => encoder.encode(JSON.stringify(place)).length + 1;
+
 /**
  * What `session.save` sends: from what the tab knows of its files. When that is more than a
- * message takes, places are left out, those of the file on the screen last. The server keeps the
- * trees of lists that are not named.
+ * message takes, the file on the screen comes first, and others are not named at all: of them the
+ * session keeps what it has. Of the file on the screen the list that it shows comes first, then
+ * those without stages, because the session keeps the trees of lists that are not named.
  */
 export function viewOf(files: readonly FileTab[], active: FileTab | null): SessionView {
   let room = SESSION_VIEW_MAX_BYTES;
-  const placesWithRoom = (file: FileTab): SessionPlace[] => {
-    const places = placesOf(file);
-    for (const [at, place] of places.entries()) {
-      // With its comma.
-      const bytes = encoder.encode(JSON.stringify(place)).length + 1;
-      if (bytes > room) return places.slice(0, at);
-      room -= bytes;
-    }
-    return places;
+  const take = (places: readonly SessionPlace[]): boolean => {
+    const bytes = places.reduce((sum, place) => sum + bytesOf(place), 0);
+    if (bytes > room) return false;
+    room -= bytes;
+    return true;
   };
-  const ofActive = active && placesWithRoom(active);
-  const places = files.flatMap((file) => (file === active ? (ofActive ?? []) : placesWithRoom(file)));
+  const ofActive = active ? placesOf(active) : [];
+  const [shown] = ofActive;
+  const byWorth = ofActive.toSorted((one, other) => {
+    const worth = (place: SessionPlace) => (place === shown ? 0 : place.stages ? 2 : 1);
+    return worth(one) - worth(other);
+  });
+  const named = new Set(byWorth.filter((place) => take([place])));
+  const places = files.flatMap((file) => {
+    if (file === active) return ofActive.filter((place) => named.has(place));
+    const all = placesOf(file);
+    return take(all) ? all : [];
+  });
   return { active: active?.info.path ?? null, places };
 }
 
