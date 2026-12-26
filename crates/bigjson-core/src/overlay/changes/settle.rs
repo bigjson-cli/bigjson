@@ -11,6 +11,7 @@ use crate::container::{Container, Direction, End, Place as At, Query, Record, Wa
 use crate::error::Error;
 use crate::kind::FileKind;
 use crate::limits::{CURRENT_SPLICES_MAX, TESTED_RECORD_MAX_BYTES};
+use crate::overlay::changes::Action;
 use crate::overlay::changes::bulk::{Bulk, Stands, record_around, text_with};
 use crate::overlay::changes::join::{
     Difference, Fixed, Fresh, Gone, Group, Hull, Joined, List, Mapped, New, Part, Piece, Put, Side,
@@ -58,13 +59,15 @@ pub(super) type Each<'e> = dyn FnMut(&Of, Option<&[u8]>) -> Result<(), Error> + 
 pub(super) enum Purpose<'a> {
     /// Somebody looks at it.
     Look,
+    /// A change is made on top of it. It says from where each byte came.
+    View,
     /// It is written to a file. What single changes have seen is compared where a bulk change
     /// takes their place.
     Write {
         file: &'a dyn ReadAt,
         kind: FileKind,
     },
-    /// It becomes a part of the sets: it says from where each byte came and what was seen.
+    /// It becomes a part of the sets. It says the same, and what was seen.
     Fix { file: &'a dyn ReadAt, tail: Tail },
 }
 
@@ -360,14 +363,54 @@ impl<'a> Settling<'a> {
             if on.is_empty() {
                 return Ok(());
             }
-            let before = local.cut(record.span());
-            let after = self.acts(before.clone(), record, &on, (raw, true))?;
             let before_len = all.len();
-            all.add(difference(&before, &after));
+            if !self.set_or_delete(&local, record, &on, raw, &mut all)? {
+                let before = local.cut(record.span());
+                let after = self.acts(before.clone(), record, &on, (raw, true))?;
+                all.add(difference(&before, &after));
+            }
             count += all.len() - before_len;
             check_count(count)
         })?;
         Ok(local.with(&all.difference(), false))
+    }
+
+    /// The short way for most records of a large set: nothing is in them, and bulk changes only
+    /// set values, or one deletes the record. `false`: it has to go the long way.
+    fn set_or_delete(
+        &self,
+        local: &State,
+        of: &Of,
+        bulks: &[&Arc<Bulk>],
+        raw: Option<&[u8]>,
+        all: &mut Swaps,
+    ) -> Result<bool, Error> {
+        let needs_origins = matches!(self.purpose, Purpose::View | Purpose::Fix { .. });
+        if needs_origins || local.is_deleted(of.start) || local.is_touched(of.text) {
+            return Ok(false);
+        }
+        if let [bulk] = bulks
+            && bulk.is_delete()
+        {
+            all.gone_put.push(Arc::new(self.gone(bulk, of, true)?));
+            return Ok(true);
+        }
+        let is_set = |bulk: &&Arc<Bulk>| matches!(bulk.action, Action::Set { .. });
+        let (true, Some(raw)) = (bulks.iter().all(is_set), raw) else {
+            return Ok(false);
+        };
+        let seq = bulks.last().map_or(0, |bulk| bulk.seq);
+        for Splice { span, text } in self.acts_on_text(of, bulks, raw)? {
+            all.puts_put.push(Arc::new(Put {
+                span,
+                text,
+                parts: Box::default(),
+                seq,
+                seen: None,
+                tail: None,
+            }));
+        }
+        Ok(true)
     }
 
     /// All records that start in a part of the file and lie in a chunk in which one of the
@@ -462,7 +505,7 @@ impl<'a> Settling<'a> {
                 (bulks.len() > 1 || cfg!(debug_assertions)).then(|| text_with(now, &splices));
             let (splices, out) = self.members_out(&local, (of, bulk), now, &pieces, splices)?;
             let fresh = match self.purpose {
-                Purpose::Fix { .. } => {
+                Purpose::View | Purpose::Fix { .. } => {
                     let mapped = Mapped::new(of.text, &pieces);
                     bulk.brought(now, splices, |at| mapped.which(at))?
                 }
@@ -693,7 +736,7 @@ impl<'a> Settling<'a> {
         for one in joined.puts {
             let taken = local.taken_by(&one.hull);
             let seen = match self.purpose {
-                Purpose::Look => None,
+                Purpose::Look | Purpose::View => None,
                 Purpose::Write { file, .. } => seen_of(&taken, one.hull.span, file, self.cancel)?,
                 Purpose::Fix { file, .. } => {
                     seen_of(&taken, one.hull.span, file, self.cancel)?;
@@ -729,7 +772,9 @@ impl<'a> Settling<'a> {
                 line_sides(&*bytes, start, of.text, self.cancel)?
             }
             // Nobody looks at the list from outside.
-            Purpose::Look | Purpose::Fix { .. } if !is_inner => (Side::Nothing, Side::Nothing),
+            Purpose::Look | Purpose::View | Purpose::Fix { .. } if !is_inner => {
+                (Side::Nothing, Side::Nothing)
+            }
             _ => sides(&*bulk.at.container, &*bytes, of, self.cancel)?,
         };
         let (seen, tail) = self.seen_there(of.span())?;

@@ -14,10 +14,11 @@ use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::FileKind;
 use bigjson_core::limits::{
-    BULK_CHANGES_MAX, CHANGE_TEXT_MAX_BYTES, PENDING_MAX_BYTES, TESTED_RECORD_MAX_BYTES,
+    BULK_CHANGES_MAX, CHANGE_TEXT_MAX_BYTES, CURRENT_SPLICES_MAX, PENDING_MAX_BYTES,
+    TESTED_RECORD_MAX_BYTES,
 };
 use bigjson_core::overlay::changes::{Action, Changes, NewChange, Place, Refused, Step, What};
-use bigjson_core::overlay::{Frozen, Mark};
+use bigjson_core::overlay::{Frozen, Look, Mark};
 use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::record::RecordId;
 use bigjson_core::source::{Identity, ReadAt};
@@ -719,6 +720,95 @@ fn new_records_cannot_take_all_memory() {
         .expect("made")
         .bytes;
     assert!(bytes > fits * CHANGE_TEXT_MAX_BYTES, "{bytes}");
+}
+
+/// A record in a list, with so many items.
+fn many_items(count: usize) -> String {
+    let items = "{\"a\":1},".repeat(count - 1);
+    format!("[[{items}{{\"a\":1}}]]")
+}
+
+/// So many places can change in one record. With one more, a bulk change leaves it alone.
+#[test]
+fn a_record_with_a_million_places() {
+    for more in [0, 1] {
+        let text = many_items(CURRENT_SPLICES_MAX + more);
+        let mut open = document(&text);
+        let root = open.root();
+        open.bulk(&root, &[0], set_all("[].a", "2"));
+        let changed = text.replace('1', "2");
+        let expected = if more == 0 { &changed } else { &text };
+        assert!(open.saved() == *expected, "{more} above the limit");
+    }
+}
+
+/// In a list of a record there can be more of them, because each item is a record there. Only
+/// the record around it cannot be opened.
+#[test]
+fn a_list_with_a_million_changed_items() {
+    for more in [0, 1] {
+        let count = CURRENT_SPLICES_MAX + more;
+        let text = many_items(count);
+        let mut open = document(&text);
+        let (root, inner) = (open.root(), open.inside(1, &[]));
+        open.try_bulk(&inner, every(&inner, 1), set_all("a", "2"))
+            .expect("made");
+        assert!(
+            open.saved() == text.replace('1', "2"),
+            "{more} above the limit"
+        );
+        let overlay = open.changes.overlay();
+        let record = records(&root)[0];
+        let whole = overlay
+            .over(&root)
+            .now(&record, Look::Whole, &Cancel::new());
+        let places = whole.map(|now| now.map(|now| now.text.splices().len()));
+        if more == 0 {
+            assert_eq!(places.expect("it can be opened"), Some(count));
+        } else {
+            let refused = places.map_err(|error| error.code());
+            assert_eq!(refused, Err(ErrorCode::TooLarge));
+        }
+        // That it is touched is known all the same.
+        let marks = overlay.over(&root).marks(&chunks(&root)[0], &Cancel::new());
+        assert_eq!(marks.expect("marks").expect("it is touched").touched, [1]);
+    }
+}
+
+/// To rename a member on the screen, all names around it are looked at that are still there.
+#[test]
+fn a_member_among_a_million_deleted_ones_is_renamed() {
+    for more in [0, 1] {
+        let count = CURRENT_SPLICES_MAX + more;
+        let text = format!("{{{}\"b\":2}}", "\"a\":1,".repeat(count));
+        let mut open = document(&text);
+        let root = open.root();
+        let all = every(&root, 1);
+        let b = text.len() as u64 - 6;
+        // All but the last one.
+        let chunk = chunks(&root);
+        assert_eq!(chunk.len(), 2);
+        let first = chunk[1].first.expect("known") as u32 - 1;
+        let sets = vec![
+            (chunk[0], first, (0..first).collect()),
+            (
+                chunk[1],
+                count as u32 + 1 - first,
+                (0..count as u32 - first).collect(),
+            ),
+        ];
+        let set = Frozen::from_positions(sets, Vec::new());
+        assert_eq!(set.count() + 1, all.count());
+        open.try_bulk(&root, set, Action::Delete).expect("made");
+        // The name is free.
+        let renamed = open.add(&root, Some(RecordId::File(b)), rename(&[], "a"));
+        if more == 0 {
+            renamed.expect("the change is made");
+            assert_eq!(open.saved(), "{\"a\":2}");
+        } else {
+            assert_eq!(code(renamed), ErrorCode::TooLarge);
+        }
+    }
 }
 
 /// Counts its reads, and can have other bytes from some moment on.

@@ -21,9 +21,9 @@ use bigjson_core::limits::{
     PENDING_CHANGES_MAX,
 };
 use bigjson_core::overlay::changes::{
-    Applied, Changes, Entry, NewChange, Overlay, Place, Refused, Step, What,
+    Action, Applied, Changes, Entry, NewChange, Overlay, Place, Refused, Step, What,
 };
-use bigjson_core::overlay::{Look, Mark, Now};
+use bigjson_core::overlay::{Frozen, Look, Mark, Now};
 use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::record::{RecordId, RecordNumber};
 use bigjson_core::source::{Identity, ReadAt};
@@ -1699,11 +1699,23 @@ fn the_list_has_a_limit() {
     let one_more = |open: &mut Opened| open.add(&root, record(PENDING_CHANGES_MAX), replace("1"));
     let refused = one_more(&mut open);
     assert!(matches!(refused, Err(Refused::NoRoom)), "{refused:?}");
+    // A bulk change is one of them.
+    let last = root.container.chunk(1).expect("there are two");
+    let step = Step::Bulk {
+        at: root.clone(),
+        set: Frozen::from_positions(vec![(last, 40_001, vec![40_000])], Vec::new()),
+        action: Action::Delete,
+        label: "".into(),
+    };
+    let refused = open.step(step.clone());
+    assert!(matches!(refused, Err(Refused::NoRoom)), "{refused:?}");
     assert_eq!(open.changes.count(), PENDING_CHANGES_MAX);
     assert_eq!(
         open.changes.overlay().over(&root).deleted(),
         PENDING_CHANGES_MAX as u64
     );
+    assert!(open.undo());
+    open.step(step).expect("there is room again");
     assert!(open.undo());
     one_more(&mut open).expect("there is room again");
     // All of them are one step.

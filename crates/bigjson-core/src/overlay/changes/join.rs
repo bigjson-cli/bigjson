@@ -15,9 +15,8 @@
 //! change comes on top, that becomes a part of the sets, and [`Fixed`] says so.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
-
-use sha2::{Digest, Sha256};
 
 use crate::overlay::changes::bulk::Bulk;
 use crate::overlay::changes::sorted::{Placed, Sorted};
@@ -44,16 +43,13 @@ impl Which {
     /// A number that stands for this value, and for no other one.
     pub fn anchor(self) -> u64 {
         let (kind, seq, at, anchor) = match self {
-            Self::File(at) => (0, 0, at, 0),
+            Self::File(at) => (0_u8, 0, at, 0),
             Self::Text { seq, at, anchor } => (1, seq, at, anchor),
         };
-        let mut hash = Sha256::new();
-        for number in [kind, seq, at, anchor] {
-            hash.update(u64::to_le_bytes(number));
-        }
-        let hash: [u8; 32] = hash.finalize().into();
-        let (first, _) = hash.split_first_chunk().expect("a hash has 32 bytes");
-        u64::from_le_bytes(*first)
+        // A bulk change can ask for a million of them.
+        let mut hash = DefaultHasher::new();
+        (kind, seq, at, anchor).hash(&mut hash);
+        hash.finish()
     }
 }
 

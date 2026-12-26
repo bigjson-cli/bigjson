@@ -420,12 +420,9 @@ enum Scope<'s> {
 }
 
 impl<'a> Maker<'a> {
-    fn settling(&self) -> Settling<'a> {
+    fn settling(&self, purpose: Purpose<'a>) -> Settling<'a> {
         Settling {
-            purpose: Purpose::Fix {
-                file: self.file,
-                tail: self.tail,
-            },
+            purpose,
             below: self.seq,
             cancel: self.cancel,
         }
@@ -440,7 +437,7 @@ impl<'a> Maker<'a> {
         if !self.has_bulks() {
             return Ok(None);
         }
-        let (settling, base) = (self.settling(), self.base);
+        let (settling, base) = (self.settling(Purpose::View), self.base);
         let of_record = |of: &Of| -> Result<Option<State>, Error> {
             let after = settling.record(base, of, None, u64::MAX)?;
             Ok(after.map(|after| {
@@ -481,7 +478,10 @@ impl<'a> Maker<'a> {
         if !self.has_bulks() {
             return Ok(None);
         }
-        let settling = self.settling();
+        let settling = self.settling(Purpose::Fix {
+            file: self.file,
+            tail: self.tail,
+        });
         let around = settling.around(self.base, place, inside)?;
         settling.fixed(self.base, &around)
     }
