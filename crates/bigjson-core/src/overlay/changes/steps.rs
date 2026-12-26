@@ -12,13 +12,14 @@ use crate::error::Error;
 use crate::kind::FileKind;
 use crate::limits::PENDING_CHANGES_MAX;
 use crate::overlay::changes::join::{
-    Difference, Gap, Gone, New, Put, Slot, SlotSwap, State, Swap, turned,
+    Difference, Gap, Gone, New, Part, Put, Slot, SlotSwap, State, Swap, turned,
 };
 use crate::overlay::changes::single::{Change, Does, Maker, Reach, Tail, Target};
 use crate::overlay::changes::sorted::Placed;
 use crate::overlay::changes::{ALLOCATED_BYTES, Applied, NewChange, Overlay, Place, Refused};
 use crate::path::{ContainerPath, PathStep};
 use crate::record::RecordId;
+use crate::source::ReadAt;
 
 /// A moment knows the way to the ones after it, and not to those before. So what lies
 /// between an old moment and now is there as long as a reader holds the old one, and goes
@@ -159,8 +160,15 @@ impl Steps {
         !self.undone.is_empty()
     }
 
-    fn maker<'a>(&self, state: &'a State, seq: u64, tail: Tail, cancel: &'a Cancel) -> Maker<'a> {
+    fn maker<'a>(
+        &self,
+        state: &'a State,
+        seq: u64,
+        (file, tail): (&'a dyn ReadAt, Tail),
+        cancel: &'a Cancel,
+    ) -> Maker<'a> {
         Maker {
+            file,
             state,
             kind: self.kind,
             tail,
@@ -237,7 +245,8 @@ impl Steps {
             .filter(|last| last.path == at.path && Arc::ptr_eq(&last.container, &at.container));
         let is_new_place = last.is_none();
         let at = last.map_or_else(|| Arc::new(at.clone()), Arc::clone);
-        let maker = self.maker(&self.overlay.state, self.next_seq, tail, cancel);
+        let file = self.file.bytes();
+        let maker = self.maker(&self.overlay.state, self.next_seq, (&*file, tail), cancel);
         let Some(made) = maker.make(&at, record, change, self.next_sequence)? else {
             return Ok(self.nothing());
         };
@@ -332,7 +341,7 @@ impl Steps {
                 seen.check(&*bytes, cancel)?;
             }
             shared.extend(texts_of(change));
-            let maker = self.maker(&state, change.seq, tail, cancel);
+            let maker = self.maker(&state, change.seq, (&*bytes, tail), cancel);
             match maker.again(change) {
                 Ok(Some(difference)) => state = state.with(&difference, false),
                 Ok(None) => {}
@@ -539,7 +548,9 @@ fn difference_in(before: &State, after: &State, reach: Reach, change: &Change) -
         }
     }
     let is_same_put = |one: &Put, other: &Put| {
-        (one.span, one.seq) == (other.span, other.seq) && is_same_text(&one.text, &other.text)
+        (one.span, one.seq) == (other.span, other.seq)
+            && is_same_text(&one.text, &other.text)
+            && one.parts == other.parts
     };
     Difference::Parts {
         puts: without_same(old_puts.out, new_puts.out, is_same_put),
@@ -557,7 +568,10 @@ fn is_same_text(one: &Arc<[u8]>, other: &Arc<[u8]>) -> bool {
 fn is_same_new(one: Option<&Arc<New>>, other: Option<&Arc<New>>) -> bool {
     match (one, other) {
         (Some(one), Some(other)) => {
-            Arc::ptr_eq(one, other) || one.seq == other.seq && is_same_text(&one.text, &other.text)
+            Arc::ptr_eq(one, other)
+                || one.seq == other.seq
+                    && one.parts == other.parts
+                    && is_same_text(&one.text, &other.text)
         }
         (None, None) => true,
         _ => false,
@@ -662,8 +676,8 @@ fn path_bytes(path: &ContainerPath) -> u64 {
 
 fn change_bytes(change: &Change) -> u64 {
     let own = match &change.does {
-        Does::Set { path, text } => steps_bytes(path) + allocated(text.len()),
-        Does::Rename { path, to } => steps_bytes(path) + allocated(to.len()),
+        Does::Set { path, text, .. } => steps_bytes(path) + allocated(text.len()),
+        Does::Rename { path, to, .. } => steps_bytes(path) + allocated(to.len()),
         Does::Replace { text } => allocated(text.len()),
         Does::Insert { text, gap, .. } => {
             let beside = [Some(&gap.comma), Some(&gap.space), gap.lead.as_ref()];
@@ -692,16 +706,18 @@ fn difference_bytes(difference: &Difference, shared: &HashSet<*const u8>) -> u64
             allocated(text.len())
         }
     };
+    let parts = |parts: &[Part]| allocated(size_of_val(parts));
     let refs = |out: usize, put: usize| {
         allocated(out * size_of::<usize>()) + allocated(put * size_of::<usize>())
     };
     let of_puts = puts
         .put
         .iter()
-        .map(|put| allocated(size_of::<Put>()) + text(&put.text));
+        .map(|put| allocated(size_of::<Put>()) + parts(&put.parts) + text(&put.text));
     let of_slots = slots.iter().map(|swap| {
         let news = swap.put.iter().filter_map(|slot| slot.new.as_ref());
-        let news = news.map(|new| allocated(size_of::<New>()) + text(&new.text));
+        let news =
+            news.map(|new| allocated(size_of::<New>()) + parts(&new.parts) + text(&new.text));
         size_of::<SlotSwap>() as u64
             + allocated(size_of_val(&*swap.out))
             + allocated(size_of_val(&*swap.put))
@@ -728,7 +744,6 @@ mod tests {
     use crate::jsonl::Lines;
     use crate::limits::SEEN_MAX_BYTES;
     use crate::overlay::Seen;
-    use crate::source::ReadAt;
     use crate::span::Span;
 
     #[test]

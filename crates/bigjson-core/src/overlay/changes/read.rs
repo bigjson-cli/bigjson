@@ -313,6 +313,28 @@ pub(super) fn names(
     Ok(names)
 }
 
+/// The name of the member of an object whose value starts at `value`. `None` when there is
+/// none, or when a fault stands before it.
+pub(super) fn name_before(
+    text: &dyn ReadAt,
+    object: u64,
+    value: u64,
+    cancel: &Cancel,
+) -> Result<Option<Span>, Error> {
+    let mut tokens = Tokens::new(text, object, cancel);
+    let mut name = None;
+    loop {
+        match tokens.next()? {
+            Step::Key { span, depth: 1 } => name = Some(span),
+            Step::Start { at, depth: 1, .. } if at == value => return Ok(name),
+            Step::End { depth: 0, .. } | Step::Fault(_) | Step::Done | Step::More => {
+                return Ok(None);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The end of the value that starts at `start` or behind white space. A broken one ends at
 /// its fault. Nothing behind `limit` is read: `None` when it goes on there.
 pub(super) fn end_of(

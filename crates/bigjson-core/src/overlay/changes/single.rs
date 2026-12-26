@@ -13,11 +13,12 @@ use crate::limits::{
     SEEN_MAX_BYTES, TESTED_RECORD_MAX_BYTES,
 };
 use crate::overlay::changes::join::{
-    Difference, Fate, Gap, GapKey, Gone, Joined, List, New, Piece, Put, Side, Slot, SlotSwap,
-    State, Swap, joined, spliced,
+    Difference, Fate, Gap, GapKey, Gone, Joined, List, New, Part, Piece, Put, Side, Slot, SlotSwap,
+    Sourced, State, Swap, Which, edited, joined, place_of, which_at,
 };
 use crate::overlay::changes::read::{
-    Search, end_of, find, indent_of, line_lead, names, next_byte, read, side_before, side_behind,
+    Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, read, side_before,
+    side_behind,
 };
 use crate::overlay::changes::{NewChange, Place, Refused};
 use crate::overlay::text::{Act, Style, act, name_text, respaced};
@@ -172,16 +173,28 @@ impl Reach {
     }
 }
 
+/// A member that is renamed.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Member {
+    pub object: Which,
+    pub value: Which,
+}
+
 /// What a change does, so that it can be done again.
 #[derive(Debug)]
 pub(super) enum Does {
     Set {
+        /// The way to the value when the change was made. It is only shown: the change stays
+        /// with its value, wherever that is by now.
         path: Box<[PathStep]>,
+        which: Which,
         /// As it is spaced in its place.
         text: Arc<[u8]>,
     },
     Rename {
         path: Box<[PathStep]>,
+        /// `None`: the record itself.
+        which: Option<Member>,
         to: Box<str>,
     },
     Replace {
@@ -257,6 +270,9 @@ pub(super) struct Maker<'a> {
     pub tail: Tail,
     /// The number of the change.
     pub seq: u64,
+    /// The file as it is now. A container that was opened before it has grown reads an older
+    /// and shorter one.
+    pub file: &'a dyn ReadAt,
     pub cancel: &'a Cancel,
 }
 
@@ -274,8 +290,76 @@ struct Text {
     base: Span,
     pieces: Vec<Piece>,
     now: Current,
-    /// The bytes of a new record.
-    own: Option<Arc<[u8]>>,
+    /// A new record itself.
+    own: Option<Arc<New>>,
+}
+
+impl Text {
+    /// The places of the pieces in the text as it looks now.
+    fn shown(&self) -> impl Iterator<Item = (&Piece, Span)> {
+        let (mut now, mut file) = (0, self.base.start);
+        self.pieces.iter().map(move |piece| {
+            let start = now + piece.splice.span.start - file;
+            now = start + piece.splice.text.len() as u64;
+            file = piece.splice.span.end;
+            (piece, Span::new(start, now))
+        })
+    }
+
+    /// The value that starts at `at` in the text as it looks now.
+    fn which(&self, at: u64) -> Option<Which> {
+        if let Some(own) = &self.own {
+            return which_at(&own.parts, at);
+        }
+        let mut in_file = self.base.start + at;
+        for (piece, text) in self.shown() {
+            if at < text.start {
+                break;
+            }
+            if text.contains(at) {
+                let inside = at - text.start;
+                if let Some(put) = &piece.put {
+                    return which_at(&put.parts, inside);
+                }
+                let new = piece.news.iter().find(|new| new.span.contains(inside))?;
+                return which_at(&new.new.parts, inside - new.span.start);
+            }
+            in_file = piece.splice.span.end + (at - text.end);
+        }
+        Some(Which::File(in_file))
+    }
+
+    /// Where a value starts in the text as it looks now. `None`: it is not there.
+    fn place(&self, which: Which) -> Option<u64> {
+        if let Some(own) = &self.own {
+            return place_of(&own.parts, own.text.len() as u64, which);
+        }
+        let of_file = match which {
+            Which::File(at) if at >= self.base.start && at < self.base.end => Some(at),
+            _ => None,
+        };
+        let mut place = of_file.map(|at| at - self.base.start);
+        for (piece, text) in self.shown() {
+            let found = match &piece.put {
+                Some(put) => place_of(&put.parts, text.len(), which),
+                None => piece.news.iter().find_map(|new| {
+                    let inside = place_of(&new.new.parts, new.span.len(), which)?;
+                    Some(new.span.start + inside)
+                }),
+            };
+            if let Some(inside) = found {
+                return Some(text.start + inside);
+            }
+            let span = piece.splice.span;
+            if let Some(at) = of_file
+                && at >= span.start
+            {
+                // It went with the bytes of the piece, or stands behind them.
+                place = (at >= span.end).then(|| text.end + (at - span.end));
+            }
+        }
+        place
+    }
 }
 
 /// What an edit of a record comes to.
@@ -285,6 +369,9 @@ struct Edited {
     /// The new text as it is spaced.
     text: Arc<[u8]>,
     before: Box<str>,
+    /// The value that is another one now.
+    which: Which,
+    member: Option<Member>,
 }
 
 /// The first characters of a text for the list.
@@ -486,7 +573,7 @@ impl Maker<'_> {
             base,
             pieces: Vec::new(),
             now: Current::new(bytes, base, Arc::new([])),
-            own: Some(Arc::clone(&new.text)),
+            own: Some(Arc::clone(new)),
         })
     }
 
@@ -529,10 +616,11 @@ impl Maker<'_> {
         };
         Ok(match change {
             NewChange::Set { path, text } => {
-                let edited = self.set(at, &target, path, Input::Typed(text))?;
+                let edited = self.set(at, &target, path, text)?;
                 edited.map(|edited| {
                     let does = Does::Set {
                         path: path.as_slice().into(),
+                        which: edited.which,
                         text: Arc::clone(&edited.text),
                     };
                     let after = cut_bytes(&edited.text);
@@ -554,6 +642,7 @@ impl Maker<'_> {
                 edited.map(|edited| {
                     let does = Does::Rename {
                         path: path.as_slice().into(),
+                        which: edited.member,
                         to: to.as_str().into(),
                     };
                     // What a member on the screen may be called depends on the whole object.
@@ -575,6 +664,8 @@ impl Maker<'_> {
                     seen: gone.as_ref().map(|gone| gone.seen.clone()),
                     text: Arc::default(),
                     before: Box::default(),
+                    which: Which::File(0),
+                    member: None,
                 };
                 Some(made(reach, Does::Delete { gone }, edited, Box::default()))
             }
@@ -586,11 +677,31 @@ impl Maker<'_> {
         at: &Place,
         target: &Target,
         path: &[PathStep],
-        input: Input<'_>,
+        text: &str,
     ) -> Result<Option<Edited>, Refused> {
-        let text = self.text_of(at, target)?;
-        let found = self.find(&text, path)?;
-        self.put_value(at, target, &text, found.value, true, input)
+        let now = self.text_of(at, target)?;
+        let found = self.find(&now, path)?;
+        self.put_value(at, target, &now, found.value, Input::Typed(text))
+    }
+
+    /// Where a value is now that a change has found when it was made.
+    fn place(text: &Text, which: Which) -> Result<u64, Refused> {
+        // Nobody reads this: the change rests.
+        text.place(which).ok_or_else(|| no_record(String::new()))
+    }
+
+    fn set_again(
+        &self,
+        at: &Place,
+        target: &Target,
+        which: Which,
+        text: &Arc<[u8]>,
+    ) -> Result<Option<Edited>, Refused> {
+        let now = self.text_of(at, target)?;
+        let start = Self::place(&now, which)?;
+        let end = end_of(&now.now, start, u64::MAX, self.cancel)?;
+        let value = Span::new(start, end.ok_or(Error::Changed)?);
+        self.put_value(at, target, &now, value, Input::Spaced(text))
     }
 
     /// The value at a path, which must have a step: a value on the screen is replaced as a
@@ -623,7 +734,7 @@ impl Maker<'_> {
     ) -> Result<Option<Edited>, Refused> {
         let text = self.text_of(at, target)?;
         let whole = Span::new(0, text.now.size());
-        self.put_value(at, target, &text, whole, false, input)
+        self.put_value(at, target, &text, whole, input)
     }
 
     /// Puts a new text in the place of a value of a record, or of all of it.
@@ -633,7 +744,6 @@ impl Maker<'_> {
         target: &Target,
         text: &Text,
         value: Span,
-        is_valid: bool,
         input: Input<'_>,
     ) -> Result<Option<Edited>, Refused> {
         let new = match input {
@@ -643,32 +753,29 @@ impl Maker<'_> {
                 respaced(typed, &style).map_err(Refused::NotJson)?.into()
             }
         };
-        let whole = Splice {
-            span: value,
-            text: Arc::clone(&new),
-        };
         let old = if value.len() <= TESTED_RECORD_MAX_BYTES {
             Some(read(&text.now, value, self.cancel)?)
         } else {
             None
         };
-        let edits = match &old {
-            Some(old) if is_valid || validate(old).is_ok() => {
-                let path = FieldPath::default();
-                let mut splices = act(old, &path, Act::Set(&new), self.cancel)?;
-                for splice in &mut splices {
-                    splice.span = splice.span.moved(value.start);
-                    splice.text = Arc::clone(&new);
-                }
-                splices
+        // Where the value lies in the old text. A broken one is another text in any case, and
+        // so is one that is not read, because it is too large.
+        let valid = old.as_ref().and_then(|old| validate(old).ok());
+        let value_now = valid.map_or(value, |valid| valid.span.moved(value.start));
+        if let (Some(old), Some(_), Input::Typed(_)) = (&old, valid, input) {
+            let splices = act(old, &FieldPath::default(), Act::Set(&new), self.cancel)?;
+            if splices.is_empty() {
+                return Ok(None);
             }
-            // A broken one is another text in any case. One that is not read is so large
-            // that the new one cannot be the same.
-            _ => vec![whole],
-        };
-        if edits.is_empty() {
-            return Ok(None);
         }
+        // A change that is made again brings its text also when only the spacing is another
+        // one: later changes can belong to it.
+        let edits = [Splice {
+            span: value_now,
+            text: Arc::clone(&new),
+        }];
+        let which = text.which(value_now.start);
+        let which = which.unwrap_or(Which::File(text.base.start));
         let before = match &old {
             Some(old) => cut_bytes(old),
             None => cut_bytes(&read(
@@ -677,10 +784,13 @@ impl Maker<'_> {
                 self.cancel,
             )?),
         };
-        let (difference, seen) = self.join(at, target, text, &edits)?;
+        let brought = Part::whole(self.seq, Some(which));
+        let (difference, seen) = self.join(target, text, &edits, brought)?;
         Ok(Some(Edited {
             difference,
             seen,
+            which,
+            member: None,
             text: new,
             before,
         }))
@@ -693,23 +803,65 @@ impl Maker<'_> {
         path: &[PathStep],
         to: &str,
     ) -> Result<Option<Edited>, Refused> {
-        let (text, owner, from) = match (path.last(), target) {
-            (Some(PathStep::Key(name)), _) => {
-                let text = self.text_of(at, target)?;
-                let found = self.find(&text, path)?;
-                (text, found.owner.unwrap_or(0), name.clone())
-            }
-            // The member on the screen: all of its object is asked for the names.
-            (None, Target::File { key: Some(key), .. }) => {
-                let object = at.container.extent().span;
-                (self.file_text(at, object), 0, self.name_of(at, *key)?)
-            }
-            _ => return Err(no_record("[]".to_owned())),
+        let Some(last) = path.last() else {
+            return self.rename_record(at, target, to);
         };
+        let text = self.text_of(at, target)?;
+        let found = self.find(&text, path)?;
+        let (PathStep::Key(from), Some(owner)) = (last, found.owner) else {
+            return Err(no_record("[]".to_owned()));
+        };
+        let which = |at| text.which(at).ok_or(Error::Fault);
+        let member = Member {
+            object: which(owner)?,
+            value: which(found.value.start)?,
+        };
+        self.rename_all(target, &text, (owner, Some(member)), (from, to))
+    }
+
+    /// The member on the screen: all of its object is asked for the names.
+    fn rename_record(
+        &self,
+        at: &Place,
+        target: &Target,
+        to: &str,
+    ) -> Result<Option<Edited>, Refused> {
+        let Target::File { key: Some(key), .. } = target else {
+            return Err(no_record("[]".to_owned()));
+        };
+        let text = self.file_text(at, at.container.extent().span);
+        let from = self.name_of(at, *key)?;
+        self.rename_all(target, &text, (0, None), (&from, to))
+    }
+
+    fn rename_again(
+        &self,
+        at: &Place,
+        target: &Target,
+        member: Member,
+        to: &str,
+    ) -> Result<Option<Edited>, Refused> {
+        let text = self.text_of(at, target)?;
+        let owner = Self::place(&text, member.object)?;
+        let value = Self::place(&text, member.value)?;
+        let name = name_before(&text.now, owner, value, self.cancel)?;
+        let name = name.ok_or_else(|| no_record(to.to_owned()))?;
+        let from = decode_string(&read(&text.now, name, self.cancel)?).into_owned();
+        self.rename_all(target, &text, (owner, Some(member)), (&from, to))
+    }
+
+    /// All members of the object at `owner` with one name get another one.
+    fn rename_all(
+        &self,
+        target: &Target,
+        text: &Text,
+        (owner, member): (u64, Option<Member>),
+        (from, to): (&str, &str),
+    ) -> Result<Option<Edited>, Refused> {
         if from == to {
             return Ok(None);
         }
-        let names = names(&text.now, owner, &from, to, self.cancel)?;
+        let names = names(&text.now, owner, from, to, self.cancel)?;
         if names.is_taken {
             return Err(Refused::NameTaken);
         }
@@ -718,7 +870,7 @@ impl Maker<'_> {
         // Above this size a path means the first of doubled names, so `act` is not asked.
         // What it does is known: all members with the old name get the new one.
         let edits = if names.is_whole && object.len() <= NESTED_INDEX_ABOVE_BYTES {
-            let path = FieldPath(vec![FieldStep::Key(from.clone())]);
+            let path = FieldPath(vec![FieldStep::Key(from.to_owned())]);
             let object_text = read(&text.now, object, self.cancel)?;
             let mut splices = act(&object_text, &path, Act::Rename(to), self.cancel)?;
             for splice in &mut splices {
@@ -732,12 +884,15 @@ impl Maker<'_> {
             };
             names.old.iter().map(splice).collect()
         };
-        let (difference, seen) = self.join(at, target, &text, &edits)?;
+        let brought = Part::whole(self.seq, None);
+        let (difference, seen) = self.join(target, text, &edits, brought)?;
         Ok(Some(Edited {
             difference,
             seen,
             text: new,
-            before: cut(&from),
+            before: cut(from),
+            which: Which::File(0),
+            member,
         }))
     }
 
@@ -750,40 +905,37 @@ impl Maker<'_> {
         Ok(decode_string(&literal).into_owned())
     }
 
-    /// Takes edits of the text into what is pending.
+    /// Takes edits of the text into what is pending. All of them put in what is `brought`.
     fn join(
         &self,
-        at: &Place,
         target: &Target,
         text: &Text,
         edits: &[Splice],
+        brought: Part,
     ) -> Result<(Difference, Option<Seen>), Refused> {
         if let (Some(own), Target::New { gap, sequence }) = (&text.own, target) {
-            let new = spliced(own, edits);
-            return Ok((self.with_text(*gap, *sequence, new.into())?, None));
+            let new = edited(own, edits, brought);
+            return Ok((self.with_text(*gap, *sequence, new)?, None));
         }
-        let Joined { puts, news } = joined(text.base, &text.pieces, edits);
-        let file = at.container.bytes();
+        let Joined { puts, news } = joined(text.base, &text.pieces, edits, brought);
         let mut all = Swaps::default();
         let mut first = None;
-        for (hull, text) in puts {
+        for (hull, (text, parts)) in puts {
             let taken = self.state.taken_by(&hull);
-            let seen = self.seen_of(&*file, &taken, hull.span)?;
+            let seen = self.seen_of(&taken, hull.span)?;
             first.get_or_insert_with(|| seen.clone());
             all.add(taken);
             all.puts_put.push(Arc::new(Put {
                 span: hull.span,
                 text,
+                parts,
                 seq: self.seq,
                 seen,
                 tail: self.tail.holds(hull.span.start),
             }));
         }
         for (part, edits) in news {
-            let Some((_, _, new)) = self.slot(part.gap, part.sequence) else {
-                return Err(Error::Fault.into());
-            };
-            let new = spliced(&new.text, &edits).into();
+            let new = edited(&part.new, &edits, brought);
             all.add(self.with_text(part.gap, part.sequence, new)?);
         }
         Ok((all.difference(), first))
@@ -791,16 +943,16 @@ impl Maker<'_> {
 
     /// The bytes around a new text that takes the place of all in `taken`. Those of what
     /// goes are compared first: nobody looks at them any more.
-    fn seen_of(&self, file: &dyn ReadAt, taken: &Difference, span: Span) -> Result<Seen, Error> {
+    fn seen_of(&self, taken: &Difference, span: Span) -> Result<Seen, Error> {
         if let Difference::Parts { puts, gone, slots } = taken {
             let of_puts = puts.out.iter().map(|put| &put.seen);
             let of_gone = gone.out.iter().map(|gone| &gone.seen);
             let of_slots = slots.iter().map(|slots| &slots.gap.seen);
             for seen in of_puts.chain(of_gone).chain(of_slots) {
-                seen.check(file, self.cancel)?;
+                seen.check(self.file, self.cancel)?;
             }
         }
-        Seen::around(file, span, self.cancel)
+        Seen::around(self.file, span, self.cancel)
     }
 
     /// A new record gets another text.
@@ -808,10 +960,11 @@ impl Maker<'_> {
         &self,
         gap: GapKey,
         sequence: u64,
-        text: Arc<[u8]>,
+        (text, parts): Sourced,
     ) -> Result<Difference, Refused> {
         let new = New {
             text,
+            parts,
             seq: self.seq,
         };
         self.with_new(gap, sequence, Some(Arc::new(new)))
@@ -972,7 +1125,7 @@ impl Maker<'_> {
             before,
             after,
             seq: self.seq,
-            seen: Seen::around(&*file, span, self.cancel)?,
+            seen: Seen::around(self.file, span, self.cancel)?,
             tail: self.tail.holds(*start),
         })))
     }
@@ -1063,7 +1216,7 @@ impl Maker<'_> {
                 match original.own {
                     Some(own) => {
                         is_text_shared = true;
-                        own
+                        Arc::clone(&own.text)
                     }
                     None => {
                         let whole = Span::new(0, original.now.size());
@@ -1080,6 +1233,7 @@ impl Maker<'_> {
         };
         let new = New {
             text: Arc::clone(&text),
+            parts: [Part::whole(self.seq, None)].into(),
             seq: self.seq,
         };
         let difference = Difference::of_slots(SlotSwap {
@@ -1180,7 +1334,7 @@ impl Maker<'_> {
         if let Some(group) = self.state.groups.get(key) {
             return Ok(Arc::clone(&group.gap));
         }
-        let (list, file) = (list_of(at), at.container.bytes());
+        let list = list_of(at);
         let mut gap = Gap {
             at: text.end,
             list,
@@ -1191,7 +1345,7 @@ impl Maker<'_> {
             comma: Box::default(),
             space: Box::default(),
             lead: None,
-            seen: Seen::around(&*file, Span::new(text.end, text.end), self.cancel)?,
+            seen: Seen::around(self.file, Span::new(text.end, text.end), self.cancel)?,
             tail: self.tail.holds(start),
         };
         if !self.has_lines(list) {
@@ -1232,7 +1386,7 @@ impl Maker<'_> {
             comma: Box::default(),
             space: Box::default(),
             lead: None,
-            seen: Seen::around(&*file, Span::new(inside, inside), self.cancel)?,
+            seen: Seen::around(self.file, Span::new(inside, inside), self.cancel)?,
             tail: list.and_then(|start| self.tail.holds(start)),
         };
         if !self.has_lines(list) {
@@ -1265,15 +1419,16 @@ impl Maker<'_> {
             self.check_target(target)?;
         }
         let edited = match (&change.does, &change.target) {
-            (Does::Set { path, text }, Some(target)) => {
-                self.set(&change.at, target, path, Input::Spaced(text))?
+            (Does::Set { which, text, .. }, Some(target)) => {
+                self.set_again(&change.at, target, *which, text)?
             }
             (Does::Replace { text }, Some(target)) => {
                 self.replace(&change.at, target, Input::Spaced(text))?
             }
-            (Does::Rename { path, to }, Some(target)) => {
-                self.rename(&change.at, target, path, to)?
-            }
+            (Does::Rename { which, to, .. }, Some(target)) => match which {
+                Some(member) => self.rename_again(&change.at, target, *member, to)?,
+                None => self.rename_record(&change.at, target, to)?,
+            },
             (Does::Delete { gone }, Some(target)) => {
                 return self.delete(target, gone.as_ref()).map(Some);
             }
@@ -1286,8 +1441,8 @@ impl Maker<'_> {
                 },
                 _,
             ) => {
-                let text = Arc::clone(text);
-                return self.with_text(gap.key(), *sequence, text).map(Some);
+                let new = (Arc::clone(text), [Part::whole(self.seq, None)].into());
+                return self.with_text(gap.key(), *sequence, new).map(Some);
             }
             (_, None) => return Err(Error::Fault.into()),
         };

@@ -28,9 +28,15 @@ impl Chance {
     }
 }
 
+/// Which value it is, whatever the way to it: the text that brought it, 0 for the file or the
+/// number of a change, and its place among the values there. A value that takes the place of
+/// another one goes on being that one.
+pub type Which = (u64, u64);
+
 /// A value, or a line that is none.
 #[derive(Clone, Debug)]
 pub struct Node {
+    pub which: Which,
     /// Where it starts in the file. `None`: it came with a change.
     pub start: Option<u64>,
     /// What stands before it in a line, and behind it.
@@ -230,8 +236,14 @@ impl Node {
     }
 
     /// Reads a valid text. `base` is where it starts in the file.
-    pub fn read(text: &str, base: Option<u64>) -> Self {
-        let mut reader = Reader { text, at: 0, base };
+    pub fn read(text: &str, base: Option<u64>, source: u64) -> Self {
+        let mut reader = Reader {
+            text,
+            at: 0,
+            base,
+            source,
+            count: 0,
+        };
         let before = reader.space();
         let mut node = reader.value();
         node.beside = (before, reader.space());
@@ -242,9 +254,10 @@ impl Node {
     /// A line, whatever it holds.
     fn line(text: &str, base: u64) -> Self {
         if validate(text.as_bytes()).is_ok() {
-            return Self::read(text, Some(base));
+            return Self::read(text, Some(base), 0);
         }
         Self {
+            which: (0, base),
             start: Some(base),
             beside: Default::default(),
             body: Body::Plain(text.to_owned()),
@@ -272,6 +285,26 @@ impl Node {
         }
     }
 
+    /// The value itself, if it is there.
+    fn find(&mut self, which: Which) -> Option<&mut Self> {
+        if self.which == which {
+            return Some(self);
+        }
+        let mut all = self.children_mut()?.all.iter_mut();
+        all.find_map(|child| child.is_shown().then(|| child.node.find(which))?)
+    }
+
+    /// The object in which it is a member.
+    fn owner_of(&mut self, which: Which) -> Option<&mut Children> {
+        let children = self.children_mut()?;
+        let is_it = |child: &Child| child.is_shown() && child.node.which == which;
+        if children.is_object && children.all.iter().any(is_it) {
+            return Some(children);
+        }
+        let mut all = children.all.iter_mut();
+        all.find_map(|child| child.is_shown().then(|| child.node.owner_of(which))?)
+    }
+
     /// The value that a path leads to.
     fn follow(&mut self, path: &[PathStep]) -> Option<&mut Self> {
         let Some((step, rest)) = path.split_first() else {
@@ -295,6 +328,9 @@ struct Reader<'t> {
     text: &'t str,
     at: usize,
     base: Option<u64>,
+    source: u64,
+    /// Values that have started.
+    count: u64,
 }
 
 impl Reader<'_> {
@@ -324,9 +360,12 @@ impl Reader<'_> {
 
     fn value(&mut self) -> Node {
         let start = self.start();
+        let which = (self.source, start.unwrap_or(self.count));
+        self.count += 1;
         let is_object = self.text[self.at..].starts_with('{');
         if !is_object && !self.text[self.at..].starts_with('[') {
             return Node {
+                which,
                 start,
                 beside: Default::default(),
                 body: Body::Plain(self.plain()),
@@ -365,6 +404,7 @@ impl Reader<'_> {
         };
         self.at += 1;
         Node {
+            which,
             start,
             beside: Default::default(),
             body: Body::List(Children {
@@ -400,10 +440,23 @@ pub enum Doing {
 
 #[derive(Clone, Debug)]
 pub struct Change {
+    /// The value that a path led to when the change was made.
+    pub which: Option<Which>,
     pub seq: u64,
     pub list: List,
     pub record: Option<Id>,
     pub doing: Doing,
+}
+
+/// How a change is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    First,
+    /// On top of other changes than at first. A path is not followed again: a change belongs
+    /// to the value that it has changed.
+    Again,
+    /// Only the place of its record.
+    Reverted,
 }
 
 /// Why a change does nothing.
@@ -455,7 +508,7 @@ impl Model {
     }
 
     pub fn document(text: &str) -> Self {
-        let Body::List(root) = Node::read(text, Some(0)).body else {
+        let Body::List(root) = Node::read(text, Some(0), 0).body else {
             panic!("the root is a list or an object");
         };
         Self {
@@ -540,9 +593,9 @@ impl Model {
         }
     }
 
-    /// Makes a change, or says why not. A change that is `reverted` only leaves the place of
-    /// its record.
-    pub fn make(&mut self, change: &Change, is_reverted: bool) -> Result<(), Not> {
+    /// Makes a change, or says why not. The answer is the value to which its path leads.
+    pub fn make(&mut self, change: &Change, how: How) -> Result<Option<Which>, Not> {
+        let is_reverted = how == How::Reverted;
         let has_lines = change.list.is_none() && self.has_lines;
         let is_deleted = self.list(change.list).ok_or(Not::ListGone)?.1;
         if is_deleted && !is_reverted {
@@ -582,14 +635,14 @@ impl Model {
                 }
                 (*number, text)
             }
-            _ => return Self::edit(list, place.ok_or(Not::NoRecord)?, &change.doing),
+            _ => return Self::edit(list, place.ok_or(Not::NoRecord)?, change, how),
         };
         let comma = if has_lines {
             String::new()
         } else {
             list.comma(place)
         };
-        let node = Node::read(&text, None);
+        let node = Node::read(&text, None, change.seq);
         let new = Child {
             start: None,
             before: comma,
@@ -603,55 +656,69 @@ impl Model {
             },
         };
         list.all.insert(place.map_or(0, |place| place + 1), new);
-        Ok(())
+        Ok(None)
     }
 
-    fn edit(list: &mut Children, place: usize, doing: &Doing) -> Result<(), Not> {
+    fn edit(
+        list: &mut Children,
+        place: usize,
+        change: &Change,
+        how: How,
+    ) -> Result<Option<Which>, Not> {
         if list.all[place].state == State::Deleted {
             return Err(Not::Deleted);
         }
-        if let (Doing::Rename(path, to), true) = (doing, list.is_object)
+        if let (Doing::Rename(path, to), true) = (&change.doing, list.is_object)
             && path.is_empty()
         {
             let from = list.all[place].name().ok_or(Not::NoRecord)?;
-            return rename(list, &from, to);
+            rename(list, &from, to)?;
+            return Ok(None);
         }
         let child = &mut list.all[place];
         let is_valid = validate(child.node.text().as_bytes()).is_ok();
         let put = |node: &mut Node, text: &str, is_valid: bool| {
-            if is_valid && is_same_but_for_space(node.text().as_bytes(), text.as_bytes()) {
+            let is_same =
+                is_valid && is_same_but_for_space(node.text().as_bytes(), text.as_bytes());
+            if is_same && how == How::First {
                 return Err(Not::Same);
             }
-            // What stands beside the value in its line stays.
+            // What stands beside the value in its line stays, and it goes on being that value.
             let beside = std::mem::take(&mut node.beside);
-            *node = Node::read(text, None);
+            let which = node.which;
+            *node = Node::read(text, None, change.seq);
+            node.which = which;
             if is_valid {
                 node.beside = beside;
             }
-            Ok(())
+            Ok(Some(which))
         };
-        match doing {
+        // The value that is changed, or the member whose name is.
+        let mut value = |path: &[PathStep]| {
+            if how == How::Again {
+                return change.which.ok_or(Not::NoRecord);
+            }
+            if path.is_empty() {
+                return Err(Not::NoRecord);
+            }
+            if !is_valid {
+                return Err(Not::Broken);
+            }
+            Ok(child.node.follow(path).ok_or(Not::NoRecord)?.which)
+        };
+        match &change.doing {
             Doing::Set(path, text) => {
-                if path.is_empty() {
-                    return Err(Not::NoRecord);
-                }
-                if !is_valid {
-                    return Err(Not::Broken);
-                }
-                let node = child.node.follow(path).ok_or(Not::NoRecord)?;
-                put(node, text, true)
+                let which = value(path)?;
+                put(child.node.find(which).ok_or(Not::NoRecord)?, text, true)
             }
             Doing::Rename(path, to) => {
-                let (last, owner) = path.split_last().ok_or(Not::NoRecord)?;
-                if !is_valid {
-                    return Err(Not::Broken);
-                }
-                let PathStep::Key(from) = last else {
-                    return Err(Not::NoRecord);
-                };
-                child.node.follow(path).ok_or(Not::NoRecord)?;
-                let owner = child.node.follow(owner).ok_or(Not::NoRecord)?;
-                rename(owner.children_mut().ok_or(Not::NoRecord)?, from, to)
+                let which = value(path)?;
+                let owner = child.node.owner_of(which).ok_or(Not::NoRecord)?;
+                let mut all = owner.all.iter();
+                let from = all.find(|child| child.node.which == which);
+                let from = from.and_then(Child::name).ok_or(Not::NoRecord)?;
+                rename(owner, &from, to)?;
+                Ok(Some(which))
             }
             Doing::Replace(text) => put(&mut child.node, text, is_valid),
             _ => {
@@ -659,7 +726,7 @@ impl Model {
                     State::New(number) => State::Ghost(number),
                     _ => State::Deleted,
                 };
-                Ok(())
+                Ok(None)
             }
         }
     }
@@ -700,12 +767,13 @@ pub struct Steps {
 impl Steps {
     /// The file with all changes, from the first one on. Those without a target rest.
     pub fn over(&self, file: &Model) -> Model {
-        let mut all: Vec<(&Change, bool)> = self.changes.iter().map(|one| (one, false)).collect();
-        all.extend(self.reverted.iter().map(|one| (one, true)));
+        let mut all: Vec<(&Change, How)> =
+            self.changes.iter().map(|one| (one, How::Again)).collect();
+        all.extend(self.reverted.iter().map(|one| (one, How::Reverted)));
         all.sort_by_key(|(change, _)| change.seq);
         let mut model = file.clone();
-        for (change, is_reverted) in all {
-            let _ = model.make(change, is_reverted);
+        for (change, how) in all {
+            let _ = model.make(change, how);
         }
         model
     }

@@ -831,6 +831,7 @@ mod tests {
                 Arc::new(Put {
                     span: Span::new(1 + 2 * at, 2 + 2 * at),
                     text: Arc::clone(&text),
+                    parts: Box::default(),
                     seq: 1,
                     seen: Seen {
                         span: Span::default(),

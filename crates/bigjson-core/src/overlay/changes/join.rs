@@ -19,12 +19,112 @@ use crate::span::Span;
 /// The container that a record lies in: where its value starts. `None` is the file itself.
 pub(super) type List = Option<u64>;
 
+/// Which value it is, whatever the way to it is by now: where its first byte came from. A
+/// value that takes the place of another one goes on being that one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Which {
+    /// It starts there in the file.
+    File(u64),
+    /// It starts there in the text that the change with this number has brought.
+    Text { seq: u64, at: u64 },
+}
+
+/// A run of bytes in a new text that came with one change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Part {
+    /// Where it starts in the new text. It ends where the next one starts.
+    pub start: u64,
+    pub seq: u64,
+    /// Where it starts in the text of that change.
+    pub from: u64,
+    /// The value that the text of the change took the place of, if this is its beginning.
+    pub replaced: Option<Which>,
+}
+
+impl Part {
+    /// The text of a change as it brought it.
+    pub fn whole(seq: u64, replaced: Option<Which>) -> Self {
+        Self {
+            start: 0,
+            seq,
+            from: 0,
+            replaced,
+        }
+    }
+}
+
+/// A new text with its parts.
+pub(super) type Sourced = (Arc<[u8]>, Box<[Part]>);
+
+/// The value that starts at `at` in a text of these parts.
+pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Which> {
+    let index = parts
+        .partition_point(|part| part.start <= at)
+        .checked_sub(1)?;
+    let part = parts[index];
+    let inside = at - part.start;
+    Some(match part.replaced {
+        Some(which) if inside == 0 => which,
+        _ => Which::Text {
+            seq: part.seq,
+            at: part.from + inside,
+        },
+    })
+}
+
+/// Where a value starts in a text of these parts, which has so many bytes.
+pub(super) fn place_of(parts: &[Part], size: u64, which: Which) -> Option<u64> {
+    let ends = parts.iter().skip(1).map(|next| next.start).chain([size]);
+    parts.iter().zip(ends).find_map(|(part, end)| {
+        if part.replaced == Some(which) {
+            return Some(part.start);
+        }
+        let Which::Text { seq, at } = which else {
+            return None;
+        };
+        let inside = at.checked_sub(part.from)?;
+        (part.seq == seq && inside < end - part.start).then_some(part.start + inside)
+    })
+}
+
+/// A text that is put together of others, with what came from where.
+#[derive(Default)]
+struct Pieced {
+    text: Vec<u8>,
+    parts: Vec<Part>,
+}
+
+impl Pieced {
+    /// Adds the bytes of `span` of a text.
+    fn add(&mut self, text: &[u8], parts: &[Part], span: Span) {
+        if span.is_empty() {
+            return;
+        }
+        let start = self.text.len() as u64;
+        let first = parts.partition_point(|part| part.start <= span.start);
+        for part in &parts[first.saturating_sub(1)..] {
+            if part.start >= span.end {
+                break;
+            }
+            let cut = span.start.saturating_sub(part.start);
+            self.parts.push(Part {
+                start: start + (part.start + cut - span.start),
+                seq: part.seq,
+                from: part.from + cut,
+                replaced: part.replaced.filter(|_| cut == 0),
+            });
+        }
+        self.text.extend_from_slice(&text[span.range()]);
+    }
+}
+
 /// A new text in the place of a value or of a name.
 #[derive(Debug)]
 pub(super) struct Put {
     /// The bytes of the file that go. It is empty only for a line without a byte.
     pub span: Span,
     pub text: Arc<[u8]>,
+    pub parts: Box<[Part]>,
     /// The last change that made it.
     pub seq: u64,
     pub seen: Seen,
@@ -83,6 +183,7 @@ pub(super) struct Gap {
 #[derive(Debug)]
 pub(super) struct New {
     pub text: Arc<[u8]>,
+    pub parts: Box<[Part]>,
     /// The last change that made it.
     pub seq: u64,
 }
@@ -263,8 +364,8 @@ pub(super) struct Piece {
     pub splice: Splice,
     /// The new records in its text.
     pub news: Vec<NewPart>,
-    /// Records go or come in it. Otherwise it is a [`Put`].
-    pub is_run: bool,
+    /// `None`: records go or come in it.
+    pub put: Option<Arc<Put>>,
 }
 
 /// A new record in the text of a [`Piece`].
@@ -272,6 +373,7 @@ pub(super) struct Piece {
 pub(super) struct NewPart {
     pub gap: GapKey,
     pub sequence: u64,
+    pub new: Arc<New>,
     /// Counts from the start of the text.
     pub span: Span,
 }
@@ -383,7 +485,7 @@ impl State {
                         text: Arc::clone(&put.text),
                     },
                     news: Vec::new(),
-                    is_run: false,
+                    put: Some(Arc::clone(put)),
                 });
             } else {
                 break;
@@ -617,7 +719,7 @@ impl<'s> Run<'s> {
                 text: news.text.into(),
             },
             news: news.parts,
-            is_run: true,
+            put: None,
         }
     }
 }
@@ -650,6 +752,7 @@ impl NewText {
                 self.parts.push(NewPart {
                     gap: group.gap.key(),
                     sequence,
+                    new: Arc::clone(new),
                     span: Span::new(start, self.text.len() as u64),
                 });
                 if commas == Commas::Behind {
@@ -674,7 +777,7 @@ pub(super) struct Hull {
 #[derive(Debug, Default)]
 pub(super) struct Joined {
     /// In order. Each takes the place of everything inside of its span.
-    pub puts: Vec<(Hull, Arc<[u8]>)>,
+    pub puts: Vec<(Hull, Sourced)>,
     /// Edits of new records, in the bytes of their own texts.
     pub news: Vec<(NewPart, Vec<Splice>)>,
 }
@@ -692,7 +795,7 @@ impl Shown<'_> {
         // Two texts that are put in at one place are one.
         let is_at_same_place = edit.is_empty()
             && self.piece.splice.span.is_empty()
-            && !self.piece.is_run
+            && self.piece.put.is_some()
             && (edit.start == self.text.start || edit.start == self.text.end);
         is_at_same_place || edit.start < self.text.end && self.text.start < edit.end
     }
@@ -708,8 +811,8 @@ impl Shown<'_> {
 
 /// Joins edits with what is there. `pieces` are those of the part of the file at `base`,
 /// and the edits count in the text that these make of it. They are in order and do not
-/// overlap.
-pub(super) fn joined(base: Span, pieces: &[Piece], edits: &[Splice]) -> Joined {
+/// overlap. All of them put in the text of one change, which is `brought`.
+pub(super) fn joined(base: Span, pieces: &[Piece], edits: &[Splice], brought: Part) -> Joined {
     let mut size = 0;
     let mut at = base.start;
     let shown: Vec<Shown<'_>> = pieces
@@ -744,7 +847,7 @@ pub(super) fn joined(base: Span, pieces: &[Piece], edits: &[Splice]) -> Joined {
         }
         let (together, rest) = edits.split_at(count);
         edits = rest;
-        join_some(base, &shown, from..to, together, &mut all);
+        join_some(base, &shown, from..to, (together, brought), &mut all);
     }
     all
 }
@@ -753,7 +856,7 @@ fn join_some(
     base: Span,
     shown: &[Shown<'_>],
     met: std::ops::Range<usize>,
-    edits: &[Splice],
+    (edits, brought): (&[Splice], Part),
     all: &mut Joined,
 ) {
     let (Some(first), Some(last)) = (edits.first(), edits.last()) else {
@@ -775,7 +878,8 @@ fn join_some(
             takes_start: false,
             takes_end: false,
         };
-        all.puts.push((hull, Arc::clone(&first.text)));
+        all.puts
+            .push((hull, (Arc::clone(&first.text), [brought].into())));
         return;
     };
     if let [one] = pieces {
@@ -811,48 +915,51 @@ fn join_some(
             last_met.piece.splice.span.end
         },
     );
-    let text = if first.span == Span::new(start, end) {
-        Arc::clone(&first.text)
+    let (text, parts) = if first.span == Span::new(start, end) {
+        (Arc::clone(&first.text), [brought].into())
     } else {
-        let mut text = Vec::new();
-        let stays = |part: Span, text: &mut Vec<u8>| {
+        let mut all = Pieced::default();
+        let stays = |part: Span, all: &mut Pieced| {
             for one in pieces {
                 let start = part.start.max(one.text.start);
                 let end = part.end.min(one.text.end);
                 if start < end {
                     let inside = Span::new(start - one.text.start, end - one.text.start);
-                    text.extend_from_slice(&one.piece.splice.text[inside.range()]);
+                    // Commas come with no change, and no number of one is 0.
+                    let of_run = [Part::whole(0, None)];
+                    let parts = one.piece.put.as_ref().map_or(&of_run[..], |put| &put.parts);
+                    all.add(&one.piece.splice.text, parts, inside);
                 }
             }
         };
         let mut at = start;
         for edit in edits {
-            stays(Span::new(at, edit.span.start), &mut text);
-            text.extend_from_slice(&edit.text);
+            stays(Span::new(at, edit.span.start), &mut all);
+            all.add(&edit.text, &[brought], Span::new(0, edit.text.len() as u64));
             at = edit.span.end;
         }
-        stays(Span::new(at, end), &mut text);
-        text.into()
+        stays(Span::new(at, end), &mut all);
+        (all.text.into(), all.parts.into())
     };
     let hull = Hull {
         span,
         takes_start: first_met.piece.splice.span == Span::new(span.start, span.start),
         takes_end: last_met.piece.splice.span == Span::new(span.end, span.end),
     };
-    all.puts.push((hull, text));
+    all.puts.push((hull, (text, parts)));
 }
 
-/// A text with splices that count in it.
-pub(super) fn spliced(text: &[u8], splices: &[Splice]) -> Vec<u8> {
-    let (mut new, mut at) = (Vec::with_capacity(text.len()), 0);
-    for splice in splices {
-        let span = splice.span.range();
-        new.extend_from_slice(&text[at..span.start]);
-        new.extend_from_slice(&splice.text);
-        at = span.end;
+/// The text of a new record after edits that count in it. See [`joined`].
+pub(super) fn edited(new: &New, edits: &[Splice], brought: Part) -> Sourced {
+    let mut all = Pieced::default();
+    let mut at = 0;
+    for edit in edits {
+        all.add(&new.text, &new.parts, Span::new(at, edit.span.start));
+        all.add(&edit.text, &[brought], Span::new(0, edit.text.len() as u64));
+        at = edit.span.end;
     }
-    new.extend_from_slice(&text[at..]);
-    new
+    all.add(&new.text, &new.parts, Span::new(at, new.text.len() as u64));
+    (all.text.into(), all.parts.into())
 }
 
 #[cfg(test)]
@@ -866,18 +973,29 @@ mod tests {
         }
     }
 
-    fn put(span: Span, text: &Arc<[u8]>) -> Arc<Put> {
+    fn put(span: Span, text: &Arc<[u8]>, parts: &[Part]) -> Arc<Put> {
         Arc::new(Put {
             span,
             text: Arc::clone(text),
+            parts: parts.into(),
             seq: 1,
             seen: seen(),
             tail: None,
         })
     }
 
+    /// A list with splices that count in it.
+    fn spliced<T: Clone>(list: &[T], splices: &[(Span, Vec<T>)]) -> Vec<T> {
+        let mut new = list.to_vec();
+        for (span, items) in splices.iter().rev() {
+            new.splice(span.range(), items.iter().cloned());
+        }
+        new
+    }
+
     /// Edits of any part of a text, one step after the other, and more than one in a step:
-    /// the splices of the first text always make what a plain string becomes.
+    /// the splices of the first text always make what a plain string becomes. Each byte knows
+    /// from where it came, and is found again by that.
     #[test]
     fn joined_edits_are_those_of_a_string() {
         let mut state = 5_u64;
@@ -892,7 +1010,11 @@ mod tests {
             let file: Vec<u8> = (0..next(20)).map(|n| b'a' + n as u8).collect();
             let start = next(file.len() as u64 + 1);
             let base = Span::new(start, start + next(file.len() as u64 - start + 1));
-            let mut plain = file[base.range()].to_vec();
+            // Each byte with its origin.
+            let of_file: Vec<(u8, Which)> = (base.start..base.end)
+                .map(|at| (file[at as usize], Which::File(at)))
+                .collect();
+            let mut plain = of_file.clone();
             let mut state = State::default();
             for step in 0..1 + next(6) {
                 let (mut edits, mut at) = (Vec::new(), 0);
@@ -914,28 +1036,44 @@ mod tests {
                     }
                 }
                 let pieces = state.pieces(base, u64::MAX);
-                let joined = joined(base, &pieces, &edits);
+                let brought = Part::whole(step + 1, None);
+                let joined = joined(base, &pieces, &edits, brought);
                 assert!(joined.news.is_empty());
                 met += usize::from(!pieces.is_empty() && joined.puts.len() < edits.len());
-                for (hull, text) in &joined.puts {
+                for (hull, (text, parts)) in &joined.puts {
                     let Difference::Parts { puts, .. } = state.taken_by(hull) else {
                         panic!("a part of it goes");
                     };
-                    state.puts = state.puts.with(&puts.out, &[put(hull.span, text)]);
+                    state.puts = state.puts.with(&puts.out, &[put(hull.span, text, parts)]);
                 }
+                let brought_by = |splice: &Splice| {
+                    let bytes = (0..).zip(&*splice.text);
+                    let bytes = bytes.map(|(at, byte)| (*byte, Which::Text { seq: step + 1, at }));
+                    (splice.span, bytes.collect())
+                };
+                let edits: Vec<_> = edits.iter().map(brought_by).collect();
                 plain = spliced(&plain, &edits);
                 let pieces = state.pieces(base, u64::MAX);
-                let splices: Vec<Splice> = pieces.into_iter().map(|one| one.splice).collect();
                 assert!(
-                    splices
+                    pieces
                         .windows(2)
-                        .all(|two| two[0].span.end <= two[1].span.start)
+                        .all(|two| two[0].splice.span.end <= two[1].splice.span.start)
                 );
-                let all = splices.iter().map(|splice| Splice {
-                    span: Span::new(splice.span.start - start, splice.span.end - start),
-                    text: Arc::clone(&splice.text),
+                let all = pieces.iter().map(|piece| {
+                    let Splice { span, text } = &piece.splice;
+                    let parts = &piece.put.as_ref().expect("no record goes or comes").parts;
+                    let size = text.len() as u64;
+                    let bytes = (0..size).map(|at| {
+                        let which = which_at(parts, at).expect("a part holds it");
+                        // The same text can be there more than once, and then it is the first.
+                        let place = place_of(parts, size, which).expect("it is there");
+                        assert_eq!(which_at(parts, place), Some(which));
+                        (text[at as usize], which)
+                    });
+                    let span = Span::new(span.start - start, span.end - start);
+                    (span, bytes.collect())
                 });
-                let now = spliced(&file[base.range()], &all.collect::<Vec<_>>());
+                let now = spliced(&of_file, &all.collect::<Vec<_>>());
                 assert_eq!(now, plain, "case {case}, step {step}: {edits:?}");
             }
         }

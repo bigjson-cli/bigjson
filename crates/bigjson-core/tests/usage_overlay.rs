@@ -1229,6 +1229,125 @@ fn a_change_without_its_target_rests() {
     assert_eq!(name(&open).as_deref(), Some("b"));
 }
 
+/// Makes changes in a line, takes one of them back, and gives the line.
+fn reverted(text: &str, changes: &[(&[PathStep], NewChange)], seq: u64) -> (Seen, usize) {
+    let mut open = lines(&format!("{text}\n"));
+    let root = open.root();
+    for (at, change) in changes {
+        // Those with a way are made in the list to which it leads.
+        if let [first @ .., PathStep::Position(place)] = at {
+            let list = open.inside(0, first);
+            let record = records(&list)[*place as usize].start;
+            open.change(&list, record, change.clone());
+        } else {
+            open.change(&root, 0, change.clone());
+        }
+    }
+    let before = open.moment(&[&root]);
+    open.step(Step::Revert(seq)).expect("it is pending");
+    let after = (open.seen(&root).remove(0), open.changes.count());
+    assert!(open.undo());
+    assert_eq!(open.moment(&[&root]), before);
+    after
+}
+
+/// A change belongs to the value that it has changed, and not to the way that led there.
+#[test]
+fn a_change_stays_with_its_value() {
+    let (a, b) = ([key("a")], [key("b")]);
+    let here: &[PathStep] = &[];
+    // The way leads to another item when the first one is back.
+    let changes = [
+        (&[item(0)][..], NewChange::Delete),
+        (here, set(&[item(0)], "9")),
+    ];
+    assert_eq!(reverted("[1,2]", &changes, 1).0, edited("[1,9]"));
+    // Under its old name.
+    let changes = [(here, rename(&a, "b")), (here, set(&b, "5"))];
+    assert_eq!(reverted("{\"a\":1}", &changes, 1).0, edited("{\"a\":5}"));
+    let changes = [
+        (here, rename(&b, "c")),
+        (here, rename(&a, "b")),
+        (here, set(&b, "9")),
+    ];
+    // The second rename rests, because the name is taken again.
+    let after = edited("{\"a\":9,\"b\":2}");
+    assert_eq!(reverted("{\"a\":1,\"b\":2}", &changes, 1), (after, 2));
+    let changes = [(here, rename(&a, "b")), (here, rename(&b, "c"))];
+    assert_eq!(reverted("{\"a\":1}", &changes, 1).0, edited("{\"c\":1}"));
+    // One value after the other in the same place.
+    let changes = [(here, set(&a, "4")), (here, set(&a, "5"))];
+    assert_eq!(reverted("{\"a\":1}", &changes, 1).0, edited("{\"a\":5}"));
+}
+
+/// Values that are not in the file belong to the text that brought them.
+#[test]
+fn a_change_stays_with_the_text_that_brought_its_value() {
+    let (a, b, c) = ([key("a")], [key("b")], [key("c")]);
+    let inner = [key("a"), key("b")];
+    let here: &[PathStep] = &[];
+    // Another value at the same way: the change rests.
+    let changes = [
+        (here, set(&[item(0)], "[1,2]")),
+        (here, set(&[item(0), item(0)], "null")),
+    ];
+    assert_eq!(
+        reverted("[[\"\"]]", &changes, 1),
+        (untouched("[[\"\"]]"), 1)
+    );
+    let changes = [
+        (here, set(&a, "{\"b\":[3]}")),
+        (here, set(&a, "{\"b\":5}")),
+        (here, set(&inner, "2")),
+    ];
+    let after = edited("{\"a\":{\"b\":[3]}}");
+    assert_eq!(reverted("{\"a\":\"\"}", &changes, 2), (after, 2));
+    let changes = [
+        (here, replace("{\"b\":[3]}")),
+        (here, replace("{\"b\":1}")),
+        (here, set(&b, "null")),
+    ];
+    assert_eq!(reverted("0", &changes, 2), (edited("{\"b\":[3]}"), 2));
+    // The same value under another name, and behind others that have come or gone.
+    let changes = [
+        (here, replace("{\"a\":1}")),
+        (here, rename(&a, "c")),
+        (here, set(&c, "{}")),
+    ];
+    assert_eq!(reverted("{  }", &changes, 2), (edited("{\"a\":{}}"), 2));
+    let changes = [
+        (here, set(&a, "[1,[2],3]")),
+        (here, set(&[key("a"), item(1)], "\"a long one\"")),
+        (here, set(&[key("a"), item(2)], "4")),
+        (here, set(&[key("a"), item(1)], "[5,6]")),
+        (here, set(&[key("a"), item(1), item(1)], "7")),
+    ];
+    let of = |seq| reverted("{\"a\":0}", &changes, seq).0.1;
+    assert_eq!(of(2), "{\"a\":[1,[5,7],4]}");
+    assert_eq!(of(3), "{\"a\":[1,[5,7],3]}");
+    assert_eq!(of(4), "{\"a\":[1,\"a long one\",4]}");
+    assert_eq!(of(5), "{\"a\":[1,[5,6],4]}");
+
+    // In a new record, from both sides.
+    let mut open = lines("[4]\n");
+    let (root, list) = (open.root(), open.inside(0, &[]));
+    let new = open.new_record(&list, None, insert("{\"x\":0,\"b\":5}"));
+    let renamed = open.add(&list, Some(new), rename(&b, "c")).expect("made");
+    open.change(&root, 0, set(&[item(0), key("c")], "[1]"));
+    open.add(&list, Some(new), set(&[key("c"), item(0)], "2"))
+        .expect("made");
+    assert_eq!(open.seen(&root), [edited("[{\"x\":0,\"c\":[2]},4]")]);
+    open.step(Step::Revert(renamed.seq.expect("a number")))
+        .expect("pending");
+    assert_eq!(open.seen(&root), [edited("[{\"x\":0,\"b\":[2]},4]")]);
+    open.step(Step::Revert(1)).expect("pending");
+    // The change of the line rests now, and wakes with the record.
+    assert_eq!(open.seen(&root), [untouched("[4]")]);
+    assert_eq!(open.changes.count(), 1);
+    assert!(open.undo());
+    assert_eq!(open.seen(&root), [edited("[{\"x\":0,\"b\":[2]},4]")]);
+}
+
 /// The bytes that this process holds, as Linux counts them.
 #[cfg(target_os = "linux")]
 fn resident() -> u64 {
@@ -2200,7 +2319,7 @@ fn check_looks(overlay: &Arc<Overlay>, places: &[(model::List, Place)], expected
             if look.1.is_some() && mark == Some(Mark::Edited) {
                 assert!(!now.changed.is_empty() || now.key.is_some());
                 for path in now.changed.iter().filter(|path| !path.is_empty()) {
-                    let value = model::Node::read(&text, None);
+                    let value = model::Node::read(&text, None, 0);
                     assert!(value.has_way(path), "{path:?} in {text}");
                 }
             }
@@ -2470,6 +2589,7 @@ fn random_steps(seed: u64, tally: &mut Tally) {
                     _ => (model::Doing::Delete, NewChange::Delete),
                 };
                 let mut change_of_model = model::Change {
+                    which: None,
                     seq: seq + 1,
                     list,
                     record,
@@ -2477,7 +2597,7 @@ fn random_steps(seed: u64, tally: &mut Tally) {
                 };
                 let is_ghost = matches!(record, Some(model::Id::New(_))) && node.is_none();
                 let mut after = now.clone();
-                let made = after.make(&change_of_model, false);
+                let made = after.make(&change_of_model, model::How::First);
                 let made = if is_ghost && made.is_ok() {
                     Err(model::Not::NoRecord)
                 } else {
@@ -2492,7 +2612,8 @@ fn random_steps(seed: u64, tally: &mut Tally) {
                 });
                 let applied = open.add(&place, id, change);
                 match (made, applied) {
-                    (Ok(()), Ok(applied)) => {
+                    (Ok(which), Ok(applied)) => {
+                        change_of_model.which = which;
                         seq += 1;
                         assert_eq!((applied.is_changed, applied.seq), (true, Some(seq)));
                         if let Some(new) = applied.id {
@@ -2538,7 +2659,7 @@ fn random_steps(seed: u64, tally: &mut Tally) {
         let now = steps.over(&file);
         let mut rests = file.clone();
         for change in &steps.changes {
-            tally.resting += usize::from(rests.make(change, false).is_err());
+            tally.resting += usize::from(rests.make(change, model::How::Again).is_err());
         }
         let looks = looks(&file, &now, &lists);
         let overlay = open.changes.overlay();
