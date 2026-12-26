@@ -15,6 +15,7 @@ use std::time::Instant;
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
+use bigjson_text::{copies, sessions, terminal};
 use serde_json::{Value, json};
 use support::http::send;
 use support::program::{Program, read_link, tab_at};
@@ -251,13 +252,13 @@ fn a_link_in_the_cache_is_named_once_in_the_terminal() {
     let lines: Vec<&str> = errors.lines().collect();
     assert_eq!(lines.len(), 2, "{errors}");
     for (line, name, effect) in [
-        (lines[0], "copies", "dropped files cannot be copied"),
-        (lines[1], "downloads", "exports cannot be downloaded"),
+        (lines[0], "copies", &terminal::NO_COPIES),
+        (lines[1], "downloads", &terminal::NO_DOWNLOADS),
     ] {
         let path = cache.join(name).display().to_string();
         assert!(line.starts_with(&path), "{line}");
         assert!(
-            line.contains("is a link") && line.contains(effect),
+            line.contains(terminal::A_LINK.as_str()) && line.contains(effect.as_str()),
             "{line}"
         );
     }
@@ -474,7 +475,7 @@ fn a_busy_session_ends_the_program() {
     let server = place.start(&args);
     let (code, out, errors) = Program::start(Place::new(), &args).end();
     assert_eq!((code, out.as_str()), (Some(1), ""));
-    assert_eq!(errors, "The session a b is open in another bigjson.");
+    assert_eq!(errors, sessions::open_elsewhere("a b").as_str());
     let (_, out, _) = Program::start(Place::new(), &["--session-dir", &folder, "--sessions"]).end();
     assert!(out.ends_with("  open in another bigjson"), "{out}");
     // Its end gives it back.
@@ -493,13 +494,17 @@ fn a_session_that_cannot_be_read_ends_the_program() {
     let program = Program::start(Arc::clone(&place), &["--session", "new"]);
     let (code, _, errors) = program.end();
     assert_eq!(code, Some(1));
-    assert!(errors.contains("newer version of bigjson"), "{errors}");
+    let newer = sessions::NEWER_VERSION.as_str();
+    assert!(errors.contains(newer), "{errors}");
     // A folder that cannot be one.
     let file = place.write("file", "");
     let program = Program::start(Arc::clone(&place), &["--session-dir", &file]);
     let (code, _, errors) = program.end();
     assert_eq!(code, Some(1));
-    assert!(errors.contains("cannot be used for sessions"), "{errors}");
+    // The folder, and what the system says about it, stand in two places of the message.
+    let around = sessions::folder_unusable("#", "#");
+    let part = around.as_str().split('#').nth(1).expect("a part");
+    assert!(errors.contains(part.trim_end_matches(": ")), "{errors}");
 }
 
 #[test]
@@ -522,7 +527,8 @@ fn a_name_that_is_not_allowed() {
     let place = Arc::new(Place::new());
     let (code, _, errors) = Program::start(Arc::clone(&place), &["--session", "a/b"]).end();
     assert_eq!(code, Some(2));
-    assert!(errors.contains("A name has 1 to 64 characters"), "{errors}");
+    let wrong = sessions::name_length(64);
+    assert!(errors.contains(wrong.as_str()), "{errors}");
     assert!(!place.data().exists());
 }
 
@@ -586,14 +592,18 @@ fn copies(session: &Path) -> Vec<String> {
 
 /// The one open file, which can come after the page.
 fn piped(tab: &mut Tab, hello: &Value) -> Value {
-    let is_input = |file: &&Value| file["name"] == "stdin";
+    let is_input = |file: &&Value| file["name"] == copies::STDIN_NAME.as_str();
     let files = hello["files"].as_array().expect("a list");
     if let Some(file) = files.iter().find(is_input) {
         return file.clone();
     }
     let updated = tab.next_that("the file", |message| {
         let files = message["files"].as_array();
-        files.is_some_and(|files| files.iter().any(|file| file["name"] == "stdin"))
+        files.is_some_and(|files| {
+            files
+                .iter()
+                .any(|file| file["name"] == copies::STDIN_NAME.as_str())
+        })
     });
     let files = updated["files"].as_array().expect("a list");
     files.iter().find(is_input).expect("it is there").clone()
@@ -640,7 +650,7 @@ fn a_pipe_goes_into_the_session() {
         let file = &hello["files"][0];
         assert_eq!(
             (&file["name"], &file["input"]),
-            (&json!("stdin"), &json!("ended"))
+            (&json!(copies::STDIN_NAME.as_str()), &json!("ended"))
         );
         assert_eq!(
             (&file["kind"], &file["records"]),

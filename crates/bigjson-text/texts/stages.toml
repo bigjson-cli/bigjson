@@ -1,0 +1,51 @@
+# The stages of a list: why one cannot be added or changed.
+
+[chain_too_deep]
+kind = "error"
+code = "stage_refused"
+text = "A chain has at most {max:plain} stages"
+
+[too_many_stages]
+kind = "error"
+code = "stage_refused"
+text = "A list has at most {max:plain} stages. Delete some first."
+
+[no_more_ids]
+kind = "error"
+code = "stage_refused"
+text = "This list cannot have more stages. Close the file and open it again."
+
+[same_filter]
+kind = "error"
+code = "stage_refused"
+text = "There is a stage with this filter already"
+
+[gone]
+kind = "error"
+code = "stage_refused"
+text = "This stage is no longer there"
+
+[filters_too_long]
+kind = "error"
+code = "stage_refused"
+text = "The filters of these stages are too long together. Delete some stages first."
+
+[needs_filter]
+kind = "error"
+code = "filter"
+text = "A stage needs a filter"
+
+[name_length]
+kind = "error"
+code = "bad_name"
+text = "A name has 1 to {max:plain} characters"
+
+[too_many_lists]
+kind = "error"
+code = "stage_refused"
+text = "A file has at most {max:plain} lists with stages. Delete the stages of some first."
+
+[no_more_lists]
+kind = "error"
+code = "stage_refused"
+text = "This file cannot have stages in more lists. Close it and open it again."

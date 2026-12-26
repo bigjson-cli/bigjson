@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map;
 use std::fmt;
 
+use bigjson_text::sessions;
 use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
@@ -14,7 +15,7 @@ pub(super) struct Entry<'a>(BTreeMap<String, &'a RawValue>);
 
 impl<'a> Entry<'a> {
     pub fn read(text: &'a str) -> Result<Self, String> {
-        serde_json::from_str(text).map_err(|error| format!("it is not as expected: {error}"))
+        serde_json::from_str(text).map_err(|error| sessions::not_as_expected(error).into())
     }
 
     /// Takes a field out. `null` is as good as none.
@@ -22,12 +23,12 @@ impl<'a> Entry<'a> {
         let value = self.0.remove(name).filter(|value| value.get() != "null");
         let read = value.map(|value| serde_json::from_str(value.get()));
         read.transpose()
-            .map_err(|error| format!("{name} is not as expected: {error}"))
+            .map_err(|error| sessions::field_not_as_expected(error, name).into())
     }
 
     pub fn need<T: Deserialize<'a>>(&mut self, name: &str) -> Result<T, String> {
         self.take(name)?
-            .ok_or_else(|| format!("the field {name} is missing"))
+            .ok_or_else(|| sessions::field_missing(name).into())
     }
 
     /// The objects in a list, one after the other. None when there is no list.
@@ -61,7 +62,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Entry<'a> {
             type Value = Entry<'de>;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("an object")
+                formatter.write_str(sessions::AN_OBJECT.as_str())
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
@@ -70,7 +71,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Entry<'a> {
                     match fields.entry(name) {
                         btree_map::Entry::Vacant(place) => place.insert(map.next_value()?),
                         btree_map::Entry::Occupied(_) => {
-                            return Err(A::Error::custom("a field is there twice"));
+                            return Err(A::Error::custom(&sessions::FIELD_TWICE));
                         }
                     };
                 }

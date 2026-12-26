@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use bigjson_core::limits::{SOURCE_FILES_MAX, SOURCE_FILES_UNASKED_MAX, SOURCE_LIST_MAX_BYTES};
 use serde_json::Value;
 
+use bigjson_text::paths;
+
 use crate::browse::{Browser, path_failure, shown_path};
 use crate::cli::{Input, Source, Sources};
 use crate::failure::Failure;
@@ -213,7 +215,7 @@ fn read_short(from: impl Read) -> Result<Vec<u8>, String> {
     read.map_err(|error| error.to_string())?;
     if bytes.len() as u64 > SOURCE_LIST_MAX_BYTES {
         let limit = SOURCE_LIST_MAX_BYTES / bigjson_core::limits::MIB;
-        return Err(format!("it is larger than {limit} MiB"));
+        return Err(paths::list_too_large(limit).into());
     }
     if bytes.starts_with(BYTE_ORDER_MARK) {
         bytes.drain(..BYTE_ORDER_MARK.len());
@@ -226,14 +228,14 @@ fn read_short(from: impl Read) -> Result<Vec<u8>, String> {
 fn manifest(path: &Path, browser: &Browser, start: &Path) -> Result<Vec<Named>, Failure> {
     let real = browser.access().resolve(path)?;
     let wrong = |reason: String| {
-        Failure::new(
+        Failure::said(
             ErrorCode::ReadFailed,
-            format!("{} is not a manifest: {reason}", shown_path(path)),
+            paths::not_a_manifest(shown_path(path), reason),
         )
     };
     // Asked before opening: opening a pipe waits for its writer.
     if !real.is_file() {
-        return Err(wrong("it is not a file".to_owned()));
+        return Err(wrong(paths::NOT_A_FILE.to_string()));
     }
     let file = File::open(&real).map_err(|error| path_failure(path, error))?;
     let bytes = read_short(file).map_err(wrong)?;
@@ -247,22 +249,18 @@ fn manifest(path: &Path, browser: &Browser, start: &Path) -> Result<Vec<Named>, 
 ///
 /// The reason as a part of a sentence.
 fn read_manifest(text: &[u8], folder: &Path) -> Result<Vec<Named>, String> {
-    let text = std::str::from_utf8(text).map_err(|_| "it is not UTF-8".to_owned())?;
+    let text = std::str::from_utf8(text).map_err(|_| paths::NOT_UTF8.to_string())?;
     let entries: Value =
-        serde_json::from_str(text).map_err(|error| format!("it is not JSON ({error})"))?;
+        serde_json::from_str(text).map_err(|error| String::from(paths::not_json(error)))?;
     let Value::Array(entries) = entries else {
-        return Err("it is not an array".to_owned());
+        return Err(paths::NOT_AN_ARRAY.to_string());
     };
     if entries.is_empty() {
-        return Err("it names no files".to_owned());
+        return Err(paths::NAMES_NO_FILES.to_string());
     }
     let named = entries.iter().zip(1_usize..).map(|(entry, number)| {
-        let (path, kind) = read_entry(entry).ok_or_else(|| {
-            format!(
-                "entry {number} must be a path, or an object with \"path\" and, \
-                 if wanted, \"as\": \"json\" or \"jsonl\""
-            )
-        })?;
+        let (path, kind) =
+            read_entry(entry).ok_or_else(|| String::from(paths::bad_entry(number as u64)))?;
         Ok(Named {
             path: folder.join(path),
             kind,
@@ -301,12 +299,8 @@ fn read_entry(entry: &Value) -> Option<(&str, Option<FileKind>)> {
 
 fn list(input: &mut dyn Read, end: u8) -> Result<Vec<Named>, Failure> {
     let paths = read_short(input).and_then(|bytes| read_list(&bytes, end));
-    let paths = paths.map_err(|reason| {
-        Failure::new(
-            ErrorCode::ReadFailed,
-            format!("Standard input is not a list of paths: {reason}"),
-        )
-    })?;
+    let paths =
+        paths.map_err(|reason| Failure::said(ErrorCode::ReadFailed, paths::not_a_list(reason)))?;
     let named = paths.into_iter().map(|path| Named { path, kind: None });
     Ok(named.collect())
 }
@@ -325,10 +319,10 @@ fn read_list(bytes: &[u8], end: u8) -> Result<Vec<PathBuf>, String> {
             _ => path,
         })
         .filter(|path| !(path.is_empty() || is_lines && path.trim_ascii().is_empty()))
-        .map(|path| path_of(path).ok_or_else(|| "it is not UTF-8".to_owned()))
+        .map(|path| path_of(path).ok_or_else(|| paths::NOT_UTF8.to_string()))
         .collect::<Result<Vec<_>, _>>()?;
     if paths.is_empty() {
-        return Err("it names no files".to_owned());
+        return Err(paths::NAMES_NO_FILES.to_string());
     }
     Ok(paths)
 }
@@ -380,19 +374,21 @@ mod tests {
 
     #[test]
     fn a_wrong_manifest_says_what_is_wrong() {
+        // What the reader of JSON says begins inside the message, so its end is cut off.
+        let not_json = |error: &str| {
+            let reason = paths::not_json(error).to_string();
+            reason.trim_end_matches(')').to_owned()
+        };
         for (text, reason) in [
-            ("", "it is not JSON (EOF"),
-            (
-                "a.json\nb.json\n",
-                "it is not JSON (expected value at line 1",
-            ),
-            ("[\"a\"] x", "it is not JSON (trailing characters"),
-            ("{\"files\": [\"a\"]}", "it is not an array"),
-            ("\"a.json\"", "it is not an array"),
-            ("[]", "it names no files"),
+            ("", not_json("EOF")),
+            ("a.json\nb.json\n", not_json("expected value at line 1")),
+            ("[\"a\"] x", not_json("trailing characters")),
+            ("{\"files\": [\"a\"]}", paths::NOT_AN_ARRAY.to_string()),
+            ("\"a.json\"", paths::NOT_AN_ARRAY.to_string()),
+            ("[]", paths::NAMES_NO_FILES.to_string()),
         ] {
             let found = named(text).expect_err(text);
-            assert!(found.starts_with(reason), "{text}: {found}");
+            assert!(found.starts_with(&reason), "{text}: {found}");
         }
         for entry in [
             "1",
@@ -408,7 +404,7 @@ mod tests {
             "{\"path\": \"a\", \"As\": \"json\"}",
         ] {
             let found = named(&format!("[\"a\", {entry}]")).expect_err(entry);
-            assert!(found.starts_with("entry 2 must be"), "{entry}: {found}");
+            assert_eq!(found, paths::bad_entry(2).as_str(), "{entry}");
         }
         let wide: Vec<u8> = "[\"a\"]"
             .encode_utf16()
@@ -416,7 +412,7 @@ mod tests {
             .collect();
         let wide = [&b"\xff\xfe"[..], &wide].concat();
         let found = read_manifest(&wide, Path::new("base"));
-        assert_eq!(found, Err("it is not UTF-8".to_owned()));
+        assert_eq!(found, Err(paths::NOT_UTF8.to_string()));
     }
 
     fn paths(bytes: &[u8], end: u8) -> Vec<String> {
@@ -435,7 +431,7 @@ mod tests {
         );
         for nothing in [&b""[..], b"\n", b"\r\n \n"] {
             let found = read_list(nothing, b'\n');
-            assert_eq!(found, Err("it names no files".to_owned()));
+            assert_eq!(found, Err(paths::NAMES_NO_FILES.to_string()));
         }
     }
 
@@ -458,8 +454,9 @@ mod tests {
         let limit = SOURCE_LIST_MAX_BYTES;
         let read = |bytes| read_short(io::repeat(b'a').take(bytes)).map(|read| read.len() as u64);
         assert_eq!(read(limit), Ok(limit));
-        assert_eq!(read(limit + 1), Err("it is larger than 4 MiB".to_owned()));
+        let too_large = paths::list_too_large(4).to_string();
+        assert_eq!(read(limit + 1), Err(too_large.clone()));
         let endless = read_short(io::repeat(b'a'));
-        assert_eq!(endless, Err("it is larger than 4 MiB".to_owned()));
+        assert_eq!(endless, Err(too_large));
     }
 }

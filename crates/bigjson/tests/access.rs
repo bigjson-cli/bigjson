@@ -8,6 +8,7 @@ use bigjson::browse::Access;
 use bigjson::failure::Failure;
 use bigjson::folders::Folders;
 use bigjson::protocol::ErrorCode;
+use bigjson_text::paths;
 use tempfile::TempDir;
 
 /// A folder with `in/a.json`, `in2/a.json` and `out/a.json`. It is the start
@@ -293,10 +294,7 @@ fn a_root_must_be_a_folder() {
     let file = place.at("in").join("a.json");
     assert_eq!(
         refusal(&file),
-        Failure::new(
-            ErrorCode::NotFound,
-            format!("{} is not a folder", shown(&file))
-        )
+        Failure::said(ErrorCode::NotFound, paths::not_a_folder(shown(&file)))
     );
     let missing = place.at("no");
     assert_eq!(refusal(&missing), not_found(&missing));
@@ -485,7 +483,7 @@ fn a_folder_that_is_not_there() {
             let path = Path::new(folder).join("new.jsonl");
             let failure = access.resolve_new(&path).expect_err("no such folder");
             assert_eq!(failure.code, ErrorCode::NotFound);
-            assert_eq!(failure.message, format!("{folder} is not a folder"));
+            assert_eq!(failure.message, paths::not_a_folder(folder).as_str());
         }
         assert!(!place.at("in").join("no").exists());
     }

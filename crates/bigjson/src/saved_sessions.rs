@@ -37,6 +37,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bigjson_core::limits::{MIB, SESSION_LEFTOVER_AGE, SESSION_STATE_MAX_BYTES};
 use bigjson_core::saved::Seal;
+use bigjson_text::{Text, sessions};
 use directories::UserDirs;
 
 use self::content::{Content, Context, Damaged, is_sealed, not_saved, sealed, split, tidy};
@@ -149,12 +150,9 @@ impl SavedSessions {
             Some(given) => create_private_folder(given)
                 .and_then(|()| fs::canonicalize(given))
                 .map_err(|error| {
-                    Failure::new(
+                    Failure::said(
                         ErrorCode::Internal,
-                        format!(
-                            "The folder {} cannot be used for sessions: {error}",
-                            shown_path(given)
-                        ),
+                        sessions::folder_unusable(error, shown_path(given)),
                     )
                 })?,
             // Not the folder itself: whoever puts a link there means something else.
@@ -367,17 +365,13 @@ impl SavedSessions {
     pub fn delete(&self, id: &SessionId) -> Result<(), Failure> {
         let folder = self.session_folder(id)?;
         if self.open_here(id).is_some() {
-            return Err(Failure::new(
+            return Err(Failure::said(
                 ErrorCode::Busy,
-                format!("The session {} is open", self.name_of(id)),
+                sessions::is_open(self.name_of(id)),
             ));
         }
-        let not_deleted = |error: &io::Error| {
-            Failure::new(
-                ErrorCode::WriteFailed,
-                format!("The session cannot be deleted: {error}"),
-            )
-        };
+        let not_deleted =
+            |error: &io::Error| Failure::said(ErrorCode::WriteFailed, sessions::not_deleted(error));
         // What has the name of the lock and is none keeps nobody away.
         let lock = if is_something_else_than_file(&folder.join(LOCK_FILE)) {
             None
@@ -442,16 +436,13 @@ impl SavedSessions {
     fn names(&self) -> Result<Vec<String>, Failure> {
         let folder = self.folder();
         let failure = |reason: &str| {
-            Failure::new(
+            Failure::said(
                 ErrorCode::Internal,
-                format!(
-                    "The folder of sessions, {}, cannot be used: {reason}",
-                    shown_path(folder)
-                ),
+                sessions::folder_of_sessions_unusable(shown_path(folder), reason),
             )
         };
         if is_something_else(folder) {
-            return Err(failure("it is a link or a file"));
+            return Err(failure(sessions::LINK_OR_FILE.as_str()));
         }
         let entries = match fs::read_dir(folder) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -538,15 +529,13 @@ impl SavedSessions {
             (Look::Damaged(damaged), Vec::new(), None)
         };
         if let Some(name) = link_in(&folder) {
-            return damaged(format!(
-                "{name} in its folder is a link, or of another kind"
-            ));
+            return damaged(sessions::link_in_folder(name).into());
         }
         let bytes = match read_state(&folder.join(STATE_FILE), self.settings.state_max) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
                 let max = self.settings.state_max / MIB;
-                return damaged(format!("its state has more than {max} MiB"));
+                return damaged(sessions::state_too_large(max).into());
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return (Look::Gone, Vec::new(), None);
@@ -570,9 +559,11 @@ impl SavedSessions {
             Look::Gone => return Err(missing()),
             Look::Damaged(Damaged { name, reason, .. }) => {
                 let name = name.unwrap_or_else(|| id.0.clone());
-                return Err(Failure::new(
+                // The reason was made of messages of the catalogue, or it is what the
+                // system says.
+                return Err(Failure::said(
                     ErrorCode::SessionDamaged,
-                    format!("The session {name} cannot be read: {reason}"),
+                    sessions::cannot_be_read(name, &Text::data(reason)),
                 ));
             }
         };
@@ -636,12 +627,9 @@ impl SavedSessions {
     fn lock(&self, id: &SessionId, folder: &Path, share: Share) -> Result<Lock, Failure> {
         let path = folder.join(LOCK_FILE);
         if is_something_else_than_file(&path) {
-            return Err(Failure::new(
+            return Err(Failure::said(
                 ErrorCode::SessionDamaged,
-                format!(
-                    "The session {} cannot be read: its lock is a link or a folder",
-                    self.name_of(id)
-                ),
+                sessions::cannot_be_read(self.name_of(id), &sessions::LOCK_IS_NO_FILE),
             ));
         }
         let lock = lock::take(&path, share, &self.settings.try_lock, &self.settings.disk);
@@ -650,20 +638,17 @@ impl SavedSessions {
             Ok(None) => Err(self.busy(id)),
             // Another bigjson has deleted the session since it was looked for.
             Err(error) if error.kind() == io::ErrorKind::NotFound => Err(missing()),
-            Err(error) => Err(Failure::new(
+            Err(error) => Err(Failure::said(
                 ErrorCode::WriteFailed,
-                format!("The session {} cannot be locked: {error}", self.name_of(id)),
+                sessions::not_locked(error, self.name_of(id)),
             )),
         }
     }
 
     fn busy(&self, id: &SessionId) -> Failure {
-        Failure::new(
+        Failure::said(
             ErrorCode::SessionBusy,
-            format!(
-                "The session {} is open in another bigjson.",
-                self.name_of(id)
-            ),
+            sessions::open_elsewhere(self.name_of(id)),
         )
     }
 
@@ -692,10 +677,7 @@ impl SavedSessions {
                 Look::Gone => None,
             };
             if its_name.is_some_and(|its_name| same_name(&its_name, name)) {
-                return Err(Failure::new(
-                    ErrorCode::Exists,
-                    format!("There is a session {name} already"),
-                ));
+                return Err(Failure::said(ErrorCode::Exists, sessions::name_taken(name)));
             }
         }
         Ok(())
@@ -865,7 +847,7 @@ enum Look {
 }
 
 fn missing() -> Failure {
-    Failure::new(ErrorCode::NotFound, "There is no such session")
+    Failure::said(ErrorCode::NotFound, sessions::NO_SUCH_SESSION.clone())
 }
 
 /// The seal of a session.
@@ -978,7 +960,7 @@ impl FileKey {
     pub fn random() -> Result<Self, Failure> {
         names::new_key()
             .map(Self)
-            .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))
+            .map_err(|error| Failure::said(ErrorCode::Internal, Text::data(error)))
     }
 }
 

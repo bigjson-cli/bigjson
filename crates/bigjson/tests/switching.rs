@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, indexed_chunks};
+use bigjson_text::copies;
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, errors_in, field_files, fields, gated, index, listed as listed_indexes, logs,
@@ -355,7 +356,7 @@ fn standard_input_is_a_reason_to_ask() {
                 assert_eq!(tab.refused("session.create", new), "busy");
                 assert_eq!(states(&mut tab).len(), 1 + usize::from(in_session));
                 let hello = tab.ask("hello", json!({}));
-                assert_eq!(open(&hello), ["stdin"]);
+                assert_eq!(open(&hello), [copies::STDIN_NAME.as_str()]);
                 tab.ask("session.open", by_force(&b));
             } else {
                 tab.ask("session.open", to(&b));
@@ -1200,7 +1201,7 @@ fn a_pipe_that_has_ended_goes_into_the_session() {
         let file = &hello["files"][0];
         assert_eq!(
             json!([file["name"], file["input"], file["kind"], file["records"]]),
-            json!(["stdin", "ended", kind, records])
+            json!([copies::STDIN_NAME.as_str(), "ended", kind, records])
         );
     }
 }
@@ -1738,7 +1739,7 @@ fn a_copy_that_cannot_be_copied_is_told_as_that() {
     assert_eq!(error["code"], "write_failed", "{error}");
     let message = error["message"].as_str().expect("text");
     assert!(
-        message.starts_with("This file cannot be copied into the session: "),
+        message.starts_with(copies::file_not_copied("").as_str()),
         "{message}"
     );
 }

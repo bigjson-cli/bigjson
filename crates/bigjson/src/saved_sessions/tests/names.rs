@@ -29,10 +29,7 @@ fn which_names_are_allowed() {
         assert_eq!(checked.as_deref().ok(), result, "{name:?}");
         if let Err(failure) = checked {
             assert_eq!(failure.code, ErrorCode::BadName);
-            assert_eq!(
-                failure.message,
-                r"A name has 1 to 64 characters, without / and \"
-            );
+            assert_eq!(failure.message, sessions::name_length(64).as_str());
         }
     }
 }
@@ -112,7 +109,7 @@ fn names_differ_only_by_more_than_case() {
         let failure = sessions.create("audit", State::default()).err();
         let failure = failure.expect("the name is taken");
         assert_eq!(failure.code, ErrorCode::Exists);
-        assert_eq!(failure.message, "There is a session audit already");
+        assert_eq!(failure.message, sessions::name_taken("audit").as_str());
         assert_eq!(sessions.find(" aUDIT "), Ok(Some(audit.clone())));
         assert_eq!(sessions.find("audits"), Ok(None));
 
