@@ -22,6 +22,5 @@ holds a word of the file.
 - [x] A proof that no word changed, kept outside the repository
 - [x] Merge `origin/main`, `cargo texts`, `cargo not-moved`, `moved.mjs`, all checks, one push
 
-Not moved: the two counts of the status bar (records, members) and the count of files on the
-empty screen. `cargo texts` writes a message that is a count alone as `format!("{count}")`, which
-Clippy refuses; the generator belongs to package l1.
+After the review: the two counts of the status bar and the count of files on the empty screen are
+messages too. The generator writes a message that is one counted place alone without `format!`.
