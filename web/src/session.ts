@@ -1101,6 +1101,8 @@ export class Session {
     place.opening = request;
     place.failed = null;
     const { draft } = place;
+    /** "Show in context" empties the bar, and has to know whether somebody has typed since. */
+    const writes = held && this.stages.writesTo(place);
     // The bar says that the filter is being applied: this can take seconds.
     if (place === this.#place) this.emit('filter');
     const { info } = place.file;
@@ -1156,11 +1158,12 @@ export class Session {
     const isFirst = place.windows === null;
     place.opening = null;
     place.takeView(windows, stopCount);
+    const isTyped = held !== undefined && this.stages.writesTo(place) !== writes;
     if (stage !== place.stage) {
       const typed = place.draft;
       place.goTo(stage);
       // What was typed since the call stays.
-      place.draft = typed !== draft ? typed : text;
+      place.draft = isTyped || typed !== draft ? typed : text;
     }
     place.filter = isFiltered
       ? { text, highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] }
@@ -1170,7 +1173,7 @@ export class Session {
     if (place.count) this.stages.counted(place);
     if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
     // "Show in context" removes the draft too, but not what was typed since the call.
-    if (held && place.draft === draft) {
+    if (held && !isTyped) {
       place.draft = '';
       place.refused = null;
     }

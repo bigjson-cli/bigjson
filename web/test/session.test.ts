@@ -766,6 +766,32 @@ describe('how often a list is asked for that the index has not reached', () => {
   });
 });
 
+it('text that was typed back stays', async () => {
+  const { session, backend } = await start();
+  const filter = 'level == "error"';
+  /** "Show in context", and before its view is there a letter is typed and taken away. */
+  const showInContext = async (typed: string) => {
+    const id = await recordAt(session, 0);
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const asked = backend.count('view.open');
+    const shown = session.showInContext(line(id));
+    await until(() => backend.count('view.open') > asked, 'the view');
+    session.draftFilter(`${typed}x`);
+    session.draftFilter(typed);
+    backend.release();
+    await shown;
+  };
+  await session.setFilter(filter);
+  await showInContext(filter);
+  expect(session.place).toMatchObject({ filter: null, draft: filter });
+  // With an empty bar it is the stage that is left, for the one above.
+  await session.setFilter(filter);
+  await session.stages.next();
+  session.draftFilter('total');
+  await showInContext('total');
+  expect(session.place).toMatchObject({ stage: null, draft: 'total' });
+});
+
 describe('opening and closing files', () => {
   const pathOf = ({ dir, name }: SampleFile) => dir + name;
 
