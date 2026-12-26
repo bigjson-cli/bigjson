@@ -317,7 +317,7 @@ mod tests {
 
     use super::*;
     use crate::cancel::Cancel;
-    use crate::container::{Chunk, Container, Direction, Found, Place, Query, Walk};
+    use crate::container::{Chunk, Container, Direction, Found, LongRecords, Place, Query, Walk};
     use crate::doc::Containers;
     use crate::doc::value::Sizes;
     use crate::generated::{self, Json, json, spaces};
@@ -345,6 +345,7 @@ mod tests {
         let how = Walk {
             cancel: &cancel,
             alone: &alone,
+            long: &LongRecords::default(),
         };
         let mut found = Vec::new();
         let count = container.walk(chunk, how, &mut |walked| {

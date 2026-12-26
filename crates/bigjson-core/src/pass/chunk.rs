@@ -1,6 +1,6 @@
 //! Tests the records of one chunk.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::density::Density;
 use super::matches::{Collector, Matches};
@@ -9,7 +9,7 @@ use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Record, Walk};
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::{TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::TESTED_RECORD_MAX_BYTES;
 use crate::scan::validate_within;
 use crate::source::ReadAt;
 use crate::span::Span;
@@ -111,15 +111,11 @@ impl Findings {
 }
 
 impl Job {
-    /// Finds out about all records of the chunk.
-    pub(super) fn run(&self, alone: &Mutex<()>) -> Result<Checked, Error> {
+    /// Finds out about all records of the chunk. The signal of `how` is that of the job.
+    pub(super) fn run(&self, how: Walk<'_>) -> Result<Checked, Error> {
         // Asked before: when the file grows during the walk, this is at most the
         // end that the walk sees, and the chunk is tested once too often.
         let end = self.container.extent().span.end;
-        let how = Walk {
-            cancel: &self.cancel,
-            alone,
-        };
         if let Some(answered) = self.test.whole_chunk(&*self.container, &self.chunk, how)? {
             return self.take_over(&answered, how, end);
         }
@@ -320,20 +316,17 @@ impl Job {
             }
             return self.ask(record, None, None);
         }
-        let is_large = span.len() > TESTED_ALONE_ABOVE_BYTES;
-        let alone = is_large.then(|| how.hold_alone()).transpose()?;
+        let held = how.hold_for(span.len())?;
+        // The memory of a long record goes before others may take as much, whatever happens
+        // here: this is dropped before `held`.
+        let mut own = Vec::new();
+        let buffer = if held.is_long() { &mut own } else { buffer };
         read_record(bytes, span, buffer, &self.cancel)?;
-        let said = if self.is_passed_over(Some(buffer))? {
+        if self.is_passed_over(Some(buffer))? {
             Ok(Said::No)
         } else {
             self.ask(record, None, Some(buffer))
-        };
-        if is_large {
-            // The memory goes before others may take as much.
-            *buffer = Vec::new();
         }
-        drop(alone);
-        said
     }
 }
 

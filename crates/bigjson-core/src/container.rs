@@ -13,13 +13,14 @@
 //! All offsets here count from the start of the file.
 
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread;
 use std::time::Duration;
 
 use crate::cancel::Cancel;
 use crate::error::Error;
 use crate::kind::ContainerKind;
+use crate::limits::{LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE, TESTED_ALONE_ABOVE_BYTES};
 use crate::record::{RecordId, RecordNumber};
 use crate::scan::JsonError;
 use crate::source::ReadAt;
@@ -182,6 +183,68 @@ pub struct Walk<'a> {
     /// [`TESTED_ALONE_ABOVE_BYTES`](crate::limits::TESTED_ALONE_ABOVE_BYTES) is
     /// in memory, so that there is only one of them at a time.
     pub alone: &'a Mutex<()>,
+    /// Held while a record above
+    /// [`LONG_RECORD_ABOVE_BYTES`] is in memory, so that there are only a few of them at a
+    /// time, whatever the number of threads.
+    pub long: &'a LongRecords,
+}
+
+/// Room for long records (spec section 8, "Testing one record"). The passes have one, which
+/// the profile shares, and each export has one.
+///
+/// It counts records and not bytes, because the length of a line is not known while it is
+/// read.
+#[derive(Debug, Default)]
+pub struct LongRecords {
+    /// How many are held.
+    held: Mutex<usize>,
+    /// A place was given back.
+    given_back: Condvar,
+}
+
+/// The signal of a walk wakes nobody, so one that waits for a place looks this often.
+const LONG_CHECK_INTERVAL: Duration = Duration::from_millis(20);
+
+impl LongRecords {
+    /// Nothing can panic while this is locked.
+    fn held(&self) -> MutexGuard<'_, usize> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many places are taken.
+    #[cfg(test)]
+    pub(crate) fn taken(&self) -> usize {
+        *self.held()
+    }
+}
+
+/// A place among the long records. Dropped, it is given back.
+#[derive(Debug)]
+pub(crate) struct LongHeld<'a> {
+    room: &'a LongRecords,
+}
+
+impl Drop for LongHeld<'_> {
+    fn drop(&mut self) {
+        *self.room.held() -= 1;
+        // All of them: one that is just being cancelled would take the news for nothing.
+        self.room.given_back.notify_all();
+    }
+}
+
+/// What a walk holds for one record. It is dropped after the text of the record, and gives
+/// back in the opposite order.
+#[derive(Debug)]
+pub(crate) struct Held<'a> {
+    _alone: Option<MutexGuard<'a, ()>>,
+    long: Option<LongHeld<'a>>,
+}
+
+impl Held<'_> {
+    /// Whether the record is long. Its memory then goes before this does.
+    pub(crate) fn is_long(&self) -> bool {
+        self.long.is_some()
+    }
 }
 
 /// A walk that waits for [`Walk::alone`] looks this often whether it can go on,
@@ -189,7 +252,40 @@ pub struct Walk<'a> {
 const ALONE_CHECK_INTERVAL: Duration = Duration::from_millis(2);
 
 impl<'a> Walk<'a> {
-    /// Waits for the lock of the large records. The signal is asked meanwhile.
+    /// Waits for all that a record with so many bytes needs, before it is read.
+    ///
+    /// The order is the same everywhere: first a place among the long records, then
+    /// [`alone`](Self::alone). Whoever has both waits for nothing more, so nobody waits for
+    /// ever. A thread that has a place never asks for another one.
+    pub(crate) fn hold_for(&self, bytes: u64) -> Result<Held<'a>, Error> {
+        let is_long = bytes > LONG_RECORD_ABOVE_BYTES;
+        let long = is_long.then(|| self.hold_long()).transpose()?;
+        let is_large = bytes > TESTED_ALONE_ABOVE_BYTES;
+        let alone = is_large.then(|| self.hold_alone()).transpose()?;
+        Ok(Held {
+            _alone: alone,
+            long,
+        })
+    }
+
+    /// Waits for a place among the long records. The signal is asked meanwhile.
+    pub(crate) fn hold_long(&self) -> Result<LongHeld<'a>, Error> {
+        let mut held = self.long.held();
+        loop {
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if *held < LONG_RECORDS_AT_ONCE {
+                *held += 1;
+                return Ok(LongHeld { room: self.long });
+            }
+            let waited = self.long.given_back.wait_timeout(held, LONG_CHECK_INTERVAL);
+            held = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// Waits for the lock of the large records. The signal is asked meanwhile. The caller
+    /// has a place among the long records.
     pub(crate) fn hold_alone(&self) -> Result<MutexGuard<'a, ()>, Error> {
         loop {
             if self.cancel.is_cancelled() {
@@ -311,6 +407,13 @@ impl Record {
     pub fn text(&self) -> Option<Span> {
         self.text_end.map(|end| Span::new(self.text_start, end))
     }
+
+    /// The bytes of its name and its text, when the end is known: what a walk has in memory
+    /// of a record that it reads.
+    pub(crate) fn bytes(&self) -> Option<u64> {
+        let key = self.key.map_or(0, Span::len);
+        self.text().map(|text| key + text.len())
+    }
 }
 
 /// A question for neighbouring records.
@@ -371,4 +474,124 @@ pub enum End {
     End,
     /// The index has to go on before this can be answered.
     Pending,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+    use crate::limits::MIB;
+
+    /// How long a test waits for another thread before it fails.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// What walks share, that lives as long as every thread.
+    #[derive(Clone, Default)]
+    struct Shared(Arc<(Cancel, Mutex<()>, LongRecords)>);
+
+    impl Shared {
+        fn how(&self) -> Walk<'_> {
+            let (cancel, alone, long) = &*self.0;
+            Walk {
+                cancel,
+                alone,
+                long,
+            }
+        }
+
+        /// Holds what a record of this size needs on another thread, which then gives it
+        /// back at once.
+        fn hold(&self, bytes: u64) -> mpsc::Receiver<Result<bool, Error>> {
+            let (shared, (ended, has_ended)) = (self.clone(), mpsc::channel());
+            thread::spawn(move || {
+                let held = shared.how().hold_for(bytes);
+                ended.send(held.map(|held| held.is_long()))
+            });
+            has_ended
+        }
+
+        #[track_caller]
+        fn wait_for_places(&self, count: usize) {
+            let started = std::time::Instant::now();
+            while self.0.2.taken() != count {
+                assert!(started.elapsed() < PATIENCE, "never {count} places");
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_is_given_back() {
+        let shared = Shared::default();
+        let how = shared.how();
+        let mut held: Vec<_> = (0..LONG_RECORDS_AT_ONCE)
+            .map(|_| how.hold_for(LONG_RECORD_ABOVE_BYTES + 1).expect("a place"))
+            .collect();
+        assert_eq!(shared.0.2.taken(), LONG_RECORDS_AT_ONCE);
+        // One that is not long needs none.
+        let short = how.hold_for(LONG_RECORD_ABOVE_BYTES).expect("no place");
+        assert!(!short.is_long());
+        let fifth = shared.hold(LONG_RECORD_ABOVE_BYTES + 1);
+        held.pop();
+        let fifth = fifth.recv_timeout(PATIENCE).expect("it has its place");
+        assert!(fifth.expect("nobody stopped it"));
+        drop(held);
+        shared.wait_for_places(0);
+    }
+
+    #[test]
+    fn a_wait_for_a_place_can_be_stopped() {
+        let shared = Shared::default();
+        let how = shared.how();
+        let held: Vec<_> = (0..LONG_RECORDS_AT_ONCE)
+            .map(|_| how.hold_long().expect("a place"))
+            .collect();
+        let fifth = shared.hold(LONG_RECORD_ABOVE_BYTES + 1);
+        shared.0.0.cancel();
+        let fifth = fifth.recv_timeout(PATIENCE).expect("it ends");
+        assert!(matches!(fifth, Err(Error::Cancelled)), "{fifth:?}");
+        assert_eq!(shared.0.2.taken(), LONG_RECORDS_AT_ONCE);
+        drop(held);
+        assert_eq!(shared.0.2.taken(), 0);
+        // Also when there is room, one that was stopped takes none.
+        assert!(matches!(how.hold_long(), Err(Error::Cancelled)));
+        assert_eq!(shared.0.2.taken(), 0);
+    }
+
+    #[test]
+    fn both_places_are_taken_in_order() {
+        let shared = Shared::default();
+        let alone = shared.0.1.lock().expect("it is free");
+        let large = shared.hold(TESTED_ALONE_ABOVE_BYTES + 1);
+        // It waits for the lock, and has its place already.
+        shared.wait_for_places(1);
+        assert!(large.try_recv().is_err());
+        // A long one beside it does not wait for the lock.
+        let long = shared.hold(TESTED_ALONE_ABOVE_BYTES);
+        let long = long.recv_timeout(PATIENCE).expect("it has its place");
+        assert!(long.expect("nobody stopped it"));
+        // One that is stopped there gives its place back.
+        shared.0.0.cancel();
+        let large = large.recv_timeout(PATIENCE).expect("it ends");
+        assert!(matches!(large, Err(Error::Cancelled)), "{large:?}");
+        assert_eq!(shared.0.2.taken(), 0);
+        drop(alone);
+    }
+
+    #[test]
+    fn the_name_of_a_record_counts() {
+        let mut record = Record {
+            start: 10,
+            number: RecordNumber::Unknown,
+            key: Some(Span::new(10, 10 + MIB)),
+            text_start: 20 + MIB,
+            text_end: Some(20 + 5 * MIB),
+        };
+        assert_eq!(record.bytes(), Some(5 * MIB));
+        record.key = None;
+        assert_eq!(record.bytes(), Some(4 * MIB));
+        record.text_end = None;
+        assert_eq!(record.bytes(), None);
+    }
 }

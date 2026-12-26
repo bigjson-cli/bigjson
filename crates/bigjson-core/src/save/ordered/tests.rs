@@ -12,7 +12,7 @@ use super::desk::{Desk, Next};
 use super::work::Work;
 use super::{Choice, Counted, Made, Maker, Ordered, To, export_made};
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction, End, Place, Query};
+use crate::container::{Container, Direction, End, LongRecords, Place, Query};
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
 use crate::error::Error;
@@ -364,6 +364,7 @@ fn what_waits_takes_no_more_than_it_counts() {
             end: container.extent().span.end,
             desk: &desk,
             alone: &Mutex::new(()),
+            long: &LongRecords::default(),
         };
         work.run();
         let (mut length, mut capacity) = (0, 0);

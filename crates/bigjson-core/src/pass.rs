@@ -31,7 +31,7 @@ use self::chunk::Job;
 use self::density::{Density, draw};
 use self::state::{Asked, Next, Pass, State, again};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Direction, Walk};
+use crate::container::{Chunk, Container, Direction, LongRecords, Walk};
 use crate::error::Error;
 use crate::limits::KEPT_RESULTS_MAX_BYTES;
 use crate::overlay::{Differs, Frozen, Laid, Untouched};
@@ -199,6 +199,8 @@ pub struct Passes {
     answers: Condvar,
     /// Held while a large record is in memory.
     alone: Mutex<()>,
+    /// The room for long records.
+    long: LongRecords,
     /// Kept results are dropped when all results together take more.
     max_bytes: u64,
 }
@@ -216,6 +218,7 @@ impl Passes {
             work: Condvar::new(),
             answers: Condvar::new(),
             alone: Mutex::new(()),
+            long: LongRecords::default(),
             max_bytes,
         })
     }
@@ -280,10 +283,23 @@ impl Passes {
         }
     }
 
+    /// What a walk outside of a pass has to hold, so that it shares the room of the filters:
+    /// for the profile.
+    pub fn walk<'a>(&'a self, cancel: &'a Cancel) -> Walk<'a> {
+        Walk {
+            cancel,
+            alone: &self.alone,
+            long: &self.long,
+        }
+    }
+
     fn run(&self, job: Box<Job>) {
         // The error of a source can hold anything. Only its kind and its text go
         // behind the lock, and it is dropped here.
-        let result = guarded(|| job.run(&self.alone).map_err(|error| again(&error)));
+        let result = guarded(|| {
+            job.run(self.walk(&job.cancel))
+                .map_err(|error| again(&error))
+        });
         let result = result.unwrap_or(Err(Error::Fault));
         let (news, gone) = {
             let mut state = self.state();

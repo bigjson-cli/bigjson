@@ -11,7 +11,7 @@ use proptest::prelude::*;
 use super::test_support::*;
 use super::{Answered, Count, Filtered, Passes, RecordTest, Verdict};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Direction, End, Record, Walk};
+use crate::container::{Chunk, Container, Direction, End, LongRecords, Record, Walk};
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
 use crate::error::{Error, ErrorCode};
@@ -2289,6 +2289,7 @@ fn open_records_are_tested() {
     let how = Walk {
         cancel: &Cancel::new(),
         alone: &alone,
+        long: &LongRecords::default(),
     };
     let run = |name: &str, open: Vec<u32>| {
         let is_open = |position: u32| open.contains(&position);
@@ -2345,13 +2346,15 @@ fn large_open_records_are_tested() {
         let held = Arc::new(Mutex::new(Vec::new()));
         let test = ByCondition::of(condition);
         let (asks, seen) = (ByCondition::of(condition), Arc::clone(&held));
-        // Whether the text of a record above 16 MiB is there alone.
+        // Whether the text of a record above 16 MiB is there alone, with a place among the
+        // long ones.
         let watching: Arc<dyn RecordTest> = {
             let passes = Arc::downgrade(&passes);
             Asks::new(move |record, cancel| {
                 let passes = passes.upgrade().expect("they are there");
                 if record.bytes > MIB {
                     let is_held = passes.alone.try_lock().is_err();
+                    assert_eq!(passes.long.taken(), usize::from(is_held));
                     lock(&seen).push((record.bytes / MIB, record.text.is_some(), is_held));
                 }
                 asks.test(record, cancel)
@@ -2633,6 +2636,7 @@ fn an_answer_can_be_stopped() {
                 let how = Walk {
                     cancel: &cancel,
                     alone: &alone,
+                    long: &LongRecords::default(),
                 };
                 answer(container, chunk, how, &*starts_with_x(), &|_| false).map(Some)
             })

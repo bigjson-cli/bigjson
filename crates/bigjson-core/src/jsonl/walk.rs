@@ -11,7 +11,8 @@ use crate::cancel::Cancel;
 use crate::container::{Chunk, Record, Walk, Walked, move_to_front};
 use crate::error::Error;
 use crate::limits::{
-    CHUNK_BYTES, INDEX_STEP, KIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
+    CHUNK_BYTES, INDEX_STEP, KIB, LONG_RECORD_ABOVE_BYTES, TESTED_ALONE_ABOVE_BYTES,
+    TESTED_RECORD_MAX_BYTES,
 };
 use crate::record::RecordNumber;
 use crate::source::ReadAt;
@@ -24,6 +25,26 @@ const FIRST_REST_BYTES: u64 = 16 * KIB;
 /// A line of this size without its line end is above the limit, also when its
 /// last byte turns out to belong to the line end.
 const LINE_MAX_BYTES: u64 = TESTED_RECORD_MAX_BYTES + 1;
+
+/// The same for a line that is not long. A walk reads so much of a line and no more before
+/// it has a place among the long ones.
+const SHORT_LINE_MAX_BYTES: u64 = LONG_RECORD_ABOVE_BYTES + 1;
+
+/// So the line that a walk takes a place for is the last one of its chunk, and the index has
+/// the chunk by then: nobody waits for this walk while it waits.
+const _: () = assert!(CHUNK_BYTES < SHORT_LINE_MAX_BYTES);
+
+/// How large the buffer of a walk gets that has `filled` bytes of a line and is about to have
+/// `end`. It doubles, but never beyond what a line may have that is read at all. Without a
+/// place among the long ones, `is_long`, it never gets larger than a chunk.
+pub(super) fn buffer_size(filled: usize, end: usize, is_long: bool, read_bytes: u64) -> usize {
+    let most = if is_long {
+        LINE_MAX_BYTES + read_bytes
+    } else {
+        SHORT_LINE_MAX_BYTES
+    };
+    (2 * filled).min(in_memory(most)).max(end)
+}
 
 /// The numbers of the lines of a chunk.
 #[derive(Clone, Copy)]
@@ -250,7 +271,8 @@ impl Reading<'_, '_> {
         if is_first {
             self.marking.line_at(span.start);
         }
-        // Dropped after the text that it is held for.
+        // Dropped after the text that they are held for, and the lock first.
+        let mut long = None;
         let mut alone = None;
         // Starts with the bytes from `line` up to `at`, `filled` of them.
         let mut buffer: Vec<u8> = Vec::new();
@@ -278,6 +300,7 @@ impl Reading<'_, '_> {
             {
                 drop(buffer);
                 drop(alone);
+                drop(long);
                 return self.pass_over(start, at);
             }
             let mut count = read_bytes.min(limit - at);
@@ -285,13 +308,22 @@ impl Reading<'_, '_> {
                 count = count.min(rest);
                 rest = (2 * rest).min(read_bytes);
             }
+            if long.is_none() {
+                let left = SHORT_LINE_MAX_BYTES - filled as u64;
+                if left == 0 {
+                    long = Some(self.how.hold_long()?);
+                } else {
+                    count = count.min(left);
+                }
+            }
             let end = filled + in_memory(count);
             if end as u64 > TESTED_ALONE_ABOVE_BYTES && alone.is_none() {
                 alone = Some(self.how.hold_alone()?);
             }
             if buffer.len() < end {
-                let most = in_memory(LINE_MAX_BYTES + read_bytes);
-                buffer.resize((2 * filled).min(most).max(end), 0);
+                let size = buffer_size(filled, end, long.is_some(), read_bytes);
+                buffer.reserve_exact(size - buffer.len());
+                buffer.resize(size, 0);
             }
             read_whole(self.bytes, at, &mut buffer[filled..end], self.how.cancel)?;
 

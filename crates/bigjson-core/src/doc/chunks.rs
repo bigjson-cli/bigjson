@@ -219,6 +219,8 @@ impl Course {
                 return Err(Error::Cancelled);
             }
             let key = record.key.filter(|_| has_short_name);
+            // Dropped after the name.
+            let _held = how.hold_for(key.map_or(0, Span::len))?;
             let key = key.map(|key| self.read(key, how.cancel)).transpose()?;
             return each(Walked {
                 record,
@@ -228,11 +230,7 @@ impl Course {
             });
         }
         // Dropped after the text.
-        let _alone = if text.len() > TESTED_ALONE_ABOVE_BYTES {
-            Some(how.hold_alone()?)
-        } else {
-            None
-        };
+        let _held = how.hold_for(record.bytes().ok_or(Error::Changed)?)?;
         let key = record.key.map(|key| self.read(key, how.cancel));
         let key = key.transpose()?;
         let text = self.read(text, how.cancel)?;
@@ -364,7 +362,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::container::{Container, Direction, MOVED_BYTES, Place, Query};
+    use crate::container::{Container, Direction, LongRecords, MOVED_BYTES, Place, Query};
     use crate::doc::Containers;
     use crate::doc::value::Sizes;
     use crate::generated::{self, Json, json, spaces};
@@ -430,7 +428,7 @@ mod tests {
                     prop_assert!(chunk.span.len() >= chunk_bytes);
                 }
                 let alone = Mutex::new(());
-                let how = Walk { cancel: &Cancel::new(), alone: &alone };
+                let how = Walk { cancel: &Cancel::new(), alone: &alone, long: &LongRecords::default() };
                 let mut walked = Vec::new();
                 root.walk(&chunk, how, &mut |found| {
                     assert_eq!(found.position as usize, walked.len());
@@ -466,6 +464,7 @@ mod tests {
             let how = Walk {
                 cancel: &Cancel::new(),
                 alone: &alone,
+                long: &LongRecords::default(),
             };
             root.walk(&chunk, how, &mut |walked| {
                 each(walked, &alone);
@@ -507,6 +506,57 @@ mod tests {
         ];
         let expected = expected.map(|(name, size, read, held)| (name.to_owned(), size, read, held));
         assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_long_record_of_a_document_has_a_place() {
+        // The name and the text of each: together they are what is in memory.
+        let sizes = [
+            (3, 4 * MIB - 3),
+            (3, 4 * MIB - 2),
+            (4 * MIB - 1, 1),
+            (4 * MIB, 1),
+            (3, 65 * MIB),
+            (5 * MIB, 65 * MIB),
+            (3, 1),
+        ];
+        let quoted = |length: u64| match length {
+            1 => "1".to_owned(),
+            _ => format!(
+                "\"{}\"",
+                "x".repeat(usize::try_from(length - 2).expect("it fits"))
+            ),
+        };
+        let member = |(name, text): (u64, u64)| format!("{}:{}", quoted(name), quoted(text));
+        let text = format!("{{{}}}", sizes.map(member).join(","));
+        let root = open(text.into_bytes(), Sizes::default());
+        let long = LongRecords::default();
+        let how = Walk {
+            cancel: &Cancel::new(),
+            alone: &Mutex::new(()),
+            long: &long,
+        };
+        let mut taken = Vec::new();
+        for index in 0..root.chunks().known {
+            let chunk = root.chunk(index).expect("it is known");
+            let walked = root.walk(&chunk, how, &mut |walked| {
+                taken.push((walked.text.is_some(), long.taken()));
+                Ok(())
+            });
+            walked.expect("it reads");
+        }
+        // Of a record that is not read, the name can be long.
+        let expected = [
+            (true, 0),
+            (true, 1),
+            (true, 0),
+            (true, 1),
+            (false, 0),
+            (false, 1),
+            (true, 0),
+        ];
+        assert_eq!(taken, expected);
+        assert_eq!(long.taken(), 0);
     }
 
     #[test]
