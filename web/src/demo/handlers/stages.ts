@@ -1,5 +1,5 @@
 import { type Handlers, Refusal } from '../handler.ts';
-import { checkChain, conditionOf, joinedText } from '../stages.ts';
+import { checkChain, conditionOf, joinedText, noFilter } from '../stages.ts';
 import { follow } from './view.ts';
 
 export default {
@@ -22,6 +22,7 @@ export default {
 
   'stages.text': ({ within }) => {
     checkChain(within);
+    if (within.length === 0) throw noFilter();
     const text = joinedText(within);
     try {
       conditionOf(text, []);

@@ -34,6 +34,7 @@ const STAGE_GONE = 'This stage is no longer there';
 const TOO_DEEP = `A chain has at most ${STAGE_DEPTH} stages`;
 
 const refused = (message: string) => new Refusal('stage_refused', message);
+export const noFilter = () => new Refusal('filter', 'A stage needs a filter');
 const isRest = ({ rest }: StageFilter) => rest ?? false;
 const isName = (name: string) => name !== '' && [...name].length <= STAGE_NAME_CHARS && !/\p{Cc}/u.test(name);
 /**
@@ -154,7 +155,7 @@ const keyOf = (container: ContainerPath): string => JSON.stringify(container);
 
 /** The filter of a stage must be one. */
 function check(text: string): void {
-  if (text.trim() === '') throw new Refusal('filter', 'A stage needs a filter');
+  if (text.trim() === '') throw noFilter();
   read(text);
 }
 
