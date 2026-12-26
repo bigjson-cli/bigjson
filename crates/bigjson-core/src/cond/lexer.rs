@@ -184,6 +184,7 @@ pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
 /// To compile them costs much more than all the rest, so each of them is left as
 /// one that is refused.
 pub(super) fn tokens_without_patterns(text: &str) -> Vec<Lexeme> {
+    // not a text: an empty message that nobody reads, for a token that stays refused
     read(text, |_, _| Err(Text::data("")))
 }
 

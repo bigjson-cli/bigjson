@@ -92,7 +92,6 @@ text = "This {what} is not open"
 
 [settings_unreadable]
 kind = "warning"
-code = "internal"
 text = "Your settings cannot be read, so the defaults are used: {reason:system}"
 
 [setting_not_stored]
