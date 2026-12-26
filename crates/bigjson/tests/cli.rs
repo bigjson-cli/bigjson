@@ -1,6 +1,6 @@
 //! The command line of section 13 of the design spec.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr};
 use std::process;
@@ -570,96 +570,93 @@ fn the_program_knows_the_command() {
     assert!(err.contains("Usage: bigjson export "), "{err}");
 }
 
-/// Every help text of a command, of its options and of their values.
-fn helps(command: &mut clap::Command) -> Vec<String> {
+/// The help texts of a command, each with where it stands: the command itself, an option,
+/// or a value of an option.
+fn helps(command: &mut clap::Command) -> BTreeMap<String, String> {
     command.build();
-    let mut found: Vec<Option<&clap::builder::StyledStr>> = vec![
-        command.get_about(),
-        command.get_long_about(),
-        command.get_before_help(),
+    let name = command.get_name().to_owned();
+    let mut found = BTreeMap::new();
+    let mut add = |place: String, help: Option<&clap::builder::StyledStr>| {
+        if let Some(help) = help {
+            found.insert(format!("{name}: {place}"), help.to_string());
+        }
+    };
+    add("about".to_owned(), command.get_about());
+    add("long about".to_owned(), command.get_long_about());
+    add("before help".to_owned(), command.get_before_help());
+    add(
+        "long before help".to_owned(),
         command.get_before_long_help(),
-        command.get_after_help(),
-        command.get_after_long_help(),
-    ];
+    );
+    add("after help".to_owned(), command.get_after_help());
+    add("long after help".to_owned(), command.get_after_long_help());
     for argument in command.get_arguments() {
-        found.extend([argument.get_help(), argument.get_long_help()]);
-    }
-    let mut found: Vec<String> = found
-        .into_iter()
-        .flatten()
-        .map(ToString::to_string)
-        .collect();
-    for argument in command.get_arguments() {
-        let values = argument.get_possible_values();
-        let helps = values
-            .iter()
-            .filter_map(clap::builder::PossibleValue::get_help);
-        found.extend(helps.map(ToString::to_string));
+        let id = argument.get_id().as_str();
+        // The words that clap adds itself.
+        if ["help", "version"].contains(&id) {
+            continue;
+        }
+        add(id.to_owned(), argument.get_help());
+        add(format!("{id}, long"), argument.get_long_help());
+        for value in argument.get_possible_values() {
+            add(format!("{id}={}", value.get_name()), value.get_help());
+        }
     }
     found
 }
 
 #[test]
 fn every_help_text_is_in_the_catalogue() {
-    // The words that clap adds itself.
-    let of_clap = [
-        "Print help",
-        "Print help (see more with '--help')",
-        "Print help (see a summary with '-h')",
-        "Print version",
+    let server = [
+        ("about", &terminal::ABOUT),
+        ("after help", &terminal::AFTER_HELP),
+        ("port", &terminal::PORT),
+        ("host", &terminal::HELP_HOST),
+        ("no_open", &terminal::HELP_NO_OPEN),
+        ("read_only", &terminal::HELP_READ_ONLY),
+        ("root", &terminal::HELP_ROOT),
+        ("kind", &terminal::HELP_KIND_OF_FILES),
+        ("no_cache", &terminal::HELP_NO_CACHE),
+        ("clear_cache", &terminal::HELP_CLEAR_CACHE),
+        ("session", &terminal::HELP_SESSION),
+        ("session_dir", &terminal::HELP_SESSION_DIR),
+        ("sessions", &terminal::HELP_SESSIONS),
+        ("verbose", &terminal::HELP_VERBOSE),
+        ("files", &terminal::HELP_FILES),
+        ("from_file", &terminal::HELP_FROM_FILE),
+        ("from_dir", &terminal::HELP_FROM_DIR),
+        ("recursive", &terminal::HELP_RECURSIVE),
+        ("from_pipe", &terminal::HELP_FROM_PIPE),
+        ("from_pipe=data", &terminal::HELP_INPUT_DATA),
+        ("from_pipe=paths", &terminal::HELP_INPUT_PATHS),
+        ("from_pipe=paths0", &terminal::HELP_INPUT_PATHS0),
+        ("yes", &terminal::HELP_YES),
     ];
-    let messages = [
-        &terminal::PORT,
-        &terminal::ABOUT,
-        &terminal::AFTER_HELP,
-        &terminal::HELP_HOST,
-        &terminal::HELP_NO_OPEN,
-        &terminal::HELP_READ_ONLY,
-        &terminal::HELP_ROOT,
-        &terminal::HELP_KIND_OF_FILES,
-        &terminal::HELP_NO_CACHE,
-        &terminal::HELP_CLEAR_CACHE,
-        &terminal::HELP_SESSION,
-        &terminal::HELP_SESSION_DIR,
-        &terminal::HELP_SESSIONS,
-        &terminal::HELP_VERBOSE,
-        &terminal::EXPORT_ABOUT,
-        &terminal::HELP_FILE,
-        &terminal::HELP_FILTER,
-        &terminal::HELP_QUERY,
-        &terminal::HELP_QUERY_FILE,
-        &terminal::HELP_FORMAT,
-        &terminal::HELP_MISSING,
-        &terminal::HELP_NO_GUARD,
-        &terminal::HELP_EXCEL,
-        &terminal::HELP_IN,
-        &terminal::HELP_OUT,
-        &terminal::HELP_OVERWRITE,
-        &terminal::HELP_KIND_OF_FILE,
-        &terminal::HELP_INPUT_DATA,
-        &terminal::HELP_INPUT_PATHS,
-        &terminal::HELP_INPUT_PATHS0,
-        &terminal::HELP_FILES,
-        &terminal::HELP_FROM_FILE,
-        &terminal::HELP_FROM_DIR,
-        &terminal::HELP_RECURSIVE,
-        &terminal::HELP_FROM_PIPE,
-        &terminal::HELP_YES,
+    let export = [
+        ("about", &terminal::EXPORT_ABOUT),
+        ("file", &terminal::HELP_FILE),
+        ("filter", &terminal::HELP_FILTER),
+        ("query", &terminal::HELP_QUERY),
+        ("query_file", &terminal::HELP_QUERY_FILE),
+        ("format", &terminal::HELP_FORMAT),
+        ("missing", &terminal::HELP_MISSING),
+        ("no_guard", &terminal::HELP_NO_GUARD),
+        ("excel", &terminal::HELP_EXCEL),
+        ("container", &terminal::HELP_IN),
+        ("out", &terminal::HELP_OUT),
+        ("overwrite", &terminal::HELP_OVERWRITE),
+        ("kind", &terminal::HELP_KIND_OF_FILE),
+        ("no_cache", &terminal::HELP_NO_CACHE),
     ];
-    let mut shown = BTreeSet::new();
-    for mut command in [Options::command(), ExportOptions::command()] {
-        for help in helps(&mut command) {
-            if !of_clap.contains(&help.as_str()) {
-                assert!(
-                    messages.iter().any(|message| message.as_str() == help),
-                    "not in the catalogue: {help}"
-                );
-                shown.insert(help);
-            }
-        }
-    }
-    // And no message of `--help` is left over.
-    for message in messages {
-        assert!(shown.contains(message.as_str()), "not shown: {message}");
+    for (mut command, messages) in [
+        (Options::command(), &server[..]),
+        (ExportOptions::command(), &export[..]),
+    ] {
+        let name = command.get_name().to_owned();
+        let wanted: BTreeMap<String, String> = messages
+            .iter()
+            .map(|(place, message)| (format!("{name}: {place}"), message.to_string()))
+            .collect();
+        assert_eq!(helps(&mut command), wanted);
     }
 }
