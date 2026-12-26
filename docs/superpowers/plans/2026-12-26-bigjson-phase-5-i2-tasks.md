@@ -39,6 +39,6 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 ### 4. The end
 
-- [ ] Take out each new `if`, one after the other
-- [ ] The command tests 20 times beside a build
-- [ ] All checks, merge `origin/main`, all checks again, push once, report
+- [x] Take out each new `if`, one after the other
+- [x] The command tests 20 times beside a build
+- [x] All checks, merge `origin/main`, all checks again, push once, report
