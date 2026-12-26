@@ -404,11 +404,13 @@ kbd {
   overflow: hidden;
   white-space: nowrap;
 }
+/* Its buttons are 24 by 24 pixels: the borders are the other two, and no padding takes away. */
 .stepper {
-  height: 24px;
+  height: 26px;
+  padding: 0;
 }
 .stepper button {
-  min-width: 22px;
+  min-width: 24px;
   padding: 0 5px;
 }
 

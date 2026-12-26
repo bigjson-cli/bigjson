@@ -228,3 +228,23 @@ it('a sentence for screen readers takes no room and is not seen', () => {
     'white-space': 'nowrap',
   });
 });
+
+describe('small targets are 24 pixels large', () => {
+  const size = (file: string, selector: string, name: string) =>
+    Number.parseFloat(declared(file, selector).get(name) ?? '0');
+
+  it('the buttons for the depth', () => {
+    // The group less its two borders is the height of a button, when it has no padding.
+    expect(declared('layout.css', '.stepper').get('padding')).toBe('0');
+    expect(size('layout.css', '.stepper', 'height') - 2).toBeGreaterThanOrEqual(24);
+    expect(size('layout.css', '.stepper button', 'min-width')).toBeGreaterThanOrEqual(24);
+    // The group of this height must fit into the bar of the view.
+    expect(size('layout.css', '.stepper', 'height')).toBeLessThan(size('layout.css', '.toolbar', 'height'));
+  });
+
+  it('the parts of the folder path', () => {
+    for (const name of ['min-width', 'min-height']) {
+      expect(size('layers.css', '.browser-bar .crumbs button', name)).toBeGreaterThanOrEqual(24);
+    }
+  });
+});
