@@ -8,8 +8,20 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// error: Back-references such as \1 are not supported
+pub static BACK_REFERENCES: Text = Text::fixed("Back-references such as \\1 are not supported");
+
 /// error: This text has an escape that JSON does not allow
 pub static BAD_ESCAPE: Text = Text::fixed("This text has an escape that JSON does not allow");
+
+/// part: both must pass
+pub static BOTH_MUST_PASS: Text = Text::fixed("both must pass");
+
+/// part: either may pass
+pub static EITHER_MAY_PASS: Text = Text::fixed("either may pass");
+
+/// part: every element passes
+pub static EVERY_ELEMENT: Text = Text::fixed("every element passes");
 
 /// error: Expected "and" or "or" before {source}
 pub fn expected_and_or_before(source: impl Display) -> Text { Text::made(format!("Expected \"and\" or \"or\" before {source}")) }
@@ -41,14 +53,56 @@ pub fn expected_value_after(before: impl Display) -> Text { Text::made(format!("
 /// error: Expected a value in the list
 pub static EXPECTED_VALUE_IN_LIST: Text = Text::fixed("Expected a value in the list");
 
+/// part: false for broken lines
+pub static FALSE_FOR_BROKEN: Text = Text::fixed("false for broken lines");
+
+/// part: the field is absent
+pub static FIELD_ABSENT: Text = Text::fixed("the field is absent");
+
+/// part: the field is present
+pub static FIELD_PRESENT: Text = Text::fixed("the field is present");
+
+/// error: The flag "{flag}" is not supported. Use i, m, s or x
+pub fn flag_not_supported(flag: impl Display) -> Text { Text::made(format!("The flag \"{flag}\" is not supported. Use i, m, s or x")) }
+
 /// error: "{name}" is written {signature}
 pub fn function_signature(name: impl Display, signature: impl Display) -> Text { Text::made(format!("\"{name}\" is written {signature}")) }
+
+/// error: The filter history is full. Remove a starred filter first.
+pub static HISTORY_FULL: Text = Text::fixed("The filter history is full. Remove a starred filter first.");
+
+/// part: how many elements pass
+pub static HOW_MANY_ELEMENTS: Text = Text::fixed("how many elements pass");
 
 /// error: Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract
 pub fn hyphen_in_name(run: impl Display) -> Text { Text::made(format!("Write .\"{run}\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract")) }
 
+/// part: JSON type name
+pub static JSON_TYPE_NAME: Text = Text::fixed("JSON type name");
+
+/// part: length of text, array, object
+pub static LENGTH_OF: Text = Text::fixed("length of text, array, object");
+
+/// error: Look-around such as (?=…) is not supported
+pub static LOOK_AROUND: Text = Text::fixed("Look-around such as (?=…) is not supported");
+
+/// part: text in lower case
+pub static LOWER_CASE: Text = Text::fixed("text in lower case");
+
 /// error: "matches" needs a pattern such as /time ?out/i
 pub static MATCHES_NEEDS_PATTERN: Text = Text::fixed("\"matches\" needs a pattern such as /time ?out/i");
+
+/// part: maximum
+pub static MAXIMUM: Text = Text::fixed("maximum");
+
+/// part: median
+pub static MEDIAN: Text = Text::fixed("median");
+
+/// part: name of the member
+pub static MEMBER_NAME: Text = Text::fixed("name of the member");
+
+/// part: minimum
+pub static MINIMUM: Text = Text::fixed("minimum");
 
 /// error: Missing "{sign}"
 pub fn missing(sign: impl Display) -> Text { Text::made(format!("Missing \"{sign}\"")) }
@@ -65,8 +119,14 @@ pub fn needs_field_name(name: impl Display) -> Text { Text::made(format!("\"{nam
 /// error: "{name}" needs text, use "matches" for a pattern
 pub fn needs_text_not_pattern(name: impl Display) -> Text { Text::made(format!("\"{name}\" needs text, use \"matches\" for a pattern")) }
 
+/// error: This filter needs too much memory. Use fewer or simpler regular expressions.
+pub static NEEDS_TOO_MUCH_MEMORY: Text = Text::fixed("This filter needs too much memory. Use fewer or simpler regular expressions.");
+
 /// error: This condition is nested too deeply
 pub static NESTED_TOO_DEEPLY: Text = Text::fixed("This condition is nested too deeply");
+
+/// error: The open filters need too much memory. Clear one of them first.
+pub static NO_ROOM: Text = Text::fixed("The open filters need too much memory. Clear one of them first.");
 
 /// error: "{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract
 pub fn not_a_date_or_number(run: impl Display) -> Text { Text::made(format!("\"{run}\" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around \"-\" to subtract")) }
@@ -74,11 +134,86 @@ pub fn not_a_date_or_number(run: impl Display) -> Text { Text::made(format!("\"{
 /// error: "{source}" is not a real date
 pub fn not_a_real_date(source: impl Display) -> Text { Text::made(format!("\"{source}\" is not a real date")) }
 
+/// part: at least
+pub static OP_AT_LEAST: Text = Text::fixed("at least");
+
+/// part: at most
+pub static OP_AT_MOST: Text = Text::fixed("at most");
+
+/// part: begins with
+pub static OP_BEGINS_WITH: Text = Text::fixed("begins with");
+
+/// part: ends with
+pub static OP_ENDS_WITH: Text = Text::fixed("ends with");
+
+/// part: greater than
+pub static OP_GREATER: Text = Text::fixed("greater than");
+
+/// part: holds
+pub static OP_HOLDS: Text = Text::fixed("holds");
+
+/// part: is not
+pub static OP_IS_NOT: Text = Text::fixed("is not");
+
+/// part: is null
+pub static OP_IS_NULL: Text = Text::fixed("is null");
+
+/// part: is one of
+pub static OP_IS_ONE_OF: Text = Text::fixed("is one of");
+
+/// part: less than
+pub static OP_LESS: Text = Text::fixed("less than");
+
+/// part: type or format
+pub static OP_TYPE_OR_FORMAT: Text = Text::fixed("type or format");
+
+/// part: p95
+pub static P95: Text = Text::fixed("p95");
+
+/// error: This regular expression is not valid
+pub static PATTERN_NOT_VALID: Text = Text::fixed("This regular expression is not valid");
+
+/// error: This regular expression is too large
+pub static PATTERN_TOO_LARGE: Text = Text::fixed("This regular expression is too large");
+
+/// part: readable records
+pub static READABLE_RECORDS: Text = Text::fixed("readable records");
+
+/// part: some element passes
+pub static SOME_ELEMENT: Text = Text::fixed("some element passes");
+
+/// error: This filter is too long
+pub static TOO_LONG: Text = Text::fixed("This filter is too long");
+
 /// error: This filter has more than {max:plain} regular expressions
 pub fn too_many_patterns(max: u64) -> Text { Text::made(format!("This filter has more than {max} regular expressions")) }
 
 /// error: These stages have more than {max:plain} regular expressions
 pub fn too_many_stage_patterns(max: u64) -> Text { Text::made(format!("These stages have more than {max} regular expressions")) }
+
+/// part: arr
+pub static TYPE_ARR: Text = Text::fixed("arr");
+
+/// part: bool
+pub static TYPE_BOOL: Text = Text::fixed("bool");
+
+/// part: int
+pub static TYPE_INT: Text = Text::fixed("int");
+
+/// part: mix
+pub static TYPE_MIX: Text = Text::fixed("mix");
+
+/// part: null
+pub static TYPE_NULL: Text = Text::fixed("null");
+
+/// part: num
+pub static TYPE_NUM: Text = Text::fixed("num");
+
+/// part: obj
+pub static TYPE_OBJ: Text = Text::fixed("obj");
+
+/// part: str
+pub static TYPE_STR: Text = Text::fixed("str");
 
 /// error: Unexpected "{sign}"
 pub fn unexpected(sign: impl Display) -> Text { Text::made(format!("Unexpected \"{sign}\"")) }
@@ -106,3 +241,6 @@ pub fn unknown_type_meant(meant: impl Display, name: impl Display) -> Text { Tex
 
 /// error: This ")" has no matching "("
 pub static UNMATCHED_PARENTHESIS: Text = Text::fixed("This \")\" has no matching \"(\"");
+
+/// part: text in upper case
+pub static UPPER_CASE: Text = Text::fixed("text in upper case");

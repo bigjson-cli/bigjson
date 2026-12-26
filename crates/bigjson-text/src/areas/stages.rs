@@ -14,6 +14,9 @@ pub fn chain_too_deep(max: u64) -> Text { Text::made(format!("A chain has at mos
 /// error: The filters of these stages are too long together. Delete some stages first.
 pub static FILTERS_TOO_LONG: Text = Text::fixed("The filters of these stages are too long together. Delete some stages first.");
 
+/// error: The filters of these stages are too long together
+pub static FILTERS_TOO_LONG_TOGETHER: Text = Text::fixed("The filters of these stages are too long together");
+
 /// error: This stage is no longer there
 pub static GONE: Text = Text::fixed("This stage is no longer there");
 
@@ -31,6 +34,9 @@ pub static NO_MORE_LISTS: Text = Text::fixed("This file cannot have stages in mo
 
 /// error: There is a stage with this filter already
 pub static SAME_FILTER: Text = Text::fixed("There is a stage with this filter already");
+
+/// error: This chain is too long for one filter
+pub static TOO_LONG_FOR_ONE_FILTER: Text = Text::fixed("This chain is too long for one filter");
 
 /// error: A file has at most {max:plain} lists with stages. Delete the stages of some first.
 pub fn too_many_lists(max: u64) -> Text { Text::made(format!("A file has at most {max} lists with stages. Delete the stages of some first.")) }

@@ -21,6 +21,7 @@ use bigjson_core::kind;
 use bigjson_core::source::{
     DiskState, FirstBytes, ReadAt, SourceFile, compare, first_record_offset,
 };
+use bigjson_text::{files as texts, sessions};
 use same_file::is_same_file;
 use tokio::runtime::Handle;
 
@@ -1484,15 +1485,18 @@ fn failure_of_file(error: Error) -> Failure {
 
 /// For a file that was being opened while the session changed.
 fn another_session() -> Failure {
-    Failure::new(
-        ErrorCode::Cancelled,
-        "Another session was opened meanwhile, so this file was not opened",
-    )
+    Failure::said(ErrorCode::Cancelled, sessions::OPENED_MEANWHILE.clone())
 }
 
 /// For a request that names a file or a view that is not there.
 pub(crate) fn not_open(what: &str) -> Failure {
-    Failure::new(ErrorCode::NotOpen, format!("This {what} is not open"))
+    let text = match what {
+        "file" => texts::FILE_NOT_OPEN.clone(),
+        "list" => texts::LIST_NOT_OPEN.clone(),
+        "tab" => texts::TAB_NOT_OPEN.clone(),
+        other => texts::not_open(other),
+    };
+    Failure::said(ErrorCode::NotOpen, text)
 }
 
 #[cfg(test)]

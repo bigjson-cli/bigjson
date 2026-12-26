@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const launcher = fileURLToPath(new URL("../launcher/bin/bigjson.js", import.meta.url));
+const texts = fileURLToPath(new URL("../launcher/bin/texts.js", import.meta.url));
 const platforms = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"];
 const own = `${process.platform}-${process.arch}`;
 const windows = process.platform === "win32";
@@ -32,6 +33,7 @@ async function installed(t, script) {
 	t.after(() => rm(root, { recursive: true, force: true }));
 	await mkdir(path.join(root, "bin"));
 	await copyFile(launcher, path.join(root, "bin", "bigjson.js"));
+	await copyFile(texts, path.join(root, "bin", "texts.js"));
 	const optionalDependencies = Object.fromEntries(platforms.map((p) => [`@example/${p}`, "1.0.0"]));
 	await writeFile(
 		path.join(root, "package.json"),

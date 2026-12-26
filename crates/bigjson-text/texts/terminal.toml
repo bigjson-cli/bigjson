@@ -239,3 +239,18 @@ text = "a value is required for '--missing <omit|JSON>' but none was supplied"
 [joined_to_option]
 kind = "hint"
 text = "a text that begins with - is joined to its option: {option}='…'"
+
+[not_yet]
+kind = "error"
+code = "internal"
+text = "This version of bigjson cannot do this yet."
+
+[read_only]
+kind = "error"
+code = "read_only"
+text = "bigjson was started with --read-only, so nothing can be changed"
+
+[message_unreadable]
+kind = "error"
+code = "bad_request"
+text = "The message cannot be read: {reason:system}"
