@@ -971,11 +971,8 @@ impl Bench {
 
     /// What stands below the table.
     fn notes(&self, args: &Args) -> String {
-        let mut command = format!("cargo xtask measure --size {}B", args.size);
-        if args.size.is_multiple_of(1_000_000) {
-            command = format!("cargo xtask measure --size {}MB", args.size / 1_000_000);
-        }
-        let _ = write!(command, " --runs {}", args.runs);
+        let size = size::text(args.size);
+        let mut command = format!("cargo xtask measure --size {size} --runs {}", args.runs);
         if let Some(only) = &args.only {
             let _ = write!(command, " --only '{only}'");
         }

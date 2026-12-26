@@ -325,28 +325,12 @@ impl Page {
     /// Waits for a count, and sees that every record was tested.
     pub fn finish(&mut self, counting: &Counting) -> Result<Count, Failed> {
         let last = self.last_count(counting, LONG_WAIT)?;
-        let number = |name: &str| last[name].as_u64();
-        let (matched, checked) = (number("matched"), number("checked"));
-        let (Some(matched), Some(checked)) = (matched, checked) else {
-            return Err(Failed(format!(
-                "the count of {} has no numbers",
-                counting.text
-            )));
-        };
-        if last["cancelled"] == true
-            || number("total") != Some(checked)
-            || number("skipped") != Some(0)
-        {
-            return Err(Failed(format!(
-                "the count of {} did not test every record",
-                counting.text
-            )));
-        }
-        Ok(Count {
-            matched,
-            checked,
-            from_index: last["fromIndex"].as_f64().unwrap_or(0.0),
-            took: self.driven.came(&last).saturating_sub(counting.sent),
+        let took = self.driven.came(&last).saturating_sub(counting.sent);
+        whole_count(&last, took).ok_or_else(|| {
+            Failed(format!(
+                "the count of {} did not test every record: {} of {}, {} too large",
+                counting.text, last["checked"], last["total"], last["skipped"]
+            ))
         })
     }
 
@@ -443,20 +427,11 @@ impl Page {
 
     /// Waits until the index on a field is ready. It is no use to wait when it has failed.
     pub fn wait_for_field(&mut self, mark: usize, name: &str) -> Result<Value, Failed> {
-        let state = |message: &Value| {
-            let mut fields = message["fields"].as_array()?.iter();
-            let field = fields.find(|field| field["path"] == name)?;
-            Some((
-                field["state"].as_str()?.to_owned(),
-                field["message"].clone(),
-            ))
-        };
         let what = format!("the index on {name}");
         let last = self.driven.after(mark, &what, LONG_WAIT, |message| {
-            message["ev"] == "index.updated"
-                && state(message).is_some_and(|(state, _)| state != "building")
+            message["ev"] == "index.updated" && has_ended(message, name)
         })?;
-        match state(&last) {
+        match state_of(&last, name) {
             Some((state, _)) if state == "ready" => Ok(last),
             other => Err(Failed(format!("{what} did not get ready: {other:?}"))),
         }
@@ -479,13 +454,10 @@ impl Page {
         }
         let memory = self.driven.memory().ok_or_else(failed)?;
         // A second source, because a peak that stays the old one would be believed.
-        if let Some(resident) = self.process.and_then(resident) {
-            let most = resident + resident / 4 + (8 << 20);
-            if memory.peak > most {
-                return Err(failed());
-            }
+        match self.process.and_then(resident) {
+            Some(resident) if !is_set_back(memory.peak, resident) => Err(failed()),
+            _ => Ok(Some(memory)),
         }
-        Ok(Some(memory))
     }
 
     /// What the program has read from the disk so far. `None` where the system does not tell.
@@ -508,6 +480,40 @@ impl Page {
         };
         came_from(now.saturating_sub(before), bytes, cold)
     }
+}
+
+/// A last `view.count` as numbers, when it tested every record.
+fn whole_count(last: &Value, took: Duration) -> Option<Count> {
+    let number = |name: &str| last[name].as_u64();
+    let is_whole = last["cancelled"] != true
+        && number("checked") == number("total")
+        && number("skipped") == Some(0);
+    is_whole.then_some(Count {
+        matched: number("matched")?,
+        checked: number("checked")?,
+        from_index: last["fromIndex"].as_f64().unwrap_or(0.0),
+        took,
+    })
+}
+
+/// Whether a peak begins at what the program holds, which can have become less since.
+fn is_set_back(peak: u64, resident: u64) -> bool {
+    peak <= resident + resident / 4 + (8 << 20)
+}
+
+/// The state of a field in an `index.updated`, and why it has failed.
+fn state_of(message: &Value, name: &str) -> Option<(String, Value)> {
+    let mut fields = message["fields"].as_array()?.iter();
+    let field = fields.find(|field| field["path"] == name)?;
+    Some((
+        field["state"].as_str()?.to_owned(),
+        field["message"].clone(),
+    ))
+}
+
+/// Whether the building of an index is over, well or not.
+fn has_ended(message: &Value, name: &str) -> bool {
+    state_of(message, name).is_some_and(|(state, _)| state != "building")
 }
 
 /// Whether the bytes that came from the disk fit a file that was in memory, or was not.
@@ -580,6 +586,48 @@ mod tests {
         assert!(came_from(500, 1000, true).is_err());
         assert!(came_from(0, 1000, false).is_ok());
         assert!(came_from(500, 1000, false).is_err());
+    }
+
+    #[test]
+    fn a_count_has_tested_every_record() {
+        let of = |change: Value| {
+            let mut last = json!({
+                "matched": 3, "checked": 9, "total": 9, "skipped": 0, "done": true,
+            });
+            for (name, value) in change.as_object().unwrap() {
+                last[name] = value.clone();
+            }
+            whole_count(&last, Duration::ZERO)
+        };
+        let count = of(json!({ "fromIndex": 0.5 })).unwrap();
+        assert_eq!((count.matched, count.checked), (3, 9));
+        assert!((count.from_index - 0.5).abs() < 1e-9);
+        assert!(of(json!({ "checked": 8 })).is_none());
+        assert!(of(json!({ "total": null })).is_none());
+        assert!(of(json!({ "cancelled": true })).is_none());
+        assert!(of(json!({ "skipped": 1 })).is_none());
+    }
+
+    #[test]
+    fn a_peak_that_stays_is_not_believed() {
+        assert!(is_set_back(20 << 20, 20 << 20));
+        assert!(is_set_back(24 << 20, 20 << 20));
+        assert!(!is_set_back(200 << 20, 20 << 20));
+    }
+
+    #[test]
+    fn an_index_that_failed_is_not_waited_for() {
+        let of = |state| json!({ "fields": [{ "path": "a", "state": state }] });
+        assert!(!has_ended(&of("building"), "a"));
+        assert!(!has_ended(&of("ready"), "b"));
+        for state in ["ready", "failed", "stopped"] {
+            assert!(has_ended(&of(state), "a"), "{state}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_leave_the_memory_is_told() {
+        assert!(cool(Path::new("no/such/file")).is_err());
     }
 
     #[test]

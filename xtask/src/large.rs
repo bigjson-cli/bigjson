@@ -904,11 +904,10 @@ pub fn write_long(path: &Path, lengths: &[u64], bytes: u64) -> Result<u64, Faile
 /// The document of `--write`.
 fn text(head: &str, args: &Args, lines: &[Line], took: Duration) -> String {
     let mut out = head.to_owned();
-    let size = if args.size.is_multiple_of(1_000_000) {
-        format!("{}MB", args.size / 1_000_000)
-    } else {
-        format!("{} bytes", args.size)
-    };
+    let mut command = format!("cargo xtask large --size {}", size::text(args.size));
+    if args.program.is_some() {
+        command.push_str(" --program …");
+    }
     let failed = lines.iter().filter(|line| line.failed.is_some()).count();
     let result = match failed {
         0 => "passed".to_owned(),
@@ -916,7 +915,7 @@ fn text(head: &str, args: &Args, lines: &[Line], took: Duration) -> String {
     };
     let _ = write!(
         out,
-        "- Result: **{result}**, `--size {size}`, {:.0} s\n\n\
+        "- Result of `{command}`: **{result}**, {:.0} s\n\n\
          | Step | Seen | Time | Peak | Own | Result |\n|---|---|---|---|---|---|\n",
         took.as_secs_f64()
     );
@@ -969,6 +968,14 @@ mod tests {
         }
         let (_, text) = last_match(broken + 1).unwrap();
         assert_eq!(text, format!("$line == {}", broken + 1));
+    }
+
+    #[test]
+    fn a_time_beyond_its_limit_fails() {
+        let at = Duration::from_millis;
+        assert!(within("it", at(300), at(300)).is_ok());
+        let Failed(words) = within("it", at(301), at(300)).unwrap_err();
+        assert_eq!(words, "it took 301.0 ms");
     }
 
     #[test]
