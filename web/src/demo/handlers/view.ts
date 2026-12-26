@@ -16,7 +16,7 @@ import { DRAW_CHECK_BYTES, LIMITS, WINDOW_TEXT_BYTES } from '../limits.ts';
 import { Count, matches, type Pace } from '../passes.ts';
 import type { DemoView } from '../server.ts';
 import { conditionOf } from '../stages.ts';
-import { isBlank, utf8Length } from '../text.ts';
+import { utf8Length } from '../text.ts';
 
 export default {
   'view.open': ({ file: fileId, container: path, spec }, { id: openedBy, server, tab, afterAnswer }) => {
@@ -31,7 +31,7 @@ export default {
     const { unindexed, fromIndex } =
       filter && spec?.mode === 'filter'
         ? server.fields.forFilter(
-            [...(spec.within ?? []), spec].map(({ text }) => text).filter((text) => !isBlank(text)),
+            [...(spec.within ?? []), spec].map(({ text }) => text).filter((text) => text.trim() !== ''),
             file,
             path,
             container,

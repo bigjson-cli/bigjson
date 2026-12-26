@@ -222,8 +222,8 @@ it('an empty filter is none', async () => {
 });
 
 it('what is blank is what the program calls blank', async () => {
-  // `White_Space` of Unicode, as `char::is_whitespace` in Rust. JavaScript's `trim` takes
-  // U+FEFF too, and leaves U+0085.
+  // `White_Space` of Unicode, as `char::is_whitespace` in Rust: so it is for the history.
+  // JavaScript's `trim` takes U+FEFF too, and leaves U+0085: so it is for the filter.
   const RUST = [0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0x20, 9, 10, 11, 12, 13];
   for (let code = 0x2000; code <= 0x200a; code++) RUST.push(code);
   const all = Array.from({ length: 0x110000 }, (_, code) => code);
@@ -239,7 +239,7 @@ it('what is blank is what the program calls blank', async () => {
     const { history } = await tab.ask('prefs.get', {});
     expect([code, history.length]).toEqual([code, RUST.includes(code) ? 0 : 1]);
     const opened = openView(tab, text);
-    if (RUST.includes(code)) expect(await opened).toMatchObject({ records: 10 });
+    if (text.trim() === '') expect(await opened).toMatchObject({ records: 10 });
     else await expect(opened).rejects.toMatchObject({ code: 'filter' });
   }
 });
