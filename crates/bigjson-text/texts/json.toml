@@ -1,0 +1,29 @@
+# Why a text is not one valid JSON value.
+
+[empty]
+kind = "reason"
+text = "empty line"
+
+[not_utf8]
+kind = "reason"
+text = "not valid UTF-8"
+
+[incomplete]
+kind = "reason"
+text = "the value is not complete"
+
+[unexpected]
+kind = "reason"
+text = "unexpected character"
+
+[escape]
+kind = "reason"
+text = "escape that JSON does not allow"
+
+[control]
+kind = "reason"
+text = "control character in a string"
+
+[trailing]
+kind = "reason"
+text = "text after the end of the value"
