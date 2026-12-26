@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
+use bigjson_core::doc::Containers;
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
 use bigjson_core::limits::{
@@ -592,71 +593,127 @@ fn an_export_has_room_of_its_own() {
     }
 }
 
-/// A thread of an export that waits until its chunk is the first gives its place back
-/// before. Else four of them could have all places, and the first one needs one.
+/// Finds every record.
+struct Every;
+
+impl RecordTest for Every {
+    fn test(&self, _record: &Candidate<'_>, _cancel: &Cancel) -> Result<Verdict, Error> {
+        Ok(Verdict {
+            truth: Truth::True,
+            valid: Some(true),
+        })
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+/// A file whose first chunk has a record `a` and a long one behind it, and four more chunks
+/// each a record `c`, `d`, `e` or `f` and a long one. Also gives where the last four long ones
+/// begin.
+fn five_with_a_long_one(long: &[u8]) -> (Vec<u8>, Vec<u64>) {
+    let (mut text, mut starts) = (Vec::new(), Vec::new());
+    for (letter, chunk) in b"acdef".iter().zip(0..) {
+        text.extend(line(*letter, 10));
+        starts.push(text.len() as u64);
+        text.extend(long);
+        // Up to the next but one: the long one ends in the next.
+        let left = (2 * chunk + 2) * CHUNK_BYTES - text.len() as u64;
+        text.extend(line(b'n', left));
+    }
+    (text, starts.split_off(1))
+}
+
+/// The same with members of an object, whose names are long and not their texts.
+fn five_with_a_long_name() -> (Vec<u8>, Vec<u64>) {
+    let (mut text, mut starts) = (vec![b'{'], Vec::new());
+    for letter in "acdef".chars() {
+        // A chunk of a document has whole blocks of 64 records.
+        let others = "\"q\":\"n\",".repeat(62);
+        text.extend(format!("{others}\"q\":\"{letter}\",").as_bytes());
+        starts.push(text.len() as u64);
+        let name = "k".repeat(size(5 * MIB));
+        text.extend(format!("\"{name}\":\"l\",").as_bytes());
+    }
+    text.pop();
+    text.push(b'}');
+    (text, starts.split_off(1))
+}
+
+/// A thread of an export that waits until its chunk is the first, or for room, has no place
+/// then. Else four of them could have all places, and the first one needs one.
 #[test]
 fn a_place_is_not_held_while_waiting_for_a_turn() {
     const LONG: u64 = 5 * MIB;
-    // The first chunk: a short record, and a long one that needs a place.
-    // The second one: a record whose output fills all the room, and one behind it.
-    // Four more, with others between them: a record, and a long one behind it.
-    let mut text = Vec::new();
-    let fill_up = |text: &mut Vec<u8>, letter, chunks: u64| {
-        let left = chunks * CHUNK_BYTES - text.len() as u64;
-        text.extend(line(letter, left));
-    };
-    text.extend(line(b'a', 10));
-    text.extend(line(b'l', LONG));
-    text.extend(line(b'b', 10));
-    let behind_big = text.len() as u64;
-    fill_up(&mut text, b'n', 2);
-    let mut starts = Vec::new();
-    for place in 1..=4 {
-        text.extend(line(b'c', 10));
-        starts.push(text.len() as u64);
-        text.extend(line(b'l', LONG));
-        fill_up(&mut text, b'n', 2 * place + 2);
-    }
-    starts.insert(0, behind_big);
-    let (bytes, reached) = Reached::new(text, &starts);
-    let file = lines_of(bytes);
-    file.index(&Cancel::new()).expect("it reads");
-    for line in &*reached {
-        lock(&line.read).clear();
-    }
-
-    let four_began = Signal::default();
-    let is_read = |line: usize, bytes: u64| {
-        let what = format!("line {line} to be read up to {bytes}");
-        wait_until(&what, || reached[line].reached() >= bytes);
-    };
-    let maker = make(|record, out, _| {
-        let output = match record.text.expect("it is read")[0] {
-            // Until the four have their places.
-            b'a' => {
-                (1..=4).for_each(|line| is_read(line, BEFORE_A_PLACE + KIB));
-                1
-            }
-            b'b' => {
-                four_began.wait_for(4, "the four");
-                size(48 * MIB)
-            }
-            // Until there is no room for what it makes: the walk goes on behind the big one
-            // when that was handed over.
-            b'c' => {
-                four_began.add();
-                is_read(0, MIB);
-                size(MIB)
-            }
-            b'l' => 1,
-            _ => return Ok(Made::Outputs(0)),
+    // A walk has read one byte more than 4 MiB before it sees this line end, and needs a
+    // place for that, although the text is not above 4 MiB.
+    let mut at_the_border = vec![b'l'; size(LONG_RECORD_ABOVE_BYTES)];
+    at_the_border.extend(b"\r\n");
+    for (what, (text, starts), is_known) in [
+        ("lines", five_with_a_long_one(&line(b'l', LONG)), false),
+        ("picked", five_with_a_long_one(&line(b'l', LONG)), true),
+        ("the border", five_with_a_long_one(&at_the_border), false),
+        ("names", five_with_a_long_name(), false),
+    ] {
+        let (bytes, reached) = Reached::new(text, &starts);
+        let file: Arc<dyn Container> = if what == "names" {
+            Containers::new()
+                .document(Arc::new(bytes), 0)
+                .expect("it opens")
+        } else {
+            lines_of(bytes)
         };
-        out.resize(out.len() + output, b'o');
-        Ok(Made::Outputs(1))
-    });
-    let stream = Stopped::default();
-    stream.goes_on.add();
-    let done = export(&file, Choice::Every, &maker, 6, &stream).expect("it is written");
-    assert_eq!(done.outputs, 11);
-    assert_eq!(stream.bytes.into_inner(), 52 * MIB + 6);
+        file.index(&Cancel::new()).expect("it reads");
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let known = open(&passes, &file, "every", Every);
+        wait_until_done(&known);
+
+        let four_began = Signal::default();
+        let maker = make(|record, out, _| {
+            let text = record.text.expect("it is read");
+            let letter = *text.iter().find(|&&byte| byte != b'"').expect("a letter");
+            let output = match letter {
+                b'a' => {
+                    // Their marks are from now on, and not from when they were looked for.
+                    four_began.wait_for(4, "the four");
+                    // The four then have their places, if they take them. If they do not,
+                    // there is nothing to see, so it goes on after a while.
+                    let have_read = |line: &Watched| line.reached() > BEFORE_A_PLACE;
+                    let started = Instant::now();
+                    while !reached.iter().all(have_read)
+                        && started.elapsed() < Duration::from_millis(500)
+                    {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    1
+                }
+                // One of these takes all the room there is before the first chunk is done.
+                b'c'..=b'f' => {
+                    lock(&reached[usize::from(letter - b'c')].read).clear();
+                    four_began.add();
+                    four_began.wait_for(4, "the four");
+                    size(40 * MIB)
+                }
+                b'l' => 1,
+                _ => return Ok(Made::Outputs(0)),
+            };
+            out.resize(out.len() + output, b'o');
+            Ok(Made::Outputs(1))
+        });
+        let stream = Stopped::default();
+        stream.goes_on.add();
+        let choice = if is_known {
+            Choice::Matching {
+                test: &Every,
+                known: Some(&known),
+            }
+        } else {
+            Choice::Every
+        };
+        let done = export(&file, choice, &maker, 6, &stream);
+        assert_eq!(done.expect("it is written").outputs, 10, "{what}");
+        assert_eq!(stream.bytes.into_inner(), 160 * MIB + 6, "{what}");
+    }
 }
