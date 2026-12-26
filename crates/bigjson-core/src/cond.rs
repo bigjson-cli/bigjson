@@ -52,6 +52,7 @@ pub(crate) use lexer::Arithmetic;
 pub use number::Number;
 #[allow(unused_imports, reason = "queries need it")]
 pub(crate) use pattern::Pattern;
+pub use pattern::is_too_long;
 #[allow(unused_imports, reason = "queries need it")]
 pub(crate) use tree::Kind;
 pub(crate) use value::Val;

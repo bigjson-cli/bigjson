@@ -38,6 +38,11 @@ const TOO_LARGE: &str =
     "This filter needs too much memory. Use fewer or simpler regular expressions.";
 const NO_ROOM: &str = "The open filters need too much memory. Clear one of them first.";
 
+/// A filter for which there is no room. The page says it at the filter.
+fn refused(message: &'static str) -> Failure {
+    Failure::new(ErrorCode::Filter, message)
+}
+
 /// The conditions that are in use, by the names of their filters. Clones share
 /// them.
 #[derive(Clone)]
@@ -67,6 +72,9 @@ struct Use {
     rooms: Vec<Holder>,
     /// The guess.
     bytes: u64,
+    /// The names of the open filter and of the newer one that passed this one by while it
+    /// was being compiled: there is no room for all three. See [`Uses::is_passed_by`].
+    passed_by: Option<[String; 2]>,
 }
 
 struct Holder {
@@ -137,8 +145,9 @@ impl Conditions {
     ///
     /// What the new view will replace does not count: the newest open view of the
     /// same list, and the newest one that is still being compiled, because the user
-    /// goes on typing. If the page then closes neither, three of the largest filters
-    /// are open at most.
+    /// goes on typing. When that one is compiled then, it is [refused](Room::place) if it
+    /// does not fit beside both others. So whatever the page closes, what is open takes at
+    /// most twice the limit.
     ///
     /// # Errors
     ///
@@ -157,8 +166,8 @@ impl Conditions {
     /// Room for one more view of a filter that somebody uses.
     fn share(&self, name: &str, list: &List) -> Option<Room> {
         let mut uses = lock(&self.uses);
-        let is_live = uses.by_name.get(name).is_some_and(Use::is_live);
-        is_live.then(|| self.add(&mut uses, name, 0, list))
+        uses.can_share(name)
+            .then(|| self.add(&mut uses, name, 0, list))
     }
 
     fn room_for(&self, name: &str, bytes: u64, list: &List) -> Result<Room, Failure> {
@@ -166,10 +175,20 @@ impl Conditions {
         // Those that neither a view nor a kept result needs any more.
         uses.by_name
             .retain(|_, one| !one.rooms.is_empty() || one.slot.strong_count() > 0);
+        uses.forget_passed_by();
         // It can have come meanwhile.
-        if !uses.by_name.get(name).is_some_and(Use::is_live) {
+        if !uses.can_share(name) {
             let checked = self.limits.check(&uses, name, bytes, list);
-            checked.map_err(|message| Failure::new(ErrorCode::Filter, message))?;
+            let passed = checked.map_err(refused)?;
+            if let Some(Passed { name: passed, open }) = passed
+                && let Some(one) = uses.by_name.get_mut(&passed)
+            {
+                one.passed_by = Some([open, name.to_owned()]);
+            }
+            // It has room of its own now.
+            if let Some(one) = uses.by_name.get_mut(name) {
+                one.passed_by = None;
+            }
         }
         Ok(self.add(&mut uses, name, bytes, list))
     }
@@ -183,6 +202,7 @@ impl Conditions {
             slot: Weak::new(),
             rooms: Vec::new(),
             bytes,
+            passed_by: None,
         });
         one.rooms.push(Holder {
             number,
@@ -204,9 +224,23 @@ impl Conditions {
     }
 }
 
+/// A filter that is being compiled, and that a newer one passes by.
+struct Passed {
+    name: String,
+    /// The open one of the same list.
+    open: String,
+}
+
 impl Limits {
-    /// Whether there is room for a condition of this size, or what to tell.
-    fn check(self, uses: &Uses, name: &str, bytes: u64, list: &List) -> Result<(), &'static str> {
+    /// Whether there is room for a condition of this size, or what to tell. The answer
+    /// names the one that is passed by for it, if there is one.
+    fn check(
+        self,
+        uses: &Uses,
+        name: &str,
+        bytes: u64,
+        list: &List,
+    ) -> Result<Option<Passed>, &'static str> {
         if bytes > self.all {
             return Err(TOO_LARGE);
         }
@@ -223,15 +257,59 @@ impl Limits {
             .sum::<u64>();
         let most = if is_small { self.all_small } else { self.all };
         let is_allowed = is_small && uses.rooms_of(list.tab) < SMALL_ALWAYS;
-        if is_allowed || others + bytes <= most {
-            Ok(())
-        } else {
-            Err(NO_ROOM)
+        if is_allowed {
+            return Ok(None);
         }
+        if others + bytes > most {
+            return Err(NO_ROOM);
+        }
+        let [Some(open), Some(typed)] = replaced else {
+            return Ok(None);
+        };
+        // The open one may stay until the new one is there. The one before does not then.
+        let typed_bytes = uses.by_name.get(typed).map_or(0, |one| one.bytes);
+        let counts = !is_small || typed_bytes < self.small;
+        let fits = !counts || others + typed_bytes + bytes <= most;
+        Ok((!fits).then(|| Passed {
+            name: typed.to_owned(),
+            open: open.to_owned(),
+        }))
     }
 }
 
 impl Uses {
+    fn is_live(&self, name: &str) -> bool {
+        self.by_name.get(name).is_some_and(Use::is_live)
+    }
+
+    /// Whether this one is refused when it is compiled: as long as the two are there for
+    /// which it has no room.
+    fn is_passed_by(&self, name: &str) -> bool {
+        let one = self.by_name.get(name);
+        let others = one.and_then(|one| one.passed_by.as_ref());
+        others.is_some_and(|others| others.iter().all(|other| self.is_live(other)))
+    }
+
+    /// Whether another view may have this one, too, without a look at the room.
+    fn can_share(&self, name: &str) -> bool {
+        self.is_live(name) && !self.is_passed_by(name)
+    }
+
+    /// Those that have room again are not refused later, when filters with the same names
+    /// come once more.
+    fn forget_passed_by(&mut self) {
+        let names = self.by_name.keys();
+        let free: Vec<String> = names
+            .filter(|name| !self.is_passed_by(name))
+            .cloned()
+            .collect();
+        for name in free {
+            if let Some(one) = self.by_name.get_mut(&name) {
+                one.passed_by = None;
+            }
+        }
+    }
+
     /// How many views with a filter a tab has or will have.
     fn rooms_of(&self, tab: u64) -> usize {
         let rooms = self.by_name.values().flat_map(|one| &one.rooms);
@@ -262,8 +340,16 @@ impl Room {
     }
 
     /// Puts the condition into its place, or drops it when there is one already.
-    pub fn place(&self, condition: Condition) -> Placed {
+    ///
+    /// # Errors
+    ///
+    /// `filter` when a newer filter of the same list has passed it by, and there is no room
+    /// for both beside one that is still open.
+    pub fn place(&self, condition: Condition) -> Result<Placed, Failure> {
         let mut uses = lock(&self.conditions.uses);
+        if uses.is_passed_by(&self.name) {
+            return Err(refused(NO_ROOM));
+        }
         let one = uses.by_name.get_mut(&self.name);
         let known = one.as_ref().and_then(|one| one.slot.upgrade());
         let there = known.as_ref().and_then(|slot| slot.placed());
@@ -277,7 +363,7 @@ impl Room {
             one.slot = Arc::downgrade(&placed.slot);
             one.opened(self.number);
         }
-        placed
+        Ok(placed)
     }
 }
 
@@ -393,9 +479,20 @@ mod tests {
     ) -> Result<(Room, Placed), String> {
         let room = room(all, name, bytes, list)?;
         let placed = room.find();
-        let compiled = || compile("a = 1").expect("it compiles");
-        let placed = placed.unwrap_or_else(|| room.place(compiled()));
+        let placed = match placed {
+            Some(placed) => placed,
+            None => place(&room)?,
+        };
         Ok((room, placed))
+    }
+
+    /// What follows when the condition of a view is compiled.
+    fn place(room: &Room) -> Result<Placed, String> {
+        let placed = room.place(compile("a = 1").expect("it compiles"));
+        placed.map_err(|failure| {
+            assert_eq!(failure.code, ErrorCode::Filter);
+            failure.message
+        })
     }
 
     fn is_full<T>(opened: Result<T, String>) -> bool {
@@ -521,6 +618,122 @@ mod tests {
         drop(typed);
         let _last = room(&all, "4", 90, list(1)).expect("the second was given up");
         drop(next);
+    }
+
+    /// A client that closes nothing: two are open at most, however they come.
+    #[test]
+    fn a_tab_cannot_hold_old_filters() {
+        // One after the other.
+        let all = conditions();
+        let first = open(&all, "1", 100, list(1)).expect("the first");
+        let second = open(&all, "2", 100, list(1)).expect("it replaces the first");
+        assert!(is_full(open(&all, "3", 100, list(1))));
+        drop(first);
+        drop(open(&all, "3", 100, list(1)).expect("there is room again"));
+        drop(second);
+
+        // The third comes while the second is being compiled. The second is refused then.
+        let first = open(&all, "1", 100, list(1)).expect("the first");
+        let passed_by = room(&all, "2", 100, list(1)).expect("it replaces the first");
+        let next = room(&all, "3", 100, list(1)).expect("it replaces both");
+        assert!(is_full(place(&passed_by)));
+        // Nobody else can have it that way.
+        assert!(is_full(room(&all, "2", 100, list(2))));
+        let placed = place(&next).expect("it is what the user waits for");
+        assert!(is_full(place(&passed_by)), "also when the third is there");
+        // Closing one makes room.
+        drop(first);
+        drop(place(&passed_by).expect("only the third is there"));
+        drop((passed_by, next, placed));
+
+        // One whose view is closed counts as long as an export writes it.
+        let (first, written) = open(&all, "1", 100, list(1)).expect("the first");
+        let passed_by = room(&all, "2", 100, list(1)).expect("it replaces the first");
+        let _next = room(&all, "3", 100, list(1)).expect("it replaces both");
+        drop(first);
+        assert!(is_full(place(&passed_by)));
+        drop(written);
+        assert!(place(&passed_by).is_ok());
+    }
+
+    /// The one that was passed by stays when there is room for all, or when the next one
+    /// is given up.
+    #[test]
+    fn a_filter_that_fits_is_not_passed_by() {
+        let all = conditions();
+        let _open = open(&all, "1", 90, list(1)).expect("the first");
+        let second = room(&all, "2", 40, list(1)).expect("it replaces the first");
+        let _third = room(&all, "3", 60, list(1)).expect("it fits beside the second");
+        assert!(place(&second).is_ok());
+
+        let all = conditions();
+        let _open = open(&all, "1", 90, list(1)).expect("the first");
+        let second = room(&all, "2", 40, list(1)).expect("it replaces the first");
+        let third = room(&all, "3", 61, list(1)).expect("it replaces both");
+        assert!(is_full(place(&second)));
+        // It did not compile.
+        drop(third);
+        assert!(place(&second).is_ok());
+
+        // A small one needs no room beside large ones.
+        let all = conditions();
+        let _open = open(&all, "1", 100, list(1)).expect("the first");
+        let second = room(&all, "2", 90, list(1)).expect("it replaces the first");
+        let _third = room(&all, "3", 9, list(1)).expect("it is small");
+        assert!(place(&second).is_ok());
+
+        // There is room again when another tab closes its filter, and a third tab asks for
+        // the one that was passed by.
+        let all = conditions();
+        let other = open(&all, "other", 40, list(2)).expect("the first");
+        let _open = open(&all, "1", 10, list(1)).expect("there is room");
+        let second = room(&all, "2", 40, list(1)).expect("it replaces the first");
+        let _third = room(&all, "3", 40, list(1)).expect("it replaces both");
+        assert!(is_full(place(&second)));
+        drop(other);
+        let shared = room(&all, "2", 40, list(3)).expect("there is room for all");
+        assert!(place(&shared).is_ok() && place(&second).is_ok());
+
+        // Without one that is open, two can be there in the end.
+        let all = conditions();
+        let first = room(&all, "1", 90, list(1)).expect("the first");
+        let second = room(&all, "2", 90, list(1)).expect("it replaces the first");
+        assert!(place(&first).is_ok() && place(&second).is_ok());
+
+        // Another tab may have the one that was passed by, when it fits for itself.
+        let all = conditions();
+        let first = open(&all, "1", 90, list(1)).expect("the first");
+        let second = room(&all, "2", 40, list(1)).expect("it replaces the first");
+        let third = open(&all, "3", 61, list(1)).expect("it replaces both");
+        drop(third);
+        drop(first);
+        let shared = room(&all, "2", 40, list(2)).expect("there is room");
+        let _open = open(&all, "1", 60, list(1)).expect("it just fits");
+        let _third = open(&all, "3", 40, list(1)).expect("it replaces the first");
+        assert!(place(&second).is_ok() && place(&shared).is_ok());
+    }
+
+    /// A result is kept without its condition: a [`Slot`] holds it only weakly. A window
+    /// that still has it counts.
+    #[test]
+    fn a_kept_result_counts() {
+        let all = conditions();
+        let mut kept = Vec::new();
+        for name in ["1", "2", "3"] {
+            let (room, placed) = open(&all, name, 100, list(1)).expect("the others are gone");
+            kept.push(placed.slot());
+            // Its view is closed, and a window is still being read.
+            drop(room);
+            assert!(is_full(open(&all, "other", 100, list(2))), "{name}");
+            let weak = Arc::downgrade(&placed.condition);
+            drop(placed);
+            assert_eq!(
+                weak.strong_count(),
+                0,
+                "the result of {name} holds a condition"
+            );
+            assert!(!all.has(name));
+        }
     }
 
     /// Many come at once: they are refused before they are compiled.
