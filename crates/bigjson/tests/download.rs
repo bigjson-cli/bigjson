@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bigjson::cli::Options;
 use bigjson::server::testing::{Hooks, offer_download, running_downloads, runtime, start_with};
+use bigjson_text::exporting;
 use clap::Parser;
 use percent_encoding::percent_decode_str;
 use support::http::{Answer, connect, read_head, write_head};
@@ -141,6 +142,7 @@ fn other_methods_do_not_use_a_download_up() {
 #[test]
 fn the_name_of_a_download_is_only_a_name() {
     let server = Server::new();
+    let fallback = exporting::FILE_NAME.as_str();
     for (name, plain, read_back) in [
         (
             "a/b \"é\"\r\nX-Evil: 1; 100%.jsonl",
@@ -148,9 +150,9 @@ fn the_name_of_a_download_is_only_a_name() {
             "b \"é\"X-Evil: 1; 100%.jsonl",
         ),
         ("..\\..\\漢.json", "_.json", "漢.json"),
-        ("a/", "download", "download"),
-        ("../..", "download", "download"),
-        ("", "download", "download"),
+        ("a/", fallback, fallback),
+        ("../..", fallback, fallback),
+        ("", fallback, fallback),
     ] {
         let id = offer(&server, b"1", name);
         let answer = get(&server, &id);

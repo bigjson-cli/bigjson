@@ -4,6 +4,8 @@ use std::io;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
+use bigjson_text::paths;
+
 use super::list::Found;
 use super::paths::{not_a_folder, path_failure, shown_path};
 use super::{Access, Browser};
@@ -66,9 +68,9 @@ impl Browser {
             }
         }
         if !is_any {
-            return Err(Failure::new(
+            return Err(Failure::said(
                 ErrorCode::NotFound,
-                format!("No JSON or JSONL files in {}", shown_path(asked)),
+                paths::no_json_files(shown_path(asked)),
             ));
         }
         Ok(())

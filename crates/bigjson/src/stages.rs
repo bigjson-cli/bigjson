@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bigjson_core::limits::{
     STAGE_DEPTH_MAX, STAGE_NAME_MAX_CHARS, STAGE_TEXTS_MAX_BYTES, STAGES_MAX,
 };
+use bigjson_text::{Text, stages as texts};
 
 use crate::failure::Failure;
 use crate::protocol::{
@@ -107,20 +108,17 @@ impl StageTree {
             });
         }
         if depth >= STAGE_DEPTH_MAX {
-            return Err(refused(format!(
-                "A chain has at most {STAGE_DEPTH_MAX} stages"
-            )));
+            return Err(refused(texts::chain_too_deep(STAGE_DEPTH_MAX as u64)));
         }
         if self.stages.len() >= STAGES_MAX {
-            return Err(refused(format!(
-                "A list has at most {STAGES_MAX} stages. Delete some first."
-            )));
+            return Err(refused(texts::too_many_stages(STAGES_MAX as u64)));
         }
         self.have_room_for(self.bytes() + text.len())?;
         // Only a state of somebody else has such an id.
-        let last = self.last.checked_add(1).ok_or_else(|| {
-            refused("This list cannot have more stages. Close the file and open it again.")
-        })?;
+        let last = self
+            .last
+            .checked_add(1)
+            .ok_or_else(|| refused(texts::NO_MORE_IDS.clone()))?;
         self.last = last;
         let id = StageId(last);
         Arc::make_mut(&mut self.stages).push(Stage {
@@ -147,7 +145,7 @@ impl StageTree {
         }
         let beside = |stage: &&Stage| stage.parent == parent;
         if self.stages.iter().filter(beside).any(|it| it.text == text) {
-            return Err(refused("There is a stage with this filter already"));
+            return Err(refused(texts::SAME_FILTER.clone()));
         }
         // A parent has at most two with one filter: a stage and its rest.
         let is_meant = |stage: &Stage| stage.parent == parent && stage.text == old;
@@ -195,7 +193,7 @@ impl StageTree {
 
     fn stage(&self, id: StageId) -> Result<&Stage, Failure> {
         let stage = self.stages.iter().find(|stage| stage.id == id);
-        stage.ok_or_else(|| refused("This stage is no longer there"))
+        stage.ok_or_else(|| refused(texts::GONE.clone()))
     }
 
     /// How many stages the chain down to this one has.
@@ -218,9 +216,7 @@ impl StageTree {
     /// Deleting is always possible, so only what makes it larger is refused.
     fn have_room_for(&self, bytes: usize) -> Result<(), Failure> {
         if bytes as u64 > STAGE_TEXTS_MAX_BYTES && bytes > self.bytes() {
-            return Err(refused(
-                "The filters of these stages are too long together. Delete some stages first.",
-            ));
+            return Err(refused(texts::FILTERS_TOO_LONG.clone()));
         }
         Ok(())
     }
@@ -230,8 +226,8 @@ fn bytes_of(stage: &Stage) -> usize {
     stage.text.len() + stage.name.as_ref().map_or(0, String::len)
 }
 
-fn refused(message: impl Into<String>) -> Failure {
-    Failure::new(ErrorCode::StageRefused, message)
+fn refused(text: Text) -> Failure {
+    Failure::said(ErrorCode::StageRefused, text)
 }
 
 /// A blank of the language of conditions, as in `session/filter.rs`: the byte-order mark is
@@ -248,7 +244,10 @@ fn is_space(character: char) -> bool {
 pub(crate) fn filter_of(text: &str) -> Result<&str, Failure> {
     let text = text.trim_matches(is_space);
     if text.is_empty() {
-        return Err(Failure::new(ErrorCode::Filter, "A stage needs a filter"));
+        return Err(Failure::said(
+            ErrorCode::Filter,
+            texts::NEEDS_FILTER.clone(),
+        ));
     }
     Ok(text)
 }
@@ -262,8 +261,8 @@ fn checked_name(name: &str) -> Result<String, Failure> {
     if (1..=STAGE_NAME_MAX_CHARS).contains(&count) && !name.contains(char::is_control) {
         return Ok(name.to_owned());
     }
-    let message = format!("A name has 1 to {STAGE_NAME_MAX_CHARS} characters");
-    Err(Failure::new(ErrorCode::BadName, message))
+    let message = texts::name_length(STAGE_NAME_MAX_CHARS as u64);
+    Err(Failure::said(ErrorCode::BadName, message))
 }
 
 impl FileTrees {
@@ -280,14 +279,10 @@ impl FileTrees {
     fn has_room_for(&self, container: &ContainerPath) -> Result<(), Failure> {
         let trees = self.trees.values();
         if trees.filter(|tree| !tree.stages.is_empty()).count() >= TREES_MAX {
-            return Err(refused(format!(
-                "A file has at most {TREES_MAX} lists with stages. Delete the stages of some first."
-            )));
+            return Err(refused(texts::too_many_lists(TREES_MAX as u64)));
         }
         if self.trees.len() >= LISTS_MAX && !self.trees.contains_key(container) {
-            return Err(refused(
-                "This file cannot have stages in more lists. Close it and open it again.",
-            ));
+            return Err(refused(texts::NO_MORE_LISTS.clone()));
         }
         Ok(())
     }
