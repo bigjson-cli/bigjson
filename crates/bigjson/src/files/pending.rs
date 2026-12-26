@@ -58,6 +58,10 @@ pub(crate) struct PendingNow {
     pub overlay: Arc<Overlay>,
     /// The number of the change state. It goes on when the file is read again.
     pub rev: u64,
+    /// The `rev` with which this state of the file began. The list counts its changes from 1
+    /// on in each state, and the pages see this number more: so none ever comes again, because
+    /// each change has raised `rev`.
+    pub first_rev: u64,
     pub count: u64,
     pub is_undoable: bool,
     pub is_redoable: bool,
@@ -78,6 +82,7 @@ impl FilePending {
             now: Mutex::new(PendingNow {
                 overlay,
                 rev,
+                first_rev: rev,
                 count: 0,
                 is_undoable: false,
                 is_redoable: false,
@@ -203,6 +208,7 @@ impl File {
         let rev = before.rev() + 1;
         let mut now = lock(&self.pending.now);
         now.rev = now.rev.max(rev);
+        now.first_rev = now.rev;
     }
 
     /// The changes over a container of this file, and the `rev` that they belong to.
@@ -292,7 +298,9 @@ impl Files {
         let prepared = steps.prepare(step, cancel).map_err(refused)?;
         self.take_room(file, prepared.bytes(), is_limited)?;
         // From here on it is made. No reader sees it yet.
-        let applied = steps.apply(prepared);
+        let mut applied = steps.apply(prepared);
+        let first = file.pending_now().first_rev;
+        applied.seq = applied.seq.map(|seq| first + seq);
         if !applied.is_changed {
             // `steps` was held all the time, so it was not prepared for an older moment.
             answer(&applied);
@@ -404,6 +412,7 @@ impl Files {
             let next = PendingNow {
                 overlay: steps.overlay(),
                 rev: now.rev + 1,
+                first_rev: now.first_rev,
                 count: steps.count() as u64,
                 is_undoable: steps.can_undo(),
                 is_redoable: steps.can_redo(),

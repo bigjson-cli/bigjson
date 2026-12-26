@@ -653,9 +653,9 @@ fn a_change_needs_a_view_of_this_state() {
     // It is made here, and another one has its number.
     other.view(&page.file);
     let change = json!({ "file": id, "change": delete("2") });
-    assert_eq!(other.ask("change.add", change.clone())["seq"], 1);
+    let seq = other.ask("change.add", change.clone())["seq"].clone();
 
-    let revert = json!({ "file": id, "seq": 1 });
+    let revert = json!({ "file": id, "seq": seq });
     let find = json!({ "file": id, "container": [], "record": "0", "path": [] });
     let nowhere = json!({ "kind": "delete", "container": ["99"], "id": "0" });
     let nowhere = json!({ "file": id, "change": nowhere });
@@ -688,7 +688,7 @@ fn a_change_needs_a_view_of_this_state() {
     gate.open();
     page.tab.answer(view);
     page.events();
-    assert_eq!(page.add(delete("0"))["seq"], 2);
+    page.add(delete("0"));
     page.tab.ask("change.revert", revert);
     assert_eq!(page.list()["changes"][0]["id"], "0");
 
@@ -942,6 +942,95 @@ fn a_file_that_was_changed_in_place_takes_no_change() {
     assert_eq!(prepared.load(Ordering::Relaxed), 1);
     // They can still be read, for "Export pending changes".
     assert_eq!(page.list()["changes"][0]["id"], "0");
+}
+
+/// A page that was away tells by this whether the file was read again or saved meanwhile, and
+/// with it whether a draft still belongs to its record: each step and each new state raises
+/// `rev`, a step brings one change at most that nobody has seen before, and no number comes
+/// again. So since a new state there are never more changes than `rev` has gone up.
+#[test]
+fn a_page_can_tell_a_new_state_by_its_numbers() {
+    let server = Server::new();
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n3\n");
+    let mut chance = Chance(7);
+    let mut known = std::collections::BTreeSet::new();
+    let (mut rev, mut first) = (0, 0);
+    let (mut reloads, mut brought_back) = (0, 0);
+    let mut listed = 0;
+    for _ in 0..400 {
+        let kind = chance.below(12);
+        let mut fields = page.of_file();
+        let op = match kind {
+            0..=4 => {
+                fields["change"] = insert(Some("0"), "7");
+                "change.add"
+            }
+            5 | 6 => "change.undo",
+            7 => "change.redo",
+            8 => {
+                fields["seq"] = known.last().copied().unwrap_or(0).into();
+                "change.revert"
+            }
+            9 | 10 => "change.discard",
+            _ => {
+                fields["drop"] = rev.into();
+                "file.reload"
+            }
+        };
+        let id = page.tab.send(op, fields);
+        let answer = page.tab.answer(id);
+        let list = page.list();
+        let seqs: Vec<u64> = list["changes"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|entry| entry["seq"].as_u64().expect("a number"))
+            .collect();
+        let now = list["rev"].as_u64().expect("a number");
+        let new: Vec<_> = seqs.iter().filter(|seq| !known.contains(*seq)).collect();
+        if op == "file.reload" {
+            assert!(now > rev && seqs.is_empty(), "{op}: {now} after {rev}");
+            page.tab.view(&page.file);
+            (first, reloads) = (now, reloads + 1);
+        } else {
+            let events = page.events();
+            let is_step = events.iter().any(|event| event["ev"] == "changes.updated");
+            assert_eq!(now, rev + u64::from(is_step), "{op}: {answer}");
+            let most = usize::from(op == "change.add");
+            assert_eq!(new.len(), most, "{op}: {list}");
+            brought_back += usize::from(op == "change.undo" && seqs.len() > listed + 1);
+        }
+        assert!(seqs.len() as u64 <= now - first, "{list}, since {first}");
+        known.extend(&seqs);
+        (rev, listed) = (now, seqs.len());
+    }
+    assert!(reloads > 5 && brought_back > 5, "{reloads}, {brought_back}");
+}
+
+/// `change.revert` and `before` take the numbers that the page was given.
+#[test]
+fn the_numbers_of_a_new_state_lead_to_its_changes() {
+    let server = Server::new();
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    page.add(delete("0"));
+    let mut fields = page.of_file();
+    fields["drop"] = 1.into();
+    page.tab.ask("file.reload", fields);
+    page.tab.view(&page.file);
+    let numbers = ["0", "2"].map(|id| page.add(delete(id))["seq"].as_u64().expect("a number"));
+    assert!(1 < numbers[0] && numbers[0] < numbers[1], "{numbers:?}");
+    let fields = json!({ "file": page.file["id"], "before": numbers[1] });
+    let list = page.tab.ask("change.list", fields);
+    let entries = list["changes"].as_array().expect("a list");
+    assert_eq!((entries.len(), &entries[0]["id"]), (1, &json!("0")));
+    assert_eq!(list.get("older"), None);
+    for old in [0, 1, numbers[0] - 1] {
+        let fields = json!({ "file": page.file["id"], "seq": old });
+        assert_eq!(page.tab.refused("change.revert", fields), "change_refused");
+    }
+    let fields = json!({ "file": page.file["id"], "seq": numbers[0] });
+    page.tab.ask("change.revert", fields);
+    assert_eq!(page.list()["changes"][0]["id"], "2");
 }
 
 // ------------------------------------------------------- order, limits, slow pages

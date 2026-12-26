@@ -99,10 +99,11 @@ pub(super) async fn revert(context: &Context, request: ChangeRevert) -> Result<(
     let _turn = context.tab.turn(Kind::Step).await;
     let app = Arc::clone(&context.app);
     let (tab, call) = (Arc::clone(&context.tab), Arc::clone(&context.call));
-    // The numbers begin again with each state of the file.
     let make = move |file: &Arc<File>| {
         has_seen(&app.files, &tab, &call, file)?;
-        Ok(Step::Revert(request.seq))
+        // One of an older state becomes 0, which no change has.
+        let first = file.pending_now().first_rev;
+        Ok(Step::Revert(request.seq.saturating_sub(first)))
     };
     step(context, request.file, make, |_| Empty {}).await
 }
@@ -286,10 +287,13 @@ pub(super) async fn list(context: &Context, request: ChangeList) -> Result<(), F
 
 /// The newest changes below `before` that fit into an answer.
 fn listed(changes: &Changes, now: &PendingNow, before: Option<u64>) -> ChangeListAnswer {
-    let is_wanted = |entry: &Entry<'_>| before.is_none_or(|before| entry.seq < before);
+    let first = now.first_rev;
+    let is_wanted = |entry: &Entry<'_>| before.is_none_or(|before| first + entry.seq < before);
     let all = changes.list().take_while(is_wanted).count();
     let newest = changes.list().rev().filter(is_wanted);
-    let newest = newest.map(|entry| shown(&entry)).take(CHANGE_LIST_MAX);
+    let newest = newest
+        .map(|entry| shown(&entry, first))
+        .take(CHANGE_LIST_MAX);
     let mut entries = first_and_all_that_fit(newest, LIST_MAX_BYTES);
     let older = (all - entries.len()) as u64;
     entries.reverse();
@@ -318,7 +322,8 @@ fn first_and_all_that_fit<T: Serialize>(
     rest
 }
 
-fn shown(entry: &Entry<'_>) -> ChangeEntry {
+/// `first`: see [`PendingNow::first_rev`].
+fn shown(entry: &Entry<'_>, first: u64) -> ChangeEntry {
     let container = shown_container(entry.container);
     // Only a bulk change has none.
     let id = RecordId(entry.record.map(|id| id.to_string()).unwrap_or_default());
@@ -390,7 +395,7 @@ fn shown(entry: &Entry<'_>) -> ChangeEntry {
         },
     };
     ChangeEntry {
-        seq: entry.seq,
+        seq: first + entry.seq,
         what,
     }
 }
