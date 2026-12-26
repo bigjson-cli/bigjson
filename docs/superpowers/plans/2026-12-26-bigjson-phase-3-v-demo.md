@@ -83,3 +83,4 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - [x] A change of one record stays with its value, and a new member with its object; without it the change rests. The path is read again only in a bulk change
 - [x] Undo without a look at the other new records; `failed` in all tabs after a fault behind the last step; `bad_request` for a wrong form; `changed` with two members of one name; the guards that had no test
 - [x] The texts of package d for a file with several names and for its own path
+- [x] After a save, and after a rebuild, a list of a document is `container_gone` until the index has come to it again, as in the program; `savedIndexing` slows only that

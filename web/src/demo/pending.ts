@@ -186,6 +186,7 @@ export class DemoPending {
 
   /** The same, and a container that a change has taken away is refused. */
   rowsThere(file: DemoFile, path: ContainerPath): DemoRows {
+    this.#server.checkReached(file, path);
     const rows = this.rowsOf(file, path);
     if (rows.isGone) throw gone();
     return rows;
@@ -446,6 +447,7 @@ export class DemoPending {
     const { container } = change;
     if ('text' in change) checkText(change.text);
     if ('to' in change) checkText(change.to);
+    this.#server.checkReached(file, container);
     const place = overlay.place(container);
     const around = place.index === null ? place.unit.isDeleted : place.unit.now(place.index)?.isDeleted;
     if (around) throw isDeletedText();

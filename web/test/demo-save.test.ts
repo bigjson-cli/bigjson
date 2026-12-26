@@ -314,6 +314,64 @@ it('a save while the file is indexed', async () => {
   expect(await openFile(tab)).toMatchObject({ records: 3 });
 });
 
+it('a list of a document is not there until the index has come to it again', async () => {
+  const step = new Stepper();
+  const savedIndexing = { steps: 2, step };
+  const { tab, other } = start({ savedIndexing }, [DOCUMENT]);
+  const [, rows = ''] = await idsOf(tab);
+  const list = await openView(other, [rows]);
+  await remove(tab, (await idsOf(tab, [rows]))[0], [rows]);
+  forget(other);
+  const { file } = await save(tab);
+  expect(file.records).toBeNull();
+  await settle();
+  const [anchor] = eventsOf(other, 'save.progress').at(-1)?.anchors ?? [];
+  expect(anchor).toMatchObject({ view: list.id, container: [expect.any(String)] });
+  const container = anchor?.container ?? [];
+  const GONE = refusal('container_gone');
+  const asks = [
+    () => openView(other, container),
+    () => other.ask('profile.get', { file: 1, container }),
+    () => other.ask('index.list', { file: 1, container }),
+    () => insert(other, null, '1', container),
+    () => other.ask('stages.change', { file: 1, container, change: { kind: 'add', text: '$line > 0' } }),
+  ];
+  for (const ask of asks) await expect(ask()).rejects.toEqual(GONE);
+  await expect(other.ask('index.create', { file: 1, container, fields: ['n'] })).rejects.toEqual(GONE);
+  // The file itself can be opened at once.
+  await openView(other);
+  for (let steps = 0; steps < 2; steps++) {
+    step.next();
+    await until(() => eventsOf(other, 'index.progress').length > steps, 'the next step');
+    // The list begins in the first half of the file.
+    for (const ask of asks) await ask();
+    expect((await openFile(tab))?.records).toBe(steps === 0 ? null : 3);
+  }
+});
+
+it('the same after a rebuild, but a list of lines is there at once', async () => {
+  for (const [sample, isLate] of [
+    [DOCUMENT, true],
+    [lines(), false],
+  ] as const) {
+    const step = new Stepper();
+    const sessions = [{ name: 'one', files: [`/${sample.name}`], state: 'open' as const }];
+    const { tab } = start({ indexing: { steps: 2, step }, sessions }, [sample]);
+    await openFile(tab); // the tab is connected, and hears of each step
+    for (let steps = 0; steps < 2; steps++) {
+      step.next();
+      await until(() => eventsOf(tab, 'index.progress').length > steps, 'the next step');
+    }
+    const [zero = '', rows = ''] = await idsOf(tab);
+    await openView(tab, isLate ? [rows] : [zero, 'items']);
+    const container = isLate ? [rows] : [zero, 'items'];
+    await tab.ask('index.rebuild', { file: 1 });
+    const asked = openView(tab, container);
+    if (isLate) await expect(asked).rejects.toEqual(refusal('container_gone'));
+    else await asked;
+  }
+});
+
 it('a save of nothing writes nothing, and ends in all tabs', async () => {
   const { server, tab, other } = start();
   const [zero = '', one = ''] = await idsOf(tab);

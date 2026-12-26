@@ -26,6 +26,7 @@ import { FieldIndexes } from './fieldindexes.ts';
 import { type Call, type Handler, type Handlers, Refusal, TAB_CLOSED } from './handler.ts';
 import { Index, type IndexingOptions } from './indexing.ts';
 import { DRAW_CHECK_BYTES, FIELD_INDEX_BYTES, PENDING_BYTES } from './limits.ts';
+import { gone } from './overlay.ts';
 import { type Count, type Filtering, type Kept, Pace } from './passes.ts';
 import { DemoPending } from './pending.ts';
 import type { SaveStep, SavingOptions } from './saving.ts';
@@ -60,6 +61,8 @@ export interface DemoFile {
   saving: { stop(): void } | null;
   /** What another program has done to it since it was opened. */
   onDisk: FileChange | null;
+  /** It was indexed before: since a save or a rebuild its index goes from the start once more. */
+  isAgain: boolean;
 }
 
 /** An open view. It belongs to one tab. */
@@ -117,6 +120,8 @@ export interface DemoOptions {
   pendingBytes?: number;
   /** A save writes in this many steps, `every` milliseconds apart, or when the test calls `step`. Absent: at once. */
   saving?: SavingOptions;
+  /** After a save a document is indexed again: as `indexing` says, or in these steps. */
+  savedIndexing?: IndexingOptions;
   /** The next save fails in this step. Can be set again: `DemoServer.failSaveAt`. */
   failSaveAt?: SaveStep;
   /** Asked at the start of a preview: resolves when it must answer with what it has. After 2 seconds, if absent. */
@@ -136,6 +141,7 @@ export class DemoServer {
   readonly pace: Pace;
   readonly previewEnds: () => Promise<void>;
   readonly indexing: IndexingOptions | undefined;
+  readonly savedIndexing: IndexingOptions | undefined;
   readonly indexableFrom: number;
   readonly pendingBytes: number;
   readonly saves: SavingOptions | undefined;
@@ -164,6 +170,7 @@ export class DemoServer {
     this.delay = options.delay ?? (() => 0);
     this.samples = options.samples ?? SAMPLE_FILES;
     this.indexing = options.indexing;
+    this.savedIndexing = options.savedIndexing ?? options.indexing;
     this.indexableFrom = options.indexableFrom ?? FIELD_INDEX_BYTES;
     this.pendingBytes = options.pendingBytes ?? PENDING_BYTES;
     this.saves = options.saving;
@@ -244,7 +251,7 @@ export class DemoServer {
     const file: DemoFile = {
       info: { id: this.#lastFile, path, name, kind, size, pending: 0, records },
       root,
-      ...{ rev: 0, saving: null, onDisk: null },
+      ...{ rev: 0, saving: null, onDisk: null, isAgain: false },
     };
     this.#files.set(file.info.id, file);
     this.index(file, [], root);
@@ -252,7 +259,7 @@ export class DemoServer {
   }
 
   /** The index of a container. The first call starts it. */
-  index(file: DemoFile, path: ContainerPath, container: Container): Index {
+  index(file: DemoFile, path: ContainerPath, container: Container, steps = this.indexing): Index {
     let index = this.#indexes.get(container);
     if (!index) {
       const isFile = container === file.root;
@@ -260,7 +267,7 @@ export class DemoServer {
       // The end of a container inside the file is known when the file is read that far.
       const isEndKnown = () => isFile || this.index(file, [], file.root).reached >= container.end;
       const inSteps = isFile || container.end - container.start > DRAW_CHECK_BYTES;
-      index = new Index(container, inSteps ? this.indexing : undefined, ({ bytes, records, done }) => {
+      index = new Index(container, inSteps ? steps : undefined, ({ bytes, records, done }) => {
         if (isFile && container !== file.root) return; // it was saved meanwhile
         if (isFile && done) file.info = { ...file.info, records };
         for (const tab of this.tabs) {
@@ -276,6 +283,16 @@ export class DemoServer {
     return index;
   }
 
+  /**
+   * Throws a `Refusal` for a container in a record of a document that the index has not come to.
+   * The lines of a file are found without it. The program does so at the first time, too; there
+   * the demo gives what it knows.
+   */
+  checkReached({ info, root, isAgain }: DemoFile, [id]: ContainerPath): void {
+    const index = isAgain && info.kind === 'json' ? this.#indexes.get(root) : undefined;
+    if (id !== undefined && index && !index.done && Number(id) >= index.reached) throw gone();
+  }
+
   /** Closes a file and every view on it, in all tabs. */
   closeFile(id: FileId): void {
     const file = this.file(id);
@@ -288,7 +305,7 @@ export class DemoServer {
 
   /** Indexes the records of a file anew. Its views and its pending changes are gone. */
   readAgain(file: DemoFile): void {
-    file.onDisk = null;
+    Object.assign(file, { onDisk: null, isAgain: true });
     this.closeViews(file);
     this.pending.forget(file.info.id);
     this.index(file, [], file.root).stop();
@@ -315,11 +332,10 @@ export class DemoServer {
     this.sessions.followSave(info.path, place, follow);
     this.stages.followSave(info.id, follow);
     this.saved.set(place, { name, kind: info.kind, size, root, mtime: Date.now() });
-    file.root = root;
-    file.onDisk = null;
+    Object.assign(file, { root, onDisk: null, isAgain: true });
     // The lines were counted while they were written. A document is indexed again.
     if (info.kind === 'jsonl') this.#indexes.set(root, new Index(root));
-    const records = this.index(file, [], root).done ? root.count : null;
+    const records = this.index(file, [], root, this.savedIndexing).done ? root.count : null;
     file.info = { ...info, path: place, name, size, records };
     this.pending.forget(info.id);
   }
