@@ -33,15 +33,15 @@ it('the count', async () => {
   progress(size * 0.001234, 1234, false);
   expect([text('st-format'), text('st-records'), text('st-size'), text('st-index')]).toEqual([
     'JSONL',
-    '1,234 records',
+    statusBar.records(1_234),
     '560 MB',
     statusBar.indexingPercent(0),
   ]);
   progress(size, 1_000_000, true);
-  expect([text('st-records'), text('st-index')]).toEqual(['1,000,000 records', statusBar.indexed]);
+  expect([text('st-records'), text('st-index')]).toEqual([statusBar.records(1_000_000), statusBar.indexed]);
   closePages();
   await openPage({ samples: [orders] });
-  expect([text('st-records'), text('st-index')]).toEqual(['3 members', statusBar.indexed]);
+  expect([text('st-records'), text('st-index')]).toEqual([statusBar.members(3), statusBar.indexed]);
 });
 
 it('the position', async () => {
@@ -131,9 +131,9 @@ it('a zoomed container that is indexed shows its count', async () => {
     backend.push({ ev: 'index.progress', file: 1, container: [id], bytes, records, done });
   expect([text('st-records'), text('st-index')]).toEqual(['', statusBar.indexing]);
   progress(1_000, 4_321, false);
-  expect([text('st-records'), text('st-index')]).toEqual(['4,321 records', statusBar.indexing]);
+  expect([text('st-records'), text('st-index')]).toEqual([statusBar.records(4_321), statusBar.indexing]);
   progress(2_000, 9_999, false);
-  expect(text('st-records')).toBe('9,999 records');
+  expect(text('st-records')).toBe(statusBar.records(9_999));
 });
 
 it('a reload forgets the count of a zoomed container', async () => {
@@ -145,7 +145,7 @@ it('a reload forgets the count of a zoomed container', async () => {
   session.zoomTo([id]);
   await until(() => Boolean(session.place?.windows), 'the view');
   backend.push({ ev: 'index.progress', file: 1, container: [id], bytes: 1_000, records: 4_321, done: false });
-  expect(text('st-records')).toBe('4,321 records');
+  expect(text('st-records')).toBe(statusBar.records(4_321));
   // The file is read anew, and nothing of the new index is known yet.
   const old = session.place?.windows;
   await session.reload(session.files[0] as never);
