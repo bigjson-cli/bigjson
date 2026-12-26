@@ -2,7 +2,7 @@
 
 use std::cmp::min;
 
-use bigjson_text::Text;
+use bigjson_text::{Text, filters};
 
 use super::MetaField;
 use super::lexer::{Arithmetic, Keyword, Lexeme, Lexical, Mistake, is_space};
@@ -58,10 +58,10 @@ impl<'a> Parser<'a> {
     }
 
     /// A mistake at a token, or at the end of the text when there is none.
-    fn mistake(&self, message: impl Into<String>, token: Option<&Lexeme>) -> Mistake {
+    fn mistake(&self, message: Text, token: Option<&Lexeme>) -> Mistake {
         let end = self.text.trim_end_matches(is_space).len();
         Mistake {
-            message: Text::data(message.into()),
+            message,
             start: token.map_or(end, |token| token.start),
             end: token.map_or(end, |token| token.end),
             pattern: false,
@@ -69,11 +69,11 @@ impl<'a> Parser<'a> {
     }
 
     /// The same at the next token.
-    fn fail<T>(&self, message: impl Into<String>) -> Parsed<T> {
+    fn fail<T>(&self, message: Text) -> Parsed<T> {
         self.fail_at(message, self.token())
     }
 
-    fn fail_at<T>(&self, message: impl Into<String>, token: Option<&Lexeme>) -> Parsed<T> {
+    fn fail_at<T>(&self, message: Text, token: Option<&Lexeme>) -> Parsed<T> {
         Err(Box::new(self.mistake(message, token)))
     }
 
@@ -94,14 +94,14 @@ impl<'a> Parser<'a> {
         if self.take(punctuation) {
             Ok(())
         } else {
-            self.fail(format!("Missing \"{punctuation}\""))
+            self.fail(filters::missing(punctuation))
         }
     }
 
     /// Goes one level deeper. `token` is what opens the level.
     fn enter(&mut self, token: &Lexeme) -> Parsed<()> {
         if self.depth == CONDITION_MAX_DEPTH {
-            return self.fail_at("This condition is nested too deeply", Some(token));
+            return self.fail_at(filters::NESTED_TOO_DEEPLY.clone(), Some(token));
         }
         self.depth += 1;
         Ok(())
@@ -111,13 +111,15 @@ impl<'a> Parser<'a> {
     fn left_over(&self, tree: &Tree, token: &Lexeme) -> Mistake {
         let source = self.source(token);
         let message = match token.kind {
-            Lexical::Punctuation(')') => "This \")\" has no matching \"(\"".to_owned(),
+            Lexical::Punctuation(')') => filters::UNMATCHED_PARENTHESIS.clone(),
             Lexical::Field(_) if ends_in_a_bare_value(tree) => {
-                let hint = hint(&source.to_lowercase(), OPERATORS);
-                format!("Unknown operator \"{source}\".{hint}")
+                match hint(&source.to_lowercase(), OPERATORS) {
+                    Some(meant) => filters::unknown_operator_meant(meant, source),
+                    None => filters::unknown_operator(source),
+                }
             }
-            Lexical::String(_) => format!("Expected \"and\" or \"or\" before {source}"),
-            _ => format!("Expected \"and\" or \"or\" before \"{source}\""),
+            Lexical::String(_) => filters::expected_and_or_before(source),
+            _ => filters::expected_and_or_before_quoted(source),
         };
         self.mistake(message, Some(token))
     }
@@ -196,9 +198,7 @@ impl<'a> Parser<'a> {
         self.at += 1;
         if matches!(self.kind(), Some(Lexical::Regex(_))) {
             let name = format!("{test:?}").to_lowercase();
-            return self.fail(format!(
-                "\"{name}\" needs text, use \"matches\" for a pattern"
-            ));
+            return self.fail(filters::needs_text_not_pattern(name));
         }
         let right = self.operand()?;
         Ok(Tree::Text(test, Box::new(value), Box::new(right)))
@@ -211,18 +211,20 @@ impl<'a> Parser<'a> {
             return Ok(Tree::Matches(Box::new(value), Box::new(pattern.clone())));
         }
         self.operand()?;
-        self.fail_at("\"matches\" needs a pattern such as /time ?out/i", token)
+        self.fail_at(filters::MATCHES_NEEDS_PATTERN.clone(), token)
     }
 
     fn kind_test(&mut self, value: Tree) -> Parsed<Tree> {
         let negated = self.take_keyword(Keyword::Not);
         let Some(Lexical::Kind(name)) = self.kind() else {
             let after = if negated { "is not" } else { "is" };
-            return self.fail(format!("Expected a type or format after \"{after}\""));
+            return self.fail(filters::expected_kind_after(after));
         };
         let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.name() == name) else {
-            let hint = hint(name, Kind::ALL.map(Kind::name));
-            return self.fail(format!("Unknown type \"{name}\".{hint}"));
+            return self.fail(match hint(name, Kind::ALL.map(Kind::name)) {
+                Some(meant) => filters::unknown_type_meant(meant, name),
+                None => filters::unknown_type(name),
+            });
         };
         self.at += 1;
         Ok(Tree::Is {
@@ -234,14 +236,14 @@ impl<'a> Parser<'a> {
 
     fn membership(&mut self, value: Tree, negated: bool) -> Parsed<Tree> {
         if !self.take('[') {
-            return self.fail("Expected a list such as [\"a\", \"b\"] after \"in\"");
+            return self.fail(filters::EXPECTED_LIST.clone());
         }
         let mut list = Vec::new();
         if !self.take(']') {
             loop {
                 match self.literal()? {
                     Some(literal) => list.push(literal),
-                    None => return self.fail("Expected a value in the list"),
+                    None => return self.fail(filters::EXPECTED_VALUE_IN_LIST.clone()),
                 }
                 if !self.take(',') {
                     break;
@@ -273,7 +275,7 @@ impl<'a> Parser<'a> {
                 let source = self.source(token);
                 match moment(source, self.day_exists) {
                     Some(moment) => Literal::Moment(moment),
-                    None => return self.fail(format!("\"{source}\" is not a real date")),
+                    None => return self.fail(filters::not_a_real_date(source)),
                 }
             }
             _ => return Ok(None),
@@ -370,10 +372,7 @@ impl<'a> Parser<'a> {
                 let Some(field) = known.clone().find(|field| field.name() == name) else {
                     let known: Vec<_> = known.map(MetaField::name).collect();
                     let source = self.source(token);
-                    return self.fail(format!(
-                        "Unknown field \"{source}\". Use {}",
-                        known.join(", ")
-                    ));
+                    return self.fail(filters::unknown_field(known.join(", "), source));
                 };
                 self.at += 1;
                 Ok(Tree::Meta(field))
@@ -387,9 +386,9 @@ impl<'a> Parser<'a> {
         match self.at.checked_sub(1) {
             Some(before) => {
                 let before = self.source(&self.tokens[before]);
-                self.fail(format!("Expected a value after \"{before}\""))
+                self.fail(filters::expected_value_after(before))
             }
-            None => self.fail("Expected a field or a value"),
+            None => self.fail(filters::EXPECTED_FIELD_OR_VALUE.clone()),
         }
     }
 
@@ -418,9 +417,11 @@ impl<'a> Parser<'a> {
         let function = known.clone().find(|known| known.name() == name);
         function.map_or_else(
             || {
-                let hint = hint(name, known.map(Function::name));
                 let source = self.source(token);
-                self.fail(format!("Unknown function \"{source}\".{hint}"))
+                self.fail(match hint(name, known.map(Function::name)) {
+                    Some(meant) => filters::unknown_function_meant(meant, source),
+                    None => filters::unknown_function(source),
+                })
             },
             Ok,
         )
@@ -429,9 +430,9 @@ impl<'a> Parser<'a> {
     fn check(&self, function: Function, arguments: &[Tree], token: &Lexeme) -> Parsed<()> {
         let name = function.name();
         let fault = if arguments.len() != function.arguments().len() {
-            format!("\"{name}\" is written {}", function.signature())
+            filters::function_signature(name, function.signature())
         } else if function.needs_path() && !matches!(arguments[0], Tree::Path(_)) {
-            format!("\"{name}\" needs a field name")
+            filters::needs_field_name(name)
         } else {
             return Ok(());
         };
@@ -463,7 +464,7 @@ impl<'a> Parser<'a> {
             match token.kind {
                 Lexical::Dot => {
                     let Some((name, after)) = self.name_after_dot() else {
-                        return self.fail("Expected a field name after \".\"");
+                        return self.fail(filters::EXPECTED_FIELD_NAME.clone());
                     };
                     steps.push(FieldStep::Key(name.to_owned()));
                     end = after;
@@ -503,7 +504,7 @@ impl<'a> Parser<'a> {
         } else if let Some((number, last)) = self.negative_number() {
             let step = number.position().map(FieldStep::Position);
             if step.is_none() {
-                let mut mistake = self.mistake(NO_POSITION, first);
+                let mut mistake = self.mistake(filters::EXPECTED_POSITION.clone(), first);
                 mistake.end = last.end;
                 return Err(Box::new(mistake));
             }
@@ -515,7 +516,7 @@ impl<'a> Parser<'a> {
             None
         };
         let Some(step) = step else {
-            return self.fail_at(NO_POSITION, first);
+            return self.fail_at(filters::EXPECTED_POSITION.clone(), first);
         };
         self.expect(']')?;
         Ok(step)
@@ -558,8 +559,6 @@ fn join(mut parts: Vec<Tree>, join: fn(Vec<Tree>) -> Tree) -> Tree {
     }
 }
 
-const NO_POSITION: &str = "Expected a position such as [0], or [*]";
-
 /// Whether the last part of a condition is a value alone, so that a word behind
 /// it must be meant as an operator.
 fn ends_in_a_bare_value(tree: &Tree) -> bool {
@@ -584,9 +583,9 @@ const OPERATORS: [&str; 9] = [
     "matches",
 ];
 
-/// ` Did you mean "len"?` when a known word is close, otherwise nothing
+/// The word of ` Did you mean "len"?` when a known one is close, otherwise `None`
 /// (Conditions reference, section 12.3). `word` is in lower case.
-fn hint(word: &str, known: impl IntoIterator<Item = &'static str> + Clone) -> String {
+fn hint(word: &str, known: impl IntoIterator<Item = &'static str> + Clone) -> Option<&'static str> {
     let distances = known
         .clone()
         .into_iter()
@@ -601,9 +600,7 @@ fn hint(word: &str, known: impl IntoIterator<Item = &'static str> + Clone) -> St
             .into_iter()
             .find(|name| name.len() > 2 && word.starts_with(name))
     };
-    close
-        .or_else(start)
-        .map_or_else(String::new, |name| format!(" Did you mean \"{name}\"?"))
+    close.or_else(start)
 }
 
 /// How many characters must be put in, taken out or replaced to turn one word
