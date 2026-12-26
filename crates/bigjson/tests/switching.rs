@@ -356,7 +356,7 @@ fn standard_input_is_a_reason_to_ask() {
                 assert_eq!(tab.refused("session.create", new), "busy");
                 assert_eq!(states(&mut tab).len(), 1 + usize::from(in_session));
                 let hello = tab.ask("hello", json!({}));
-                assert_eq!(open(&hello), ["stdin"]);
+                assert_eq!(open(&hello), [copies::STDIN_NAME.as_str()]);
                 tab.ask("session.open", by_force(&b));
             } else {
                 tab.ask("session.open", to(&b));
@@ -1201,7 +1201,7 @@ fn a_pipe_that_has_ended_goes_into_the_session() {
         let file = &hello["files"][0];
         assert_eq!(
             json!([file["name"], file["input"], file["kind"], file["records"]]),
-            json!(["stdin", "ended", kind, records])
+            json!([copies::STDIN_NAME.as_str(), "ended", kind, records])
         );
     }
 }

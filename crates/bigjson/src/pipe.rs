@@ -709,7 +709,7 @@ mod tests {
     }
 
     fn one(kind: FileKind, size: u64) -> Vec<(String, FileKind, u64)> {
-        vec![("stdin".to_owned(), kind, size)]
+        vec![(copies::STDIN_NAME.to_string(), kind, size)]
     }
 
     #[test]
@@ -722,9 +722,8 @@ mod tests {
             let found = read(Broken(parts), usize::MAX);
             assert_eq!(found.files, one(kind, size));
             assert_eq!((found.opened, found.left), (Ok(()), vec![true; 3]));
-            let message = "Standard input cannot be read any further: the cable is gone. \
-                           What came until then stays open.";
-            assert_eq!(found.notices, [message]);
+            let message = copies::stdin_read_no_further("the cable is gone");
+            assert_eq!(found.notices, [message.to_string()]);
             let failure = Failure::new(ErrorCode::ReadFailed, message);
             assert_eq!(found.failures, [failure]);
         }
@@ -743,7 +742,10 @@ mod tests {
         );
         assert_eq!(found.notices, [found.failures[0].message.clone()]);
         let (name, kind, size) = &found.files[0];
-        assert_eq!((name.as_str(), *kind), ("stdin", FileKind::Jsonl));
+        assert_eq!(
+            (name.as_str(), *kind),
+            (copies::STDIN_NAME.as_str(), FileKind::Jsonl)
+        );
         assert!((1..=200_000).contains(size));
         assert_eq!(found.left, [true; 3]);
     }

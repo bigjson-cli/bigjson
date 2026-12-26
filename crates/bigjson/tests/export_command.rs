@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bigjson::server::testing::Hooks;
 use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
-use bigjson_text::paths;
+use bigjson_text::{copies, paths};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
@@ -1162,7 +1162,7 @@ fn standard_input_that_cannot_be_read() {
     let (code, said) = ended.refused();
     assert_eq!(code, Some(1));
     assert!(
-        said.starts_with("Standard input cannot be read: "),
+        said.starts_with(copies::stdin_unreadable("").as_str()),
         "{said}"
     );
     assert!(is_empty(&place.folders().copies));

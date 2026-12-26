@@ -15,6 +15,7 @@ use std::time::Instant;
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
+use bigjson_text::copies;
 use serde_json::{Value, json};
 use support::http::send;
 use support::program::{Program, read_link, tab_at};
@@ -586,14 +587,18 @@ fn copies(session: &Path) -> Vec<String> {
 
 /// The one open file, which can come after the page.
 fn piped(tab: &mut Tab, hello: &Value) -> Value {
-    let is_input = |file: &&Value| file["name"] == "stdin";
+    let is_input = |file: &&Value| file["name"] == copies::STDIN_NAME.as_str();
     let files = hello["files"].as_array().expect("a list");
     if let Some(file) = files.iter().find(is_input) {
         return file.clone();
     }
     let updated = tab.next_that("the file", |message| {
         let files = message["files"].as_array();
-        files.is_some_and(|files| files.iter().any(|file| file["name"] == "stdin"))
+        files.is_some_and(|files| {
+            files
+                .iter()
+                .any(|file| file["name"] == copies::STDIN_NAME.as_str())
+        })
     });
     let files = updated["files"].as_array().expect("a list");
     files.iter().find(is_input).expect("it is there").clone()
@@ -640,7 +645,7 @@ fn a_pipe_goes_into_the_session() {
         let file = &hello["files"][0];
         assert_eq!(
             (&file["name"], &file["input"]),
-            (&json!("stdin"), &json!("ended"))
+            (&json!(copies::STDIN_NAME.as_str()), &json!("ended"))
         );
         assert_eq!(
             (&file["kind"], &file["records"]),
