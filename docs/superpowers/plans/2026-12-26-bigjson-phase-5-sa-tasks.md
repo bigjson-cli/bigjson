@@ -23,25 +23,25 @@ Before each commit that touches Rust: `cargo fmt --all --check`, `cargo clippy -
 
 ## Task 1: tables (`xtask/src/table.rs`)
 
-- [ ] `a_table_names_no_user`: a program in a folder with the name of a user; neither that name nor the path is in the table, and the head has only its own lines
-- [ ] `a_row_shows_best_middle_and_worst`: times, speeds, an even number of runs, no run
-- [ ] `a_changed_tree_is_marked`: through the inner function that is given the answers of git
-- [ ] added: `a_written_result_is_no_change`: a repository in a temporary folder
-- [ ] added: `the_build_is_read_from_the_program`; `a_bar_does_not_end_a_cell`; `a_day_is_written_as_a_date`; `numbers_have_three_places`; `the_machine_is_read_from_its_files`; `a_head_without_a_program_names_no_build`
-- [ ] Commit `feat: write measurements as tables`
+- [x] `a_table_names_no_user`: a program in a folder with the name of a user; neither that name nor the path is in the table, and the head has only its own lines
+- [x] `a_row_shows_best_middle_and_worst`: times, speeds, an even number of runs, no run
+- [x] `a_changed_tree_is_marked`: through the inner function that is given the answers of git
+- [x] added: `a_written_result_is_no_change`: a repository in a temporary folder
+- [x] added: `the_build_is_read_from_the_program`; `a_bar_does_not_end_a_cell`; `a_day_is_written_as_a_date`; `numbers_have_three_places`; `the_machine_is_read_from_its_files`; `a_head_without_a_program_names_no_build`
+- [x] Commit `feat: write measurements as tables`
 
 ## Task 2: limits, stubs, folders
 
 The port stays as it is until the owner has answered question 2a: neither the constants nor the tests about it change here.
 
-- [ ] `tests/limits.rs`: relations of the four new constants, then the constants
-- [ ] `measure`, `large`, `fuzz` are registered (`the_commands_are_registered` in `main.rs`, added); each says that it is not built yet and ends with code 1
-- [ ] `benches/profile.rs` and `benches/document.rs` with an empty `main`, and their entries
-- [ ] `.gitignore`: the three folders of the fuzzer
-- [ ] Commit `chore: add the limits and commands of phase 5`
+- [x] `tests/limits.rs`: relations of the four new constants, then the constants
+- [x] `measure`, `large`, `fuzz` are registered (`the_commands_are_registered` in `main.rs`, added); each says that it is not built yet and ends with code 1
+- [x] `benches/profile.rs` and `benches/document.rs` with an empty `main`, and their entries
+- [x] `.gitignore`: the three folders of the fuzzer
+- [x] Commit `chore: add the limits and commands of phase 5`
 
 ## At the end
 
-- [ ] Break each guard once and see a test fail
-- [ ] All checks of "Global Constraints", the web and end-to-end ones too
-- [ ] Push once, report
+- [x] Break each guard once and see a test fail
+- [x] All checks of "Global Constraints", the web and end-to-end ones too
+- [x] Push once, report
