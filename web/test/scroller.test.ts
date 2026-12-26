@@ -1199,8 +1199,9 @@ describe('what a screen reader is told', () => {
   });
 
   it('without a line nothing is said', async () => {
-    const shown = await showView({ samples: [fileOf([])] });
-    open.push(shown);
+    const empty = { ...small, kind: 'json' as const, content: [{ key: 'a', value: '[]' }] };
+    const shown = await show({ samples: [empty] });
+    shown.session.zoomIn(shown.line(0));
     await until(() => shown.view.nothing === 'empty', 'the empty list');
     vi.useFakeTimers();
     shown.key('ArrowDown');
