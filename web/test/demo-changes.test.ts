@@ -1397,7 +1397,8 @@ describe.each([
     const { tab, other } = start([
       kind === 'lines' ? lines(texts) : documentOf({ made: '1', list: texts, last: '[]' }),
     ]);
-    await round(tab, other, 50);
+    // What a save has written is what the changes made, and more changes go on top of it.
+    for (const turns of [30, 20]) await round(tab, other, turns);
   }, 60_000);
 
   async function round(tab: TestTab, other: TestTab, turns: number): Promise<void> {
@@ -1685,5 +1686,29 @@ describe.each([
     await tab.ask('change.undo', { file: 1 });
     [changes, model] = made;
     await check();
+    await expectSaved(tab, other, top);
+  }
+
+  /** The file after a save has the records as they looked, at places that fit together. */
+  async function expectSaved(tab: TestTab, other: TestTab, top: ContainerPath): Promise<void> {
+    const before = (await read(tab, top)).filter(({ state }) => state !== 'deleted');
+    const view = await openView(other, top);
+    const keep = before.map(({ id }) => id);
+    await other.ask('view.hint', { view: view.id, anchor: keep.at(-1) ?? null, keep });
+    const saved = other.next('save.progress');
+    await tab.ask('save', { file: 1 });
+    const [anchor] = (await saved).anchors?.filter((one) => one.view === view.id) ?? [];
+    const after = await read(tab, anchor?.container ?? ['gone']);
+    expect(textsOf(after)).toEqual(textsOf(before));
+    expect(after.some(({ state }) => state)).toBe(false);
+    expect(after.map(({ number }) => number)).toEqual(after.map((_, index) => index + 1));
+    expect(after.map(({ id }) => id)).toEqual(keep.map((id) => anchor?.ids[id]));
+    expect(anchor?.anchor).toBe(after.at(-1)?.id);
+    for (const [index, { id, at, bytes }] of after.entries()) {
+      expect(id).toBe(String(at));
+      const next = after[index + 1]?.at ?? Number.POSITIVE_INFINITY;
+      expect(next).toBeGreaterThan(at + (bytes ?? 0));
+      if (kind === 'lines' && index + 1 < after.length) expect(next).toBe(at + (bytes ?? 0) + 1);
+    }
   }
 });

@@ -21,7 +21,7 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 
 ## Files
 
-`web/src/demo/{edits,overlay,pending,saving}.ts`, `web/src/demo/handlers/{changes,save}.ts`; changes in `web/src/demo/{server,passes,containers,profile,evaluate,sessions,stages,fieldindexes,main,query}.ts` and `web/src/demo/handlers/{file,reload,record,view,indexes,profile,analyze,query,export,hint,cancel,sessions,fs}.ts`; `web/test/{demo-changes,demo-save}.test.ts`; the last test of `web/test/edit-hooks.test.ts` moves; `crates/bigjson-text/texts/{editing,saving}.toml` with what `cargo texts` writes.
+`web/src/demo/{edits,overlay,layered,pending,saving}.ts`, `web/src/demo/handlers/{changes,save}.ts`; changes in `web/src/demo/{server,passes,containers,profile,evaluate,sessions,stages,fieldindexes,main,query}.ts` and `web/src/demo/handlers/{file,reload,record,view,indexes,profile,analyze,query,export,hint,cancel,sessions,fs}.ts`; `web/test/{demo-changes,demo-save}.test.ts`; the last test of `web/test/edit-hooks.test.ts` moves; `crates/bigjson-text/texts/{editing,saving}.toml` with what `cargo texts` writes.
 
 ## Task 1: edits of a text (`demo-changes`)
 
@@ -49,9 +49,10 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 | `the export has the changes` | all formats, a query; a change while it runs | the records as they look; those of the start |
 | `the profile follows a bulk change` (added) | bulk, undo; a single set | `profile.ready` once each; none |
 | `a preview shows the first three` (added) | each action; a wrong path, a wrong text | `before` and `after`; `change_refused` |
-| `random changes give the records of a model` (added) | random steps of all kinds on lines and a document | each record, the counts and the windows both ways are those of plain texts |
+| `random changes give the records of a model` (added) | random steps of all kinds on lines and a document, a save, and more steps | each record, the counts and the windows both ways are those of a model that plays the list from its start; the saved records and their places |
+| `the ids and the ways that are told` (added) | 1,000 touched records and one more; 1,000 changed places and one more | the list; `null`, and the empty path |
 
-- [ ] Commit `feat: let the demo server edit`
+- [x] Commit `feat: let the demo server edit`
 
 ## Task 3: save (`demo-save`)
 
@@ -64,10 +65,10 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 | `save as moves the file` (added) | a new path; one that exists; its own; one that is open | the same id with the new path; `exists`; refused twice |
 | `a session follows a save` (added) | a session with places, stages and an index | all on the new file |
 
-- [ ] Commit `feat: let the demo server save`
+- [x] Commit `feat: let the demo server save`
 
 ## At the end
 
-- [ ] Take each guard out once, see its test fail, put it back
-- [ ] Try `demo.html` by hand in Chromium
+- [x] Take each guard out once, see its test fail, put it back
+- [x] Try the demo server on the samples in Chromium: the page has no controls for editing yet
 - [ ] Merge `origin/main`, all checks, one push, the report
