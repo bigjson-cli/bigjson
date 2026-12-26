@@ -4,10 +4,10 @@ import { type Client, RequestError } from './client.ts';
 import { h } from './doors.ts';
 import type { FileTab, LineRef, Place, TabFile, TabPlace } from './files.ts';
 import type {
+  Answers,
   BulkAction,
   BulkPreviewAnswer,
   Change,
-  ChangeAddAnswer,
   ChangeEntry,
   ChangeListAnswer,
   ChangesUpdated,
@@ -20,7 +20,7 @@ import type {
   ValuePath,
 } from './protocol/index.ts';
 import * as editing from './texts/editing.ts';
-import type { Op } from './transport.ts';
+import type { Fields, Op } from './transport.ts';
 
 /** What is known of the pending changes of a file. */
 export interface Pending {
@@ -378,14 +378,18 @@ export class Changes {
 
   /** `isMade`: not when the text differed in its spacing only. Then no event comes. */
   async #send(file: TabFile, change: Change): Promise<{ id: RecordId; isMade: boolean }> {
-    const { seq, id = '' } = await this.#run(file, this.#sent(file, change));
+    const { seq, id = '' } = await this.#run(
+      file,
+      this.#sent(file, 'change.add', { file: file.info.id, change }),
+    );
     if (seq > 0) this.#isBehind.add(file);
     return { id, isMade: seq > 0 };
   }
 
-  async #sent(file: TabFile, change: Change): Promise<ChangeAddAnswer> {
+  /** All that changes a file goes this way, so nothing overtakes what waits. */
+  async #sent<O extends 'change.add' | Step>(file: TabFile, op: O, fields: Fields<O>): Promise<Answers[O]> {
     if (this.#trusts.has(file)) await this.#untilSure(file);
-    return this.#host.client.request('change.add', { file: file.info.id, change });
+    return this.#host.client.request(op, fields);
   }
 
   /** Notes a request that changes a file, until it is answered. */
@@ -443,7 +447,7 @@ export class Changes {
     if (!file || !this.#mayChange(file)) return;
     try {
       const fields = { file: file.info.id, ...more } as { file: FileId; seq: number };
-      await this.#run(file, this.#host.client.request(op, fields));
+      await this.#run(file, this.#sent(file, op, fields));
       this.#isBehind.add(file);
     } catch (error) {
       this.#tellError(error);

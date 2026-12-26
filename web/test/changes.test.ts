@@ -1574,6 +1574,21 @@ describe('a file that another tab has read again', () => {
     expect(backend.count('save')).toBe(1);
     void saved;
   });
+  it('undo does not overtake a change that waits', async () => {
+    const page = await show();
+    const { changes, session, one, two, sent, answer } = page;
+    session.activate(two);
+    await until(() => Boolean(two.place.windows), 'the other view');
+    session.activate(one);
+    const added = changes.add(set('0'));
+    const undone = changes.undo();
+    expect(sent()).toEqual([]);
+    await until(() => sent().length > 1, 'both');
+    expect(sent()).toEqual(['change.add', 'change.undo']);
+    await answer('change.add', { seq: 2 });
+    await answer('change.undo', {});
+    await Promise.all([added, undone]);
+  });
   it('restore does not take an entry of the new file', async () => {
     const page = await show();
     const { changes, session, one, two, backend, sent, notices } = page;
