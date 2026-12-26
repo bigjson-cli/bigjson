@@ -258,6 +258,8 @@ export class Scroller {
       tip: (fraction) => on.tip(fraction),
     });
     host.addEventListener('wheel', (event) => this.#wheeled(event), { passive: false });
+    // What was about to be said would come into the filter or a dialog.
+    host.addEventListener('focusout', () => this.#hush());
     // Anywhere on the page: "Go to" has a field of its own.
     for (const type of ['keydown', 'pointerdown']) {
       document.addEventListener(type, () => this.#noteUse(type === 'keydown'), true);

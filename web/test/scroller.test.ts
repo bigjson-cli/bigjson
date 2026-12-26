@@ -1225,6 +1225,23 @@ describe('what a screen reader is told', () => {
     expect(status(shown).textContent).toBe('');
   });
 
+  it('a sentence does not come after the focus has left the records', async () => {
+    const shown = await showSmall();
+    const field = document.createElement('input');
+    document.body.append(field);
+    shown.host.focus();
+    vi.useFakeTimers();
+    shown.key('ArrowDown');
+    field.focus();
+    await wait();
+    expect(status(shown).textContent).toBe('');
+    // Back in the records the next key speaks.
+    shown.host.focus();
+    shown.key('ArrowDown');
+    await wait();
+    expect(status(shown).textContent).toBe('Record 2, folded, 3 keys');
+  });
+
   it('a growing file says nothing', async () => {
     const shown = await showSmall();
     vi.useFakeTimers();
