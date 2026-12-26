@@ -17,7 +17,8 @@ use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::{ContainerKind, FileKind};
 use bigjson_core::limits::{
-    CHANGE_TEXT_MAX_BYTES, CHANGE_TEXT_MAX_CHARS, DUPLICATE_MAX_BYTES, PENDING_CHANGES_MAX,
+    CHANGE_TEXT_MAX_BYTES, CHANGE_TEXT_MAX_CHARS, CHUNK_BYTES, DUPLICATE_MAX_BYTES,
+    PENDING_CHANGES_MAX,
 };
 use bigjson_core::overlay::changes::{
     Applied, Changes, Entry, NewChange, Overlay, Place, Refused, Step, What,
@@ -195,14 +196,23 @@ fn new_ones(overlay: &Arc<Overlay>, at: &Place) -> Vec<(String, String)> {
 }
 
 fn records(at: &Place) -> Vec<Record> {
-    let query = Query {
+    let mut query = Query {
         from: At::Offset(0),
         direction: Direction::Forward,
         count: 1_000,
         inclusive: true,
     };
-    let found = at.container.records(&query, &Cancel::new());
-    found.expect("records").records
+    let mut all: Vec<Record> = Vec::new();
+    loop {
+        let found = at.container.records(&query, &Cancel::new());
+        let found = found.expect("records");
+        all.extend(&found.records);
+        match all.last() {
+            Some(last) if found.end == End::More => query.from = At::Record(last.start),
+            _ => return all,
+        }
+        query.inclusive = false;
+    }
 }
 
 fn chunks(at: &Place) -> Vec<Chunk> {
@@ -1998,6 +2008,39 @@ fn a_record_whose_end_is_not_known_can_be_changed() {
     assert_eq!(all[1], untouched("[4]"));
 }
 
+/// A question for neighbours can be answered with fewer records than were asked for: it stops
+/// at a large one.
+#[test]
+fn a_large_record_behind_an_edit_hides_nothing() {
+    let large = format!("\"{}\"", "y".repeat((CHUNK_BYTES + 1) as usize));
+    let cases = [
+        (lines(&format!("[1]\n[{large}]\n")), 0),
+        (document(&format!("[[1],[{large}]]")), 1),
+        (document(&format!("{{\"a\":[1],\"b\":{large}}}")), 1),
+    ];
+    for (mut open, first) in cases {
+        let root = open.root();
+        let inside = open.inside(first, &[]);
+        let mut before = open.changes.overlay();
+        let new = insert("2");
+        for change in 0..2 {
+            if change == 0 {
+                open.change(&root, first, set(&[item(0)], "9"));
+            } else {
+                open.new_record(&inside, None, new.clone());
+            }
+            // It compares `marks` with `now`.
+            assert_eq!(open.seen(&root)[0].0, Some(Mark::Edited));
+            let after = open.changes.overlay();
+            assert_eq!(named(&root, &*after.differs_from(&before, &root)), [1]);
+            let ids = after.touched_since(&before, &root, 10, &Cancel::new());
+            let ids = ids.expect("the file can be read");
+            assert_eq!(ids, Some(vec![RecordId::File(first)]));
+            before = after;
+        }
+    }
+}
+
 /// A reader keeps an old moment, and all that came after it is known. When it lets go, that
 /// goes one after the other.
 #[test]
@@ -2016,6 +2059,83 @@ fn a_long_past_is_let_go() {
 }
 
 // ------------------------------------------------------------------ against a model
+
+/// A container that answers each question with one record: it may, and does so when that one is
+/// large.
+struct OneByOne(Arc<dyn Container>);
+
+impl Container for OneByOne {
+    fn kind(&self) -> ContainerKind {
+        self.0.kind()
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        self.0.bytes()
+    }
+
+    fn extent(&self) -> Extent {
+        self.0.extent()
+    }
+
+    fn progress(&self) -> Progress {
+        self.0.progress()
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        self.0.syntax_error()
+    }
+
+    fn focus(&self, offset: u64) {
+        self.0.focus(offset);
+    }
+
+    fn index(&self, cancel: &Cancel) -> Result<(), Error> {
+        self.0.index(cancel)
+    }
+
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
+        let mut found = self.0.records(query, cancel)?;
+        if found.records.len() > 1 {
+            found.end = End::More;
+            let nearest = match query.direction {
+                Direction::Forward => 0,
+                Direction::Backward => found.records.len() - 1,
+            };
+            found.records = vec![found.records[nearest]];
+        }
+        Ok(found)
+    }
+
+    fn chunks(&self) -> Chunks {
+        self.0.chunks()
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        self.0.chunk(index)
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        self.0.chunk_at(offset)
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        self.0.walk(chunk, how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        self.0.pick(chunk, positions, cancel)
+    }
+}
 
 /// How everything looks to the model at one moment: each record of the file by its
 /// container and offset, and the new ones of each container.
@@ -2217,9 +2337,23 @@ fn random_steps(seed: u64, tally: &mut Tally) {
     } else {
         (lines(&text), model::Model::lines(&text))
     };
+    if seed % 4 < 2 {
+        let few: Arc<dyn Container> = Arc::new(OneByOne(Arc::clone(&open.file)));
+        let kind = if is_document {
+            FileKind::Json
+        } else {
+            FileKind::Jsonl
+        };
+        open.changes = Changes::new(Arc::clone(&few), kind);
+        open.file = few;
+    }
     let mut places = vec![(None, open.root())];
     for (start, (record, steps)) in file.containers() {
-        places.push((Some(start), open.inside(record, &steps)));
+        let mut place = open.inside(record, &steps);
+        if seed % 4 < 2 {
+            place.container = Arc::new(OneByOne(place.container));
+        }
+        places.push((Some(start), place));
     }
     let lists: Vec<model::List> = places.iter().map(|(list, _)| *list).collect();
     // All states up to now, and where undo and redo stand.

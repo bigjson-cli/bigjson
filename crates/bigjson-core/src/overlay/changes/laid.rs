@@ -87,18 +87,25 @@ impl Holders {
 
     /// The record that holds a place. One whose end is not known yet may hold it.
     fn holder(&self, touch: Touch, cancel: &Cancel) -> Result<Option<Record>, Error> {
-        let query = Query {
-            from: At::Offset(touch.span.start),
-            direction: Direction::Backward,
-            count: 2,
-            inclusive: true,
+        let ask = |from, count, inclusive| {
+            let query = Query {
+                from,
+                direction: Direction::Backward,
+                count,
+                inclusive,
+            };
+            self.container.records(&query, cancel)
         };
-        let found = self.container.records(&query, cancel)?;
         let is_before = |record: &&Record| record.start <= touch.span.start;
-        let record = found.records.iter().rev().find(is_before);
-        Ok(record
-            .filter(|record| span_of(record).is_none_or(|span| touch.is_in(span)))
-            .copied())
+        let near = ask(At::Offset(touch.span.start), 2, true)?.records;
+        let mut record = near.iter().rev().find(is_before).copied();
+        // The first one behind the place can be so large that the answer stops at it.
+        if record.is_none()
+            && let Some(first) = near.first()
+        {
+            record = ask(At::Record(first.start), 1, false)?.records.pop();
+        }
+        Ok(record.filter(|record| span_of(record).is_none_or(|span| touch.is_in(span))))
     }
 
     /// Whether a place behind a chunk belongs to the last record that starts in it.
