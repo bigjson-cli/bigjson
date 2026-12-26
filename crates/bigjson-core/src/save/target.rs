@@ -70,10 +70,11 @@ impl Default for System {
 
 /// The clock of a system for the times of files goes on every few milliseconds. Some file
 /// systems keep whole seconds only, or every second one. A time without a part of a second
-/// is taken for one of those.
+/// is taken for one of those. The clock for the times of files is a little behind the one
+/// that a program reads, so those get the few milliseconds, too.
 fn tick_of(facts: &Facts) -> Duration {
     const OF_THE_SYSTEM: Duration = Duration::from_millis(20);
-    const OF_SECONDS: Duration = Duration::from_secs(2);
+    const OF_SECONDS: Duration = Duration::from_millis(2_020);
     if facts.last_change().subsec_nanos() == 0 {
         OF_SECONDS
     } else {

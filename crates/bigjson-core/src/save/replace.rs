@@ -841,7 +841,7 @@ mod tests {
                     ..facts
                 }
             },
-            tick: |_| COARSE,
+            tick: |_| COARSE + Duration::from_millis(20),
             ..System::default()
         }
     }
@@ -971,7 +971,7 @@ mod tests {
         // one when the time has no part of a second.
         assert_eq!(waits(now - 9 * second, 0), (0, false));
         assert_eq!(waits(now - 9 * second + second / 2, 0), (0, false));
-        assert_eq!(waits(now + 900 * second, 0), (100, false));
+        assert_eq!(waits(now + 900 * second, 0), (101, false));
         assert_eq!(waits(now + 900 * second + second / 2, 0), (1, false));
         assert_eq!(waits(now + 900 * second, 3), (3, true));
     }
