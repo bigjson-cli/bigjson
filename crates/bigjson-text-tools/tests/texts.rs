@@ -94,6 +94,12 @@ fn comment(message: &Message) -> String {
 }
 
 fn rust_form(form: &[Part]) -> String {
+    // A number with its unit or its signs is a `String` of its own already.
+    if let [Part::Place(name, of)] = form
+        && !["data", "system", "text", "plain"].contains(&of.as_str())
+    {
+        return format!("Text::made({name})");
+    }
     let mut pattern = String::new();
     for part in form {
         match part {
@@ -492,6 +498,19 @@ fn a_unit_can_have_a_kept_name() {
     // What `plural` makes of it is held in web/test/texts-values.test.ts.
     let line =
         "export const found = (n: number): Text => made(`${plural(n, 'match', 'matches')}`);";
+    assert!(page.contains(line), "{page}");
+}
+
+#[test]
+fn a_counted_place_alone_needs_no_format() {
+    let [rust, page] = both("[found]\nkind = 'status'\ntext = '{n:record}'");
+    // Clippy refuses a `format!` of one value that is a `String` already.
+    assert!(rust.contains("Text::made(n)"), "{rust}");
+    assert!(!rust.contains("format!"), "{rust}");
+    let prints = "println!(\"{}\", made::found(1)); println!(\"{}\", made::found(1234));";
+    assert_eq!(run_rust("alone", &rust, prints), ["1 record", "1,234 records"]);
+    let line =
+        "export const found = (n: number): Text => made(`${plural(n, 'record', 'records')}`);";
     assert!(page.contains(line), "{page}");
 }
 
