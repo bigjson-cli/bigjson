@@ -1,0 +1,16 @@
+# Paths that a page or the command line gives.
+
+[no_file_name]
+kind = "error"
+code = "not_found"
+text = "The path does not end with the name of a file"
+
+[too_long]
+kind = "error"
+code = "not_found"
+text = "The path is too long"
+
+[outside_root]
+kind = "error"
+code = "outside_root"
+text = "{path} is outside the folders given with --root"

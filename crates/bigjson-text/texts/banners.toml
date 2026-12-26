@@ -1,0 +1,80 @@
+# The banners above the records.
+
+[reload]
+kind = "action"
+text = "Reload"
+
+[changed]
+kind = "warning"
+text = "This file changed on disk."
+
+[deleted]
+kind = "warning"
+text = "This file was deleted. bigjson still shows what it had open."
+
+[records_added_unknown]
+kind = "notification"
+text = "Records were added."
+
+[records_added]
+kind = "notification"
+one = "{count:record} was added."
+other = "{count:record} were added."
+
+[of_file]
+kind = "notification"
+where = "a file that is not on the screen"
+text = "{file}: {notification:text}"
+
+[close]
+kind = "action"
+text = "Close"
+
+[since_session]
+kind = "hint"
+text = "This file changed since the session was used. The place can differ."
+
+[show_them]
+kind = "action"
+text = "Show them"
+
+[open_all]
+kind = "action"
+text = "Open them all"
+
+[not_opened_title]
+kind = "title"
+text = "Files that were not opened"
+
+[made_by_another]
+kind = "warning"
+one = "This session was made by somebody else. {count:file} was not opened."
+other = "This session was made by somebody else. {count:file} were not opened."
+
+[connecting]
+kind = "status"
+text = "Connecting again…"
+
+[stopped]
+kind = "error"
+text = "bigjson stopped."
+
+[start_with_session]
+kind = "hint"
+text = "Start it again with this session."
+
+[start_again]
+kind = "hint"
+text = "Start it again: "
+
+[object_empty]
+kind = "empty"
+text = "This object has no members."
+
+[file_empty]
+kind = "empty"
+text = "This file has no records."
+
+[list_empty]
+kind = "empty"
+text = "This list is empty."

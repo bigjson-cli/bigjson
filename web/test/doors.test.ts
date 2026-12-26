@@ -1,0 +1,67 @@
+// @vitest-environment happy-dom
+import { expect, it } from 'vitest';
+import { h, openDialog, say, sayAs, toast } from '../src/doors.ts';
+import { data, told } from '../src/text.ts';
+import * as banners from '../src/texts/banners.ts';
+
+it('a text of the catalogue goes through the doors', () => {
+  const name = 'a.json';
+  const line = h('p.note', { title: banners.reload }, banners.recordsAdded(1), data(name));
+  expect(line.textContent).toBe('1 record was added.a.json');
+  expect(line.title).toBe('Reload');
+  say(line, told('The server says so'));
+  sayAs(line, 'aria-label', banners.recordsAdded(1_204));
+  expect(line.getAttribute('aria-label')).toBe('1,204 records were added.');
+});
+
+it('other words do not compile', () => {
+  const never = () => {
+    // @ts-expect-error a literal
+    h('p', {}, 'Hello');
+    // @ts-expect-error a template
+    h('p', {}, `${banners.reload}.`);
+    // @ts-expect-error a tooltip
+    h('p', { title: 'Hello' });
+    // @ts-expect-error a label
+    h('p', { 'aria-label': 'Hello' });
+    // @ts-expect-error a text as a property
+    h('p', { textContent: 'Hello' });
+    // @ts-expect-error the same by another name
+    h('p', { innerText: 'Hello' });
+    // @ts-expect-error a label as a property
+    h('p', { ariaLabel: 'Hello' });
+    // @ts-expect-error a description
+    h('p', { 'aria-description': 'Hello' });
+    // @ts-expect-error what stands in a field
+    h('input', { value: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { ariaValueText: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { ariaRoleDescription: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { ariaPlaceholder: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { 'aria-placeholder': 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { label: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { text: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { defaultValue: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { nodeValue: 'Hello' });
+    // @ts-expect-error another name that a user reads or hears
+    h('p', { outerText: 'Hello' });
+    // @ts-expect-error a text with something behind it
+    toast(`${banners.reload}!`);
+    // @ts-expect-error a title
+    openDialog({ title: 'Hello', body: h('p'), actions: [] });
+    // @ts-expect-error a button
+    openDialog({ title: banners.reload, body: h('p'), actions: [{ label: 'OK' }] });
+    // @ts-expect-error a number as a text
+    banners.recordsAdded('3');
+    // @ts-expect-error no value
+    banners.recordsAdded();
+  };
+  expect(never).toBeTypeOf('function');
+});
