@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod drive;
 mod fuzz;
 // `gen` is a reserved word in edition 2024, so the module has the long name.
 mod generate;
