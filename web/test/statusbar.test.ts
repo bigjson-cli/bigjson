@@ -197,8 +197,8 @@ it('records too large are told', async () => {
 it('a rare match is not nothing', async () => {
   const { tell } = await counting();
   const rare = { ...DONE, checked: 1_000_000, total: 1_000_000 };
-  expect(tell({ ...rare, matched: 1 })).toMatch(/^1 match · <0\.01% · /);
-  expect(tell({ ...rare, matched: 0 })).toMatch(/^0 match · 0% · /);
+  expect(tell({ ...rare, matched: 1 })).toContain(`${statusBar.matches(1)} · <0.01% · `);
+  expect(tell({ ...rare, matched: 0 })).toContain(`${statusBar.matches(0)} · 0% · `);
 });
 
 it('the line under the bar shows the progress', async () => {
