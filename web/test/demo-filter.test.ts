@@ -593,6 +593,12 @@ it('what is plain', () => {
     expect(isPlain(`ab${one}`), one).toBe(false);
     expect(isPlain(`ab\\${one}c`), one).toBe(true);
   }
+  // Behind a `\`, of all of ASCII, punctuation alone is itself, but for `<` and `>`.
+  const themselves = '!"#$%&\'()*+,-./:;=?@[\\]^_`{|}~';
+  for (let code = 0; code < 128; code++) {
+    const next = String.fromCharCode(code);
+    expect([code, isPlain(`\\${next}`)]).toEqual([code, themselves.includes(next)]);
+  }
   for (const plain of ['', '|', 'a|b', 'a b', 'é|漢', ']}', '#', '/', '<>', '\\/', '\\-\\|']) {
     expect(isPlain(plain), plain).toBe(true);
   }
