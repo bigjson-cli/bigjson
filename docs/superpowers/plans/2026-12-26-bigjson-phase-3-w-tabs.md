@@ -99,6 +99,16 @@ The table of the plan, as it stands, and:
 - [x] `a view that nobody looks at does not gather what has changed` (`windows`)
 - [x] Seven guards that had no test
 
+## After the second look
+
+- [x] `undo does not overtake a change that waits` (`changes`)
+- [x] `a change while this tab reads the file again`: `file.reload`, `index.rebuild` (`changes`)
+- [x] `the list was never loaded` (`changes`). Nothing is loaded for it. After a save, or a reload, each pending change has made a step of its own, so as many steps as changes, or fewer, tell that there was none
+- [x] `an answer that a second jump drops has brought nothing` (`windows`)
+- [x] `and the list gets a new view` (`changes`)
+- [x] `the breadcrumb of … that has moved`, `of two questions … says that it is another file`, `the record of the editor is looked for` (`changes`)
+- [x] A look at `hello` that could never tell anything is gone; no limit of time decides over the random orders
+
 ## At the end
 
 - [x] Take each guard out once, see its test fail, put it back

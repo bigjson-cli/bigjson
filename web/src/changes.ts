@@ -242,11 +242,9 @@ export class Changes {
   }
 
   async #isSame(file: TabFile, { rev, info, count, entries }: Known): Promise<boolean> {
-    const { client } = this.#host;
-    const { hello } = client;
     await this.#ask(file);
     if (!this.#isOpen(file)) return false;
-    if (client.state !== 'open' || client.hello !== hello) return true; // it is asked once more
+    if (this.#host.client.state !== 'open') return true; // it is asked once more
     this.#unproven.delete(file);
     const { pending } = file;
     let isSame: boolean;

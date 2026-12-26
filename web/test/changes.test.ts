@@ -1057,6 +1057,27 @@ describe('after a save each place is where it was', () => {
     progress(100, { done: true, anchors: [anchorOf(viewOf(place), container, null)] });
     expect(place.crumbs[1]?.label).toBe('record 203');
   });
+  it.each([
+    // The number of a record can be another one now. The name of a member is not.
+    ['a record', false, {}, 'record'],
+    ['a changed record', true, {}, 'record'],
+    ['a member', false, { key: 'orders' }, 'orders'],
+    ['a changed member', true, { key: 'orders' }, 'orders'],
+  ])('the breadcrumb of %s that has moved', async (_, isChanged, more, label) => {
+    const page = await showAt200();
+    const { session, one, progress, answer } = page;
+    const windows = one.place.windows as Windows;
+    const [from, to] = [idAt(page, 200), idAt(page, 203)];
+    const record = { ...(windows.record(from) as ViewRecord), ...more };
+    vi.spyOn(windows, 'record').mockReturnValue(isChanged ? { ...record, state: 'edited' } : record);
+    session.zoomIn({ ...lineOf(from), path: ['items'], kind: 'open' });
+    if (isChanged) await answer('container.find', { container: [from, 'items'] });
+    expect(one.place.path).toEqual([from, 'items']);
+    expect(one.place.crumbs[1]?.label).toBe('key' in more ? 'orders' : 'record 200');
+    await until(() => Boolean(one.place.windows), 'the list');
+    progress(100, { done: true, anchors: [anchorOf(viewOf(one.place), [to, 'items'], null)] });
+    expect(one.place.crumbs[1]?.label).toBe(label);
+  });
   it('a list that is gone', async () => {
     const page = await showAt200();
     const { session, one, progress, notices } = page;
@@ -1548,8 +1569,10 @@ describe('saved while an editor is open', () => {
     });
     await session.setFilter('n < 9');
     expect(told).toMatchObject([{ view: viewOf(one.place), keep: ['0'] }]);
-    // Without an editor it can wait for the screen.
+    // Without an editor it can wait for the screen, also when there is something to keep.
     changes.closeEditor();
+    session.toggleFold(lineOf('0'));
+    await until(() => backend.requests('view.hint').at(-1)?.anchor === '0', 'the hint for it');
     const before = backend.count('view.hint');
     let atOnce = -1;
     session.on('filter', () => {
@@ -1642,6 +1665,16 @@ describe('a file that another tab has read again', () => {
     await answer('change.add', { seq: 2 });
     await answer('change.undo', {});
     await Promise.all([added, undone]);
+  });
+  it.each([
+    ['the first', [false, true]],
+    ['the second', [true, false]],
+  ])('of two questions %s says that it is another file', async (_, sure) => {
+    const { changes, one, sent, notices } = await show();
+    for (const isSure of sure) changes.trust(one, Promise.resolve(isSure));
+    expect(await changes.add(set('0'))).toBeNull();
+    expect(sent()).toEqual([]);
+    expect(notices).toEqual([editing.recordsNotOpen]);
   });
   it('restore does not take an entry of the new file', async () => {
     const page = await show();
@@ -1758,6 +1791,26 @@ describe('a lost connection', () => {
       const entries = Array.from({ length: count }, (_, n) => inserted(n + 1));
       await answer('change.list', listed(rev, entries));
       expect(one.place.editor?.text).toBe(text);
+    },
+    20_000,
+  );
+  it.each([
+    ['it has deleted the record', 4, null],
+    ['nothing has changed', 3, 'typed'],
+  ])(
+    'the record of the editor is looked for: %s',
+    async (_, rev, text) => {
+      const page = await showAt200();
+      const { changes, one, answer, answers, backend, notices } = page;
+      changes.openEditor(idAt(page, 201), 'typed', false);
+      answers['record.get'] = () => failure('bad_id');
+      await comeBack(page, { pending: 2 });
+      const before = backend.count('record.get');
+      await answer('change.list', listed(rev, [inserted(1), deleted(2, idAt(page, 201))]));
+      // It is asked for in the same turn as the answer is read, or not at all.
+      expect(backend.count('record.get') - before).toBe(text === null ? 1 : 0);
+      expect(one.place.editor?.text ?? null).toBe(text);
+      expect(notices).toEqual(text === null ? [editing.draftLost] : []);
     },
     20_000,
   );
