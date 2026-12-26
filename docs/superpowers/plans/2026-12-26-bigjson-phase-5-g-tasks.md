@@ -14,4 +14,4 @@ Plan: [phase 5](2026-12-26-bigjson-phase-5-hardening.md), "Package g: Colours an
 - [x] 3. `fix: give fields an edge that can be seen`: `--border-field` and every `input` and `textarea`; `.said` in `layout.css` for package h. Tests: edges reach 3, every field uses the token.
 - [x] 4. `fix: make small buttons 24 pixels large`: the depth buttons, the parts of the folder path. Test: their sizes.
 - [x] 5. `test: hold the contrast of both themes`: the guards over all style sheets (opacity, tokens).
-- [ ] All checks, screenshots before and after, one push, report.
+- [x] All checks, screenshots before and after, one push, report.
