@@ -47,7 +47,7 @@ All of it in a scratch copy of `main` at `81fe4fa`. Nothing of it is on a branch
 ## Global Constraints
 
 - The design spec is the authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`. `docs/HANDOFF.md`, "Rules of the owner", binds every session.
-- **The owner's answers** to section 10 of the research, all as recommended: American spelling; "record"; "key" and not "member"; 1 KB is 1,000 bytes; "Fits" and "Does not fit"; codes of the protocol keep their names; the demo differs only where it cannot do the same; log lines and README are checked for words and are not in the catalogue; `xtask` is outside; the crate `toml` for tests only; the strict list of words; l1 and l2 start now.
+- **The owner's answers** to four further questions stand at the end of this plan. Those to section 10 of the research, all as recommended: American spelling; "record"; "key" and not "member"; 1 KB is 1,000 bytes; "Fits" and "Does not fit"; codes of the protocol keep their names; the demo differs only where it cannot do the same; log lines and README are checked for words and are not in the catalogue; `xtask` is outside; the crate `toml` for tests only; the strict list of words; l1 and l2 start now.
 - **Packages never change the spec, a reference, a case file or another plan.** Such a change is a docs pull request of its own: l0 and l6d here.
 - New: `toml` 1 without its default features. No other crate and no npm package. Nobody but l1 changes a `Cargo.toml` for this plan.
 - **A move changes no word.** l3, l4 and l5 change where a text stands. l6a changes words.
@@ -3668,6 +3668,8 @@ terminal.nothing_piped
 | | 316 | `Press Ctrl+C again to quit without saving them` | `Press Ctrl+C again to end bigjson without saving them` |
 | | 2690 to 2692 | `… Drop them and switch?` | `… Discard them and switch?` |
 | | 5426 | `Drop changes and reload` | `Discard changes and reload` |
+| | 4236 | the button `Review` | `Changes`. The id `pending-review` stays |
+| | 5222 | `A bulk change deletes this record. Revert it in Review` | `A bulk change deletes this record. Revert it in Changes` |
 | plan of phase 4 | 355 | `fewer than N members`, `more than N members` | `fewer than N keys`, `more than N keys` |
 | | 1938 | the buttons `Violations`, `Matches` | `Does not fit`, `Fits`. The ids `show-violations`, `show-matches` stay |
 | | 1461, 2789, comments and tests | `Violations`, `Matches` as names of the buttons | the same new names |
@@ -3681,9 +3683,12 @@ terminal.nothing_piped
 | UI reference, 6 | 314, 790 | `No record breaks the schema` | `Every record fits the schema` |
 | | 470, 800 | `Violations` / `Matches`, the buttons | `Does not fit` / `Fits` |
 | | 472, 707, 800 | `with violations` | as in the plan of phase 4 |
-| UI reference, 7 | 598, 796 | `This drops N pending change(s) to FILE.` | `This discards N pending changes to FILE.`, with both forms |
+| | 504, 507 | the tab `Violations` of the drawer | `Does not fit` |
+| UI reference, 7 | 590, 796 | the button `Review` | `Changes` |
+| | 567, 806 | `… Revert it in Review` | `… Revert it in Changes` |
+| | 598, 796 | `This drops N pending change(s) to FILE.` | `This discards N pending changes to FILE.`, with both forms |
 
-**Stays:** `Its N pending change(s) will be lost` (UI reference 660, 802; plan of phase 3): "lost" is allowed. The tab `Violations` of the drawer (UI reference 504, 507, and in 800): question 4 for the owner. "Member" in the prose of the UI reference, which tells about JSON. `Review` and `Changes`: question 1.
+**Stays:** `Its N pending change(s) will be lost` (UI reference 660, 802; plan of phase 3): "lost" is allowed. "Member" in the prose of the UI reference, which tells about JSON.
 
 The words of the protocol (`"violations"`, `"matches"`, `violations`) and the names in the code (`Violations`, `Wanted::Matches`) stay: codes keep their names.
 
@@ -3694,6 +3699,7 @@ The words of the protocol (`"violations"`, `"matches"`, `violations`) and the na
 **Done when** `git diff --word-diff` shows words of the table and nothing else, and these find nothing, in the three plans of phases 3, 4 and 5 and in the UI reference alone:
 
 - `git grep -nE "Drop them|Drop changes|member with this name|new member needs|again to quit|This drops|No record breaks|Records that break" -- <the four files>`
+- `git grep -nE '`Review`|in Review|>Review<|\*\*Violations tab' -- <the plan of phase 3> <the UI reference>`
 - `git grep -n "with violations" -- <the plan of phase 4> <the UI reference>`, but for the lines that quote the spec.
 
 **Model:** Opus. **Needs:** nothing. **Branch:** `claude/lang-l0-words`. Commit: `docs: use the words of the dictionary in phases 3 to 5`.
@@ -4037,13 +4043,13 @@ Exact sentences for the coordinator to bring into the spec by a docs pull reques
 
 ---
 
-## Questions for the owner
+## Answered by the owner
 
-Only what the thirteen answers do not cover. Each package is built with the default.
+Four questions that the thirteen answers did not cover. The coordinator passed on the answer on 2026-12-26: yes to all defaults.
 
-| # | Question | Default |
+| # | Question | Decided |
 |---|---|---|
-| 1 | The button `Review` in the bar of pending changes opens a panel called `Changes`. One of the two should change. Which? | The button becomes `Changes`. l0 does it when you say yes; until then the approved word stays |
-| 2 | You said yes to sizes with one decimal: 64 MiB is `67.1 MB`. Should sizes from 10 on have none (`67 MB`, `41 MB` for `41.3 MB`)? | No: as approved, `67.1 MB`. Only a decimal that is 0 goes: `3 MB` |
-| 3 | The new words (l6a) change about 290 texts at one time, also ones that you approved in the preview. Do you want to read the table before it is merged? | Yes: the coordinator sends it to you, and waits |
-| 4 | In the schema check, the drawer has two tabs: `Schema` and `Violations`. The buttons change to `Fits` and `Does not fit`, as you decided. What should the tab be called? | `Does not fit`, the same word as the button that it belongs to. l0 leaves the tab as it is until you answer |
+| 1 | The button `Review` in the bar of pending changes opens a panel called `Changes`. Which name should both have? | `Changes`. l0 does it |
+| 2 | How are sizes written? | 1 KB is 1,000 bytes, and one decimal is kept: 64 MiB is `67.1 MB`, and `41.3 MB` stays. Only a decimal that is 0 goes: `3 MB`. Nothing is rounded to a whole number below 100. The README writes a limit as the product shows it |
+| 3 | Does the owner read the table of the new words (l6a) before it is merged? | Yes. The coordinator sends it and waits |
+| 4 | What is the tab `Violations` in the drawer of the schema check called? | `Does not fit`, like its button. l0 does it |
