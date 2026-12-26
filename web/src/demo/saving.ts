@@ -42,7 +42,7 @@ function faultAt(step: SaveStep, { path, size }: OpenFile): Refusal {
     case 'lastLook':
       return new Refusal('changed', files.changed);
     case 'allow':
-      return new Refusal('cannot_replace', saving.moreThanOneName);
+      return new Refusal('cannot_replace', saving.hasNames(2));
     case 'room':
       return new Refusal('no_space', saving.tooLittleSpace(Math.floor(size / 2), size));
     case 'rename':
@@ -68,7 +68,7 @@ function look(server: DemoServer, file: DemoFile, force: boolean, target: Target
   if (!target) return;
   const { path, overwrite } = target;
   const refuse = (text: Text) => new Refusal('write_failed', text);
-  if (path === info.path) throw refuse(saving.ownPath);
+  if (path === info.path) throw new Refusal('cannot_replace', saving.ownName);
   const open = server.files.find((other) => other.path === path);
   if (open) throw refuse(saving.targetIsOpen(open.name));
   const disk = diskOf(server);

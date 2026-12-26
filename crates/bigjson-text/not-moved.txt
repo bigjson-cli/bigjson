@@ -52,7 +52,7 @@
 4 web/src/demo/queries/run.ts
 60 web/src/demo/query.ts
 14 web/src/demo/server.ts
-26 web/src/demo/sessions.ts
+24 web/src/demo/sessions.ts
 22 web/src/demo/stages.ts
 2 web/src/dom.ts
 1 web/src/files.ts

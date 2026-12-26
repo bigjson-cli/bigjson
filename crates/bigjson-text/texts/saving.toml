@@ -16,20 +16,43 @@ code = "busy"
 where = "a save of a file that has grown since it was opened"
 text = "{file} is still being written to. What is added after the save is lost if that program keeps the file open."
 
-[more_than_one_name]
-kind = "error"
-code = "cannot_replace"
-where = "a save of a file with several hard links"
-text = "This file has more than one name on the disk, so it cannot be saved in its place. Use Save as."
-
-[own_path]
-kind = "error"
-code = "write_failed"
-where = "Save as onto the file itself"
-text = "This is the path of the file itself. Use Save."
-
 [target_is_open]
 kind = "error"
 code = "write_failed"
 where = "Save as onto another open file"
 text = "{file} is open here. Choose another name."
+
+[has_names]
+kind = "error"
+code = "cannot_replace"
+where = "a file with more than one hard link"
+text = "This file has {count:name}, and saving would change only one of them. Use Save as."
+
+[only_read]
+kind = "error"
+code = "cannot_replace"
+where = "a file that is write-protected"
+text = "This file can only be read. Use Save as."
+
+[not_writable]
+kind = "error"
+code = "cannot_replace"
+where = "the system does not open the file for writing"
+text = "You are not allowed to write to this file. Use Save as."
+
+[closed_folder]
+kind = "error"
+code = "cannot_replace"
+text = "The folder of this file takes no new file. Use Save as."
+
+[not_regular]
+kind = "error"
+code = "cannot_replace"
+where = "a link, a pipe or a device"
+text = "This is not a regular file. Use Save as."
+
+[own_name]
+kind = "error"
+code = "cannot_replace"
+where = "Save as with the name of the file itself"
+text = "This is the file that you are saving. Choose another name."

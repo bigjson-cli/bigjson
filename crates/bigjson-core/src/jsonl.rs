@@ -265,9 +265,18 @@ impl Lines {
         bytes: Arc<dyn ReadAt>,
         start: u64,
         kept: Option<Kept>,
-        _counted: Counted,
+        counted: Counted,
     ) -> Self {
-        Self::new(bytes, start, kept)
+        let size = bytes.size();
+        let mut lines = Self::new(bytes, start, kept);
+        let state = lines
+            .state
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(chunks) = counted.fitting(&state.index, size) {
+            state.index = state.index.completed(chunks);
+        }
+        lines
     }
 
     /// With small chunks and reads, so that few bytes cross many borders.

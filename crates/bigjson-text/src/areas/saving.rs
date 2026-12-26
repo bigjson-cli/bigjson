@@ -8,14 +8,26 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// error: The folder of this file takes no new file. Use Save as.
+pub static CLOSED_FOLDER: Text = Text::fixed("The folder of this file takes no new file. Use Save as.");
+
+/// error: This file has {count:name}, and saving would change only one of them. Use Save as.
+pub fn has_names(count: u64) -> Text { let count = format::counted(count, "name", "names"); Text::made(format!("This file has {count}, and saving would change only one of them. Use Save as.")) }
+
 /// error: Another program has this file open
 pub static LOCKED: Text = Text::fixed("Another program has this file open");
 
-/// error: This file has more than one name on the disk, so it cannot be saved in its place. Use Save as.
-pub static MORE_THAN_ONE_NAME: Text = Text::fixed("This file has more than one name on the disk, so it cannot be saved in its place. Use Save as.");
+/// error: This is not a regular file. Use Save as.
+pub static NOT_REGULAR: Text = Text::fixed("This is not a regular file. Use Save as.");
 
-/// error: This is the path of the file itself. Use Save.
-pub static OWN_PATH: Text = Text::fixed("This is the path of the file itself. Use Save.");
+/// error: You are not allowed to write to this file. Use Save as.
+pub static NOT_WRITABLE: Text = Text::fixed("You are not allowed to write to this file. Use Save as.");
+
+/// error: This file can only be read. Use Save as.
+pub static ONLY_READ: Text = Text::fixed("This file can only be read. Use Save as.");
+
+/// error: This is the file that you are saving. Choose another name.
+pub static OWN_NAME: Text = Text::fixed("This is the file that you are saving. Choose another name.");
 
 /// error: {file} is still being written to. What is added after the save is lost if that program keeps the file open.
 pub fn still_growing(file: impl Display) -> Text { Text::made(format!("{file} is still being written to. What is added after the save is lost if that program keeps the file open.")) }

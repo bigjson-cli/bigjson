@@ -384,7 +384,7 @@ describe('a save fails where the test wants', () => {
     [
       'allow',
       'cannot_replace',
-      'This file has more than one name on the disk, so it cannot be saved in its place. Use Save as.',
+      'This file has 2 names, and saving would change only one of them. Use Save as.',
     ],
     ['room', 'no_space', /^Saving needs about .* are free$/],
     ['create', 'write_failed', /^\/test.jsonl cannot be written: /],
@@ -665,7 +665,7 @@ it('save as moves the file', async () => {
   const view = await openView(other);
   const saveAs = (path: string, overwrite = false) => tab.ask('save.as', { file: 1, path, overwrite });
   for (const [path, reason] of [
-    ['/test.jsonl', refusal('write_failed', 'This is the path of the file itself. Use Save.')],
+    ['/test.jsonl', refusal('cannot_replace', 'This is the file that you are saving. Choose another name.')],
     ['/b.jsonl', refusal('write_failed', 'b.jsonl is open here. Choose another name.')],
     ['/c.jsonl', refusal('exists', 'c.jsonl exists')],
     ['/none/c.jsonl', refusal('write_failed')],

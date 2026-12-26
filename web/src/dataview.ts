@@ -8,7 +8,7 @@ import { buildLines, errorLine, type Line } from './lines.ts';
 import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { numberText, renderLine } from './render.ts';
-import { Scroller, type Source } from './scroller.ts';
+import { LINE, Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
 import { shownLabel } from './stagebar.ts';
@@ -350,6 +350,21 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (!stoppedLine.hidden && !stoppedLine.isConnected) host.after(stoppedLine);
   }
 
+  const isFocusLost = () => document.activeElement === null || document.activeElement === document.body;
+
+  /** The last file has gone, and the records of the next one are not on the screen yet. */
+  let isBetweenFiles = false;
+
+  /**
+   * Without a file the records are hidden, and what is hidden cannot have the focus: it is
+   * lost when somebody gives it to them then, as the drawer does on a switch of the session.
+   */
+  function takeFocusBack(): void {
+    if (!isBetweenFiles || !place || host.closest('[hidden]')) return;
+    isBetweenFiles = false;
+    if (isFocusLost()) host.focus();
+  }
+
   /** Whether `Search on` showed when it was last looked at. */
   let isOffered = false;
 
@@ -360,9 +375,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       : !message.hidden && scroller.nothing === 'stopped'
         ? remedy
         : null;
-    const { activeElement } = document;
-    const isLost = activeElement === null || activeElement === document.body;
-    if (button && !isOffered && (isLost || activeElement?.id === 'st-cancel')) button.focus();
+    if (button && !isOffered && (isFocusLost() || document.activeElement?.id === 'st-cancel')) button.focus();
     isOffered = button !== null;
   }
 
@@ -370,6 +383,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     tellStopped();
     tellNothing();
     handFocusOn();
+    takeFocusBack();
   }
 
   function tellNothing(): void {
@@ -470,6 +484,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (session.place) return;
     stopListening(); // the last file was closed
     place = null;
+    isBetweenFiles = true;
     rows?.stop();
     rows = null;
     scroller.show(null, { anchor: null, fraction: 0, current: null }, false);
@@ -581,10 +596,25 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   // --------------------------------------------------------------- the keys
 
-  function right(line: Line): void {
+  function right(line: Line, isHeld = false): void {
     if (line.kind === 'stub' || line.kind === 'lazy' || line.kind === 'more')
       act(line, line.action ?? '', false);
-    else if (line.foldable && !line.isOpen) fold(line);
+    // The text of a value that was cut comes before what is folded.
+    else if (line.action === 'more') act(line, 'more', false);
+    else if (line.action === 'reopen') {
+      if (!isHeld) act(line, 'reopen', false); // each time would read the whole file
+    } else if (line.foldable && !line.isOpen) fold(line);
+  }
+
+  /** As a click with `Alt` on the arrow of the record, from each of its lines. It never folds. */
+  function unfoldFully(line: Line): void {
+    if (!rows || line.kind === 'syntax-error') return;
+    const [first] = rows.lines(line.id);
+    if (!first) return;
+    rows.forgetFailure(first);
+    if (first.kind === 'lazy')
+      right(first); // which zooms in
+    else update(() => place?.folds.openFully(line.id), line);
   }
 
   /** Folds an open line; from any other it goes to the line that holds it. */
@@ -595,8 +625,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   }
 
   /** For the current line, unless the rows are out of date. */
-  const ofCurrent = (run: (line: Line) => void) => () => {
-    if (scroller.current && !isOff()) run(scroller.current);
+  const ofCurrent = (run: (line: Line, event: KeyboardEvent) => void) => (event: KeyboardEvent) => {
+    if (scroller.current && !isOff()) run(scroller.current, event);
   };
   const toNeighbour = (dir: Direction) => () => {
     if (!isOff()) scroller.selectNeighbour(dir);
@@ -604,7 +634,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   const keys: Record<string, (event: KeyboardEvent) => void> = {
     ArrowDown: toNeighbour(1),
     ArrowUp: toNeighbour(-1),
-    ArrowRight: ofCurrent(right),
+    ArrowRight: ofCurrent((line, { shiftKey, repeat }) =>
+      shiftKey ? unfoldFully(line) : right(line, repeat),
+    ),
     ArrowLeft: ofCurrent(left),
     PageDown: () => scroller.page(1),
     PageUp: () => scroller.page(-1),
@@ -613,8 +645,23 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     End: () => session.goTo('last'),
   };
 
+  /** Scrolls just enough to show the line in which the picked value begins. */
+  function showPicked(): void {
+    const value = host.querySelector('.picked')?.getClientRects()[0];
+    if (!value) return;
+    const view = host.getBoundingClientRect();
+    const room = (LINE - value.height) / 2;
+    const above = value.top - room - view.top;
+    const below = value.bottom + room - view.bottom;
+    // A line has no whole number of pixels around its text.
+    if (above < -1) scroller.moveBy(above);
+    else if (below > 1) scroller.moveBy(below);
+  }
+
   host.addEventListener('keydown', (event) => {
     if (event.target !== host || event.metaKey || event.ctrlKey || event.altKey) return;
+    // `rowactions.ts` picks the value, and gets the key after this.
+    if (event.key === '.' || event.key === ',') requestAnimationFrame(showPicked);
     const run = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
     if (!run) return;
     event.preventDefault();
