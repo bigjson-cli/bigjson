@@ -374,19 +374,21 @@ mod tests {
 
     #[test]
     fn a_wrong_manifest_says_what_is_wrong() {
+        // What the reader of JSON says begins inside the message, so its end is cut off.
+        let not_json = |error: &str| {
+            let reason = paths::not_json(error).to_string();
+            reason.trim_end_matches(')').to_owned()
+        };
         for (text, reason) in [
-            ("", "it is not JSON (EOF"),
-            (
-                "a.json\nb.json\n",
-                "it is not JSON (expected value at line 1",
-            ),
-            ("[\"a\"] x", "it is not JSON (trailing characters"),
-            ("{\"files\": [\"a\"]}", "it is not an array"),
-            ("\"a.json\"", "it is not an array"),
-            ("[]", "it names no files"),
+            ("", not_json("EOF")),
+            ("a.json\nb.json\n", not_json("expected value at line 1")),
+            ("[\"a\"] x", not_json("trailing characters")),
+            ("{\"files\": [\"a\"]}", paths::NOT_AN_ARRAY.to_string()),
+            ("\"a.json\"", paths::NOT_AN_ARRAY.to_string()),
+            ("[]", paths::NAMES_NO_FILES.to_string()),
         ] {
             let found = named(text).expect_err(text);
-            assert!(found.starts_with(reason), "{text}: {found}");
+            assert!(found.starts_with(&reason), "{text}: {found}");
         }
         for entry in [
             "1",
@@ -402,7 +404,7 @@ mod tests {
             "{\"path\": \"a\", \"As\": \"json\"}",
         ] {
             let found = named(&format!("[\"a\", {entry}]")).expect_err(entry);
-            assert!(found.starts_with("entry 2 must be"), "{entry}: {found}");
+            assert_eq!(found, paths::bad_entry(2).as_str(), "{entry}");
         }
         let wide: Vec<u8> = "[\"a\"]"
             .encode_utf16()
@@ -410,7 +412,7 @@ mod tests {
             .collect();
         let wide = [&b"\xff\xfe"[..], &wide].concat();
         let found = read_manifest(&wide, Path::new("base"));
-        assert_eq!(found, Err("it is not UTF-8".to_owned()));
+        assert_eq!(found, Err(paths::NOT_UTF8.to_string()));
     }
 
     fn paths(bytes: &[u8], end: u8) -> Vec<String> {
@@ -429,7 +431,7 @@ mod tests {
         );
         for nothing in [&b""[..], b"\n", b"\r\n \n"] {
             let found = read_list(nothing, b'\n');
-            assert_eq!(found, Err("it names no files".to_owned()));
+            assert_eq!(found, Err(paths::NAMES_NO_FILES.to_string()));
         }
     }
 
@@ -452,8 +454,9 @@ mod tests {
         let limit = SOURCE_LIST_MAX_BYTES;
         let read = |bytes| read_short(io::repeat(b'a').take(bytes)).map(|read| read.len() as u64);
         assert_eq!(read(limit), Ok(limit));
-        assert_eq!(read(limit + 1), Err("it is larger than 4 MiB".to_owned()));
+        let too_large = paths::list_too_large(4).to_string();
+        assert_eq!(read(limit + 1), Err(too_large.clone()));
         let endless = read_short(io::repeat(b'a'));
-        assert_eq!(endless, Err("it is larger than 4 MiB".to_owned()));
+        assert_eq!(endless, Err(too_large));
     }
 }

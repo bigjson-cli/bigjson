@@ -190,31 +190,32 @@ fn faults() -> [(&'static [&'static str], String); 13] {
     let text = str::to_owned;
     let no_files = paths::no_json_files("folder").to_string();
     let [none, text_file] = ["none", "text.txt"].map(|path| paths::not_a_folder(path).to_string());
+    let manifest = |file: &str, reason: &str| paths::not_a_manifest(file, reason).to_string();
+    // What the reader of JSON says goes on inside the message.
+    let not_json = paths::not_json("expected").to_string();
+    let not_json = not_json.trim_end_matches(')');
     [
         (&["--from-file", "none.json"], text("No file at none.json")),
         (
             &["--from-file", "folder"],
-            text("folder is not a manifest: it is not a file"),
+            manifest("folder", paths::NOT_A_FILE.as_str()),
         ),
-        (
-            &["--from-file", "text.txt"],
-            text("text.txt is not a manifest: it is not JSON (expected"),
-        ),
+        (&["--from-file", "text.txt"], manifest("text.txt", not_json)),
         (
             &["--from-file", "object.json"],
-            text("object.json is not a manifest: it is not an array"),
+            manifest("object.json", paths::NOT_AN_ARRAY.as_str()),
         ),
         (
             &["--from-file", "wrong.json"],
-            text("wrong.json is not a manifest: entry 2 must be a path"),
+            manifest("wrong.json", paths::bad_entry(2).as_str()),
         ),
         (
             &["--from-file", "empty.json"],
-            text("empty.json is not a manifest: it names no files"),
+            manifest("empty.json", paths::NAMES_NO_FILES.as_str()),
         ),
         (
             &["--from-file", "large.json"],
-            text("large.json is not a manifest: it is larger than 4 MiB"),
+            manifest("large.json", paths::list_too_large(4).as_str()),
         ),
         (&["--from-file", "missing.json"], text("No file at")),
         (&["--from-file", "folders.json"], text("is a folder")),
@@ -270,14 +271,14 @@ fn only_faults_end_with_code_1() {
     for (list, message) in [
         (
             &b"\n"[..],
-            "Standard input is not a list of paths: it names no files",
+            paths::not_a_list(paths::NAMES_NO_FILES.as_str()),
         ),
-        (&[b'a'; (4 << 20) + 1], "it is larger than 4 MiB"),
+        (&[b'a'; (4 << 20) + 1], paths::list_too_large(4)),
     ] {
         let program = Program::fed(Place::new(), &["--from-pipe=paths"], list);
         let (code, _, errors) = program.end();
         assert_eq!(code, Some(1));
-        assert!(errors.contains(message), "{errors}");
+        assert!(errors.contains(message.as_str()), "{errors}");
     }
 }
 
