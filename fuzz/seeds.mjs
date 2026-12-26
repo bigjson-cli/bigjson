@@ -42,6 +42,8 @@ const edges = [
   '{"a":1,}',
   '[1] 2',
   ' ',
+  // Longer than the one line of a record, which is then cut.
+  `{"a":"${'x'.repeat(5000)}"}`,
 ];
 for (const text of [...records, ...edges]) {
   seed('scan', text);
@@ -71,6 +73,13 @@ for (const condition of [
   seed('conditions', condition);
   seed('conditions', `${condition}\0!level == "absent"`);
 }
+
+// Chains at a limit: more regular expressions than a filter may have, at once in the chain
+// and only in its joined text, where a rest is written twice.
+const patterns = (count) => Array(count).fill('a matches /x/').join(' or ');
+seed('conditions', `${patterns(60)}\0${patterns(60)}`);
+// Only what can be answered without the record is written twice.
+seed('conditions', `!${patterns(60).replaceAll('a matches', '$key matches')} or a == 1`);
 
 conditions.forEach((one, at) => {
   seed('conditions', one.condition);

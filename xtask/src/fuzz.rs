@@ -177,12 +177,9 @@ fn chosen(only: Option<&str>) -> Vec<&'static Target> {
 
 /// Makes the folder in which `file` will stand.
 fn make_folder(file: &Path) -> Result<(), String> {
-    match file.parent() {
-        Some(folder) if !folder.as_os_str().is_empty() => {
-            fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))
-        }
-        _ => Ok(()),
-    }
+    let folder = file.parent().unwrap_or(Path::new(""));
+    // The empty folder, of a name alone, is made of nothing.
+    fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))
 }
 
 /// What one target left behind.
@@ -615,9 +612,11 @@ mod tests {
     /// As libFuzzer prints it.
     const CLEAN: &str = "\
 INFO: Seed: 1
+#256\tpulse  cov: 700 ft: 900 corp: 90/2Kb exec/s: 0 rss: 27Mb
 #330\tINITED cov: 998 ft: 2540 corp: 183/5038b exec/s: 0 rss: 28Mb
 #4096\tpulse  cov: 1200 ft: 3000 corp: 300/9Kb lim: 40 exec/s: 2048 rss: 29Mb
 #3947856\tDONE   cov: 1569 ft: 6982 corp: 2036/499Kb lim: 4096 exec/s: 85822 rss: 31Mb
+#3947857 a line of another kind
 stat::number_of_executed_units: 3947900
 stat::average_exec_per_sec:     85000
 stat::new_units_added:          11060
@@ -641,7 +640,7 @@ stat::peak_rss_mb:              33
         // A run that was ended has no lines of statistics.
         let cut: String = CLEAN
             .lines()
-            .take(4)
+            .take(5)
             .map(|line| format!("{line}\n"))
             .collect();
         assert_eq!(

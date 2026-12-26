@@ -167,6 +167,7 @@ fn is_a_limit(error: &ConditionError) -> bool {
     let message = error.to_string();
     message == "This condition is nested too deeply"
         || message.starts_with("This filter has more than ")
+        || message.starts_with("These stages have more than ")
 }
 
 /// White space as the language has it (Conditions reference, section 2).

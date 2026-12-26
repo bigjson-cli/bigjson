@@ -44,27 +44,28 @@ pub fn scan_with(data: &[u8], fault: Option<Scan>) {
     }
     assert_eq!(picked, ours.map(|_| ()), "pick has the error of validate");
 
-    let Ok(value) = ours else { return };
-    if matches!(value.kind, ValueKind::Array | ValueKind::Object) {
-        for child in children(data) {
-            let child = child.expect("a child is valid: a fault in a valid value");
-            let mut text = &data[child.value.span.range()];
-            if fault == Some(Scan::Child) {
-                text = &text[..text.len() - 1];
-            }
-            let again = validate(text).expect("a child is valid");
-            assert_eq!(again.kind, child.value.kind, "a child is valid: its kind");
-            assert_eq!(
-                again.span.len(),
-                text.len() as u64,
-                "a child is valid: its span"
-            );
-            if let Some(key) = child.key {
-                let key = &data[key.range()];
-                let key_is = validate(key).map(|key| key.kind);
-                assert_eq!(key_is, Ok(ValueKind::String), "a child is valid: its key");
-                let _ = decode_string(key);
-            }
+    if ours.is_err() {
+        return;
+    }
+    // A value that is neither an array nor an object has none.
+    for child in children(data) {
+        let child = child.expect("a child is valid: a fault in a valid value");
+        let mut text = &data[child.value.span.range()];
+        if fault == Some(Scan::Child) {
+            text = &text[..text.len() - 1];
+        }
+        let again = validate(text).expect("a child is valid");
+        assert_eq!(again.kind, child.value.kind, "a child is valid: its kind");
+        assert_eq!(
+            again.span.len(),
+            text.len() as u64,
+            "a child is valid: its span"
+        );
+        if let Some(key) = child.key {
+            let key = &data[key.range()];
+            let key_is = validate(key).map(|key| key.kind);
+            assert_eq!(key_is, Ok(ValueKind::String), "a child is valid: its key");
+            let _ = decode_string(key);
         }
     }
 
