@@ -1,0 +1,220 @@
+//! `cargo xtask measure`, tried on small files.
+//!
+//! The tests with [`program`] start `target/release/bigjson` and are skipped when it is not
+//! built, unless `BIGJSON_REQUIRE_PROGRAM` is set. No speed is judged here.
+
+#[allow(dead_code, reason = "a part is enough here")]
+mod support;
+
+use std::fs;
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::channel;
+use std::thread;
+use std::time::Duration;
+
+use support::generate;
+
+/// How long a command may take. Reached only when something is wrong.
+const COMMAND_TIME_MAX: Duration = Duration::from_secs(300);
+
+struct Ended {
+    status: ExitStatus,
+    out: String,
+    problems: String,
+}
+
+impl Ended {
+    fn code(&self) -> Option<i32> {
+        self.status.code()
+    }
+}
+
+/// Runs `xtask` in `folder`. When it does not end, it is killed with all that it has
+/// started, and the test fails.
+fn xtask(folder: &Path, args: &[&str]) -> Ended {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    command
+        .args(args)
+        .current_dir(folder)
+        .env_remove("CARGO_TARGET_DIR")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let child: Child = command.spawn().expect("xtask starts");
+    let id = child.id();
+    let (sender, ended) = channel();
+    thread::spawn(move || sender.send(child.wait_with_output()));
+    let Ok(output) = ended.recv_timeout(COMMAND_TIME_MAX) else {
+        // The minus names the group: the program that is measured is in it.
+        let _ = Command::new("sh")
+            .args(["-c", &format!("kill -s KILL -- -{id}")])
+            .status();
+        panic!("xtask {args:?} did not end within {COMMAND_TIME_MAX:?}");
+    };
+    let output = output.expect("its output can be read");
+    let text = |bytes| String::from_utf8(bytes).expect("text");
+    Ended {
+        status: output.status,
+        out: text(output.stdout),
+        problems: text(output.stderr),
+    }
+}
+
+/// The normal build, or `None` with a line that says so.
+fn program() -> Option<String> {
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
+    let program = target.join("release").join("bigjson");
+    if program.is_file() {
+        return Some(program.to_str().unwrap().to_owned());
+    }
+    let how = "cargo build --release -p bigjson";
+    assert!(
+        std::env::var_os("BIGJSON_REQUIRE_PROGRAM").is_none(),
+        "the program is not built: {how}"
+    );
+    eprintln!("skipped: the program is not built: {how}");
+    None
+}
+
+/// A folder on a disk: the one for temporary files can be in memory.
+fn folder() -> tempfile::TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+/// The table that a command wrote.
+fn table(folder: &Path) -> String {
+    fs::read_to_string(folder.join("out/table.md")).expect("a table")
+}
+
+#[test]
+fn measure_writes_its_rows() {
+    let Some(program) = program() else {
+        return;
+    };
+    let folder = folder();
+    let mut args = vec!["measure", "--program", &program, "--size", "20MB"];
+    args.extend(["--runs", "2", "--write", "out/table.md"]);
+    args.extend(["--only", "filter: two"]);
+    let ended = xtask(folder.path(), &args);
+    assert_eq!(ended.code(), Some(0), "{}{}", ended.out, ended.problems);
+    let table = table(folder.path());
+    let rows: Vec<_> = table
+        .lines()
+        .filter(|line| line.contains(" MB/s "))
+        .collect();
+    let [row] = rows[..] else {
+        panic!("{table}");
+    };
+    assert!(row.starts_with("| A filter on two fields"), "{row}");
+    assert!(row.contains("| at least 300 MB/s |"), "{row}");
+    // Both runs. Whether it was fast enough does not matter to the command.
+    assert!(row.contains("| 2 |"), "{row}");
+    // The command that takes them again.
+    assert!(table.contains("--size 20MB --runs 2 --only 'filter: two'"));
+}
+
+#[test]
+fn a_row_that_cannot_be_taken_is_named() {
+    let Some(program) = program() else {
+        return;
+    };
+    let folder = folder();
+    let mut args = vec!["measure", "--program", &program, "--size", "2MB"];
+    args.extend(["--write", "out/table.md", "--only", "fields: level"]);
+    let ended = xtask(folder.path(), &args);
+    // It is no fault, and no row is made up.
+    assert_eq!(ended.code(), Some(0), "{}{}", ended.out, ended.problems);
+    let table = table(folder.path());
+    assert!(table.contains("`fields: level` left out: "), "{table}");
+    assert!(!table.contains("Building the index"), "{table}");
+}
+
+#[test]
+fn a_word_that_no_group_has_is_refused() {
+    let folder = folder();
+    let program = env!("CARGO_BIN_EXE_xtask"); // any file: it is not started
+    let args = ["measure", "--program", program, "--only", "nothing at all"];
+    let ended = xtask(folder.path(), &args);
+    assert_eq!(ended.code(), Some(1));
+    assert!(ended.problems.contains("jump cold"), "{}", ended.problems);
+}
+
+#[test]
+fn the_normal_build_is_not_taken_in_silence() {
+    let folder = folder();
+    // It is there, and the shipped one is not.
+    fs::create_dir_all(folder.path().join("target/release")).unwrap();
+    fs::write(folder.path().join("target/release/bigjson"), "x").unwrap();
+    let command = "measure";
+    {
+        let ended = xtask(folder.path(), &[command, "--size", "1MB"]);
+        assert_eq!(ended.code(), Some(1), "{command}");
+        let how = "cargo build --release -p bigjson --target x86_64-unknown-linux-musl";
+        assert!(ended.problems.contains(how), "{}", ended.problems);
+        assert_eq!(ended.out, "", "{command}: nothing was begun");
+    }
+}
+
+/// FNV-1a, to compare files that are too long to keep here.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// The numbers and the hashes are those of `gen` before `large` had a use for it.
+/// `recipe.rs` compares the first records with the fixtures.
+#[test]
+fn gen_writes_what_it_wrote() {
+    let by_records = ["--records", "5000"];
+    let by_size = ["--size", "200KB", "--seed", "7"];
+    let check = |dataset: &str, args: &[&str], printed: &[&str], file_hash: u64| {
+        let args = [&["--dataset", dataset], args].concat();
+        let (lines, file) = generate(&args);
+        assert_eq!(lines, printed, "{dataset}");
+        assert_eq!(hash(&file), file_hash, "{dataset} {args:?}");
+    };
+    let events = [
+        "path: file",
+        "bytes: 1699197",
+        "records: 5000",
+        "broken: 4",
+        "missing-user-id: 50",
+        "bad-email: 22",
+        "latency-as-text: 21",
+    ];
+    check("events", &by_records, &events, 0x4128_b821_32e8_729d);
+    let events = [
+        "path: file",
+        "bytes: 200040",
+        "records: 593",
+        "broken: 0",
+        "missing-user-id: 6",
+        "bad-email: 3",
+        "latency-as-text: 1",
+    ];
+    check("events", &by_size, &events, 0x3ef6_fb61_f6ab_0896);
+    let orders = [
+        "path: file",
+        "bytes: 2313956",
+        "records: 5000",
+        "broken: 0",
+        "long-notes: 13",
+    ];
+    check("orders", &by_records, &orders, 0xac26_769e_e9c9_e58a);
+    let orders = [
+        "path: file",
+        "bytes: 200129",
+        "records: 438",
+        "broken: 0",
+        "long-notes: 2",
+    ];
+    check("orders", &by_size, &orders, 0xeeb7_d8bf_f77e_c47a);
+    let users = ["path: file", "bytes: 1136229", "records: 5000", "broken: 0"];
+    check("users", &by_records, &users, 0x460f_1604_9497_5bba);
+    let clicks = ["path: file", "bytes: 673168", "records: 5000", "broken: 0"];
+    check("clickstream", &by_records, &clicks, 0x7b9b_6d7c_cbd4_7d76);
+}

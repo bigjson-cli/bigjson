@@ -1,0 +1,609 @@
+//! What `measure` and `large` do with the program: they speak with it as a page does.
+#![allow(dead_code, reason = "used by large")]
+
+use std::env;
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::drive::{Driven, Failed, Memory, drop_from_memory};
+use crate::generate::random::Rng;
+
+/// The shipped program, in the folder that cargo builds into.
+const SHIPPED: &str = "x86_64-unknown-linux-musl/release/bigjson";
+
+/// The normal build there.
+const NORMAL: &str = "release/bigjson";
+
+/// How that one is made.
+const HOW_TO_BUILD: &str = "\
+Build it, the page first:
+  (cd web && npm ci && npm run build)
+  rustup target add x86_64-unknown-linux-musl
+  cargo build --release -p bigjson --target x86_64-unknown-linux-musl
+It needs a C compiler for that target, such as musl-tools of Ubuntu.
+On other systems, and for another build, name the program with --program.";
+
+/// How long an index, a count or an export may take. Reached only when something is wrong.
+pub const LONG_WAIT: Duration = Duration::from_secs(1200);
+
+/// Between two looks at something that tells nobody when it changes.
+pub const LOOK_AGAIN: Duration = Duration::from_millis(10);
+
+/// The most records that a page asks for at once.
+pub const WINDOW: u64 = 200;
+
+/// The program to measure: `given`, or the shipped one. It never is the normal build unless
+/// that was named.
+pub fn program(given: Option<&Path>) -> Result<PathBuf, Failed> {
+    let program = given.map_or_else(|| target().join(SHIPPED), Path::to_owned);
+    if program.is_file() {
+        return Ok(program);
+    }
+    Err(Failed(match given {
+        Some(_) => format!("{} is not there", program.display()),
+        None => format!(
+            "The shipped program is not built: {}\n{HOW_TO_BUILD}",
+            program.display()
+        ),
+    }))
+}
+
+/// The normal build, when there is one.
+pub fn normal_program() -> Option<PathBuf> {
+    Some(target().join(NORMAL)).filter(|program| program.is_file())
+}
+
+/// The folder that cargo builds into, under the current folder as for `gen`.
+fn target() -> PathBuf {
+    env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from)
+}
+
+/// A failure of the disk, with what was being done.
+pub fn failed(what: &str) -> impl FnOnce(io::Error) -> Failed + '_ {
+    move |error| Failed(format!("{what}: {error}"))
+}
+
+/// Takes a file out of memory, or says that this is not possible here.
+pub fn cool(path: &Path) -> Result<(), Failed> {
+    if drop_from_memory(path) {
+        return Ok(());
+    }
+    Err(Failed(
+        "the system does not take the file out of memory".to_owned(),
+    ))
+}
+
+/// Reads a file, so that it is in memory if there is room.
+pub fn warm(path: &Path) -> Result<(), Failed> {
+    let why = "the file cannot be read";
+    let mut file = File::open(path).map_err(failed(why))?;
+    let mut part = vec![0; 1 << 20];
+    while file.read(&mut part).map_err(failed(why))? > 0 {}
+    Ok(())
+}
+
+/// The size of a file.
+pub fn size_of(path: &Path) -> Result<u64, Failed> {
+    let about = fs::metadata(path).map_err(failed("the file is not there"))?;
+    Ok(about.len())
+}
+
+/// What kind of disk has this folder, as far as Linux tells it.
+pub fn disk(folder: &Path) -> &'static str {
+    device(folder).map_or("unknown", |path| disk_of(&path.to_string_lossy()))
+}
+
+/// Where Linux lists the device of a folder.
+#[cfg(target_os = "linux")]
+fn device(folder: &Path) -> Option<PathBuf> {
+    let number = std::os::unix::fs::MetadataExt::dev(&fs::metadata(folder).ok()?);
+    let major = (number >> 8 & 0xfff) | (number >> 32 & !0xfff);
+    let minor = (number & 0xff) | (number >> 12 & !0xff);
+    fs::canonicalize(format!("/sys/dev/block/{major}:{minor}")).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn device(_folder: &Path) -> Option<PathBuf> {
+    None
+}
+
+fn disk_of(device: &str) -> &'static str {
+    let kinds = [
+        ("/virtio", "a virtual one"),
+        ("/nvme", "NVMe"),
+        ("/ata", "SATA"),
+        ("/usb", "USB"),
+    ];
+    let found = kinds.iter().find(|(part, _)| device.contains(part));
+    found.map_or("unknown", |(_, kind)| kind)
+}
+
+/// Shares between 0 and 1, the same ones each time.
+pub struct Places {
+    seed: u64,
+    next: u64,
+}
+
+impl Places {
+    pub fn new(seed: u64) -> Self {
+        Self { seed, next: 0 }
+    }
+}
+
+impl Iterator for Places {
+    type Item = f64;
+
+    fn next(&mut self) -> Option<f64> {
+        self.next += 1;
+        Some(Rng::new(self.seed, self.next, 0x2545_f491).float())
+    }
+}
+
+/// Bytes as MB. No size here comes near the 53 bits of a float.
+pub fn mb(bytes: u64) -> f64 {
+    bytes as f64 / 1e6
+}
+
+/// A share of a number, rounded down.
+pub fn part(of: u64, share: f64) -> u64 {
+    (of as f64 * share) as u64
+}
+
+/// What a filter has found.
+pub struct Count {
+    pub matched: u64,
+    pub checked: u64,
+    /// The share that indexes on fields answered.
+    pub from_index: f64,
+    /// From sending `view.open` to the last `view.count`.
+    pub took: Duration,
+}
+
+/// A filter that was opened and is counted meanwhile.
+pub struct Counting {
+    pub view: Value,
+    /// The number of its `view.open`, for `cancel`.
+    pub request: u64,
+    text: String,
+    sent: Duration,
+    mark: usize,
+}
+
+/// A running program, as a page has it.
+pub struct Page {
+    pub driven: Driven,
+    /// Just before the program was started: the zero of all times.
+    zero: Instant,
+    /// Its number, where the system tells.
+    process: Option<u32>,
+}
+
+impl Page {
+    /// Starts the program with folders of its own below `data`.
+    pub fn start(program: &Path, args: &[&OsStr], data: &Path) -> Result<Self, Failed> {
+        let zero = Instant::now();
+        let driven = Driven::start(program, args, data)?;
+        Ok(Self {
+            driven,
+            zero,
+            process: child(program),
+        })
+    }
+
+    /// As `start`, without a cache, so that each start reads its files anew.
+    pub fn start_plain(program: &Path, data: &Path) -> Result<Self, Failed> {
+        Self::start(program, &[OsStr::new("--no-cache")], data)
+    }
+
+    /// Asks the program to end. Anything but the code 0 is a failure.
+    pub fn stop(self) -> Result<(), Failed> {
+        let status: ExitStatus = self.driven.stop()?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(Failed(format!("the program ended with {status}")))
+    }
+
+    /// The time since the program was started, on the clock of `Driven::came`.
+    pub fn now(&self) -> Duration {
+        self.zero.elapsed()
+    }
+
+    /// The answer, and how long it took.
+    pub fn ask(&mut self, op: &str, fields: Value) -> Result<(Value, Duration), Failed> {
+        let sent = self.now();
+        let answer = self.driven.ask(op, fields)?;
+        let took = self.driven.came(&answer).saturating_sub(sent);
+        Ok((answer, took))
+    }
+
+    /// The answer to `hello`, which the driver has sent.
+    pub fn hello(&mut self) -> Result<Value, Failed> {
+        self.driven
+            .after(0, "the answer to hello", LONG_WAIT, |message| {
+                message["re"] == 1
+            })
+    }
+
+    /// Opens a file, and gives what the program says about it.
+    pub fn open(&mut self, path: &Path) -> Result<Value, Failed> {
+        let path = path.to_str();
+        let path = path.ok_or_else(|| Failed("the path is no text".to_owned()))?;
+        let (answer, _) = self.ask("file.open", json!({ "path": path }))?;
+        Ok(answer["file"].clone())
+    }
+
+    /// The last `index.progress` of a container.
+    pub fn wait_for_index(&mut self, file: &Value, container: &Value) -> Result<Value, Failed> {
+        let (file, container) = (file["id"].clone(), container.clone());
+        // It can have ended before the answer to `file.open` was read.
+        self.driven
+            .after(0, "the end of the index", LONG_WAIT, move |message| {
+                message["ev"] == "index.progress"
+                    && message["file"] == file
+                    && message["container"] == container
+                    && message["done"] == true
+            })
+    }
+
+    /// Opens a file and waits until its index is done.
+    pub fn open_indexed(&mut self, path: &Path) -> Result<Value, Failed> {
+        let file = self.open(path)?;
+        self.wait_for_index(&file, &json!([]))?;
+        Ok(file)
+    }
+
+    /// Every record of a container.
+    pub fn view_all(&mut self, file: &Value, container: &Value) -> Result<Value, Failed> {
+        let fields = json!({ "file": file["id"], "container": container, "spec": null });
+        let (answer, _) = self.ask("view.open", fields)?;
+        Ok(answer["view"].clone())
+    }
+
+    /// A window of 200 records onwards from `from`. It must have records. One that `from`
+    /// names is not among them: a page that scrolls has it.
+    pub fn window(&mut self, view: &Value, from: Value) -> Result<(Value, Duration), Failed> {
+        let inclusive = from.get("id").is_none();
+        self.window_from(view, from, inclusive)
+    }
+
+    pub fn window_from(
+        &mut self,
+        view: &Value,
+        from: Value,
+        inclusive: bool,
+    ) -> Result<(Value, Duration), Failed> {
+        let fields = json!({
+            "view": view["id"], "from": from, "dir": 1, "count": WINDOW, "inclusive": inclusive,
+        });
+        let (answer, took) = self.ask("view.window", fields)?;
+        if answer["records"].as_array().is_none_or(Vec::is_empty) {
+            return Err(Failed("a window has no records".to_owned()));
+        }
+        Ok((answer, took))
+    }
+
+    /// Applies a filter. Its count runs on.
+    pub fn filter(
+        &mut self,
+        file: &Value,
+        container: &Value,
+        spec: Value,
+    ) -> Result<Counting, Failed> {
+        let text = spec["text"].as_str().unwrap_or_default().to_owned();
+        let mark = self.driven.mark();
+        let sent = self.now();
+        let fields = json!({ "file": file["id"], "container": container, "spec": spec });
+        let (answer, _) = self.ask("view.open", fields)?;
+        Ok(Counting {
+            view: answer["view"].clone(),
+            request: answer["re"].as_u64().unwrap_or_default(),
+            text,
+            sent,
+            mark,
+        })
+    }
+
+    /// The last message of a count: it is done, or was cancelled.
+    pub fn last_count(&mut self, counting: &Counting, patience: Duration) -> Result<Value, Failed> {
+        let id = counting.view["id"].clone();
+        let what = format!("the end of the count of {}", counting.text);
+        self.driven
+            .after(counting.mark, &what, patience, move |message| {
+                message["ev"] == "view.count"
+                    && message["view"] == id
+                    && (message["done"] == true || message["cancelled"] == true)
+            })
+    }
+
+    /// Waits for a count, and sees that every record was tested.
+    pub fn finish(&mut self, counting: &Counting) -> Result<Count, Failed> {
+        let last = self.last_count(counting, LONG_WAIT)?;
+        let number = |name: &str| last[name].as_u64();
+        let (matched, checked) = (number("matched"), number("checked"));
+        let (Some(matched), Some(checked)) = (matched, checked) else {
+            return Err(Failed(format!(
+                "the count of {} has no numbers",
+                counting.text
+            )));
+        };
+        if last["cancelled"] == true
+            || number("total") != Some(checked)
+            || number("skipped") != Some(0)
+        {
+            return Err(Failed(format!(
+                "the count of {} did not test every record",
+                counting.text
+            )));
+        }
+        Ok(Count {
+            matched,
+            checked,
+            from_index: last["fromIndex"].as_f64().unwrap_or(0.0),
+            took: self.driven.came(&last).saturating_sub(counting.sent),
+        })
+    }
+
+    /// Applies a filter, waits for its count and closes it.
+    pub fn count(&mut self, file: &Value, container: &Value, text: &str) -> Result<Count, Failed> {
+        let counting = self.filter(file, container, filter(text))?;
+        let count = self.finish(&counting)?;
+        self.close(&counting.view)?;
+        Ok(count)
+    }
+
+    /// Asks for the field list, and gives the number of the request.
+    pub fn ask_profile(&mut self, file: &Value) -> Result<u64, Failed> {
+        let fields = json!({ "file": file["id"], "container": [] });
+        self.driven.send("profile.get", fields)
+    }
+
+    /// The answer to a request that can take longer than `ask` waits.
+    pub fn answer(&mut self, mark: usize, what: &str, id: u64) -> Result<Value, Failed> {
+        let answer = self.driven.after(mark, what, LONG_WAIT, move |message| {
+            message["re"] == id && message["ev"] != "view.records"
+        })?;
+        if answer["ev"] == "error" {
+            return Err(Failed(format!("{what}: {}", answer["message"])));
+        }
+        Ok(answer)
+    }
+
+    /// Waits for the field list of a file.
+    pub fn profile(&mut self, file: &Value) -> Result<Value, Failed> {
+        let mark = self.driven.mark();
+        let id = self.ask_profile(file)?;
+        self.answer(mark, "the field list", id)
+    }
+
+    /// The container that a member of a document is. It is there while the index is still
+    /// inside it.
+    pub fn member(&mut self, file: &Value, name: &str) -> Result<Value, Failed> {
+        let view = self.view_all(file, &json!([]))?;
+        let mark = self.driven.mark();
+        let fields = json!({
+            "view": view["id"], "from": { "fraction": 0 }, "dir": 1, "count": WINDOW,
+            "inclusive": true,
+        });
+        let id = self.driven.send("view.window", fields)?;
+        let find = |message: &Value| {
+            let mut records = message["records"].as_array()?.iter();
+            let record = records.find(|record| record["key"] == name)?;
+            Some(record["id"].clone())
+        };
+        let what = format!("the member {name}");
+        // In the answer, or in the records that follow it.
+        let found = self.driven.after(mark, &what, LONG_WAIT, |message| {
+            message["re"] == id && find(message).is_some()
+        })?;
+        self.close(&view)?;
+        Ok(json!([find(&found)]))
+    }
+
+    /// Writes the records of a view as JSONL into a file that is not there yet.
+    pub fn export(
+        &mut self,
+        view: &Value,
+        target: &Path,
+        query: Option<&str>,
+    ) -> Result<(Value, Duration), Failed> {
+        let mut fields = json!({
+            "view": view["id"], "format": "jsonl", "path": target.to_str(), "overwrite": true,
+        });
+        if let Some(query) = query {
+            fields["query"] = query.into();
+        }
+        let mark = self.driven.mark();
+        let sent = self.now();
+        let id = self.driven.send("export", fields)?;
+        let answer = self.answer(mark, "the export", id)?;
+        let took = self.driven.came(&answer).saturating_sub(sent);
+        Ok((answer, took))
+    }
+
+    /// Waits until the session has the index of where the records of a file are.
+    pub fn wait_for_saved_index(&mut self, file: &Value) -> Result<(), Failed> {
+        let begun = Instant::now();
+        while begun.elapsed() < LONG_WAIT {
+            let fields = json!({ "file": file["id"], "container": [] });
+            let (indexes, _) = self.ask("index.list", fields)?;
+            if indexes["records"]["builtAt"].is_number() {
+                return Ok(());
+            }
+            thread::sleep(LOOK_AGAIN);
+        }
+        Err(Failed("the index of the file was not saved".to_owned()))
+    }
+
+    /// Waits until the index on a field is ready. It is no use to wait when it has failed.
+    pub fn wait_for_field(&mut self, mark: usize, name: &str) -> Result<Value, Failed> {
+        let state = |message: &Value| {
+            let mut fields = message["fields"].as_array()?.iter();
+            let field = fields.find(|field| field["path"] == name)?;
+            Some((
+                field["state"].as_str()?.to_owned(),
+                field["message"].clone(),
+            ))
+        };
+        let what = format!("the index on {name}");
+        let last = self.driven.after(mark, &what, LONG_WAIT, |message| {
+            message["ev"] == "index.updated"
+                && state(message).is_some_and(|(state, _)| state != "building")
+        })?;
+        match state(&last) {
+            Some((state, _)) if state == "ready" => Ok(last),
+            other => Err(Failed(format!("{what} did not get ready: {other:?}"))),
+        }
+    }
+
+    pub fn close(&mut self, view: &Value) -> Result<(), Failed> {
+        self.ask("view.close", json!({ "view": view["id"] }))?;
+        Ok(())
+    }
+
+    /// The peak begins anew. Gives what the program holds now, and `None` where the system
+    /// does not tell.
+    pub fn forget_peak(&self) -> Result<Option<Memory>, Failed> {
+        if self.driven.memory().is_none() {
+            return Ok(None);
+        }
+        let failed = || Failed("the peak of the memory cannot be set back".to_owned());
+        if !self.driven.forget_peak() {
+            return Err(failed());
+        }
+        let memory = self.driven.memory().ok_or_else(failed)?;
+        // A second source, because a peak that stays the old one would be believed.
+        if let Some(resident) = self.process.and_then(resident) {
+            let most = resident + resident / 4 + (8 << 20);
+            if memory.peak > most {
+                return Err(failed());
+            }
+        }
+        Ok(Some(memory))
+    }
+
+    /// What the program has read from the disk so far. `None` where the system does not tell.
+    pub fn read_from_disk(&self) -> Option<u64> {
+        let io = fs::read_to_string(format!("/proc/{}/io", self.process?)).ok()?;
+        number_after(&io, "read_bytes:")
+    }
+
+    /// Sees that the reads since `before` came from the disk, or that they did not. `bytes`
+    /// is what was read of the file.
+    pub fn check_reads(&self, before: Option<u64>, bytes: u64, cold: bool) -> Result<(), Failed> {
+        let (Some(before), Some(now)) = (before, self.read_from_disk()) else {
+            // It was read just before, so it is in memory if there is room. Nothing has
+            // taken it out of memory on a system that does not tell.
+            return if cold {
+                Err(Failed("the system does not tell what was read".to_owned()))
+            } else {
+                Ok(())
+            };
+        };
+        came_from(now.saturating_sub(before), bytes, cold)
+    }
+}
+
+/// Whether the bytes that came from the disk fit a file that was in memory, or was not.
+fn came_from(disk: u64, bytes: u64, cold: bool) -> Result<(), Failed> {
+    let is_right = if cold {
+        disk >= part(bytes, 0.9)
+    } else {
+        disk <= part(bytes, 0.01)
+    };
+    if is_right {
+        return Ok(());
+    }
+    let state = if cold { "out of" } else { "in" };
+    Err(Failed(format!(
+        "the file was not {state} memory: {:.0} MB of {:.0} came from the disk",
+        mb(disk),
+        mb(bytes)
+    )))
+}
+
+/// The spec of a filter over all records.
+pub fn filter(text: &str) -> Value {
+    json!({ "mode": "filter", "text": text })
+}
+
+/// The number of this command's own child that runs `program`: the driver keeps it to
+/// itself.
+fn child(program: &Path) -> Option<u32> {
+    let program = fs::canonicalize(program).ok()?;
+    let own = std::process::id().to_string();
+    fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
+        let id: u32 = entry.file_name().to_str()?.parse().ok()?;
+        let status = fs::read_to_string(entry.path().join("status")).ok()?;
+        let parent = status.lines().find_map(|line| line.strip_prefix("PPid:"))?;
+        let runs = fs::read_link(entry.path().join("exe")).ok()?;
+        (parent.trim() == own && runs == program).then_some(id)
+    })
+}
+
+/// The memory that a process holds now, files included.
+fn resident(process: u32) -> Option<u64> {
+    let status = fs::read_to_string(format!("/proc/{process}/status")).ok()?;
+    Some(number_after(&status, "VmRSS:")? * 1024)
+}
+
+/// The number in the line that begins with `name`.
+fn number_after(text: &str, name: &str) -> Option<u64> {
+    let rest = text.lines().find_map(|line| line.strip_prefix(name))?;
+    rest.trim().trim_end_matches(" kB").parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_are_the_same_each_time() {
+        let of = |seed| Places::new(seed).take(200).collect::<Vec<_>>();
+        assert_eq!(of(1), of(1));
+        assert_ne!(of(1), of(2));
+        assert!(of(1).iter().all(|place| (0.0..1.0).contains(place)));
+        // Spread over the whole file.
+        assert!(of(1).iter().any(|&place| place < 0.1));
+        assert!(of(1).iter().any(|&place| place > 0.9));
+    }
+
+    #[test]
+    fn where_a_file_was_is_seen_from_the_disk() {
+        assert!(came_from(1000, 1000, true).is_ok());
+        assert!(came_from(500, 1000, true).is_err());
+        assert!(came_from(0, 1000, false).is_ok());
+        assert!(came_from(500, 1000, false).is_err());
+    }
+
+    #[test]
+    fn a_program_that_was_named_is_never_replaced() {
+        let Failed(words) = program(Some(Path::new("no/such/program"))).unwrap_err();
+        assert!(words.contains("no/such/program"), "{words}");
+        assert!(!words.contains("musl"), "{words}");
+    }
+
+    #[test]
+    fn a_disk_is_told_by_its_kind_alone() {
+        let virtual_one = "/sys/devices/pci0000:00/0000:00:01.0/virtio0/block/vda";
+        assert_eq!(disk_of(virtual_one), "a virtual one");
+        let nvme = "/sys/devices/pci0000:00/0000:01:00.0/nvme/nvme0/nvme0n1/nvme0n1p2";
+        assert_eq!(disk_of(nvme), "NVMe");
+        assert_eq!(disk_of("/sys/devices/virtual/block/dm-0"), "unknown");
+    }
+
+    #[test]
+    fn numbers_are_read_from_the_system() {
+        let io = "rchar: 1\nread_bytes: 4096\nwrite_bytes: 0\n";
+        assert_eq!(number_after(io, "read_bytes:"), Some(4096));
+        assert_eq!(number_after("VmRSS:\t  12 kB\n", "VmRSS:"), Some(12));
+        assert_eq!(number_after(io, "VmRSS:"), None);
+    }
+}

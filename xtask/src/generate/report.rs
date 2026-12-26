@@ -1,4 +1,5 @@
-//! What the command prints: the sizes and the counts of the written file.
+//! What the command prints, and `large` checks: the sizes and the counts of the written
+//! file.
 
 /// What is unusual in one record. A broken record has no other mark: nothing
 /// inside it can be read.
