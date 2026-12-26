@@ -6,6 +6,12 @@ code = "filter"
 where = "under the filter field"
 text = "Expected a field or a value"
 
+[too_many_stage_patterns]
+kind = "error"
+code = "regex"
+where = "under the filter field, for a chain of stages"
+text = "These stages have more than {max:plain} regular expressions"
+
 [missing_quote]
 kind = "error"
 code = "filter"

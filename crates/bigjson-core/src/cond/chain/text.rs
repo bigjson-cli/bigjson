@@ -46,6 +46,7 @@ pub fn joined_text(links: &[Link<'_>]) -> Result<String, ChainError> {
             format!("({text})")
         });
     }
+    // not a text: the syntax of a filter
     Ok(texts.join(" and "))
 }
 
@@ -60,16 +61,17 @@ struct Part {
 fn rest(text: &str, uses: &[Uses]) -> String {
     let parts = parts_of(text);
     debug_assert_eq!(parts.len(), uses.len());
+    // not a text: the syntax of a filter
     let mut written = format!("(not ({text})");
     let mut add = |records: &str, is_answered: fn(&Uses) -> bool| {
         let open = uses.iter().filter(|uses| !is_answered(uses)).count();
         if open == 0 {
             return;
         }
-        written.push_str(" or ");
+        written.push_str(" or "); // not a text: the syntax of a filter
         written.push_str(records);
         if open < uses.len() {
-            written.push_str(" and not (");
+            written.push_str(" and not ("); // not a text: the syntax of a filter
             let mut end = 0;
             for (part, uses) in parts.iter().zip(uses) {
                 if !is_answered(uses) {

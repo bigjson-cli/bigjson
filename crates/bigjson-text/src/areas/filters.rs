@@ -74,6 +74,9 @@ pub fn not_a_real_date(source: impl Display) -> Text { Text::made(format!("\"{so
 /// error: This filter has more than {max:plain} regular expressions
 pub fn too_many_patterns(max: u64) -> Text { Text::made(format!("This filter has more than {max} regular expressions")) }
 
+/// error: These stages have more than {max:plain} regular expressions
+pub fn too_many_stage_patterns(max: u64) -> Text { Text::made(format!("These stages have more than {max} regular expressions")) }
+
 /// error: Unexpected "{sign}"
 pub fn unexpected(sign: impl Display) -> Text { Text::made(format!("Unexpected \"{sign}\"")) }
 

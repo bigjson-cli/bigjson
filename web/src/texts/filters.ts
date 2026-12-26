@@ -69,6 +69,9 @@ export const notARealDate = (source: string): Text => made(`"${source}" is not a
 /** error: This filter has more than {max:plain} regular expressions */
 export const tooManyPatterns = (max: number): Text => made(`This filter has more than ${max} regular expressions`);
 
+/** error: These stages have more than {max:plain} regular expressions */
+export const tooManyStagePatterns = (max: number): Text => made(`These stages have more than ${max} regular expressions`);
+
 /** error: Unexpected "{sign}" */
 export const unexpected = (sign: string): Text => made(`Unexpected "${sign}"`);
 
