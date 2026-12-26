@@ -9,6 +9,8 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
+use bigjson_text::Text;
+
 use super::super::lexer::{Bad, Lexeme, Lexical, Mistake, tokens, tokens_before};
 use super::super::parser::parse;
 use super::super::{Query, QueryError, compile};
@@ -44,7 +46,8 @@ pub(super) fn read(text: &str) -> Reading {
             && let Lexical::Bad(Bad { mistake, .. }) = &mut tokens[at].kind
             && (mistake.start, mistake.end) == (pattern.start, pattern.end)
         {
-            mistake.message.clone_from(message);
+            // `pattern.rs` gives its sentences as a `String` until l3c has moved them.
+            mistake.message = Text::data(message);
         }
     }
     // The first bad token is the error, so nobody needs to cut the text once more.

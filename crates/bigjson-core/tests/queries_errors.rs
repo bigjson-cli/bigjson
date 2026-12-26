@@ -8,6 +8,7 @@ use std::thread;
 
 use bigjson_core::cond::{STACK_BYTES, TextSpan};
 use bigjson_core::query::{Query, QueryError, compile, is_all, line_and_column};
+use bigjson_text::Text;
 use serde_json::{Map, Value};
 
 fn file(name: &str) -> Value {
@@ -71,7 +72,7 @@ fn every_error_case_has_its_message_and_its_place() {
                 number.map(|number| usize::try_from(number).expect("a place"))
             };
             let expected = QueryError {
-                message: expected["message"].as_str().expect("a text").to_owned(),
+                message: Text::data(expected["message"].as_str().expect("a text")),
                 span: number("start")
                     .zip(number("end"))
                     .map(|(start, end)| TextSpan { start, end }),

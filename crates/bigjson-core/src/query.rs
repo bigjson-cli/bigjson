@@ -20,6 +20,8 @@ mod value;
 
 use std::sync::OnceLock;
 
+use bigjson_text::{Text, queries};
+
 use crate::error::ErrorCode;
 use crate::limits::QUERY_MAX_BYTES;
 use tree::Tree;
@@ -36,7 +38,7 @@ pub use crate::cond::{Completion, CompletionKind, Number, TextSpan, Token, Token
 #[error("{message}")]
 pub struct QueryError {
     /// The sentence for the user.
-    pub message: String,
+    pub message: Text,
     /// What to underline, in UTF-16 units. `None` when the error is about no place.
     pub span: Option<TextSpan>,
 }
@@ -69,7 +71,7 @@ pub struct Query {
 pub fn compile(text: &str) -> Result<Query, QueryError> {
     if text.len() as u64 > QUERY_MAX_BYTES {
         return Err(QueryError {
-            message: "This query is too long".to_owned(),
+            message: queries::TOO_LONG.clone(),
             span: None,
         });
     }
