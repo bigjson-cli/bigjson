@@ -7,6 +7,12 @@ use std::process::ExitCode;
 use bigjson::cli::Command;
 use bigjson::server;
 
+/// The allocator of musl has one lock for all threads. A pass with patterns takes twice
+/// as long with it (docs/measurements/).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let words: Vec<OsString> = env::args_os().collect();
     match Command::try_from_words(words.clone()) {
