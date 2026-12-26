@@ -27,6 +27,8 @@ getrandom = "0.4.4"
 if-addrs = "0.16.0"
 libm = { version = "0.2.16", default-features = false }
 memchr = "2.8.4"
+# Without huge pages: with them, many open files hold twice as much memory.
+mimalloc = { version = "3.7.3", features = ["no_thp"] }
 notify = "9.0.1"
 open = "5.4.5"
 percent-encoding = "2.3.2"
@@ -36,6 +38,7 @@ regex = "1.13.2"
 # What `regex` is made of, with the features that it uses anyway.
 regex-automata = { version = "0.4.19", default-features = false, features = ["hybrid", "perf-inline", "perf-literal", "std", "syntax", "unicode"] }
 rust-embed = { version = "8.14.0", features = ["interpolate-folder-path", "mime-guess"] }
+rustix = { version = "1.1.7", default-features = false, features = ["thread"] }
 same-file = "1.0.6"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
