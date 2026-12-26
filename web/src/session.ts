@@ -196,6 +196,8 @@ export class Session {
   #going: { number: number } | null = null;
   #notice: string | null = null;
   #isStripFolded = false;
+  /** The lines that keep their places when the records of a new change state are there. */
+  readonly #pins = new WeakMap<Windows, LineRef>();
   /** As the server told them last. */
   #history: readonly HistoryEntry[] = [];
   #queries: readonly HistoryEntry[] = [];
@@ -369,9 +371,25 @@ export class Session {
 
   /** Every place of the file asks again for what it shows. Only that on the screen does it now. */
   #refresh(file: TabFile, rev: number, touched: readonly RecordId[] | null, pin?: LineRef): void {
+    const isTouched = touched?.length !== 0;
     for (const place of file.places) {
-      if (place !== this.#place) place.windows?.refresh(rev, touched);
-      else this.#view.update(() => place.windows?.refresh(rev, touched), pin);
+      // They were counted before this change.
+      if (isTouched && place.stageCounts.size > 0) {
+        place.stageCounts.clear();
+        if (place === this.#place) this.emit('stages');
+      }
+      const { windows } = place;
+      if (!windows) continue;
+      if (place !== this.#place) {
+        windows.refresh(rev, touched);
+      } else {
+        this.#pins.delete(windows);
+        if (pin) this.#view.update(() => windows.refresh(rev, touched), pin);
+        else windows.refresh(rev, touched);
+        if (pin && windows.isOutdated) this.#pins.set(windows, pin);
+        // Without a record nobody looks at it. There can be one now.
+        if (isTouched && windows.isEmpty) this.#view.show(place);
+      }
     }
   }
 
@@ -1159,6 +1177,8 @@ export class Session {
     const isFirst = place.windows === null;
     place.opening = null;
     place.takeView(windows, stopCount);
+    // Of a change that came while it was being opened, it has not heard.
+    windows.refresh(place.file.pending.rev, null);
     const isTyped = held !== undefined && this.stages.writesTo(place) !== writes;
     if (stage !== place.stage) {
       const typed = place.draft;
@@ -1237,6 +1257,12 @@ export class Session {
     windows.onFailure((error) => this.#windowFailed(place, windows, error));
     windows.onChange(() => {
       if (place !== this.#place || place.windows !== windows) return;
+      const pin = this.#pins.get(windows);
+      if (pin && !windows.isOutdated) {
+        this.#pins.delete(windows);
+        // Before the data view draws them: it knows still where the line was.
+        this.#view.update(nothing, pin);
+      }
       if (records !== windows.view.records || end !== windows.view.end) {
         ({ records, end } = windows.view);
         this.emit('index');

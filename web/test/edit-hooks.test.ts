@@ -6,12 +6,12 @@ import type { ChangeHost } from '../src/changes.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import type { Editors } from '../src/editing.ts';
 import type { LineRef, TabFile, TabPlace } from '../src/files.ts';
-import type { Limits, Stage } from '../src/protocol/index.ts';
+import type { Limits, RecordId, Stage, ViewRecord } from '../src/protocol/index.ts';
 import type { Topic } from '../src/session.ts';
 import { Windows } from '../src/windows.ts';
 import { until } from './backend.ts';
-import { connect } from './connect.ts';
-import { drawn, fileOf, giveSizes, type Shown, showView } from './view.ts';
+import { connect, settle } from './connect.ts';
+import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
 
 /** What each session gives to its `Changes`. */
 const made = vi.hoisted(() => ({ hosts: [] as unknown[] }));
@@ -153,6 +153,106 @@ it('what the changes can ask of the session', async () => {
   expect(ofTwo).toHaveBeenCalledExactlyOnceWith(6, null);
   expect(ofOne).toHaveBeenCalledOnce();
   expect(ofInside).toHaveBeenCalledOnce();
+});
+
+/** Answers the windows of a file from a list that the test changes. */
+function edited({ backend, one }: Awaited<ReturnType<typeof show>>) {
+  const { root } = backend.server.file(one.info.id);
+  const rows = Array.from(
+    { length: root.count },
+    (_, at): ViewRecord => ({
+      ...root.record(at),
+      number: at + 1,
+    }),
+  );
+  const list = { rows, rev: 0 };
+  backend.reply = (message) => {
+    if (message.op !== 'view.window') return undefined;
+    const { from, dir, count, inclusive } = message;
+    const start = 'id' in from ? list.rows.findIndex(({ id }) => id === from.id) : 0;
+    const at = start + (inclusive ? 0 : dir);
+    const [first, last] = dir === 1 ? [at, at + count] : [Math.max(0, at + 1 - count), at + 1];
+    const isEnd = dir === 1 ? last >= list.rows.length : first === 0;
+    return { records: list.rows.slice(first, last), end: isEnd ? 'end' : null, checked: 0, rev: list.rev };
+  };
+  const insert = (after: RecordId, id: RecordId) => {
+    const at = list.rows.findIndex((row) => row.id === after);
+    const row = { ...(list.rows[at] as ViewRecord), id, number: null, state: 'inserted' as const };
+    list.rows = list.rows.toSpliced(at + 1, 0, row);
+    list.rev += 1;
+  };
+  return Object.assign(list, { insert });
+}
+
+it('new and deleted rows keep the place', async () => {
+  const page = await show();
+  const { session, host, one, line, y, numbers, texts } = page;
+  session.goTo({ number: 51 });
+  await until(() => numbers()[0] === '51', 'the record');
+  await settle();
+  const list = edited(page);
+  const [top, second, , pin] = [0, 1, 2, 3].map(line) as [LineRef, LineRef, LineRef, LineRef];
+  const before = texts();
+  const height = y(pin);
+  expect(height).toBe(3 * LINE);
+  const isDone = () => one.place.windows?.isOutdated === false && one.place.windows.rev === list.rev;
+  const refresh = async (touched: RecordId[], pinned?: LineRef) => {
+    host.refresh(one, list.rev, touched, pinned);
+    await until(isDone, 'the new records');
+    await settle();
+  };
+
+  // Above the top line: nothing moves.
+  list.insert(list.rows[40]?.id as RecordId, 'new+1');
+  await refresh(['new+1']);
+  expect(texts()).toEqual(before);
+  // Between the top line and the pinned one: the pinned one stays.
+  list.insert(second.id, 'new+2');
+  await refresh(['new+2'], pin);
+  expect(y(pin)).toBe(height);
+  expect([numbers()[0], line(1).id, numbers()[2]]).toEqual(['52', 'new+2', '53']);
+  // It goes away again.
+  list.rows = list.rows.filter(({ id }) => id !== 'new+2');
+  list.rev += 1;
+  await refresh(['new+2'], pin);
+  expect(y(pin)).toBe(height);
+  expect(numbers()[0]).toBe('51');
+  // Without a pinned line the top one stays. The last pin counts no more.
+  list.insert(second.id, 'new+3');
+  await refresh(['new+3']);
+  expect(y(top)).toBe(0);
+  expect(y(pin)).toBe(height + LINE);
+});
+
+it('a change ends what was counted of other stages', async () => {
+  const { session, one, host } = await show();
+  const { place } = one;
+  place.stageCounts.set(1, 5);
+  let told = 0;
+  session.on('stages', () => {
+    told += 1;
+  });
+  host.refresh(one, 1, []);
+  expect(session.stages.countOf(place, 1)).toBe(5); // no record is another one
+  host.refresh(one, 2, ['0']);
+  expect(session.stages.countOf(place, 1)).toBeNull();
+  expect(told).toBe(1);
+});
+
+it('a list without records can get some', async () => {
+  const page = await show();
+  const { host, one, texts } = page;
+  const list = edited(page);
+  const { rows } = list;
+  // As in an empty file: what is deleted stays in the list until it is saved.
+  Object.assign(one.place.windows?.view as object, { records: 0 });
+  Object.assign(list, { rows: [], rev: 1 });
+  host.refresh(one, 1, null);
+  await until(() => one.place.windows?.isEmpty === true, 'the empty list');
+  await settle();
+  Object.assign(list, { rows: rows.slice(0, 1), rev: 2 });
+  host.refresh(one, 2, ['0']);
+  await until(() => texts().length === 1, 'the record');
 });
 
 it('a save leads each place on', async () => {
