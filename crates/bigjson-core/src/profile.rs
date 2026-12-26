@@ -6,6 +6,8 @@
 //! sends it to the UI. Inferred schemas come in phase 4.
 
 mod fields;
+#[cfg(test)]
+mod long_tests;
 mod members;
 mod number;
 mod sample;
@@ -13,13 +15,17 @@ mod suggest;
 #[cfg(test)]
 mod usual_tests;
 
+use std::sync::Mutex;
+
 use crate::cancel::Cancel;
-use crate::container::Container;
+use crate::container::{Container, LongRecords, Walk};
 use crate::error::Error;
 use crate::formats::Format;
 use crate::kind::ContainerKind;
-use crate::limits::TESTED_RECORD_MAX_BYTES;
+use crate::limits::{CHUNK_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::path::FieldPath;
+use crate::source::ReadAt;
+use crate::span::Span;
 
 /// What a sample of a container shows. Shares are between 0 and 1.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -286,8 +292,24 @@ pub struct Member {
 ///
 /// [`Error::Cancelled`] soon after `cancel` is set, [`Error::Changed`] and
 /// [`Error::Read`].
+///
+/// It has room for long records of its own. Beside filters it is
+/// [`profile_within`] that keeps memory low.
 pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Error> {
     profile_over(container, &crate::overlay::Untouched, cancel)
+}
+
+/// As [`profile`]. Holds what a walk holds while it has the text of a long record, so
+/// that the profile and the filters together have no more of them in memory than the
+/// filters alone (design spec, section 8, "Testing one record"). It holds nothing while
+/// it looks for a record, and waits for a place with nothing in its hands.
+///
+/// # Errors
+///
+/// As [`profile`]. [`Error::Cancelled`] also soon after the signal of `how` is set while
+/// it waits.
+pub fn profile_within(container: &dyn Container, how: Walk<'_>) -> Result<Profile, Error> {
+    taken(container, &crate::overlay::Untouched, how)
 }
 
 /// [`profile`] of the records as they look now. The places of the sample are those of the
@@ -299,11 +321,28 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
 /// As [`profile`].
 pub fn profile_over(
     container: &dyn Container,
-    _laid: &dyn crate::overlay::Laid,
+    laid: &dyn crate::overlay::Laid,
     cancel: &Cancel,
 ) -> Result<Profile, Error> {
+    let (alone, long) = (Mutex::default(), LongRecords::default());
+    let how = Walk {
+        cancel,
+        alone: &alone,
+        long: &long,
+    };
+    taken(container, laid, how)
+}
+
+fn taken(
+    container: &dyn Container,
+    _laid: &dyn crate::overlay::Laid,
+    how: Walk<'_>,
+) -> Result<Profile, Error> {
+    let cancel = how.cancel;
     let mut tree = fields::Tree::new();
     let mut sizes = Vec::new();
+    // For the records that are not long.
+    let mut own = Vec::new();
     let taken = sample::sample(container, cancel, &mut |record| {
         sizes.extend(record.text().map(|text| text.len()));
         let Some(text) = record
@@ -312,11 +351,14 @@ pub fn profile_over(
         else {
             return Ok(());
         };
-        let text = container.bytes().read_span(text)?;
-        tree.add(&text, cancel)
+        let mut held = how.hold_for(text.len())?;
+        let memory = held.memory(&mut own, text.range().len());
+        read_text(&*container.bytes(), text, memory, cancel)?;
+        tree.add(memory, cancel)
     })?;
+    drop(own);
     let members = match container.kind() {
-        ContainerKind::Object => members::members(container, cancel)?,
+        ContainerKind::Object => members::members(container, how)?,
         ContainerKind::List => None,
     };
     let mut suggestions = suggest::Suggestions::default();
@@ -332,6 +374,27 @@ pub fn profile_over(
         suggestions: suggestions.finish(taken.sampled, cancel)?,
         partly: partly || cut,
     })
+}
+
+/// Fills `memory` with `text`. What was in it before is another record, so this fails when
+/// a byte is missing.
+fn read_text(
+    bytes: &dyn ReadAt,
+    text: Span,
+    memory: &mut [u8],
+    cancel: &Cancel,
+) -> Result<(), Error> {
+    let mut at = text.start;
+    for piece in memory.chunks_mut(Span::new(0, CHUNK_BYTES).range().len()) {
+        if bytes.read_at(at, piece)? < piece.len() {
+            return Err(Error::Changed);
+        }
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        at += piece.len() as u64;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
