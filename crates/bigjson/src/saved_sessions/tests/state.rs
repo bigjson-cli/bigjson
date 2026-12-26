@@ -1917,3 +1917,17 @@ fn the_file_on_the_screen_leaves_a_state_last() {
     ];
     assert_eq!(steps(4_000, held), expected);
 }
+
+/// A count of lists has no separator of thousands, and one list is not "lists".
+#[test]
+fn a_count_of_lists_is_written_as_it_is() {
+    for (lists, counted) in [(1, "1 list"), (1_000, "1000 lists")] {
+        assert_eq!(
+            content::no_room_for_trees("a.json", lists).message,
+            format!(
+                "The session has no room for the stages of {counted} in a.json. They are gone \
+                 when you close the file, leave the session or end bigjson."
+            )
+        );
+    }
+}

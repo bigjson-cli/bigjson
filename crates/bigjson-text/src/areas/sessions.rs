@@ -83,8 +83,8 @@ pub static NO_PATH_OR_TWO: Text = Text::fixed("a file has no path, or two");
 /// error: The session has no room for this name. Remove a file or a starred filter first.
 pub static NO_ROOM_FOR_NAME: Text = Text::fixed("The session has no room for this name. Remove a file or a starred filter first.");
 
-/// error: The session has no room for the stages of {lists:list} in {file}. They are gone when you close the file, leave the session or end bigjson.
-pub fn no_room_for_stages(file: impl Display, lists: u64) -> Text { let lists = format::counted(lists, "list", "lists"); Text::made(format!("The session has no room for the stages of {lists} in {file}. They are gone when you close the file, leave the session or end bigjson.")) }
+/// error: The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson. | The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson.
+pub fn no_room_for_stages(file: impl Display, lists: u64) -> Text { let is_one = lists == 1; if is_one { Text::made(format!("The session has no room for the stages of {lists} list in {file}. They are gone when you close the file, leave the session or end bigjson.")) } else { Text::made(format!("The session has no room for the stages of {lists} lists in {file}. They are gone when you close the file, leave the session or end bigjson.")) } }
 
 /// error: There is no such session
 pub static NO_SUCH_SESSION: Text = Text::fixed("There is no such session");

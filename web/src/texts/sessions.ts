@@ -1,7 +1,6 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** reason: an object */
@@ -79,8 +78,8 @@ export const noPathOrTwo: Text = /* @__PURE__ */ made(`a file has no path, or tw
 /** error: The session has no room for this name. Remove a file or a starred filter first. */
 export const noRoomForName: Text = /* @__PURE__ */ made(`The session has no room for this name. Remove a file or a starred filter first.`);
 
-/** error: The session has no room for the stages of {lists:list} in {file}. They are gone when you close the file, leave the session or end bigjson. */
-export const noRoomForStages = (file: string, lists: number): Text => made(`The session has no room for the stages of ${plural(lists, 'list', 'lists')} in ${file}. They are gone when you close the file, leave the session or end bigjson.`);
+/** error: The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson. | The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson. */
+export const noRoomForStages = (file: string, lists: number): Text => lists === 1 ? made(`The session has no room for the stages of ${lists} list in ${file}. They are gone when you close the file, leave the session or end bigjson.`) : made(`The session has no room for the stages of ${lists} lists in ${file}. They are gone when you close the file, leave the session or end bigjson.`);
 
 /** error: There is no such session */
 export const noSuchSession: Text = /* @__PURE__ */ made(`There is no such session`);

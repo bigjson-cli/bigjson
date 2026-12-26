@@ -182,7 +182,8 @@ text = "The session does not remember {name}: {reason:text}"
 [no_room_for_stages]
 kind = "error"
 code = "too_large"
-text = "The session has no room for the stages of {lists:list} in {file}. They are gone when you close the file, leave the session or end bigjson."
+one = "The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson."
+other = "The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson."
 
 [not_saved]
 kind = "error"
