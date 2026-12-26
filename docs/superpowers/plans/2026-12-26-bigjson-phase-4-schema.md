@@ -102,7 +102,7 @@ A file marked "stub" is made by the seams package with the contents given under 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
 | **s1** Reference and cases | new `docs/superpowers/specs/2026-12-26-bigjson-schema-reference.md`, `docs/superpowers/specs/2026-12-26-bigjson-schema-cases.json`; core: new `tests/schema/cases.json` (an equal copy), `tests/schema_files.rs` | phase 3, the owner's answers | Opus: both engines are built from it | `claude/p4-s1-reference` |
-| **s2** Seams in Rust | core: `src/limits.rs`, `src/pass.rs`, `src/pass/{chunk,state}.rs`, `tests/usage_pass.rs`, `tests/pass_property.rs`; `crates/bigjson/`: `src/protocol/{views,fields,sessions}.rs`, `src/protocol/changes.rs`, `tests/protocol/`, `tests/typescript/usage.ts`, `src/saved_sessions/content.rs`, `src/saved_sessions/tests.rs`, `src/saved_sessions/tests/state.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs`, `src/stages/tests.rs`; the generated `web/src/protocol/` | phase 3, the owner's answers, the seams tried again | Opus: the pass counts what everything else shows, and a state file is the user's work | `claude/p4-s2-seams` |
+| **s2** Seams in Rust | core: `src/limits.rs`, `src/pass.rs`, `src/pass/`, `tests/{limits,usage_pass,pass_property,pass_changes}.rs`; `crates/bigjson/`: `src/protocol/{views,fields,sessions}.rs`, `src/protocol/changes.rs`, `tests/protocol/`, `tests/typescript/usage.ts`, `src/saved_sessions/content.rs`, `src/saved_sessions/tests.rs`, `src/saved_sessions/tests/state.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs`, `src/stages/tests.rs`; the generated `web/src/protocol/` | phase 3, the owner's answers, the seams tried again | Opus: the pass counts what everything else shows, and a state file is the user's work | `claude/p4-s2-seams` |
 | **s3** Seams in the page | `web/`: `src/{files,savestate,session,stages,layout,panels,help,limits}.ts`, `index.html`, `demo.html`, `src/demo/{passes,server,limits}.ts`, `src/demo/handlers/export.ts`, `test/{files,savestate,session,saved-session,stages,stages-random,layout,help,limits}.test.ts`, new `test/check-hooks.test.ts`; stubs `src/{schemacheck,schemapanel,reasons}.ts`, `src/styles/schema.css`, `src/demo/{schema,infer}.ts`, `src/demo/handlers/schema.ts` | s2 | Opus: it touches the core of the page | `claude/p4-s3-page-seams` |
 | **a1** Reading a schema | core: `src/schema.rs`, new `src/schema/{tape,read}.rs`, new `src/schema/formats.rs`, new `tests/{schema_read,schema_outside}.rs` | s1, s2 | Opus: a schema can come from anybody | `claude/p4-a1-reading` |
 | **a2** Checking a record | core: new `src/schema/{check,kinds}.rs` (stubs by a1), `src/cond.rs`, `src/cond/watch.rs`, new `tests/{schema,schema_property,schema_limits}.rs`, new `benches/schema.rs`, `Cargo.toml`; the root `Cargo.toml` and `Cargo.lock` | a1 | Opus: a wrong verdict hides a broken record | `claude/p4-a2-checking` |
@@ -114,7 +114,7 @@ A file marked "stub" is made by the seams package with the contents given under 
 | **f1** Bar and drawer | `web/`: `src/schemapanel.ts` (stub), `src/styles/schema.css` (stub), `src/{statusbar,suggestbar,sidebar,stagebar}.ts`, new `test/schemapanel.test.ts`, `test/{statusbar,suggestbar,sidebar,stagebar}.test.ts` | w | Sonnet: plain page work against the demo server | `claude/p4-f1-bar` |
 | **f2** Reasons in rows | `web/`: `src/reasons.ts` (stub), `src/{render,dataview,rowactions,bulk}.ts`, `src/styles/data.css`, new `test/reasons.test.ts`, `test/{render,states,rowactions,bulk}.test.ts` | w | Sonnet: the same | `claude/p4-f2-rows` |
 | **j** Joining | new `web/contract/schema.test.ts`, new `web/e2e/schema.spec.ts`, `README.md`, the UI reference (a new section 22) | c2, f1, f2 | Opus: its faults lie between threads, tabs and two programs | `claude/p4-j-joining` |
-| **q** A bulk change on a kind | new `crates/bigjson/tests/check_bulk.rs`, new `web/e2e/schema-bulk.spec.ts`; core `src/pass/changes.rs` or the file that phase 3 has made for `after_change` (after s2), `tests/pass_changes.rs`; `crates/bigjson/src/session/changes.rs` | j | Opus: a wrong set changes records that the user did not choose | `claude/p4-q-bulk` |
+| **q** A bulk change on a kind | new `crates/bigjson/tests/check_bulk.rs`, new `web/e2e/schema-bulk.spec.ts`; `crates/bigjson/src/session/changes.rs` | j | Opus: a wrong set changes records that the user did not choose | `claude/p4-q-bulk` |
 
 "Core" is `crates/bigjson-core/`.
 
@@ -153,13 +153,13 @@ The packages 4a to 4d of the spec are: 4a = s1, a1, a2; 4b = b; 4c = s2, c1, c2;
 
 | Seam | What phase 3 changes there |
 |---|---|
-| `Notes`, `test_noting`, `Count::kinds` in `pass.rs` and `pass/` | Phase 3 rebuilds the pass (`open_over`, `after_change`, `Laid`). It asks its `RecordTest` in **one** function, for chunks, touched records and new ones; that call becomes `test_noting`, and the kinds must reach the sums from all three |
-| `Filter`, `open_check`, `Held` in `session/filter.rs` | A view holds `(Laid, rev)` and is derived after each change |
-| `Reasons::put_into`, called in `session/windows.rs` | Rows are `rows::Row`s, drawn by `draw_row`. The reasons are about the record **as the row shows it**: see package c2 |
+| `Notes`, `test_noting`, `Count::kinds` in `pass.rs` and `pass/` | Phase 3 rebuilds the pass (`open_over`, `after_change`, `Laid`). It asks its `RecordTest` in **one** function, for chunks, touched records and new ones; that call becomes `test_noting`, and the kinds must reach the sums from all three. `Filtered::after_change` must carry them over |
+| `Filter`, `open_check`, `Held` in `session/filter.rs` | A view holds `(Laid, rev)`, is opened through `open_over` with a `Question`, and is derived after each change. The diff of this file is written again |
+| `Reasons::put_into`, called in `session/windows.rs` | Rows are `rows::Row`s, drawn by `draw_row`. `put_into` takes the `Row` and the `Laid`: the reasons are about the record **as the row shows it**. See package c2 |
 | `check: None` where a place is written out; `session/saved.rs` | New fields and new callers |
 | The hooks in `session.ts`, `files.ts`, `savestate.ts`, `stages.ts` | Views are derived, rows are kept, saving opens them anew |
 | `RecordTest` of the demo server | Its package v changes `demo/passes.ts` and `demo/server.ts` |
-| `within?` in `BulkWhere::Schema` | Phase 3 adds it to `Filter` alone |
+| `within?` in `BulkWhere::Schema` | Phase 3 has it at `Filter`. The coordinator asks phase 3 for both; if it is not there when s2 starts, s2 adds it |
 
 **What is there already.** `web/src/drawers.ts` comes whole from phase 3 (its package s2), with the names of this plan; `Indexes` and `Changes` use it, and `Schema` is its third panel. The lines "Where …" of a view are made by one function in `bulk.ts` (its package k). The frozen set comes from the `Filtered` of any view. Section 21 of the UI reference is phase 3's, so ours is section 22.
 
@@ -549,6 +549,8 @@ a1 writes this interface whole; `check` and `explain` say `Untested` until a2. W
 
 `Count.kinds` is new, and so is `RecordTest::test_noting`. A test that notes nothing is as before.
 
+The diff is from the `main` before phase 3. What stays are `Notes`, `test_noting`, `kinds` in `Checked`, in `Pass` and in `Count`, and that `keep` adds what `revise` takes off. **What goes is each place in `chunk.rs` that hands `notes` on to a call of the test:** phase 3 asks every record in one function, and `test_noting` is called there. New is that `Filtered::after_change` carries the kinds over, takes off those of the old text and adds those of the new one.
+
 ```diff
 --- crates/bigjson-core/src/pass.rs
 @@
@@ -891,7 +893,7 @@ impl Shape {
 
 `ViewCount.kinds`, `ViewRecord.{reason, violations, kinds}`, `BulkWhere::Schema` and the codes `schema` and `schema_ref` are there since phase 0. `kinds` of a count is there in every `view.count` of a check, also when it is empty; it never names a kind without records. `kind` in a spec wins over `show`.
 
-`BulkWhere::Schema` in `protocol/changes.rs` gets `within?` too, with the same lines and the comment "The stages above the check, as in the view."; phase 3 has it at `Filter` only.
+`BulkWhere::Schema` in `protocol/changes.rs` gets `within?` too, with the same lines and the comment "The stages above the check, as in the view.", unless phase 3 has done it.
 
 **The state of a session** (written by s2):
 
@@ -932,7 +934,7 @@ impl Shape {
 
 For c1, c2 and q: `CompiledCheck { shared, wanted, within }` is to a check what `CompiledFilter` is to a filter. `Filter::open_check(files, track, check, rev)` gives a `Filter` like any other view with a test, so `count`, `windows`, `again` and everything that hangs on a `Filter` is one path. `BySchema` is the `RecordTest`; its `test` is the plain verdict, its `test_noting` notes the kinds as numbers of the `KindTable` in `Shared`. The name of its pass is `schema:[number, wanted, within]`, where the number is that of the `Shared`.
 
-As the trial had it. `Filter` changes so that its test can be of either kind:
+As the trial had it. `Filter` changes so that its test can be of either kind. The diff is from the `main` before phase 3 and opens a pass the old way; c1 writes it again with `Question { name, test, laid, rev, focus }` and `open_over`, in the one place where phase 3 opens a filter:
 
 ```diff
 --- crates/bigjson/src/session/filter.rs
@@ -1300,7 +1302,7 @@ impl<'a> Reasons<'a> {
 ```
 
 
-Where a window is drawn, on the `main` of today: `reasons.put_into(&mut row, &*container.bytes(), span, cancel)`. After phase 3 the text and the span are those of the row: `Now::text`, a `ReadAt` with its `size`, from `Laid::now(record, Look::All, cancel)` for a record of the file that was changed; `Inserted::text` for one that is not in the file; the file for all others. `Shared`:
+Where a window is drawn, on the `main` of today: `reasons.put_into(&mut row, &*container.bytes(), span, cancel)`. After phase 3 it takes the `Row` and the `Laid`: see package c2. `Shared`:
 
 ```rust
 /// A schema that views use, with the numbers of its kinds.
@@ -2174,14 +2176,16 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 | Test | Input | Result |
 |---|---|---|
 | `kinds_are_counted_over_chunks` | three kinds over 50 chunks | the sums, sorted by number; no kind with 0 |
-| `kinds_of_every_kind_of_record_are_counted` | an untouched record, a changed one and one that is not in the file, over a `Laid` of the test (phase 3 has one in `tests/pass_support/`) | the kinds of the texts as they are now, for a pass that was opened over the changes. A pass that is *derived* from an older one is q's |
+| `kinds_of_every_kind_of_record_are_counted` | an untouched record, a changed one, one that is not in the file and one that is marked deleted, over a `Laid` of the test (phase 3 has one in `tests/pass_support/`) | the kinds of the texts as they are now; the deleted one has none |
+| `kinds_follow_a_change` | a derived pass (`after_change`): an edit, its undo, a delete, an inserted record, a bulk change | after each the kinds of a pass that is opened anew; a kind that nobody has any more is gone |
+| `an_old_text_is_asked_once` | a test that writes down what it gets, then an edit | the changed record once as it was and once as it is, and no other record |
 | `a_test_without_notes_has_no_kinds` | a filter | empty |
 | `kinds_go_with_a_chunk_that_is_read_again` | a file grows in its last chunk, so that a record changes its kind; the last record of a kind goes | the sums of a new pass; that kind is gone from the list |
 | `a_record_that_is_not_tested_is_no_match` | `is_not_tested` with a verdict `True`; then a record that is tested | counts as too large, is no match; the next one is tested |
 | `kinds_of_open_records_are_counted` | `whole_chunk` answers a chunk and leaves records open that note | their kinds are counted, those of answered records are not |
 | `kinds_take_part_in_the_limit_of_memory` | 1,000 kinds in each of many chunks | the bytes of the pass grow by 8 for each; the oldest result goes earlier |
 | `a_thousand_kinds_in_each_record` | 20,000 records that note 1,000 kinds each, in random order | the right sums. The report has the time: it must grow with the number of notes, not with its square |
-| `kinds_equal_those_of_a_plain_loop` (proptest) | random records, chunks, growth and cancelling | the sums over the chunks that are done |
+| `kinds_equal_those_of_a_plain_loop` (proptest) | random records, chunks, growth, cancelling and steps of phase 3 (edit, delete, insert, bulk, undo, redo, revert, discard), 1 and 4 threads | after each step those of a pass from the start, over the chunks that are done |
 
 - [ ] Commit `feat: let a test note kinds that a pass counts`
 
@@ -2204,6 +2208,8 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 
 **Pitfalls**
 
+- The change from `test` to `test_noting` belongs into the **one** function of `pass/` in which phase 3 asks every record, and nowhere else.
+- `after_change` carries the kinds over. For each record that differs, the old text is tested once more with notes of its own, and these are taken off; then those of the new text are added. An untested record had none. An old text that cannot be read any more, or whose test is cancelled, must not leave half of it done: work the difference out first, then put it into the sums.
 - `is_untested` is one mark for the record at hand: it has to be taken back after each record, or the next one counts as too large.
 - `revise` in `state.rs` takes a chunk out of the sums. What `keep` adds and `revise` takes has to be the same list: both read `checked.kinds`.
 - `save/ordered/work.rs` calls `test`, not `test_noting`. That is right: an export counts no kinds.
@@ -2515,6 +2521,7 @@ Why a new part of the profile: `Profile::fields` does not say whether a field is
 | `a_file_that_changes_under_a_check` | cut, replaced, deleted, closed while the pass is held at a gate | as the same test for a filter in `tests/filter.rs`; no kind of the old file stays |
 | `a_check_can_be_stopped` | `cancel` of the `view.open`; windows after it | `cancelled: true` with the kinds so far; the windows still find records |
 | `a_kept_check_is_not_counted_again` | violations, a kind, violations again | the third is `done` in its first count; no record is tested |
+| `a_check_follows_the_changes_of_the_page` | a check in two tabs; in one a value is edited so that its record fits, undone, a record inserted that breaks | in both tabs the count, the kinds and the windows of a check that is opened anew; the record that fits now is `kept` |
 | `the_same_schema_is_read_once` | two tabs at the same time, held at a gate while reading | one `Shared`; both answers |
 | `a_kept_result_holds_no_schema` | open, count, close; ask the registry | the schema is dropped, the numbers of the kinds stay; opened again: the kept count with the right names |
 | `a_schema_without_patterns_takes_room_too` | schemas of 1 MiB with 340,000 small schemas in each, opened until one is refused | the guess is above what the process has grown by, and below ten times that |
@@ -2523,10 +2530,11 @@ Why a new part of the profile: `Profile::fields` does not say whether a field is
 
 - [ ] Commit `feat: keep what a schema check has counted`
 
-**Decisions left to the package:** how a kept result lets go of the schema while a pass on many threads asks for it cheaply (`files/conditions.rs` has the pattern: a slot that is empty when nobody uses it, and a thread that keeps what it has until the end of its walk). The trial kept the whole `Shared` in the test: that is the one part of it that must not be taken over. That the kinds of a *changed* record are taken out of a derived pass is package q's: until then the count of kinds after an edit is that of a view that is opened again, and a test marked `#[ignore]` with the name of package q says so.
+**Decisions left to the package:** how a kept result lets go of the schema while a pass on many threads asks for it cheaply (`files/conditions.rs` has the pattern: a slot that is empty when nobody uses it, and a thread that keeps what it has until the end of its walk). The trial kept the whole `Shared` in the test: that is the one part of it that must not be taken over.
 
 **Pitfalls**
 
+- A check is opened as phase 3 opens a filter: through `open_over` with a `Question` that has the `Laid` and the `rev` of the file, and it is derived by `after_change`. The diff under "Seams" is from before phase 3.
 - `Held` dropped its condition after the pass on purpose. With two kinds of tests the order of the fields still counts.
 - A test that says `Unknown` with a text counts as "too large" only for records without text. For a record that was read and could not be checked it has to say `is_not_tested`.
 - `Verdict.valid` is what the pass counts as broken: `Some(false)` only for `Checked::Broken`.
@@ -2550,7 +2558,7 @@ Why a new part of the profile: `Profile::fields` does not say whether a field is
 
 **Interfaces.** Consumes: c1, b. Produces: `Reasons`, the answer to `schema.infer`, for j.
 
-**The text of a row.** `Reasons::put_into` takes a `ReadAt` and a span, and asks nothing about the file. For a record of the file it is `Now::text` of `Laid::now(record, Look::All, cancel)`, or the file when that is `None`; for one that is not in the file `Inserted::text`. The size is known before anything is read, so the limit of bytes is asked first.
+**The text of a row.** `Reasons::put_into(&mut self, shown: &mut ViewRecord, row: &Row, laid: &dyn Laid, container: &dyn Container, cancel)` takes the row and the changes, not a `Record` and the bytes of the file. The text is `Now::text` of `Laid::now(record, Look::All, cancel)` for a record that is touched, `Inserted::text` for one that is not in the file, and the file otherwise. Its size is known before anything is read, so the limit of bytes is asked first. A row that is only kept and fits now has no reason.
 
 **Steps**
 
@@ -2910,7 +2918,7 @@ How violations are compared: as whole lists in their order, paths as JSON and me
 
 ## Package q: A bulk change on a kind
 
-**Goal:** the records of one kind, or all that break the schema, are changed in one step, undone and saved, and the list of kinds follows every change.
+**Goal:** the records of one kind, or all that break the schema, are changed in one step, undone and saved.
 
 **Read first:** spec 10 and 11; the plan of phase 3, "Beside phases 4 and 5", its decisions 15 to 24 and its packages c, f, p and k, and what of them is on `main`; "After phase 3".
 
@@ -2922,40 +2930,32 @@ How violations are compared: as whole lists in their order, paths as JSON and me
 | `change.add` names a `view`; `bulk.preview` takes any view, also while it counts | there |
 | The lines "Where …" of all dialogs come from one function in `bulk.ts` | there; f2 has put the words of a check into it |
 | Each record is asked in one function of `pass/`, and a pass that is derived by `after_change` can reach the old `Laid` as well as the new one | there. s2 has put `test_noting` into it |
-| **The kinds of the old text are taken out of the sums** | **q:** when a pass is derived, the old text of each record that differs is tested once more with notes of its own, and these are taken off; those of the new text are added. An untested record had none. A record that was marked deleted counts no kinds, one that is restored does |
-| `BulkWhere::Schema` is made from the spec of the view, with `show`, `kind?` and `within?` | **q:** phase 3 makes `Filter` and refuses the other |
+| The kinds follow every change, a bulk change included | there: s2, `kinds_follow_a_change` |
+| `BulkWhere::Schema` is made from the spec of the view, with `show`, `kind?` and `within?` | **q:** phase 3 makes `Filter` and refuses the other. The values, and the refusal goes |
 
-**Files:** those of the map: the file of `pass/` in which phase 3 derives a pass, its test, and `session/changes.rs` for `BulkWhere`.
+**Files:** those of the map. When the dialog needs more than the words that f2 has put into `bulk.ts`, stop and report it.
 
 **Steps**
 
 - [ ] The task list: `2026-12-26-bigjson-phase-4-q-bulk.md`
 
-*Task 1: kinds follow the changes* (`tests/pass_changes.rs`, with a test that notes `record mod n` of a text).
-
-| Test | Input | Result |
-|---|---|---|
-| `kinds_of_the_old_text_are_taken_out` | edit, delete, restore, insert, revert, undo, redo, discard | after each: the kinds of a pass that is opened anew |
-| `kinds_follow_random_steps` (proptest) | random files and steps, 1 and 4 threads, a pass that still counts | the same |
-| `an_old_text_is_asked_once` | a test that writes down what it gets | each changed record once as it was and once as it is |
-
-*Task 2: the bulk change* (`tests/check_bulk.rs`).
+*Task 1: the bulk change* (`tests/check_bulk.rs`).
 
 | Test | Input | Result |
 |---|---|---|
 | `a_bulk_change_on_a_kind` | the kind `latency_ms · type` with 300 of 20,000 records; `{"kind": "set", "path": "latency_ms", "text": "0"}` | exactly those records have a change; the others are byte for byte as before; the kind is gone from the count |
 | `the_set_is_frozen` | the change makes the records fit; a second change on the same view | the first still has its 300 records; undo gives them back |
 | `the_count_must_be_done` | asked while the pass is held at a gate | the refusal of phase 3, nothing is changed |
-| `kinds_follow_a_change` | after the bulk change; after undo; after a change that makes a new kind | the kinds of a new check on the changed texts, each time |
+| `kinds_follow_a_bulk_change` | after the bulk change; after undo; after a change that makes a new kind | the kinds of a new check on the changed texts, each time |
 | `the_drawer_knows_the_check` | `change.list` after a change on a kind within two stages; on violations; on matches | `where` with `show`, `kind` and `within`; without what says nothing |
 | `untested_records_are_never_changed` | a record of 4,000,001 values | not in the set |
 | `matches_can_be_changed_too` | `show: "matches"` | the records that fit |
 | `a_file_that_changed_under_a_kind` | cut, replaced before `change.add` | the refusal of phase 3 |
 | `random_bulk_changes_on_checks` (proptest) | random schemas, kinds and the four actions, undo, save | the file is that of a naive loop |
 
-*Task 3: in the page* (`web/e2e/schema-bulk.spec.ts`): infer, press `latency_ms · type`, `Bulk edit`, set `latency_ms` to `0`, save; the check of the new file has no such kind, and the other two have their numbers (**acceptance 4**). The dialog and the drawer `Changes` say the kind.
+*Task 2: in the page* (`web/e2e/schema-bulk.spec.ts`): infer, press `latency_ms · type`, `Bulk edit`, set `latency_ms` to `0`, save; the check of the new file has no such kind, and the other two have their numbers (**acceptance 4**). The dialog and the drawer `Changes` say the kind.
 
-- [ ] Commits `feat: let the kinds of violations follow a change`, `feat: change the records of one kind of violation`, `test: change a kind in the real page`
+- [ ] Commits `feat: change the records of one kind of violation`, `test: change a kind in the real page`
 
 **Decisions left to the package:** none.
 
@@ -2966,7 +2966,7 @@ How violations are compared: as whole lists in their order, paths as JSON and me
 - The set comes from the pass, not from the rows: records on no screen are in it.
 - The kinds that a table has no room for are "other kinds" when they are added and when they are taken off: the number of a name never changes, so both fall together.
 
-**Done when** all checks pass, the ignored test of c1 runs, and the report has the line for acceptance point 4.
+**Done when** all checks pass, and the report has the line for acceptance point 4.
 
 **Model:** Opus. **Needs:** j. **Branch:** `claude/p4-q-bulk`.
 
@@ -2977,7 +2977,7 @@ How violations are compared: as whole lists in their order, paths as JSON and me
 | **1.** On generated files the numbers of violations equal those that the generator printed: `latency-as-text`, `bad-email`, broken lines; `missing-user-id` and `long-notes` are not flagged | `the_oddities_of_the_generator` (c2), `finds the oddities of the generator`, `long notes break nothing` (j) | Windows, macOS, Firefox, WebKit: only when the owner turns the workflows on |
 | **2.** Kinds are worded as in the preview | `every_case_of_the_reference` (a2), `every case of the reference` (d), `words the kinds as the preview` (j) | nothing |
 | **3.** A schema with an outside reference is refused, and no connection is opened | `a_schema_opens_nothing` (a1), `a_schema_that_is_refused` (c1), `a schema is never fetched` (d), `opens nothing outside` (j); and no package that can open one is in the program | nothing |
-| **4.** A bulk change on the records of one kind works | `a_bulk_change_on_a_kind`, `kinds_follow_a_change`, the test in the real page (q) | nothing |
+| **4.** A bulk change on the records of one kind works | `a_bulk_change_on_a_kind`, `kinds_follow_a_bulk_change`, the test in the real page (q) | nothing |
 
 Unproven until the owner turns the workflows on or tries it: everything on macOS and Windows, in Firefox and WebKit, and with a screen reader. Files above 1 GB are for phase 5 (package 5c).
 
