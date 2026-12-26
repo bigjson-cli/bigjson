@@ -733,18 +733,69 @@ fn broken_and_failed_records_are_told() {
     assert_eq!(ended.done("Wrote 6 records."), read(&place, "a.jsonl"));
 }
 
+/// Whoever reads the code of a script's step must not take the part for the whole. What was
+/// readable is written all the same.
 #[test]
 fn a_document_that_breaks_off() {
     let place = Place::new();
-    place.write("a.json", "[{\"a\":1},{\"a\":2},{\"a\"");
+    let content = "[{\"a\":1},{\"a\":2},{\"a\"";
+    place.write("a.json", content);
     let said = "Wrote 2 records.\nThe document is broken at offset 21: the value is not \
                 complete. What follows there is missing.";
+    let records = "{\"a\":1}\n{\"a\":2}\n";
+    let told = |ended: &Ended| (ended.code, ended.errors.trim_end().to_owned());
+    let expected = (Some(1), said.to_owned());
     for query in ["", "$.map(r => ({a: r.a}))"] {
         for filter in ["", "a > 0"] {
-            let ended = export(&place, &["a.json", "--query", query, "--filter", filter]);
-            assert_eq!(ended.done(said), "{\"a\":1}\n{\"a\":2}\n");
+            let args = ["--query", query, "--filter", filter];
+            let ended = export(&place, &[&["a.json"], &args[..]].concat());
+            assert_eq!((told(&ended), ended.out()), (expected.clone(), records));
+            let ended = fed(&place, &[&["-"], &args[..]].concat(), content.as_bytes());
+            assert_eq!((told(&ended), ended.out()), (expected.clone(), records));
+            // The file stays, also in place of an old one.
+            let to = ["a.json", "--overwrite", "-o", "b.jsonl"];
+            let ended = export(&place, &[&to, &args[..]].concat());
+            assert_eq!((told(&ended), ended.out()), (expected.clone(), ""));
+            assert_eq!(read(&place, "b.jsonl"), records);
         }
     }
+    assert_eq!(names(&place.path("")), ["a.json", "b.jsonl"]);
+    // Whoever stops reading has asked for no more.
+    let lists = "[1,2],".repeat(1_000_000);
+    place.write("long.json", format!("[{lists}{{"));
+    let mut child = command(&place, &["long.json"]).spawn().expect("it starts");
+    let mut out = child.stdout.take().expect("it is piped");
+    out.read_exact(&mut [0]).expect("it writes");
+    drop(out);
+    let errors = child.stderr.take().map(all_of);
+    let unread = Export {
+        child,
+        out: None,
+        errors,
+    };
+    assert_eq!(unread.end().done(""), "");
+}
+
+#[test]
+fn a_whole_document_ends_well() {
+    let place = Place::new();
+    place.write("a.json", "[{\"a\":1},{\"a\":2},{\"a\":3}]");
+    for query in ["", "$.map(r => ({a: r.a}))"] {
+        let ended = export(&place, &["a.json", "--query", query]);
+        let records = "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n";
+        assert_eq!(ended.done("Wrote 3 records."), records);
+        let ended = export(
+            &place,
+            &["a.json", "--query", query, "--overwrite", "-o", "b.jsonl"],
+        );
+        assert_eq!(ended.done("Wrote 3 records."), "");
+        assert_eq!(read(&place, "b.jsonl"), records);
+    }
+    // A broken line of a file of lines is a record that is left out, as before.
+    place.write("a.jsonl", "1\n{\n2\n");
+    let ended = export(&place, &["a.jsonl", "--query", "$.map(r => r)"]);
+    let said = "Wrote 2 records. Left out 1 broken one.";
+    assert_eq!(ended.done(said), "1\n2\n");
 }
 
 #[test]

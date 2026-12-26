@@ -20,9 +20,9 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 ### 1. A document that breaks off (`src/export/command.rs`, `tests/export_command.rs`)
 
-- [ ] `a_document_that_breaks_off`: `[{"a":1},{"a":2},{"a"` with and without a query and a filter, to standard output, with `--out`, from standard input → code 1, the sentence of today, the two records
-- [ ] added: `a_whole_document_ends_well`: the same document with its end, and a whole list inside → code 0, the sentence about the count alone
-- [ ] Commit `fix: end with code 1 when an exported document breaks off`
+- [x] `a_document_that_breaks_off`: `[{"a":1},{"a":2},{"a"` with and without a query and a filter, to standard output, with `--out`, from standard input → code 1, the sentence of today, the two records
+- [x] added: `a_whole_document_ends_well`: the same document with its end, and a whole list inside → code 0, the sentence about the count alone
+- [x] Commit `fix: end with code 1 when an exported document breaks off`
 
 ### 2. Line numbers (`src/export/command.rs`, `src/lib.rs`, `tests/export_command.rs`)
 

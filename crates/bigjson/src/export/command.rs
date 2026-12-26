@@ -201,6 +201,18 @@ enum Done {
     },
 }
 
+impl Done {
+    /// A script has to notice that a part is missing. What is there stays.
+    fn code(&self) -> u8 {
+        match self {
+            Self::Written {
+                broken: Some(_), ..
+            } => 1,
+            Self::Written { broken: None, .. } | Self::Unread => 0,
+        }
+    }
+}
+
 /// What the export and its end after a signal share.
 #[derive(Clone, Default)]
 struct Shared {
@@ -246,7 +258,10 @@ async fn run(options: ExportOptions) -> ExitCode {
     let is_stopped = left.is_some();
     let (lines, code) = match (ended, left) {
         // Also after a signal, when that came at the last moment.
-        (Some(Ok(done)), _) => (sentences(done), 0),
+        (Some(Ok(done)), _) => {
+            let code = done.code();
+            (sentences(done), code)
+        }
         (Some(Err(refused)), None) => (vec![refused.message], refused.code),
         // Nobody knows how many records it has: the export has not said it.
         (None, Some(Left::Finished)) => {
