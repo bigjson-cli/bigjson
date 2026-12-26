@@ -1,4 +1,5 @@
 // The tests of moved.mjs: node --test crates/bigjson-text-tools/moved.test.mjs
+// `cargo test` runs them too, where Node is there: tests/moved.rs.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ const TEXTS = 'crates/bigjson-text/texts/';
 function moved(before, after) {
   const folder = mkdtempSync(join(tmpdir(), 'moved-'));
   try {
-    const git = (...words) => execFileSync('git', words, { cwd: folder, encoding: 'utf8' }).trim();
+    const git = (...words) => execFileSync('git', words, { cwd: folder, encoding: 'utf8', timeout: 20_000 }).trim();
     const commit = (files) => {
       for (const [name, text] of Object.entries(files)) {
         const path = join(folder, name);
