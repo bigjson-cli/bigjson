@@ -1,12 +1,15 @@
 // Files that are dropped on the page. A browser never tells where such a file
 // lives, so bigjson looks for it on the disk; what it does not find can be copied.
 import { RequestError } from './client.ts';
-import { $, h, icon } from './dom.ts';
+import { $, icon } from './dom.ts';
+import { type Dialog, h, openDialog } from './doors.ts';
 import { formatBytes } from './format.ts';
-import { type Dialog, openDialog } from './layers.ts';
 import { IDENTITY_PART_BYTES } from './limits.ts';
 import type { FsLocateAnswer } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { data, type Text, told } from './text.ts';
+import * as common from './texts/common.ts';
+import * as dropping from './texts/dropping.ts';
 
 export function mountDrop(session: Session, signal: AbortSignal): void {
   const overlay = $('drop-overlay');
@@ -70,21 +73,27 @@ function showDropped(session: Session, files: File[]): void {
   const { client } = session;
   const closed = new AbortController();
   const rows = files.map((file) => {
-    const state = h('div.drop-state', {}, `Locating ${file.name} on disk…`);
+    const state = h('div.drop-state', {}, dropping.locating(file.name));
     const element = h(
       'div.drop-file',
       {},
-      h('div', {}, h('strong', {}, file.name), ' ', h('span.muted', {}, formatBytes(file.size))),
+      h(
+        'div',
+        {},
+        h('strong', {}, data(file.name)),
+        data(' '), // not a text: the space between the name and the size
+        h('span.muted', {}, data(formatBytes(file.size))),
+      ),
       state,
     );
     return { file, state, element, isOpen: false, hasFocus: false };
   });
   type Row = (typeof rows)[number];
   const dialog: Dialog = openDialog({
-    title: files.length === 1 ? 'Opening the dropped file' : `Opening ${files.length} dropped files`,
+    title: files.length === 1 ? dropping.openingDroppedFile : dropping.openingDroppedFiles(files.length),
     cls: 'dropped',
     body: h('div.form', {}, ...rows.map((row) => row.element)),
-    actions: [{ label: 'Done' }],
+    actions: [{ label: dropping.done }],
     onClose: () => closed.abort(),
   });
 
@@ -103,27 +112,27 @@ function showDropped(session: Session, files: File[]): void {
   }
 
   async function openPath(row: Row, path: string): Promise<void> {
-    say(row, `Opening ${path}…`);
+    say(row, dropping.openingPath(path));
     const [failed] = await session.openFiles([path]);
     if (closed.signal.aborted) {
       if (failed && failed.error.code !== 'bad_request') session.tell(failed.error.message);
       return;
     }
     if (failed) {
-      missing(row, failed.error.code === 'bad_request' ? null : failed.error.message);
+      missing(row, failed.error.code === 'bad_request' ? null : told(failed.error.message));
       return;
     }
     row.isOpen = true;
-    say(row, icon('check'), h('span', {}, 'Found: ', h('code', {}, path)));
+    say(row, icon('check'), h('span', {}, dropping.found, h('code', {}, data(path))));
     row.state.classList.add('ok');
     if (rows.every((other) => other.isOpen)) dialog.close();
   }
 
   /** The user names the file, or has it copied. */
-  function missing(row: Row, reason: string | null): void {
+  function missing(row: Row, reason: Text | null): void {
     const input = h('input.text-input.mono', {
-      placeholder: 'Paste its full path',
-      'aria-label': 'Full path',
+      placeholder: dropping.pathPlaceholder,
+      'aria-label': dropping.fullPath,
       autocomplete: 'off',
       spellcheck: false,
     });
@@ -138,18 +147,19 @@ function showDropped(session: Session, files: File[]): void {
     say(
       row,
       reason ? h('span.bad', { role: 'alert' }, reason) : null,
-      h('span', {}, 'Could not find this file. Browsers do not reveal where a dropped file lives.'),
-      h('div.drawer-row', {}, input, h('button.btn', { type: 'button', onclick: openTyped }, 'Open')),
+      h('span', {}, dropping.notFound),
       h(
         'div.drawer-row',
         {},
-        h(
-          'button.btn',
-          { type: 'button', onclick: () => copy(row) },
-          `Open a copy (needs ${formatBytes(row.file.size)} free)`,
-        ),
+        input,
+        h('button.btn', { type: 'button', onclick: openTyped }, dropping.openFile),
       ),
-      h('p.form-note', {}, 'Changes go to the copy, not to your file.'),
+      h(
+        'div.drawer-row',
+        {},
+        h('button.btn', { type: 'button', onclick: () => copy(row) }, dropping.openCopy(row.file.size)),
+      ),
+      h('p.form-note', {}, dropping.copyNote),
     );
   }
 
@@ -158,8 +168,12 @@ function showDropped(session: Session, files: File[]): void {
     const signal = AbortSignal.any([stopped.signal, closed.signal]);
     say(
       row,
-      h('span', { role: 'status' }, 'Copying…'),
-      h('div.drawer-row', {}, h('button.btn', { type: 'button', onclick: () => stopped.abort() }, 'Cancel')),
+      h('span', { role: 'status' }, dropping.copying),
+      h(
+        'div.drawer-row',
+        {},
+        h('button.btn', { type: 'button', onclick: () => stopped.abort() }, common.cancel),
+      ),
     );
     try {
       const path = await client.upload(row.file, signal);
@@ -171,12 +185,12 @@ function showDropped(session: Session, files: File[]): void {
       if (code === 'bad_request') console.error(`bigjson: ${(error as Error).message}`);
       if (closed.signal.aborted) return;
       const isSilent = code === 'cancelled' || code === 'bad_request';
-      missing(row, isSilent ? null : (error as Error).message);
+      missing(row, isSilent ? null : told((error as Error).message));
     }
   }
 
   /** A match can be wrong: then the path can be typed, or a copy made. */
-  function refuse(row: Row, label: string): HTMLButtonElement {
+  function refuse(row: Row, label: Text): HTMLButtonElement {
     return h('button.btn', { type: 'button', onclick: () => missing(row, null) }, label);
   }
 
@@ -186,23 +200,23 @@ function showDropped(session: Session, files: File[]): void {
     if (matches.length > 1) {
       say(
         row,
-        h('span', {}, 'Several files fit. Choose one:'),
+        h('span', {}, dropping.severalFit),
         ...matches.map(({ path }) =>
-          h('button.item.mono', { type: 'button', onclick: () => openPath(row, path) }, path),
+          h('button.item.mono', { type: 'button', onclick: () => openPath(row, path) }, data(path)),
         ),
-        h('div.drawer-row', {}, refuse(row, 'None of these')),
+        h('div.drawer-row', {}, refuse(row, dropping.noneOfThese)),
       );
       return;
     }
     if (sure) return openPath(row, first.path);
     say(
       row,
-      h('span', {}, 'Found: ', h('code', {}, first.path)),
+      h('span', {}, dropping.found, h('code', {}, data(first.path))),
       h(
         'div.drawer-row',
         {},
-        h('button.btn', { type: 'button', onclick: () => openPath(row, first.path) }, 'Open'),
-        refuse(row, 'Not this file'),
+        h('button.btn', { type: 'button', onclick: () => openPath(row, first.path) }, dropping.openFile),
+        refuse(row, dropping.notThisFile),
       ),
     );
   }
@@ -219,7 +233,8 @@ function showDropped(session: Session, files: File[]): void {
         await offer(row, answer);
       } catch (error) {
         if (closed.signal.aborted) return;
-        const reason = error instanceof RequestError && error.code !== 'bad_request' ? error.message : null;
+        const reason =
+          error instanceof RequestError && error.code !== 'bad_request' ? told(error.message) : null;
         missing(row, reason);
       }
     }
