@@ -184,10 +184,11 @@ pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
 /// To compile them costs much more than all the rest, so each of them is left as
 /// one that is refused.
 pub(super) fn tokens_without_patterns(text: &str) -> Vec<Lexeme> {
-    read(text, |_, _| Err(String::new()))
+    // not a text: an empty message that nobody reads, for a token that stays refused
+    read(text, |_, _| Err(Text::data("")))
 }
 
-fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, String>) -> Vec<Lexeme> {
+fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, Text>) -> Vec<Lexeme> {
     let mut lexer = Lexer {
         text,
         at: 0,
@@ -210,7 +211,7 @@ struct Lexer<'a> {
     at: usize,
     tokens: Vec<Lexeme>,
     /// Compiles the source and the flags of a regular expression.
-    pattern: fn(&str, &str) -> Result<Pattern, String>,
+    pattern: fn(&str, &str) -> Result<Pattern, Text>,
     /// How many regular expressions there were.
     patterns: usize,
 }
@@ -292,8 +293,7 @@ impl<'a> Lexer<'a> {
         }
         match (self.pattern)(&rest[1..body - 1], &rest[body..length]) {
             Ok(pattern) => self.push(length, Lexical::Regex(pattern)),
-            // `pattern.rs` gives its sentences as a `String` until l3c has moved them.
-            Err(message) => self.push_error(length, Reason::Pattern, Text::data(message)),
+            Err(message) => self.push_error(length, Reason::Pattern, message),
         }
     }
 
@@ -870,28 +870,26 @@ mod tests {
     fn every_message_about_a_pattern() {
         let huge = "/(?:a{1000}){1000}/";
         for (text, message) in [
-            ("/a/g", "The flag \"g\" is not supported. Use i, m, s or x"),
-            (
-                "/a/iug",
-                "The flag \"u\" is not supported. Use i, m, s or x",
-            ),
-            ("/(?=a)/", "Look-around such as (?=…) is not supported"),
-            ("/(?!a)/", "Look-around such as (?=…) is not supported"),
-            ("/(?<=a)b/", "Look-around such as (?=…) is not supported"),
-            ("/(?<!a)b/", "Look-around such as (?=…) is not supported"),
-            (r"/(a)\1/", "Back-references such as \\1 are not supported"),
-            (huge, "This regular expression is too large"),
-            ("/(/", "This regular expression is not valid"),
-            ("/a/ii", "This regular expression is not valid"),
-            (
-                "/error: look-around(/",
-                "This regular expression is not valid",
-            ),
+            ("/a/g", filters::flag_not_supported('g')),
+            ("/a/iug", filters::flag_not_supported('u')),
+            ("/(?=a)/", filters::LOOK_AROUND.clone()),
+            ("/(?!a)/", filters::LOOK_AROUND.clone()),
+            ("/(?<=a)b/", filters::LOOK_AROUND.clone()),
+            ("/(?<!a)b/", filters::LOOK_AROUND.clone()),
+            (r"/(a)\1/", filters::BACK_REFERENCES.clone()),
+            (huge, filters::PATTERN_TOO_LARGE.clone()),
+            ("/(/", filters::PATTERN_NOT_VALID.clone()),
+            ("/a/ii", filters::PATTERN_NOT_VALID.clone()),
+            ("/error: look-around(/", filters::PATTERN_NOT_VALID.clone()),
         ] {
             let found = tokens(text);
             let error = Mistake::first(&found).expect("it is refused");
             assert!(error.pattern, "{text}");
-            assert_eq!(mistake(text), (message.to_owned(), 0, text.len()), "{text}");
+            assert_eq!(
+                mistake(text),
+                (message.to_string(), 0, text.len()),
+                "{text}"
+            );
         }
         assert_eq!(
             mistake("a matches /x"),

@@ -49,3 +49,13 @@ text = "A file has at most {max:plain} lists with stages. Delete the stages of s
 kind = "error"
 code = "stage_refused"
 text = "This file cannot have stages in more lists. Close it and open it again."
+
+[filters_too_long_together]
+kind = "error"
+code = "filter"
+text = "The filters of these stages are too long together"
+
+[too_long_for_one_filter]
+kind = "error"
+code = "filter"
+text = "This chain is too long for one filter"

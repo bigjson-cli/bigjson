@@ -48,6 +48,9 @@ export const functionOnlyInMethods: Text = /* @__PURE__ */ made(`A function can 
 /** error: "{name}" is written {signature} */
 export const functionSignature = (name: string, signature: string): Text => made(`"${name}" is written ${signature}`);
 
+/** error: The query history is full. Remove a starred query first. */
+export const historyFull: Text = /* @__PURE__ */ made(`The query history is full. Remove a starred query first.`);
+
 /** error: "is" needs a type in quotes, such as "string" */
 export const isNeedsType: Text = /* @__PURE__ */ made(`"is" needs a type in quotes, such as "string"`);
 
@@ -68,6 +71,18 @@ export const missingQuote: Text = /* @__PURE__ */ made(`Missing closing quote`);
 
 /** error: Missing closing "/" */
 export const missingSlash: Text = /* @__PURE__ */ made(`Missing closing "/"`);
+
+/** part: item */
+export const nameItem: Text = /* @__PURE__ */ made(`item`);
+
+/** part: position */
+export const namePosition: Text = /* @__PURE__ */ made(`position`);
+
+/** part: record */
+export const nameRecord: Text = /* @__PURE__ */ made(`record`);
+
+/** part: result so far */
+export const nameResult: Text = /* @__PURE__ */ made(`result so far`);
 
 /** error: This function has the name "{word}" twice */
 export const nameTwice = (word: string): Text => made(`This function has the name "${word}" twice`);
@@ -101,6 +116,9 @@ export const plainNames: Text = /* @__PURE__ */ made(`A function takes plain nam
 
 /** error: "{word}" needs a name here, such as {{{short}: {word}}} */
 export const shortMemberNeedsName = (short: string, word: string): Text => made(`"${word}" needs a name here, such as {${short}: ${word}}`);
+
+/** label: Start from the fields */
+export const startFromFields: Text = /* @__PURE__ */ made(`Start from the fields`);
 
 /** error: "{word}" is not part of this language: a query has no statements */
 export const statement = (word: string): Text => made(`"${word}" is not part of this language: a query has no statements`);

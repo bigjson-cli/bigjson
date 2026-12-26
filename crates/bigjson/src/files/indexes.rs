@@ -32,6 +32,7 @@ use bigjson_core::limits::{
 use bigjson_core::pass::{Answered, Candidate, Filtered, News, RecordTest, Verdict};
 use bigjson_core::path::{self, FieldPath};
 use bigjson_core::saved::{IndexFolder, Seal};
+use bigjson_text::{Text, filters, indexes as texts};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
 
@@ -913,17 +914,17 @@ impl File {
 // ------------------------------------------------------------------- what is refused
 
 impl IndexRefused {
-    fn sentence(self) -> &'static str {
+    fn sentence(self) -> Text {
         match self {
-            Self::Session => "Indexes are kept in a session.",
-            Self::Small => "This file is small: filters on it are fast without an index.",
-            Self::Inside => "A list inside a record cannot be indexed. Go back to the file.",
+            Self::Session => texts::NOT_IN_A_SESSION.clone(),
+            Self::Small => texts::FILE_IS_SMALL.clone(),
+            Self::Inside => texts::LIST_IN_RECORD.clone(),
         }
     }
 }
 
-fn refuse(reason: impl Into<String>) -> Failure {
-    Failure::new(ErrorCode::IndexRefused, reason)
+fn refuse(reason: Text) -> Failure {
+    Failure::said(ErrorCode::IndexRefused, reason)
 }
 
 /// The path of a field, as the field list writes it. It can come from a state that
@@ -939,14 +940,14 @@ fn read_field(text: &str) -> Option<FieldPath> {
 /// A field path that the user has given, as the index has it.
 fn field_to_index(text: &str) -> Result<FieldPath, Failure> {
     let field = read_field(text).as_ref().and_then(indexed_field);
-    field.ok_or_else(|| refuse("Expected a field path such as user.email"))
+    field.ok_or_else(|| refuse(filters::EXPECTED_FIELD_PATH.clone()))
 }
 
 /// Why a build has failed, for the user.
 fn failure_of_build(error: Error) -> String {
     match error {
-        Error::NoSpace { .. } => "There is not enough space for the index".to_owned(),
-        Error::Write { reason, .. } => format!("The index cannot be written: {reason}"),
+        Error::NoSpace { .. } => texts::NO_SPACE.as_str().to_owned(),
+        Error::Write { reason, .. } => texts::cannot_be_written(reason).into(),
         error => Failure::from(error).message,
     }
 }
@@ -1843,9 +1844,7 @@ impl Files {
         let path = track.job().path();
         match self.refusal(file, track) {
             Some(IndexRefused::Session) if self.current().is_some() => {
-                return Err(refuse(
-                    "This file is not in the session, so its indexes have no place there.",
-                ));
+                return Err(refuse(texts::FILE_NOT_IN_SESSION.clone()));
             }
             Some(IndexRefused::Session) => return Err(no_session()),
             Some(refused) => return Err(refuse(refused.sentence())),
@@ -1866,9 +1865,7 @@ impl Files {
                 let is_new = |field: &&FieldPath| state.fields.iter().all(|it| it.path != **field);
                 let new: Vec<FieldPath> = wanted.iter().filter(is_new).cloned().collect();
                 if state.fields.len() + new.len() > FIELD_INDEXES_MAX {
-                    return Err(refuse(format!(
-                        "{FIELD_INDEXES_MAX} fields are indexed. Delete one to add another."
-                    )));
+                    return Err(refuse(texts::too_many(FIELD_INDEXES_MAX as u64)));
                 }
                 new
             };
@@ -1881,7 +1878,8 @@ impl Files {
                 for field in &new {
                     let _ = opened.indexes.remove(field);
                 }
-                return Err(refuse(reason));
+                // The core gives this sentence as a `String` until round 2 has moved it.
+                return Err(refuse(Text::data(reason)));
             }
             // The session of the file, and what is wanted there, in one step.
             let _step = self.in_one_step();
@@ -2042,7 +2040,7 @@ async fn follow(files: WeakFiles, file: Weak<File>, indexed: Weak<Indexed>) {
             // A panic is told by the thread itself.
             let Ok((next, facts)) = work.run(&looks, look).await else {
                 let epoch = lock(&indexed.state).epoch;
-                Files::give_up(&indexed, epoch, "This is a fault of bigjson");
+                Files::give_up(&indexed, epoch, texts::FAULT.as_str());
                 continue;
             };
             let due = facts.and_then(|facts| {

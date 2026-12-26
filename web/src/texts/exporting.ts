@@ -15,6 +15,12 @@ export const fileName: Text = /* @__PURE__ */ made(`download`);
 /** reason: its folder is a link */
 export const folderIsLink: Text = /* @__PURE__ */ made(`its folder is a link`);
 
+/** reason: its name is taken */
+export const nameTaken: Text = /* @__PURE__ */ made(`its name is taken`);
+
+/** error: There is not enough space for the download */
+export const noSpaceForDownload: Text = /* @__PURE__ */ made(`There is not enough space for the download`);
+
 /** reason: the file is not in its folder */
 export const notInFolder: Text = /* @__PURE__ */ made(`the file is not in its folder`);
 
