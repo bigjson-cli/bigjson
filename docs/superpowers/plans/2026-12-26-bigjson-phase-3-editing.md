@@ -27,6 +27,8 @@ The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118)
 | Linux: the identity (size, time, inode) taken from the open temporary file **before** the rename | run: the same after it. So nothing that can fail is left after the rename |
 | Linux: `File::try_lock` on a temporary file; opening a file for appending without writing | run: the lock ends with its holder; the time of the file does not change |
 | Bulk `set user.plan` on 1 GB of events: 2,953,052 records, 2,951,523 changed, applied while the file is written | run: 3.7 s and 14 MB with 1 thread, 1.4 s and 30 MB with 3 (1.8 s with the flush to the disk); a plain copy took 0.3 s. The first 250,000 lines were compared by an independent reader: no fault |
+| 1 GB, warm in memory, three rounds each, until the flush to the disk is done: `cp` with a flush; a prototype that copies and counts the lines on the way; the same with a bulk change in nearly every record, 3 threads | run: 0.71 to 0.75 s; 0.69 to 0.82 s; 1.67 to 1.76 s. **Prototypes, not the writer of this plan** |
+| The shared drawer, `drawers.ts` | run in one test: two panels, one after the other, and the focus goes back. That `Indexes` moves into it was not tried |
 | `fs4` 1.1.1, `available_space` | run on Linux. The lock file gains this one package; `rustix` and `windows-sys` are in it already |
 | Chromium: `Ctrl S` in a text area can be taken by the page; `Ctrl Z` there is the browser's own undo; `beforeunload` asks only after the user has touched the page | run |
 | Chromium: an input that is taken out of the document while it has the focus | run: `blur` fires **before** it is gone. So a row that is drawn again would commit a half-typed value: see package h, "Pitfalls" |
@@ -85,7 +87,7 @@ The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118)
 | Package | Files it owns |
 |---|---|
 | **s1** Seams in Rust | `Cargo.toml`, `Cargo.lock`, `CORE/Cargo.toml`, `CORE/src/{overlay,lib,limits,error,jsonl}.rs`, `CORE/tests/{limits,errors,interfaces}.rs`, `PROG/src/protocol/`, `PROG/tests/protocol/`, `PROG/tests/typescript/`, `web/src/protocol/`, `PROG/src/{failure,files,session}.rs`, `PROG/src/files/{hub,track,indexes}.rs`, `PROG/src/session/{requests,tab,indexes}.rs`, `PROG/tests/support/`, `PROG/tests/indexes.rs` |
-| **s2** Seams in the page | `web/index.html`, `web/demo.html`, `web/src/{layout,panels,help,client,limits,savestate}.ts`, `web/test/{layout,help,limits,savestate}.test.ts` |
+| **s2** Seams in the page | `web/index.html`, `web/demo.html`, `web/src/{layout,panels,help,client,limits,savestate,drawers}.ts`, `web/test/{layout,help,limits,savestate,drawers}.test.ts` |
 | **a** Edits of a text | `CORE/src/overlay/text.rs`, `CORE/src/overlay/text/`, `CORE/tests/edits/`, `CORE/tests/{edits,edits_property}.rs` |
 | **b** The list of changes | `CORE/src/overlay/changes.rs`, `CORE/src/overlay/changes/`, `CORE/tests/{usage_overlay,overlay_property}.rs`, `CORE/benches/overlay.rs` |
 | **c** The pass with changes | `CORE/src/pass.rs`, `CORE/src/pass/`, `CORE/tests/{usage_pass,pass_property,pass_changes}.rs`, `CORE/tests/pass_support/`, `CORE/benches/pass.rs` |
@@ -159,6 +161,26 @@ The seams were built in a scratch copy of `main` as of `5222624` (it has PR 118)
 The packages of one wave run side by side; so do all others whose "Needs" are met. The six packages of the spec became nineteen, so that each is the work of one session: 3a is a and b; 3b is d; 3c is c, e and r; 3d is f, p, g and q; 3e is h and m; 3f is i and k. The seams, the tab state, the demo server and the joining are added.
 
 **Between two waves** the coordinator merges the pull requests, each after its review, and has all checks of "Global Constraints" run once on `main`. If one fails, a repair session gets the branch `claude/p3-repair-<n>`. **No release is made from `main` while a package is missing.** After s1 the requests of this phase answer `internal`, "This version of bigjson cannot do this yet."
+
+## Beside phases 4 and 5
+
+The last package of phase 4, "a bulk change on the records of one kind", is built after this phase. What it finds here:
+
+| What it asks for | Here |
+|---|---|
+| The frozen set comes from the finished `Filtered` of the view that the request names, whatever its test is | So: `Filtered::freeze` knows no filter, only matches. f takes the view's `Filtered` and never looks at its spec. Test `a_set_of_any_test` (c) |
+| A changed record is tested again through `RecordTest::test_noting` | **Different.** That method and `Notes` are not on `main`; phase 4 adds them. This phase tests with `RecordTest::test`, and calls it in **one** function of `pass/`, for chunks, touched records and new ones alike. While a pass is derived, that function can reach the old `Laid` as well as the new one. So phase 4 changes the call in one place, and takes the kinds of the old text out by testing the old text once more. Test `every_record_is_asked_in_one_place` (c) |
+| `change.add` of a bulk change names a `view`; `change.list` gives `where` as `BulkWhere` | So. f makes the `BulkWhere` from the spec of the view and gives it to the core as the `label`, written as JSON; the core does not read it. `Schema` gets its values in phase 4, and until then no view has such a spec |
+| `bulk.preview` takes any view with a finished count | So, and it also takes one that is still counting, with `complete: false`, because the dialog shows the first three before the count is done |
+| The line "Where …" comes from the view | So: k moves the lines that `bulk.ts` makes for the export into one function there, which takes the place, and all five dialogs call it |
+| One module shares the element `#drawer` | So: `web/src/drawers.ts`, with the names that the plan of phase 4 gives. s2 writes it whole and moves `Indexes` into it; `Changes` is its second panel, `Schema` can be the third |
+
+**Phase 5 measures Save** and wants "at most twice as long as copying the file".
+
+- **What to expect.** One changed value: about as long as `cp` with a flush (1.0 to 1.1 times in the prototype), so the goal can be met. A bulk change in nearly every record: about 2.4 times with 3 threads, so it misses that goal, which does not speak of bulk changes; with one thread it takes longer still. All on 1 GB that was in memory; on a slower disk the disk decides and both come nearer to 1. A copy **without** a flush is no fair measure: it took 0.3 s here, and Save must flush.
+- **Where to measure.** `CORE/benches/save.rs` (d) calls `save` on a file of 1 GB with one change and with one in every record, beside `cp` with a flush, and prints the time of each step of a save: it has its own `SaveWatch`, whose `before` notes the time. `CORE/benches/overlay.rs` (b) measures `edits` alone. In the server, `Hooks::save_watch` gives the same times for a save from the page.
+
+The plan of phase 5 has the length check for the query of a place too. Whichever package comes first does it; the other one finds the test there.
 
 ## Rules for every package
 
@@ -240,7 +262,7 @@ The spec leaves these open, or says them in one line. Those marked **(Q n)** are
 35. **A second look right before the rename**, as in the spec. What remains is the time between that look and the rename, some microseconds; no portable call closes it. The limit is written down in "Points about the spec".
 36. **A file that has grown** since it was opened: Save asks first, "`<name>` is still being written to…", because the program that writes to it holds the old file and what it writes after the swap is lost. The request answers `busy` until `force` comes. With `force` the lines that were appended until the last look are saved, too. **(Q 1)**
 37. **Growth and the last record.** If the last record had no line end and it, or the place behind it, is touched, the grown file counts as changed (spec 6). Any other growth keeps the changes.
-38. **What cannot be replaced**: more than one hard link, a folder that takes no new file, a target that is no regular file, a file that is write-protected. The last is not in the spec: a rename would replace it, and the user protected it. All lead to Save as. **(Q 4)** On Windows the number of links is known only to unstable or `unsafe` code, so it is not looked at there.
+38. **What cannot be replaced**: more than one hard link, a folder that takes no new file, a target that is no regular file (Save as also refuses a link to a pipe or a device, as exports do since PR 118: both go through `Target::look_at`), a file that is write-protected. The last is not in the spec: a rename would replace it, and the user protected it. All lead to Save as. **(Q 4)** On Windows the number of links is known only to unstable or `unsafe` code, so it is not looked at there.
 39. **Left behind by a crash.** While a temporary file is written it is locked. The next save or export of a file of the same name deletes those files whose name has the form of bigjson's and whose lock is free. **(Q 2)**
 40. **Free space** comes from the crate `fs4` 1.1.1 (MIT or Apache-2.0; `default-features = false`, `sync`; it brings no other new package). The standard library has no call for it, and the spec wants both numbers before anything is written. If the system does not tell it, Save goes on and step "write" fails cleanly.
 41. **Save as** is the same writer with another target. The open file keeps its id and takes the new path; the old one is closed. It is refused onto the path of the file itself ("Use Save") and onto a file that is open here. In a session the entry moves to the new path with its places and stages.
@@ -2836,6 +2858,66 @@ export class Changes {
 }
 ```
 
+`drawers.ts`, written whole by s2. `mountIndexes` gets `drawers` from `mountPanels` too, in the object `to`:
+
+```ts
+// The one drawer at the right, for several panels: one of them has it at a time.
+import { $ } from './dom.ts';
+
+/** A panel that shows itself in the drawer. */
+export interface DrawerPanel {
+  /** The label of the drawer. */
+  readonly label: string;
+  /** Fills the drawer and puts the focus into it. Called each time the panel gets the drawer. */
+  show(): void;
+  /** Another panel gets the drawer, or it closes. What was opened from the panel closes here. */
+  leave(): void;
+}
+
+export interface Drawers {
+  /** Gives the drawer to a panel, or closes it when this one has it. */
+  toggle(panel: DrawerPanel): void;
+  open(panel: DrawerPanel): void;
+  /** Only when this panel has the drawer. The focus goes back to where it was before. */
+  close(panel: DrawerPanel): void;
+  isOpen(panel: DrawerPanel): boolean;
+}
+
+export function makeDrawers(): Drawers {
+  let shown: DrawerPanel | null = null;
+  /** What had the focus when the drawer was opened. */
+  let before: HTMLElement | null = null;
+  const element = $('drawer');
+  const drawers: Drawers = {
+    isOpen: (panel) => shown === panel,
+    open(panel) {
+      if (shown === panel) return;
+      if (shown) shown.leave();
+      else before = document.activeElement as HTMLElement | null;
+      shown = panel;
+      element.setAttribute('aria-label', panel.label);
+      element.hidden = false;
+      panel.show();
+    },
+    close(panel) {
+      if (shown !== panel) return;
+      const hadFocus = element.contains(document.activeElement);
+      shown = null;
+      panel.leave();
+      element.hidden = true;
+      if (!hadFocus) return;
+      const isThere = before?.isConnected && !before.closest('[hidden]');
+      (isThere ? before : $('viewport'))?.focus();
+    },
+    toggle(panel) {
+      if (shown === panel) drawers.close(panel);
+      else drawers.open(panel);
+    },
+  };
+  return drawers;
+}
+```
+
 `editing.ts` (h), `recordeditor.ts` (m), `pending.ts` and `saveas.ts` (i), `bulkedit.ts` (k):
 
 ```ts
@@ -2898,11 +2980,14 @@ export function mountRecordEditor(_session: Session): RecordEditor {
 
 ```ts
 // The pending bar below the records, and the drawer `Changes`.
+import type { Drawers } from './drawers.ts';
 import type { Session } from './session.ts';
 
 export interface PendingActions {
   /** Opens the dialog `Save as`, with the reason why Save cannot do it, if there is one. */
   saveAs(reason?: string): void;
+  /** The drawer `Changes` is one of its panels. */
+  readonly drawers: Drawers;
 }
 
 /** `save`: the key, the button of the bar and that of the drawer. */
@@ -3118,6 +3203,7 @@ export function mountBulkEdit(_session: Session, _openExport: () => void): void 
  import { mountBanners } from './banner.ts';
  import { mountExport } from './bulk.ts';
 +import { mountBulkEdit } from './bulkedit.ts';
++import { makeDrawers } from './drawers.ts';
  import { mountDrop } from './drop.ts';
 +import { mountEditing } from './editing.ts';
  import { mountFilterBar, showNotices } from './filterbar.ts';
@@ -3137,7 +3223,9 @@ export function mountBulkEdit(_session: Session, _openExport: () => void): void 
 -  mountExport(session);
 +  const exports = mountExport(session);
 +  const saveAs = mountSaveAs(session);
-+  const pending = mountPending(session, { saveAs: (reason) => saveAs.open(undefined, reason) });
++  const drawers = makeDrawers();
++  const openSaveAs = (reason?: string) => saveAs.open(undefined, reason);
++  const pending = mountPending(session, { saveAs: openSaveAs, drawers });
 +  mountBulkEdit(session, () => exports.open());
 +  const editor = mountRecordEditor(session);
 +  const editing = mountEditing(session, editor);
@@ -3148,7 +3236,7 @@ export function mountBulkEdit(_session: Session, _openExport: () => void): void 
    const { open: openFiles } = mountOpenFiles(session);
    mountDrop(session, signal);
 -  mountBanners(session);
-+  mountBanners(session, (reason) => saveAs.open(undefined, reason));
++  mountBanners(session, openSaveAs);
    mountRowActions(session);
    const storage = mountStorage(session);
 @@
@@ -3354,7 +3442,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 
 **Read first:** "Seams", the TypeScript part; `web/src/{session,files,panels,help,layout}.ts`; the UI reference, sections 7 and 10.
 
-**Files:** those of the map, and the seam lines in `web/src/{session,files,windows,render,banner}.ts`, `web/src/demo/{server,handler,limits}.ts`; the new stubs `web/src/{changes,editing,recordeditor,pending,saveas,bulkedit}.ts`, `web/src/demo/pending.ts`, four style sheets.
+**Files:** those of the map, and the seam lines in `web/src/{session,files,windows,render,banner,indexpanel}.ts`, `web/test/indexpanel.test.ts`, `web/src/demo/{server,handler,limits}.ts`; the new stubs `web/src/{changes,editing,recordeditor,pending,saveas,bulkedit}.ts`, `web/src/demo/pending.ts`, four style sheets.
 
 **Interfaces.** Consumes: the generated protocol. Produces: everything in TypeScript under "Seams".
 
@@ -3390,6 +3478,17 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | `read-only has no keys of editing` | `readOnly` in `hello` | nothing is called, the group is not in the dialog |
 
 - [ ] Commit `feat: add the keys of editing`
+
+*Task 4: one drawer for several panels* (`drawers.ts`; `indexpanel.ts` takes it in place of `#drawer`, and what it does and shows does not change).
+
+| Test (`drawers.test.ts`) | Input | Result |
+|---|---|---|
+| `one panel has the drawer` | open A, open B, close A | A is told `leave` once; B has it, with its label |
+| `the focus goes back` | open from a button, close; the button is gone or hidden by then; the focus was not in the drawer | the button; the records; it stays |
+| `a panel that opens another one` | `show` of A calls `open(B)` | B has it, each was told `leave` at most once |
+| the tests of `indexpanel.test.ts` | as they are | pass |
+
+- [ ] Commit `feat: let several panels use the drawer`
 
 **Decisions left to the package:** which of the existing `Actions` in `help.ts` the new ones join.
 
@@ -3577,6 +3676,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | `touched_records_are_tested_as_they_look` | an edit that makes a record match; one that ends a match; a delete; a new record of each kind | `matched`, `checked`, `total` of the model; decision 22 |
 | `skipping_never_hides_an_edit` | a filter whose text is not in the chunk (`cannot_match`), an edit that brings it | found |
 | `an_index_answers_for_the_rest` | `whole_chunk` answers; three touched records | only these three are read (counted by the source); the same numbers as without the index |
+| `every_record_is_asked_in_one_place` | a test that writes down each text it gets; a chunk, a touched record, a new one, then an edit | each text of now, each once; the derived pass can give the old text of the edited one too |
 | `a_deleted_match_is_listed_and_not_counted` | | found by `Search`, not by `InOrder` |
 
 - [ ] Commit `feat: test records with their changes`
@@ -3602,6 +3702,7 @@ The colours are in `tokens.css` already: `--added`, `--modified` (edited) and `-
 | Test | Input | Result |
 |---|---|---|
 | `a_set_is_what_is_counted` | matches, kept, deleted, new, broken, too large | the count of the set is `matched`; the ids are those |
+| `a_set_of_any_test` | a `RecordTest` that is no condition; a stage; a rest | the set is what the count counts |
 | `a_set_waits_for_the_count` | one chunk is not done; the pass was cancelled; it has failed | `None` each time |
 | `a_set_is_small` | 3,000,000 matches of 3,000,000 | below 1 MiB, measured through `bytes` and by the allocator |
 
@@ -3706,7 +3807,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `two_names_are_refused` | a hard link | `CannotReplace`, "This file has 2 names…" |
 | `the_bits_stay` | 0644, 0600, 0755, set-user-id | the same; without the set-user-id bit |
 | `a_protected_file_is_refused` | mode 0444, looked at by its mode, also as root | `CannotReplace` |
-| `save_as_leaves_the_old_file` | another folder; exists with and without `overwrite`; the path of the file itself through a link | the old bytes and time; `Exists`; refused |
+| `save_as_leaves_the_old_file` | another folder; exists with and without `overwrite`; the path of the file itself through a link; a link to a pipe or a device | the old bytes and time; `Exists`; refused; refused |
 | `save_as_of_a_lost_file` | the file was deleted, replaced, has grown; was changed in place | written from the open handle; `Changed` |
 
 - [ ] Commit `feat: save under another name`
@@ -3721,7 +3822,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 - Two saves of two files of the same first 100 bytes of name have leftovers that look alike: the lock decides, not the name.
 - `available_space` of a folder that is gone is an error: it is step 4 that reports it.
 
-**Done when** all pass, the reviewer's list "step × fault" is in the report as a table with a result in every cell, and `benches/save.rs` has 1 GB with one change and with a change in every record.
+**Done when** all pass, the reviewer's list "step × fault" is in the report as a table with a result in every cell, and `benches/save.rs` has 1 GB with one change and with a change in every record, beside `cp` with a flush, with the time of each step of a save ("Beside phases 4 and 5").
 
 **Model:** Opus. **Needs:** s1. **Branch:** `claude/p3-d-writer`.
 
@@ -4230,7 +4331,7 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 
 **Files:** those of the map. `app.ts` gets only the `beforeunload` listener.
 
-**Interfaces.** Consumes: `Changes`, `Pending`, `DemoOptions`. Produces: `mountPending`, `mountSaveAs`, `askToDrop`.
+**Interfaces.** Consumes: `Changes`, `Pending`, `Drawers`, `DemoOptions`. Produces: `mountPending`, `mountSaveAs`, `askToDrop`.
 
 - [ ] The task list.
 
@@ -4302,12 +4403,10 @@ Until 9 returns, every way out drops `Temporary`, which deletes the file.
 | `it waits for the count` | while counting; done; a count that was stopped | "Still counting"; the number; "The count was stopped. Apply the filter again." |
 | `another tab changes the file` | while the dialog is open | the count and the preview of now |
 | `records that stay as they are` | broken and too large ones in the set | "N broken records stay as they are" for set, remove and rename |
-| `the where line` | a long filter; a chain of stages; direction marks | cut and cleaned as `shownText` does it |
+| `the where line` | a long filter; a chain of stages; direction marks | the lines of the export dialog, from the same function in `bulk.ts` |
 | `by keyboard` | | menu, fields, the list of field names, add |
 
-- [ ] Commits `feat: change many records at once`, `fix: clean the filter in the export dialog`
-
-**A leftover that belongs here:** the line "Where" of the export dialog shows the filter raw and uncut (`bulk.ts`). It uses the same line as the dialogs of this package.
+- [ ] Commits `refactor: make the lines of a view in one place`, `feat: change many records at once`
 
 **Decisions left to the package:** the pause before a preview is asked for.
 
