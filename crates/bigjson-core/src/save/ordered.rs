@@ -28,8 +28,9 @@ use crate::cond::STACK_BYTES;
 use crate::container::Container;
 use crate::error::Error;
 use crate::kind::FileKind;
-use crate::pass::{Candidate, Filtered, RecordTest};
+use crate::pass::{Candidate, Filtered, RecordTest, read_record};
 use crate::scan::validate_within;
+use crate::source::ReadAt;
 use crate::span::Span;
 use crate::table::Frame;
 
@@ -50,6 +51,25 @@ pub trait Maker: Send + Sync {
         out: &mut Vec<u8>,
         cancel: &Cancel,
     ) -> Result<Made, Error>;
+
+    /// Makes the beginning of a record that is not read as a whole for its size. Only a
+    /// preview asks for it, which shows at most `most` bytes. `text` is where the text of
+    /// the record lies in `bytes`. Without a way of its own it is [`make`](Self::make),
+    /// which gets no text.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`make`](Self::make), and why the record cannot be read.
+    fn make_beginning(
+        &self,
+        record: &Candidate<'_>,
+        (_bytes, _text): (&dyn ReadAt, Span),
+        _most: u64,
+        out: &mut Vec<u8>,
+        cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        self.make(record, out, cancel)
+    }
 }
 
 /// What became of a record.
@@ -64,8 +84,8 @@ pub enum Made {
 }
 
 /// Writes records as [`export`](super::export) does. For the preview of an export
-/// without a query. A record that is not read for its size is [`Made::Failed`], which is
-/// the one difference.
+/// without a query, also of a record that is too large to be read as a whole.
+/// [`export_made`] gives it no text of such a one, so that is [`Made::Failed`] there.
 pub struct AsIs(pub FileKind);
 
 impl Maker for AsIs {
@@ -100,6 +120,35 @@ impl Maker for AsIs {
                 out.extend_from_slice(text);
             }
         }
+        Ok(Made::Outputs(1))
+    }
+
+    fn make_beginning(
+        &self,
+        _record: &Candidate<'_>,
+        (bytes, text): (&dyn ReadAt, Span),
+        most: u64,
+        out: &mut Vec<u8>,
+        cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        if self.0 == FileKind::Json {
+            // An array leaves out a broken one, and its fault can lie at its end.
+            if !records::is_valid(bytes, text, cancel)? {
+                return Ok(Made::Broken);
+            }
+            out.extend_from_slice(b",\n");
+        }
+        // More than is shown, so that it is seen to be cut.
+        let end = text
+            .end
+            .min(text.start.saturating_add(most).saturating_add(1));
+        let mut beginning = Vec::new();
+        read_record(bytes, Span::new(text.start, end), &mut beginning, cancel)?;
+        if self.0 == FileKind::Jsonl {
+            records::on_one_line(&mut beginning);
+            beginning.push(b'\n');
+        }
+        out.append(&mut beginning);
         Ok(Made::Outputs(1))
     }
 }

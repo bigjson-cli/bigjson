@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, load, running_previews};
+use bigjson::server::testing::{
+    Clock, Gate, Hooks, PassGate, asked_previews, load, running_previews,
+};
 use bigjson_core::limits::{PREVIEW_TEXT_MAX_BYTES, QUERY_MAX_BYTES};
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
@@ -24,9 +26,10 @@ const TIME: Duration = Duration::from_secs(2);
 
 const QUERY_MOST: usize = QUERY_MAX_BYTES as usize;
 
-/// The profile reads nothing.
+/// The profile reads nothing, and no preview ends for the time: the clock stands still.
 fn hooks() -> Hooks {
     Hooks {
+        clock: Some(Clock::new()),
         profile: Some(Arc::new(|_, _| Ok(Profile::default()))),
         ..Hooks::default()
     }
@@ -615,8 +618,15 @@ fn few_previews_run_at_once() {
     wait_until("four previews", || running_previews(server) == 4);
     // Without a place its query is not even read, or this would be an error.
     let wrong = on(&json!({ "id": fields["view"] }), "jsonl", "$.map(");
+    wait_until("five previews", || asked_previews(server) == 5);
+    // One that is too long is refused at once.
+    let long = "$".repeat(QUERY_MOST + 1);
+    let long = on(&json!({ "id": fields["view"] }), "jsonl", &long);
+    assert_eq!(held.tab.refused("export.preview", long), "query");
+    wait_until("the end of that one", || asked_previews(server) == 5);
     let id = held.tab.send("export.preview", wrong);
-    held.tab.settle();
+    // Else the time of one could begin after the clock was turned.
+    wait_until("six previews", || asked_previews(server) == 6);
     assert_eq!(running_previews(server), 4);
     held.clock.advance(TIME);
     others.push(std::mem::replace(&mut held.tab, held.server.silent_tab()));
@@ -624,7 +634,8 @@ fn few_previews_run_at_once() {
         let answer = tab.answer(id);
         assert_eq!(
             (&answer["end"], &answer["looked"]),
-            (&json!("time"), &json!(0))
+            (&json!("time"), &json!(0)),
+            "{answer}"
         );
     }
     wait_until("the threads", || running_previews(server) == 0);
@@ -665,16 +676,20 @@ fn a_preview_ends_with_its_view() {
 
 #[test]
 fn an_index_that_fails_ends_a_preview() {
-    let index = Gate::new();
-    let with = Hooks {
-        index_gate: Some(index.clone()),
-        index_failure: Some(std::io::ErrorKind::TimedOut),
-        ..hooks()
-    };
-    let (server, mut tab, file) = opened("a.json", "[1,2,3]", with);
-    let _opened = OpenAtEnd(index.clone());
-    for view in [tab.view(&file), tab.filter(&file, ". > 1")] {
-        index.close();
+    for filter in [None, Some(". > 1")] {
+        // A server for each: an index that has failed is begun again at any time.
+        let index = Gate::new();
+        let with = Hooks {
+            index_gate: Some(index.clone()),
+            index_failure: Some(std::io::ErrorKind::TimedOut),
+            ..hooks()
+        };
+        let (server, mut tab, file) = opened("a.json", "[1,2,3]", with);
+        let _opened = OpenAtEnd(index.clone());
+        let view = match filter {
+            Some(filter) => tab.filter(&file, filter),
+            None => tab.view(&file),
+        };
         let id = tab.send("export.preview", on(&view, "jsonl", "$.map(r => r)"));
         wait_until("the preview", || running_previews(server.running()) == 1);
         index.open();
@@ -855,4 +870,165 @@ fn many_requests_of_a_tab_that_reads_nothing() {
     let unsent = load(server.running()).unsent_bytes;
     // The room of a tab, and an answer that was put in line when there was some.
     assert!(unsent < 24 << 20, "{unsent}");
+}
+
+/// The page sends both while a query is typed.
+#[test]
+fn an_analysis_and_a_preview_do_not_end_each_other() {
+    let (mut held, fields) = waiting_previews();
+    let id = held.tab.send("export.preview", fields);
+    let server = held.server.running();
+    wait_until("the preview", || running_previews(server) == 1);
+    let file = held.file.clone();
+    let answer = analyzed(&mut held.tab, &file, json!([]), "$.map(r => r)", "jsonl");
+    assert_eq!(answer["error"], json!(null));
+    held.gate.open();
+    let answer = held.tab.answer(id);
+    let text = answer["text"].as_str().expect("the beginning");
+    assert!(text.starts_with("6\n7\n"), "{text}");
+}
+
+/// A drive that hangs while a record is read, and one that is slow: nothing is waited for
+/// when the time is up.
+#[test]
+fn a_read_does_not_hold_a_preview() {
+    let reads = PassGate::new();
+    let with = Hooks {
+        preview_gate: Some(reads.clone()),
+        ..hooks()
+    };
+    let mut held = held("a.jsonl", numbered_lines(9), with);
+    let _opened = OpenPassesAtEnd(reads.clone());
+    held.index.open();
+    held.gate.open();
+    let view = held.tab.view(&held.file);
+    for (format, query, text) in [
+        ("jsonl", "$.map(r => r.n)", "1\n2\n"),
+        ("json", "$.map(r => r.n)", "[\n1,\n2"),
+        ("jsonl", "$", "{\"n\":1}\n{\"n\":2}\n"),
+        ("csv", "$.map(r => ({n: r.n}))", "n\r\n1\r\n2\r\n"),
+    ] {
+        reads.let_through(2);
+        let before = reads.read();
+        let id = held.tab.send("export.preview", on(&view, format, query));
+        wait_until("the third record", || {
+            reads.read() == before + 2 && reads.waiting() == 1
+        });
+        held.clock.advance(TIME);
+        let answer = held.tab.answer(id);
+        assert_eq!(
+            (&answer["text"], facts(&answer)),
+            (&json!(text), (2, 2, 0, 0, "time"))
+        );
+
+        // Its thread is still there, so the next one of the tab gets none, and is in time too.
+        let id = held.tab.send("export.preview", on(&view, format, query));
+        held.tab.settle();
+        let clock = held.clock.clone();
+        wait_until("the next preview", || clock.is_awaited());
+        held.tab.settle();
+        clock.advance(TIME);
+        assert_eq!(held.tab.answer(id)["looked"], 0);
+        assert_eq!(
+            (reads.waiting(), running_previews(held.server.running())),
+            (1, 1)
+        );
+        reads.let_through(1);
+        let server = held.server.running();
+        wait_until("the end of the thread", || running_previews(server) == 0);
+    }
+    reads.open();
+    let answer = preview(&mut held.tab, on(&view, "json", "$.filter(r => r.n > 8)"));
+    assert_eq!(answer["text"], "[\n{\"n\":9}");
+}
+
+/// Records above 64 MiB, which only an export without a query reads.
+#[test]
+fn a_preview_counts_large_records_as_its_export_does() {
+    let long = "x".repeat(65 << 20);
+    let content = format!(
+        "{{\"n\":1}}\n{{\"n\":0,\"s\":\"{long}\"}}\n{{\"n\":3}}\n{{\"n\":\"{long}\n{{\"n\":5}}\n"
+    );
+    let (server, mut tab, file) = opened("a.jsonl", &content, hooks());
+    let (all, some) = (tab.view(&file), tab.filter(&file, "n > 0"));
+    let query = "$.map(r => r.n)";
+    for (view, format, query, expected) in [
+        // The second one is shown as far as there is room, and is the last.
+        (&all, "jsonl", "$", (2, 2, 0, 0, "limit")),
+        (&all, "json", "$", (2, 2, 0, 0, "limit")),
+        (&all, "jsonl", query, (3, 5, 0, 2, "all")),
+        (&some, "jsonl", "$", (3, 3, 0, 2, "all")),
+        (&some, "json", "$", (3, 3, 0, 2, "all")),
+        (&some, "jsonl", query, (3, 3, 0, 2, "all")),
+        // Up to the first output only the first of the two was passed over.
+        (
+            &some,
+            "jsonl",
+            "$.flatMap(r => \"1\".padStart(39, \"1\").split(\"\")).filter(x => $line > 1)",
+            (20, 2, 0, 1, "limit"),
+        ),
+    ] {
+        let fields = on(view, format, query);
+        let answer = preview(&mut tab, fields.clone());
+        assert_eq!(facts(&answer), expected, "{fields}");
+        let answered = tab.ask("export", fields.clone());
+        let id = answered["download"].as_str().expect("an id");
+        let whole = server.get(&format!("/download/{id}"), &[&server.own_cookie()]);
+        let text = answer["text"].as_str().expect("a text");
+        let text = text.strip_suffix('…').unwrap_or(text);
+        assert!(whole.body.starts_with(text.as_bytes()), "{fields}");
+        if expected.4 == "all" {
+            let of_export = (&answered["records"], &answered["failed"]);
+            assert_eq!(
+                of_export,
+                (&answer["outputs"], &answer["failed"]),
+                "{fields}"
+            );
+        }
+    }
+    // One that is broken at its end is no item of an array, and that is known before.
+    let last = tab.filter(&file, "$line > 3");
+    let answer = preview(&mut tab, on(&last, "json", "$"));
+    assert_eq!(answer["text"], "[\n{\"n\":5}");
+    assert_eq!(facts(&answer), (1, 2, 1, 0, "all"));
+}
+
+/// The page hears it although nobody watches the disk.
+#[test]
+fn a_file_that_was_rewritten_has_no_preview() {
+    let with = Hooks {
+        no_watcher: true,
+        ..hooks()
+    };
+    let content: String = (0..200).map(|n| format!("{{\"n\":{n:0>90}}}\n")).collect();
+    for query in ["$", "$.filter(r => false)"] {
+        let (server, mut tab, file) = opened("a.jsonl", &content, with.clone());
+        let view = tab.view(&file);
+        tab.indexed(&file);
+        // The same size, but no line starts where one did.
+        fs::write(server.path("in/a.jsonl"), "1".repeat(content.len())).expect("a file");
+        let error = error(&mut tab, "export.preview", on(&view, "json", query));
+        assert_eq!(error["code"], "changed", "{error}");
+        tab.next_that("file.changed", |message| {
+            message["ev"] == "file.changed" && message["what"] == "changed"
+        });
+    }
+}
+
+/// Its text is ready, and only the number of what could not be tested is missing. No large
+/// record is read for that: the pass gate counts the chunks that are.
+#[test]
+fn a_ready_preview_reads_no_large_record_again() {
+    let long = "x".repeat(65 << 20);
+    let small: String = (1..40).map(|n| format!("{{\"n\":{n}}}\n")).collect();
+    let content = format!("{{\"s\":\"{long}\"}}\n{small}");
+    let mut held = held("a.jsonl", content, hooks());
+    held.index.open();
+    held.gate.open();
+    let view = held.tab.filter(&held.file, "n > 0");
+    held.tab.counted(&view);
+    let read = held.gate.read();
+    let answer = preview(&mut held.tab, on(&view, "jsonl", "$"));
+    assert_eq!(facts(&answer), (20, 20, 0, 1, "limit"));
+    assert_eq!(held.gate.read(), read);
 }

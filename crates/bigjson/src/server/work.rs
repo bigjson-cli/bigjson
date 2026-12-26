@@ -139,6 +139,14 @@ impl Work {
         OPENS - self.opens.available_permits()
     }
 
+    /// How many tabs wait for a preview, or have a thread that works for one.
+    pub fn asked_previews(&self) -> usize {
+        let all = lock(&self.typing);
+        all.keys()
+            .filter(|(_, kind)| *kind == Kind::Preview)
+            .count()
+    }
+
     /// How many previews look at records.
     pub fn previewing(&self) -> usize {
         PREVIEWS - self.looks.available_permits()
