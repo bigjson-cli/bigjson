@@ -1,0 +1,40 @@
+# Copies that bigjson makes: of dropped files and of standard input.
+
+[name_unreadable]
+kind = "error"
+code = "upload"
+text = "The name of the file cannot be read"
+
+[no_space_for_copies]
+kind = "error"
+code = "no_space"
+text = "There is not enough space to copy the copies into the session"
+
+[copy_not_saved]
+kind = "error"
+code = "write_failed"
+text = "The session cannot be saved: a copy cannot be copied: {error:system}"
+
+[no_space_for_file]
+kind = "error"
+code = "no_space"
+text = "There is not enough space to copy this file into the session"
+
+[file_not_copied]
+kind = "error"
+code = "write_failed"
+text = "This file cannot be copied into the session: {error:system}"
+
+[other_session]
+kind = "error"
+code = "upload"
+text = "Another session was opened during the copy. Drop the file again."
+
+[copy_failed]
+kind = "error"
+code = "upload"
+text = "The file could not be copied: {error:system}"
+
+[folder_left_alone]
+kind = "reason"
+text = "the folder for copies is a link or a file, so it is left alone"
