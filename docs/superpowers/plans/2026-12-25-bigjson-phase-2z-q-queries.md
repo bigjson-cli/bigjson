@@ -38,16 +38,23 @@ The section of the plan leaves no decision to the package. These were open all t
 
 | Test | Steps | Result |
 |---|---|---|
-| `every format starts from the stage` | the stage as JSON, CSV and TSV to a path, and as a download | the outputs of the stage in each |
-| `a query goes from stage to stage` | export in a stage; then its parent; then a filter in the bar | the query is still in the field, as spec 11a says of a list; its preview and its file are those of what is on the screen |
+| `every format starts from the stage` | away from the stage and back; it as JSON, CSV and TSV to a path, and as a download | the outputs of the stage in each |
+| `a query goes from stage to stage` | export in a stage; then its parent; then a filter in the bar; then the stage again | the query is still in the field, as spec 11a says of a list; its preview and its file are those of what is on the screen |
 | `a query starts from the stage of a list inside a file` | `orders` of a document, a stage and its rest, a query; the copy with `--in orders` | the orders of the stage, the same bytes from the command line |
 
 Commit for both: `test: export with a query from a stage`
 
 ## That the tests can fail
 
-Each expectation is broken once by hand: a stage is left out of the chain that the lines are tested against, a rest is
-taken for `not (…)`, and the product is built once with a view that forgets `within`.
+The product is built with one fault at a time, outside of the repository, and the tests run against it:
+
+| Fault | Tests that must fail |
+|---|---|
+| a view keeps only the last link above the bar | those that open a stage by its chain: all but the first two, for which "Next stage" keeps the view of the bar |
+| the export and the preview take every record | all |
+| only the preview takes every record | those that look at the preview |
+| the rest is the `not` of the language | those with broken lines in a rest |
+| the copy as one filter forgets the broken records | that of the command line |
 
 ## Load
 
