@@ -169,6 +169,17 @@ it('a tree is not dropped for a place', () => {
   expect(shownFirst(() => false)).toEqual(numbers(0, 20));
 });
 
+it('nor is a tree whose filters were not told', () => {
+  const places = Array.from({ length: 25 }, (_, n) => ({
+    ...{ file: '/one.json', container: ['0', n], fraction: 0.5 },
+    ...(n >= 22 && { stages: [{ id: 1, text: '', fraction: 0 }] }),
+  }));
+  const tab = file(1, 'one.json');
+  tab.restore(places, 2);
+  const numbers = viewOf([tab], tab).places.map(({ container }) => container[1]);
+  expect(numbers).toEqual([...Array.from({ length: 17 }, (_, n) => n), 22, 23, 24]);
+});
+
 it('a stage that is not in the tree is not on the screen', () => {
   const place = { file: '/one.json', container: [], fraction: 0.5 };
   const stages = [{ id: 1, text: 'a == 1', fraction: 0 }];
@@ -221,6 +232,15 @@ describe('a save fits into a message', () => {
     expect(view.places).toEqual([]); // nothing is on the screen
     const tab = withLists(1, 'one.json', lists);
     expect(named(viewOf([tab], tab))).toEqual([9, 8, 7, 6, 5, 4, 0].map((n) => `/one.json ${n}`));
+  });
+
+  it('the list on the screen comes before those without a tree', () => {
+    const tab = withLists(1, 'one.json', [false, false, false, false, false, false, true]);
+    // Together they have no room.
+    for (const place of tab.places.filter(({ stages, path }) => stages.length === 0 && path.length > 0)) {
+      Object.assign(place, { filter: { text, highlights: [], unindexed: [] } });
+    }
+    expect(named(viewOf([tab], tab))).toEqual([6, 5, 4, 3, 2].map((n) => `/one.json ${n}`));
   });
 });
 

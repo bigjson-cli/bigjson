@@ -417,9 +417,10 @@ describe.each([
   };
 
   async function scroll(shown: Shown, pass: (ms: number) => Promise<unknown>): Promise<void> {
-    for (let step = 0; step < 1_000; step++) {
-      shown.wheel(5);
-      await pass(20);
+    // For 20 seconds.
+    for (let step = 0; step < 200; step++) {
+      shown.wheel(25);
+      await pass(100);
     }
   }
 
@@ -487,6 +488,23 @@ describe.each([
     shown.wheel(20);
     await pass(4_500);
     expect(sent.length).toBeLessThanOrEqual(2);
+  });
+
+  it('to go to a list with other stages is no new stage', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const { sent, pass } = await clock(backend);
+    const made = session.stages.next();
+    await pass(1_500);
+    await made;
+    expect(sent.at(-1)?.view.places.flatMap(({ stages = [] }) => stages)).toHaveLength(1);
+    const before = sent.length;
+    session.up();
+    await pass(3_000);
+    expect(session.place?.path).toEqual([]);
+    expect(sent).toHaveLength(before);
+    await pass(5_000);
+    expect(sent).toHaveLength(before + 1);
   });
 
   it('without a session nothing is sent', async () => {

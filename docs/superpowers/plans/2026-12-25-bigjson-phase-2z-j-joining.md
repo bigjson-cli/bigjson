@@ -51,7 +51,7 @@ After the review of pull request 115:
 The follow-up:
 
 - **A message leaves out the filters of stages and not their places.** A stage in the view of a session with an empty `text` is one of which only `id`, `anchor` and `fraction` are told. No type of the protocol changes.
-- **A list that the index has not reached** is asked for once when the index comes to it, and once at the end.
+- **A list that the index has not reached** is asked for three times at most: at first, when the index comes to it, and at the end.
 - **New stages** are saved by the page at once, at most once a second.
 
 | Test | Result |
