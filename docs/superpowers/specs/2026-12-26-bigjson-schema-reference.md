@@ -77,18 +77,18 @@ A reference has two parts: what stands before the first `#`, its **address**, an
 
 ### 3.2 How an address is resolved
 
-The rules of RFC 3986, section 5.2, on texts. `base` is the name of the resource around, which can be empty. Its part from the `?` on is cut off first.
+The rules of RFC 3986, section 5.2, on texts. An `$id` is resolved in the same way. `base` is the name of the resource around, which can be empty. Its part from the `?` on is cut off first.
 
 | The address | Result |
 |---|---|
 | empty | The resource itself |
-| begins with a scheme: a letter, then letters, digits, `+`, `.`, `-`, then `:` | As it is |
+| begins with a scheme: a letter, then letters, digits, `+`, `.`, `-`, then `:` | The address |
 | begins with `//` | The scheme of `base` and the address |
 | begins with `?` | `base` and the address |
 | begins with `/` | The scheme and the host of `base`, and the address |
 | anything else | The scheme and the host of `base`, its path up to and with the last `/`, and the address. When `base` has a host and no path, a `/` stands between them |
 
-In the last two rows the path loses its points: a part `.` goes away, a part `..` goes away with the part before it, if there is one; as the last part both leave the `/` before them. The scheme ends with the first `:`, the host begins with `//` behind it and ends before the next `/`. What follows a `?` in the address stays as it is.
+In every row but that of `?` and the empty one the path of the result loses its points, also behind a scheme: `https://example.com/a/../b` is `https://example.com/b`. The path is what stands behind the host, or behind the scheme when there is no host, up to a `?`. In it a part `.` goes away, a part `..` goes away with the part before it, if there is one; as the last part both leave the `/` before them. The scheme ends with the first `:`, the host begins with `//` behind it and ends before the next `/`. What follows a `?` in the address stays as it is.
 
 | `base` | Address | Result |
 |---|---|---|
@@ -187,12 +187,12 @@ For one value the keywords are asked in the order of this table, whatever their 
 
 **19, 20, 21.** What each branch would have said is not told: it would be a list of things of which only one has to be mended.
 
-**22.** `if` itself never gives a violation. Without `if`, `then` and `else` are ignored; they still have to be schemas.
+**22.** `if` itself never gives a violation. It is asked also without `then` and `else`, because what it has looked at counts for row 23. Without `if`, `then` and `else` are ignored; they still have to be schemas.
 
 **23.** Looked at are
 
 - in the same schema: the items that `prefixItems` has a schema for, all others when `items` is there, and the items that fit `contains`; the keys that `properties` and `patternProperties` know, all others when `additionalProperties` is there. This holds whether the value fitted or not;
-- in the schemas behind `$ref`, `$dynamicRef`, `allOf`, `anyOf`, `oneOf`, `if`, `then` or `else` as it applies, and `dependentSchemas` whose key is there: the same, **when the value fits that schema**. If it does not, what that schema looked at does not count. All branches of `anyOf` that fit count, not only the first;
+- in the schemas behind `$ref`, `$dynamicRef`, `allOf`, `anyOf`, `oneOf`, `if`, `then` or `else` as it applies, and `dependentSchemas` whose key is there: the same, **when the value fits that schema**. If it does not, what that schema looked at does not count. All branches of `anyOf` that fit count, not only the first. An `if` that fits counts also without `then` and `else`;
 - in such a joined schema, everything, when it has `unevaluatedItems` for an array or `unevaluatedProperties` for an object itself.
 
 What stands below `not` never counts. `unevaluatedItems` says nothing about keys, and `unevaluatedProperties` nothing about items.
@@ -281,7 +281,7 @@ A `uri-reference` is what `uri` or `relative` takes. Beside both: what stands be
 ^(?:0|[1-9][0-9]*)(?:#|(?:/(?:[^~/]|~[01])*)*)$
 ```
 
-`regex`: **what `pattern` takes** (section 7): at most 8 KiB, and a regular expression that bigjson can use. The standard means the expressions of JavaScript here; bigjson has one meaning of "regular expression" everywhere. Each such text is compiled, so it counts as 100,000 steps of work (section 10).
+`regex`: **what `pattern` takes** (section 7): at most 8 KiB, and a regular expression that bigjson can use. The standard means the expressions of JavaScript here; bigjson has one meaning of "regular expression" everywhere. Each such text is compiled, so it counts as 1,000,000 steps of work (section 10). Its length says little about that work: with the crate on Linux, 10 bytes such as `(\w{9}){9}` took 22 ms, and the worst of the texts that were tried, 7 KiB of `(?i)\pL`, 200 ms. So the texts of one record take 2 seconds at most, and the signal to stop is asked between two of them.
 
 **Ten texts or more for each format** are in the cases, group `format …`:
 
@@ -392,11 +392,11 @@ What stands for what:
 - **TYPES:** the names in the order `string`, `number`, `integer`, `boolean`, `null`, `array`, `object`, whatever the order in the schema, with ` or ` between them. **ACTUAL** is one of them, and never `integer`: `1.5` and `7` are both a `number`.
 - **N:** the count of the schema, with commas: `longer than 1,000 characters`. The first form is for the number 1 alone; 0 has the second.
 - **NUMBER:** as the schema writes it, `1.50e1`.
-- **VALUE** and each of **VALUES:** as the schema writes it, digits and escapes included, but without white space between the parts of an array or an object. VALUES has `, ` between two of them.
+- **VALUE** and each of **VALUES:** as the schema writes it, digits and escapes included, but without white space between the parts of an array or an object. A key that is there twice in it stands there twice, though it counts once when values are compared. VALUES has `, ` between two of them.
 - **NAME, OTHER:** the name in quotes, with the escapes that `JSON.stringify` writes: `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\u001f`. Everything else stays as it is.
 - **PATTERN:** the regular expression after the escapes of JSON are read, without quotes or slashes.
 
-**Cut.** NUMBER, each VALUE, NAME and OTHER have at most 60 characters, their quotes counted; of a longer one the first 60 stay, and a `…` stands behind them. An escape is never cut: when it would be, the text ends before it. A PATTERN is not cut by itself. A **whole message** has at most 400 characters: of a longer one the first 399 stay, and a `…`.
+**Cut.** NUMBER, each VALUE, NAME and OTHER have at most 60 characters, their quotes counted; of a longer one the first 60 stay, and a `…` stands behind them. An escape is never cut: when it would be, the text ends before it. The two halves of a pair, `\ud83d\ude00`, are two escapes, so the first one can stay alone. A PATTERN is not cut by itself. A **whole message** has at most 400 characters: of a longer one the first 399 stay, and a `…`.
 
 A name can hold markup, line breaks and marks that turn the direction of the text. Messages and kinds are text: the page puts them into a text node inside `bdi`.
 
@@ -408,7 +408,7 @@ A kind is the place in the record, then ` · `, then the keyword: `user.email ·
 
 **The place** is the names on the way from the record to the value, written as the filter writes a path (Conditions reference, 2.2):
 
-- `user.email`. A name that is no word stands in quotes behind a point: `."user-agent"`, `a."b c".d`. A word of the filter language at the start gets a point: `.and`.
+- `user.email`. A name that is no word stands in quotes behind a point: `."user-agent"`, `a."b c".d`. A name in quotes has the escapes of NAME in section 8, `\b` and `\f` among them. A word of the filter language at the start gets a point: `.and`.
 - **Positions are left out**: the items of `tags` and `tags` itself have the place `tags`. The path of the violation has them.
 - **A name that the schema does not write is `*`**: that of a key found by `patternProperties`, by `additionalProperties` or by `unevaluatedProperties`, when these have a schema: `labels.* · type`. Otherwise an object with a million keys would have a million kinds. A key whose name is `*` and that the schema writes is `."*"`.
 - The record itself is `.`: `. · type`.
@@ -456,7 +456,7 @@ The expression that goes over a limit is the one that is named: counted in the o
 | Its work | 10,000,000 steps, and 10 more for each of its values |
 | Schemas inside one another | 1,000 |
 
-- **A step** is each of these: a schema that looks at a value; 1 KiB of text gone through; an entry of an `enum`; a name in `required`; a name on either side of `dependentRequired`; a name in `dependentSchemas`; a regular expression that is tried on a name; 1 KiB of a number, each time that it is read. **An item under `uniqueItems` is 20 steps**, because it is kept while the array is looked at, so an array of about 1,000,000 items or more is untested there. **A text under the format `regex` is 100,000 steps**, because it is compiled, so a record with about 100 of them or more is untested.
+- **A step** is each of these: a schema that looks at a value; 1 KiB of text gone through; an entry of an `enum`; a name in `required`; a name on either side of `dependentRequired`; a name in `dependentSchemas`; a regular expression that is tried on a name; 1 KiB of a number, each time that it is read. **An item under `uniqueItems` is 20 steps**, because it is kept while the array is looked at, so an array of about 1,000,000 items or more is untested there. **A text under the format `regex` is 1,000,000 steps**, because it is compiled (section 5), so a record with more than 10 of them is untested.
 - **Nesting:** each schema that is applied counts until it is done, one that has only a `$ref` too. `{"items": {"$ref": "#"}}` needs two for each level, so it can check an array that is 500 deep and not one that is 501 deep. Where the schema does not go, a record can be nested in any way.
 - A schema can multiply the work: 28 levels of `anyOf` with two references each are 2^28 looks at one value. Such a record is untested soon, and the next one is checked from 0 again.
 
@@ -464,7 +464,7 @@ The expression that goes over a limit is the one that is named: counted in the o
 
 ## 11. Refused schemas
 
-A schema that is refused has a code and a sentence. PLACE is a JSON pointer from the root of the text, behind a `#`: `#/properties/a/type`; the root is `#`. In it `~` is `~0` and `/` is `~1`; everything else stays as it is, without percent signs. A place of more than 200 bytes of UTF-8 is cut after 200, never inside a character, and `…` stands behind it. It names the value of the keyword that is wrong, or the item or entry below it when only that is wrong.
+A schema that is refused has a code and a sentence. PLACE is a JSON pointer from the root of the text, behind a `#`: `#/properties/a/type`; the root is `#`. In it `~` is `~0` and `/` is `~1`; everything else stays as it is, without percent signs. A place of more than 200 bytes of UTF-8 is cut after 200, never inside a character, and `…` stands behind it. It names the value of the keyword that is wrong. Below that it names only a schema in a list or in an object of schemas (`#/allOf/1`, `#/$defs/a`), an entry of `dependentRequired` and an entry of `patternProperties`. For `type` and `required` it is always the keyword, also when only one item is wrong: `#/type`, not `#/type/1`.
 
 | Code | Sentence |
 |---|---|
@@ -508,9 +508,9 @@ For a regular expression in `patternProperties` the place is that of the entry: 
 
 ## 12. Inference
 
-`schema.infer` makes a schema from the sample that the field list is made from (design, section 8), and that sample fits it, but for rare types and formats. The records are taken as they are now, with their pending changes. Records that are marked deleted, broken or too large to read are not in it. For an object container the values of its keys are the records.
+`schema.infer` makes a schema from the sample that the field list is made from (design, section 8), and that sample fits it, but for rare types and formats. The records are taken with the pending changes that they had when the sample was taken. A single edit does not start a new sample (design, section 8, says what does), so the schema can be a little older than the records on the screen. Records that are not in the file yet are in it only when the sample holds every record of the list. Records that are marked deleted, broken or too large to read are not in it. For an object container the values of its keys are the records.
 
-**The text** is written as `JSON.stringify(schema, null, 2)` writes it: two blanks for each level, one line for each value, `\n` as line end and none after the last `}`. For each schema the keywords stand in this order: `type`, `enum` or `format`, `properties`, `required`, `items`. At the top `$schema` stands first, always `https://json-schema.org/draft/2020-12/schema`.
+**The text** is written with the spacing and the escapes of `JSON.stringify(schema, null, 2)`: two blanks for each level, one line for each value, `\n` as line end and none after the last `}`. For each schema the keywords stand in this order: `type`, `enum` or `format`, `properties`, `required`, `items`. At the top `$schema` stands first, always `https://json-schema.org/draft/2020-12/schema`.
 
 A **field** is a key at its place, or the items of all arrays at one place together. For the values of a field, and for the records themselves:
 
@@ -519,8 +519,8 @@ A **field** is a key at its place, or the items of all arrays at one place toget
 | `type` | The one type that at least 99% of the values have, as a text. Otherwise all types that were seen, as an array: the more frequent first, and of two that are equally frequent the one that was seen first |
 | | Whole numbers (section 4, `type`) are `integer`. When there is any number with a fraction, all are `number`: their shares count together, and their place is that of their sum. `number` and `integer` are never both there |
 | `enum` | When every type in `type` is `string` or `null` and `string` is among them, and there are at most 12 different texts, none with more than 200 characters: these texts in the order in which they were seen, then `null` when `type` has it. **The records themselves never get one** |
-| `format` | Without an `enum`, and when `string` is in `type`: `email`, `uuid` or `date-time`, the first of them that at least 99% of the texts have |
-| `properties` | When `object` is in `type` and some object there has a key: every key that was seen, in the order in which they were seen |
+| `format` | Without an `enum`, and when `string` is in `type`: `email`, `uuid` or `date-time`, the first of them that at least 99% of the texts have. Values of other types do not count here |
+| `properties` | When `object` is in `type` and some object there has a key: every key that was seen, in the order in which they were seen, also when they look like numbers: an object of JavaScript would put `"1"` before `"b"` |
 | `required` | Those of `properties` that are in every object there, in the same order. It is left out when there is none. "There" is directly around the field: a key can be required inside an object that not every record has |
 | `items` | When `array` is in `type` and some array there has an item |
 
@@ -576,21 +576,21 @@ No case rests on a row of this table without `"demo": false`.
 
 | What the case gives | Number |
 |---|---|
-| `fits` | 341 |
-| `breaks` | 376 |
+| `fits` | 351 |
+| `breaks` | 380 |
 | `broken` | 7 |
 | `untested` | 4 |
 | `refused` | 143 |
-| `inferred` | 40 |
-| Total | 911 |
+| `inferred` | 42 |
+| Total | 927 |
 
 **Where they come from.** Kinds, paths, messages and sentences are written by hand, from this document. `says` and `refused` were compared with the oracle, outside of the repository: `jsonschema` 0.67.0, draft 2020-12, formats on, its engine `regex`. It was asked for all cases but `broken`, `untested` and `inference`. Where it says otherwise or cannot read a number, the note names the oracle. Everything was also compared with the trial engine of phase 4 after it was changed to the rules of this document.
 
 | Where the oracle differs | bigjson |
 |---|---|
-| Rounds a number before it asks whether it is whole; cannot read `1e400`; reads at most 128 levels of nesting | Judges the digits; section 6; section 10 |
+| Rounds a number before it asks whether it is whole; cannot read `1e400` and half a surrogate pair; reads at most 128 levels of nesting | Judges the digits; reads both; section 10 |
 | Divides doubles in `multipleOf` when the numbers are large | Exact up to 30 digits |
-| Refuses a name that is there twice in `type` and `required`, `$id` with a fragment, wrong values of `title` and `$schema`, a letter outside of ASCII in a reference | Takes them |
+| Refuses a name that is there twice in `type` and `required`, `$id` with a fragment, wrong values of `title` and `$schema`, a letter outside of ASCII and a `%` without two digits in a reference | Takes them |
 | Takes a reference to nothing and a wrong regular expression that nothing uses, a schema that leads back to itself, the position `01`, a host in capital letters, the address of the standard; has no limits for regular expressions | Refuses them |
 | Follows `$schema`, and knows `dependencies` | Reads 2020-12 without it |
 | `\d`, `\w` and `.` (section 7), and four formats (section 5) | As there |

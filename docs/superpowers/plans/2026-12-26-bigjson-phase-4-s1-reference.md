@@ -57,7 +57,7 @@ This package starts before phase 3 is on `main`: it writes a document, a file of
 
 **The border of `multipleOf`:** 30 digits in both numbers, counted without the zeros at both ends, and no limit for the powers. Up to there the answer is exact.
 
-**A text under the format `regex`** counts as 100,000 steps of work: compiling 10 bytes can take 20 ms.
+**A text under the format `regex`** counts as 1,000,000 steps of work: compiling 10 bytes can take 22 ms, and 7 KiB 200 ms.
 
 ## Checks before the push
 

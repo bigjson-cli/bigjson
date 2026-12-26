@@ -279,15 +279,15 @@ fn the_cases_have_their_form() {
             .collect()
     };
     let expected = [
-        ("fits", 341),
-        ("breaks", 376),
+        ("fits", 351),
+        ("breaks", 380),
         ("broken", 7),
         ("untested", 4),
         ("refused", 143),
-        ("inferred", 40),
+        ("inferred", 42),
     ];
     assert_eq!(counts, named(&expected));
-    assert_eq!(counts.values().sum::<i32>(), 911);
+    assert_eq!(counts.values().sum::<i32>(), 927);
     // The groups that section 13 of the reference names.
     let expected = [("not JSON", 10), ("regular expressions", 1)];
     assert_eq!(left_out, named(&expected), "what the demo leaves out");
