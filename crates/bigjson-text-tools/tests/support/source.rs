@@ -1,8 +1,12 @@
 //! Reads Rust and TypeScript far enough to find the strings in it.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 /// The strings of a file outside of comments, each with its line from 1. A place in it is
 /// `{}`. Left out: what follows one of `skipped` up to its closing bracket, the tests at
-/// the end of a Rust file, imports, and a line with the comment `not a text: <reason>`.
+/// the end of a Rust file, imports, and what a note frees (see [`free_lines`]).
 pub fn strings(code: &str, is_rust: bool, skipped: &[&str]) -> Vec<(usize, String)> {
     let code = without_tests(code, is_rust);
     let mut reader = Reader {
@@ -17,17 +21,11 @@ pub fn strings(code: &str, is_rust: bool, skipped: &[&str]) -> Vec<(usize, Strin
     let lines: Vec<&str> = code.lines().collect();
     let starts: Vec<usize> = code.match_indices('\n').map(|(at, _)| at).collect();
     let line_of = |at: usize| starts.partition_point(|start| *start < at);
+    let free = free_lines(code);
     let is_free = |line: usize| {
         let here = lines.get(line).copied().unwrap_or_default();
-        let above = line.checked_sub(1).and_then(|above| lines.get(above));
-        let is_noted = |text: &str| {
-            text.split_once("// not a text: ")
-                .is_some_and(|(_, why)| !why.trim().is_empty())
-        };
         let is_import = !is_rust && (here.starts_with("import ") || here.starts_with("} from "));
-        is_import
-            || is_noted(here)
-            || above.is_some_and(|above| above.trim_start().starts_with("//") && is_noted(above))
+        is_import || free.get(line).copied().unwrap_or(false)
     };
     let found = reader.found.into_iter();
     let found = found.map(|(at, text)| (line_of(at), text));
@@ -35,6 +33,148 @@ pub fn strings(code: &str, is_rust: bool, skipped: &[&str]) -> Vec<(usize, Strin
         .filter(|(line, _)| !is_free(*line))
         .map(|(line, text)| (line + 1, text))
         .collect()
+}
+
+/// The lines that a comment `// not a text: <reason>` frees. Behind code, it frees its own
+/// line. Alone on its line, it frees what stands below: attributes, the first line, and the
+/// lines that go further in, up to one that opens a block with `{`.
+pub fn free_lines(code: &str) -> Vec<bool> {
+    let lines: Vec<&str> = code.lines().collect();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut free = vec![false; lines.len()];
+    for (at, line) in lines.iter().enumerate() {
+        let Some((before, why)) = line.split_once("// not a text: ") else {
+            continue;
+        };
+        if why.trim().is_empty() {
+            continue;
+        }
+        free[at] = true;
+        let before = before.trim_start();
+        if !before.is_empty() && !before.starts_with("//") {
+            continue;
+        }
+        let mut below = at + 1;
+        while let Some(next) = lines.get(below).map(|line| line.trim_start()) {
+            if next.starts_with("#[") {
+                while lines
+                    .get(below)
+                    .is_some_and(|line| !line.trim_end().ends_with(']'))
+                {
+                    free[below] = true;
+                    below += 1;
+                }
+            } else if !next.starts_with("//") {
+                break;
+            }
+            if below < lines.len() {
+                free[below] = true;
+            }
+            below += 1;
+        }
+        let Some(first) = lines.get(below) else {
+            continue;
+        };
+        free[below] = true;
+        while !lines[below].trim_end().ends_with('{')
+            && lines
+                .get(below + 1)
+                .is_some_and(|next| !next.trim().is_empty() && indent(next) > indent(first))
+        {
+            below += 1;
+            free[below] = true;
+        }
+    }
+    free
+}
+
+/// Where each value of a call begins. `at` is behind its opening bracket.
+pub fn values(code: &str, at: usize, is_rust: bool) -> Vec<usize> {
+    let mut reader = Reader {
+        code,
+        at,
+        is_rust,
+        skipped: &[],
+        found: Vec::new(),
+        before: '(',
+    };
+    let mut starts = Vec::new();
+    let mut is_next = true;
+    let mut depth = 0_usize;
+    while let Some(sign) = reader.rest().chars().next() {
+        if reader.comment() {
+            continue;
+        }
+        if sign.is_whitespace() {
+            reader.at += sign.len_utf8();
+            continue;
+        }
+        if depth == 0 && matches!(sign, ')' | ']' | '}') {
+            break;
+        }
+        if std::mem::take(&mut is_next) {
+            starts.push(reader.at);
+        }
+        if reader.string(sign, true) {
+            reader.before = '"';
+            continue;
+        }
+        reader.at += sign.len_utf8();
+        reader.before = sign;
+        match sign {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => is_next = true,
+            _ => {}
+        }
+    }
+    starts
+}
+
+fn pattern(text: &str) -> Regex {
+    Regex::new(text).expect("a pattern")
+}
+
+static TAGS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r#"(?s)<!--.*?-->|</?[a-zA-Z][\w-]*(?:\s(?:"[^"]*"|'[^']*'|[^'">])*)?/?>"#)
+});
+/// The attributes that a user reads or hears.
+static SEEN: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"(?s)\s(?:title|placeholder|alt|aria-(?:label|description|valuetext|roledescription|placeholder))\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#,
+    )
+});
+/// What is no letter of a text: a place, and a sign that has a name.
+static NO_LETTERS: LazyLock<Regex> = LazyLock::new(|| pattern(r"\{\}|&#?\w+;"));
+static WORD: LazyLock<Regex> = LazyLock::new(|| pattern(r"\p{L}{2}"));
+
+/// What a user reads or hears in a string with HTML, each with the lines before it: the
+/// texts between the tags, and the attributes with words. `None`: there is no tag in it.
+pub fn in_markup(text: &str) -> Option<Vec<(usize, String)>> {
+    if !text.contains('<') {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut add = |at: usize, words: &str| {
+        if WORD.is_match(&NO_LETTERS.replace_all(words, " ")) {
+            let before = &text[..at + words.len() - words.trim_start().len()];
+            found.push((before.matches('\n').count(), words.trim().to_owned()));
+        }
+    };
+    let mut from = 0;
+    for tag in TAGS.find_iter(text) {
+        add(from, &text[from..tag.start()]);
+        for one in SEEN.captures_iter(tag.as_str()) {
+            let words = one.iter().skip(1).flatten().next().expect("a value");
+            add(tag.start() + words.start(), words.as_str());
+        }
+        from = tag.end();
+    }
+    if from == 0 {
+        return None;
+    }
+    add(from, &text[from..]);
+    Some(found)
 }
 
 /// The tests of a module stand at its end: `mod tests {`. A `mod tests;` ends nothing.
@@ -74,15 +214,7 @@ impl Reader<'_> {
     fn read(&mut self, until: Option<char>, is_skipped: bool) {
         let mut depth = 0_usize;
         while let Some(sign) = self.rest().chars().next() {
-            if self.rest().starts_with("//") {
-                self.at += self.rest().find('\n').unwrap_or(self.rest().len());
-                continue;
-            }
-            if self.rest().starts_with("/*") {
-                self.at += self
-                    .rest()
-                    .find("*/")
-                    .map_or(self.rest().len(), |end| end + 2);
+            if self.comment() {
                 continue;
             }
             let may_skip = matches!(sign, '#' | '.' | 'a'..='z');
@@ -131,6 +263,20 @@ impl Reader<'_> {
                 self.before = sign;
             }
         }
+    }
+
+    /// Reads a comment, if one begins here.
+    fn comment(&mut self) -> bool {
+        let rest = self.rest();
+        let length = if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            rest.find("*/").map_or(rest.len(), |end| end + 2)
+        } else {
+            return false;
+        };
+        self.at += length;
+        true
     }
 
     fn starts_word(&self, word: &str) -> bool {
@@ -286,10 +432,11 @@ fn places(text: &str) -> String {
 /// Whether it reads like words for a person: two words with a blank between them, or a
 /// word beside a place, or a word with a blank at its border: a piece of a sentence.
 pub fn is_prose(text: &str) -> bool {
-    let words: Vec<&str> = text.split(' ').collect();
+    let words: Vec<&str> = text.split([' ', '\u{a0}']).collect();
     let is_word = |word: &str| {
         let word = word.trim_matches(|c: char| "\"'`“”().,:;?!…·".contains(c));
-        word.len() > 1
+        let is_long = word.len() > 1 || ["a", "A", "I"].contains(&word);
+        is_long
             && word
                 .chars()
                 .all(|c| c.is_alphabetic() || c == '\'' || c == '-')

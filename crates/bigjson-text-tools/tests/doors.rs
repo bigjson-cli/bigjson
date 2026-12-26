@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
-use source::{is_prose, strings, without_tests};
+use source::{free_lines, in_markup, is_prose, strings, values, without_tests};
 use support::{read, repository, root};
 
 /// Where to look, and what an old door, or a way round the strict ones, looks like there.
@@ -34,13 +34,16 @@ const DOORS: [(&str, &str); 3] = [
         | \.(?:textContent|innerText|innerHTML|outerHTML|title|placeholder|alt|aria[A-Z]\w+)\ \+?=\x20
         | \bsetAttribute\(\s*'(?:title|placeholder|alt|aria-(?:label|description|valuetext|roledescription))'
         | \b(?:insertAdjacent(?:Text|HTML)|createTextNode|setCustomValidity|alert|confirm|prompt)\(
-        | \.(?:append|prepend|replaceChildren|before|after)\((?:[^()]*,\s)?['`]
         | \b(?:data|told|tell|say)\(\s*['`]
         | \b(?:title|label|hint|placeholder|'aria-label')\s*:\s*['`]
         | \bas\ (?:Text|never|any)\b | \bmade\(
-        | \bnew\ (?:Refusal|QueryError|RequestError)\(\s*(?:'\w+',\s*)?['`]",
+        | \bnew\ (?:Refusal|RequestError)\(\s*(?:'\w+'|[\w.]+),\s*['`]
+        | \bnew\ QueryError\(\s*['`]",
     ),
 ];
+
+/// They put each of their values into the page: a string among these is a door too.
+const APPENDS: &str = r"\.(?:append|prepend|replaceChildren|replaceWith|before|after)\(";
 
 /// They make the doors, so the patterns of `DOORS` fit them. Their words are counted.
 const MAKERS: [&str; 5] = [
@@ -106,8 +109,18 @@ fn outside(find: &Regex, name: &str, code: &str) -> Vec<String> {
             &"../".repeat(folders)
         };
         let has_text = code.contains(&format!("'{up}text.ts'"));
+        let free = free_lines(code);
         for one in find.find_iter(code) {
             if one.as_str() == "as Text" && !has_text {
+                continue;
+            }
+            // A note can say that a string is no text. An old door takes any words: that is
+            // for no note to change.
+            let door = one.as_str();
+            let is_old = door.starts_with("import") || door.starts_with("setAttribute");
+            let is_string =
+                !is_old && (door.ends_with(['\'', '`', '"']) || door.ends_with("format!"));
+            if is_string && free[line(one.end()) - 1] {
                 continue;
             }
             let words = one
@@ -117,13 +130,31 @@ fn outside(find: &Regex, name: &str, code: &str) -> Vec<String> {
                 .join(" ");
             found.push(format!("{name}:{}: the door {words}", line(one.start())));
         }
+        let appends = Regex::new(APPENDS).expect("a pattern");
+        for one in appends.find_iter(code).filter(|_| !is_rust) {
+            let is_words =
+                |at: &usize| code[*at..].starts_with(['\'', '"', '`']) && !free[line(*at) - 1];
+            if values(code, one.end(), false).iter().any(is_words) {
+                let door = one.as_str();
+                found.push(format!("{name}:{}: the door {door}", line(one.start())));
+            }
+        }
     }
     let words = strings(code, is_rust, &DEVELOPER).into_iter();
-    let words = words.filter(|(_, text)| is_prose(text));
-    found.extend(words.map(|(line, text)| format!("{name}:{line}: the words {text:?}")));
+    for (line, text) in words {
+        let texts = in_markup(&text).unwrap_or_else(|| {
+            let whole = is_prose(&text).then(|| (0, text.clone()));
+            whole.into_iter().collect()
+        });
+        for (below, text) in texts {
+            found.push(format!("{name}:{}: the words {text:?}", line + below));
+        }
+    }
     if is_rust {
         found.extend(
-            help_in_comments(code).map(|at| format!("{name}:{}: help in a comment", line(at))),
+            help_in_comments(code)
+                .into_iter()
+                .map(|at| format!("{name}:{}: help in a comment", line(at))),
         );
     }
     found
@@ -131,24 +162,57 @@ fn outside(find: &Regex, name: &str, code: &str) -> Vec<String> {
 
 /// Where a comment stands that clap shows: before a field or a value of a type that clap
 /// makes, and before a command itself.
-fn help_in_comments(code: &str) -> impl Iterator<Item = usize> {
-    let made = Regex::new(
-        r"(?ms)^(?:///[^\n]*\n|#\[[^\n]*\n)*#\[derive\([^)]*\b(Parser|Subcommand|Args|ValueEnum)\b[^)]*\)\].*?^\}",
-    );
+fn help_in_comments(code: &str) -> Vec<usize> {
+    let made = Regex::new(r"#\[derive\([^)]*\b(Parser|Subcommand|Args|ValueEnum)\b[^)]*\)\]");
     let made = made.expect("a pattern");
+    let mut from = 0;
+    let lines: Vec<(usize, &str)> = code
+        .split_inclusive('\n')
+        .map(|line| {
+            from += line.len();
+            (from - line.len(), line.trim_end())
+        })
+        .collect();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let is_help = |line: &str| {
+        let line = line.trim_start();
+        ["///", "/**", "#[doc"]
+            .iter()
+            .any(|sign| line.starts_with(sign))
+    };
+    // Comments and attributes of the type go up and down from the `derive`.
+    let is_before = |line: &str| {
+        let line = line.trim_start();
+        ["//", "/*", "#[", ")]"]
+            .iter()
+            .any(|sign| line.starts_with(sign))
+    };
     let mut found = Vec::new();
     for item in made.captures_iter(code) {
-        let whole = item.get(0).expect("the whole");
-        let is_command = matches!(&item[1], "Parser" | "Subcommand");
-        let mut at = whole.start();
-        for line in whole.as_str().split_inclusive('\n') {
-            if line.trim_start().starts_with("///") && (is_command || line.starts_with(' ')) {
-                found.push(at);
-            }
-            at += line.len();
+        let at = item.get(0).expect("the whole").start();
+        let derive = lines.partition_point(|(start, _)| *start <= at) - 1;
+        let edge = indent(lines[derive].1);
+        let belongs = |line: &str| !line.is_empty() && (is_before(line) || indent(line) > edge);
+        let above = lines[..derive].iter().rev();
+        let above = above.take_while(|(_, line)| belongs(line)).count();
+        let below = lines[derive..].iter();
+        let head = derive + below.take_while(|(_, line)| belongs(line)).count();
+        if matches!(&item[1], "Parser" | "Subcommand") {
+            let own = lines[derive - above..head].iter();
+            let own = own.filter(|(_, line)| indent(line) == edge && is_help(line));
+            found.extend(own.map(|(start, _)| *start));
         }
+        let is_open = lines
+            .get(head)
+            .is_some_and(|(_, line)| !line.ends_with(';'));
+        let body = lines.iter().skip(head + 1).take_while(|(_, line)| {
+            is_open
+                && (line.is_empty() || indent(line) > edge || !line.trim_start().starts_with('}'))
+        });
+        let fields = body.filter(|(_, line)| is_help(line));
+        found.extend(fields.map(|(start, _)| *start));
     }
-    found.into_iter()
+    found
 }
 
 /// Files that only tests use: `#[cfg(test)] mod name;`.
@@ -275,8 +339,9 @@ fn no_words_stand_outside_of_the_catalogue() {
     let (wrong, fewer) = compared(&now, &listed(&read(&list_path())));
     assert!(
         wrong.is_empty(),
-        "{wrong}Put the text into crates/bigjson-text/texts/ and use a strict door. For words \
-         that no user reads, write `// not a text: <reason>` on the line or above it."
+        "{wrong}Put the text into crates/bigjson-text/texts/ and use a strict door. For a \
+         string that no user reads, write `// not a text: <reason>` behind it, or alone on \
+         the line above its statement. An old door itself has no note: take the strict one."
     );
     for note in fewer {
         println!("{note}");
@@ -314,6 +379,110 @@ fn found_in(name: &str, code: &str) -> Vec<String> {
 }
 
 #[test]
+fn markup_gives_one_use_for_each_text() {
+    let code = "const MARKUP = `\n<header>\n  <button title=\"Add a file\" aria-label='Add'>Open… <kbd></kbd></button>\n\
+                \n  <p>\n    The disk\n    is full.</p>\n</header>`;\n";
+    let found = found_in("web/src/new.ts", code);
+    let place = |line: usize, text: &str| format!("web/src/new.ts:{line}: the words {text:?}");
+    assert_eq!(
+        found,
+        [
+            place(3, "Add a file"),
+            place(3, "Add"),
+            place(3, "Open…"),
+            place(6, "The disk\n    is full."),
+        ]
+    );
+    // One more in a file of the list raises its number.
+    let more = code.replace("</header>", "<button>Discard all</button></header>");
+    assert_eq!(found_in("web/src/new.ts", &more).len(), found.len() + 1);
+}
+
+#[test]
+fn a_note_frees_a_string_and_no_old_door() {
+    let note = "// not a text: a test";
+    for (name, code) in [
+        (
+            "web/src/new.ts",
+            format!("h('p', {{}}, data('$line')); {note}"),
+        ),
+        (
+            "web/src/new.ts",
+            format!("{note}\nh('p', {{}}, data(`${{a}}/${{b}}`));"),
+        ),
+        ("web/src/new.ts", format!("{note}\nf({{ title: 'x-1' }});")),
+        ("web/src/new.ts", format!("{note}\nel.append('$line');")),
+        // Where Biome puts a long one.
+        (
+            "web/src/new.ts",
+            format!("{note}\nconst a = document.querySelector(\n  'input, textarea, select',\n);"),
+        ),
+        (
+            "web/src/new.ts",
+            format!("{note}\nel.append(\n  h('p', {{}}),\n  '$line',\n);"),
+        ),
+        (
+            "crates/bigjson/src/new.rs",
+            format!("{note}\nText::data(format!(\"{{a}}/{{b}}\"));"),
+        ),
+        // An attribute, and a reason of two lines.
+        (
+            "crates/bigjson/src/new.rs",
+            format!(
+                "{note}\n// that goes on\n#[cfg(\n    unix\n)]\nconst A: &str = \"two words\";"
+            ),
+        ),
+    ] {
+        assert_eq!(found_in(name, &code), [""; 0], "{code}");
+        let without = code.replace(note, "//");
+        assert_eq!(found_in(name, &without).len(), 1, "{without}");
+    }
+    for (name, code) in [
+        (
+            "web/src/new.ts",
+            format!("import {{ h }} from './dom.ts'; {note}"),
+        ),
+        (
+            "web/src/new.ts",
+            format!("h('p', {{}}, words as never); {note}"),
+        ),
+        ("web/src/new.ts", format!("el.textContent = words; {note}")),
+        (
+            "web/src/new.ts",
+            format!("el.setAttribute('title', words); {note}"),
+        ),
+        (
+            "crates/bigjson/src/new.rs",
+            format!("println!(\"Hello\"); {note}"),
+        ),
+        (
+            "crates/bigjson/src/new.rs",
+            format!("anyhow::bail!(reason); {note}"),
+        ),
+        (
+            "crates/bigjson/src/new.rs",
+            format!("Failure::new(code, words); {note}"),
+        ),
+        // It ends with the statement, and does not go into a block.
+        (
+            "web/src/new.ts",
+            format!("{note}\nf('one two');\nf('three four');"),
+        ),
+        (
+            "web/src/new.ts",
+            format!("{note}\nfunction a() {{\n  f('one two');\n}}"),
+        ),
+        ("web/src/new.ts", format!("f(1); {note}\nf('one two');")),
+        (
+            "web/src/new.ts",
+            format!("{note}\nf(\n  () => {{\n    g('one two');\n  }},\n);"),
+        ),
+    ] {
+        assert_eq!(found_in(name, &code).len(), 1, "{code}");
+    }
+}
+
+#[test]
 fn each_known_way_round_is_seen() {
     let page = [
         "h('p', {}, data('Hello'));",
@@ -334,6 +503,20 @@ fn each_known_way_round_is_seen() {
         "session.tell('Hello');",
         "session.tell(name + ' saved');",
         "x.on('drop', () => tell('The file is gone'));",
+        "el.append(h('p', {}), 'Hello');",
+        "el.append(\n  'Hello',\n);",
+        "el.replaceWith(`Hello`);",
+        "throw new RequestError('no_space', 'Hello');",
+        "throw new Refusal(code, `Hello`);",
+        "throw new QueryError('Hello', span);",
+        "f('Pick a file');",
+        "f('a file');",
+        "f('one\\u00a0two');",
+        "el.innerHTML = MARKUP;",
+        "const a = `<button class=\"btn\">Hello</button>`;",
+        "const a = `<button title=\"Hello\"></button>`;",
+        "const a = '<input placeholder=\"Hello\">';",
+        "const a = `Hello<br>`;",
         "import { h } from './dom.ts';",
         "import { toast } from '../layers.ts';",
     ];
@@ -353,6 +536,11 @@ fn each_known_way_round_is_seen() {
         "/// Hello\n#[derive(Debug, clap::Parser)]\nstruct A {\n    a: bool,\n}",
         "#[derive(Debug, clap::Args)]\nstruct A {\n    /// Hello\n    a: bool,\n}",
         "#[derive(ValueEnum, Debug)]\nenum A {\n    /// Hello\n    A,\n}",
+        "/// Hello\n//\n// More.\n#[derive(clap::Parser)]\nstruct A {\n    a: bool,\n}",
+        "/// Hello\n#[command(\n    version\n)]\n#[derive(clap::Parser)]\nstruct A;",
+        "#[derive(clap::Parser)]\n/// Hello\nstruct A;",
+        "mod a {\n    #[derive(clap::Args)]\n    struct A {\n        /// Hello\n        a: bool,\n    }\n}",
+        "#[derive(clap::Args)]\nstruct A {\n    #[doc = \"Hello\"]\n    a: bool,\n}",
     ];
     let core = [
         "#[error(\"{0} is wrong\")]",
@@ -401,6 +589,34 @@ fn each_known_way_round_is_seen() {
         (
             "crates/bigjson/src/new.rs",
             "Failure::said(code, error.text()); say_problem(&terminal::PORT);",
+        ),
+        // The right way in the demo: a code, and a message of the catalogue.
+        (
+            "web/src/demo/new.ts",
+            "throw new RequestError('no_space', saving.noSpace(name));\n\
+             throw new Refusal('exists', files.exists(name));\nthrow new QueryError(queries.empty, span);",
+        ),
+        (
+            "web/src/new.ts",
+            "el.append(h('p', {}, files.gone), icon('close'));",
+        ),
+        // Markup without words, and a comparison.
+        (
+            "web/src/new.ts",
+            "const a = `<p class=\"two words\" title=\"${b}\">${c}&nbsp;</p><!-- not here -->`; f('a<b');",
+        ),
+        // Behind the type that clap makes stands another one.
+        (
+            "crates/bigjson/src/new.rs",
+            "#[derive(clap::Args)]\nstruct A {\n    a: bool,\n}\nstruct B {\n    /// Hello\n    b: bool,\n}",
+        ),
+        (
+            "crates/bigjson/src/new.rs",
+            "#[derive(clap::Args)]\nstruct A;\nstruct B {\n    /// Hello\n    b: bool,\n}",
+        ),
+        (
+            "crates/bigjson/src/new.rs",
+            "mod a {\n    #[derive(clap::Args)]\n    struct A {\n        a: bool,\n    }\n    struct B {\n        /// Hello\n        b: bool,\n    }\n}",
         ),
         // Another type with this name.
         (
