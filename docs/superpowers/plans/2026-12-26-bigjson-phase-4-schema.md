@@ -3092,17 +3092,14 @@ Nothing here stops the packages s1 and s2: question 1 is answered. The coordinat
 |---|---|---|
 | 1 | The spec names the crate `jsonschema` as the engine. The crate lists errors without a limit and has no cancelling: a pasted schema of 2 KB made it use all memory until the system ended the program. Its plain verdict is safe on this schema. It can be stopped only by a trick: a keyword of ours in every subschema that unwinds. That does not reach into one long keyword, leaves kinds, order and wording to be made by us, keeps the 45 % by which the download grows (4.6 to 6.7 MB) and does not help the demo server. May bigjson have an engine of its own (3 % larger), with that crate only in the tests to check it? | **Yes.** The trial agreed with the crate on 171,000 random schemas. The price: about 2,000 lines of our own to keep right |
 | 2 | May `jsonschema` with its 31 packages come into the lock file for the tests? Nothing of it is in the program. | **Yes**: without another opinion the engine would only be checked by itself |
+| 3 | A check looks at the records of the stage on the screen, not at those of a filter that only stands in the bar. Right? | **Yes**: the switch back to "Filter" brings that filter again. To check only filtered records, make the filter a stage |
+| 4 | A check cannot be a stage, so nobody can filter what breaks a schema, short of exporting it. Enough for 0.4? | **Yes** |
+| 5 | Is the schema that the user wrote kept in the session? It can hold names of fields and values. | **Yes**, as filters are. An inferred one is not kept but made again |
+| 6 | For `anyOf` and `oneOf` the row says only that no branch fits, not why each of them does not. Right? | **Yes**: the list would name things of which only one has to be mended |
+| 7 | A schema that says "draft-07" is read by the rules of 2020-12, and the drawer says so. Only a list in `items`, which means something else there, is refused with `#/items must be a schema`. Or should every other draft be refused? | **Read it**: most are the same in both |
+| 8 | Texts above 200 characters are not inferred as an `enum`. Right? | **Yes** |
+| 9 | Pressing a kind reads the file again, at the speed of a check. May the faster way wait for phase 5? | **Yes** |
+| 10 | `idn-email` and `idn-hostname` are not checked. Right? | **Yes**: they need large tables, and hardly anybody uses them |
+| 11 | Schemas share the 1 GiB that all open filters may take, so many large filters can keep a schema from opening. Right? | **Yes**: the message says what to close |
 
-**Still open.** The plan is built on the defaults.
-
-| # | Question | Default of this plan |
-|---|---|---|
-| 3 | A check looks at the records of the stage on the screen, not at those of a filter that only stands in the bar. Right? | Yes: the switch back to "Filter" brings that filter again. To check only filtered records, make the filter a stage |
-| 4 | A check cannot be a stage, so nobody can filter what breaks a schema, short of exporting it. Enough for 0.4? | Yes |
-| 5 | Is the schema that the user wrote kept in the session? It can hold names of fields and values. | Yes, as filters are. An inferred one is not kept but made again |
-| 6 | For `anyOf` and `oneOf` the row says only that no branch fits, not why each of them does not. Right? | Yes: the list would name things of which only one has to be mended |
-| 7 | A schema that says "draft-07" is read by the rules of 2020-12, and the drawer says so. Only a list in `items`, which means something else there, is refused with `#/items must be a schema`. Or should every other draft be refused? | Read it: most are the same in both |
-| 8 | Texts above 200 characters are not inferred as an `enum`. Right? | Yes |
-| 9 | Pressing a kind reads the file again, at the speed of a check. May the faster way wait for phase 5? | Yes |
-| 10 | `idn-email` and `idn-hostname` are not checked. Right? | Yes: they need large tables, and hardly anybody uses them |
-| 11 | Schemas share the 1 GiB that all open filters may take, so many large filters can keep a schema from opening. Right? | Yes: the message says what to close |
+No question is open.
