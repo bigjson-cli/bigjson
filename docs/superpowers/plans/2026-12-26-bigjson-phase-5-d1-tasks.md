@@ -71,3 +71,9 @@ Linux, 4 virtual cores, 15 GiB, normal release build.
 - [x] Break each guard once and see a test fail
 - [x] All checks of "Global Constraints", contract and end-to-end tests
 - [x] Push once, report
+
+## After the first review
+
+- [x] `unique` ends at once with the signal and when the units are used up: `unique_ends_with_the_signal`, `nothing_is_added_without_units`, `a_second_look_ends_with_the_units`, `a_table_that_grows_can_be_stopped`
+- [x] Texts that are chosen for their hash are not looked for at the same places: `chosen_items_are_found_as_fast_as_others`. Where a hash is looked for depends on random keys. The counted steps do not: `items_with_one_hash_keep_their_order`, `unique_is_as_before`
+- [x] An expression that is refused for its length is not guessed, and a class is measured in one go: `an_expression_that_is_too_long_is_not_guessed`, `a_long_class_is_measured_quickly`. For this `cond` exports `is_too_long`
