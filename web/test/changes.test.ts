@@ -155,6 +155,42 @@ it('without a change nothing is saved', async () => {
   expect(sent()).toEqual([]);
 });
 
+it('after the event of a change its number counts again', async () => {
+  const { changes, one, answer, updated, sent } = await show();
+  const added = changes.add(set('0'));
+  await answer('change.add', { seq: 1 });
+  await added;
+  updated(1, 1);
+  updated(2, 0); // another tab has taken it back
+  await changes.save(one);
+  expect(sent()).toEqual(['change.add']);
+});
+
+it('another tab begins a save while this one waits with its own', async () => {
+  const { changes, one, answer, progress, sent } = await show();
+  const added = changes.add(set('0'));
+  const saved = changes.save(one);
+  saved.catch(() => {});
+  progress(10);
+  await answer('change.add', { seq: 1 });
+  await added;
+  await expect(saved).rejects.toMatchObject({ code: 'saving' });
+  expect(sent()).toEqual(['change.add']);
+});
+
+it('the answer to a save of a file that was closed', async () => {
+  const { changes, session, one, two, backend, updated, answer } = await show();
+  updated(1, 1);
+  const saved = changes.save(one);
+  await until(() => backend.count('save') > 0);
+  backend.push({ ev: 'files.updated', files: [two.info] });
+  expect(session.files).toEqual([two]);
+  const moved = vi.spyOn(one, 'moveTo');
+  await answer('save', { file: one.info, identity: {}, anchors: [] });
+  await saved;
+  expect(moved).not.toHaveBeenCalled();
+});
+
 it('a change reaches the server once', async () => {
   const { changes, one, backend, answer, updated } = await show();
   const added = changes.add(set('0'), lineOf('0'));
@@ -301,11 +337,23 @@ it('the line of a change keeps its place once', async () => {
   updated(2, 2); // of another tab
   await settle();
   expect(pins()).toEqual([]);
+  // An event of another tab does not take the line of a change that is still on its way.
+  update.mockClear();
+  const second = changes.add(set('0'), pin);
+  updated(3, 3);
+  await settle();
+  update.mockClear();
+  await answer('change.add', { seq: 3 });
+  await second;
+  updated(4, 4);
+  expect(pins()).toEqual([pin]);
+  await settle();
+  update.mockClear();
   // One that was refused holds nothing.
   const refused = changes.add(set('0'), pin);
   await answer('change.add', failure('change_refused'));
   await refused;
-  updated(3, 3);
+  updated(5, 5);
   await settle();
   expect(pins()).toEqual([]);
 });
@@ -518,6 +566,12 @@ describe('the list', () => {
     await answer('change.list', listed(5, [inserted(3)]));
     await done;
     expect(one.pending).toBe(pending);
+  });
+  it('an empty page ends it', async () => {
+    const { changes, one, answers, backend } = await show();
+    answers['change.list'] = () => listed(4, [], 3);
+    await changes.list(one);
+    expect(backend.count('change.list')).toBe(1);
   });
   it('a server that stays behind is not asked without end', async () => {
     const { changes, one, updated, answers, backend } = await show();
@@ -919,6 +973,15 @@ describe('after a save each place is where it was', () => {
     place.anchor = { id: idAt(page, 200), line: 0, px: 7 };
     progress(100, { done: true, anchors: [anchorOf(viewId, [], idAt(page, 190))] });
     expect(place.anchor).toEqual({ id: idAt(page, 190), line: 0, px: 7 });
+  });
+  it('the line stays also when a question has told the server of it', async () => {
+    const page = await showAt200();
+    const { place, viewId, progress, tellFiles } = page;
+    await until(() => place.windows?.told === idAt(page, 200), 'the hint');
+    place.anchor = { id: idAt(page, 201), line: 0, px: 7 };
+    tellFiles(() => ({ pending: 2 }));
+    progress(100, { done: true, anchors: [anchorOf(viewId, [], idAt(page, 191))] });
+    expect(place.anchor).toEqual({ id: idAt(page, 191), line: 0, px: 7 });
   });
   it('a place without an anchor keeps its share', async () => {
     const page = await showAt200();
@@ -1390,6 +1453,20 @@ describe('saved while an editor is open', () => {
 });
 
 describe('a file that another tab has read again', () => {
+  it('the view on the screen is asked about last', async () => {
+    const { session, one, two, backend, tellFiles } = await show();
+    session.activate(two);
+    await until(() => Boolean(two.place.windows), 'the other view');
+    await settle();
+    const saved = { id: 'work', name: 'work', view: { places: [] }, missing: [], changed: [one.info.path] };
+    backend.push({ ev: 'session.updated', session: saved });
+    backend.sent.length = 0;
+    tellFiles(() => ({ pending: 0 }));
+    // The server looks first near the place that it was told last.
+    expect(backend.requests('view.hint').map(({ view }) => view)).toEqual([
+      ...[viewOf(one.place), viewOf(two.place)],
+    ]);
+  });
   it('while it was hidden', async () => {
     const page = await show();
     const { changes, session, one, two, backend, notices } = page;
