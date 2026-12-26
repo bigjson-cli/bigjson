@@ -52,7 +52,11 @@ fn wide(number: usize) -> String {
         let _ = match field % 4 {
             0 => write!(record, r#"{comma}"field_{field}":{value}"#),
             1 => write!(record, r#"{comma}"name_{field}":"text {value}""#),
-            2 => write!(record, r#"{comma}"flag_{field}":{}"#, value % 2 == 0),
+            2 => write!(
+                record,
+                r#"{comma}"flag_{field}":{}"#,
+                value.is_multiple_of(2)
+            ),
             _ => write!(record, r#"{comma}"ratio_{field}":{value}.25"#),
         };
     }
