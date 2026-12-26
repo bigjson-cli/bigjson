@@ -1,11 +1,13 @@
 // The top bar, the title of the tab, the empty screen, and whether the sidebar
 // is open.
 import { START_COMMAND } from './banner.ts';
-import { $, h, keyLabel } from './dom.ts';
-import { plural } from './format.ts';
+import { $, keyLabel } from './dom.ts';
+import { h, say, sayAs } from './doors.ts';
 import type { SessionInfo } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { lastUsed, STATES, switchTo } from './sessionspanel.ts';
+import { data } from './text.ts';
+import * as topBar from './texts/top_bar.ts';
 
 /** The empty screen offers so many sessions, the ones used last. */
 const GO_ON = 5;
@@ -24,7 +26,7 @@ function mountGoOn(session: Session, to: TopbarActions): void {
   const big = empty.querySelector('.big') as HTMLElement;
   const bigText = big.textContent;
   const goOn = $('go-on');
-  const all = h('button', { type: 'button', onclick: () => to.openSessions() }, 'All sessions…');
+  const all = h('button', { type: 'button', onclick: () => to.openSessions() }, topBar.allSessions);
   const rows = new Map<string, HTMLButtonElement>();
   let asked = 0;
 
@@ -46,15 +48,17 @@ function mountGoOn(session: Session, to: TopbarActions): void {
     const buttons = some.map((info) => {
       const button = row(info);
       const [name, count, used] = button.children as unknown as [HTMLElement, HTMLElement, HTMLElement];
-      name.textContent = info.name;
-      count.textContent = plural(info.files, 'file');
-      used.textContent = lastUsed(info.usedAt);
+      say(name, data(info.name));
+      say(count, topBar.sessionFiles(info.files));
+      // The words for the times and the states are those of the list of sessions.
+      say(used, data(lastUsed(info.usedAt)));
       button.disabled = info.state === 'elsewhere' || info.state === 'damaged';
-      button.title = STATES[info.state] === '' ? info.name : `${info.name}: ${STATES[info.state]}`;
+      const state = STATES[info.state];
+      sayAs(button, 'title', state === '' ? data(info.name) : topBar.sessionState(info.name, state));
       button.onclick = () => void switchTo(session, info);
       return button;
     });
-    const wanted = [h('h2', {}, 'Go on with'), ...buttons, all];
+    const wanted = [h('h2', {}, topBar.goOnWith), ...buttons, all];
     // Rows are changed, never made again, so that the focus stays on one.
     wanted.forEach((each, index) => {
       const at = goOn.children[index];
@@ -67,11 +71,14 @@ function mountGoOn(session: Session, to: TopbarActions): void {
   async function refresh(): Promise<void> {
     const { saved, files, client } = session;
     // The line that says what this is: it depends on the session.
-    big.textContent = !saved
-      ? bigText
-      : saved.missing.length > 0
-        ? 'None of the files of this session could be opened'
-        : `${saved.name} has no files yet`;
+    say(
+      big,
+      !saved
+        ? data(bigText ?? '') // the words of the page as it came
+        : saved.missing.length > 0
+          ? topBar.noneOpened
+          : topBar.noFiles(saved.name),
+    );
     if (saved || files.length > 0 || empty.hidden || client.state !== 'open') {
       asked += 1;
       goOn.hidden = true;
@@ -107,13 +114,18 @@ export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSi
     document.body.classList.toggle('no-file', !info);
     content.hidden = !info;
     empty.hidden = Boolean(info);
-    document.title = info ? `${info.name} · bigjson` : 'bigjson';
+    // What `document.title` writes, through a door.
+    const title =
+      document.querySelector('title') ?? document.head.appendChild(document.createElement('title'));
+    // not a text: the name of the product
+    const product = data('bigjson');
+    say(title, info ? topBar.tabTitle(info.name) : product);
     // A copy has another name than the file on disk, so the folder is cut at the separator.
     const path = info?.path ?? '';
-    dir.textContent = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
-    name.textContent = info?.name ?? '';
-    whole.title = path; // it is cut when there is no room
-    format.textContent = info?.kind.toUpperCase() ?? '';
+    say(dir, data(path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)));
+    say(name, data(info?.name ?? ''));
+    sayAs(whole, 'title', data(path)); // it is cut when there is no room
+    say(format, data(info?.kind.toUpperCase() ?? ''));
   }
 
   function setSidebar(open: boolean): void {
@@ -130,8 +142,10 @@ export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSi
   });
 
   $('toggle-theme').onclick = () => session.setTheme(session.theme === 'dark' ? 'light' : 'dark');
-  $('open-key').textContent = keyLabel('O');
-  $('empty-command').textContent = `${START_COMMAND} big.jsonl`;
+  // Not a text of this package: the names of the keys, which `keyLabel` of `dom.ts` puts together.
+  say($('open-key'), data(keyLabel('O')));
+  // not a text: a command, the same in every language
+  say($('empty-command'), data(`${START_COMMAND} big.jsonl`));
   session.on('files look place', showFile);
   mountGoOn(session, to);
 }

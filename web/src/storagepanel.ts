@@ -1,17 +1,20 @@
 // The dialog `Storage`: what sessions, indexes and copies take. UI reference 17.
 import { RequestError } from './client.ts';
-import { h, icon } from './dom.ts';
+import { icon } from './dom.ts';
+import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
 import { formatBytes } from './format.ts';
-import { type MenuItem, openDialog, openMenu, toast } from './layers.ts';
 import type { SessionId, SessionStorage, StorageGetAnswer, StorageKind } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { confirmDelete, STATES, switchTo } from './sessionspanel.ts';
+import { data, type Text, told } from './text.ts';
+import * as common from './texts/common.ts';
+import * as storage from './texts/storage.ts';
 
 /** The three things that can be cleared, with the words of their rows. */
-const KINDS: readonly (readonly [StorageKind, string])[] = [
-  ['unused', 'Indexes not used for 30 days'],
-  ['cache', 'Index cache of files without a session'],
-  ['copies', 'Copies outside of sessions'],
+const KINDS: readonly (readonly [StorageKind, Text])[] = [
+  ['unused', storage.unusedIndexes],
+  ['cache', storage.cacheWithoutSession],
+  ['copies', storage.copiesOutside],
 ];
 
 /** Nothing is written `–` in a row of a session. */
@@ -40,9 +43,9 @@ function showStorage(session: Session, ended: () => void): void {
   /** A question about one session is being prepared. */
   let isAsking = false;
 
-  const waiting = h('p.form-note', {}, 'Adding up…');
+  const waiting = h('p.form-note', {}, storage.addingUp);
   const total = h('span');
-  const head = h('h3', {}, h('span', {}, 'Sessions'), total);
+  const head = h('h3', {}, h('span', {}, storage.sessions), total);
   const list = h('div.storage-list');
   const outside = h('div.outside');
   const fields = h('p.storage-note');
@@ -53,16 +56,16 @@ function showStorage(session: Session, ended: () => void): void {
   const values = new Map<StorageKind, { value: HTMLElement; clear: HTMLButtonElement }>();
   for (const [kind, label] of KINDS) {
     const value = h('span');
-    const clear = h('button.btn', { type: 'button', onclick: () => ask(kind) }, 'Clear');
+    const clear = h('button.btn', { type: 'button', onclick: () => ask(kind) }, storage.clear);
     outside.append(h('span.label', {}, label), value, clear);
     values.set(kind, { value, clear });
   }
 
   const dialog = openDialog({
-    title: 'Storage',
+    title: storage.title,
     cls: 'wide',
     body: h('div.storage', {}, waiting, sizes, error),
-    actions: [{ label: 'Close', primary: true }],
+    actions: [{ label: common.close, primary: true }],
     onClose: () => {
       isClosed = true;
       stop();
@@ -75,7 +78,7 @@ function showStorage(session: Session, ended: () => void): void {
   let loadFailure = '';
   let actionFailure = '';
   const tell = () => {
-    error.textContent = actionFailure || loadFailure;
+    say(error, told(actionFailure || loadFailure));
     error.hidden = error.textContent === '';
   };
 
@@ -85,12 +88,12 @@ function showStorage(session: Session, ended: () => void): void {
       return;
     }
     const question = openDialog({
-      title: `Delete the copies (${formatBytes(answer?.copies ?? 0)})?`,
-      body: h('p', {}, 'Copies of dropped files are deleted. Your own files stay as they are.'),
+      title: storage.deleteCopiesTitle(answer?.copies ?? 0),
+      body: h('p', {}, storage.deleteCopiesWarning),
       actions: [
-        { label: 'Cancel' },
+        { label: common.cancel },
         {
-          label: 'Delete',
+          label: common.doDelete,
           primary: true,
           run: () => {
             // First, so that the focus is back on `Clear` when clearing takes it over.
@@ -116,7 +119,7 @@ function showStorage(session: Session, ended: () => void): void {
     showOutside();
     try {
       const freed = await session.clearStorage(kind);
-      toast(`Freed ${formatBytes(freed)}`);
+      toast(storage.freed(freed));
       // The row shows nothing at once; the sizes are read again after.
       if (answer) answer = { ...answer, [kind]: 0 };
     } catch (failure) {
@@ -134,8 +137,8 @@ function showStorage(session: Session, ended: () => void): void {
     for (const [kind, { value, clear: button }] of values) {
       const bytes = answer?.[kind] ?? 0;
       const isRunning = clearing.has(kind);
-      value.textContent = formatBytes(bytes);
-      button.textContent = isRunning ? 'Clearing…' : 'Clear';
+      say(value, data(formatBytes(bytes)));
+      say(button, isRunning ? storage.clearing : storage.clear);
       button.disabled = isRunning || bytes === 0;
     }
   }
@@ -163,15 +166,16 @@ function showStorage(session: Session, ended: () => void): void {
 
   function showMenu(row: Row): void {
     const { id, name, state } = row.info;
-    const remove: MenuItem = { label: 'Delete…', run: () => void askDelete(id) };
-    const items: MenuItem[] =
+    const remove: StrictItem = { label: storage.deleteSession, run: () => void askDelete(id) };
+    const items: StrictItem[] =
       state === 'damaged'
         ? [remove]
         : [
             {
-              label: 'Open',
+              label: storage.openSession,
               disabled: state === 'elsewhere',
-              ...(state === 'elsewhere' && { hint: STATES.elsewhere }),
+              // The words for the states are those of the list of sessions.
+              ...(state === 'elsewhere' && { hint: data(STATES.elsewhere) }),
               run: () => {
                 dialog.close();
                 void switchTo(session, { id, name });
@@ -179,7 +183,7 @@ function showStorage(session: Session, ended: () => void): void {
             },
             remove,
           ];
-    const menu = openMenu(row.more, items, { align: 'right', label: 'More' });
+    const menu = openMenu(row.more, items, { align: 'right', label: common.more });
     [...menu.el.querySelectorAll('.item')].at(-1)?.classList.add('danger');
   }
 
@@ -188,7 +192,7 @@ function showStorage(session: Session, ended: () => void): void {
     const [name, state, indexes, copies] = [part('name'), part('state'), part('indexes'), part('copies')];
     const more = h(
       'button.icon-btn.more',
-      { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
+      { type: 'button', 'aria-label': common.more, title: common.more, 'aria-haspopup': 'menu' },
       icon('more'),
     );
     const row: Row = {
@@ -212,19 +216,20 @@ function showStorage(session: Session, ended: () => void): void {
         const row = rows.get(info.id) ?? makeRow(info);
         rows.set(info.id, row);
         row.info = info;
-        row.name.textContent = info.name;
-        row.name.title = info.name;
-        row.state.textContent = STATES[info.state];
-        row.indexes.textContent = `indexes ${size(info.recordIndexes + info.fieldIndexes)}`;
-        row.copies.textContent = `copies ${size(info.copies)}`;
+        say(row.name, data(info.name));
+        sayAs(row.name, 'title', data(info.name));
+        // The words for the states are those of the list of sessions.
+        say(row.state, data(STATES[info.state]));
+        say(row.indexes, storage.rowIndexes(size(info.recordIndexes + info.fieldIndexes)));
+        say(row.copies, storage.rowCopies(size(info.copies)));
         // The open one can be neither opened nor deleted here.
         row.more.hidden = info.state === 'open';
         if (list.children[index] !== row.row) list.insertBefore(row.row, list.children[index] ?? null);
       });
     head.hidden = sessions.length === 0;
-    total.textContent = formatBytes(sessions.reduce((sum, each) => sum + totalOf(each), 0));
-    fields.textContent = `Indexes on fields: ${formatBytes(fieldIndexes)} of ${formatBytes(fieldIndexesMax)}`;
-    folder.textContent = `In ${path}`;
+    say(total, data(formatBytes(sessions.reduce((sum, each) => sum + totalOf(each), 0))));
+    say(fields, storage.fieldIndexes(fieldIndexesMax, fieldIndexes));
+    say(folder, storage.inFolder(path));
     showOutside();
   }
 

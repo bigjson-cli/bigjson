@@ -1,0 +1,30 @@
+# The top bar, the title of the tab and the empty screen.
+
+[all_sessions]
+kind = "action"
+text = "All sessions…"
+
+[session_state]
+kind = "label"
+where = "tooltip of a session on the empty screen"
+text = "{name}: {state}"
+
+[go_on_with]
+kind = "label"
+text = "Go on with"
+
+[none_opened]
+kind = "empty"
+text = "None of the files of this session could be opened"
+
+[no_files]
+kind = "empty"
+text = "{name} has no files yet"
+
+[tab_title]
+kind = "label"
+text = "{name} · bigjson"
+
+[session_files]
+kind = "status"
+text = "{count:file}"

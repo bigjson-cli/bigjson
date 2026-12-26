@@ -241,7 +241,10 @@ pub(crate) fn printable(text: &str) -> String {
 /// Ctrl+C, and what else asks a program to end.
 pub(crate) struct Interrupts {
     #[cfg(unix)]
-    signals: [tokio::signal::unix::Signal; 4],
+    signals: [tokio::signal::unix::Signal; 3],
+    /// The terminal closes. `None`: that is ignored.
+    #[cfg(unix)]
+    hangup: Option<tokio::signal::unix::Signal>,
     #[cfg(windows)]
     ctrl_c: tokio::signal::windows::CtrlC,
     #[cfg(windows)]
@@ -249,22 +252,40 @@ pub(crate) struct Interrupts {
 }
 
 impl Interrupts {
-    #[cfg(unix)]
+    /// Whether the program was started so that it goes on when its terminal closes, as
+    /// `nohup` does. To be asked before anything listens: that takes the place of what
+    /// `nohup` has set.
+    ///
+    /// Only Linux tells it without `unsafe`. Elsewhere the program ends with its terminal.
+    pub(crate) fn is_hangup_ignored() -> bool {
+        // The name of the program is in it, which can be any bytes.
+        cfg!(target_os = "linux")
+            && std::fs::read("/proc/self/status")
+                .is_ok_and(|facts| ignores_hangup(&String::from_utf8_lossy(&facts)))
+    }
+
     pub(crate) fn listen() -> io::Result<Self> {
+        Self::listen_to(true)
+    }
+
+    /// Without `hangup` nothing is changed about that signal: one that is ignored stays so.
+    #[cfg(unix)]
+    pub(crate) fn listen_to(hangup: bool) -> io::Result<Self> {
         use tokio::signal::unix::{SignalKind, signal};
         Ok(Self {
             signals: [
                 signal(SignalKind::interrupt())?,
                 signal(SignalKind::terminate())?,
-                signal(SignalKind::hangup())?,
                 // Ctrl+\ in a terminal.
                 signal(SignalKind::quit())?,
             ],
+            hangup: hangup.then(|| signal(SignalKind::hangup())).transpose()?,
         })
     }
 
+    /// Windows has no such signal.
     #[cfg(windows)]
-    pub(crate) fn listen() -> io::Result<Self> {
+    pub(crate) fn listen_to(_hangup: bool) -> io::Result<Self> {
         Ok(Self {
             ctrl_c: tokio::signal::windows::ctrl_c()?,
             ctrl_break: tokio::signal::windows::ctrl_break()?,
@@ -273,12 +294,18 @@ impl Interrupts {
 
     #[cfg(unix)]
     pub(crate) async fn next(&mut self) {
-        let [interrupt, terminate, hangup, quit] = &mut self.signals;
+        let [interrupt, terminate, quit] = &mut self.signals;
+        let hangup = async {
+            match &mut self.hangup {
+                Some(hangup) => hangup.recv().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = interrupt.recv() => {}
             _ = terminate.recv() => {}
-            _ = hangup.recv() => {}
             _ = quit.recv() => {}
+            _ = hangup => {}
         }
     }
 
@@ -289,6 +316,14 @@ impl Interrupts {
             _ = self.ctrl_break.recv() => {}
         }
     }
+}
+
+/// `facts` is `/proc/<id>/status`. Its line `SigIgn` has a bit for each signal that is
+/// ignored, in hexadecimal digits, and the lowest one is that of `SIGHUP`.
+fn ignores_hangup(facts: &str) -> bool {
+    let mask = facts.lines().find_map(|line| line.strip_prefix("SigIgn:"));
+    let mask = mask.and_then(|mask| u128::from_str_radix(mask.trim(), 16).ok());
+    mask.is_some_and(|mask| mask & 1 == 1)
 }
 
 #[cfg(test)]
@@ -322,6 +357,34 @@ pub(super) mod tests {
         assert_eq!(shown, "a\u{fffd}b.json was saved");
         let message = Text::data("\u{2068}a.json\u{2069} was saved");
         assert_eq!(printable(&for_terminal(&message)), "a.json was saved");
+    }
+
+    #[test]
+    fn an_ignored_hangup_is_seen() {
+        let facts = |mask: &str| {
+            format!(
+                "Name:\tSigIgn: 1\nSigQ:\t1/2\nSigBlk:\t0000000000000001\n\
+                 SigIgn:\t{mask}\nSigCgt:\t0000000000000001\n"
+            )
+        };
+        for (mask, is_ignored) in [
+            ("0000000000000000", false),
+            ("0000000000000001", true),
+            // `SIGPIPE`, as in every Rust program.
+            ("0000000000001000", false),
+            ("0000000000001001", true),
+            // `SIGINT` and `SIGQUIT`, as a shell sets them for `&`.
+            ("0000000000000006", false),
+            ("fffffffffffffffe", false),
+            ("ffffffffffffffff", true),
+            // Some processors have 128 signals.
+            ("80000000000000000000000000000001", true),
+            ("", false),
+            ("x", false),
+        ] {
+            assert_eq!(ignores_hangup(&facts(mask)), is_ignored, "{mask:?}");
+        }
+        assert!(!ignores_hangup(""));
     }
 
     #[test]
