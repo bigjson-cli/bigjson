@@ -26,8 +26,8 @@ All of it in a scratch copy of `main` at `81fe4fa`. Nothing of it is on a branch
 | `moved.mjs`, which shows a reviewer each text before and after | On these moves: 42 forms paired, 6 and 4 left on the two sides for a person. When two messages were exchanged on purpose, all tests of the pairing passed and only the table showed it: `empty line` was used in the line of `NotUtf8` |
 | The word checker on the 919 messages | 291 of them break a rule: 78 forbidden words, 65 full stops after one sentence, 12 missing ones, 159 small first letters. Many of the small letters are right (reasons behind a colon, explanations in the completion list), so these got rules of their own afterwards |
 | The word checker on the README and the log lines | 16 hits. They are listed with their number |
-| The test for words outside of the catalogue, on `main` with the texts of l1 moved | 1,628 uses in 120 files: page 765, demo 270, program 442, core 151. A "use" is an old door or a string that reads like words, so this is no number of texts. Every file of the inventory that has a text is in the list, but `format.ts` and `layers.ts` (units, `Close`), `addresses.rs` (a link) and `index.html` (the name) |
-| **Attacks** as in the review: 21 wrong uses in a new page file, 7 in a new Rust file | The test names all that hold words or a known door. **It does not see:** words in a variable (`const words = 'Hello'; el.append(words)`), a single word in the place of a message (`ofFile('Hello', …)`), an object of unknown type given to `h` |
+| The test for words outside of the catalogue, on `main` with the texts of l1 moved | 1,618 uses in 120 files: page 746, demo 275, program 443, core 154. A "use" is an old door or a string that reads like words, so this is no number of texts. Every file of the inventory that has a text is in the list, but `format.ts` and `layers.ts` (units, `Close`), `addresses.rs` (a link) and `index.html` (the name) |
+| **Attacks** as in the review: 21 wrong uses in a new page file, 7 in a new Rust file | The test names all that hold words or a known door. **It does not see:** words in a variable (`const words = 'Hello'; el.append(words)`), a single word in the place of a message (`ofFile('Hello', …)`, `tell(on ? 'Saved' : 'Failed')`), an object of unknown type given to `h` |
 | The approved wordings of the research (39 texts of the forty rows) and the 236 exact texts of phases 3 to 5, through the word checker | The 39 pass. Of the 236, 84 hits are left: 43 small first letters, which the new kind `part` allows; the others are the words that l0 changes, and code in examples |
 
 **What the trial and the review changed**
@@ -47,7 +47,7 @@ All of it in a scratch copy of `main` at `81fe4fa`. Nothing of it is on a branch
 ## Global Constraints
 
 - The design spec is the authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`. `docs/HANDOFF.md`, "Rules of the owner", binds every session.
-- **The owner's answers** to four further questions stand at the end of this plan. Those to section 10 of the research, all as recommended: American spelling; "record"; "key" and not "member"; 1 KB is 1,000 bytes; "Fits" and "Does not fit"; codes of the protocol keep their names; the demo differs only where it cannot do the same; log lines and README are checked for words and are not in the catalogue; `xtask` is outside; the crate `toml` for tests only; the strict list of words; l1 and l2 start now.
+- **The owner's answers** to the four further questions: the panel and the button of pending changes are both called `Changes`; 1 KB is 1,000 bytes and one decimal is kept below 100, so 64 MiB is `67.1 MB`; the owner reads the table of the new words of l6a before it is merged; the tab `Violations` is called `Does not fit`. Those to section 10 of the research, all as recommended: American spelling; "record"; "key" and not "member"; 1 KB is 1,000 bytes; "Fits" and "Does not fit"; codes of the protocol keep their names; the demo differs only where it cannot do the same; log lines and README are checked for words and are not in the catalogue; `xtask` is outside; the crate `toml` for tests only; the strict list of words; l1 and l2 start now.
 - **Packages never change the spec, a reference, a case file or another plan.** Such a change is a docs pull request of its own: l0 and l6d here.
 - New: `toml` 1 without its default features. No other crate and no npm package. Nobody but l1 changes a `Cargo.toml` for this plan.
 - **A move changes no word.** l3, l4 and l5 change where a text stands. l6a changes words.
@@ -88,14 +88,14 @@ All of it in a scratch copy of `main` at `81fe4fa`. Nothing of it is on a branch
 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
-| **l0** Words of phases 3 to 5 (docs) | the lines named in its section, in the plans of phases 3, 4, 5 and in the UI reference, sections 6, 7 and 11 | nothing | Opus: the packages of three phases copy these words | `claude/lang-l0-words` |
+| **l0** Words of phases 3 to 5 (docs) | the lines named in its section, in the plans of phases 3, 4, 5 and in the UI reference, sections 4, 6, 7, 9 and 11 | nothing | Opus: the packages of three phases copy these words | `claude/lang-l0-words` |
 | **l1** Catalogue | `TEXT/`, `TOOLS/` but the files of l2; `.cargo/config.toml`; root `Cargo.toml`, `Cargo.lock`, `CORE/Cargo.toml`, `PROG/Cargo.toml`; `web/biome.json`, `web/src/{text,doors,banner}.ts`, `web/src/texts/`, `web/test/{doors,texts-values}.test.ts`; `CORE/src/{error,scan}.rs`; `PROG/src/failure.rs`, `PROG/src/server/program.rs`, `PROG/src/{server,cli}.rs`, `PROG/src/browse/access.rs` (the lines of the patch) | `sa` and `a` of phase 5 | Opus: everybody builds on it | `claude/lang-l1-catalogue` |
 | **l2** Dictionary | `TEXT/{words.toml,plain.txt,old.txt,old-elsewhere.txt}`, `TOOLS/tests/words.rs`, `TOOLS/tests/support/words.rs`, new `docs/superpowers/specs/2026-12-26-bigjson-style-guide.md` | l1 | Opus: judgement about words | `claude/lang-l2-dictionary` |
-| **l3a** The two languages | `CORE/src/{record.rs,query.rs,fields.rs,fields/}`, `CORE/src/error.rs` (`IndexRefused`), `CORE/src/cond/{chain,columns,lexer,parser}.rs`, `CORE/src/cond/chain/`, `CORE/src/query/{columns,hint,lexer,parser}.rs`, `CORE/src/query/analysis/first.rs` | l1 | Sonnet, reviewed on Opus | `claude/lang-l3a-languages` |
+| **l3a** The two languages | `CORE/src/{record,query}.rs`, `CORE/src/cond/{chain,columns,lexer,parser}.rs`, `CORE/src/cond/chain/`, `CORE/src/query/{columns,hint,lexer,parser}.rs`, `CORE/src/query/analysis/first.rs` | l1 | Sonnet, reviewed on Opus | `claude/lang-l3a-languages` |
 | **l3b** Program, first half | `PROG/src/{browse/,cli.rs,folders.rs,pipe.rs,saved_sessions.rs,saved_sessions/,sources.rs,stages.rs}`, `PROG/src/server/{http,upload,download,addresses}.rs` | l1 | Sonnet, reviewed on Opus | `claude/lang-l3b-program` |
 | **l4a** Page, first half | `web/src/{backend,boot,conditions,drop,filterbar,marks,queryfield,stagebar,statusbar,storagepanel,suggestbar,topbar,viewbar}.ts` and their tests | l1 | Sonnet, reviewed on Opus | `claude/lang-l4a-page` |
-| **l5a** The query language in the demo | `web/src/demo/queries/` and its tests | l3a. Merged before v of phase 3 starts, or after v is merged | Sonnet, reviewed on Opus | `claude/lang-l5a-demo-queries` |
-| **l3c** Program and core, the rest; the launcher | `CORE/src/cond/{complete,number,pattern,value}.rs`, `CORE/src/query/analysis/complete.rs`, `CORE/src/{source,saved}.rs`, `CORE/src/profile/suggest.rs`, `CORE/src/save/{sink,target}.rs`; `PROG/src/{export,failure,files,prefs,server}.rs`, `PROG/src/export/command.rs`, `PROG/src/files/{conditions,hub,indexes,restore,switch}.rs`, `PROG/src/server/{program,work}.rs`, `PROG/src/session/{chain,export,message,requests,saved,stages,switch,tab}.rs`; `npm/launcher/`, `npm/test/{launcher,smoke}.test.mjs`, `xtask/src/npm/assemble.rs`, `xtask/tests/npm.rs` | l3a, l3b; each file when its owner in phases 3 and 5 is merged (d1 of phase 5 for both `complete.rs` and `cond/{pattern,number,value}.rs`) | Sonnet, reviewed on Opus | `claude/lang-l3c-program` |
+| **l5a** The query language in the demo | `web/src/demo/queries/` and its tests | l3a; pull request 124, which changes three files there. Merged before v of phase 3 starts, or after v is merged | Sonnet, reviewed on Opus | `claude/lang-l5a-demo-queries` |
+| **l3c** Program and core, the rest; the launcher | `CORE/src/cond/{complete,number,pattern,value}.rs`, `CORE/src/query/analysis/complete.rs`, `CORE/src/{source,saved}.rs`, `CORE/src/{fields.rs,fields/}` but `fields/test_support.rs`, `CORE/src/error.rs` (`IndexRefused`), `CORE/src/profile/suggest.rs`, `CORE/src/save/{sink,target}.rs`; `PROG/src/{export,failure,files,prefs,server}.rs`, `PROG/src/export/command.rs`, `PROG/src/files/{conditions,hub,indexes,restore,switch}.rs`, `PROG/src/server/{program,work}.rs`, `PROG/src/session/{chain,export,message,requests,saved,stages,switch,tab}.rs`; `npm/launcher/`, `npm/test/{launcher,smoke}.test.mjs`, `xtask/src/npm/assemble.rs`, `xtask/tests/npm.rs` | l3a, l3b; each file when its owner in phases 3 and 5 is merged (d1 of phase 5 for both `complete.rs` and `cond/{pattern,number,value}.rs`; s1 of phase 3 for `CORE/src/error.rs`) | Sonnet, reviewed on Opus | `claude/lang-l3c-program` |
 | **l4b** Page, the rest, in three rounds | round 1: `web/src/{client,files,format,paths,session,stages}.ts`; round 2: `web/index.html`, `web/src/{completion,dataview,dom,help,layers,layout,lines,panels,render,rowactions,scrollbar,scroller,stagespanel}.ts`; round 3: `web/src/{bulk,indexpanel,openfiles,sessionspanel,sidebar}.ts` | l4a; round 1: w of phase 3; round 2: h, m of phase 3 and h1, h2 of phase 5; round 3: i, k of phase 3 | Sonnet, reviewed on Opus | `claude/lang-l4b-page-1`, `-2`, `-3` |
 | **l5b** Demo, the rest; the contract | the rest of `web/src/demo/`; `web/contract/{contract.test,servers}.ts` | l3c, l5a; v of phase 3 | Opus: it decides which of two sentences is right | `claude/lang-l5b-demo` |
 | **l6a** New words | `TEXT/texts/` and what is written from it, `TEXT/{old.txt,old-elsewhere.txt}`, tests that hold old words | l2, l3c, l4b, l5b | Opus: it changes what every user reads | `claude/lang-l6a-words` |
@@ -103,7 +103,7 @@ All of it in a scratch copy of `main` at `81fe4fa`. Nothing of it is on a branch
 | **l6b** Sizes, and code that reads a sentence | `TEXT/src/format.rs`, `TEXT/tests/values.json`, `web/src/format.ts`; `PROG/src/server.rs`, `PROG/src/files/switch.rs`, `CORE/src/fields/room.rs`, `web/src/{indexpanel,sessionspanel}.ts`, `web/src/demo/query.ts` | l6a | Opus | `claude/lang-l6b-sizes` |
 | **l7** Closing | `web/src/{dom,layers,doors}.ts`, `PROG/src/failure.rs`, `PROG/src/server/program.rs`, `TOOLS/tests/doors.rs`, `TEXT/{old.txt,old-elsewhere.txt,not-moved.txt}` | l6b; phase 4; part two of phase 5 but its `q`, `r`, `z` | Opus | `claude/lang-l7-close` |
 
-**Every file with a text has an owner** (by script, over Appendix E of the research without its log lines): l1 46 texts, l3a 93, l3b 169, l3c 186, l4a 193, l4b 36, 194 and 268, l5a 85, l5b 129: together 1,399. Eleven more rows of Appendix E in `files/{watch,passes,profiles,track}.rs`, `session.rs` and `session/storage.rs` are log lines. They stay where they are (question 8 of the research).
+**Every file with a text has an owner** (by script, over Appendix E of the research without its log lines): l1 46 texts, l3a 89, l3b 169, l3c 190, l4a 193, l4b 36, 194 and 268, l5a 85, l5b 129: together 1,399. Eleven more rows of Appendix E in `files/{watch,passes,profiles,track}.rs`, `session.rs` and `session/storage.rs` are log lines. They stay where they are (question 8 of the research). `CORE/src/scan.rs` belongs to l1; after it no package of this plan changes the file. `CORE/src/fields/test_support.rs` belongs to c1 of phase 5; it has no text, and no package of this plan changes it.
 
 ```text
 NOW            l0  words of phases 3 to 5 (docs)
@@ -112,7 +112,7 @@ a of p5     -> l1  catalogue  -> l2  dictionary (after pull request 124)
                 +--> s1 of phase 3 --> s2 --> all of phase 3
                 +--> i2 of phase 5
                 |
-                +--> l3a  languages  --> l5a  demo, queries (before v of phase 3)
+                +--> l3a  languages  --> l5a  demo, queries (after pull request 124, before v of phase 3)
                 +--> l3b  program
                 +--> l4a  page
    when the owners are merged:
@@ -145,11 +145,13 @@ a of p5     -> l1  catalogue  -> l2  dictionary (after pull request 124)
 | `Refused` in `overlay/changes.rs` | `#[error("…")]` at nine entries, and `#[error(transparent)] File(Error)` | the messages in `texts/editing.toml`; `fn text(&self) -> Text`; one `#[error("{}", self.text())]` at the enum. For `File` it gives `error.text()` of the core |
 | the three new entries of `CORE/src/error.rs`: `TooLittleSpace`, `CannotReplace`, `Locked` | `#[error("…")]`; `CannotReplace` has `reason: String` | a line in `Error::text` with a message of `saving`; `CannotReplace` has `reason: Text` |
 | `refused` in `PROG/src/files/pending.rs` | `Failure::new(code, refused.to_string())` | `Failure::said(code, refused.text())` |
-| `may_be_dropped`, `saving` in the same file | `Failure::new(code, "…")` | `Failure::said(code, editing::…)` |
+| `reason_in` in `PROG/src/files/switch.rs` | `return busy(&names)` | `return Some(Failure::said(ErrorCode::Busy, question))`, because `question_for` gives a `Text` now |
+| `may_be_dropped`, `saving` in `PROG/src/files/pending.rs` | `Failure::new(code, "…")` | `Failure::said(code, editing::…)` |
 | `question_for` in the same file | a `String` from three `format!` | a `Text` from two messages: `{file} has pending changes. Discard them and switch?`, and one with `one` and `other` for the other files |
 | the stubs of s2 | labels of the new buttons and the group "Edit" of the keys | `texts/pending.toml`, `texts/bulk_edit.toml`, `texts/help_dialog.toml`, through `./doors.ts` |
 
 - **i2 of phase 5 and l1** both change `PROG/src/server/program.rs`: l1 first, then i2, then q of phase 3. The second keeps `say_problem`.
+- **For the coordinator, just before l1 is merged:** let l1 merge `main`, delete `not-moved.txt`, run `cargo not-moved` and commit. Nothing else is merged between this and l1.
 - **If l1 is late.** s1 waits for one day after `sa`, `a` and pull request 120 are merged, or until l1 has had a second "no" from its review. Then s1 starts under the page "Before l1". In that case l1 has one more task: merge `main`, move the text files of s1 into `editing.toml` and `saving.toml`, and let cargo make the lock file again.
 - **Packages that are at work when l1 is merged** (d1, f, i1, i2 of phase 5, open pull requests): merge `main`, run `cargo texts`, and move your **new** texts into your area. You do not move old ones.
 
@@ -218,7 +220,7 @@ One file, one owner at a time. A package that needs a message of another area us
 | `schema` | bar, drawer, errors of a schema | s2, then f1 of phase 4 |
 | `schema_reasons` | what is wrong with a value | a2 of phase 4 |
 | `reader` | what is said for screen readers when the line moves | h1, h2 of phase 5 |
-| `filters`, `queries`, `sessions`, `stages`, `exporting`, `indexes`, `copies` | errors and texts of today | l3a (`filters`, `queries`), l3b, then l3c |
+| `filters`, `queries`, `sessions`, `stages`, `exporting`, `indexes`, `copies` | errors and texts of today | l3a (`filters`, `queries`), l3b, then l3c (`indexes` is l3c's alone) |
 | `common`, `filter_bar`, `status_bar`, `storage`, `suggestions`, `top_bar`, `dropping`, `help_dialog`, `records`, `layout`, `sidebar`, `session_dialogs`, `index_panel`, `export_dialog` | the page of today | l4a, l4b |
 | `demo` | what only the demo says | l5b |
 
@@ -309,7 +311,7 @@ impl JsonFault {
 }
 ```
 
-`Failure::said(code, error.text())` takes it. This was compiled for the two whole enums `JsonFault` and `Error`, with `From<Error> for Failure` through `said`. The tests of both pass. An entry with words that are not ours gives them to a message (`cannot_be_read(error)`). `Error::IndexRefused` still has a `String` from makers that l3a moves; until then its text goes through `Text::data`, with a comment that says so.
+`Failure::said(code, error.text())` takes it. This was compiled for the two whole enums `JsonFault` and `Error`, with `From<Error> for Failure` through `said`. The tests of both pass. An entry with words that are not ours gives them to a message (`cannot_be_read(error)`). `Error::IndexRefused` still has a `String` from makers that l3c moves; until then its text goes through `Text::data`, with a comment that says so.
 
 ### Patches in files that exist (l1)
 
@@ -373,7 +375,7 @@ index 91b416a..3e70d46 100644
  rayon.workspace = true
  regex.workspace = true
 diff --git a/crates/bigjson-core/src/error.rs b/crates/bigjson-core/src/error.rs
-index 2f3a756..bc2b836 100644
+index 2f3a756..e46566c 100644
 --- a/crates/bigjson-core/src/error.rs
 +++ b/crates/bigjson-core/src/error.rs
 @@ -3,6 +3,8 @@
@@ -492,7 +494,7 @@ index 2f3a756..bc2b836 100644
 +            Self::Exists { path } => files::exists(path.display()),
 +            Self::NoSpace { path } => files::no_space(path.display()),
 +            Self::Write { path, reason } => files::cannot_be_written(path.display(), reason),
-+            // Its makers give a sentence as a `String` until l3a has moved them.
++            // Its makers give a sentence as a `String` until l3c has moved them.
 +            Self::IndexRefused { reason } => Text::data(reason),
 +            Self::Fault => files::FAULT.clone(),
 +        }
@@ -1516,28 +1518,41 @@ const code = changed.filter(isCode).map((file) => [file, at('HEAD', file).split(
 function uses(id) {
   const [area, name] = id.split('.');
   const camel = name.replace(/_(\w)/g, (_, first) => first.toUpperCase());
-  const rust = new RegExp(`\\b${area}::(?:${name}|${name.toUpperCase()})\\b`);
-  const page = new RegExp(`\\b\\w+\\.${camel}\\b`);
-  const imports = new RegExp(`/texts/${area}\\.ts'`);
   return code.flatMap(([file, lines]) => {
+    const whole = lines.join('\n');
     const isPage = file.endsWith('.ts');
-    if (isPage && !lines.some((line) => imports.test(line))) return [];
-    return lines.flatMap((line, at) => ((isPage ? page : rust).test(line) ? [`${file}:${at + 1}`] : []));
+    // The area can have another name in this file.
+    const known = isPage
+      ? [...whole.matchAll(new RegExp(`import \\* as (\\w+) from '[^']*/texts/${area}\\.ts'`, 'g'))]
+      : [...whole.matchAll(new RegExp(`\\b${area} as (\\w+)`, 'g')), [area, area]];
+    if (known.length === 0) return [];
+    const names = known.map((match) => match[1]).join('|');
+    const use = isPage
+      ? new RegExp(`\\b(?:${names})\\.${camel}\\b`)
+      : new RegExp(`\\b(?:${names})::(?:${name}|${name.toUpperCase()})\\b`);
+    return lines.flatMap((line, at) => (use.test(line) ? [`${file}:${at + 1}`] : []));
   });
 }
 
 const pairs = made.filter(({ text }) => gone.has(text));
 console.log(`${pairs.length} forms have the same words as before.\n`);
 console.log('| Stood in | Words | Message | Used in |\n|---|---|---|---|');
+const unused = [];
 for (const { id, text } of pairs) {
   const words = text.replaceAll('|', '\\|');
-  console.log(`| ${gone.get(text).join(' ')} | ${words} | ${id} | ${uses(id).join(' ') || 'nowhere'} |`);
+  const places = uses(id).join(' ');
+  if (places === '') unused.push(id);
+  console.log(`| ${gone.get(text).join(' ')} | ${words} | ${id} | ${places || 'nowhere'} |`);
 }
 const paired = new Set(pairs.map(({ text }) => text));
 const alone = made.filter(({ text }) => !gone.has(text)).map(({ id, text }) => `  ${id}: ${text}`);
 const left = [...gone].filter(([text]) => !paired.has(text)).map(([text, places]) => `  ${text}   (${places.join(' ')})`);
 if (alone.length > 0) console.log(`\nIn the catalogue, and no string like it is gone:\n${alone.join('\n')}`);
 if (left.length > 0) console.log(`\nGone from the code, and not in the catalogue:\n${left.join('\n')}`);
+if (unused.length > 0) {
+  console.error(`\nNo use was found of: ${unused.join(', ')}. Without it an exchange cannot be seen.`);
+  process.exitCode = 1;
+}
 ````
 
 **File: `crates/bigjson-text-tools/tests/support/mod.rs`**
@@ -1905,6 +1920,9 @@ pub fn without_tests(code: &str, is_rust: bool) -> &str {
     code
 }
 
+/// A string right behind one of these holds names, and no words.
+const NAMES: [&str; 5] = [".on(", "class: ", "cls: ", "className = ", "h("];
+
 struct Reader<'a> {
     code: &'a str,
     at: usize,
@@ -1943,6 +1961,19 @@ impl Reader<'_> {
                 let close = if word.ends_with('[') { ']' } else { ')' };
                 self.read(Some(close), true);
                 self.before = ')';
+                continue;
+            }
+            if !self.is_rust
+                && let Some(word) = NAMES.iter().find(|word| self.starts_word(word))
+            {
+                // The topics of `.on(`, or the names of classes, but not what follows.
+                self.at += word.len();
+                if word.ends_with('(') && until == Some(')') {
+                    depth += 1;
+                }
+                let first = self.rest().chars().next().unwrap_or(' ');
+                self.string(first, true);
+                self.before = '"';
                 continue;
             }
             if self.string(sign, is_skipped) {
@@ -2098,7 +2129,7 @@ fn places(text: &str) -> String {
 }
 
 /// Whether it reads like words for a person: two words with a blank between them, or a
-/// word beside a place.
+/// word beside a place, or a word with a blank at its border: a piece of a sentence.
 pub fn is_prose(text: &str) -> bool {
     let words: Vec<&str> = text.split(' ').collect();
     let is_word = |word: &str| {
@@ -2108,11 +2139,13 @@ pub fn is_prose(text: &str) -> bool {
                 .chars()
                 .all(|c| c.is_alphabetic() || c == '\'' || c == '-')
     };
-    words.windows(2).any(|pair| {
-        let is_place = |word: &str| word.contains("{}");
-        (is_word(pair[0]) && (is_word(pair[1]) || is_place(pair[1])))
-            || (is_place(pair[0]) && is_word(pair[1]))
-    })
+    let is_piece = text != text.trim() && words.iter().any(|word| is_word(word));
+    is_piece
+        || words.windows(2).any(|pair| {
+            let is_place = |word: &str| word.contains("{}");
+            (is_word(pair[0]) && (is_word(pair[1]) || is_place(pair[1])))
+                || (is_place(pair[0]) && is_word(pair[1]))
+        })
 }
 ````
 
@@ -2717,6 +2750,8 @@ fn words_are_told_from_code() {
                 f(`${n === 1 ? 'was it' : g} records`, 'btn primary', \"a-b\"); throw new Error('no user here');";
     let found = words(page, false);
     assert_eq!(found, ["one two", "was it", "{} records", "btn primary"]);
+    let page = "s.on('changes files', () => tell(name + ' saved')); f({ class: 'btn primary', label: 'Two words' });";
+    assert_eq!(words(page, false), [" saved", "Two words"]);
 }
 
 /// Writes the numbers of now, and never a higher one or a new file.
@@ -3462,15 +3497,25 @@ fn every_text_keeps_to_the_dictionary() {
     );
 }
 
+/// The list only holds what it has to: an id of the catalogue that breaks a rule.
 #[test]
 fn an_old_text_is_a_text() {
-    let ids: BTreeSet<String> = catalogue()
-        .messages
-        .iter()
-        .map(support::Message::id)
-        .collect();
-    let gone: Vec<String> = old().into_iter().filter(|id| !ids.contains(id)).collect();
-    assert!(gone.is_empty(), "take these out of old.txt: {gone:?}");
+    let words = Words::load();
+    let messages = catalogue().messages;
+    let breaks_a_rule = |id: &String| {
+        let message = messages.iter().find(|message| message.id() == *id);
+        message.is_some_and(|message| {
+            !style(message).is_empty()
+                || bare(message).iter().any(|form| {
+                    !words
+                        .forbidden(&message.area, &message.kind, form)
+                        .is_empty()
+                        || !words.unknown(form).is_empty()
+                })
+        })
+    };
+    let wrong: Vec<String> = old().into_iter().filter(|id| !breaks_a_rule(id)).collect();
+    assert!(wrong.is_empty(), "take these out of old.txt: {wrong:?}");
 }
 
 #[test]
@@ -3572,7 +3617,7 @@ fn sources(folder: &Path) -> Vec<(String, String)> {
 }
 ````
 
-`TEXT/plain.txt` has 637 words, each on a line of its own, below one line that begins with `#`, sorted. They are the words that the texts of today, the approved wordings and the exact texts of phases 3 to 5 use and that are neither in the dictionary nor forbidden:
+`TEXT/plain.txt` has 637 words, sorted, each on a line of its own, below one line that begins with `#`. Here they stand in rows to save space, so split them at the blanks. They are the words that the texts of today, the approved wordings and the exact texts of phases 3 to 5 use and that are neither in the dictionary nor forbidden:
 
 ```text
 about above absent accept access actions actual add added adding addr address affected after ago all allow
@@ -3620,7 +3665,6 @@ zero
 
 ```text
 banners.changed
-banners.deleted
 banners.file_empty
 banners.list_empty
 banners.object_empty
@@ -3676,15 +3720,16 @@ terminal.nothing_piped
 | | 2772 | `N with violations · P%`, `N match · P%` | `1 record does not fit · P%` / `N records do not fit · P%`, `1 record fits · P%` / `N records fit · P%` |
 | | 2773 | `N with violations · P% · counted in S s`, `N too large to test` | `N records do not fit · P% · counted in S s`, `N untested` |
 | | 39, 214 | "too large to test" as what the status bar says | "untested" |
+| | 214 | "is under neither Violations nor Matches" | "is under neither `Does not fit` nor `Fits`" |
 | | 2854 | `No record breaks the schema` | `Every record fits the schema` |
 | | 2859 | `Records that break the schema` | `Records that do not fit the schema` |
 | | 3019, 3062, 3083 | quotes from the spec and proposals for it | stay; the new words stand in "Points about the spec" below |
 | plan of phase 5 | 298, 1020 | `Record 41, closed, 14 keys`, `Record 41, open, 14 keys` | `Record 41, folded, 14 keys`, `Record 41, unfolded, 14 keys` |
-| UI reference, 6 | 314, 790 | `No record breaks the schema` | `Every record fits the schema` |
+| UI reference, 4, 6, 9, 11 | 314, 790 | `No record breaks the schema` | `Every record fits the schema` |
 | | 470, 800 | `Violations` / `Matches`, the buttons | `Does not fit` / `Fits` |
 | | 472, 707, 800 | `with violations` | as in the plan of phase 4 |
-| | 504, 507 | the tab `Violations` of the drawer | `Does not fit` |
-| UI reference, 7 | 590, 796 | the button `Review` | `Changes` |
+| | 504, 507, 800 | the tab `Violations` of the drawer; in 800 the word stands once, for the button and the tab | `Does not fit` |
+| UI reference, 7, 11 | 590, 796 | the button `Review` | `Changes` |
 | | 567, 806 | `… Revert it in Review` | `… Revert it in Changes` |
 | | 598, 796 | `This drops N pending change(s) to FILE.` | `This discards N pending changes to FILE.`, with both forms |
 
@@ -3698,8 +3743,8 @@ The words of the protocol (`"violations"`, `"matches"`, `violations`) and the na
 
 **Done when** `git diff --word-diff` shows words of the table and nothing else, and these find nothing, in the three plans of phases 3, 4 and 5 and in the UI reference alone:
 
-- `git grep -nE "Drop them|Drop changes|member with this name|new member needs|again to quit|This drops|No record breaks|Records that break" -- <the four files>`
-- `git grep -nE '`Review`|in Review|>Review<|\*\*Violations tab' -- <the plan of phase 3> <the UI reference>`
+- `git grep -nE "Drop them|Drop changes|member with this name|new member needs|again to quit|This drops|No record breaks|Records that break|Revert it in Review" -- <the four files>`
+- `git grep -nE '`Review`|in Review|>Review<|`Violations`|\*\*Violations tab' -- <the plan of phase 3> <the UI reference>`
 - `git grep -n "with violations" -- <the plan of phase 4> <the UI reference>`, but for the lines that quote the spec.
 
 **Model:** Opus. **Needs:** nothing. **Branch:** `claude/lang-l0-words`. Commit: `docs: use the words of the dictionary in phases 3 to 5`.
@@ -3746,9 +3791,9 @@ For the new tests, the functions of `support/mod.rs` that `panic!` get an inner 
 |---|---|---|
 | `a text of the catalogue goes through the doors` (there) | element, tooltip, `say`, `sayAs` | the words |
 | `other words do not compile` (there) | fourteen wrong uses, also `innerText`, `ariaLabel`, `aria-description`, `value` | fourteen errors that `@ts-expect-error` expects |
-| `words_are_told_from_code` (there) | Rust and TypeScript with comments, lifetimes, characters, raw strings, patterns, templates inside of templates, log macros, attributes, a note with and without a reason | the strings that read like words, and no other |
+| `words_are_told_from_code` (there) | Rust and TypeScript with comments, lifetimes, characters, raw strings, patterns, templates inside of templates, log macros, attributes, a note with and without a reason; a word with a blank at its border (`tell(name + ' saved')`); the name of an event and of a class (`.on('two words', …)`, `class: 'two words'`) | the strings that read like words, and no other. Only the first argument of `.on(` and the value of `class:` are left out: words in what follows are found |
 | `no_words_stand_outside_of_the_catalogue` (there) | the list; a string of words more in a listed file; a new file with each attack below; one use fewer | passes; fails with the numbers; fails and names file, line and what it found; passes with a note |
-| `each_known_way_round_is_seen` (new) | page: `data('Hello')`, `told('Hello')`, `as never`, `textContent =` and `+=`, `append('…')`, `setAttribute('title', …)`, `ariaLabel =`, `insertAdjacentText`, `insertAdjacentHTML`, `Object.assign(el, { title: 'Hello' })`, `createTextNode`, `setCustomValidity`, `alert`, `session.tell('Hello')`. Rust: `Text::data("Hello")`, `Text::data(format!(…))`, `Failure { … }`, `#[error("{0} is wrong")]`, `writeln!(any, "Hello there")`, `println!`, `help = "Hello"`, `bail!`, a `///` comment of a clap field | each is named |
+| `each_known_way_round_is_seen` (new) | page: `data('Hello')`, `told('Hello')`, `as never`, `textContent =` and `+=`, `append('…')`, `setAttribute('title', …)`, `ariaLabel =`, `insertAdjacentText`, `insertAdjacentHTML`, `Object.assign(el, { title: 'Hello' })`, `createTextNode`, `setCustomValidity`, `alert`, `session.tell('Hello')`, `tell(name + ' saved')`, `x.on('drop', () => tell('The file is gone'))`. Rust: `Text::data("Hello")`, `Text::data(format!(…))`, `Failure { … }`, `#[error("{0} is wrong")]`, `writeln!(any, "Hello there")`, `println!`, `help = "Hello"`, `bail!`, a `///` comment of a clap field | each is named |
 | `the_list_never_grows` (new) | `write_the_files_that_have_not_moved` with more uses than listed, and with a new file | the old number stays; the file does not come in |
 | `a_name_held_apart_is_clean_in_the_terminal` (new, in `program.rs`) | a message with `{name:apart}` through `say_problem` | the name without U+2068, U+2069 and `�` |
 
@@ -3758,7 +3803,7 @@ For the new tests, the functions of `support/mod.rs` that `panic!` get an inner 
 
 - [ ] Commit `refactor: take the first texts from the catalogue`
 
-*Task 4: `moved.mjs`* with a test beside it (`node --test`), in a small repository that the test makes: a text that moved; one whose last letter changed; a plural; two messages that were exchanged (the table shows it); a file that moved.
+*Task 4: `moved.mjs`* with a test beside it (`node --test`), in a small repository that the test makes: a text that moved; one whose last letter changed; a plural; two messages that were exchanged (the table shows it); a file that moved; an area that is imported under another name (`use bigjson_text::{json as reasons}`, `import * as words from './texts/banners.ts'`): the row has the place; a message that no code uses: the row says `nowhere`, the message is named, and the exit code is 1.
 
 - [ ] Commit `chore: show that a move changes no word`
 
@@ -3767,7 +3812,7 @@ For the new tests, the functions of `support/mod.rs` that `panic!` get an inner 
 **Pitfalls**
 
 - `#[rustfmt::skip]` stands at `mod areas;`, or `cargo fmt --check` fails on the generated files. It does not reach the crate from another place.
-- `not-moved.txt` is made by `cargo not-moved` when it is not there. Make it once, on the `main` of the day, after the move of task 3.
+- `not-moved.txt` is made by `cargo not-moved` when it is not there. Make it after the move of task 3. **It can be out of date on the day of the merge,** because other packages change the same files. So the last step just before l1 is merged: merge `main`, delete `crates/bigjson-text/not-moved.txt`, run `cargo not-moved`, look at `git diff` of the list, commit `chore: count the texts that have not moved`, and run the checks again.
 - The page's `h` sets a property when the element has it. `textContent` and `innerHTML` are therefore forbidden in the strict `h`.
 - `cargo texts` runs only the ignored test. A generated file is stale in the same run and right in the next.
 - `Cargo.lock`: take that of the newest `main` and let cargo add the rest.
@@ -3800,7 +3845,7 @@ For the new tests, the functions of `support/mod.rs` that `panic!` get an inner 
 |---|---|---|
 | `every_text_keeps_to_the_dictionary` (there) | the catalogue; a message with "Cancelled"; one with a word that nobody knows | passes; fails with the id, the word and what to say; fails with `is not known` |
 | `the_plain_words_are_sorted_and_not_forbidden` (there) | a word twice; "colour" in the list | fails |
-| `an_old_text_is_a_text` (there) | an id that is gone | fails and names it |
+| `an_old_text_is_a_text` (there) | an id that is gone; an id of a text that breaks no rule | fails and names it, both times |
 | `the_readme_and_the_log_have_no_forbidden_word` (there) | one more "condition" in the README; one more `could not` in a `warn!` | fails with the new number |
 | `each_word_not_to_use_is_held` (there) | the column `not`; a word of it put into `plain.txt` with no rule and no reason | passes; fails and names term and word |
 | `each_rule_finds_its_word` (new) | one sentence for each of the 29 rules, and one that must pass: `Cancel` as an `action`, "standard input" in `terminal`, "drop a file", "a list of patterns" in `schema` | the rule named; nothing |
@@ -3837,11 +3882,11 @@ For the new tests, the functions of `support/mod.rs` that `panic!` get an inner 
 
 | Package | Texts (of 2026-12-26) | Areas |
 |---|---|---|
-| **l3a** | 93 | `filters`, `queries`, `indexes` |
+| **l3a** | 89 | `filters`, `queries` |
 | **l3b** | 169, of them 60 in `cli.rs` | `paths`, `terminal`, `sessions`, `stages`, `copies`, `exporting` |
 | **l4a** | 193 | `common`, `dropping`, `filter_bar`, `status_bar`, `storage`, `suggestions`, `top_bar` |
 | **l5a** | 85 | none new: it uses `queries` |
-| **l3c** | 186, of them 57 in the two `complete.rs` and 2 in the launcher | `files`, `filters`, `queries`, `exporting`, `sessions`, `indexes`, `terminal`, `launcher` |
+| **l3c** | 190, of them 57 in the two `complete.rs` and 2 in the launcher | `files`, `filters`, `queries`, `exporting`, `sessions`, `indexes`, `terminal`, `launcher` |
 | **l4b** | 36, then 194, then 268 | `records`, `layout`, `sidebar`, `session_dialogs`, `index_panel`, `export_dialog`, `help_dialog` |
 | **l5b** | 129 | `demo`; else those of the program |
 
@@ -3857,7 +3902,7 @@ These are more than mechanical moves, because the tests do not hold every text: 
 
 **How a reviewer sees that no word changed.** Three things, and none of them alone:
 
-- **The table of `moved.mjs`.** `node crates/bigjson-text-tools/moved.mjs origin/main` prints a row for each text: file and line where it stood, the words, the id, file and line where the message is used now. The reviewer **reads** the rows of all texts that no test holds (column "Test" in Appendix E). Two messages that were exchanged show only there.
+- **The table of `moved.mjs`.** `node crates/bigjson-text-tools/moved.mjs origin/main` prints a row for each text: file and line where it stood, the words, the id, file and line where the message is used now. The reviewer **reads** the rows of all texts that no test holds (column "Test" in Appendix E). Two messages that were exchanged show only there. A row that says `nowhere` hides an exchange, so then the script ends with an error: the message is not used, or it is used in a way that the script does not know.
 - **The two lists below the table:** forms without an old string, and old strings without a form. The report explains each line.
 - **The tests in step 3.** No file below `test`, `tests`, `e2e` or `contract` changes in that commit: `git diff --stat <commit>^ <commit>` shows it.
 
@@ -3877,7 +3922,7 @@ Help texts in `///` comments never have a pair in the table. For them the compar
 - **l3b, `cli.rs`.** The comments of the fields become `help = terminal::….as_str()`, those of values `#[value(help = …)]`. `help_lists_every_option` and `the_help_tells_of_the_command` pass unchanged: the whole of `--help` and `export --help` is the same byte for byte. Save it before and after, and put the comparison into the report. The rules on breaking lines of clap are not those of a comment: a comment joins its lines.
 - **l3b, reasons.** `The session {name} cannot be read: {reason}` is one message with `{reason:text}`, and each reason is a message of the kind `reason`.
 - **l4a, `common.toml`:** `cancel`, `close`, `create`, `do_delete`, `download`, `duplicate`, `more`, `name`, `rename`, `save`, `try_again`. Only words that mean the same everywhere.
-- **l3a, `Error::IndexRefused`:** its `reason` becomes a `Text`, with its makers in `fields/`. The way through `Text::data` in `Error::text` goes.
+- **l3c, `Error::IndexRefused`:** its `reason` becomes a `Text`, with its makers in `fields.rs` and `fields/`. The way through `Text::data` in `Error::text` goes. This is done after s1 of phase 3, which changes the same file, so l3a can start right after l1. `fields/test_support.rs` stays as it is: it is c1's of phase 5.
 - **l3c, the two `complete.rs`:** what explains an offer (`begins with`) is a message of the kind `part`; the offer itself is syntax.
 - **l3c, the launcher:** its two texts go into `launcher.toml`; `bigjson.js` reads `require("./texts.js")`; `assemble.rs` copies the file into the package beside it; the two tests that build a package in a temporary folder copy it too. Test: `the package has the texts of its launcher` (`xtask/tests/npm.rs`). It is merged before r of phase 5 starts.
 - **l4b, `format.ts`:** the units and the forms are not messages. The file stays as it is.
@@ -3900,6 +3945,7 @@ Help texts in `///` comments never have a pair in the table. For them the compar
 - `"…"` cut from data is data. `Reading a sample…` is a text.
 - `plural(count, 'record')` alone, as a text of its own, is a message `{count:record}`.
 - An `aria-label` that has the words of the visible text uses the same message.
+- **A conflict in `not-moved.txt`: both deletions stand.** The lines of two packages can be neighbours there (l3b and l4a). Never take one side, and never make the list again.
 - If a file has an open pull request, it is not yours: look at `gh api repos/nullseal/bigjson/pulls` or ask.
 - A package of phases 3 to 5 that comes later finds the file moved, and writes its texts straight into the TOML file of its area.
 
@@ -4021,7 +4067,7 @@ The prose of the references may keep "member" where it explains JSON or JavaScri
 
 | The owner's wish | How it is seen | Not possible, and who looks |
 |---|---|---|
-| **Every text is already defined** | **The compiler:** words that go into a strict door do not compile (`toast('Hello')`, `h('p', {}, 'Hello')`, `Failure::said(code, "Hello")`). **A test:** `no_words_stand_outside_of_the_catalogue` finds the other strings that read like words, and the known ways round a door. **A reviewer:** each use of `data`, `told` and `Text::data`, and each `not a text` | Words in a variable and a single word in a place of a message are seen by a reviewer alone |
+| **Every text is already defined** | **The compiler:** words that go into a strict door do not compile (`toast('Hello')`, `h('p', {}, 'Hello')`, `Failure::said(code, "Hello")`). **A test:** `no_words_stand_outside_of_the_catalogue` finds the other strings that read like words, and the known ways round a door. **A reviewer:** each use of `data`, `told` and `Text::data`, and each `not a text` | A reviewer alone sees: words in a variable; a single word, as in `tell(on ? 'Saved' : 'Failed')` and `append(on ? 'Saved' : 'Failed')`; the words of an `Error` for developers that is shown later, as in `throw new Error('The file is gone for ever')` |
 | **Only the words of the dictionary** | `every_text_keeps_to_the_dictionary` with an empty `old.txt` (l6a); `each_word_not_to_use_is_held` | The 40 words under `[reviewer]`, which are right in other places: a reviewer. Whether a sentence is clear: the owner, from the table of l6a |
 | **The same sentence everywhere:** demo and program | `every refusal has the same words` (l5b), and both use the same message | A sentence that no request of the test asks for |
 | **Consistency:** capital letters, full stops, plurals, sizes, quotes | `the_outside_of_a_text` (l2), `numbers_are_written_as_in_the_page`, `a_session_has_one_size` (l6b) | |
