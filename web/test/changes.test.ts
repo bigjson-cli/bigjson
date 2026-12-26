@@ -4,6 +4,7 @@
 // answered by the demo server.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
+import { type DemoServer, Stepper } from '../src/demo/server.ts';
 import type { LineRef, TabFile, TabPlace } from '../src/files.ts';
 import type {
   Change,
@@ -89,6 +90,10 @@ async function show(names = NAMES.slice(0, 2)) {
     ...{ progress, tellFiles, sent, told: () => told },
   };
 }
+
+/** So many changes are pending in the files, as the server says it. Its own are not used here. */
+const pend = (server: DemoServer, counts: { [file: FileId]: number }) =>
+  vi.spyOn(server.pending, 'count').mockImplementation(({ info }) => counts[info.id] ?? 0);
 
 const set = (id: RecordId, container: ContainerPath = []): Change => ({
   ...{ kind: 'set', container, id, path: ['n'], text: '7' },
@@ -1077,6 +1082,48 @@ describe('after a save each place is where it was', () => {
       expect(notices).not.toContain('This part of the file is gone.');
     },
   );
+  it('a list in a document, saved by the demo server', async () => {
+    const step = new Stepper();
+    const orders = `[${[1, 2, 3, 4].map((total) => `{"total": ${total}}`).join(', ')}]`;
+    const sample: SampleFile = {
+      ...{ dir: '/', name: 'doc.json', kind: 'json', sizeLabel: '' },
+      content: [
+        { key: 'name', value: '"a"' },
+        { key: 'orders', value: orders },
+      ],
+    };
+    const page = await showView({ samples: [sample], savedIndexing: { steps: 2, step } });
+    shownViews.push(page);
+    await drawn(page);
+    const { session, texts } = page;
+    const [file] = session.files as [TabFile];
+    const { root } = page.backend.server.file(file.info.id);
+    session.zoomTo([root.record(1).id], 'orders');
+    const { place } = file;
+    await until(() => Boolean(place.windows), 'the list');
+    const change = { container: [], id: root.record(0).id, path: [], text: '"a longer name"' };
+    expect(await session.changes.add({ kind: 'set', ...change })).toBe('');
+    await until(() => file.pending.count === 1, 'the change');
+    await session.setFilter('total > 2');
+    await until(() => texts().length === 2, 'the two that match');
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    await session.changes.save(file);
+    await until(() => file.pending.count === 0, 'the save');
+    await settle();
+    // Its name is longer now, so the list begins elsewhere, and nobody has read so far.
+    expect(session.place).toBe(place);
+    expect(place.path).toEqual([page.backend.server.file(file.info.id).root.record(1).id]);
+    expect(place.path).not.toEqual([root.record(1).id]);
+    expect(place.windows).toBeNull();
+    for (let steps = 0; steps < 2; steps++) {
+      step.next();
+      await settle();
+    }
+    await until(() => place.windows !== null && texts().length === 2, 'the list again');
+    expect(place.filter?.text).toBe('total > 2');
+    expect(notices).not.toContain('This part of the file is gone.');
+  });
   it('a list without a view follows its record', async () => {
     const page = await showAt200();
     const { session, one, viewId, progress } = page;
@@ -1279,8 +1326,7 @@ describe('a save of this tab', () => {
     const { place } = one;
     page.updated(8, 1, []);
     await until(() => Boolean(place.windows), 'the view');
-    const known = backend.server.file(one.info.id);
-    known.info = { ...known.info, pending: 1 };
+    pend(backend.server, { [one.info.id]: 1 });
     saved = changes.saveAs(one, '/newest.jsonl');
     await until(() => backend.count('save.as') === 3);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -1543,10 +1589,14 @@ describe('a file that another tab has read again', () => {
 
 describe('a lost connection', () => {
   /** The connection is lost and comes back. What the server says of the files then. */
-  const comeBack = async (page: Pick<Page, 'backend' | 'client' | 'one'>, info: object) => {
+  const comeBack = async (
+    page: Pick<Page, 'backend' | 'client' | 'one'>,
+    { pending, size }: { pending?: number; size?: number },
+  ) => {
     const { backend, client, one } = page;
     const file = backend.server.file(one.info.id);
-    file.info = { ...file.info, ...info };
+    if (size !== undefined) file.info = { ...file.info, size };
+    if (pending !== undefined) pend(backend.server, { [one.info.id]: pending });
     backend.lose();
     await until(() => client.state === 'reconnecting', 'the loss');
     await until(() => client.state === 'open', 'the connection');
@@ -1560,10 +1610,9 @@ describe('a lost connection', () => {
     await until(() => backend.count('save') > 0);
     place.anchor = { id: idAt(page, 200), line: 0, px: 0 };
     changes.openEditor(idAt(page, 201), 'typed', false);
-    const second = backend.server.file(two.info.id);
-    second.info = { ...second.info, pending: 3 };
+    pend(backend.server, { [one.info.id]: 2, [two.info.id]: 3 });
     // It has grown, too: that moves no record.
-    await comeBack(page, { pending: 2, size: one.info.size + 100 });
+    await comeBack(page, { size: one.info.size + 100 });
     await expect(saved).rejects.toMatchObject({ code: 'disconnected' });
     expect(one.pending.saving).toBeNull();
     await answer('change.list', listed(3, [deleted(1, '0'), deleted(2, '10')]));

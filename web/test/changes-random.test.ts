@@ -94,6 +94,8 @@ class Run {
 
   constructor(seed: number) {
     this.#seed = (seed * 7_919 + 104_729) % 2_147_483_647;
+    // The changes are those of this model.
+    this.server.pending.count = () => this.changes.length;
     this.#setBase(
       Array.from({ length: RECORDS }, (_, n) => ({ uid: this.#newUid(), text: this.#text(n) })) as Row[],
     );
@@ -174,7 +176,7 @@ class Run {
     for (const tab of this.tabs) tab.told.push(message);
   }
   #tellFiles(): void {
-    const facts = { pending: this.changes.length, size: this.size, records: this.#base.length };
+    const facts = { size: this.size, records: this.#base.length };
     this.server.file(1).info = { ...this.server.file(1).info, ...facts };
     this.#tellAll({ ev: 'files.updated', files: this.server.files });
   }
