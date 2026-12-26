@@ -3,8 +3,20 @@
 
 import { made, type Text } from '../text.ts';
 
+/** reason: an object */
+export const anObject: Text = /* @__PURE__ */ made(`an object`);
+
 /** error: The session {name} cannot be read: {reason:text} */
 export const cannotBeRead = (name: string, reason: Text): Text => made(`The session ${name} cannot be read: ${reason}`);
+
+/** reason: the field {name} is missing */
+export const fieldMissing = (name: string): Text => made(`the field ${name} is missing`);
+
+/** reason: {name} is not as expected: {error:system} */
+export const fieldNotAsExpected = (error: string, name: string): Text => made(`${name} is not as expected: ${error}`);
+
+/** reason: a field is there twice */
+export const fieldTwice: Text = /* @__PURE__ */ made(`a field is there twice`);
 
 /** error: The folder of sessions, {path}, cannot be used: {reason:system} */
 export const folderOfSessionsUnusable = (path: string, reason: string): Text => made(`The folder of sessions, ${path}, cannot be used: ${reason}`);
@@ -35,6 +47,9 @@ export const nameTaken = (name: string): Text => made(`There is a session ${name
 
 /** error: There is no such session */
 export const noSuchSession: Text = /* @__PURE__ */ made(`There is no such session`);
+
+/** reason: it is not as expected: {error:system} */
+export const notAsExpected = (error: string): Text => made(`it is not as expected: ${error}`);
 
 /** error: The session cannot be deleted: {error:system} */
 export const notDeleted = (error: string): Text => made(`The session cannot be deleted: ${error}`);

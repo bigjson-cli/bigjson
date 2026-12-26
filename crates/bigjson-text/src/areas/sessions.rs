@@ -8,8 +8,20 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// reason: an object
+pub static AN_OBJECT: Text = Text::fixed("an object");
+
 /// error: The session {name} cannot be read: {reason:text}
 pub fn cannot_be_read(name: impl Display, reason: &Text) -> Text { Text::made(format!("The session {name} cannot be read: {reason}")) }
+
+/// reason: the field {name} is missing
+pub fn field_missing(name: impl Display) -> Text { Text::made(format!("the field {name} is missing")) }
+
+/// reason: {name} is not as expected: {error:system}
+pub fn field_not_as_expected(error: impl Display, name: impl Display) -> Text { Text::made(format!("{name} is not as expected: {error}")) }
+
+/// reason: a field is there twice
+pub static FIELD_TWICE: Text = Text::fixed("a field is there twice");
 
 /// error: The folder of sessions, {path}, cannot be used: {reason:system}
 pub fn folder_of_sessions_unusable(path: impl Display, reason: impl Display) -> Text { Text::made(format!("The folder of sessions, {path}, cannot be used: {reason}")) }
@@ -40,6 +52,9 @@ pub fn name_taken(name: impl Display) -> Text { Text::made(format!("There is a s
 
 /// error: There is no such session
 pub static NO_SUCH_SESSION: Text = Text::fixed("There is no such session");
+
+/// reason: it is not as expected: {error:system}
+pub fn not_as_expected(error: impl Display) -> Text { Text::made(format!("it is not as expected: {error}")) }
 
 /// error: The session cannot be deleted: {error:system}
 pub fn not_deleted(error: impl Display) -> Text { Text::made(format!("The session cannot be deleted: {error}")) }

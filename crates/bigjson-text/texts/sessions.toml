@@ -69,3 +69,23 @@ text = 'A name has 1 to {max:plain} characters, without / and \'
 [leads_outside]
 kind = "reason"
 text = "a path in it leads outside of its project"
+
+[not_as_expected]
+kind = "reason"
+text = "it is not as expected: {error:system}"
+
+[field_not_as_expected]
+kind = "reason"
+text = "{name} is not as expected: {error:system}"
+
+[field_missing]
+kind = "reason"
+text = "the field {name} is missing"
+
+[an_object]
+kind = "reason"
+text = "an object"
+
+[field_twice]
+kind = "reason"
+text = "a field is there twice"
