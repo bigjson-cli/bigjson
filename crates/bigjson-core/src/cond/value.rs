@@ -427,6 +427,8 @@ thread_local! {
     /// How many places of its tables this thread has gone over in search of an item or of a
     /// free place.
     static PASSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many items it has looked at once more, because there are large doubles.
+    static AGAIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The places of the first table, and how many items must be there before the length of an
@@ -617,6 +619,8 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool 
         if is_stopped(watch) {
             return false;
         }
+        #[cfg(test)]
+        AGAIN.set(AGAIN.get() + 1);
         *hash = rounded(value_at(array, *place));
     }
     doubles.sort_unstable();
@@ -627,7 +631,7 @@ pub(super) fn is_unique<O: Outside>(array: &Val<'_>, watch: &Watch<'_>) -> bool 
             return false;
         }
         #[cfg(test)]
-        PASSED.set(PASSED.get() + 1);
+        AGAIN.set(AGAIN.get() + 1);
         let item = item.value.span.range();
         let json = &array[item.clone()];
         let hash = rounded(json);
@@ -968,25 +972,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn nothing_is_added_without_units() {
+        let cancel = Cancel::new();
+        // The units end within the first item, so its hash is no hash.
+        let nested = format!("[{},1]", numbers(1_000));
+        let watch = Watch::limited(&cancel, 100);
+        let [entries, _] = work_of(|| {
+            is_unique::<Core>(&array(&nested), &watch);
+        });
+        assert!(watch.is_spent() && is_stopped(&watch));
+        assert_eq!(entries, 0);
+
+        let watch = Watch::limited(&cancel, 0);
+        assert!(!is_stopped(&watch), "nobody has asked for more yet");
+        let mut seen = Seen::new(b"[1,2]");
+        assert_eq!(seen.has_equal::<Core>(5, 1, b"1", &watch), Some(false));
+        assert_eq!(seen.has_equal::<Core>(5, 3, b"2", &watch), None);
+        assert_eq!(seen.count, 1);
+    }
+
     /// The second time through an array with large doubles ends with the units, too.
     #[test]
     fn a_second_look_ends_with_the_units() {
-        let items: Vec<_> = (10..3_010)
+        let items: Vec<_> = (100..3_100)
             .map(|at| format!("{at}00000000000000.5"))
             .collect();
         let json = format!("[{}]", items.join(","));
         let all = units_of(&json, is_unique::<Core>);
-        let passed = |units: u64| {
+        let looked = |units: u64| {
             let cancel = Cancel::new();
-            work_of(|| {
-                is_unique::<Core>(&array(&json), &Watch::limited(&cancel, units));
-            })
+            AGAIN.set(0);
+            is_unique::<Core>(&array(&json), &Watch::limited(&cancel, units));
+            AGAIN.get()
         };
-        let ([entries, whole], [_, part]) = (passed(all), passed(all - 4_000));
-        assert_eq!(entries, 3_000);
-        // Each of its items costs three units.
-        assert!(part + 700 < whole, "{part} of {whole}");
-        assert_eq!(passed(all / 3)[0], 3_000, "it had come so far");
+        // Once for the hash of each, and once to compare it, for two units.
+        assert_eq!(looked(all), 6_000);
+        let part = looked(all - 2_000);
+        assert!((4_900..5_100).contains(&part), "{part}");
+        // In the middle of the hashes.
+        let part = looked(all - 7_500);
+        assert!((1_400..1_600).contains(&part), "{part}");
+        assert_eq!(looked(all / 5), 0);
     }
 
     #[test]
