@@ -223,3 +223,44 @@ describe('a save fits into a message', () => {
     expect(named(viewOf([tab], tab))).toEqual([9, 8, 7, 6, 5, 4, 0].map((n) => `/one.json ${n}`));
   });
 });
+
+it('stages whose filters were not told go back as they came', () => {
+  const at = { id: '7', line: 1, px: 2.5 };
+  const stages = [
+    { id: 1, text: '', anchor: at, fraction: 0.25 },
+    { id: 4, text: '', fraction: 0.5 },
+  ];
+  const shown = { file: '/one.json', container: ['0'], filter: 'a > 1', fraction: 0.5, stages, stage: 4 };
+  // Nothing but the stages speaks for this one.
+  const other = {
+    file: '/one.json',
+    container: ['1'],
+    fraction: 0,
+    stages: [{ id: 1, text: '', fraction: 0 }],
+  };
+  const tab = file(1, 'one.json');
+  tab.restore([shown, other], 2);
+  // Nobody sees a stage without a filter.
+  expect(tab.places.map((place) => place.stages.length)).toEqual([0, 0, 0]);
+  expect(tab.place).toMatchObject({ stage: 4, filter: { text: 'a > 1' } });
+  expect(viewOf([tab], tab).places).toEqual([shown, other]);
+});
+
+it('the file on the screen comes first also when it stands last', () => {
+  const text = `a ==${'\v'.repeat(1024 * 1024 - 100)}1`;
+  const tabs = ['one.json', 'two.json'].map((name, at) => {
+    const tab = file(at + 1, name);
+    for (let n = 0; n < 4; n++) {
+      look(tab, [String(n)]);
+      Object.assign(tab.place, { stages: [{ id: 1, text }] });
+    }
+    return tab;
+  }) as [TabFile, TabFile];
+  const [, two] = tabs;
+  // The newest list is shown first, whatever has room.
+  two.place = two.placeAt(['1'], 2);
+  const { places } = viewOf(tabs, two);
+  expect(places.map(({ file, container }) => `${file} ${container[0]}`)).toEqual([
+    ...['/two.json 1', '/two.json 3', '/two.json 2', '/two.json 0'],
+  ]);
+});

@@ -33,6 +33,7 @@ import type {
   SessionId,
   SessionListAnswer,
   SessionOpenAnswer,
+  Stage,
   StorageGetAnswer,
   StorageKind,
   Theme,
@@ -126,6 +127,10 @@ const FOCUS_PAUSE = 1_000;
 
 const COPY_REFUSED = 'The browser did not allow copying';
 const PART_GONE = 'This part of the file is gone.';
+/** After so long without a view the page says why. */
+const SLOW_OPENING = 1_000;
+/** A change of the stages is work of the user, and rare. It waits no longer than this for one before it. */
+const STAGES_INTERVAL = 1_000;
 const NOT_READ_YET = 'This part is shown as soon as the file has been read so far.';
 /** Why a filter was not applied, or not removed. */
 const filterLost = (isConnected: boolean, isRemoval: boolean): string => {
@@ -199,8 +204,6 @@ export class Session {
   #viewsOpening = 0;
   /** The newest filter that the user asked for in each place, also when there is no answer yet. */
   readonly #wishes = new WeakMap<TabPlace, symbol>();
-  /** The places in lists that the index has not reached, with what is to be shown there. */
-  readonly #unreached = new Map<TabPlace, { text: string; stage: Shown }>();
   /** What was told about views whose `view.open` is not answered yet, as far as is known here. */
   readonly #early = new Map<ViewId, { count?: ViewCount; isBroken?: boolean }>();
 
@@ -230,7 +233,9 @@ export class Session {
   /** What was on the screen when it was last looked at: see `#noteScreen`. */
   #screen = '';
   /** The place that it was then, and whether its records were there. */
-  #noted: { place: TabPlace; isDrawn: boolean } | null = null;
+  #noted: { place: TabPlace; isDrawn: boolean; stageChanges: number } | null = null;
+  /** This tab has changed a tree, and the session does not know it. */
+  #hasNewStages = false;
   /** Since when something is on the screen that the session does not know. */
   #unsentSince: number | null = null;
   #sentAt = Number.NEGATIVE_INFINITY;
@@ -268,7 +273,8 @@ export class Session {
     client.on('session.updated', ({ session }) => this.#takeSession(session));
     client.on('stages.updated', ({ file, container, stages }) => {
       const place = this.#fileOf(file)?.knownPlace(container);
-      if (place) this.stages.take(place, stages);
+      if (place?.outline) this.#takeStages(place, stages);
+      else if (place) this.stages.take(place, stages);
     });
     client.on('index.progress', (event) => this.#indexed(event));
     client.on('file.changed', (event) => this.#changedOnDisk(event));
@@ -794,7 +800,10 @@ export class Session {
     this.#screen = screen;
     // Not when it is only being drawn for the first time.
     if (this.#isUsed && place && place === this.#noted?.place && this.#noted.isDrawn) this.#moved();
-    this.#noted = place && { place, isDrawn: place.anchor !== null };
+    if (place && place === this.#noted?.place && place.stageChanges !== this.#noted.stageChanges) {
+      this.#hasNewStages = true;
+    }
+    this.#noted = place && { place, isDrawn: place.anchor !== null, stageChanges: place.stageChanges };
     this.#saveSoon();
   }
 
@@ -805,12 +814,14 @@ export class Session {
     this.#planSave();
   }
 
-  /** After a pause; also without one when the change goes on for long. */
+  /** After a pause; also without one when the change goes on for long. New stages wait for none. */
   #planSave(): void {
     if (this.#unsentSince === null) return;
     const now = performance.now();
     const wanted = Math.min(now + SESSION_VIEW_DELAY, this.#unsentSince + SESSION_VIEW_INTERVAL);
-    const due = Math.max(wanted, this.#sentAt + SESSION_VIEW_INTERVAL);
+    const due = this.#hasNewStages
+      ? Math.max(now, this.#sentAt + STAGES_INTERVAL)
+      : Math.max(wanted, this.#sentAt + SESSION_VIEW_INTERVAL);
     clearTimeout(this.#saveTimer);
     this.#saveTimer = setTimeout(() => void this.#saveNow(), Math.ceil(due - now));
   }
@@ -828,6 +839,7 @@ export class Session {
   async #sendView(): Promise<void> {
     clearTimeout(this.#saveTimer);
     this.#unsentSince = null;
+    this.#hasNewStages = false;
     this.#sentAt = performance.now();
     const session = this.#saved?.id;
     const view = viewOf(this.#files, this.#active);
@@ -909,20 +921,22 @@ export class Session {
     if (done && isShown && place.indexes?.records.state === 'building') void this.#loadIndexes(place);
   }
 
-  /** The index of a file has come further: maybe to a list for which a place waits. */
-  #openReached(file: TabFile, bytes: number): void {
-    for (const [place, { text, stage }] of this.#unreached) {
-      // The first step of a path is where the record starts that holds the list.
-      const isReached = file.indexed === 1 || Number(place.path[0]) < bytes;
-      if (place.file !== file || !isReached) continue;
-      this.#unreached.delete(place);
-      // Any other one is opened when somebody looks at it.
-      if (place !== this.#place || place.windows || place.opening) continue;
-      void this.stages.load(place);
-      void this.#open(place, text, { stage });
-      void this.#loadProfile(place);
-      void this.#loadIndexes(place);
-    }
+  /**
+   * The index of a file has come further: maybe to the list on the screen. A place that is not
+   * there is opened when somebody looks at it.
+   */
+  #openReached({ place, indexed }: TabFile, bytes: number): void {
+    if (place !== this.#place || !place.waiting) return;
+    // The first step of a path is where the record starts that holds the list. When that is not
+    // enough, only the whole file can tell: this comes many times in a second.
+    const isReached = !place.wasReached && Number(place.path[0]) < bytes;
+    if (indexed < 1 && !isReached) return;
+    const { text, stage } = place.waiting;
+    place.waiting = null;
+    place.wasReached = true;
+    void this.#open(place, text, { stage });
+    void this.#loadProfile(place);
+    void this.#loadIndexes(place);
   }
 
   // ------------------------------------------------------------------- places
@@ -986,7 +1000,8 @@ export class Session {
     this.emit('filter');
     this.emit('count');
     this.emit('stages');
-    void this.stages.load(place);
+    // With an outline, the tree comes before the view.
+    if (!place.outline) void this.stages.load(place);
     if (place.windows) {
       this.#tellPartGone();
       // It goes on when the user comes back, unless a newer filter is on its way.
@@ -1002,7 +1017,6 @@ export class Session {
 
   #drop(place: TabPlace): void {
     place.dropView();
-    this.#unreached.delete(place);
     // Without a view, nothing more is told about them.
     place.indexes = null;
     place.indexesRequest = null;
@@ -1029,10 +1043,28 @@ export class Session {
     if (place === this.#place) this.emit('filter');
     const { info } = place.file;
     const isWanted = () => place.opening === request;
+    // The server reads the file up to a list deep in it, which can take long.
+    const slow = setTimeout(() => {
+      if (isWanted() && !place.windows && place === this.#place && place.path.length > 0) {
+        this.tell(NOT_READ_YET);
+      }
+    }, SLOW_OPENING);
+    if (place.outline) {
+      const isThere = await this.#fetchStages(place, isWanted);
+      const isGone = stage !== null && !place.stages.some(({ id }) => id === stage);
+      if (!isThere || isGone) clearTimeout(slow);
+      if (!isThere) return false;
+      if (isGone) {
+        // Another tab has deleted it since the page was told of it.
+        const typed = place.draft === text ? '' : place.draft;
+        Object.assign(place, { stage: null, filter: null, draft: typed, anchor: null, fraction: 0 });
+        return this.#open(place, '');
+      }
+    }
     const within = chainOf(place.stages, stage);
     const isFiltered = text !== '' || within.length > 0;
     const spec = isFiltered ? { mode: 'filter' as const, text, ...(within.length > 0 && { within }) } : null;
-    this.#unreached.delete(place);
+    place.waiting = null; // or it would take the place of this one
     const wasIndexed = place.file.indexed === 1;
     const opened = await this.#openView({ file: info.id, container: place.path, spec }).catch((error) => {
       if (!isWanted()) return null;
@@ -1042,6 +1074,7 @@ export class Session {
       else this.#openFailed(place, text, failure);
       return null;
     });
+    clearTimeout(slow);
     if (!opened) return false;
     const { view, stopCount, early } = opened;
     if (!isWanted()) {
@@ -1097,6 +1130,31 @@ export class Session {
     return true;
   }
 
+  /**
+   * The tree of a place of which the session told only the outline. `false`: it did not come, or
+   * nobody waits for it any more.
+   */
+  async #fetchStages(place: TabPlace, isWanted: () => boolean): Promise<boolean> {
+    const fields = { file: place.file.info.id, container: place.path };
+    try {
+      const { stages } = await this.client.request('stages.get', fields);
+      // An event was faster, and has the newer tree.
+      if (place.outline) this.#takeStages(place, stages);
+      return isWanted();
+    } catch (error) {
+      if (isWanted()) this.#openFailed(place, place.filter?.text ?? '', asError(error));
+      return false;
+    }
+  }
+
+  /** In the place of an outline. */
+  #takeStages(place: TabPlace, stages: readonly Stage[]): void {
+    place.outline = null;
+    place.areStagesKnown = true;
+    place.stages = stages;
+    if (place === this.#place) this.emit('stages');
+  }
+
   /** The first count, or a fault, can come before the answer was read. */
   async #openView(fields: Fields<'view.open'>) {
     this.#viewsOpening += 1;
@@ -1133,7 +1191,7 @@ export class Session {
    */
   #waitForIndex(place: TabPlace, text: string, stage: Shown): void {
     place.opening = null;
-    this.#unreached.set(place, { text, stage });
+    place.waiting = { text, stage };
     if (place === this.#place) {
       this.emit('filter');
       if (place.file.indexed < 1) this.tell(NOT_READ_YET);

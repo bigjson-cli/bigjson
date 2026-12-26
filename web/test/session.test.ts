@@ -5,7 +5,7 @@ import { startApp } from '../src/app.ts';
 import { type Client, RequestError } from '../src/client.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
-import type { LineKind, LineRef, Place } from '../src/files.ts';
+import type { FileTab, LineKind, LineRef, Place, TabPlace } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
 import type {
   HistoryEntry,
@@ -215,7 +215,11 @@ describe('a list that the index has not reached', () => {
    * A session that was on a stage of the list `orders`. Until `reached` says so, the server
    * does not know the list, as the program while it reads.
    */
-  async function restart() {
+  async function restart(
+    steps = 4,
+    knowsTexts = true,
+    treeOf: () => 'hold' | object | undefined = () => undefined,
+  ) {
     const { root } = new DemoServer({ samples: [orders], sessions: [] }).file(1);
     const list = Array.from({ length: root.count }, (_, at) => root.record(at)).find(
       ({ key }) => key === 'orders',
@@ -229,10 +233,16 @@ describe('a list that the index has not reached', () => {
     ];
     const asked: string[] = [];
     const backend = new TestBackend(
-      new DemoServer({ samples: [orders], sessions, indexing: { steps: 4, step } }),
+      new DemoServer({ samples: [orders], sessions, indexing: { steps, step } }),
     );
     backend.reply = (message) => {
-      if (message.op !== 'view.open' || message.container.length === 0) return undefined;
+      const isOfList = 'container' in message && message.container.length > 0;
+      // As the program: whatever is asked about the list, but its stages.
+      if (isOfList && ['index.list', 'profile.get'].includes(message.op) && !isReached) {
+        return failure('container_gone');
+      }
+      if (message.op === 'stages.get' && isOfList) return treeOf();
+      if (message.op !== 'view.open' || !isOfList) return undefined;
       asked.push(JSON.stringify([message.container, message.spec]));
       return isReached ? undefined : failure('container_gone');
     };
@@ -241,10 +251,14 @@ describe('a list that the index has not reached', () => {
     const session = new Session(client);
     const notices: (string | null)[] = [];
     session.on('notice', () => notices.push(session.notice));
+    if (!knowsTexts) {
+      await until(() => client.hello !== null, 'hello');
+      for (const stage of client.hello?.session?.view.places[0]?.stages ?? []) stage.text = '';
+    }
     await session.start();
-    await until(() => notices.length > 0, 'the refusal');
+    if (treeOf() !== 'hold') await until(() => notices.length > 0, 'the refusal');
     return {
-      ...{ session, notices, asked, list },
+      ...{ session, backend, notices, asked, list },
       step: async (reached = isReached) => {
         isReached = reached;
         step.next();
@@ -268,6 +282,36 @@ describe('a list that the index has not reached', () => {
     expect(new Set(asked).size).toBe(1);
   });
 
+  it('keeps its stage also when a message had no room for the filters', async () => {
+    const { session, step, list } = await restart(4, false);
+    expect(session.place).toMatchObject({ path: [list], stage: 1, stages: [{ text: 'total > 1' }] });
+    for (let at = 0; at < 4; at++) await step(true);
+    await isOpen(session);
+    expect(session.place).toMatchObject({ stage: 1, filter: { text: 'total > 2' } });
+  });
+
+  it('goes to the top when another tab has deleted its stage since', async () => {
+    const { session, backend, step, list } = await restart(4, false, () => ({ stages: [] }));
+    expect(backend.count('stages.get')).toBe(1);
+    expect(session.place).toMatchObject({ path: [list], stage: null, stages: [], filter: null, draft: '' });
+    for (let at = 0; at < 4; at++) await step(true);
+    await isOpen(session);
+  });
+
+  it('takes the tree of an event that is faster than the answer', async () => {
+    const { session, backend, list, notices } = await restart(4, false, () => 'hold');
+    const stages = [
+      { id: 1, text: 'total > 1' },
+      { id: 2, text: 'total > 9' },
+    ];
+    backend.push({ ev: 'stages.updated', file: session.active?.info.id, container: [list], stages });
+    backend.release();
+    await until(() => backend.count('view.open') > 0 && Boolean(session.place?.windows), 'the view');
+    expect(session.place).toMatchObject({ stage: 1, filter: { text: 'total > 2' }, stages });
+    expect(backend.count('view.open')).toBe(1);
+    expect(notices).toEqual([]);
+  });
+
   it('is gone when the whole file has none', async () => {
     const { session, notices, step } = await restart();
     for (let at = 0; at < 4; at++) await step();
@@ -277,14 +321,187 @@ describe('a list that the index has not reached', () => {
   });
 
   it('calls nobody back who has gone elsewhere', async () => {
-    const { session, step, list } = await restart();
+    const { session, step, list, asked } = await restart();
     session.up();
     await isOpen(session);
     for (let at = 0; at < 4; at++) await step(true);
     expect(session.place?.path).toEqual([]);
+    expect(asked).toHaveLength(1);
     session.zoomTo([list]);
     await isOpen(session);
     expect(session.place).toMatchObject({ path: [list], stage: 1 });
+  });
+});
+
+describe('how often a list is asked for that the index has not reached', () => {
+  const NOT_READ_YET = 'This part is shown as soon as the file has been read so far.';
+  /** The page on the list `orders`, of which the server says that it is not there. */
+  async function onLateList(samples = [orders], steps = 40) {
+    const step = new Stepper();
+    let says: 'nothing' | 'gone' | 'hold' = 'nothing';
+    const page = await start({ samples, indexing: { steps, step } }, (backend) => {
+      backend.reply = (message) => {
+        const isOfList = 'container' in message && message.container.length > 0;
+        const isMeant = isOfList && ['view.open', 'index.list', 'profile.get'].includes(message.op);
+        if (!isMeant || says === 'nothing') return undefined;
+        return says === 'hold' ? 'hold' : failure('container_gone');
+      };
+    });
+    const { session, backend } = page;
+    const { root } = backend.server.file(1);
+    const records = Array.from({ length: root.count }, (_, at) => root.record(at));
+    const list = records.find(({ key }) => key === 'orders')?.id as string;
+    const opened = () => backend.requests('view.open').filter(({ container }) => container.length > 0).length;
+    return {
+      ...{ ...page, opened, path: [list] },
+      say: (what: typeof says) => {
+        says = what;
+      },
+      next: async (times = 1) => {
+        for (let at = 0; at < times; at++) {
+          step.next();
+          await settle();
+        }
+      },
+      zoom: async () => {
+        session.zoomTo([list]);
+        await settle();
+      },
+    };
+  }
+
+  it('once when the index has come to it, and once at the end', async () => {
+    const { session, backend, say, next, zoom, opened, notices } = await onLateList();
+    say('gone');
+    await zoom();
+    expect(opened()).toBe(1);
+    await next(39);
+    expect((session.place as TabPlace).waiting).not.toBeNull();
+    expect(opened()).toBe(2);
+    expect(backend.count('index.list')).toBeLessThan(5);
+    expect(backend.count('profile.get')).toBeLessThan(6);
+    expect(notices.every((notice) => notice === NOT_READ_YET)).toBe(true);
+    await next();
+    expect(opened()).toBe(3);
+    expect(session.place?.path).toEqual([]);
+    expect(notices.at(-1)).toBe(PART_GONE);
+  });
+
+  it('what belongs to it is there, too', async () => {
+    const { session, say, next, zoom, path } = await onLateList();
+    say('gone');
+    await zoom();
+    expect([session.place?.path, session.indexes, session.place?.profile]).toEqual([path, null, null]);
+    say('nothing');
+    await next(39);
+    await isOpen(session);
+    expect(session.indexes).not.toBeNull();
+    expect(session.place?.profile).not.toBeNull();
+  });
+
+  it('nothing is asked for while another file is read', async () => {
+    const { session, backend, say, zoom, opened } = await onLateList([orders, events]);
+    say('gone');
+    await zoom();
+    const other = session.files[1]?.info.id;
+    const progress = { ev: 'index.progress', file: other, container: [], bytes: 1e12, records: 9 };
+    backend.push({ ...progress, done: false });
+    backend.push({ ...progress, done: true });
+    await settle();
+    expect(opened()).toBe(1);
+  });
+
+  it('nor when the user looks at another file', async () => {
+    const { session, say, next, zoom, opened } = await onLateList([orders, events], 4);
+    say('gone');
+    await zoom();
+    session.activate(session.files[1] as never);
+    await next(4);
+    expect(opened()).toBe(1);
+    say('nothing');
+    session.activate(session.files[0] as never);
+    await isOpen(session);
+    expect(session.place?.path).toHaveLength(1);
+  });
+
+  it('a filter that is entered meanwhile is the one that counts', async () => {
+    const { session, backend, say, next, zoom, opened } = await onLateList([orders], 4);
+    say('gone');
+    await zoom();
+    say('hold');
+    const entered = session.setFilter('total > 1');
+    await next(4);
+    expect(opened()).toBe(2);
+    backend.release();
+    await entered;
+    await isOpen(session);
+    expect(session.place?.filter?.text).toBe('total > 1');
+  });
+
+  it('a file that is read again is asked anew', async () => {
+    const { session, backend, say, next, zoom, opened } = await onLateList();
+    say('gone');
+    await zoom();
+    await next(20);
+    expect(opened()).toBe(2);
+    await session.reload(session.active as never);
+    await settle();
+    const before = opened();
+    const { info } = session.active as FileTab;
+    backend.push({
+      ev: 'index.progress',
+      file: info.id,
+      container: [],
+      bytes: 1e12,
+      records: 1,
+      done: false,
+    });
+    await settle();
+    expect(opened()).toBe(before + 1);
+  });
+
+  it('where records stand, a list that is gone is gone', async () => {
+    const { session, say, next, zoom, notices } = await onLateList();
+    await next();
+    await zoom();
+    await isOpen(session);
+    say('gone');
+    await session.setFilter('total > 1');
+    await until(() => session.place?.path.length === 0, 'the list around it');
+    expect(notices.at(-1)).toBe(PART_GONE);
+  });
+
+  it('a refusal that comes after the end of the index is asked again at once', async () => {
+    const { session, backend, say, next, zoom, opened, notices } = await onLateList([orders], 4);
+    say('hold');
+    await zoom();
+    await next(4);
+    say('nothing');
+    const re = backend.requests('view.open').at(-1)?.id;
+    backend.push({ ev: 'error', re, code: 'container_gone', message: 'It is not there' });
+    await isOpen(session);
+    expect(opened()).toBe(2);
+    expect(session.place?.path).toHaveLength(1);
+    expect(notices).toEqual([]);
+  });
+
+  it('a list that takes long to be found is announced', async () => {
+    const { session, backend, say, zoom, notices } = await onLateList();
+    say('hold');
+    await zoom();
+    expect(notices).toEqual([]);
+    await vi.waitFor(() => expect(notices).toEqual([NOT_READ_YET]), 5_000);
+    backend.release();
+    await isOpen(session);
+  });
+
+  it('one that is found soon is not', async () => {
+    const { session, zoom, notices } = await onLateList();
+    await zoom();
+    await isOpen(session);
+    session.up();
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    expect(notices).toEqual([]);
   });
 });
 

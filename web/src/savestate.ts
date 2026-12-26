@@ -11,13 +11,18 @@ import type { SessionPlace, SessionStage, SessionView, Stage } from './protocol/
 export const SESSION_VIEW_MAX_BYTES = 32 * 1024 * 1024;
 
 /** Whether a place is another one than that of a container nobody has looked at. */
-const isMoved = ({ anchor, filter, query, fraction, stages }: Place) =>
-  anchor !== null || filter !== null || query !== null || fraction !== 0 || stages.length > 0;
+const isMoved = (place: Place) => {
+  const { anchor, filter, query, fraction } = place;
+  return anchor !== null || filter !== null || query !== null || fraction !== 0 || hasStages(place);
+};
+
+/** Also when their filters were not told yet. */
+const hasStages = (place: Place) => place.stages.length > 0 || (place as TabPlace).outline !== null;
 
 const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: anchor.line, px: anchor.px };
 
 /** A stage with the place at which it was left. That of the one on the screen is `place` itself. */
-function savedStage(stage: Stage, place: Place): SessionStage {
+function savedStage(stage: Stage | SessionStage, place: Place): SessionStage {
   const { left } = place as TabPlace;
   const { anchor, fraction } =
     stage.id === place.stage ? place : (left.get(stage.id) ?? { anchor: null, fraction: 0 });
@@ -26,7 +31,9 @@ function savedStage(stage: Stage, place: Place): SessionStage {
 }
 
 function saved(place: Place, file: string): SessionPlace {
-  const { path, filter, query, anchor, fraction, stages, stage } = place;
+  const { path, filter, query, anchor, fraction, stage } = place;
+  // Without their filters: the server has them, and takes only from here where each was left.
+  const stages = (place as TabPlace).outline ?? place.stages;
   const at = savedAnchor(anchor);
   return {
     ...{ file, container: path },
@@ -46,7 +53,7 @@ function placesOf({ info, place: shown, places }: FileTab): SessionPlace[] {
   if (others.length === 0 && shown.path.length === 0 && !isMoved(shown)) return [];
   // With too many, those go first that have no tree: a tree is work of the user.
   const all = [shown, ...others];
-  const drops = all.filter((place) => place !== shown && place.stages.length === 0).toReversed();
+  const drops = all.filter((place) => place !== shown && !hasStages(place)).toReversed();
   const dropped = new Set(drops.slice(0, Math.max(0, all.length - SESSION_PLACES_MAX)));
   const stay = all.filter((place) => !dropped.has(place)).slice(0, SESSION_PLACES_MAX);
   return stay.map((place) => saved(place, info.path));

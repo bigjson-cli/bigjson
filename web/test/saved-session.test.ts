@@ -460,6 +460,35 @@ describe.each([
     expect((sent[1]?.at ?? 0) - (sent[0]?.at ?? 0)).toBeGreaterThanOrEqual(5_000);
   });
 
+  it('new stages are sent at once', async () => {
+    const shown = await show();
+    const { session } = shown;
+    await until(() => session.place?.count?.done === true, 'the count');
+    const { sent, pass } = await clock(shown.backend);
+    const texts = () =>
+      sent
+        .at(-1)
+        ?.view.places.find(({ stages }) => stages)
+        ?.stages?.map(({ text }) => text);
+    const next = session.stages.next();
+    await pass(20);
+    await next;
+    expect(sent).toHaveLength(1);
+    expect(texts()).toEqual(['n >= 100']);
+    // So soon after it the next one waits, but not as long as a place.
+    const rest = session.stages.showRest(1);
+    await pass(500);
+    await rest;
+    expect(sent).toHaveLength(1);
+    await pass(600);
+    expect(sent).toHaveLength(2);
+    expect(texts()).toHaveLength(2);
+    // And then a place is a place again.
+    shown.wheel(20);
+    await pass(4_500);
+    expect(sent.length).toBeLessThanOrEqual(2);
+  });
+
   it('without a session nothing is sent', async () => {
     const shown = await show({ sessions: [WORK] });
     const { sent, pass } = await clock(shown.backend);
