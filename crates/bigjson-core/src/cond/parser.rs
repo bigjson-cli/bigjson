@@ -217,6 +217,7 @@ impl<'a> Parser<'a> {
     fn kind_test(&mut self, value: Tree) -> Parsed<Tree> {
         let negated = self.take_keyword(Keyword::Not);
         let Some(Lexical::Kind(name)) = self.kind() else {
+            // not a text: the syntax of a filter
             let after = if negated { "is not" } else { "is" };
             return self.fail(filters::expected_kind_after(after));
         };
