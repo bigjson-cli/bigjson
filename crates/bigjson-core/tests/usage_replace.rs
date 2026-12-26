@@ -1914,7 +1914,7 @@ fn save_as_leaves_the_old_file() {
     for own in [&place.path, &link, &named] {
         for overwrite in [false, true] {
             let said = sentence(asked! {}.save_as(own, overwrite, &source));
-            assert_eq!(said, "This is the file that you are saving. Use Save.");
+            assert_eq!(said, "This is the file that you are saving. Choose another name.");
         }
     }
     assert!(fs::read(&place.path).expect("a file") == file);

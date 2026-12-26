@@ -22,8 +22,8 @@ export const notWritable: Text = /* @__PURE__ */ made(`You are not allowed to wr
 /** error: This file can only be read. Use Save as. */
 export const onlyRead: Text = /* @__PURE__ */ made(`This file can only be read. Use Save as.`);
 
-/** error: This is the file that you are saving. Use Save. */
-export const ownName: Text = /* @__PURE__ */ made(`This is the file that you are saving. Use Save.`);
+/** error: This is the file that you are saving. Choose another name. */
+export const ownName: Text = /* @__PURE__ */ made(`This is the file that you are saving. Choose another name.`);
 
 /** error: Saving needs about {needed:bytes}, and {free:bytes} are free */
 export const tooLittleSpace = (free: number, needed: number): Text => made(`Saving needs about ${formatBytes(needed)}, and ${formatBytes(free)} are free`);
