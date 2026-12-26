@@ -33,7 +33,6 @@
 13 crates/bigjson/src/files/restore.rs
 17 crates/bigjson/src/files/switch.rs
 14 crates/bigjson/src/prefs.rs
-24 crates/bigjson/src/saved_sessions.rs
 30 crates/bigjson/src/saved_sessions/content.rs
 5 crates/bigjson/src/saved_sessions/entry.rs
 1 crates/bigjson/src/saved_sessions/locked.rs

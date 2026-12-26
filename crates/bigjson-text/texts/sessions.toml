@@ -1,0 +1,62 @@
+# Sessions: why one cannot be read, saved or changed.
+
+[folder_unusable]
+kind = "error"
+code = "internal"
+text = "The folder {path} cannot be used for sessions: {error:system}"
+
+[is_open]
+kind = "error"
+code = "busy"
+text = "The session {name} is open"
+
+[not_deleted]
+kind = "error"
+code = "write_failed"
+text = "The session cannot be deleted: {error:system}"
+
+[folder_of_sessions_unusable]
+kind = "error"
+code = "internal"
+text = "The folder of sessions, {path}, cannot be used: {reason:system}"
+
+[link_or_file]
+kind = "reason"
+text = "it is a link or a file"
+
+[link_in_folder]
+kind = "reason"
+text = "{name} in its folder is a link, or of another kind"
+
+[state_too_large]
+kind = "reason"
+text = "its state has more than {max:plain} MiB"
+
+[cannot_be_read]
+kind = "error"
+code = "session_damaged"
+text = "The session {name} cannot be read: {reason:text}"
+
+[lock_is_no_file]
+kind = "reason"
+text = "its lock is a link or a folder"
+
+[not_locked]
+kind = "error"
+code = "write_failed"
+text = "The session {name} cannot be locked: {error:system}"
+
+[open_elsewhere]
+kind = "error"
+code = "session_busy"
+text = "The session {name} is open in another bigjson."
+
+[name_taken]
+kind = "error"
+code = "exists"
+text = "There is a session {name} already"
+
+[no_such_session]
+kind = "error"
+code = "not_found"
+text = "There is no such session"

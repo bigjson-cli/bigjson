@@ -1,0 +1,48 @@
+// Written from crates/bigjson-text/texts/. Do not edit.
+// To write it again: cargo texts
+
+#![allow(unused_imports, reason = "an area can do without")]
+#![allow(clippy::must_use_candidate, clippy::too_many_arguments, reason = "generated")]
+
+use std::fmt::Display;
+
+use crate::{Text, format};
+
+/// error: The session {name} cannot be read: {reason:text}
+pub fn cannot_be_read(name: impl Display, reason: &Text) -> Text { Text::made(format!("The session {name} cannot be read: {reason}")) }
+
+/// error: The folder of sessions, {path}, cannot be used: {reason:system}
+pub fn folder_of_sessions_unusable(path: impl Display, reason: impl Display) -> Text { Text::made(format!("The folder of sessions, {path}, cannot be used: {reason}")) }
+
+/// error: The folder {path} cannot be used for sessions: {error:system}
+pub fn folder_unusable(error: impl Display, path: impl Display) -> Text { Text::made(format!("The folder {path} cannot be used for sessions: {error}")) }
+
+/// error: The session {name} is open
+pub fn is_open(name: impl Display) -> Text { Text::made(format!("The session {name} is open")) }
+
+/// reason: {name} in its folder is a link, or of another kind
+pub fn link_in_folder(name: impl Display) -> Text { Text::made(format!("{name} in its folder is a link, or of another kind")) }
+
+/// reason: it is a link or a file
+pub static LINK_OR_FILE: Text = Text::fixed("it is a link or a file");
+
+/// reason: its lock is a link or a folder
+pub static LOCK_IS_NO_FILE: Text = Text::fixed("its lock is a link or a folder");
+
+/// error: There is a session {name} already
+pub fn name_taken(name: impl Display) -> Text { Text::made(format!("There is a session {name} already")) }
+
+/// error: There is no such session
+pub static NO_SUCH_SESSION: Text = Text::fixed("There is no such session");
+
+/// error: The session cannot be deleted: {error:system}
+pub fn not_deleted(error: impl Display) -> Text { Text::made(format!("The session cannot be deleted: {error}")) }
+
+/// error: The session {name} cannot be locked: {error:system}
+pub fn not_locked(error: impl Display, name: impl Display) -> Text { Text::made(format!("The session {name} cannot be locked: {error}")) }
+
+/// error: The session {name} is open in another bigjson.
+pub fn open_elsewhere(name: impl Display) -> Text { Text::made(format!("The session {name} is open in another bigjson.")) }
+
+/// reason: its state has more than {max:plain} MiB
+pub fn state_too_large(max: u64) -> Text { Text::made(format!("its state has more than {max} MiB")) }

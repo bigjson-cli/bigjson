@@ -7,5 +7,6 @@ pub mod exporting;
 pub mod files;
 pub mod json;
 pub mod paths;
+pub mod sessions;
 pub mod stages;
 pub mod terminal;
