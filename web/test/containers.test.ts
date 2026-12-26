@@ -1,6 +1,6 @@
 // The made-up places of the sample records must fit together as in a real file.
 import { describe, expect, it } from 'vitest';
-import { type Container, layOut } from '../src/demo/containers.ts';
+import { type Container, layOut, wholeText } from '../src/demo/containers.ts';
 import { SAMPLE_FILES } from '../src/demo/data.ts';
 import { utf8Length } from '../src/demo/text.ts';
 
@@ -78,6 +78,22 @@ describe('orders.json', () => {
     expect(start.indexOf('{"id"')).toBe(orders.record(0).at);
     expect(list.bytes).toBe(orders.end - orders.start);
     expect(root.end).toBe(orders.end + 2); // a line end and `}`
+  });
+
+  it('has the whole text of a list for whoever reads it', () => {
+    expect(wholeText(root.record(1))).toBe(root.record(1).text);
+    // Above 64 MiB nobody does.
+    expect(wholeText(root.record(2))).toBeNull();
+    const sample = SAMPLE_FILES.find(({ name }) => name === 'orders.json');
+    if (!Array.isArray(sample?.content)) throw new Error('no document');
+    const content = sample.content.map((member) =>
+      typeof member.value === 'string' ? member : { ...member, value: { ...member.value, count: 200 } },
+    );
+    const list = layOut({ ...sample, content }).root.record(2);
+    const text = wholeText(list) ?? '';
+    expect(text.startsWith(list.text)).toBe(true);
+    expect(utf8Length(text)).toBe(list.bytes);
+    expect(JSON.parse(text)).toHaveLength(200);
   });
 
   it('has containers inside its records', () => {

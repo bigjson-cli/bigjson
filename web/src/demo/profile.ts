@@ -10,7 +10,7 @@ import type {
   TypeShare,
   ValueType,
 } from '../protocol/index.ts';
-import type { Container, DemoRecord } from './containers.ts';
+import { type Container, type DemoRecord, wholeText } from './containers.ts';
 import { FORMATS } from './evaluate.ts';
 
 /** A list with at most so many records is read whole. Otherwise so many places … */
@@ -100,9 +100,10 @@ function positions(count: number): number[] {
 
 function treeOf(records: DemoRecord[]): Node {
   const root = new Node();
-  for (const { valid, text } of records) {
-    // A broken record has no value, and of a very large one only the start is here.
-    if (valid === true) root.add(JSON.parse(text));
+  for (const record of records) {
+    // A broken record has no value, and a very large one is not read.
+    const text = record.valid === false ? null : wholeText(record);
+    if (text !== null) root.add(JSON.parse(text));
   }
   return root;
 }

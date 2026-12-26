@@ -19,6 +19,12 @@ const records = (count: number) =>
   fileOf(Array.from({ length: count }, (_, i) => `{"n":${i + 1},"b":"x","c":null}`));
 const small = records(1_000);
 
+/**
+ * For tests that draw thousands of rows: they need seconds, and more when other jobs run beside.
+ * They end by what the view shows, and this only when it never does.
+ */
+const PATIENCE = 60_000;
+
 let open: Shown[] = [];
 beforeEach(giveSizes);
 afterEach(() => {
@@ -100,10 +106,14 @@ describe('scrolling', () => {
     expect(shown.anchor()).toEqual(start);
   }
 
-  it('down and up again', async () => {
-    await goDownAndUp(false);
-    await goDownAndUp(true); // open records, whose lines have several heights
-  }, 30_000);
+  it(
+    'down and up again',
+    async () => {
+      await goDownAndUp(false);
+      await goDownAndUp(true); // open records, whose lines have several heights
+    },
+    PATIENCE,
+  );
 
   it('wheel units', async () => {
     const shown = await showSmall();
@@ -533,20 +543,24 @@ describe('what is kept', () => {
     }
   };
 
-  it('row elements are kept for a while', async () => {
-    const shown = await showSmall();
-    const [first] = shown.rows();
-    const pages = async (key: string, count: number) => {
-      for (let i = 0; i < count; i++) await press(shown, key);
-    };
-    await pages('PageDown', 5);
-    await pages('PageUp', 5);
-    expect(shown.rows()[0]).toBe(first);
-    await pages('PageDown', 25); // more than 400 rows
-    await pages('PageUp', 25);
-    expect(shown.texts()[0]).toBe(first?.querySelector('.code')?.textContent);
-    expect(shown.rows()[0]).not.toBe(first);
-  });
+  it(
+    'row elements are kept for a while',
+    async () => {
+      const shown = await showSmall();
+      const [first] = shown.rows();
+      const pages = async (key: string, count: number) => {
+        for (let i = 0; i < count; i++) await press(shown, key);
+      };
+      await pages('PageDown', 5);
+      await pages('PageUp', 5);
+      expect(shown.rows()[0]).toBe(first);
+      await pages('PageDown', 25); // more than 400 rows
+      await pages('PageUp', 25);
+      expect(shown.texts()[0]).toBe(first?.querySelector('.code')?.textContent);
+      expect(shown.rows()[0]).not.toBe(first);
+    },
+    PATIENCE,
+  );
 
   it('a place that is not shown any more draws nothing', async () => {
     const shown = await show({ samples: [small, events] });

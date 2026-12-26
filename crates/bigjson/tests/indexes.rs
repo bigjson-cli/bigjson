@@ -1207,6 +1207,95 @@ fn a_repaired_chunk_proves_nothing() {
     assert_eq!(errors(&mut tab, &file).0, errors_in(4 * LOGS_PER_CHUNK));
 }
 
+/// A filter that meets a damaged chunk finds what is in the file, also before that chunk is
+/// built again.
+#[test]
+fn a_damaged_chunk_changes_no_result() {
+    const CHUNKS: u64 = 4;
+    let found = |tab: &mut Tab, view: &Value| {
+        let count = tab.counted(view);
+        let counts = ["matched", "checked", "total", "broken", "skipped"];
+        let counts = counts.map(|name| count[name].clone());
+        let mut records = Vec::new();
+        let mut from = json!({ "fraction": 0 });
+        loop {
+            let id = tab.send("view.window", window(view, from, 1, 200));
+            let (part, _) = tab.whole_window(id);
+            // Each window begins with the last record of the one before.
+            let new = part.into_iter().skip(usize::from(!records.is_empty()));
+            let before = records.len();
+            records.extend(new);
+            if records.len() == before {
+                break;
+            }
+            from = json!({ "id": records[records.len() - 1]["id"] });
+        }
+        (counts, records)
+    };
+    let (server, mut tab, file) = with_logs(&logs(CHUNKS), any_size(Hooks::default()));
+    index(&mut tab, &file, &["level"]);
+    let view = tab.filter(&file, IS_ERROR);
+    let right = found(&mut tab, &view);
+    assert_eq!(right.0[0], errors_in(CHUNKS * LOGS_PER_CHUNK));
+    assert_eq!(right.1.len() as u64, errors_in(CHUNKS * LOGS_PER_CHUNK));
+    drop(tab);
+    let place = server.stop();
+    damage(&only(&place));
+    let (hooks, gate) = gated();
+    let (server, mut tab, file) = again(place, hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    ready(&mut tab, &file, &root());
+    // The damaged chunk, and the last one. The repair stays at the gate.
+    let view = tab.filter(&file, IS_ERROR);
+    gate.let_through(2);
+    assert_eq!(found(&mut tab, &view), right);
+    wait_until("the repair", || gate.waiting() == 1);
+    assert_eq!(gate.read(), 2);
+    let id = file["id"].as_u64().expect("a number");
+    assert_eq!(
+        indexed_chunks(server.running(), id, "level"),
+        Some(CHUNKS - 2)
+    );
+}
+
+/// A log that grows while a filter meets damage: its index is building then, and the loss is
+/// seen by the next filter after that.
+#[test]
+fn damage_that_is_met_during_growth_is_repaired() {
+    let (hooks, gate) = gated();
+    // The time stands still, so the state of the grown file is not saved, and what is built
+    // of the new part does not count.
+    let hooks = Hooks {
+        clock: Some(Clock::new()),
+        ..hooks
+    };
+    let (server, mut tab, file) = with_logs(&(logs(3) + "{\"n\":0}\n"), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let id = file["id"].as_u64().expect("a number");
+    let chunks = || indexed_chunks(server.running(), id, "level");
+    gate.let_through(3);
+    index(&mut tab, &file, &["level"]);
+    assert_eq!(chunks(), Some(3));
+    damage(&only(&server.place));
+    append(&server, &logs_from(3 * LOGS_PER_CHUNK + 1, 1));
+    indexes_that(&mut tab, &file, &root(), "the growth", |indexes| {
+        states(indexes) == pairs(&[("level", "building")])
+    });
+    let view = tab.filter(&file, IS_ERROR);
+    // The new part waits at the gate, and takes a thread. The filter needs another one.
+    if pass_threads() == 1 {
+        gate.let_through(1);
+    }
+    wait_until("the damage", || chunks() == Some(2));
+    // The index is ready again without what it has lost.
+    gate.open();
+    assert_eq!(tab.counted(&view)["matched"], errors_in(4 * LOGS_PER_CHUNK));
+    ready(&mut tab, &file, &root());
+    let view = tab.filter(&file, "level in [\"error\"]");
+    assert_eq!(tab.counted(&view)["matched"], errors_in(4 * LOGS_PER_CHUNK));
+    wait_until("the repair", || chunks() == Some(3));
+}
+
 /// A log that grows while it is indexed is still the same file: nothing is built twice.
 #[test]
 fn a_build_that_ends_after_growth_counts() {

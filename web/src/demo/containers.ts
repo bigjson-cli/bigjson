@@ -14,7 +14,7 @@
 
 import type { RecordId, ViewKind } from '../protocol/index.ts';
 import type { SampleFile, SampleList, SampleMember, SampleRecord } from './data.ts';
-import { DRAW_CHECK_BYTES, LIMITS, ONE_LINE_BYTES } from './limits.ts';
+import { DRAW_CHECK_BYTES, LIMITS, ONE_LINE_BYTES, TESTED_BYTES } from './limits.ts';
 import { childrenOf, cutToBytes, utf8Length, withoutSpace } from './text.ts';
 
 /** A record with its place in the file. */
@@ -30,8 +30,10 @@ export interface DemoRecord {
   valid: boolean | null;
   /** Why the record is broken. */
   reason?: string;
-  /** The text as it is in the file. Only its start, if `bytes` is above 1 MiB. */
+  /** The text as it is in the file. Of a long list in a document only its start: see `wholeText`. */
   text: string;
+  /** All of the text, when `text` is its start. */
+  whole?: () => string;
   /** The record's value as a container; `null` if it is no array or object. */
   inside: () => Container | null;
 }
@@ -87,7 +89,11 @@ function document(members: SampleMember[]): FileLayout {
         bytes: list.end - list.start,
         key,
         valid: list.end - list.start > DRAW_CHECK_BYTES ? null : true,
-        text: startOf(list),
+        text: startOf(list, BLOCK_RECORDS),
+        whole: () => {
+          const text = startOf(list, list.count);
+          return `${text}${' '.repeat(record.bytes - 1 - utf8Length(text))}]`;
+        },
         inside: () => list,
       };
     }
@@ -170,11 +176,26 @@ function listRecord(sample: SampleRecord, at: number, blanks: number): DemoRecor
   return { ...record, valid: false, reason: sample.reason, inside: () => null };
 }
 
-/** The first bytes of a long array, as they are in the file. */
-function startOf(list: Container): string {
+/** The whole texts that were made. They are large, so they go when their record does. */
+const wholeTexts = new WeakMap<DemoRecord, string>();
+
+/** The text of a record as filters and queries read it. `null`: it is too large for them. */
+export function wholeText(record: DemoRecord): string | null {
+  if (record.bytes > TESTED_BYTES) return null;
+  if (!record.whole) return record.text;
+  let text = wholeTexts.get(record);
+  if (text === undefined) {
+    text = record.whole();
+    wholeTexts.set(record, text);
+  }
+  return text;
+}
+
+/** The first records of a long array, as they are in the file. */
+function startOf(list: Container, most: number): string {
   let text = '[\n    ';
   let end = list.start + 6;
-  for (let i = 0; i < Math.min(list.count, BLOCK_RECORDS); i++) {
+  for (let i = 0; i < Math.min(list.count, most); i++) {
     const record = list.record(i);
     if (i > 0) text += `,${' '.repeat(record.at - end - 6)}\n    `;
     text += record.text;

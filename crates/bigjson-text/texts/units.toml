@@ -1,0 +1,4 @@
+# What is counted: `{count:record}` is "1 record" or "1,204 records".
+file = { one = "file", other = "files" }
+record = { one = "record", other = "records" }
+match = { one = "match", other = "matches" }

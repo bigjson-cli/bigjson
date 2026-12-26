@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the texts are queries
 // Queries in the requests of the demo server: the editor, exports, previews and the history.
 import { afterEach, describe, expect, it } from 'vitest';
-import { SAMPLE_FILES, type SampleFile, type SampleRecord } from '../src/demo/data.ts';
+import { SAMPLE_FILES, type SampleFile, type SampleMember, type SampleRecord } from '../src/demo/data.ts';
 import { analyzeQuery, type Profile, queryFromFields } from '../src/demo/queries/analysis.ts';
 import { QueryError } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
@@ -127,9 +127,15 @@ describe('the editor', () => {
     expect((await analyze('$.map(r => r)', 'csv')).error).toEqual({
       ...{ start: 2, end: 5, message: 'A table needs a query that ends in {…} with fixed names.' },
     });
-    // The members of an object have their names, and no fields in common.
+    // The members of an object have their names, and the fields of those that are objects.
     const orders = { file: 2, container: [], text: '$.map(r => $k', cursor: 13 };
     expect((await tab.ask('query.analyze', orders)).completions.map(({ label }) => label)).toEqual(['$key']);
+    const { completions } = await tab.ask('query.analyze', {
+      ...orders,
+      text: '$.map(r => r.so',
+      cursor: 15,
+    });
+    expect(completions.map(({ label }) => label)).toEqual(['source']);
     const gone = tab.ask('query.analyze', { file: 1, container: ['5'], text: '', cursor: 0 });
     await expect(gone).rejects.toMatchObject({ code: 'container_gone' });
   });
@@ -1121,6 +1127,15 @@ describe('exports and previews', () => {
     });
   });
 
+  const manyAndLarge: SampleFile = {
+    ...ORDERS,
+    content: [
+      ...Array.from({ length: 30 }, (_, at) => ({ key: `k${at}`, value: '{"a":1}' })),
+      ...(ORDERS.content as SampleMember[]).filter(({ key }) => key === 'orders'),
+    ],
+  };
+
+  // Four records use all of their steps, which takes seconds beside other jobs.
   it('records that fail are counted', async () => {
     const endless = '$.map(r => r.n == 1 || r.n == 2 ? r.l.map(a => r.l.map(b => r.l.map(c => 1))) : 1)';
     const lines = numbered(4, (n) => `{"n":${n},"l":[${Array(300).fill(0)}]}`);
@@ -1130,7 +1145,7 @@ describe('exports and previews', () => {
     expect(await tab.ask('export', settings)).toMatchObject({ records: 2, failed: 2, firstFailed: 2 });
     expect(await tab.ask('export.preview', settings)).toMatchObject({ text: '1\n1\n', failed: 2, looked: 4 });
 
-    // Of the long list only the beginning is here: nobody can say more of it.
+    // The long list has 312 MB, so nobody reads it.
     const orders = open(new DemoServer({ samples: [ORDERS] }));
     const root = await viewOf(orders);
     const keys = { view: root, format: 'jsonl', query: '$.map(r => $key)' } as const;
@@ -1146,10 +1161,18 @@ describe('exports and previews', () => {
     // The filter cannot test it either.
     const currency = { ...keys, view: await viewOf(orders, 'currency == "USD"') };
     expect(await orders.ask('export', currency)).toMatchObject({ records: 1, failed: 1, firstFailed: 3 });
-    expect(await orders.ask('export', { view: currency.view, format: 'json' })).toMatchObject({
-      ...{ records: 1, failed: 0 },
-    });
-  });
+    expect(await orders.ask('export.preview', currency)).toMatchObject({ looked: 1, failed: 1, end: 'all' });
+    // Also without a query, by which nothing can fail: the user has to know that it is missing.
+    for (const op of ['export', 'export.preview'] as const) {
+      const answer = await orders.ask(op, { view: currency.view, format: 'json' });
+      expect(answer).toMatchObject({ failed: 1, skipped: 0 });
+    }
+    // One that is not looked for any more is not counted.
+    const many = open(new DemoServer({ samples: [manyAndLarge] }));
+    const some = { ...keys, view: await viewOf(many, 'a == 1') };
+    expect(await many.ask('export.preview', some)).toMatchObject({ outputs: 20, failed: 0, end: 'limit' });
+    expect(await many.ask('export', some)).toMatchObject({ records: 30, failed: 1, firstFailed: 31 });
+  }, 60_000);
 
   it('a query that does not parse is refused', async () => {
     const tab = open(serverOf(numbered(3)));
@@ -1205,8 +1228,14 @@ describe('exports and previews', () => {
     expect(await tab.ask('export', { view, format: 'tsv', query: '$' })).toMatchObject({ records: 30 });
 
     const { view: root } = await tab.ask('view.open', { file: 2, container: [], spec: null });
+    // Of the members of a document, those that are objects have fields.
+    expect((await tab.ask('export.preview', { view: root.id, format: 'csv' })).text).toBe(
+      'source,currency,count,schema_version\r\n,,,\r\nshop-db,USD,250000,3\r\n',
+    );
+    const plain = open(serverOf(numbered(3, (n) => `${n}`)));
+    const numbers = await viewOf(plain);
     for (const op of ['export', 'export.preview'] as const) {
-      await expect(tab.ask(op, { view: root.id, format: 'csv' })).rejects.toMatchObject({
+      await expect(plain.ask(op, { view: numbers, format: 'csv' })).rejects.toMatchObject({
         ...{ code: 'query', message: NO_FIELDS },
       });
     }

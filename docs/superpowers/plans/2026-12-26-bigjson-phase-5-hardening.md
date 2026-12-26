@@ -79,7 +79,7 @@ In Chromium, with `e10`: from the link to the first rows 233 ms, longest 244 (6 
 - The design spec is the authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`. Where this plan and the spec disagree, stop and report it. No package changes the spec, the references or their case files; what they should say stands under "Points about the spec", and the coordinator brings it to the owner. One exception: package z writes what was built into section 13 of the UI reference.
 - `docs/HANDOFF.md`, "Rules of the owner", binds every session. Above all: **no release, no tag, no publish, no run on GitHub.** This plan describes the release checks. The release waits for the owner's word.
 - Rust: edition 2024, toolchain 1.96.0 as pinned. `unsafe` code is forbidden by the workspace lints. The nightly toolchain is used for the fuzzer alone, always by its date.
-- New: `mimalloc` 3.7.3 (package a) and `axe-core` 4.14.1 (package sb). No other crate and no other npm package.
+- New: `mimalloc` 3.7.3 (package a), `rustix` as a direct dependency (package a, for decision 7 alone; it is in the lock file already) and `axe-core` 4.14.1 (package sb). No other crate and no other npm package.
 - Every number that the spec fixes is a constant in `crates/bigjson-core/src/limits.rs`. Package sa puts those of part one there.
 - Before every commit that touches Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --no-fail-fast`.
 - Before every commit that touches `web/`, in `web/`: `npm run check`, `npm run typecheck`, `npm test`, `npm run build`.
@@ -192,7 +192,7 @@ Made from the maps of both plans as they are on `claude/plan-phase-3` (`d52f2b4`
 | File | First | Then | What the second keeps |
 |---|---|---|---|
 | core `src/limits.rs`, `tests/limits.rs`, `Cargo.toml` | sa | s1 of phase 3, s2 and a of phase 4 | the constants and `[[bench]]` entries of sa |
-| root `Cargo.toml`, `Cargo.lock` | a | s1 of phase 3 (`fs4`), a of phase 4 | `mimalloc`; the lock file is made by `cargo`, never merged by hand |
+| root `Cargo.toml`, `Cargo.lock` | a | s1 of phase 3 (`fs4`), a of phase 4 | `mimalloc`, `rustix`; the lock file is made by `cargo`, never merged by hand |
 | core `src/pass.rs`, `src/pass/` | s1 of phase 3 (seam lines) | c1, then c of phase 3, s2 of phase 4 | c1 keeps the seam lines; the others the room for long records: every new walk has all three fields of `Walk` |
 | core `src/save/ordered.rs`, `src/save/ordered/work.rs` | s1 of phase 3 (seam lines) | c1, then e of phase 3 | the same |
 | core `src/profile.rs`, `src/profile/` | s1 of phase 3 (seam lines) | c2, then e of phase 3, b of phase 4 | c2 keeps the seam lines; the others `profile_within`, the limit of values, `whole` and `partly` when it was reached |
@@ -237,6 +237,7 @@ So phase 3 waits for `sa` and `a` alone at its start; then c of phase 3 for c1, 
 - **End-to-end tests need `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium`** in the cloud sessions, where Playwright's own browser is not installed.
 - **A session pushes once**, after the full local checks on Linux with Chromium. No package may count on a run on GitHub.
 - A package that finds a fault in a file that it does not own reports it, with a test that shows it when that is cheap. It does not mend it.
+- **Texts for the user** follow "The texts from now on" in the [plan of the language packages](2026-12-26-bigjson-language-packages.md#the-texts-from-now-on): the page "Before l1" until l1 is on `main`, the page "After l1" from then on.
 - Large files go below `target/` or into the scratch folder of the session, and are deleted at the end. 10 GB need 25 GB of free disk with everything that is made of them; look before you begin.
 
 Every package has the same first and last steps:
@@ -258,11 +259,11 @@ Every package has the same first and last steps:
 
 **Speed and memory**
 
-7. **`mimalloc` in static Linux builds only.** It mends fault 1 and not fault 5, which is one line of ours (c1). On macOS, Windows and glibc the system's allocator stays: nothing there was shown to be slow. It is C code of about 2 MB that is compiled in; the workspace's ban on `unsafe` is about our own code and stays. Building for musl then needs `musl-gcc` (`musl-tools`), which `release.yml` needs anyway. The other way, a condition that allocates nothing, is a rebuild of the evaluator for one platform; it may come later and would speed up all of them.
+7. **`mimalloc` in static Linux builds only.** It mends fault 1 and not fault 5, which is one line of ours (c1). On macOS, Windows and glibc the system's allocator stays: nothing there was shown to be slow. It is C code of about 2 MB that is compiled in; the workspace's ban on `unsafe` is about our own code and stays. Building for musl then needs `musl-gcc` (`musl-tools`), which `release.yml` needs anyway. The other way, a condition that allocates nothing, is a rebuild of the evaluator for one platform; it may come later and would speed up all of them. **Answered by the owner on 2026-12-26:** the feature `no_thp` of `mimalloc` turns huge pages off for the whole process, and a browser that bigjson starts would inherit that. So the flag is taken away around the start of the browser, with `rustix::thread::disable_transparent_huge_pages`. `rustix` may be a direct dependency for that. Package a builds it.
 8. **No link-time optimisation.** It was tried and gains nothing but size, and the package is at half of its limit.
 9. **At most 4 long records in memory at one time** for all filters **and the profile** together, and 4 for each export, whatever the number of cores. Long means above 4 MiB, the size of a chunk: a thread that has a shorter one holds no more than it holds anyway. The rule for one above 16 MiB (one at a time) stays, inside of it, and holds for the profile too: today a filter and a profile can each have one of 64 MiB. With 3 threads the number 4 alone changes nothing; the shared rule does. Worst case then: one record of 64 MiB, three buffers of 32, and what the program holds anyway, about 230 MB. The price: a filter waits while the profile has a large record in its hands. The profile gives its place back after each record, and with decision 10 it needs one for a moment.
 10. **A profile looks at the first 100,000 values of a record.** The rest of that record is checked for validity and nothing more. If that happened, the profile is not `whole`, and it is `partly`, because a field can be missing. With at most 200 places this bounds a profile to about 5 s of one core. A usual record has 10 to 100 values, so nearly no file is touched.
-11. **A pattern in a condition has at most 8 KiB, unless it is made of plain characters and `|` alone.** Plain is every character but `\ [ ( ) . * + ? { ^ $`, and a `\` in front of a punctuation character but `<` and `>` with that character: `a\.b` is plain, `\d` is not, and `\<` is not, because it is the beginning of a word. **A plain pattern has at most 256 KiB:** 20,000 words of 8 letters fit (180 KB, 0.07 s), and the memory for reading one stays about 100 MB in the worst case; one of 1 MiB took 157 MB in a trial with words of 8 letters and up to 382 MB in the reviewer's. The number stands in `cond/pattern.rs` beside `COMPILED_MAX_BYTES`, since `limits.rs` has another owner then. The others are refused with the message that is there already, "This regular expression is too large". So a list of thousands of words goes on working, and what takes a gigabyte does not. Question 2.
+11. **A pattern in a condition has at most 8 KiB, unless it is made of plain characters and `|` alone.** Plain is every character but `\ [ ( ) . * + ? { ^ $`, and a `\` in front of a punctuation character but `<` and `>` with that character: `a\.b` is plain, `\d` is not, and `\<` is not, because it is the beginning of a word. **A plain pattern has at most 256 KiB:** 20,000 words of 8 letters fit (180 KB, 0.07 s), and the memory for reading one stays about 100 MB in the worst case; one of 1 MiB took 157 MB in a trial with words of 8 letters and up to 382 MB in the reviewer's. The number stands in `cond/pattern.rs` beside `COMPILED_MAX_BYTES`, since `limits.rs` has another owner then. The others are refused with the message that is there already, "This regular expression is too large". So a list of thousands of words goes on working, and what takes a gigabyte does not. Question 2, answered.
 12. **Documents are to be indexed at 0.6 GB/s** on the machine above, from 0.43. 1 GB/s on one core would need instructions that safe, stable Rust does not have. Section 18 does not tell the two kinds of file apart: see "Points about the spec", 2.
 13. Where a target is met by far (windows, jumps, sessions, field indexes), **nothing is made faster.**
 
@@ -295,8 +296,8 @@ Every package has the same first and last steps:
     | A star that loses the focus | the focus stays on the same row of the history |
     | The current line is not told to a reader | 24 |
 
-24. **The current line is said, not marked as a selection.** A hidden element with `role="status"` gets one short sentence when a key has moved the line: `Record 41, level: "error"`, `Record 41, closed, 14 keys`. Held keys say only the last one. The row gets `aria-current`. The other way, a `tree` of rows that are drawn and taken away while one scrolls, promises a reader positions and sizes that are not known; nobody here can test it with one.
-25. **No screen reader runs in the sessions.** The tests show that the names, roles and sentences are there. Whether they are good to hear is a check of the owner: "Acceptance" has the steps.
+24. **The current line is said, not marked as a selection.** A hidden element with `role="status"` gets one short sentence when a key has moved the line: `Record 41, level: "error"`, `Record 41, folded, 14 keys`. Held keys say only the last one. The row gets `aria-current`. The other way, a `tree` of rows that are drawn and taken away while one scrolls, promises a reader positions and sizes that are not known; nobody here can test it with one.
+25. **No screen reader runs in the sessions.** The tests show that the names, roles and sentences are there. Whether they are good to hear is a check of the owner, before 1.0: "Acceptance" has the steps. Question 10, answered.
 
 **Release and documents**
 
@@ -327,11 +328,11 @@ Read from all pull requests from 51 to 120 and checked against `main` where that
 | 14 | "Clear the copies" also deletes dropped copies that another running bigjson has open | notes of wave 4 | phase 3, else p: it matters once a copy can be edited and saved |
 | 15 | A code of its own for "the session cannot be saved" | hand-off | phase 3, else p |
 | 16 | A history entry sent during a switch can land in the other history | 67 | dropped: it needs a field in the protocol for one filter text in the wrong list |
-| 17 | After Rebuild, the filter on the screen is not counted again when its index is ready | 72 | dropped, question 6: the count is right, and the next one is fast |
+| 17 | After Rebuild, the filter on the screen is not counted again when its index is ready | 72 | dropped, question 6, answered: the count is right, and the next one is fast |
 | 18 | A file that changes and has its old bytes and time back within one build of an index | 70 | dropped: accepted by the coordinator; the limit stands in spec 20 |
 | 19 | `startswith` is slower with an index than without, when the file is in memory | 65 | dropped: with the file on the disk it reads a tenth |
 | 20 | Filters without an index are 2 to 3 in 100 slower than before phase 2x | 70 | dropped: accepted; 420 MB/s against a goal of 300 |
-| 21 | One hostile record can take a query up to 93 s below its limit of steps | 107 | dropped, question 7: `Cancel` works within 0.9 s; a change moves the numbers of the reference |
+| 21 | One hostile record can take a query up to 93 s below its limit of steps | 107 | dropped, question 7, answered: `Cancel` works within 0.9 s; a change moves the numbers of the reference |
 | 22 | Reading `[i]`, `.name`, `length` costs one step for each eight children, which reference 14.1 does not say | 107 | "Points about the spec" |
 | 23 | The demo server counts the steps of a query otherwise than the program | 107 | dropped: it is not shipped, and only queries at the limit show it |
 | 24 | `is(x, "url")` in the demo is quadratic | hand-off, 104 | k |
@@ -361,9 +362,9 @@ Read from all pull requests from 51 to 120 and checked against `main` where that
 | 48 | After Ctrl+C during the last write, `bigjson export` stays for about 1.1 s for 2 GiB | 118 | dropped: the system finishes its write; the sentence is there in time and the file is gone |
 | 49 | With `--overwrite`, a link that is swapped in between the look and the write is itself replaced | 118 | dropped: what it leads to is not touched, and no system call that Rust offers here closes the gap |
 | 50 | `failed` was not told without a query | 118 | closed by 119 |
-| 51 | Two questions on `bigjson export`, one on the guard of CSV | 118, hand-off | "Questions for the owner", 11 to 13 |
+| 51 | Two questions on `bigjson export`, one on the guard of CSV | 118, hand-off | answered: "Questions for the owner", 11 to 13. 11 and 13 still need a package |
 | 52 | `unique` in a filter or a query takes 787 to 870 MB for 3,900,000 different numbers, on several threads at once | review of phase 4 | d1 |
-| 53 | A text of 16 KiB looked for in itself again and again (`v.t.includes(v.t)`, `replaceAll`) costs few steps, and one record did not end within 10 s | 124 | "Questions for the owner", 7: the charges of reference 14.1 |
+| 53 | A text of 16 KiB looked for in itself again and again (`v.t.includes(v.t)`, `replaceAll`) costs few steps, and one record did not end within 10 s | 124 | answered: "Questions for the owner", 7. The charges of reference 14.1 stay, and a charge for this is not built |
 | 54 | 8 of 20 guards of pull request 119 without a test: the answer of a preview when its time is up against its limit; the first and the last part in `has_grown` with a file shorter than 64 KiB; lines only in `is_as_it_was_read`; the end of a chunk and the second page in `untested_items`; `record.start < end` | 119 | i1, through the requests and `tests/source.rs`. What cannot be reached from outside goes to p, because phase 3 owns those files |
 | 55 | In lines, a large record is still read to the end of its line to find it: 1.4 s at 10 MB/s for 70 MiB | 119 | dropped: only an index knows the end without reading, and a preview keeps its 2 seconds |
 | 56 | The limit of 256 KiB for `missing` is not in spec 20 | 124 | "Points about the spec", 14 |
@@ -586,7 +587,7 @@ Only these change. The number is the lowest contrast on `--bg`, `--bg-raised`, `
 
 The thumb is measured on `--bg` (the records), `--bg-raised` (it is also the `scrollbar-color` of the lists in the sidebar and of the tree) and `--bg-float` (dialogs): dark at least 3.06, light at least 3.04.
 
-In the light theme faint text comes very near to muted text (luminance 0.131 against 0.125): between `--text-muted` as it is and 4.5 on the darkest background there is no more room. Question 3 says so.
+In the light theme faint text comes very near to muted text (luminance 0.131 against 0.125): between `--text-muted` as it is and 4.5 on the darkest background there is no more room. Question 3, answered.
 
 `--border-field` is the edge of every `input` and `textarea`: the filter, the query, the searches in the sidebar and the dialogs, Go to, the paths. Two rules without a token: `mark { color: var(--text); }`, and in a chosen row of a dialog what is faint takes `--text-muted`.
 
@@ -668,7 +669,7 @@ export async function findings(page: Page): Promise<Finding[]>;
 
 **Read first:** faults 1 and 5 above; spec 4, "Intended crates", and 16; `crates/bigjson/src/main.rs`; `npm/smoke.mjs`.
 
-**Files:** those of the map. `Cargo.lock` changes by `mimalloc`, `libmimalloc-sys`, and what they build with, and by nothing else.
+**Files:** those of the map, and the lines that start the browser (decision 7). `Cargo.lock` changes by `mimalloc`, `libmimalloc-sys`, and what they build with, by `rustix` as a direct dependency, and by nothing else.
 
 ```toml
 # Cargo.toml, [workspace.dependencies]
@@ -700,7 +701,7 @@ This was compiled for both targets: the normal build does not have the crate in 
 
 - [ ] Commits: `perf: give the static program an allocator that threads can share`, `test: see that the static program has its allocator`
 
-**Decisions left to the package:** if a row misses its goal, whether an option of `mimalloc` mends it. Nothing else of the program is touched for it.
+**Decisions left to the package:** if a row misses its goal, whether an option of `mimalloc` mends it. Nothing else of the program is touched for it, but for the start of the browser (decision 7).
 
 **Pitfalls**
 
@@ -1017,7 +1018,7 @@ Take eight screenshots (records, a refused filter, the completion list, the Sess
 
 | Test | Input | Result |
 |---|---|---|
-| `the current line is said` (`scroller`) | `↓` onto a closed record, an open one, a member, a cut text, a broken record, a new number `≈` | `Record 41, closed, 14 keys` · `Record 41, open, 14 keys` · `level: "error"` · the first 100 characters · `Record 41, not valid JSON: …` · `About record 41` |
+| `the current line is said` (`scroller`) | `↓` onto a closed record, an open one, a member, a cut text, a broken record, a new number `≈` | `Record 41, folded, 14 keys` · `Record 41, unfolded, 14 keys` · `level: "error"` · the first 100 characters · `Record 41, not valid JSON: …` · `About record 41` |
 | `held keys say the last one` (`scroller`) | 30 lines within a moment, the clock turned | one sentence |
 | `the pointer says nothing` (`scroller`) | a click | no sentence |
 | `values are text` (`scroller`) | a value with HTML and one with control characters | text; no line break |
@@ -1146,7 +1147,7 @@ May mend a file of any package of part one when its tests show a fault that lies
 
 Part two is planned against the spec, because phases 3 and 4 were not built when this was written. **The first task of m, n, o and p is to compare this section with the code and to write what differs into the task list.**
 
-The spec has no targets for these. The plan sets them as goals for the first measurement, on the machine above and with the shipped program: question 4.
+The spec has no targets for these. The plan sets them as goals for the first measurement, on the machine above and with the shipped program: question 4, answered.
 
 | Row for `measure` | Goal |
 |---|---|
@@ -1316,9 +1317,9 @@ Commits: `docs: record the acceptance of phase 5`, `docs: describe accessibility
 | **2.** The large-file job passes on a 10 GB file | `cargo xtask large` (b), with editing and the schema check (m), again in z; `docs/measurements/large-file.md` | On GitHub: `hardening.yml`, when the owner says so |
 | **3.** Fuzzing runs for 1 hour per target without a crash | `cargo xtask fuzz --minutes 60`: five targets (f), nine (n); `docs/measurements/fuzzing.md` | nothing |
 | **4.** Every action can be done by keyboard | `everything has a key`, `the focus is always somewhere` (j, o); `every shortcut` (h) | Safari and Firefox: the owner, `npm run e2e -- --trace off --project=webkit` and `firefox`. **A screen reader:** VoiceOver on a Mac, 15 minutes: open a file, go down five records, unfold one, filter, make a stage, change a value, save. Expected: each step says where one is and what has happened |
-| … and contrast meets WCAG AA in both themes | `contrast.test.ts` (g, o), `axe finds nothing` (j, o) | whether the new colours please: the owner, from the eight screenshots of g |
+| … and contrast meets WCAG AA in both themes | `contrast.test.ts` (g, o), `axe finds nothing` (j, o) | nothing: the owner said "colors are fine" on 2026-12-26 (question 3) |
 
-**Unproven until the owner turns GitHub on:** that anything compiles and passes on Windows and on macOS since the filter pass; file locks, file times and the replacing of a file on Windows; the programs for macOS, Windows and Linux on arm64, with `mimalloc` on the last; the whole of `release.yml`, `ci.yml` after its change and `hardening.yml`; Firefox and WebKit but for the owner's runs; that npm takes the names. **1.0 should not be released on local Linux runs alone**: question 1.
+**Unproven until the owner turns GitHub on:** that anything compiles and passes on Windows and on macOS since the filter pass; file locks, file times and the replacing of a file on Windows; the programs for macOS, Windows and Linux on arm64, with `mimalloc` on the last; the whole of `release.yml`, `ci.yml` after its change and `hardening.yml`; Firefox and WebKit but for the owner's runs; that npm takes the names. **1.0 is not released on local Linux runs alone**; but all tests must pass in the cloud sessions (Linux, Chromium) before GitHub is turned on: question 1, answered.
 
 ## Spec coverage
 
@@ -1353,7 +1354,7 @@ Commits: `docs: record the acceptance of phase 5`, `docs: describe accessibility
 | What | Where it comes, or why not |
 |---|---|
 | The release, the tag, the npm account, the version 1.0.0 | The owner's word |
-| Turning CI on | The owner's word; question 1 |
+| Turning CI on | The owner's word, before 1.0, and only after all tests have passed in the cloud sessions (Linux, Chromium): question 1, answered |
 | Parallel indexing of documents, saving without a full copy, a journal of pending changes | Spec 21 |
 | Faster windows, jumps, sessions, field indexes | Met by far |
 | An evaluator without allocations | Decision 7; it would speed up patterns on every system |
@@ -1380,25 +1381,27 @@ Exact sentences for the coordinator to bring to the owner. The packages are buil
 12. **Section 15, "Accessibility"**, in place of "text contrast at WCAG AA": "contrast at WCAG AA in both themes: 4.5 for text, 3 for the edges of fields and the thumb of the scrollbar".
 13. **Section 12, "Start"**: "bigjson binds `127.0.0.1` on the first free port from 4191 up (**decision:** to 4290), or on `--port`. 4190 is left out because browsers refuse it." **Section 17**: "No free port from 4191 to 4290". The owner agreed to it on 2026-12-26.
 14. **Section 20**, the row "A query": add "256 KiB for the value that stands for what is not there".
-15. **Sections 9 and 10 have no targets for speed.** Package m measures against the goals in its section; if the owner takes them, they become rows of section 18.
+15. **Sections 9 and 10 have no targets for speed.** Package m measures against the goals in its section; the owner took them on 2026-12-26 (question 4), so they become rows of section 18.
 
 ## Questions for the owner
 
-The plan is built by the defaults, so nothing waits, but for those that say "not built". Two are answered: 2a and 9. The most weighty first.
+**Answered by the owner on 2026-12-26.** These are decided:
 
-| # | Question | Default |
+| # | Question | Answer |
 |---|---|---|
-| 1 | Will the three systems run on GitHub before 1.0? Nothing has run on Windows since the filter was built, and replacing a file while saving is where Windows differs most | **Yes, before 1.0, not before part two.** One full run costs about 0.40 US dollars by the comment in `ci.yml`, the release run about 2. If not: 1.0 for Linux, with macOS and Windows marked as untested |
-| 2 | A regular expression of 260 KB that repeats a class such as `\W` takes 1.1 seconds and 1.7 to 1.9 GB today before it is refused; one of 60 KB takes 0.4 GB, one of 8 KB 0.08 GB. Long lists of plain words are cheap: 20,000 words take less than 0.1 seconds and 43 MB. May bigjson refuse a pattern above 8 KiB, unless it is made of plain characters and bars alone, and then above 256 KiB? | Yes. Lists of words go on working as far as they do today: up to 256 KiB, and with the flag `i` about 20,000 words of 8 letters are refused already as too large. What can be refused now and worked before: a pattern above 8 KiB with groups, classes or repeats in it |
-| 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | **Answered by the owner on 2026-12-26: yes.** 4191 to 4290, built by sa. Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
-| 3 | The approved colours change: 3 text colours in the dark theme, 11 in the light one, the thumb of the scrollbar, and the edges of fields can be seen. In the light theme faint text can then hardly be told from muted text: there is no room between them that both can be read in. Will the owner look at eight screenshots? | Built as in "Seams"; any value can still be changed, and the test says whether it passes |
-| 4 | What speed is expected of Save and of the schema check? | The goals in package m: a save takes at most twice as long as copying the file; the check at least 50 MB/s for each core |
-| 5 | New keys: `Shift →` unfolds fully, `.` and `,` go through the values of a closed record. Free to take? | Yes |
-| 6 | After Rebuild, or when an index gets ready, the filter on the screen is not counted again (the count is right, it was only slow). Leave it? | Yes |
-| 7 | One record made by somebody hostile can hold a query for up to 93 seconds; and a text of 16 KiB that is looked for in itself again and again costs few steps, so that one record had not ended after 10 seconds. Both can be cancelled. Leave the charges and the limit of steps as they are? | Yes for the limit. The search in the text itself needs a look at what it costs before a charge can be named, and a change of the reference: not built here. The limit stays: lowering it would refuse real queries on large records |
-| 8 | A document is indexed on one core at about half a gigabyte a second. Enough for 1.0? | Yes; parallel reading is in "Later" |
-| 9 | `mimalloc`, written in C by Microsoft under the MIT licence, goes into the Linux programs. Agreed? | **Answered by the owner on 2026-12-26: yes.** Built by a |
-| 10 | Who listens to the page with a screen reader before 1.0? | The owner, 15 minutes with VoiceOver, by the steps in "Acceptance". If nobody does, the guide says that it was not tried |
-| 11 | `bigjson export` of a document that breaks off in the middle writes what was there, says so, and ends with code 0. Or code 1, so that a script notices? | Code 1 with the same sentence, and the file stays. **Not built here** until it is answered: it stays at 0 |
-| 12 | One single line from a pipe is taken for a document, not for JSONL (spec 14). For `bigjson export -` this means that one record that is a list gives its items. Leave it? | Yes: `--as jsonl` says it, and the guide names it |
-| 13 | In CSV, cells that begin with `=`, `+`, `-` or `@` get a `'`. Some advice also names tab and carriage return. Add them? | Yes, as soon as somebody touches the guard: it costs nothing. Not built here |
+| 1 | Will the three systems run on GitHub before 1.0? Nothing has run on Windows since the filter was built, and replacing a file while saving is where Windows differs most | **Not yet: "need to pass the test on cloud sessions first".** The workflows stay off. All tests must first pass in the cloud sessions (Linux, Chromium). Only after that, and at the owner's word, are the workflows for the three systems turned on, before 1.0. One full run costs about 0.40 US dollars by the comment in `ci.yml`, the release run about 2. |
+| 2 | A regular expression of 260 KB that repeats a class such as `\W` takes 1.1 seconds and 1.7 to 1.9 GB today before it is refused; one of 60 KB takes 0.4 GB, one of 8 KB 0.08 GB. Long lists of plain words are cheap: 20,000 words take less than 0.1 seconds and 43 MB. May bigjson refuse a pattern above 8 KiB, unless it is made of plain characters and bars alone, and then above 256 KiB? | **Yes.** Lists of words go on working as far as they do today: up to 256 KiB, and with the flag `i` about 20,000 words of 8 letters are refused already as too large. What can be refused now and worked before: a pattern above 8 KiB with groups, classes or repeats in it |
+| 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | **Yes.** 4191 to 4290, built by sa. Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
+| 3 | The approved colours change: 3 text colours in the dark theme, 11 in the light one, the thumb of the scrollbar, and the edges of fields can be seen. In the light theme faint text can then hardly be told from muted text: there is no room between them that both can be read in. Will the owner look at eight screenshots? | **Yes: "colors are fine"**, after before-and-after screenshots of both themes. Built as in "Seams"; any value can still be changed, and the test says whether it passes |
+| 4 | What speed is expected of Save and of the schema check? | **The goals in package m**: a save takes at most twice as long as copying the file; the check at least 50 MB/s for each core |
+| 5 | New keys: `Shift →` unfolds fully, `.` and `,` go through the values of a closed record. Free to take? | **Yes** |
+| 6 | After Rebuild, or when an index gets ready, the filter on the screen is not counted again (the count is right, it was only slow). Leave it? | **Yes** |
+| 7 | One record made by somebody hostile can hold a query for up to 93 seconds; and a text of 16 KiB that is looked for in itself again and again costs few steps, so that one record had not ended after 10 seconds. Both can be cancelled. Leave the charges and the limit of steps as they are? | **Yes** for the limit. The search in the text itself needs a look at what it costs before a charge can be named, and a change of the reference: not built here. The limit stays: lowering it would refuse real queries on large records |
+| 8 | A document is indexed on one core at about half a gigabyte a second. Enough for 1.0? | **Yes**; parallel reading is in "Later" |
+| 9 | `mimalloc`, written in C by Microsoft under the MIT licence, goes into the Linux programs. Agreed? | **Yes.** Built by a |
+| 10 | Who listens to the page with a screen reader before 1.0? | **The owner**, 15 minutes with VoiceOver, by the steps in "Acceptance". If nobody does, the guide says that it was not tried |
+| 11 | `bigjson export` of a document that breaks off in the middle writes what was there, says so, and ends with code 0. Or code 1, so that a script notices? | **Code 1** with the same sentence, and the file stays. No package of this plan has it yet: the coordinator gives it to one |
+| 12 | One single line from a pipe is taken for a document, not for JSONL (spec 14). For `bigjson export -` this means that one record that is a list gives its items. Leave it? | **Yes, it is read as a document**: `--as jsonl` says it, and the guide names it |
+| 13 | In CSV, cells that begin with `=`, `+`, `-` or `@` get a `'`. Some advice also names tab and carriage return. Add them? | **Yes, both.** No package of this plan has it yet: the coordinator gives it to one |
+
+No question is open. What an answer calls "not built" stays not built: the owner agreed to that.

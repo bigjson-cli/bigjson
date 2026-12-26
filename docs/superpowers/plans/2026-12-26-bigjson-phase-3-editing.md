@@ -235,6 +235,7 @@ The plan of phase 5, "Beside phases 3 and 4", has the same table with what the s
 - **The demo server says what the program says.** Package v builds its side; package j compares both. A package that finds a difference writes it down for j.
 - A test that ends a process or fills a disk works in a folder of its own and never on a file of the repository. Such tests must not count on refused rights: sessions run as root, and root may write a file of mode 0444. They look at the mode, or use a hook.
 - When a seam must change, stop and report it. A seam that is only wider than you need stays.
+- **Texts for the user** follow "The texts from now on" in the [plan of the language packages](2026-12-26-bigjson-language-packages.md#the-texts-from-now-on): the page "Before l1" until l1 is on `main`, the page "After l1" from then on.
 
 Every package has the same first and last steps:
 
@@ -245,7 +246,7 @@ Every package has the same first and last steps:
 
 ## Decided in the plan
 
-The spec leaves these open, or says them in one line. Those marked **(Q n)** are also put to the owner, with the answer that stands here as the default.
+The spec leaves these open, or says them in one line. Those marked **(Q n, answered)** are decided by the owner: see "Questions for the owner".
 
 **What a change is**
 
@@ -263,15 +264,15 @@ The spec leaves these open, or says them in one line. Those marked **(Q n)** are
 9. **Zooming into a record with pending changes.** The page knows only the path as it looks now, so it asks `container.find` for the path in the file. A value that is only in memory gives `container_gone`; the page says "This list is not in the file yet. Save to open it."
 10. **A new record** is recognised by the `+` in its id. The open point of the spec is settled so: the entry in `change.list` needs no other mark. A number after the id counts per file and is never used again.
 11. **Insert and duplicate** are refused in an object, and in a document that is one single value: there is no place beside it.
-12. **Renaming a key to a name that exists** answers with the code `exists` and "There is a member with this name already". Every other reason why a change cannot be made has the new code `change_refused` and a sentence.
+12. **Renaming a key to a name that exists** answers with the code `exists` and "This object has this key already". Every other reason why a change cannot be made has the new code `change_refused` and a sentence.
 13. **An edit of a deleted record** is refused, also from a zoomed list inside it: "Restore the record before editing it".
 14. **A broken record** can only be replaced as a whole or deleted.
 
 **Bulk changes**
 
 15. **The set** is what the count counts: matching records as they look now, new ones included, deleted ones not. It can be taken only when the count is done, and exactly then. Otherwise `counting`.
-16. **Without a filter there is no bulk change.** A view of all records has no pass, and "delete everything" by mistake is too close. The button is off and says "Apply a filter first". A stage with an empty bar has a filter. **(Q 13)**
-17. **Records above 64 MiB** cannot match a filter that reads their content. In the rest of a stage they can be in the set. Set, remove and rename leave them as they are, as broken ones; delete works. The dialog says how many. **(Q 12)**
+16. **Without a filter there is no bulk change.** A view of all records has no pass, and "delete everything" by mistake is too close. The button is off and says "Apply a filter first". A stage with an empty bar has a filter. **(Q 13, answered)**
+17. **Records above 64 MiB** cannot match a filter that reads their content. In the rest of a stage they can be in the set. Set, remove and rename leave them as they are, as broken ones; delete works. The dialog says how many. **(Q 12, answered)**
 18. **The preview** computes the first three records of the set with the same function that Save uses.
 
 **Views, counts, filters**
@@ -290,45 +291,45 @@ The spec leaves these open, or says them in one line. Those marked **(Q n)** are
 
 28. **Two halves of a step.** The slow half reads the file and holds `steps` of this one file. It looks whether a save runs as soon as it has `steps`, before it reads anything, and once more under the hub. The fast half runs under the hub: the new overlay, the views, the answer, the events, in this order. Lock order: `in_one_step`, `steps`, `trees_turn`, hub, state, `now`. No thread waits for `steps` while it holds one that stands behind it, and no thread of the async runtime ever waits for `steps`. Whoever closes, reads again or leaves a file stops the step that is being prepared first, when the changes may be lost.
 29. **While a save runs** every step is refused with `saving`. A step that is being made when Save comes is waited for. **The order of requests:** what changes, saves, closes or reads again one file is worked off for each tab in the order in which it came, as `prefs.*` are today. A save lets the next one begin as soon as it is noted, so that one hears `saving`.
-30. **Nothing is lost without a word.** Closing, reloading, "Reopen as", rebuilding: the request carries `drop`, the `rev` that the user was asked about. If changes are pending and `drop` is missing or older, the answer is `busy` and nothing has happened. A tab that is behind therefore cannot drop a change that its user never saw. **(Q 8)**
+30. **Nothing is lost without a word.** Closing, reloading, "Reopen as", rebuilding: the request carries `drop`, the `rev` that the user was asked about. If changes are pending and `drop` is missing or older, the answer is `busy` and nothing has happened. A tab that is behind therefore cannot drop a change that its user never saw. **(Q 8, answered)**
 31. **Leaving a session** is refused with `busy` and the names of the files until `force` comes. `force` says yes to the question that this tab was asked, and to no other: the server keeps the files and their `rev` of the last question of each tab. When another tab has changed something since, the answer is `busy` again, with the new sentence. When the session cannot be written, the code is `unsaved` and no longer `busy`, so the page need not look for words in the message. The page learns the code before the server sends it, so it knows both ways until q is merged.
 32. **`changes.updated` for a slow tab** are merged while they wait: the newest numbers, and the union of `touched`; above 1,000 ids it is `null`, "any record". So a tab that reads nothing costs one event for each file.
-33. **Limits.** 100,000 changes in a file, of them 1,000 bulk changes, because each read of a record goes through all of these; 512 MiB for all pending changes of all files with undo and redo; 1 MiB for a text, 16 MiB for a duplicate. Above them the step is refused with a sentence. **(Q 6, Q 9)**
+33. **Limits.** 100,000 changes in a file, of them 1,000 bulk changes, because each read of a record goes through all of these; 512 MiB for all pending changes of all files with undo and redo; 1 MiB for a text, 16 MiB for a duplicate. Above them the step is refused with a sentence. **(Q 6, Q 9, answered)**
 
 **Saving**
 
 34. **The order of the steps** is that of the spec, with one difference: bigjson does not close its handles on the original before the rename (spec 11, step 8). It also clears up before it asks for the free space. It opens the new file for reading and takes its identity while it still has its temporary name. So nothing that can fail comes after the rename, requests go on reading the old bytes meanwhile, and nobody waits. On Windows this rests on two things that were not run: that Rust opens files so that they can be renamed while they are open, and that its `rename` replaces a file that is open here. If one of them is wrong, the user gets `locked` and Save as, and his file is whole.
 35. **The last look** is the last thing before the rename, after every wait. It asks for more than `compare` does today: on Unix the path and the open handle must lead to the same device and inode, and the time of the entry (`ctime`) must not have moved since the save began, unless the file has grown. When only the time has moved, the look is taken again, up to 5 times 1 ms apart: the system moves the time of a growing file a moment before its size. **When the file has grown while it was saved, all bytes that were copied are read once more** and compared, before the last wait, and the last look compares with the state from just before that reading, so that growth excuses nothing that comes later without growth. That finds a change in the middle whose time was put back, and another file of the same size and time. What was changed **before** the save began and kept size, time and both ends is not found by looking; for that each change remembers a hash of the bytes around it (`Seen`), and a save whose places do not look as they did is refused with `changed`. **What another program writes between the last look and the rename, and afterwards into the old file, is lost to the new one. No call closes that gap, so it is told:** the save looks at the old handle right after the rename and g1 once more 10 seconds later. If something came, all tabs show "Another program still writes to the old `<name>`. What it writes is not in the saved file."
-36. **A file that has grown** since it was opened: Save asks first, "`<name>` is still being written to…", because the program that writes to it can hold the old file. The request answers `busy` until `force` comes. With `force` the lines that were appended until the last look are saved, too. A log that rests just then is not asked about; for it there is the notice of decision 35. **(Q 1)**
+36. **A file that has grown** since it was opened: Save asks first, "`<name>` is still being written to…", because the program that writes to it can hold the old file. The request answers `busy` until `force` comes. With `force` the lines that were appended until the last look are saved, too. A log that rests just then is not asked about; for it there is the notice of decision 35. **(Q 1, answered)**
 37. **Growth and the last record.** If the last record had no line end and it, or the place behind it, is touched, the grown file counts as changed (spec 6). Any other growth keeps the changes.
-38. **What cannot be replaced**: more than one hard link, a folder that takes no new file, a target that is no regular file (Save as also refuses a link to a pipe or a device, as exports do since PR 118: both go through `Target::look_at`), a file that is write-protected or that this user may not write. The last is tried by opening it for appending, which changes nothing; a rename would get around it. All lead to Save as. **(Q 4)** **Owner and group:** when root saves the file of somebody else, the new file gets the old owner and group (`std::os::unix::fs::fchown`); where the system refuses, it stays as it is. **(Q 7)**
-39. **Left behind by a crash.** While a temporary file is written it is locked, on Linux and macOS. Before the free space is asked for, a save deletes the files whose name has the form of bigjson's for this file and whose lock it gets. A lock that cannot be had, for whatever reason, also "not supported", means: leave it. After a new temporary file is locked, the writer looks whether the name still leads to it, and takes another name if not. **(Q 2)**
-40. **Free space** comes from the crate `fs4` 1.1.1 (MIT or Apache-2.0; `default-features = false`, `sync`; it brings no other new package). The standard library has no call for it, and the spec wants both numbers before anything is written. If the system does not tell it, Save goes on and step "write" fails cleanly. **(Q 16)**
+38. **What cannot be replaced**: more than one hard link, a folder that takes no new file, a target that is no regular file (Save as also refuses a link to a pipe or a device, as exports do since PR 118: both go through `Target::look_at`), a file that is write-protected or that this user may not write. The last is tried by opening it for appending, which changes nothing; a rename would get around it. All lead to Save as. **(Q 4, answered)** **Owner and group:** when root saves the file of somebody else, the new file gets the old owner and group (`std::os::unix::fs::fchown`); where the system refuses, it stays as it is. **(Q 7, answered)**
+39. **Left behind by a crash.** While a temporary file is written it is locked, on Linux and macOS. Before the free space is asked for, a save deletes the files whose name has the form of bigjson's for this file and whose lock it gets. A lock that cannot be had, for whatever reason, also "not supported", means: leave it. After a new temporary file is locked, the writer looks whether the name still leads to it, and takes another name if not. **(Q 2, answered)**
+40. **Free space** comes from the crate `fs4` 1.1.1 (MIT or Apache-2.0; `default-features = false`, `sync`; it brings no other new package). The standard library has no call for it, and the spec wants both numbers before anything is written. If the system does not tell it, Save goes on and step "write" fails cleanly. **(Q 16, answered)**
 41. **Save as** is the same writer with another target. The open file keeps its id and takes the new path; the old one is closed. It is refused onto the path of the file itself ("Use Save") and onto a file that is open here. In a session the entry moves to the new path with its places and stages.
-42. **Save into a copy that bigjson will delete** would lose the saved work without a word. So Save answers `cannot_replace` for **every copy that bigjson has made** (`Files::is_copy`): a dropped file without a session (deleted after 7 days, or by "Clear the copies" of another bigjson), a dropped file in a session (deleted when it is closed, and nobody asks), piped data without a session, and a file whose session has a copy of its own (`stand_in`). The page opens Save as with the reason. The one exception is piped data that a session holds as its own copy, after the input has ended. The place of the file is looked at again in `last_moment`: a session can be made while the save writes. **(Q 3)**
+42. **Save into a copy that bigjson will delete** would lose the saved work without a word. So Save answers `cannot_replace` for **every copy that bigjson has made** (`Files::is_copy`): a dropped file without a session (deleted after 7 days, or by "Clear the copies" of another bigjson), a dropped file in a session (deleted when it is closed, and nobody asks), piped data without a session, and a file whose session has a copy of its own (`stand_in`). The page opens Save as with the reason. The one exception is piped data that a session holds as its own copy, after the input has ended. The place of the file is looked at again in `last_moment`: a session can be made while the save writes. **(Q 3, answered)**
 43. **After Save** the views are gone, as after a reload. The page opens them again from the anchors of the answer or of the last `save.progress`. The lines are counted while they are written, so a JSONL file has its index at once; a document is indexed again.
 44. **Which places are translated**: the views of the moment, with their anchor and up to 1,000 ids of `keep`. Every other place that a tab remembers keeps its share of the bytes. Stages follow their list through `path_after`.
-45. **Cancel** works until the last look. `cancel` tells the save, and only the save answers: with `cancelled`, or with its result when the rename was faster. A cancelled save leaves nothing. **A save goes on when its tab closes** or loads the page again; when bigjson ends, `stop_saves` stops it. **(Q 10)**
-46. **No backup copy** is kept. The old file is gone after the swap; this rests on decisions 34 to 36. **Save with nothing pending** writes nothing and answers with the file as it is; the page does not even ask. **(Q 11)**
+45. **Cancel** works until the last look. `cancel` tells the save, and only the save answers: with `cancelled`, or with its result when the rename was faster. A cancelled save leaves nothing. **A save goes on when its tab closes** or loads the page again; when bigjson ends, `stop_saves` stops it. **(Q 10, answered)**
+46. **No backup copy** is kept. The old file is gone after the swap; this rests on decisions 34 to 36. **Save with nothing pending** writes nothing and answers with the file as it is; the page does not even ask. **(Q 11, answered)**
 
 **Quitting**
 
-47. **The first Ctrl+C** with pending changes prints the names and asks: "a.jsonl has pending changes. Press Ctrl+C again to quit without saving them." During a save: "a.jsonl is being saved. Press Ctrl+C again to stop that and quit." The second one cancels the save, takes the temporary file away and quits. Without either, the first one quits, as now.
+47. **The first Ctrl+C** with pending changes prints the names and asks: "a.jsonl has pending changes. Press Ctrl+C again to end bigjson without saving them." During a save: "a.jsonl is being saved. Press Ctrl+C again to stop the save and end bigjson." The second one cancels the save, takes the temporary file away and quits. Without either, the first one quits, as now.
 48. **Two that are one.** Without a terminal the npm launcher passes on an interrupt that the program got already. So an interrupt within 500 ms after the question was printed counts as the same one. The clock comes from outside, so the test turns it.
-49. **SIGTERM, a closed terminal and Ctrl+Break** end bigjson at once: nobody is there to answer. A save that runs is stopped and its temporary file deleted. Ctrl+\ counts as Ctrl+C. **(Q 14)**
+49. **SIGTERM, a closed terminal and Ctrl+Break** end bigjson at once: nobody is there to answer. A save that runs is stopped and its temporary file deleted. Ctrl+\ counts as Ctrl+C. **(Q 14, answered)**
 
 **The page**
 
 50. **`Bulk edit`** is a button of its own beside `Export…`. Its menu has the four actions, a divider, and `Export matching records…`.
 51. **Keys**: `⌘S`/`Ctrl S` also while typing; `⌘Z`, `⇧⌘Z`, `⌘Y` not while typing, because there they are the browser's; `Enter` and double-click edit.
 52. **`⌘S` while a value is being typed** commits the value first, waits for the answer, then saves (`Editing.commit`). When the text is not valid or was refused, nothing is saved and the note stays.
-53. **The browser's question** before the page is left comes in every tab, because a page cannot know whether it is the last one. The changes stay in the server, and the text of the question is the browser's. **(Q 15)**
+53. **The browser's question** before the page is left comes in every tab, because a page cannot know whether it is the last one. The changes stay in the server, and the text of the question is the browser's. **(Q 15, answered)**
 54. **The Changes drawer** asks for the newest 1,000 entries and has "Show older".
 55. **Read-only**: no control of this phase is in the page, `Enter` and double-click do nothing, `⌘S` does nothing. The server refuses anyway.
 
 **What the program does not promise**
 
-56. **Save on Windows** answers `cannot_replace`, "Saving in place was never tried on Windows. Use Save as.", until somebody has run the tests of d and g1 there. One constant, `IS_SAVE_TRIED`, in `files/save.rs` switches it. Save as is on there, and it uses a rename too, which with "Replace it?" replaces a file. The README and the release notes say that Save and Save as were compiled for Windows and macOS and never run there. **(Q 5)**
+56. **Save on Windows** answers `cannot_replace`, "Saving in place was never tried on Windows. Use Save as.", until somebody has run the tests of d and g1 there. One constant, `IS_SAVE_TRIED`, in `files/save.rs` switches it. Save as is on there, and it uses a rename too, which with "Replace it?" replaces a file. The README and the release notes say that Save and Save as were compiled for Windows and macOS and never run there. **(Q 5, answered)**
 57. **Reading.** With `Grown` the middle of a file is not compared (spec 6). A change in the middle **and** at the end is therefore taken as growth. A change from before the save is kept, because the save copies what is in the file, and `Seen` finds it when it moved the bytes of a pending change. One that comes during the save together with growth is found by reading the copied part once more, also at the last look when the time had moved before the size. **A change inside the file that comes together with growth between that comparison and the rename is not found.**
 
 ## Seams
@@ -1125,8 +1126,8 @@ pub enum Refused {
     /// The new text is not JSON.
     #[error("Not valid JSON: {0}")]
     NotJson(JsonError),
-    /// The object has a member with this name.
-    #[error("There is a member with this name already")]
+    /// The object has this key.
+    #[error("This object has this key already")]
     NameTaken,
     /// The record is marked deleted.
     #[error("Restore the record before editing it")]
@@ -1135,7 +1136,7 @@ pub enum Refused {
     #[error("This record is not valid JSON. Edit it as a whole.")]
     IsBroken,
     /// Insert and duplicate in an object.
-    #[error("A new member needs a name. Edit the record around it.")]
+    #[error("A new value in an object needs a key. Edit the record around it.")]
     IsObject,
     /// Insert and duplicate in a document that is one single value.
     #[error("This file holds one single value, so there is no place for another one")]
@@ -2687,9 +2688,9 @@ pub(super) fn question_for(hub: &Hub) -> Option<String> {
     let names = unsaved_in(hub);
     let (first, others) = names.split_first()?;
     Some(match others.len() {
-        0 => format!("{first} has pending changes. Drop them and switch?"),
-        1 => format!("{first} and 1 other file have pending changes. Drop them and switch?"),
-        n => format!("{first} and {n} other files have pending changes. Drop them and switch?"),
+        0 => format!("{first} has pending changes. Discard them and switch?"),
+        1 => format!("{first} and 1 other file have pending changes. Discard them and switch?"),
+        n => format!("{first} and {n} other files have pending changes. Discard them and switch?"),
     })
 }
 
@@ -4233,7 +4234,7 @@ export function acted(record: string, _action: Exclude<BulkAction, { op: 'delete
 <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden>
   <i class="progress" id="pending-progress" hidden></i>
   <span id="pending-text" role="status"></span><span class="grow"></span>
-  <button class="btn" id="pending-review">Review</button>
+  <button class="btn" id="pending-review">Changes</button>
   <button class="btn" id="pending-undo">Undo</button>
   <button class="btn" id="pending-redo">Redo</button>
   <button class="btn" id="pending-discard">Discard all</button>
@@ -5219,7 +5220,7 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 | `a refusal is told and changes nothing` | each code | the sentence through `tell`; `null` |
 | `a change while saving is not sent` | `saving` is known | the sentence, no request |
 | `only spacing` | `seq: 0` | nothing is told, the list is not asked for |
-| `restore takes back its own delete` | a single delete; a bulk delete | `revert` of the newest delete of this record, found through `list`; "A bulk change deletes this record. Revert it in Review" |
+| `restore takes back its own delete` | a single delete; a bulk delete | `revert` of the newest delete of this record, found through `list`; "A bulk change deletes this record. Revert it in Changes" |
 | `an event for a file that is not on the screen` | | its numbers; no window |
 | `the first look at a file with changes` | another tab has made them | `load` once |
 | `an editor lives with its place` | open, scroll, another file, back; another editor; close the file | the draft; only the newest; gone |
@@ -5423,7 +5424,7 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 | Test | Input | Result |
 |---|---|---|
 | `closing asks` | one file; three of five; `stdin` with changes | "Close `<name>`?", "It has 3 pending changes. They will be lost."; one question for all with the names of the first three and "and N more"; one question, not two |
-| `reload, reopen and rebuild ask` | each | "Read `<name>` again?", the same text, "Drop changes and reload" |
+| `reload, reopen and rebuild ask` | each | "Read `<name>` again?", the same text, "Discard changes and reload" |
 | `a change of another tab in between` | the dialog is open, `rev` goes up, then "yes" | `busy`; the question again with the new number |
 | `switching asks once` | the server's sentence; a second `busy` after "yes"; the code `unsaved` | the dialog that exists; the question again with the new sentence; its own title. Until q is merged the server still sends `busy` with " cannot be saved: ", so the page knows **both** ways; j takes the old one out |
 | `leaving the page` | with and without changes | the browser is asked to ask, or not |
@@ -5625,7 +5626,7 @@ The coordinator settles them with a pull request on the spec. The exact words:
 4. **Section 12, Requests**, new row: "`container.find` | `file`, `container`, `record`, `path` | `container` | 3", with the detail: "gives the path in the file of an array or object that is shown in a record with pending changes; for a value that is not in the file `container_gone`." Example: `{"id": 7, "op": "container.find", "file": 1, "container": [], "record": "120", "path": ["items"]}` gives `{"container": ["120", "lines"]}` when `lines` was renamed to `items`.
 5. **Section 12**: `file.close`, `file.reload` and `index.rebuild` get `drop?`: "the `rev` of the pending changes that may be lost. Without it, or with an older one, the answer is `busy` while there are any." `save` gets `force?`: "save although the file has grown since it was opened; without it `busy`." `change.list` gets `before?`, and its answer `older?` and `rev`: "at most the newest 1,000 entries; `older` says how many were left out." `where` of a bulk entry gets `within?`, for a filter and for a schema check. The answer to `change.add` has `seq: 0` when only the spacing would have changed.
 6. **Section 12, Events**: `save.progress` gets `failed?`: "with `done`: the file was not saved". A new event `save.late` | `file` | "to all tabs, at most once for each save: another program has written to the old file after the save. Phase 3." `changes.updated`: "Events that a tab has not read yet are joined; `touched` is `null` above 1,000 ids." `profile.ready`: "… or because a bulk change was made or taken back, or the file was saved."
-7. **Section 17** gets the code `unsaved` in the row on the state of the open session, in place of `busy`; section 14a, "Switching", 2, too, with: "`force` says yes only to the question that this tab was asked. When something else would be lost by now, the answer is `busy` again." It gets the code `change_refused`: "A change that cannot be made | The reason, such as 'Restore the record before editing it' | Refuses; nothing has changed", and "A key gets a name that its object has (`exists`) | 'There is a member with this name already' | Refuses".
+7. **Section 17** gets the code `unsaved` in the row on the state of the open session, in place of `busy`; section 14a, "Switching", 2, too, with: "`force` says yes only to the question that this tab was asked. When something else would be lost by now, the answer is `busy` again." It gets the code `change_refused`: "A change that cannot be made | The reason, such as 'Restore the record before editing it' | Refuses; nothing has changed", and "A key gets a name that its object has (`exists`) | 'This object has this key already' | Refuses".
 8. **Section 10** gets, under "Bulk changes": "A view without a filter offers no bulk change." and "Records above 64 MiB stay as they are, except for delete." Under "The overlay": "Insert and duplicate are not offered in a document that is one single value."
 9. **Section 10, rule 1**, is silent on the numbers: "`total`, `checked` and `matched` count records as they are now: inserted ones in, deleted ones out."
 10. **Section 6** says that growth never hurts pending changes but for the last record. Add: "Save of a file that has grown asks first, because the program that writes to it goes on writing to the old file. What was appended until the last look is in the new file." And: "What the last look cannot find: a change that was made before the save began, somewhere else than at a pending change, and that keeps size, time, and the first and last 64 KiB; on Windows also another file of the same size and time. In the first case that change is still in the new file, because it is copied from the open one. And a change inside the file that comes together with growth in the last moment, between the comparison of what was copied and the rename."
@@ -5637,23 +5638,25 @@ The coordinator settles them with a pull request on the spec. The exact words:
 
 ## Questions for the owner
 
-The plan is built on the defaults. The first ones weigh most.
+**Answered by the owner on 2026-12-26.** These are decided:
 
-| # | Question | Default |
+| # | Question | Answer |
 |---|---|---|
-| 1 | A log is still being written to, and the user saves changes in it. What the other program writes afterwards goes into the old file, which nobody sees any more; nothing can prevent that. Should bigjson ask, or refuse? | Ask when the file has grown: "`<name>` is still being written to…", with "Save anyway". And when something is written too late, say so |
-| 2 | A crash in the middle of a save leaves a file `.<name>.bigjson-<number>.tmp`. May the next save of that file delete it, when no program holds its lock? **It can hold the only copy of the edits**: after a crash in the short time between "written" and "renamed", the edits are complete in it, and nowhere else | Yes. Nobody can tell a complete one from a half one by its name, and a crash during a save of 10 GB would cost 10 GB until the user finds it |
-| 3 | Dropped files and piped data are copies in bigjson's own folders, which it deletes. Save there would lose the work without a word. May Save lead to Save as for all of them, also for a dropped file in a session? The exception: piped data that a session keeps, once it has ended | Yes |
-| 4 | A file that is write-protected, or that belongs to somebody else in the user's own folder, could be replaced all the same. Should Save refuse it and offer Save as? | Refuse |
-| 5 | Save on Windows was compiled and never run. Should it be off there, with Save as in its place, until somebody has run the tests? | Off. On macOS it is on: it uses the same calls as Linux. README and release notes say that it was not run there |
-| 6 | At most 100,000 single changes in a file and 512 MiB for all changes with undo. Enough? | Yes |
-| 7 | When root saves a file of another user, should the new file belong to that user again? | Try it; where the system refuses, go on. Otherwise a service can lose the right to its own file |
-| 8 | Closing, reloading, "Reopen as" and Rebuild ask when changes are pending, and the server refuses a request that does not show that the user was asked. Right? | Yes |
-| 9 | Of the changes of a file at most 1,000 may be bulk changes, because each record that is read goes through all of them. Enough? | Yes; Save makes room |
-| 10 | A save goes on when its browser tab is closed or loaded again. Right? | Yes: the user asked for it, and the file is whole either way |
-| 11 | Should Save keep the old file as a backup, for example `<name>.bak`? | No: it takes the space twice, and nobody clears it up. **Without a backup, a fault in Save, or a change by another program that no look can find, cannot be undone** |
-| 12 | In "The rest" of a stage there can be records above 64 MiB and broken ones. A bulk set, remove or rename leaves them as they are, and the dialog says how many. Right? | Yes; delete works on them |
-| 13 | Without a filter, "Bulk edit" is off. Who wants to change every record applies a filter such as `$bytes > 0`. Right? | Yes: it guards against a delete of everything |
-| 14 | Ctrl+C asks once. When the system ends bigjson (SIGTERM, a closed terminal), it ends at once and the changes are lost. Right? | Yes: nobody is there to answer, and a program that does not end is killed |
-| 15 | Closing a browser tab asks when changes are pending, although they stay in bigjson as long as it runs. Keep the question? | Yes: many users close the tab and then the terminal |
-| 16 | One new library, `fs4` (MIT or Apache-2.0), only to read the free space before a save. Allowed? | Yes. Without it a full disk is noticed only while writing; that is safe, too, but late |
+| 1 | A log is still being written to, and the user saves changes in it. What the other program writes afterwards goes into the old file, which nobody sees any more; nothing can prevent that. Should bigjson ask, or refuse? | **Ask** when the file has grown: "`<name>` is still being written to…", with "Save anyway". And when something is written too late, say so |
+| 2 | A crash in the middle of a save leaves a file `.<name>.bigjson-<number>.tmp`. May the next save of that file delete it, when no program holds its lock? **It can hold the only copy of the edits**: after a crash in the short time between "written" and "renamed", the edits are complete in it, and nowhere else | **Yes.** Nobody can tell a complete one from a half one by its name, and a crash during a save of 10 GB would cost 10 GB until the user finds it |
+| 3 | Dropped files and piped data are copies in bigjson's own folders, which it deletes. Save there would lose the work without a word. May Save lead to Save as for all of them, also for a dropped file in a session? The exception: piped data that a session keeps, once it has ended | **Yes** |
+| 4 | A file that is write-protected, or that belongs to somebody else in the user's own folder, could be replaced all the same. Should Save refuse it and offer Save as? | **Refuse**, and lead to Save as |
+| 5 | Save on Windows was compiled and never run. Should it be off there, with Save as in its place, until somebody has run the tests? | **Off**, until it has been run there. On macOS it is on: it uses the same calls as Linux. README and release notes say that it was not run there |
+| 6 | At most 100,000 single changes in a file and 512 MiB for all changes with undo. Enough? | **Yes** |
+| 7 | When root saves a file of another user, should the new file belong to that user again? | **Try it**; where the system refuses, go on. Otherwise a service can lose the right to its own file |
+| 8 | Closing, reloading, "Reopen as" and Rebuild ask when changes are pending, and the server refuses a request that does not show that the user was asked. Right? | **Yes** |
+| 9 | Of the changes of a file at most 1,000 may be bulk changes, because each record that is read goes through all of them. Enough? | **Yes**; Save makes room |
+| 10 | A save goes on when its browser tab is closed or loaded again. Right? | **Yes**: the user asked for it, and the file is whole either way |
+| 11 | Should Save keep the old file as a backup, for example `<name>.bak`? | **No**: it takes the space twice, and nobody clears it up. **Without a backup, a fault in Save, or a change by another program that no look can find, cannot be undone** |
+| 12 | In "The rest" of a stage there can be records above 64 MiB and broken ones. A bulk set, remove or rename leaves them as they are, and the dialog says how many. Right? | **Yes**; delete works on them |
+| 13 | Without a filter, "Bulk edit" is off. Who wants to change every record applies a filter such as `$bytes > 0`. Right? | **Yes, off**: it guards against a delete of everything |
+| 14 | Ctrl+C asks once. When the system ends bigjson (SIGTERM, a closed terminal), it ends at once and the changes are lost. Right? | **Yes.** The program ends at once; a save that runs is stopped, its temporary file is deleted, and the changes are lost: nobody is there to answer, and a program that does not end is killed |
+| 15 | Closing a browser tab asks when changes are pending, although they stay in bigjson as long as it runs. Keep the question? | **Yes**: many users close the tab and then the terminal |
+| 16 | One new library, `fs4` (MIT or Apache-2.0), only to read the free space before a save. Allowed? | **Yes**, only for that. Without it a full disk is noticed only while writing; that is safe, too, but late |
+
+No question is open.
