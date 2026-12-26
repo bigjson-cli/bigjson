@@ -2,16 +2,20 @@
 // the current line. The data view handles everything else in a row.
 import { conditionsFor, type Picked } from './conditions.ts';
 import { $, h, icon } from './dom.ts';
+import type { StrictItem } from './doors.ts';
 import type { LineKind, LineRef } from './files.ts';
 import { keyOf } from './folds.ts';
 import { type Token, tokensOf } from './jsontext.ts';
 import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
-import type { OutlinePart, Stub, ValuePath } from './protocol/index.ts';
+import type { Direction, OutlinePart, Stub, ValuePath } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import * as records from './texts/records.ts';
 import type { Opened, Windows } from './windows.ts';
 
+/** So many pixels at the end of a line are under the actions. It fades out there, too. */
+const COVERED = 100;
 /** So long without scrolling before the actions come back. */
 const SETTLE = 140;
 
@@ -19,6 +23,9 @@ const SETTLE = 140;
 const NO_VALUE: ReadonlySet<LineKind> = new Set(['waiting', 'more', 'gone', 'syntax-error']);
 /** Lines that only an array or object with something in it has. */
 const FILLED: ReadonlySet<LineKind> = new Set(['open', 'close', 'folded', 'lazy']);
+
+/** Lines of a record with something to unfold. In a line with a path it is a value inside. */
+const UNFOLDS: ReadonlySet<LineKind> = new Set(['compact', 'open', 'close']);
 
 const TOKEN = /\s*("(?:[^"\\]|\\.)*"?|[{}[\]:,]|[^\s{}[\]:,"]+)/y;
 
@@ -149,11 +156,57 @@ function pickedValue(session: Session, line: LineRef, path: ValuePath): Picked |
   return found;
 }
 
+/** Every part of a closed record with a path, in the order of the line. */
+const partsOf = (row: Element) => [...row.querySelectorAll<HTMLElement>('[data-path]')];
+
+/** A value, and not a bracket of a list or object with something in it. */
+function isValue(part: HTMLElement): boolean {
+  if (!part.classList.contains('p')) return true;
+  // With nothing between its brackets it is a value: they stand side by side.
+  return part.nextElementSibling?.getAttribute('data-path') === part.dataset.path;
+}
+
+/** Where the name of a value in a closed record begins; without a name, the value. */
+function startOf(value: HTMLElement): number {
+  const name = value.previousElementSibling?.previousElementSibling;
+  return name instanceof HTMLElement && name.classList.contains('k') ? name.offsetLeft : value.offsetLeft;
+}
+
+/**
+ * Moves the text of a line that is not wrapped until a value in it can be seen. Of a value
+ * that is wider than the line, the start is shown, with its name when that leaves it half of
+ * the line. Not by scrolling: the browser would cut the text for the `…` first, and nothing
+ * would be left to scroll to.
+ */
+function reveal(value: HTMLElement): void {
+  const code = value.closest<HTMLElement>('.code');
+  if (!code || code.closest('.wrap')) return;
+  code.style.textIndent = '';
+  const { offsetLeft, offsetWidth } = value;
+  const room = code.clientWidth - COVERED;
+  const beyond = offsetLeft + offsetWidth - room;
+  if (beyond <= 0) return;
+  const start = startOf(value);
+  const most = offsetLeft - start > room / 2 ? offsetLeft : start;
+  code.style.textIndent = `${-(offsetWidth > room ? most : beyond)}px`;
+}
+
 export function mountRowActions(session: Session): void {
   const viewport = $('viewport');
   let target: LineRef | null = null;
   /** A value picked inside a record that is shown on one line. */
-  let picked: { line: LineRef; path: ValuePath; element: Element } | null = null;
+  let picked: {
+    line: LineRef;
+    path: ValuePath;
+    element: HTMLElement;
+    /** Which of the parts of its line it is. */
+    at: number;
+    /**
+     * The text of the line is moved for it. A click is on what can be seen already, so it is
+     * so only when a key has moved the text before.
+     */
+    isRevealed: boolean;
+  } | null = null;
   let settling: ReturnType<typeof setTimeout> | undefined;
 
   const filter = h(
@@ -196,8 +249,22 @@ export function mountRowActions(session: Session): void {
     if (!element) return;
     // Put in when first needed, and again when the data view has replaced the content.
     if (!group.isConnected) viewport.append(group);
-    const top = element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-    group.style.top = `${Math.max(0, top) - 2}px`;
+    const view = viewport.getBoundingClientRect();
+    const top = Math.max(0, element.getBoundingClientRect().top - view.top) - 2;
+    group.style.top = `${top}px`;
+    if (!element.closest('.wrap') || !coversPick()) return;
+    // Below that line, or above it when it is the last one of the view.
+    const { height } = group.getBoundingClientRect();
+    const isRoom = top + 2 * height <= view.height;
+    group.style.top = `${isRoom ? top + height : top - height}px`;
+  }
+
+  /** Whether the actions stand on a part of the picked value. Without `Wrap` its text is moved. */
+  function coversPick(): boolean {
+    const own = group.getBoundingClientRect();
+    return [...(picked?.element.getClientRects() ?? [])].some(
+      ({ right, top, bottom }) => right > own.left && top < own.bottom && bottom > own.top,
+    );
   }
 
   function setTarget(line: LineRef | null): void {
@@ -285,6 +352,14 @@ export function mountRowActions(session: Session): void {
       },
     ];
     const views: MenuItem[] = [];
+    if (path.length === 0 && UNFOLDS.has(line.kind)) {
+      const unfold = () => {
+        session.view.focus();
+        session.toggleFold(line, true);
+      };
+      const item: StrictItem = { label: records.unfoldFully, run: unfold };
+      views.push(item);
+    }
     if (canZoom(line, path)) {
       const zoomed: LineRef = {
         id: line.id,
@@ -307,12 +382,57 @@ export function mountRowActions(session: Session): void {
     openMenu(more, items, { align: 'right', label: 'More' });
   };
 
-  function pick(line: LineRef, element: Element | null): void {
+  function pick(line: LineRef, element: HTMLElement | null, isByKey = false): void {
     picked?.element.classList.remove('picked');
-    const json = element?.getAttribute('data-path');
-    picked = json && element ? { line, path: JSON.parse(json) as ValuePath, element } : null;
-    element?.classList.add('picked');
+    const code = picked?.element.closest<HTMLElement>('.code');
+    if (code && !(element && code.contains(element))) code.style.textIndent = '';
+    const json = element?.dataset.path;
+    const row = element?.closest('.row');
+    if (!element || !json || !row) {
+      picked = null;
+      return;
+    }
+    const path = JSON.parse(json) as ValuePath;
+    const isMoved = Boolean(element.closest<HTMLElement>('.code')?.style.textIndent);
+    const at = partsOf(row).indexOf(element);
+    picked = { line, path, element, at, isRevealed: isByKey || isMoved };
+    element.classList.add('picked');
+    if (isByKey) reveal(element);
   }
+
+  /** A row that was drawn anew has another element for the value. */
+  function pickAgain(): void {
+    if (!picked || picked.element.isConnected) return;
+    const { line, path, at, isRevealed } = picked;
+    const row = session.view.elementOf(line);
+    const part = row && partsOf(row)[at];
+    if (part && part.dataset.path === keyOf(path)) pick(line, part, isRevealed);
+  }
+
+  /** Picks the next or the previous value of the current closed record. At the last one it stays. */
+  function pickNeighbour(dir: Direction): boolean {
+    const line = current();
+    const row = line?.kind === 'compact' && !session.view.waiting ? session.view.elementOf(line) : null;
+    if (!line || !row) return false;
+    const parts = partsOf(row);
+    // By its position: the row can have been drawn anew, and a name can occur twice. Without
+    // `Wrap` the line can end before it by now.
+    const isHere = picked?.line.id === line.id;
+    const from = picked && isHere ? Math.min(picked.at, parts.length) : dir > 0 ? -1 : parts.length;
+    let at = from + dir;
+    while (parts[at] && !isValue(parts[at] as HTMLElement)) at += dir;
+    // At the end the same one again: it can be out of sight.
+    const value = parts[at] ?? (isHere ? parts[from] : undefined);
+    if (value) pick(line, value, true);
+    setTarget(line);
+    return true;
+  }
+
+  viewport.addEventListener('keydown', (event) => {
+    const { key, target } = event;
+    if (target !== viewport || event.metaKey || event.ctrlKey || event.altKey) return;
+    if ((key === '.' || key === ',') && pickNeighbour(key === '.' ? 1 : -1)) event.preventDefault();
+  });
 
   viewport.addEventListener('pointermove', (event) => {
     const element = event.target as Element;
@@ -341,12 +461,25 @@ export function mountRowActions(session: Session): void {
     if (element.closest('.row-actions, [data-act]')) return;
     const line = session.view.lineAt(element);
     if (!line) return;
-    pick(line, line.kind === 'compact' ? element.closest('[data-path]') : null);
+    pick(line, line.kind === 'compact' ? element.closest<HTMLElement>('[data-path]') : null);
     setTarget(line);
   });
 
-  session.on('current', () => setTarget(current()));
-  session.on('frame', place); // rows move and are drawn after the target is set
+  session.on('current', () => {
+    const line = current();
+    // The pick goes with its record, also when that is unfolded.
+    if (picked && (line?.id !== picked.line.id || line.kind !== 'compact')) pick(picked.line, null);
+    setTarget(line);
+  });
+  let width = 0;
+  session.on('frame', () => {
+    pickAgain();
+    if (width !== viewport.clientWidth) {
+      width = viewport.clientWidth;
+      if (picked?.isRevealed) reveal(picked.element);
+    }
+    place(); // rows move and are drawn after the target is set
+  });
   session.on('place', () => {
     picked = null;
     setTarget(null);
