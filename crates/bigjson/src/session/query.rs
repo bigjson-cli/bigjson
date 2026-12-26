@@ -22,6 +22,7 @@ use bigjson_core::save::{AsIs, First, Made, Maker, Matching, Preview, first_outp
 use bigjson_core::source::ReadAt;
 use bigjson_core::span::Span;
 use bigjson_core::table::{Form, Format, Frame, Missing};
+use futures_util::FutureExt;
 use tokio::time::{Instant, sleep_until};
 
 use super::analyze::{completions, tokens, track, until_replaced};
@@ -190,12 +191,16 @@ async fn previewed(
         };
         Ok::<_, Failure>((plan?, typed.turn().await, place))
     };
-    let (plan, turn, place) = tokio::select! {
+    let ready = tokio::select! {
         biased;
-        // First: others end at this moment too, and their places are of no use any more.
         () = time.is_over() => return Ok(nothing_yet()),
-        ready = ready => ready?,
+        ready = ready => ready,
     };
+    // Asked again: others end at the same moment, and what came of their places is late.
+    if time.is_over().now_or_never().is_some() {
+        return Ok(nothing_yet());
+    }
+    let (plan, turn, place) = ready?;
 
     let (file, taken) = (Arc::clone(&view.file), taken_of(files, &view)?);
     // The view may end. Then this request does too.
@@ -646,7 +651,6 @@ mod tests {
     use bigjson_core::path::{FieldPath, FieldStep};
     use bigjson_core::profile::{Field, Profile, SeenType};
 
-    use futures_util::FutureExt;
     use tokio::time::timeout;
 
     use super::super::analyze;
