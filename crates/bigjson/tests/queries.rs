@@ -617,6 +617,7 @@ fn few_previews_run_at_once() {
     wait_until("four previews", || running_previews(server) == 4);
     // Without a place its query is not even read, or this would be an error.
     let wrong = on(&json!({ "id": fields["view"] }), "jsonl", "$.map(");
+    wait_until("five previews", || asked_previews(server) == 5);
     // One that is too long is refused at once.
     let long = "$".repeat(QUERY_MOST + 1);
     let long = on(&json!({ "id": fields["view"] }), "jsonl", &long);
