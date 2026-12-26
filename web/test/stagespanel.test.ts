@@ -128,6 +128,19 @@ describe('the tree', () => {
     expect(row('errors').title).toBe('level == "error"');
   });
 
+  it('names hold what is seen', async () => {
+    const { rows, session } = await show();
+    await session.stages.show(1);
+    await settle();
+    // Signs without a sound, such as `…`, do not count.
+    const words = (text: string | null) => (text ?? '').replace(/[^\p{L}\p{N} ]/gu, '').trim();
+    const seen = rows().map((row) => words(row.textContent));
+    expect(seen.slice(0, 2)).toEqual(['All records 100', 'errors 50']);
+    for (const [index, row] of rows().entries()) {
+      expect(words(row.getAttribute('aria-label'))).toContain(seen[index]);
+    }
+  });
+
   it('names are text', async () => {
     const { change, rows, tree } = await show([{ kind: 'add', text: 'level == "<img src=x>"' }]);
     await change({ kind: 'add', parent: 1, text: 'n > 1' });

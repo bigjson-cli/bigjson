@@ -138,7 +138,8 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu', tabIndex: -1 },
       icon('more'),
     );
-    const row = h('li.stage', { role: 'treeitem', tabIndex: -1 }, twist, label, count, more);
+    // The blank keeps the label and the count two words, as in the name of the row.
+    const row = h('li.stage', { role: 'treeitem', tabIndex: -1 }, twist, label, ' ', count, more);
     row.dataset.stage = String(stage);
     return { row, twist, label, count, more };
   }

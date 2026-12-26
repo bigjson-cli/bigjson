@@ -205,6 +205,17 @@ it('a key of the input method is left to it', async () => {
   expect(isOpen()).toBe(true);
 });
 
+it('the list lies in the landmark of its field', async () => {
+  await openOn('lev');
+  expect(list().parentElement).toBe($('content'));
+  // A field outside of each has it on the page, as before.
+  const field = h('input');
+  document.body.append(field);
+  const other = new CompletionList(field, { want() {}, drop() {} }, { id: 'other' });
+  expect(document.getElementById('other')?.parentElement).toBe(document.body);
+  other.remove();
+});
+
 it('a closed list is no popover', async () => {
   await openPage({ samples: [events] });
   expect(document.querySelector('.popover')).toBeNull();

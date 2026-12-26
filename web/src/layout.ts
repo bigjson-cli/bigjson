@@ -5,7 +5,10 @@ import type { Text } from './text.ts';
 import * as bulkEdit from './texts/bulk_edit.ts';
 import * as pending from './texts/pending.ts';
 
-/** Makes the page in `root`, the empty `<body>`. */
+/**
+ * Makes the page in `root`, the empty `<body>`. Of its two `main` elements one is hidden:
+ * the records, or what stands there without a file.
+ */
 export function buildLayout(root: HTMLElement): void {
   // Nothing from outside is in this text, and `text` escapes the messages: it is safe as HTML.
   const template = document.createElement('template');
@@ -48,7 +51,8 @@ const MARKUP = `
 
 <header class="topbar">
   <button class="icon-btn" id="toggle-side" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded="true"><svg class="i"><use href="#i-sidebar"/></svg></button>
-  <span class="wordmark" aria-label="bigjson"><b>b</b>igjson</span>
+  <h1 class="said">bigjson</h1>
+  <span class="wordmark" aria-hidden="true"><b>b</b>igjson</span>
   <button class="btn" id="session-button" type="button" aria-haspopup="menu" aria-expanded="false" hidden><svg class="i"><use href="#i-layers"/></svg><span class="session-name"></span><svg class="i"><use href="#i-down"/></svg></button>
   <i class="vr"></i>
   <span class="top-file">
@@ -128,14 +132,14 @@ const MARKUP = `
       <button class="btn primary" id="pending-save" type="button">${text(pending.save)} <kbd></kbd></button>
     </div>
   </main>
-  <section class="empty" id="empty" aria-label="No open files" hidden>
+  <main class="empty" id="empty" aria-label="No open files" hidden>
     <div class="empty-target">
       <p class="big">Drop JSON or JSONL files here</p>
       <button class="btn" id="empty-open">Open files…</button>
       <p class="muted">or run: <code id="empty-command"></code></p>
       <div class="go-on" id="go-on" hidden></div>
     </div>
-  </section>
+  </main>
   <aside class="drawer" id="drawer" hidden></aside>
 </div>
 

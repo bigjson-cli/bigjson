@@ -65,6 +65,12 @@ queries.unknown_method
 queries.unknown_name
 queries.unknown_name_hyphen
 queries.unknown_type
+reader.folded
+reader.folded_items
+reader.folded_keys
+reader.unfolded
+reader.unfolded_items
+reader.unfolded_keys
 sessions.open_elsewhere
 stages.chain_too_deep
 stages.too_long_for_one_filter
