@@ -1422,7 +1422,8 @@ describe('the record of the editor goes away', () => {
     updated(6, 0, null);
     await until(() => backend.count('record.get') > before);
     changes.openEditor('30', 'other', false);
-    backend.push({ re: backend.requests('record.get').at(-1)?.id, ...failure('bad_id') });
+    const older = backend.requests('record.get').findLast(({ record }) => record === '0+1');
+    backend.push({ re: older?.id, ...failure('bad_id') });
     await settle();
     expect(one.place.editor).toMatchObject({ id: '30', text: 'other' });
     expect(notices).toEqual([]);
