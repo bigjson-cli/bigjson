@@ -1036,7 +1036,12 @@ mod tests {
                     }
                 }
                 let pieces = state.pieces(base, u64::MAX);
-                let brought = Part::whole(step + 1, None);
+                // Its first byte goes on being another value.
+                let first = Which::Text {
+                    seq: 100 + step,
+                    at: 0,
+                };
+                let brought = Part::whole(step + 1, Some(first));
                 let joined = joined(base, &pieces, &edits, brought);
                 assert!(joined.news.is_empty());
                 met += usize::from(!pieces.is_empty() && joined.puts.len() < edits.len());
@@ -1048,7 +1053,10 @@ mod tests {
                 }
                 let brought_by = |splice: &Splice| {
                     let bytes = (0..).zip(&*splice.text);
-                    let bytes = bytes.map(|(at, byte)| (*byte, Which::Text { seq: step + 1, at }));
+                    let bytes = bytes.map(|(at, byte)| {
+                        let own = Which::Text { seq: step + 1, at };
+                        (*byte, if at == 0 { first } else { own })
+                    });
                     (splice.span, bytes.collect())
                 };
                 let edits: Vec<_> = edits.iter().map(brought_by).collect();

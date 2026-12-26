@@ -607,6 +607,32 @@ mod tests {
         }
     }
 
+    /// The rule of `PathStep::Key` at its border: 64 MiB, and one byte more.
+    #[test]
+    fn doubled_names_change_their_meaning_above_64_mib() {
+        for (more, value) in [(0, "2"), (1, "1")] {
+            let around = r#"{"a":1,"p":"","a":2}"#;
+            let size = NESTED_INDEX_ABOVE_BYTES as usize + more;
+            let long = "p".repeat(size - around.len());
+            let text = around.replacen(r#""""#, &format!(r#""{long}""#), 1);
+            assert_eq!(text.len(), size);
+            assert_eq!(found(&text, &[key("a")]).as_deref(), Some(value), "{more}");
+        }
+    }
+
+    /// Each letter of a name can be written with 6 bytes. It is found also when it is longer
+    /// than what is read at once.
+    #[test]
+    fn a_name_in_its_longest_form_is_found() {
+        const LETTERS: usize = 400_000;
+        let text = format!(r#"{{"{}":7,"b":8}}"#, "\\u0061".repeat(LETTERS));
+        assert_eq!(
+            found(&text, &[key(&"a".repeat(LETTERS))]).as_deref(),
+            Some("7")
+        );
+        assert_eq!(found(&text, &[key(&"a".repeat(LETTERS - 1))]), None);
+    }
+
     /// A file that ends before the size that it had when it was opened.
     #[test]
     fn a_file_that_was_cut_is_another_one() {

@@ -392,7 +392,7 @@ impl Steps {
             overlay,
             doing,
             tail,
-            mut applied,
+            applied,
         } = ready;
         if !Arc::ptr_eq(&before, &self.overlay.moment) {
             return self.nothing().applied;
@@ -440,7 +440,6 @@ impl Steps {
         let is_first = self.overlay.moment.next.set(next).is_ok();
         debug_assert!(is_first, "each moment has one after it");
         self.overlay = overlay;
-        applied.bytes = self.bytes(&self.overlay.state, self.done_bytes + self.undone_bytes);
         applied
     }
 
@@ -808,5 +807,48 @@ mod tests {
         let end = bytes.len() as u64;
         check(&group.gap.seen, Span::new(end - 1, end - 1));
         assert_eq!(group.gap.seen.span.end, end);
+    }
+
+    /// No step is known that comes here: whatever takes a list away was there before the
+    /// change, and then it was refused. If one does, two texts would stand in one place.
+    #[test]
+    fn a_change_is_not_made_again_in_a_list_that_is_gone() {
+        let cancel = Cancel::new();
+        let bytes: Arc<dyn ReadAt> = Arc::new(b"[[1]]\n".to_vec());
+        let file: Arc<dyn Container> = Arc::new(Lines::new(Arc::clone(&bytes), 0, None));
+        let containers = crate::doc::Containers::new();
+        let steps = vec![PathStep::Position(0)];
+        let path = ContainerPath::Inside { record: 0, steps };
+        let list = containers.open(&*file, &path, &cancel);
+        let at = |path, container| Place { path, container };
+        let list = at(path, list.expect("a list"));
+        list.container.index(&cancel).expect("an index");
+        let root = at(ContainerPath::File, Arc::clone(&file));
+        let steps = Steps::new(file, FileKind::Jsonl);
+        let state_after = |at: &Place, record: u64, change: &NewChange| {
+            let ready = steps.add(at, Some(RecordId::File(record)), change, &cancel);
+            let ready = ready.expect("it can be made");
+            let Doing::New(done) = ready.doing else {
+                panic!("it changes something");
+            };
+            (ready.overlay.state.clone(), done.entries)
+        };
+        let text = "9".to_owned();
+        let (_, inside) = state_after(&list, 2, &NewChange::Replace { text });
+        let Entries::Added(inside) = inside else {
+            panic!("it was added");
+        };
+        let again = |state: &State| {
+            let tail = steps.tail(&cancel).expect("a file");
+            let maker = steps.maker(state, 1, (&*bytes, tail), &cancel);
+            maker.again(&inside).map(|made| made.is_some())
+        };
+        assert!(again(&State::default()).expect("the list is there"));
+        let (gone, _) = state_after(&root, 0, &NewChange::Delete);
+        assert!(matches!(again(&gone), Err(Refused::IsDeleted)));
+        let (path, text) = (vec![PathStep::Position(0)], "0".to_owned());
+        let (replaced, _) = state_after(&root, 0, &NewChange::Set { path, text });
+        let refused = again(&replaced);
+        assert!(matches!(refused, Err(Refused::File(Error::ContainerGone))));
     }
 }

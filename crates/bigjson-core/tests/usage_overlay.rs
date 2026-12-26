@@ -133,7 +133,10 @@ impl Opened {
 
     fn step(&mut self, step: Step) -> Result<Applied, Refused> {
         let prepared = self.changes.prepare(step, &Cancel::new())?;
-        Ok(self.changes.apply(prepared))
+        let bytes = prepared.bytes();
+        let applied = self.changes.apply(prepared);
+        assert_eq!(applied.bytes, bytes);
+        Ok(applied)
     }
 
     fn add(
@@ -1143,6 +1146,44 @@ fn a_new_step_ends_redo() {
     assert_eq!(open.seen(&root), [edited("12"), untouched("2")]);
     assert!(open.undo());
     assert_eq!(open.seen(&root), [edited("10"), untouched("2")]);
+    // What cannot be done again holds nothing any more.
+    let long = format!("\"{}\"", "x".repeat(1_000_000));
+    open.change(&root, 0, replace(&long));
+    let bytes = open.step(Step::Undo).expect("undone").bytes;
+    assert!(bytes > 1_000_000, "redo still needs {bytes}");
+    let next = open.add(&root, Some(RecordId::File(2)), replace("21"));
+    let bytes = next.expect("it is made").bytes;
+    assert!(bytes < 100_000, "{bytes}");
+    let bytes = open.step(Step::Undo).expect("undone").bytes;
+    assert!(bytes < 100_000, "{bytes}");
+}
+
+/// What two of them share counts once.
+#[test]
+fn shared_memory_counts_once() {
+    let name = "n".repeat(1_000_000);
+    let mut open = lines(&format!("{{\"{name}\":[1,2]}}\n"));
+    let (root, list) = (open.root(), open.inside(0, &[key(&name)]));
+    let mut last = 0;
+    let mut more = |applied: Result<Applied, Refused>| {
+        let bytes = applied.expect("it is made").bytes;
+        let more = bytes - last;
+        last = bytes;
+        more
+    };
+    // The way to a container is as long as its names, and the next change has it, too.
+    let one = Some(RecordId::File(name.len() as u64 + 5));
+    let first = more(open.add(&list, one, replace("3")));
+    assert!((1_000_000..1_100_000).contains(&first), "{first}");
+    let second = more(open.add(&list, one, replace("4")));
+    assert!(second < 10_000, "{second}");
+    let long = format!("\"{}\"", "x".repeat(1_000_000));
+    let new = open.add(&root, None, insert(&long)).expect("it is made");
+    let id = new.id;
+    let first = more(Ok(new));
+    assert!((1_000_000..1_100_000).contains(&first), "{first}");
+    let copy = more(open.add(&root, id, NewChange::Duplicate));
+    assert!(copy < 10_000, "{copy}");
 }
 
 #[test]
@@ -1280,6 +1321,25 @@ fn a_change_stays_with_its_value() {
     assert_eq!(reverted("{\"a\":1}", &changes, 1).0, edited("{\"a\":5}"));
 }
 
+/// Bytes that are not UTF-8 break the line, and a value beside them stays what it is.
+#[test]
+fn a_change_stays_in_a_line_that_breaks_again() {
+    let bytes = b"{\"l\":[\"\xff\"],\"b\":1}\n".to_vec();
+    let file = Arc::new(Lines::new(Arc::new(bytes), 0, None));
+    let mut open = opened(file, Containers::new(), FileKind::Jsonl);
+    let (root, list) = (open.root(), open.inside(0, &[key("l")]));
+    let refused = open.add(&root, Some(RecordId::File(0)), set(&[key("b")], "2"));
+    assert!(matches!(refused, Err(Refused::IsBroken)), "{refused:?}");
+    let mended = open.change(&list, 6, replace("0"));
+    open.change(&root, 0, set(&[key("b")], "2"));
+    assert_eq!(open.seen(&root), [edited("{\"l\":[0],\"b\":2}")]);
+    open.step(Step::Revert(mended)).expect("it is pending");
+    let line = now(&open.changes.overlay(), &root, &records(&root)[0]);
+    let text = line.expect("it is edited").text;
+    let text = text.read_span(Span::new(0, text.size())).expect("a text");
+    assert_eq!(text, b"{\"l\":[\"\xff\"],\"b\":2}");
+}
+
 /// Values that are not in the file belong to the text that brought them.
 #[test]
 fn a_change_stays_with_the_text_that_brought_its_value() {
@@ -1327,6 +1387,44 @@ fn a_change_stays_with_the_text_that_brought_its_value() {
     assert_eq!(of(3), "{\"a\":[1,[5,7],3]}");
     assert_eq!(of(4), "{\"a\":[1,\"a long one\",4]}");
     assert_eq!(of(5), "{\"a\":[1,[5,6],4]}");
+
+    // The first text is back, and it is not that of the change that is gone, although it
+    // reads the same. What is made in it now belongs to it.
+    for is_new in [false, true] {
+        let mut open = lines("0\n");
+        let root = open.root();
+        let record = if is_new {
+            open.new_record(&root, None, insert("0"))
+        } else {
+            RecordId::File(0)
+        };
+        let make = |open: &mut Opened, change| {
+            let made = open.add(&root, Some(record), change).expect("it is made");
+            made.seq.expect("it has a number")
+        };
+        make(&mut open, replace("[[5],8]"));
+        let second = make(&mut open, set(&[item(0)], "1"));
+        let third = make(&mut open, set(&[item(0)], "[5]"));
+        let fourth = make(&mut open, set(&[item(1)], "9"));
+        open.step(Step::Revert(second)).expect("it is pending");
+        open.step(Step::Revert(third)).expect("it is pending");
+        make(&mut open, set(&[item(0), item(0)], "6"));
+        open.step(Step::Revert(fourth)).expect("it is pending");
+        let after = if is_new {
+            open.new_ones(&root).remove(0).1
+        } else {
+            open.seen(&root).remove(0).1
+        };
+        assert_eq!(after, "[[6],8]");
+    }
+    // A text that is as in the file by now is still the one that a later change is in.
+    let changes = [
+        (here, set(&a, "5")),
+        (here, set(&a, "{\"b\":1}")),
+        (here, set(&inner, "2")),
+    ];
+    let after = edited("{\"a\":{\"b\":2}}");
+    assert_eq!(reverted("{\"a\":{\"b\":1}}", &changes, 1), (after, 2));
 
     // In a new record, from both sides.
     let mut open = lines("[4]\n");
@@ -1703,6 +1801,13 @@ fn what_differs_is_what_was_changed() {
     let none = after.touched_since(&before, &inner, 0, &Cancel::new());
     assert_eq!(none.expect("the file can be read"), None);
     assert_eq!(named(&outer, &*after.differs_from(&before, &outer)), [1]);
+    // Those of the file and new ones count together.
+    let one = open.new_record(&root, None, insert("5"));
+    let both = open.changes.overlay();
+    let of = |most| both.touched_since(&before, &root, most, &Cancel::new());
+    assert_eq!(of(1).expect("the file can be read"), None);
+    let all = Some(vec![RecordId::File(0), one]);
+    assert_eq!(of(2).expect("the file can be read"), all);
     assert!(named(&inner, &*after.differs_from(&before, &inner)).is_empty());
     open.change(&outer, 1, NewChange::Delete);
     let last = open.changes.overlay();
@@ -1849,6 +1954,8 @@ struct Living {
     size: u64,
     reads: AtomicU64,
     is_gone: AtomicBool,
+    /// After so many reads the system reports an error.
+    reads_left: AtomicU64,
 }
 
 impl Living {
@@ -1858,6 +1965,7 @@ impl Living {
             size: text.len() as u64,
             reads: AtomicU64::new(0),
             is_gone: AtomicBool::new(false),
+            reads_left: AtomicU64::new(u64::MAX),
         })
     }
 
@@ -1877,6 +1985,14 @@ impl ReadAt for Living {
         self.reads.fetch_add(1, Ordering::Relaxed);
         if self.is_gone.load(Ordering::Relaxed) {
             return Err(Error::Changed);
+        }
+        let one_less = |left: u64| left.checked_sub(1);
+        let left = &self.reads_left;
+        if left
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, one_less)
+            .is_err()
+        {
+            return Err(Error::Read(std::io::Error::other("the disk is broken")));
         }
         self.bytes
             .lock()
@@ -1957,6 +2073,18 @@ fn growth_keeps_what_it_does_not_touch() {
     assert_eq!(marks.touched, [1]);
     // That step was made on another line.
     assert_eq!(code(open.step(Step::Redo)), ErrorCode::Changed);
+    // And one that brings back many at once.
+    let (file, mut other) = open_lines(old);
+    let other_root = other.root();
+    other.change(&other_root, 0, set(&[key("a")], "10"));
+    other.change(&other_root, last, replace("[30]"));
+    other.step(Step::Discard).expect("all go");
+    let (bytes, identity) = grown(",4]");
+    file.grow(bytes, identity);
+    assert_eq!(code(other.step(Step::Undo)), ErrorCode::Changed);
+    assert!(!other.changes.overlay().needs_last_record());
+
+    assert_eq!(code(open.step(Step::Redo)), ErrorCode::Changed);
     open.change(&root, last, set(&[item(0)], "300"));
     assert!(!open.changes.overlay().needs_last_record());
     assert_eq!(open.seen(&root)[2], edited("[300]"));
@@ -1995,6 +2123,70 @@ fn a_file_that_changes_is_noticed() {
     assert_eq!(open.moment(&[&root]), before);
     open.step(Step::Revert(first))
         .expect("the file is as it was");
+}
+
+/// Wherever the reading ends in a revert, nothing has changed.
+#[test]
+fn a_revert_that_cannot_read_changes_nothing() {
+    let file = Living::new(&LINE.repeat(3));
+    let lines = Lines::new(Arc::clone(&file) as Arc<dyn ReadAt>, 0, None);
+    let mut open = opened(Arc::new(lines), Containers::new(), FileKind::Jsonl);
+    let root = open.root();
+    open.change(&root, 0, set(&[key("id")], "2"));
+    open.change(&root, 0, set(&[key("name")], "[1]"));
+    open.change(&root, 0, rename(&[key("id")], "number"));
+    open.change(&root, 0, set(&[key("name"), item(0)], "3"));
+    let before = open.moment(&[&root]);
+    let mut reads = 0;
+    loop {
+        file.reads_left.store(reads, Ordering::Relaxed);
+        let reverted = open.step(Step::Revert(1));
+        file.reads_left.store(u64::MAX, Ordering::Relaxed);
+        if reverted.is_ok() {
+            break;
+        }
+        assert_eq!(code(reverted), ErrorCode::ReadFailed, "{reads} reads");
+        assert_eq!(open.moment(&[&root]), before);
+        reads += 1;
+    }
+    // More than the look at the bytes around each of the changes.
+    assert!(reads > 4, "{reads}");
+    let after = "{\"number\":1,\"name\":[3]}";
+    assert_eq!(open.seen(&root)[0], edited(after));
+}
+
+/// A list that was opened before the file has grown knows only the old end of it.
+#[test]
+fn a_list_from_before_the_growth_can_be_changed() {
+    let old = "[1]\n";
+    let lines = Arc::new(Lines::new(Arc::new(old.as_bytes().to_vec()), 0, None));
+    let file: Arc<dyn Container> = Arc::clone(&lines) as Arc<dyn Container>;
+    let mut open = opened(file, Containers::new(), FileKind::Jsonl);
+    let (root, list) = (open.root(), open.inside(0, &[]));
+    let first = open.change(&root, 0, set(&[item(0)], "4"));
+    open.change(&root, 0, set(&[item(0)], "5"));
+    open.change(&list, 1, replace("6"));
+    let identity = Identity {
+        size: 0,
+        modified: std::time::SystemTime::UNIX_EPOCH,
+        head: [0; 32],
+        tail: [0; 32],
+    };
+    lines.grow(Arc::new(b"[1]\n[2]\n".to_vec()), identity);
+    open.file.index(&Cancel::new()).expect("an index");
+    open.step(Step::Revert(first))
+        .expect("nothing it needs is another one");
+    assert_eq!(open.seen(&root), [edited("[6]"), untouched("[2]")]);
+    // What is made now has seen the new bytes, too.
+    let seven = open.change(&root, 0, set(&[item(0)], "7"));
+    open.change(&list, 1, replace("8"));
+    open.step(Step::Revert(seven)).expect("it is pending");
+    assert_eq!(open.seen(&root)[0], edited("[8]"));
+    open.new_record(&list, None, insert("0"));
+    open.change(&root, 0, set(&[item(1)], "9"));
+    assert_eq!(open.seen(&root)[0], edited("[0,9]"));
+    open.change(&list, 1, NewChange::Delete);
+    assert_eq!(open.seen(&root)[0], edited("[0]"));
 }
 
 /// A source that stops whoever reads it, when a place in it is asked for.

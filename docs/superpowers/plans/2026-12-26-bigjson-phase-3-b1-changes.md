@@ -15,6 +15,9 @@
 ## Further decisions
 
 - **Three sets.** Splices of values and names; records marked deleted; new records in groups, one group for each record that they follow. Commas are worked out when a record around them is read, from what stood beside each record in the file when it was changed. So the order in which neighbours are deleted does not matter.
+- **A change stays with its value, not with the way to it** (spec 10: "A change belongs to the bytes it touches"). When it is made, the change notes which value its path leads to: the one that starts at an offset of the file, or at an offset in the text that another change has brought. Each new text knows which part of it came with which change, so the value is found again wherever it is by then. A new value goes on being the one whose place it took. If the value is not there, the change rests. If the line is broken again, the change stays all the same.
+- **A rename that is made again** gives its new name to the member that it was about, and to all with the name that this one has now.
+- **A text that is brought again** is put in also when it differs from the one before only in spacing: later changes can belong to it.
 - **What a change swallows.** A new value takes away the splices, deleted marks and new records inside the old one. The step keeps them, so undo brings them back.
 - **An edit of a new record from the record around it** changes the text of the new record.
 - **A new record that is deleted** is gone from the list of new ones; `deleted()` counts records of the file. Undo or revert brings it back to its place.
@@ -62,6 +65,14 @@
 - [x] added, `joined_edits_are_those_of_a_string` (in `join.rs`): splices of splices against a plain string
 - [x] added, in `laid.rs`: `marks_do_not_depend_on_the_chunks` (chunks of 1 to 40 bytes, with an index, with a part of it, without), `a_record_with_too_many_changes_is_a_row` (1,000,000 places and one more)
 - [x] Commit `test: compare single changes with a model`
+
+## After the review
+
+- [x] `a_large_record_behind_an_edit_hides_nothing`: the holder of a place is found also when the record behind it is above 4 MiB; half of the random cases use a container that answers with one record at a time
+- [x] `a_read_ends_only_with_the_text` (`overlay.rs`, by the word of the coordinator): `Current::read_at` fills the buffer
+- [x] `a_change_stays_with_its_value`, `a_change_stays_with_the_text_that_brought_its_value`, `a_change_stays_in_a_line_that_breaks_again`; the model finds values by what they are, and not by paths
+- [x] `a_list_from_before_the_growth_can_be_changed`: the bytes around a change are read through the container of the file
+- [x] The guards without a test: `a_revert_that_cannot_read_changes_nothing`, `shared_memory_counts_once`, `a_change_is_not_made_again_in_a_list_that_is_gone`, `doubled_names_change_their_meaning_above_64_mib`, `a_name_in_its_longest_form_is_found`, and more in `a_new_step_ends_redo`, `growth_keeps_what_it_does_not_touch`, `what_differs_is_what_was_changed`
 
 ## End
 
