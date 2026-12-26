@@ -9,6 +9,7 @@ import { type ExportSettings, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { Completion, ContainerPath, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
+import * as queries from '../src/texts/queries.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { cases } from './queries/cases.ts';
 import { fileOf } from './view.ts';
@@ -110,7 +111,7 @@ describe('the editor', () => {
     expect(answer).toMatchObject({ error: null, columns: ['id', 'b'], whole: false, completions: [] });
     expect((await analyze('$.map(r => ({...r}))')).whole).toBe(true);
     expect(await analyze('$.map(r => x)')).toMatchObject({
-      error: { start: 11, end: 12, message: 'Unknown name "x".' },
+      error: { start: 11, end: 12, message: queries.unknownName('x') },
     });
 
     // The examples of the reference, 15.2, on the records of the sample.
@@ -125,7 +126,7 @@ describe('the editor', () => {
     // Only a table needs columns.
     expect((await analyze('$.map(r => r)')).error).toBeNull();
     expect((await analyze('$.map(r => r)', 'csv')).error).toEqual({
-      ...{ start: 2, end: 5, message: 'A table needs a query that ends in {…} with fixed names.' },
+      ...{ start: 2, end: 5, message: queries.tableNeedsObject },
     });
     // The members of an object have their names, and the fields of those that are objects.
     const orders = { file: 2, container: [], text: '$.map(r => $k', cursor: 13 };
@@ -383,17 +384,12 @@ describe('the editor', () => {
         return error.message;
       }
     };
-    const unknown =
-      'The fields of these records are not known. Write a query that ends in {…} with fixed names.';
+    const unknown = queries.fieldsUnknown;
     expect(refusal([])).toBe(unknown);
     expect(refusal([field('[].id', ['string'])])).toBe(unknown);
-    expect(refusal(texts(1_001))).toBe(
-      'These records have more than 1,000 fields. Write a query with those that you want.',
-    );
+    expect(refusal(texts(1_001))).toBe(queries.tooManyFields);
     const long = Array.from({ length: 1_000 }, (_, at) => field(`${'n'.repeat(200)}${at}`, ['string']));
-    expect(refusal(long)).toBe(
-      'The names of these fields are too long for one query. Write a query with those that you want.',
-    );
+    expect(refusal(long)).toBe(queries.fieldNamesTooLong);
   });
 
   it('whole records', () => {
@@ -462,7 +458,7 @@ describe('the editor', () => {
     }
     expect(analyzeQuery(' '.repeat(MOST + 1), 0, 'list', false, PROFILE)).toEqual({
       ...{ tokens: [], completions: [], whole: false },
-      error: { start: 0, end: 0, message: 'This query is too long' },
+      error: { start: 0, end: 0, message: queries.tooLong },
     });
   });
 
@@ -493,7 +489,7 @@ describe('the editor', () => {
     const text = start + part.repeat(Math.floor((MOST - start.length - end.length) / part.length)) + end;
     const { error, whole, tokens } = analyzeQuery(text, text.length, 'list', false, PROFILE);
     // Only the names that hold nowhere are wrong.
-    expect(error?.message ?? '').toBe(start.includes('({a:1') ? 'Unknown name "a".' : '');
+    expect(error?.message ?? '').toBe(start.includes('({a:1') ? queries.unknownName('a') : '');
     expect(whole).toBe(false);
     expect(tokens.length).toBeGreaterThan(100_000);
   });
@@ -873,9 +869,9 @@ describe('the offers of the program', () => {
     const long = messageOf(`$.map(r => ${'n'.repeat(200_000)})`);
     expect(Array.from(long)).toHaveLength(299);
     expect(long).toMatch(/^Unknown name "nnn[^…]*…n*"\.$/);
-    expect(messageOf('$.map(r => \u0001)')).toBe('Unexpected "␁"');
-    expect(messageOf('$.map(r => \x7f)')).toBe('Unexpected "␡"');
-    expect(messageOf('$.map(r => \x85)')).toBe('Unexpected "\ufffd"');
+    expect(messageOf('$.map(r => \u0001)')).toBe(queries.unexpected('␁'));
+    expect(messageOf('$.map(r => \x7f)')).toBe(queries.unexpected('␡'));
+    expect(messageOf('$.map(r => \x85)')).toBe(queries.unexpected('\ufffd'));
   });
 });
 
@@ -893,9 +889,8 @@ async function viewOf(tab: TestTab, text?: string, container: ContainerPath = []
   return (await tab.ask('view.open', { file: 1, container, spec })).view.id;
 }
 
-const NO_COLUMNS = 'A table needs a query that ends in {…} with fixed names.';
-const NO_FIELDS =
-  'The fields of these records are not known. Write a query that ends in {…} with fixed names.';
+const NO_COLUMNS = queries.tableNeedsObject;
+const NO_FIELDS = queries.fieldsUnknown;
 
 describe('exports and previews', () => {
   it('a preview can be stopped', async () => {
@@ -1178,9 +1173,14 @@ describe('exports and previews', () => {
     const tab = open(serverOf(numbered(3)));
     const view = await viewOf(tab);
     const refusals = [
-      [{ format: 'jsonl', query: '$.map(r =>\n x)' }, 'query', 'Unknown name "x".', { start: 12, end: 13 }],
+      [
+        { format: 'jsonl', query: '$.map(r =>\n x)' },
+        'query',
+        queries.unknownName('x'),
+        { start: 12, end: 13 },
+      ],
       [{ format: 'tsv', query: '$.map(r => r)' }, 'query', NO_COLUMNS, { start: 2, end: 5 }],
-      [{ format: 'json', query: ' '.repeat(MOST + 1) }, 'query', 'This query is too long', undefined],
+      [{ format: 'json', query: ' '.repeat(MOST + 1) }, 'query', queries.tooLong, undefined],
       [
         { format: 'json', query: '$.map(r => r)', missing: { value: 'nul' } },
         ...(['bad_request', 'The value must be JSON: text needs double quotes', undefined] as const),
@@ -1274,7 +1274,7 @@ it('queries have a history', async () => {
   // A text that asks for all records is no query, and no mistake.
   for (const text of ['a', 'b', ' ', '', '$', ' $ ', '// all', '/* x */ $']) await use(text);
   await expect(use(' '.repeat(MOST + 1))).rejects.toMatchObject({
-    ...{ code: 'query', message: 'This query is too long' },
+    ...{ code: 'query', message: queries.tooLong },
   });
   await star('a', true);
   await star('x', true);
@@ -1294,7 +1294,7 @@ it('queries have a history', async () => {
   // 2 MiB together, 256 KiB each.
   const text = (letter: string) => letter.repeat(MOST);
   await expect(use(`${text('é').slice(0, MOST / 2)}x`)).rejects.toMatchObject({
-    ...{ code: 'query', message: 'This query is too long' },
+    ...{ code: 'query', message: queries.tooLong },
   });
   expect(await shown()).toEqual(['a']);
   const letters = async () => (await shown()).map((one) => one[0] + (one.endsWith('*') ? '*' : ''));
