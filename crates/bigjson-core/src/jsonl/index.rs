@@ -38,7 +38,7 @@ pub(super) struct Index {
 }
 
 /// A part of the file. A line belongs to the chunk in which it starts.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Chunk {
     /// How many bytes from its start on are indexed. Less than its length when
     /// it was not read yet, or when it was the last one and the file has grown.
