@@ -12,14 +12,14 @@ use super::desk::{Desk, Next};
 use super::work::Work;
 use super::{Choice, Counted, Made, Maker, Ordered, To, export_made};
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction, End, Place, Query};
+use crate::container::{Container, Direction, End, LongRecords, Place, Query, Use};
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
 use crate::error::Error;
 use crate::jsonl::Lines;
 use crate::pass::property_tests::{File, conditions, document_file, lines_file};
 use crate::pass::test_support::*;
-use crate::pass::{Candidate, Passes, RecordTest};
+use crate::pass::{Answered, Candidate, Passes, RecordTest};
 use crate::scan::{decode_string, validate};
 use crate::table::Frame;
 
@@ -364,6 +364,8 @@ fn what_waits_takes_no_more_than_it_counts() {
             end: container.extent().span.end,
             desk: &desk,
             alone: &Mutex::new(()),
+            long: &LongRecords::default(),
+            is_one_thread: false,
         };
         work.run();
         let (mut length, mut capacity) = (0, 0);
@@ -374,4 +376,227 @@ fn what_waits_takes_no_more_than_it_counts() {
         assert!(length > 1 << 20);
         assert!(capacity <= length + length / 4, "{capacity} for {length}");
     }
+}
+
+/// Makes so many bytes of each record.
+struct Makes(usize);
+
+impl Maker for Makes {
+    fn needs_number(&self) -> bool {
+        false
+    }
+
+    fn make(
+        &self,
+        _record: &Candidate<'_>,
+        out: &mut Vec<u8>,
+        _cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        out.resize(out.len() + self.0, b'x');
+        Ok(Made::Outputs(1))
+    }
+}
+
+/// Who reads an export can stop for hours. Its threads then hold no memory of long records.
+#[test]
+fn threads_that_wait_keep_no_memory() {
+    let line = |bytes: usize| "x".repeat(bytes) + "\n";
+    let long = line(5 << 20);
+    // Each thread waits for the next chunk, or for room in its chunk, or for its turn.
+    let short = line(4 << 20);
+    for (what, text) in [
+        ("a chunk", long.repeat(4)),
+        ("room", format!("1\n{short}").repeat(4)),
+        ("a turn", format!("1\n{long}").repeat(4)),
+    ] {
+        let container: Arc<dyn Container> =
+            Arc::new(Lines::new(Arc::new(text.into_bytes()), 0, None));
+        let cancel = Cancel::new();
+        let (desk, long) = (Desk::new(2, &cancel), LongRecords::default());
+        let work = Work {
+            container: &*container,
+            choice: Choice::Every,
+            maker: &Makes(10 << 20),
+            needs_number: false,
+            end: container.extent().span.end,
+            desk: &desk,
+            alone: &Mutex::new(()),
+            long: &long,
+            is_one_thread: false,
+        };
+        // Whatever fails here, the threads must end first.
+        let is_idle = thread::scope(|scope| {
+            let threads = [0; 2].map(|_| scope.spawn(|| work.run()));
+            let started = std::time::Instant::now();
+            // Nobody writes, so soon both wait, and nothing moves any more.
+            let is_idle = loop {
+                let has_begun = long.made.load(Ordering::SeqCst) > 0;
+                if has_begun && long.awake() == 0 {
+                    break Some(long.kept().concat());
+                }
+                if started.elapsed() > PATIENCE {
+                    break None;
+                }
+                thread::sleep(std::time::Duration::from_millis(1));
+            };
+            desk.end();
+            for thread in threads {
+                thread.join().expect("no panic");
+            }
+            is_idle
+        });
+        assert_eq!(is_idle, Some(vec![]), "waits for {what}");
+    }
+}
+
+/// Two threads that wait for room before a long record that is picked have no place. With one
+/// in its hands, the first of them could never go on: others can have all places.
+#[test]
+fn threads_that_wait_have_no_place() {
+    let long = "x".repeat(5 << 20);
+    let text = format!("x\n{long}\n").repeat(2);
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(text.into_bytes()), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    // It knows all of each chunk, so all records are picked.
+    let test = ByChunk::new(starts_with_x(), |container, chunk, how| {
+        answer(container, chunk, how, &*starts_with_x(), &|_| false).map(Some)
+    });
+    /// Fills all room with each record, and counts them.
+    struct Fills(AtomicUsize);
+    impl Maker for Fills {
+        fn needs_number(&self) -> bool {
+            false
+        }
+
+        fn make(
+            &self,
+            _record: &Candidate<'_>,
+            out: &mut Vec<u8>,
+            _cancel: &Cancel,
+        ) -> Result<Made, Error> {
+            out.resize(out.len() + (10 << 20), b'x');
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Made::Outputs(1))
+        }
+    }
+    let maker = Fills(AtomicUsize::new(0));
+    let cancel = Cancel::new();
+    let (desk, long) = (Desk::new(2, &cancel), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Matching {
+            test: &*test,
+            known: None,
+        },
+        maker: &maker,
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: false,
+    };
+    let places = thread::scope(|scope| {
+        let _ends = super::EndsThreads(&desk);
+        for _ in 0..2 {
+            scope.spawn(|| work.run());
+        }
+        // Both have made the outputs of their short record, and nobody writes them.
+        wait_for("both threads to wait", || {
+            maker.0.load(Ordering::SeqCst) == 2 && long.awake() == 0
+        });
+        long.taken()
+    });
+    assert_eq!(places, 0);
+}
+
+/// The text of a long record that is picked is read into the memory of its place.
+#[test]
+fn a_picked_record_has_the_memory_of_its_place() {
+    let bytes = 5 << 20;
+    let text = format!("1\n{}\n", "x".repeat(bytes));
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(text.into_bytes()), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    // It knows all of the chunk, so nothing is walked for the export.
+    let test = ByChunk::new(starts_with_x(), move |_, _, _| {
+        Ok(Some(Answered {
+            records: 2,
+            matches: vec![0b10],
+            open: vec![0],
+            valid: vec![0],
+            starts: vec![0, 2],
+            is_open_ended: false,
+        }))
+    });
+    let cancel = Cancel::new();
+    let (desk, long) = (Desk::new(1, &cancel), LongRecords::default());
+    let given: Arc<Mutex<Vec<(Use, usize)>>> = Arc::default();
+    let log = Arc::clone(&given);
+    let before = move |usage, bytes, _: &LongRecords| lock(&log).push((usage, bytes));
+    assert!(long.before_giving.0.set(Box::new(before)).is_ok());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Matching {
+            test: &*test,
+            known: None,
+        },
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    // Nobody writes, so the thread stops when it wants the third chunk.
+    thread::scope(|scope| {
+        let running = scope.spawn(|| work.run());
+        let started = std::time::Instant::now();
+        while !running.is_finished() && lock(&given).is_empty() {
+            if started.elapsed() > PATIENCE {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+        desk.end();
+    });
+    assert_eq!(*lock(&given), [(Use::Long, bytes)]);
+}
+
+/// It waits for the writer after each chunk, and its memory stays.
+#[test]
+fn one_thread_uses_its_memory_again() {
+    let text = ("x".repeat(5 << 20) + "\n").repeat(4);
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(text.into_bytes()), 0, None));
+    let cancel = Cancel::new();
+    let (desk, long) = (Desk::new(1, &cancel), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    let written = thread::scope(|scope| {
+        let _ends = super::EndsThreads(&desk);
+        scope.spawn(|| work.run());
+        let started = std::time::Instant::now();
+        let mut written = 0;
+        loop {
+            match desk.next().expect("nothing fails") {
+                Some(Next::Write(piece)) => written += piece.bytes.len(),
+                Some(Next::Chunk(_)) => {}
+                Some(Next::End) => break written,
+                None => thread::sleep(std::time::Duration::from_millis(1)),
+            }
+            assert!(started.elapsed() < PATIENCE, "the export does not end");
+        }
+    });
+    assert_eq!(written, 4);
+    // One for the part of a line, and one for the long line.
+    assert_eq!(long.made.load(Ordering::SeqCst), 2);
 }

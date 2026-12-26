@@ -15,7 +15,8 @@ use super::{FieldIndex, FieldIndexes, FieldReader, Room};
 use crate::cancel::Cancel;
 use crate::cond::{Condition, Content, MetaField, STACK_BYTES, Subject, compile, field_path};
 use crate::container::{
-    Chunk, Chunks, Container, Extent, Found, Progress, Query, Record, SyntaxError, Walk, Walked,
+    Chunk, Chunks, Container, Extent, Found, LongRecords, Progress, Query, Record, SyntaxError,
+    Walk, Walked,
 };
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
@@ -667,6 +668,7 @@ pub(super) fn do_chunk(
     let how = Walk {
         cancel,
         alone: &alone,
+        long: &LongRecords::default(),
     };
     let answered = in_time("the chunk", cancel, || {
         test.whole_chunk(container, &chunk, how)

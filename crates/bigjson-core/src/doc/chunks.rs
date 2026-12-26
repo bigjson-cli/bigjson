@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::cancel::Cancel;
-use crate::container::{Record, Walk, Walked};
+use crate::container::{Record, Walk, Walked, move_to_front};
 use crate::doc::marks::{KEEP_WHOLE_ABOVE_BYTES, Marks};
 use crate::doc::stream::fill;
 use crate::doc::value::Shape;
@@ -219,7 +219,9 @@ impl Course {
                 return Err(Error::Cancelled);
             }
             let key = record.key.filter(|_| has_short_name);
-            let key = key.map(|key| self.read(key, how.cancel)).transpose()?;
+            // Dropped after the name.
+            let _held = how.hold_for(key.map_or(0, Span::len))?;
+            let key = key.map(|key| self.read_name(key, how.cancel)).transpose()?;
             return each(Walked {
                 record,
                 position,
@@ -227,26 +229,28 @@ impl Course {
                 text: None,
             });
         }
-        // Dropped after the text.
-        let _alone = if text.len() > TESTED_ALONE_ABOVE_BYTES {
-            Some(how.hold_alone()?)
-        } else {
-            None
-        };
-        let key = record.key.map(|key| self.read(key, how.cancel));
+        // Dropped after the name and the text.
+        let mut held = how.hold_for(record.bytes().ok_or(Error::Changed)?)?;
+        let key = record.key.map(|key| self.read_name(key, how.cancel));
         let key = key.transpose()?;
-        let text = self.read(text, how.cancel)?;
+        let mut own = Vec::new();
+        let memory = held.memory(&mut own, text.range().len());
+        self.read(text.start, memory, how.cancel)?;
         each(Walked {
             record,
             position,
             key: key.as_deref().map(decode_string),
-            text: Some(&text),
+            text: Some(memory),
         })
     }
 
-    fn read(&self, span: Span, cancel: &Cancel) -> Result<Vec<u8>, Error> {
-        let mut text = vec![0; span.range().len()];
-        let mut at = span.start;
+    fn read_name(&self, span: Span, cancel: &Cancel) -> Result<Vec<u8>, Error> {
+        let mut name = vec![0; span.range().len()];
+        self.read(span.start, &mut name, cancel)?;
+        Ok(name)
+    }
+
+    fn read(&self, mut at: u64, text: &mut [u8], cancel: &Cancel) -> Result<(), Error> {
         let piece = usize::try_from(LARGE_PIECE_BYTES).expect("a piece is small");
         for piece in text.chunks_mut(piece) {
             if cancel.is_cancelled() {
@@ -257,7 +261,7 @@ impl Course {
             }
             at += piece.len() as u64;
         }
-        Ok(text)
+        Ok(())
     }
 }
 
@@ -332,7 +336,7 @@ impl<'a> Window<'a> {
             return Err(Error::Cancelled);
         }
         let from = usize::try_from(keep - self.base).expect("it is in memory");
-        self.buffer.copy_within(from..self.filled, 0);
+        move_to_front(&mut self.buffer, from, self.filled);
         self.filled -= from;
         self.base = keep;
         let left = usize::try_from(self.limit - end).unwrap_or(usize::MAX);
@@ -364,7 +368,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::container::{Container, Direction, Place, Query};
+    use crate::container::{Container, Direction, LongRecords, MOVED_BYTES, Place, Query};
     use crate::doc::Containers;
     use crate::doc::value::Sizes;
     use crate::generated::{self, Json, json, spaces};
@@ -430,7 +434,7 @@ mod tests {
                     prop_assert!(chunk.span.len() >= chunk_bytes);
                 }
                 let alone = Mutex::new(());
-                let how = Walk { cancel: &Cancel::new(), alone: &alone };
+                let how = Walk { cancel: &Cancel::new(), alone: &alone, long: &LongRecords::default() };
                 let mut walked = Vec::new();
                 root.walk(&chunk, how, &mut |found| {
                     assert_eq!(found.position as usize, walked.len());
@@ -466,6 +470,7 @@ mod tests {
             let how = Walk {
                 cancel: &Cancel::new(),
                 alone: &alone,
+                long: &LongRecords::default(),
             };
             root.walk(&chunk, how, &mut |walked| {
                 each(walked, &alone);
@@ -510,6 +515,57 @@ mod tests {
     }
 
     #[test]
+    fn a_long_record_of_a_document_has_a_place() {
+        // The name and the text of each: together they are what is in memory.
+        let sizes = [
+            (3, 4 * MIB - 3),
+            (3, 4 * MIB - 2),
+            (4 * MIB - 1, 1),
+            (4 * MIB, 1),
+            (3, 65 * MIB),
+            (5 * MIB, 65 * MIB),
+            (3, 1),
+        ];
+        let quoted = |length: u64| match length {
+            1 => "1".to_owned(),
+            _ => format!(
+                "\"{}\"",
+                "x".repeat(usize::try_from(length - 2).expect("it fits"))
+            ),
+        };
+        let member = |(name, text): (u64, u64)| format!("{}:{}", quoted(name), quoted(text));
+        let text = format!("{{{}}}", sizes.map(member).join(","));
+        let root = open(text.into_bytes(), Sizes::default());
+        let long = LongRecords::default();
+        let how = Walk {
+            cancel: &Cancel::new(),
+            alone: &Mutex::new(()),
+            long: &long,
+        };
+        let mut taken = Vec::new();
+        for index in 0..root.chunks().known {
+            let chunk = root.chunk(index).expect("it is known");
+            let walked = root.walk(&chunk, how, &mut |walked| {
+                taken.push((walked.text.is_some(), long.taken()));
+                Ok(())
+            });
+            walked.expect("it reads");
+        }
+        // Of a record that is not read, the name can be long.
+        let expected = [
+            (true, 0),
+            (true, 1),
+            (true, 0),
+            (true, 1),
+            (false, 0),
+            (false, 1),
+            (true, 0),
+        ];
+        assert_eq!(taken, expected);
+        assert_eq!(long.taken(), 0);
+    }
+
+    #[test]
     fn a_member_with_a_very_long_name_is_not_read() {
         let name = "n".repeat(usize::try_from(NAME_MAX_BYTES).expect("it fits"));
         let text = format!("{{\"a\":1,\"{name}\":2,\"c\":3}}");
@@ -537,6 +593,25 @@ mod tests {
             found.push(walked.text.expect("it is small").to_vec());
         });
         assert_eq!(found, [&b"1"[..], b"2", b"[3]"]);
+    }
+
+    #[test]
+    fn a_record_in_pieces_is_not_moved() {
+        // The longest one that a window holds.
+        let long = "x".repeat(usize::try_from(KEEP_WHOLE_ABOVE_BYTES).expect("it fits") - 2);
+        let text = format!("[\"{long}\",1]");
+        let sizes = Sizes {
+            read_bytes: 1_000,
+            ..Sizes::default()
+        };
+        let root = open(text.into_bytes(), sizes);
+        let mut moved = Vec::new();
+        MOVED_BYTES.set(0);
+        walk_all(&*root, &mut |_, _| moved.push(MOVED_BYTES.get()));
+        // The first piece begins with the bracket, which goes away.
+        assert_eq!(moved.len(), 2);
+        assert!(moved[0] < 1_000, "{moved:?}");
+        assert!(moved[1] < 2_000, "{moved:?}");
     }
 
     #[test]
