@@ -42,7 +42,7 @@ After the review of pull request 115:
 
 | Test | Input | Result |
 |---|---|---|
-| `a_state_is_larger_than_a_message`, `the_file_on_the_screen_goes_last` (`saved_sessions/tests/state.rs`) | 48 MiB of stages; a view held to less and less | nothing goes; the order in which it goes |
+| `a_state_is_larger_than_a_message`, `the_file_on_the_screen_leaves_a_state_last`, `a_message_leaves_out_stages_first` (`saved_sessions/tests/state.rs`) | 48 MiB of stages; a view held to less and less | nothing goes; the order in which it goes |
 | `a_place_that_no_page_was_told_of_stays`, `a_page_that_knows_no_anchors_takes_none_away`, `the_files_leave_the_rest_of_a_message_to_the_view` (`session/saved/tests.rs`) | saves of a page that knows a part; 500 missing files with paths of control characters | the state keeps the rest; a message below 40 MiB |
 | `stages_are_written_within_a_second` (`tests/sessions.rs`) | add, add, delete | on the disk after a second |
 | `no stage is lost because a message is too small`, `a state that this page could not have saved is opened whole`, `a project that moves to a longer path keeps its stages`, `what a page saves at its limit is taken` (`web/contract/stages.test.ts`) | new starts, leaving, opening, copies, a session from open files, a missing file, a closed file | every tree is on the disk and in the server |
