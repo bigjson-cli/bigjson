@@ -26,7 +26,7 @@ The work on a record, and bringing a large file to the disk, can go on after Ctr
 |---|---|---|
 | `what_is_unfinished_can_be_deleted` | a temporary file that is being written, one that has its name, one that another file has replaced | the first is gone and gets no name; the others stay |
 
-- [ ] Commit: `feat: delete the unfinished files of a program that ends at once`
+- [x] Commit: `feat: delete the unfinished files of a program that ends at once`
 
 ## Task 2: from a file
 
@@ -45,19 +45,20 @@ The work on a record, and bringing a large file to the disk, can go on after Ctr
 | `a_file_that_cannot_be_read` (added) | nothing there, a folder, UTF-16, a path of 5,000 characters | code 1; the reason |
 | `a_document_that_breaks_off` (added) | a document without its end | the records before; the sentence says where it is broken; code 0 |
 | `a_table_from_a_sample_says_so` (added) | a table without a query, of more records than a sample has | the sentence before the closing one |
-| `the_index_is_kept_and_used` (added) | with and without `--no-cache`, a file whose index is saved | a file in the cache, or none |
+| `a_list_at_the_end_of_a_large_document` (added) | a list behind 300,000 other members | exported: the index is waited for |
+| `the_index_is_kept_and_used` (added) | with and without `--no-cache`, a file whose index is saved, and the same as standard input | a file in the cache, or none |
+| `a_file_that_changes_meanwhile` (added) | the file gets shorter, is written over, grows, gives its name to another one, while a pipe holds the export | `The file changed since it was opened`, twice; the records from before, twice |
 
-- [ ] Commit: `feat: export from the command line`
+- [x] Commit: `feat: export from the command line, from a file or a pipe`, with tasks 3 and 4: without the clean end, the copy of standard input would stay
 
 ## Task 3: from standard input
 
 | Test | Input | Result |
 |---|---|---|
-| `standard_input_is_exported` | lines, a document, nothing, a pipe that is slow, a writer that is killed | the outputs; the copy is gone afterwards |
+| `standard_input_is_exported` | lines, a document, nothing, a pipe that is slow | the outputs; the copy is gone afterwards |
+| `a_writer_that_is_killed_ends_the_input` (added, Unix) | a writer that is killed after two lines | the two; no copy |
 | `a_terminal_is_no_input` (added, Linux) | a terminal as standard input, by `script` | code 2 and the sentence, at once |
 | `standard_input_that_cannot_be_read` (added, Unix) | a folder as standard input | code 1; no copy |
-
-- [ ] Commit: `feat: export what is piped in`
 
 ## Task 4: the end
 
@@ -69,8 +70,6 @@ The work on a record, and bringing a large file to the disk, can go on after Ctr
 | `a_signal_while_it_writes` (added, Unix) | a signal while an endless query writes to `--out`, with a file to replace and without | code 1, `Stopped. Nothing was written.`; the folder is as before |
 | `a_signal_ends_it_when_nobody_reads` (added, Unix) | standard output, and then both outputs, are a pipe that nobody reads | code 1, soon |
 | `progress_on_a_terminal` (added, Linux) | a terminal as the error output | `Exporting …%`, wiped before the sentence |
-
-- [ ] Commit: `feat: end an export cleanly on signals and closed pipes`
 
 By hand: the launcher (`the_launcher_hands_it_on`), and 2 GiB into `| head -1`, `| wc -l` and `--out`.
 
@@ -91,5 +90,7 @@ By hand: the launcher (`the_launcher_hands_it_on`), and 2 GiB into `| head -1`, 
 - **Standard input that breaks off with an error** of the system exports nothing, code 1. That a writer was killed cannot be seen: its data ends there.
 - **Copies that a crash has left** are deleted after 7 days by the next start of bigjson; an export that makes a copy does that, too.
 - **A document that is broken in the middle** is exported up to there, as in the page, and a sentence says so. The code is 0, as for broken records.
+- **A file that was changed in place** while it was read ends the export with code 1, because the output can hold a part of each state. For `--out` that is found out before the new file gets its name. A log that goes on is no change, and neither is another file that got the name.
+- **Bringing a large file to the disk** is work of the system that no signal ends. The sentence comes in time and the unfinished file is gone, but the program itself is there until the system lets it go.
 - **Progress** is not shown when the records go to a terminal themselves: the two would mix.
 - **A message** repeats at most 1,000 characters of what was wrong.
