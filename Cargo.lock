@@ -173,6 +173,7 @@ dependencies = [
  "percent-encoding",
  "rayon",
  "rust-embed",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",

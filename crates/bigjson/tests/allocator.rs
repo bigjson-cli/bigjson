@@ -3,7 +3,25 @@
 #![cfg(target_env = "musl")]
 
 use std::env;
-use std::process::Command;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+
+/// How long a test waits for something before it fails.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Stands in for the program that opens a browser. It writes whether it may have huge
+/// pages, with nothing but the shell.
+const OPENER: &str = r#"#!/bin/sh
+while read -r name value; do
+    if [ "$name" = THP_enabled: ]; then echo "$value" > "$ANSWER"; fi
+done < /proc/self/status
+"#;
 
 /// What `bigjson --version` writes to the error output with these variables and no
 /// other option of the allocator.
@@ -68,4 +86,66 @@ fn freed_memory_goes_back_at_once() {
     let line = line.expect("mimalloc counts what it gives back");
     let count = line.split_whitespace().nth(2);
     assert_ne!(count, Some("0"), "nothing was given back: {line}");
+}
+
+/// Whether a process may have huge pages: `0` or `1`. `None` on systems that do not tell.
+fn huge_pages_of(process: &str) -> Option<String> {
+    let status = fs::read_to_string(Path::new("/proc").join(process).join("status")).ok()?;
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("THP_enabled:"))?;
+    Some(line.trim().to_owned())
+}
+
+/// The program, ended when it is dropped.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // It fails when the program has ended.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+    let until = Instant::now() + PATIENCE;
+    while !is_so() {
+        assert!(Instant::now() < until, "waited in vain for {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A program that is started inherits whether it may have huge pages.
+#[test]
+fn a_browser_may_have_the_huge_pages_that_the_program_does_without() {
+    if huge_pages_of("self").is_none() {
+        eprintln!("skipped: this system does not tell who may have huge pages");
+        return;
+    }
+    let folder = TempDir::new().expect("a temporary folder");
+    let (opener, answer) = (folder.path().join("xdg-open"), folder.path().join("answer"));
+    fs::write(&opener, OPENER).expect("the opener is written");
+    fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).expect("it can be run");
+    let program = Command::new(env!("CARGO_BIN_EXE_bigjson"))
+        .args(["--port", "0"])
+        // No other opener can be found.
+        .env("PATH", folder.path())
+        .env("ANSWER", &answer)
+        .env("BIGJSON_DATA_DIR", folder.path().join("data"))
+        .current_dir(folder.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the bigjson program starts");
+    let program = Running(program);
+
+    let told = || fs::read_to_string(&answer).unwrap_or_default();
+    wait_until("the opener", || told().ends_with('\n'));
+    assert_eq!(told(), "1\n", "the browser has no huge pages");
+    let id = program.0.id().to_string();
+    wait_until("the program to do without huge pages again", || {
+        huge_pages_of(&id).as_deref() == Some("0")
+    });
 }
