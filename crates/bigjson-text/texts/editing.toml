@@ -96,3 +96,14 @@ kind = "error"
 code = "not_open"
 where = "a bulk change or its preview while the records are being opened again"
 text = "These records are not open"
+
+[still_counting]
+kind = "error"
+code = "counting"
+where = "a bulk change, before its records are counted"
+text = "Still counting"
+
+[stop_save_and_switch]
+kind = "question"
+where = "before another session is opened, while a save runs"
+text = "{file} is being saved. Stop the save, discard the changes and switch?"

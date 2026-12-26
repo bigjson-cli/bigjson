@@ -494,8 +494,9 @@ export function confirmDelete(session: Session, info: SessionInfo, done: () => v
 // ------------------------------------------------------------- the dialog `Sessions`
 
 interface Row {
-  row: HTMLElement;
   option: HTMLElement;
+  /** Beside the list: in a listbox there may be nothing but options. */
+  more: HTMLButtonElement;
   parts: Record<'name' | 'state' | 'count' | 'names' | 'size' | 'used', HTMLElement>;
   info: SessionInfo;
 }
@@ -515,6 +516,8 @@ function openList(session: Session, ended: () => void): void {
   /** No list was shown yet. It can have been asked for more than once by then. */
   let isFirst = true;
   let isClosed = false;
+  /** So many rows were made: each names its button. */
+  let made = 0;
 
   const search = h('input.text-input', {
     type: 'search',
@@ -524,7 +527,9 @@ function openList(session: Session, ended: () => void): void {
     spellcheck: false,
     hidden: true,
   });
-  const list = h('div.session-list', { role: 'listbox', 'aria-label': 'Sessions' });
+  const options = h('div.session-options', { role: 'listbox', 'aria-label': 'Sessions' });
+  const buttons = h('div.session-buttons');
+  const list = h('div.session-list', {}, options, buttons);
   const note = h('p.form-note', { hidden: true });
   const folder = h('p.form-note.session-folder', { hidden: true });
   const error = h('p.dialog-error', { role: 'alert', hidden: true });
@@ -560,7 +565,7 @@ function openList(session: Session, ended: () => void): void {
   const [create, openButton] = dialog.buttons as [HTMLButtonElement, HTMLButtonElement];
   openButton.disabled = true;
 
-  const visible = () => order.filter(({ row }) => !row.hidden);
+  const visible = () => order.filter(({ option }) => !option.hidden);
   const current = () => visible().find(({ info }) => info.id === selected) ?? null;
 
   function select(row: Row | null, focus = false): void {
@@ -569,7 +574,7 @@ function openList(session: Session, ended: () => void): void {
       const isIt = each === row;
       each.option.setAttribute('aria-selected', String(isIt));
       each.option.tabIndex = isIt ? 0 : -1;
-      (each.row.lastElementChild as HTMLButtonElement).tabIndex = isIt ? 0 : -1;
+      each.more.tabIndex = isIt ? 0 : -1;
     }
     openButton.disabled = !row || !canOpen(session, row.info);
     if (focus) row?.option.focus();
@@ -622,9 +627,11 @@ function openList(session: Session, ended: () => void): void {
   }
 
   function makeRow(info: SessionInfo): Row {
+    made += 1;
+    const id = `session-name-${made}`;
     const part = (name: string) => h(`span.${name}`);
     const parts: Row['parts'] = {
-      name: part('name'),
+      name: h('span.name', { id }),
       state: part('state'),
       count: part('count'),
       names: part('names'),
@@ -637,12 +644,8 @@ function openList(session: Session, ended: () => void): void {
       { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu', tabIndex: -1 },
       icon('more'),
     );
-    const row: Row = {
-      row: h('div.session-row', { role: 'presentation' }, option, more),
-      option,
-      parts,
-      info,
-    };
+    more.setAttribute('aria-describedby', id);
+    const row: Row = { option, more, parts, info };
     option.onclick = () => select(row);
     option.ondblclick = () => {
       select(row);
@@ -669,10 +672,11 @@ function openList(session: Session, ended: () => void): void {
     search.hidden = order.length < FIND_FROM;
     if (search.hidden) search.value = '';
     const wanted = search.value.trim().toLowerCase();
-    for (const { row, info } of order) {
-      row.hidden = !(
-        wanted === '' || [info.name, ...info.first].some((text) => text.toLowerCase().includes(wanted))
-      );
+    for (const { option, more, info } of order) {
+      const isWanted =
+        wanted === '' || [info.name, ...info.first].some((text) => text.toLowerCase().includes(wanted));
+      option.hidden = !isWanted;
+      more.hidden = !isWanted;
     }
     note.textContent =
       order.length === 0
@@ -685,9 +689,10 @@ function openList(session: Session, ended: () => void): void {
   function show(sessions: readonly SessionInfo[]): void {
     const before = visible().findIndex(({ info }) => info.id === selected);
     const hadFocus = list.contains(document.activeElement);
-    for (const [id, { row }] of rows) {
+    for (const [id, { option, more }] of rows) {
       if (sessions.some((info) => info.id === id)) continue;
-      row.remove();
+      option.remove();
+      more.remove();
       rows.delete(id);
     }
     // A row is changed, never made again, so that the focus and a double click survive.
@@ -696,7 +701,12 @@ function openList(session: Session, ended: () => void): void {
       rows.set(info.id, row);
       row.info = info;
       fill(row, info);
-      if (list.children[index] !== row.row) list.insertBefore(row.row, list.children[index] ?? null);
+      for (const [column, own] of [
+        [options, row.option],
+        [buttons, row.more],
+      ] as const) {
+        if (column.children[index] !== own) column.insertBefore(own, column.children[index] ?? null);
+      }
       return row;
     });
     filter();
@@ -745,10 +755,20 @@ function openList(session: Session, ended: () => void): void {
     current()?.option.focus();
   };
   list.addEventListener('keydown', (event) => {
-    const target = event.target as HTMLElement;
-    if (target.getAttribute('role') !== 'option') return;
+    const { target } = event;
     const shown = visible();
+    const beside = shown.find(({ more }) => more === target);
+    if (beside && event.key === 'ArrowLeft') {
+      event.preventDefault();
+      beside.option.focus();
+    }
     const at = shown.findIndex(({ option }) => option === target);
+    if (at < 0) return;
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      shown[at]?.more.focus();
+      return;
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
       openSelected();
@@ -784,10 +804,12 @@ export function mountSessions(
     // Before `hello` nobody knows whether a session is open.
     button.hidden = !session.client.hello;
     const name = switching.opening ?? session.saved?.name ?? null;
-    label.textContent = name ?? 'No session';
+    const shown = name ?? 'No session';
+    label.textContent = shown;
     label.classList.toggle('muted', name === null);
-    button.title = name ?? 'No session';
-    button.setAttribute('aria-label', `Session: ${name ?? 'none'}`);
+    button.title = shown;
+    // It holds what is seen: who speaks to the page says that.
+    button.setAttribute('aria-label', name === null ? shown : `Session: ${name}`);
     opening.hidden = switching.opening === null;
     opening.textContent = switching.opening === null ? '' : `Opening ${switching.opening}…`;
   }

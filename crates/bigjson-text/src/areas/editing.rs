@@ -53,6 +53,12 @@ pub fn not_json(reason: &Text) -> Text { Text::made(format!("Not valid JSON: {re
 /// error: These records are not open
 pub static RECORDS_NOT_OPEN: Text = Text::fixed("These records are not open");
 
+/// error: Still counting
+pub static STILL_COUNTING: Text = Text::fixed("Still counting");
+
+/// question: {file} is being saved. Stop the save, discard the changes and switch?
+pub fn stop_save_and_switch(file: impl Display) -> Text { Text::made(format!("{file} is being saved. Stop the save, discard the changes and switch?")) }
+
 /// error: There are too many bulk changes. Save, or discard some.
 pub static TOO_MANY_BULK: Text = Text::fixed("There are too many bulk changes. Save, or discard some.");
 

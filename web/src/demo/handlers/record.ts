@@ -3,7 +3,7 @@ import type { Container, DemoRecord } from '../containers.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import { LIMITS } from '../limits.ts';
 import { childrenOf, cutToBytes, utf8Length } from '../text.ts';
-import { follow, indexOfId, indexOfStep } from './view.ts';
+import { indexOfStep } from './view.ts';
 
 // The names in the comments are those of `crates/bigjson-core/src/limits.rs`.
 const MIB = 1024 * 1024;
@@ -17,10 +17,10 @@ export default {
     { server },
   ) => {
     const file = server.file(id);
-    const container = follow(file.root, path);
-    const index = indexOfId(container, recordId);
-    if (index === null) throw new Refusal('bad_id', 'This record is no longer there.');
-    const record = container.record(index);
+    const rows = server.pending.rowsThere(file, path);
+    const cursor = rows.find(recordId);
+    const record = cursor && rows.rowAt(cursor)?.record;
+    if (!record) throw new Refusal('bad_id', 'This record is no longer there.');
     const value = valueAt(record, steps);
     const { bytes } = value;
     const facts = {
@@ -83,6 +83,7 @@ function* piecesOf(value: DemoRecord, inside: Container): Generator<Piece, strin
     yield { before: index === 0 ? '[\n    ' : `,${blanks}\n    `, child };
     end = child.at + child.bytes;
   }
+  if (inside.count === 0) return `[${' '.repeat(inside.end - end - 2)}]`; // all items were deleted
   return `${' '.repeat(inside.end - end - 1)}]`;
 }
 

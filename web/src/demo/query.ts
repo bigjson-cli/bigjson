@@ -30,7 +30,6 @@
 // 22. So does a text that is compared with a date.
 // 23. `is date` and `is date-time` accept 31 days in every month, and any zone.
 // 24. `is ipv4` accepts `01.2.3.4`.
-// 25. There are no inserted records, so `$line` is never missing.
 //
 // Beside that list: more than 100 patterns are not refused.
 import { formatPercent, formatShare } from '../format.ts';
