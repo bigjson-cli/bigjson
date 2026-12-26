@@ -55,8 +55,15 @@ impl<'a> Target<'a> {
             if !overwrite {
                 return Err(exists(path));
             }
-            if !old.is_file() && !old.is_symlink() {
-                let reason = if old.is_dir() {
+            // A link is replaced itself, but not one to a pipe or a device: whoever names it
+            // wants the bytes to go there. One that leads nowhere has no such facts.
+            let there = if old.is_symlink() {
+                fs::metadata(path).ok()
+            } else {
+                Some(old.clone())
+            };
+            if let Some(there) = there.filter(|there| !there.is_file()) {
+                let reason = if there.is_dir() {
                     io::Error::new(io::ErrorKind::IsADirectory, "it is a folder")
                 } else {
                     io::Error::new(io::ErrorKind::InvalidInput, "it is not a regular file")
@@ -425,6 +432,29 @@ mod tests {
         assert_eq!(fs::read_to_string(&theirs).expect("a file"), "theirs");
         drop(taken);
         assert!(UNFINISHED.lock().expect("no panic").is_empty());
+    }
+
+    /// What a link leads to would never get a byte, and the link would be gone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_to_a_pipe_is_not_replaced() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let (_reader, writer) = io::pipe().expect("a pipe");
+        let [pipe, device, nothing] =
+            ["pipe", "device", "nothing"].map(|name| folder.path().join(name));
+        symlink(format!("/proc/self/fd/{}", writer.as_raw_fd()), &pipe).expect("a link");
+        symlink("/dev/null", &device).expect("a link");
+        symlink("none", &nothing).expect("a link");
+        for path in [&pipe, &device] {
+            let looked = Target::look_at(path, true).map(drop);
+            assert!(matches!(looked, Err(Error::Write { .. })), "{looked:?}");
+        }
+        Target::look_at(&nothing, true)
+            .map(drop)
+            .expect("it can be replaced");
     }
 
     /// Between the first look and the new name, somebody puts another file in
