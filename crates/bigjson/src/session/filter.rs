@@ -83,7 +83,7 @@ impl CompiledFilter {
         let room = files.conditions().room(&name, &chain, list)?;
         let condition = match room.find() {
             Some(condition) => condition,
-            None => room.place(work.compile_chain(chain).await?),
+            None => room.place(work.compile_chain(chain).await?)?,
         };
         Ok(Self {
             name,
@@ -722,6 +722,7 @@ mod tests {
         };
         let room = Conditions::default().room(text, &chain_of(text), &list);
         let placed = room.expect("there is room").place(condition);
+        let placed = placed.unwrap_or_else(|failure| panic!("{}", failure.message));
         let test = ByCondition::new(&placed, None);
         (placed, test)
     }
