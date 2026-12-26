@@ -23,6 +23,7 @@ import { type Call, type Handler, type Handlers, Refusal } from './handler.ts';
 import { Index, type IndexingOptions } from './indexing.ts';
 import { DRAW_CHECK_BYTES, FIELD_INDEX_BYTES } from './limits.ts';
 import { type Count, type Filtering, Pace } from './passes.ts';
+import { DemoPending } from './pending.ts';
 import { DEMO_SESSIONS, type DemoSession, DemoSessions } from './sessions.ts';
 import { DemoStages } from './stages.ts';
 
@@ -117,6 +118,7 @@ export class DemoServer {
   readonly sessions: DemoSessions;
   readonly fields = new FieldIndexes(this);
   readonly stages = new DemoStages(this);
+  readonly pending = new DemoPending(this);
   readonly #indexes = new WeakMap<Container, Index>();
   readonly #layouts = new Map<string, ReturnType<typeof layOut>>();
   readonly #files = new Map<FileId, DemoFile>();
@@ -236,11 +238,13 @@ export class DemoServer {
     this.index(file, [], file.root).stop();
     this.closeViews(file);
     this.stages.forget(id);
+    this.pending.forget(id);
   }
 
-  /** Indexes the records of a file anew. Its views are gone. */
+  /** Indexes the records of a file anew. Its views and its pending changes are gone. */
   readAgain(file: DemoFile): void {
     this.closeViews(file);
+    this.pending.forget(file.info.id);
     this.index(file, [], file.root).stop();
     this.#indexes.delete(file.root);
     file.info = { ...file.info, records: this.indexing ? null : file.root.count };

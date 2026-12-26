@@ -1,0 +1,33 @@
+# The bar with the pending changes, the drawer `Changes`, and the questions before they are lost.
+
+[bar]
+kind = "reader"
+where = "the bar below the records, as a group"
+text = "Pending changes"
+
+[changes]
+kind = "action"
+where = "opens and closes the drawer with the changes"
+text = "Changes"
+
+[undo]
+kind = "action"
+text = "Undo"
+
+[redo]
+kind = "action"
+text = "Redo"
+
+[discard_all]
+kind = "action"
+text = "Discard all"
+
+[stop_saving]
+kind = "action"
+where = "in place of `Discard all` while a save runs"
+text = "Stop"
+
+[save]
+kind = "action"
+where = "with its key behind it"
+text = "Save"

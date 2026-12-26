@@ -96,6 +96,8 @@ const isShown = (element: Element | null) => element !== null && element.closest
 const form = () => inDrawer('form');
 const refusal = () => inDrawer('.idx-refused');
 const menuLabels = () => [...document.querySelectorAll('.menu button')].map((b) => b.textContent);
+/** The page has a hidden button `Stop` of its own. */
+const inMenu = (name: string) => button(name, document.querySelector('.menu') as HTMLElement);
 const dialog = () => document.querySelector('dialog');
 const typeField = (value: string) => {
   input().value = value;
@@ -290,7 +292,7 @@ describe.each([
     await settle();
     expect(await menuOf('failed')).toEqual(['Go on', 'Delete']);
     expect(await menuOf('building')).toEqual(['Stop', 'Delete']);
-    button('Stop').click();
+    inMenu('Stop').click();
     await until(() => backend.count('index.stop') === 1, 'stop');
     await menuOf('ready');
     expect(document.querySelector('.menu .danger')?.textContent).toBe('Delete');
@@ -469,7 +471,7 @@ describe.each([
     press('Enter', input());
     await until(() => input().value === 'latency_ms', 'the text is back');
     button('More for level', drawer()).click();
-    button('Stop').click();
+    inMenu('Stop').click();
     button('More for level', drawer()).click();
     button('Delete').click();
     button('Rebuild all…', drawer()).click();
