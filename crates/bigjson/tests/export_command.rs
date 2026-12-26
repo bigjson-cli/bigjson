@@ -625,7 +625,7 @@ fn a_target_that_cannot_be_written() {
         (
             "/dev/null",
             1,
-            "null is not a regular file, so it cannot be replaced. To write to standard output",
+            "null is not a regular file, so it cannot be replaced.",
         ),
     ] {
         for extra in [&[][..], &["--overwrite"]] {
@@ -660,10 +660,12 @@ fn a_link_to_no_regular_file_is_not_replaced() {
     for (link, to) in links {
         for extra in [&[][..], &["--overwrite"]] {
             let ended = export(&place, &[&["a.jsonl", "-o", link], extra].concat());
-            let said = format!(
-                "{link} is not a regular file, so it cannot be replaced. To write to standard \
-                 output, leave --out away."
-            );
+            let hint = if ["stdout", "chain"].contains(&link) {
+                " To write to standard output, leave --out away."
+            } else {
+                ""
+            };
+            let said = format!("{link} is not a regular file, so it cannot be replaced.{hint}");
             assert_eq!(ended.refused(), (Some(1), said.as_str()));
             assert_eq!(
                 fs::read_link(place.path(link)).expect("a link"),
@@ -671,6 +673,15 @@ fn a_link_to_no_regular_file_is_not_replaced() {
             );
         }
     }
+    // Standard output can be a file that has lost its name.
+    let gone = tempfile::tempfile().expect("a file without a name");
+    let mut to_gone = command(&place, &["a.jsonl", "-o", "stdout", "--overwrite"]);
+    let ended = start(to_gone.stdout(gone)).end();
+    let said = "stdout leads to a file that has no name any more, so it cannot be replaced. \
+                To write to standard output, leave --out away.";
+    assert_eq!(ended.refused(), (Some(1), said));
+    let link = fs::read_link(place.path("stdout")).expect("a link");
+    assert_eq!(link, Path::new("/proc/self/fd/1"));
     // One that leads nowhere is replaced itself, as in the page.
     std::os::unix::fs::symlink("none", place.path("nowhere")).expect("a link");
     let ended = export(&place, &["a.jsonl", "-o", "nowhere", "--overwrite"]);
@@ -1002,27 +1013,36 @@ fn standard_input_is_exported() {
     assert!(is_empty(&copies));
 }
 
-/// They can be uploads of a server that runs. The next start of bigjson looks after them.
+/// Others can be uploads of a server that runs, or be read at this moment.
 #[test]
-fn old_copies_of_others_stay() {
+fn only_a_copy_that_a_crash_has_left_is_deleted() {
     let place = Place::new();
     let copies = place.folders().copies;
     fs::create_dir_all(&copies).expect("a folder");
-    let old = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
-    for name in [
-        "upload.jsonl",
-        "upload.jsonl.name",
-        "pipe",
-        "pipe.name",
-        "pipe.lock",
-    ] {
-        fs::write(copies.join(name), "1\n").expect("a file");
-        let file = fs::OpenOptions::new().write(true).open(copies.join(name));
-        file.expect("a file").set_modified(old).expect("a time");
+    let days = |count: u64| SystemTime::now() - Duration::from_secs(count * 24 * 60 * 60);
+    let make = |name: &str, time: SystemTime| {
+        let file = fs::File::create(copies.join(name)).expect("a file");
+        file.set_modified(time).expect("a time");
+        file
+    };
+    for (copy, age) in [("left", 8), ("held", 8), ("new", 6)] {
+        for name in [
+            copy.to_owned(),
+            format!("{copy}.name"),
+            format!("{copy}.lock"),
+        ] {
+            make(&name, days(age));
+        }
     }
-    let before = names(&copies);
+    for name in ["upload.jsonl", "upload.jsonl.name", "lost.name"] {
+        make(name, days(8));
+    }
+    let lock = fs::File::open(copies.join("held.lock")).expect("a file");
+    lock.lock().expect("nobody has it");
+    let mut stays = names(&copies);
+    stays.retain(|name| !name.starts_with("left"));
     fed(&place, &["-"], b"1\n").done("Wrote 1 record.");
-    assert_eq!(names(&copies), before);
+    assert_eq!(names(&copies), stays);
 }
 
 /// What a program has written until it was killed is its output, as for everything that

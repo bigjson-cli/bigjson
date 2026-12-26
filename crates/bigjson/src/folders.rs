@@ -286,6 +286,18 @@ impl Folders {
     /// that another bigjson still writes. Nothing is deleted when the folder is a
     /// link.
     pub fn remove_old_copies(&self, now: SystemTime) -> usize {
+        self.remove_old(now, |_| true)
+    }
+
+    /// The same, but only for copies of standard input that a crash has left. Those of
+    /// dropped files have no lock file, and a server that runs can still need one.
+    pub(crate) fn remove_old_pipes(&self, now: SystemTime) -> usize {
+        self.remove_old(now, |copy| {
+            !is_beside_a_copy(copy) && lock_file(copy).symlink_metadata().is_ok()
+        })
+    }
+
+    fn remove_old(&self, now: SystemTime, is_wanted: impl Fn(&Path) -> bool) -> usize {
         let Some(Ok(entries)) = self.own_copies().map(fs::read_dir) else {
             return 0;
         };
@@ -299,7 +311,7 @@ impl Folders {
                             .is_ok_and(|age| age >= UPLOADED_COPY_MAX_AGE)
                     })
             });
-            if !is_old || is_in_use(&path) {
+            if !is_old || !is_wanted(&path) || is_in_use(&path) {
                 continue;
             }
             if is_beside_a_copy(&path) {

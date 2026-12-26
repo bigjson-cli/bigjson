@@ -16,7 +16,7 @@ use std::pin::pin;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::field_path;
@@ -31,7 +31,7 @@ use bigjson_core::save::{Counted, Left, To, delete_unfinished};
 use bigjson_core::scan::validate;
 use bigjson_core::source::{DiskState, SourceFile, compare};
 use same_file::Handle;
-use tokio::task::spawn_blocking;
+use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{sleep, timeout};
 
 use super::{Plan, Settings, Taken, beside_index};
@@ -249,6 +249,10 @@ async fn run(options: ExportOptions) -> ExitCode {
         // Also after a signal, when that came at the last moment.
         (Some(Ok(done)), _) => (sentences(done), 0),
         (Some(Err(refused)), None) => (vec![refused.message], refused.code),
+        // Nobody knows how many records it has: the export has not said it.
+        (None, Some(Left::Finished)) => {
+            (vec!["Stopped, but the new file is complete.".to_owned()], 1)
+        }
         // The new file may have its name or not: the disk does not answer.
         (None, Some(Left::Finishing)) => (vec!["Stopped.".to_owned()], 1),
         _ if is_file => (vec!["Stopped. Nothing was written.".to_owned()], 1),
@@ -262,12 +266,22 @@ async fn run(options: ExportOptions) -> ExitCode {
     if is_stopped {
         let _ = timeout(SAY_TIME_MAX, said).await;
     } else {
-        tokio::select! {
-            _ = said => {}
-            () = interrupts.next() => {}
-        }
+        last_words(said, interrupts.next(), SAY_TIME_MAX).await;
     }
     ExitCode::from(code)
+}
+
+/// Waits until the last sentence is written, or for so long after a signal. That can have
+/// come before, while something was deleted.
+async fn last_words(said: JoinHandle<()>, signal: impl Future<Output = ()>, most: Duration) {
+    let mut said = pin!(said);
+    tokio::select! {
+        biased;
+        _ = &mut said => {}
+        () = signal => {
+            let _ = timeout(most, said).await;
+        }
+    }
 }
 
 /// What to say at the end of an export.
@@ -639,7 +653,11 @@ async fn open(
         }
         let browser = Browser::new(folders.clone(), access.clone());
         let place = copy.clone();
-        let copied = blocking(move || copy_all(io::stdin().lock(), kind, &browser, &place));
+        let folders = folders.clone();
+        let copied = blocking(move || {
+            folders.remove_old_pipes(SystemTime::now());
+            copy_all(io::stdin().lock(), kind, &browser, &place)
+        });
         let (copied, its_kind) = copied.await??;
         files.set_own_copy(&copied, copy.clone());
         (path, kind, origin) = (copied, Some(its_kind), Origin::Pipe);
@@ -806,18 +824,44 @@ fn free_target(access: &Access, out: &Path, overwrite: bool) -> Result<PathBuf, 
     let there = if facts.is_symlink() {
         fs::metadata(&target).ok()
     } else {
-        Some(facts)
+        Some(facts.clone()).filter(|facts| !facts.is_file())
     };
-    if there.is_some_and(|facts| !facts.is_file()) {
+    if let Some(there) = there {
+        let hint = if is_stdout(&there) {
+            " To write to standard output, leave --out away."
+        } else {
+            ""
+        };
+        let what = if there.is_file() {
+            "leads to a file that has no name any more"
+        } else {
+            "is not a regular file"
+        };
         return Err(Refused::file(format!(
-            "{name} is not a regular file, so it cannot be replaced. To write to standard \
-             output, leave --out away."
+            "{name} {what}, so it cannot be replaced.{hint}"
         )));
     }
     if !overwrite {
         return Err(Refused::file(exists(&format!("{name} exists"))));
     }
     Ok(target)
+}
+
+/// Whether these are the facts of standard output.
+#[cfg(unix)]
+fn is_stdout(facts: &fs::Metadata) -> bool {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::MetadataExt;
+
+    let stdout = io::stdout().as_fd().try_clone_to_owned().map(File::from);
+    let own = stdout.and_then(|stdout| stdout.metadata());
+    own.is_ok_and(|own| (own.dev(), own.ino()) == (facts.dev(), facts.ino()))
+}
+
+/// Windows has no path for it.
+#[cfg(not(unix))]
+fn is_stdout(_facts: &fs::Metadata) -> bool {
+    false
 }
 
 /// The last part of a path, as the user has given it.
@@ -921,6 +965,39 @@ mod tests {
         ] {
             assert_eq!(text, expected);
         }
+    }
+
+    /// The sentence would be lost when the program ended first.
+    #[test]
+    fn a_signal_that_waits_already_leaves_the_last_words() {
+        let runtime = runtime().expect("a runtime");
+        let most = Duration::from_secs(20);
+        let (signal, has_come) = std::sync::mpsc::channel();
+        let is_said = Arc::new(AtomicBool::new(false));
+        let says = Arc::clone(&is_said);
+        runtime.block_on(async {
+            // Written only after the signal was seen.
+            let said = spawn_blocking(move || {
+                if has_come.recv_timeout(most).is_ok() {
+                    says.store(true, Ordering::Release);
+                }
+            });
+            let signal = async move { signal.send(()).expect("somebody waits") };
+            last_words(said, signal, most).await;
+        });
+        assert!(is_said.load(Ordering::Acquire));
+
+        // And nobody waits for ever.
+        let (_open, never) = std::sync::mpsc::channel::<()>();
+        runtime.block_on(async {
+            let said = spawn_blocking(move || {
+                let _ = never.recv_timeout(most);
+            });
+            let begun = Instant::now();
+            last_words(said, async {}, Duration::from_millis(1)).await;
+            assert!(begun.elapsed() < most);
+        });
+        runtime.shutdown_background();
     }
 
     /// A file in a folder of its own, what an export needs for it, and a target that is
