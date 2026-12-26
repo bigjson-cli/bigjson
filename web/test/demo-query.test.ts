@@ -2,7 +2,7 @@
 // the approved preview passes too. The program runs all cases in Rust.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { compile, type Tested } from '../src/demo/evaluate.ts';
+import { compile, isUrl, type Tested } from '../src/demo/evaluate.ts';
 import { QueryError } from '../src/demo/query.ts';
 import { utf8Length } from '../src/demo/text.ts';
 
@@ -116,4 +116,57 @@ it('the texts to mark', () => {
     { kind: 'pattern', pattern: 'e', flags: '' },
   ]);
   expect(compile('level == "a"').highlights).toEqual([]);
+});
+
+it('is "url" takes a moment on a long text', () => {
+  const looksAt = (text: string) => {
+    let looks = 0;
+    const is = isUrl(text, () => looks++);
+    return { is, looks };
+  };
+  const KB = 1024;
+  // A text that fits, and one whose end shows that it does not: the bad one for a pattern.
+  for (const [end, is] of [
+    ['', true],
+    [' ', false],
+  ] as const) {
+    const of = (length: number) => looksAt(`http://${'a'.repeat(length - 7 - end.length)}${end}`);
+    const short = of(50 * KB);
+    const long = of(200 * KB);
+    expect([short.is, long.is]).toEqual([is, is]);
+    expect(short.looks).toBeGreaterThanOrEqual(50 * KB); // each letter is counted
+    expect(long.looks).toBeLessThanOrEqual(4 * short.looks);
+  }
+  // It is what `is` asks, and what the pattern of before said.
+  expect(compile('a is url').test(recordOf('{"a":"a+b.c-1://x/y"}'))).toBe(true);
+  const pattern = /^[a-z][a-z0-9+.-]*:\/\/[^\s/?#]+[^\s]*$/i;
+  const letters = [
+    '',
+    'a',
+    'Z',
+    '1',
+    '+',
+    '.',
+    '-',
+    ':',
+    '/',
+    '?',
+    '#',
+    ' ',
+    '\n',
+    '\u00a0',
+    'é',
+    '\u017f',
+    '://',
+  ];
+  let seed = 1;
+  const letter = () => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return letters[seed % letters.length] as string;
+  };
+  for (let round = 0; round < 20_000; round++) {
+    const start = round % 2 ? 'x://' : '';
+    const text = start + Array.from({ length: round % 9 }, letter).join('');
+    expect([text, isUrl(text)]).toEqual([text, pattern.test(text)]);
+  }
 });
