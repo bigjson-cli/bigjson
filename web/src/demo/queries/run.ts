@@ -3,7 +3,7 @@
 import type { Fields } from '../../transport.ts';
 import { FORMATS } from '../evaluate.ts';
 import { Refusal } from '../handler.ts';
-import { QUERY_OUTPUT_BYTES, QUERY_STEPS } from '../limits.ts';
+import { QUERY_OUTPUT_BYTES } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { QueryError } from './lexer.ts';
 import {
@@ -17,6 +17,7 @@ import {
   orderOfNumbers,
   positionOf,
   type Sign,
+  writeNumber,
 } from './number.ts';
 import {
   type Arrow,
@@ -32,22 +33,40 @@ import {
 } from './parser.ts';
 import { type Column, cellOf, columnsOf, headOf, LINE_ENDS, rowOf, type TableForm } from './table.ts';
 import {
+  addItems,
   Budget,
+  bytesOf,
+  copy,
+  countItems,
+  eachOnce,
+  type Got,
+  hasMember,
   isEmpty,
   isEqual,
+  isList,
   isNumber,
+  isObject,
   isOfKind,
+  itemOf,
+  itemsOf,
   type Json,
   JsonWriter,
+  jsonText,
+  keep,
   List,
-  lengthOf,
+  look,
+  type Member,
   Members,
+  memberOf,
+  membersOf,
+  newText,
+  numberIn,
   orderOf,
-  type Plain,
-  partOf,
-  plain,
   readJson,
+  refTo,
   Stop,
+  Text,
+  textIn,
   type Value,
   WrittenNumber,
 } from './values.ts';
@@ -68,40 +87,48 @@ interface Context {
   /** The size of the record. */
   bytes: bigint;
   /** The values of the names that hold, from the outside. */
-  names: Value[];
+  names: Got[];
   budget: Budget;
-  /** Writes as `JSON.stringify` does, whatever the settings of the export. */
-  json: JsonWriter;
 }
-type Run = (context: Context) => Value;
+type Run = (context: Context) => Got;
+
+const heldText = (text: string): Text => new Text(text, 'record');
 
 // ------------------------------------------------------------------- nodes
 
-/** Makes a function of a node. It calls itself only for the levels of the text. */
-function build(node: Node): Run {
-  const run = buildNode(node);
+/**
+ * Makes a function of a node. It calls itself only for the levels of the text.
+ *
+ * @param isRecord  the first name is the record itself, and not what a step has made of it
+ */
+function build(node: Node, isRecord: boolean): Run {
+  const run = buildNode(node, isRecord);
   return (context) => {
     context.budget.spend(1);
     return run(context);
   };
 }
 
-function buildNode(node: Node): Run {
+function buildNode(node: Node, isRecord: boolean): Run {
+  const inner = (one: Node) => build(one, isRecord);
   switch (node.type) {
     case 'undefined':
       return () => undefined;
     case 'null':
       return () => null;
     case 'boolean':
-    case 'number':
-    case 'text': {
+    case 'number': {
       const { value } = node;
+      return () => value;
+    }
+    case 'text': {
+      const value = heldText(node.value);
       return () => value;
     }
     case 'line':
       return ({ record }) => BigInt(record.number);
     case 'key':
-      return ({ record }) => record.key;
+      return ({ record }) => (record.key === undefined ? undefined : heldText(record.key));
     case 'bytes':
       return ({ bytes }) => bytes;
     case 'name': {
@@ -109,86 +136,81 @@ function buildNode(node: Node): Run {
       return ({ names }) => names[place];
     }
     case 'template': {
-      const parts = node.parts.map((part) => (typeof part === 'string' ? part : build(part)));
+      const parts = node.parts.map((part) => (typeof part === 'string' ? heldText(part) : inner(part)));
       return (context) => buildText(parts, context);
     }
     case 'list': {
-      const items = node.items.map(({ isSpread, value }) => ({ isSpread, value: build(value) }));
+      const items = node.items.map(({ isSpread, value }) => ({ isSpread, value: inner(value) }));
       return (context) => buildList(items, context);
     }
-    case 'object': {
-      const members = node.members.map(({ name, value }) => ({ name, value: build(value) }));
-      return (context) => buildObject(members, context);
-    }
-    case 'chain': {
-      const of = build(node.of);
-      const links = node.links.map(buildLink);
-      return (context) => {
-        let value = of(context);
-        for (const link of links) {
-          context.budget.spend(1);
-          value = link(value, context);
-        }
-        return value;
-      };
-    }
+    case 'object':
+      return buildObject(node.members, isRecord);
+    case 'chain':
+      return buildChain(node.of, node.links, isRecord);
     case 'not': {
-      const of = build(node.of);
-      return (context) => isEmpty(of(context), context.budget);
+      const of = inner(node.of);
+      return (context) => isEmpty(look(of(context)), context.budget);
     }
     case 'negative': {
-      const of = build(node.of);
+      const of = inner(node.of);
       return (context) => {
-        const value = plain(of(context), context.budget);
-        return isNumber(value) ? negate(value) : undefined;
+        const number = numberIn(look(of(context)), context.budget);
+        return number === undefined ? undefined : negate(number);
       };
     }
     case 'calculation': {
-      const first = build(node.first);
-      const more = node.more.map(({ sign, value }) => ({ sign, value: build(value) }));
+      const first = inner(node.first);
+      const more = node.more.map(({ sign, value }) => ({ sign, value: inner(value) }));
       return (context) => {
         let result = first(context);
-        for (const { sign, value } of more) result = calculateValues(sign, result, value(context), context);
+        for (const { sign, value } of more) {
+          const other = look(value(context));
+          context.budget.spend(1);
+          result = calculateValues(sign, result, other, context.budget);
+        }
         return result;
       };
     }
     case 'comparison': {
-      const [left, right] = [build(node.left), build(node.right)];
+      const [left, right] = [inner(node.left), inner(node.right)];
       const test = COMPARISONS[node.operator];
-      return (context) => test(left(context), right(context), context.budget);
+      return (context) => {
+        const one = look(left(context));
+        return test(one, look(right(context)), context.budget);
+      };
     }
     case 'and':
-      return buildRow(node.items, (value, { budget }) => isEmpty(value, budget));
+      return buildRow(node.items.map(inner), (value, { budget }) => isEmpty(value, budget));
     case 'or':
-      return buildRow(node.items, (value, { budget }) => !isEmpty(value, budget));
+      return buildRow(node.items.map(inner), (value, { budget }) => !isEmpty(value, budget));
     case 'else':
-      return buildRow(node.items, (value) => value !== undefined && value !== null);
+      return buildRow(node.items.map(inner), (value) => value !== undefined && value !== null);
     case 'choice': {
-      const [condition, yes, no] = [build(node.condition), build(node.yes), build(node.no)];
-      return (context) => (isEmpty(condition(context), context.budget) ? no(context) : yes(context));
+      const [condition, yes, no] = [inner(node.condition), inner(node.yes), inner(node.no)];
+      return (context) => (isEmpty(look(condition(context)), context.budget) ? no(context) : yes(context));
     }
     case 'call': {
-      const args = node.args.map(build);
+      const args = node.args.map(inner);
       const call = FUNCTIONS[node.name];
       return (context) =>
         call(
           args.map((arg) => arg(context)),
-          context,
+          context.budget,
         );
     }
     case 'is': {
       const { kind } = node;
-      const value = build(node.value);
-      return (context) => isOfKind(value(context), kind, context.json, context.budget);
+      const value = inner(node.value);
+      return (context) => isOfKind(look(value(context)), kind, context.budget);
     }
     case 'test': {
       const { pattern } = node;
-      const value = build(node.value);
+      const value = inner(node.value);
       return (context) => {
-        const text = plain(value(context), context.budget);
-        if (typeof text !== 'string') return false;
-        context.budget.read(text);
-        return search(pattern, text);
+        const text = textIn(look(value(context)), context.budget);
+        if (!text) return false;
+        context.budget.read(text.bytes);
+        return search(pattern, text.text);
       };
     }
   }
@@ -204,79 +226,86 @@ function search(pattern: RegExp, text: string): boolean {
 }
 
 /** `a && b && c` and the like: the first value that decides, or the last one. */
-function buildRow(nodes: readonly Node[], decides: (value: Value, context: Context) => boolean): Run {
-  const items = nodes.map(build);
+function buildRow(items: readonly Run[], decides: (value: Value, context: Context) => boolean): Run {
   return (context) => {
-    let value: Value;
+    let got: Got;
     for (const item of items) {
-      value = item(context);
-      if (decides(value, context)) break;
+      got = item(context);
+      if (decides(look(got), context)) break;
     }
-    return value;
+    return got;
   };
 }
 
-function buildText(parts: readonly (string | Run)[], context: Context): string | undefined {
+function buildText(parts: readonly (Text | Run)[], context: Context): Text | undefined {
+  const { budget } = context;
   let made = '';
   for (const part of parts) {
-    const text = typeof part === 'string' ? part : textOf(part(context), context);
+    const text = part instanceof Text ? part : asText(look(part(context)), budget);
     if (text === undefined) return undefined;
-    context.budget.make(text.length);
-    made += text;
+    budget.make(text.bytes);
+    made += text.text;
   }
-  return made;
+  return new Text(made, 'made');
 }
 
 function buildList(items: readonly { isSpread: boolean; value: Run }[], context: Context): List {
   const made: Value[] = [];
   for (const { isSpread, value } of items) {
-    const item = value(context);
-    if (!isSpread) made.push(item);
-    else if (item instanceof List) addItems(made, item, context);
+    const got = value(context);
+    if (!isSpread) made.push(keep(got, context.budget));
+    else addItems(made, got, context.budget);
   }
   return new List(made);
 }
 
 function buildObject(
-  members: readonly { name: string | undefined; value: Run }[],
-  context: Context,
-): Members {
-  const made = new Map<string, Value>();
-  for (const { name, value } of members) {
-    const member = value(context);
-    if (name !== undefined) {
-      made.set(name, member);
-    } else if (member instanceof Members) {
-      context.budget.spend(member.members.size);
-      for (const [innerName, inner] of member.members) made.set(innerName, inner);
+  members: readonly { name?: string; value: Node }[],
+  isRecord: boolean,
+): (context: Context) => Members {
+  const parts = members.map(({ name, value }) => ({
+    name: name === undefined ? undefined : heldText(name),
+    value: build(value, isRecord),
+  }));
+  const names = new Set(members.map(({ name }) => name));
+  /** The text tells that no name comes twice, so none is compared. */
+  const isPlain = names.size === members.length && !names.has(undefined);
+  return (context) => {
+    const { budget } = context;
+    const made: Member[] = [];
+    for (const { name, value } of parts) {
+      const got = value(context);
+      const object = look(got);
+      if (name) made.push({ name, value: keep(got, budget) });
+      else if (isObject(object)) for (const member of membersOf(object, budget)) made.push(member);
     }
-  }
-  return new Members(made);
-}
-
-/** Not with `push(...items)`: a list can be longer than the stack. */
-function addItems(made: Value[], { items }: List, { budget }: Context): void {
-  budget.spend(items.length);
-  for (const item of items) made.push(item);
+    return new Members(isPlain ? made : eachOnce(made, budget));
+  };
 }
 
 /** A value as `String` gives it. */
-function textOf(value: Value, { budget, json }: Context): string | undefined {
-  if (value === undefined) return undefined;
-  const text = value instanceof WrittenNumber ? value.written : plain(value, budget);
-  if (typeof text === 'string') return text;
-  const written = json.write(text).text;
-  budget.make(written.length);
-  return written;
+function asText(value: Value, budget: Budget): Text | undefined {
+  if (value === null || typeof value === 'boolean') return heldText(String(value));
+  if (value instanceof WrittenNumber) return new Text(value.written, 'made');
+  if (isNumber(value)) return newText(writeNumber(value));
+  return textIn(value, budget) ?? (value === undefined ? undefined : jsonText(value, budget));
 }
 
-function calculateValues(sign: Sign, left: Value, right: Value, { budget }: Context): Value {
-  budget.spend(1);
-  const [a, b] = [plain(left, budget), plain(right, budget)];
-  if (isNumber(a) && isNumber(b)) return calculate(sign, a, b);
-  if (sign !== '+' || typeof a !== 'string' || typeof b !== 'string') return undefined;
-  budget.make(a.length + b.length);
-  return a + b;
+function calculateValues(sign: Sign, left: Got, right: Value, budget: Budget): Value {
+  const one = look(left);
+  const number = numberIn(one, budget);
+  if (number !== undefined) {
+    const other = numberIn(right, budget);
+    return other === undefined ? undefined : calculate(sign, number, other);
+  }
+  if (sign !== '+') return undefined;
+  const end = textIn(right, budget);
+  const start = end && textIn(one, budget);
+  if (!start) return undefined;
+  // A long sum of texts goes on in the memory of its first part.
+  const goesOn = left instanceof Text && left.holder !== 'record';
+  budget.make(goesOn ? end.bytes : start.bytes + end.bytes);
+  return new Text(start.text + end.text, 'made');
 }
 
 type Compare = (left: Value, right: Value, budget: Budget) => boolean;
@@ -295,57 +324,117 @@ const COMPARISONS: Record<Comparison, Compare> = {
   '>': ordered((order) => order > 0),
   '>=': ordered((order) => order >= 0),
   in: (left, right, budget) => {
-    const name = plain(left, budget);
-    return typeof name === 'string' && right instanceof Members && right.members.has(name);
+    const name = textIn(left, budget);
+    return name !== undefined && hasMember(right, name, budget);
   },
 };
 
 // ------------------------------------------------------------------- links
 
-type RunLink = (value: Value, context: Context) => Value;
+type RunLink = (got: Got, context: Context) => Got;
 
-function buildLink(link: Link): RunLink {
+function buildChain(of: Node, links: readonly Link[], isRecord: boolean): Run {
+  const first = build(of, isRecord);
+  const all = links.map((link) => buildLink(link, isRecord));
+  const follow = (got: Got, from: number, context: Context): Got => {
+    let value = got;
+    for (let at = from; at < all.length; at++) {
+      context.budget.spend(1);
+      value = (all[at] as RunLink)(value, context);
+    }
+    return value;
+  };
+  const isOfRecord = isRecord && of.type === 'name' && of.place === 0;
+  const steps = isOfRecord ? pickedSteps(links) : [];
+  if (steps.length === 0) return (context) => follow(first(context), 0, context);
+
+  // The program finds all fields of the record that the text names in one walk, before it runs.
+  // So they cost what their links are, and not what stands before them in the record.
+  const pick = (value: Value, most: number): Value => {
+    let picked = value;
+    for (const step of steps.slice(0, most)) {
+      if (typeof step === 'number') picked = isList(picked) ? picked.items[step] : undefined;
+      else picked = isObject(picked) ? look(memberOf(picked, step, new Budget())) : undefined;
+    }
+    return picked;
+  };
+  // A position can also mean a character of a text. Then the links are followed from there.
+  const position = steps.findIndex((step) => typeof step === 'number');
+  return (context) => {
+    context.budget.spend(1 + steps.length);
+    const record = look(context.names[0]);
+    const value = pick(record, steps.length);
+    if (value !== undefined || position < 0) return follow(value, steps.length, context);
+    return follow(pick(record, position), position, context);
+  };
+}
+
+/** The members and places at the start of a chain that the text fixes. */
+function pickedSteps(links: readonly Link[]): (Text | number)[] {
+  const steps: (Text | number)[] = [];
+  for (const link of links) {
+    if (link.type === 'member' && link.name !== 'length') {
+      steps.push(heldText(link.name));
+    } else if (link.type === 'at' && link.position.type === 'number') {
+      const place = positionOf(link.position.value);
+      if (place === undefined || place < 0) break;
+      steps.push(place);
+    } else {
+      break;
+    }
+  }
+  return steps;
+}
+
+function buildLink(link: Link, isRecord: boolean): RunLink {
   switch (link.type) {
     case 'member': {
-      const { name } = link;
-      return (value, { budget }) => memberOf(value, name, budget);
+      const name = heldText(link.name);
+      return (got, { budget }) => memberOf(got, name, budget);
     }
     case 'at': {
-      const position = build(link.position);
-      return (value, context) => itemAt(value, position(context), context.budget);
+      const position = build(link.position, isRecord);
+      return (got, context) => valueAt(got, look(position(context)), context.budget);
     }
     case 'method': {
-      const args = link.args.map(build);
-      const method = METHODS[link.name];
-      return (value, context) =>
-        method(
-          plain(value, context.budget),
-          args.map((arg) => arg(context)),
-          context,
-        );
+      const args = link.args.map((arg) => build(arg, isRecord));
+      const [ofList, ofText] = [LIST_METHODS[link.name], TEXT_METHODS[link.name]];
+      return (got, context) => {
+        const { budget } = context;
+        // All arguments are worked out, also when nothing fits.
+        const given = args.map((arg) => arg(context));
+        if (isList(look(got))) return ofList?.(got, given, budget);
+        const text = textIn(look(got), budget);
+        if (!text) return undefined;
+        budget.read(text.bytes);
+        return ofText?.(text, given.map(look), budget);
+      };
     }
     case 'each': {
-      const call = buildFunction(link.function);
+      const call = buildFunction(link.function, isRecord);
       const method = EACH[link.name];
-      return (value, context) => {
-        if (!(value instanceof List)) return undefined;
-        const ask = (item: Value, at: number) => {
-          // Here and not for the whole list: `find` can stop at the first one.
-          context.budget.spend(1);
-          return call([item, BigInt(at)], context);
-        };
-        return method(value.items, ask, context);
+      return (got, context) => {
+        const list = look(got);
+        if (!isList(list)) return undefined;
+        const ask = (item: Value, at: number) => call([refTo(item), BigInt(at)], context);
+        return method(itemsOf(list, context.budget), ask, context.budget);
       };
     }
     case 'reduce': {
-      const call = buildFunction(link.function);
-      const initial = link.initial && build(link.initial);
-      return (value, context) => {
-        if (!(value instanceof List)) return undefined;
-        let result = initial ? initial(context) : value.items[0];
-        context.budget.spend(value.items.length);
-        for (let at = initial ? 0 : 1; at < value.items.length; at++) {
-          result = call([result, value.items[at], BigInt(at)], context);
+      const call = buildFunction(link.function, isRecord);
+      const initial = link.initial && build(link.initial, isRecord);
+      return (got, context) => {
+        const list = look(got);
+        if (!isList(list)) return undefined;
+        const { budget } = context;
+        let result: Value = initial ? keep(initial(context), budget) : undefined;
+        let at = 0;
+        for (const item of itemsOf(list, budget)) {
+          result =
+            at === 0 && !initial
+              ? copy(item, budget)
+              : keep(call([refTo(result), refTo(item), BigInt(at)], context), budget);
+          at += 1;
         }
         return result;
       };
@@ -354,203 +443,255 @@ function buildLink(link: Link): RunLink {
 }
 
 /** An arrow function. It gets a value for each name that it could have. */
-function buildFunction({ first, names, body }: Arrow): (values: Value[], context: Context) => Value {
-  const run = build(body);
+function buildFunction(
+  { first, names, body }: Arrow,
+  isRecord: boolean,
+): (values: Got[], context: Context) => Got {
+  const run = build(body, isRecord);
   return (values, context) => {
     for (let at = 0; at < names; at++) context.names[first + at] = values[at];
     return run(context);
   };
 }
 
-function memberOf(value: Value, name: string, budget: Budget): Value {
-  if (value instanceof Members) return value.members.get(name);
-  if (name !== 'length') return undefined;
-  if (value instanceof List) return BigInt(value.items.length);
-  const text = plain(value, budget);
-  if (typeof text !== 'string') return undefined;
-  return BigInt(lengthOf(text, budget));
+/** `v[x]` */
+function valueAt(got: Got, position: Value, budget: Budget): Got {
+  const name = textIn(position, budget);
+  if (name) return memberOf(got, name, budget);
+  const place = placeOf(position, budget);
+  if (place === undefined || place < 0 || isObject(look(got))) return undefined;
+  return itemOf(got, place, budget);
 }
 
-function itemAt(value: Value, position: Value, budget: Budget): Value {
-  const at = plain(position, budget);
-  if (typeof at === 'string') return memberOf(value, at, budget);
-  const place = placeOf(at);
-  if (place === undefined || place < 0) return undefined;
-  return value instanceof List ? value.items[place] : characterAt(plain(value, budget), place, budget);
-}
-
-const placeOf = (value: Plain): number | undefined => (isNumber(value) ? positionOf(value) : undefined);
-
-/** `undefined` for a value that is no text, and for a place outside of it. */
-function characterAt(value: Plain, place: number, budget: Budget): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  return partOf(value, place, place + 1, budget) || undefined;
+function placeOf(value: Value, budget: Budget): number | undefined {
+  const number = numberIn(value, budget);
+  return number === undefined ? undefined : positionOf(number);
 }
 
 const EACH: Record<
   EachName,
-  (items: readonly Value[], call: (item: Value, at: number) => Value, context: Context) => Value
+  (items: Iterable<Value>, call: (item: Value, at: number) => Got, budget: Budget) => Got
 > = {
-  map: (items, call) => new List(items.map(call)),
-  filter: (items, call) => new List(items.filter((item, at) => call(item, at) === true)),
-  flatMap: (items, call, context) => {
+  map: (items, call, budget) => {
     const made: Value[] = [];
-    for (const [at, item] of items.entries()) {
-      const result = call(item, at);
-      if (result instanceof List) addItems(made, result, context);
-      else made.push(result);
+    for (const item of items) made.push(keep(call(item, made.length), budget));
+    return new List(made);
+  },
+  filter: (items, call, budget) => {
+    const made: Value[] = [];
+    let at = 0;
+    for (const item of items) if (look(call(item, at++)) === true) made.push(copy(item, budget));
+    return new List(made);
+  },
+  flatMap: (items, call, budget) => {
+    const made: Value[] = [];
+    let at = 0;
+    for (const item of items) {
+      const got = call(item, at++);
+      if (isList(look(got))) addItems(made, got, budget);
+      else made.push(keep(got, budget));
     }
     return new List(made);
   },
-  some: (items, call) => items.some((item, at) => call(item, at) === true),
-  every: (items, call) => items.every((item, at) => call(item, at) === true),
-  find: (items, call) => items.find((item, at) => call(item, at) === true),
+  some: (items, call) => {
+    let at = 0;
+    for (const item of items) if (look(call(item, at++)) === true) return true;
+    return false;
+  },
+  every: (items, call) => {
+    let at = 0;
+    for (const item of items) if (look(call(item, at++)) !== true) return false;
+    return true;
+  },
+  find: (items, call, budget) => {
+    let at = 0;
+    for (const item of items) if (look(call(item, at++)) === true) return copy(item, budget);
+    return undefined;
+  },
 };
 
-// ----------------------------------------------------------------- methods
-
-type Method = (value: Plain, args: Value[], context: Context) => Value;
-
-/** A method of a text whose arguments are texts. */
-const ofTexts =
-  (method: (text: string, args: string[], budget: Budget) => Value): Method =>
-  (value, args, { budget }) => {
-    const texts = args.map((arg) => plain(arg, budget));
-    if (typeof value !== 'string' || !texts.every((text) => typeof text === 'string')) return undefined;
-    budget.read(value);
-    return method(value, texts, budget);
-  };
-
-/** How often a text has another one that is not empty. It takes a step for each. */
-function countOf(text: string, part: string, budget: Budget): number {
-  let count = 0;
-  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length)) {
-    budget.spend(1);
-    count += 1;
-  }
-  return count;
-}
-
-/** Texts with another one between them. */
-function join(texts: readonly string[], between: string, budget: Budget): string {
-  let length = between.length * Math.max(texts.length - 1, 0);
-  for (const text of texts) length += text.length;
-  budget.make(length);
-  return texts.join(between);
-}
-
-/** An argument, or what stands for one that is left out. One can be given and not be there. */
-const argumentOr = (other: Value, args: readonly Value[], at: number): Value =>
-  at < args.length ? args[at] : other;
+// ---------------------------------------------------------------- methods
 
 /** The places from which and up to which `slice` takes, or nothing. */
 function rangeOf(length: number, args: readonly Value[], budget: Budget): [number, number] | undefined {
-  const places = args.map((arg) => placeOf(plain(arg, budget)));
-  if (places.includes(undefined)) return undefined;
   const cut = (place: number) => Math.min(Math.max(place < 0 ? length + place : place, 0), length);
-  const [from = 0, to = length] = places as number[];
-  return [cut(from), Math.max(cut(from), cut(to))];
+  const range: [number, number] = [0, length];
+  for (const [at, arg] of args.entries()) {
+    const place = placeOf(arg, budget);
+    if (place === undefined) return undefined;
+    range[at] = cut(place);
+  }
+  return [range[0], Math.max(...range)];
 }
 
-const changed =
-  (change: (text: string) => string): Method =>
-  (value, args, context) =>
-    ofTexts((text, _, budget) => {
-      budget.make(text.length);
-      return change(text);
-    })(value, args, context);
-
-const METHODS: Record<MethodName, Method> = {
-  includes: (value, args, context) => {
-    if (!(value instanceof List))
-      return ofTexts((text, [part = '']) => text.includes(part))(value, args, context);
-    return value.items.some((item) => isEqual(item, args[0], context.budget));
+/** Methods of a list. The first argument is one. */
+const LIST_METHODS: { [N in MethodName]?: (got: Got, args: Got[], budget: Budget) => Got } = {
+  includes: (got, [wanted], budget) => {
+    const other = look(wanted);
+    for (const item of itemsOf(look(got) as List, budget)) if (isEqual(item, other, budget)) return true;
+    return false;
   },
-  at: (value, [position], { budget }) => {
-    const place = placeOf(plain(position, budget));
+  at: (got, [position], budget) => {
+    const place = placeOf(look(position), budget);
     if (place === undefined) return undefined;
-    if (value instanceof List) return value.items[place < 0 ? value.items.length + place : place];
-    if (typeof value !== 'string') return undefined;
-    const from = place < 0 ? lengthOf(value, budget) + place : place;
-    return from < 0 ? undefined : characterAt(value, from, budget);
+    const at = place < 0 ? countItems(look(got) as List, budget) + place : place;
+    return at < 0 ? undefined : itemOf(got, at, budget);
   },
-  slice: (value, args, { budget }) => {
-    if (value instanceof List) {
-      const range = rangeOf(value.items.length, args, budget);
-      if (!range) return undefined;
-      budget.spend(range[1] - range[0]);
-      return new List(value.items.slice(...range));
-    }
-    if (typeof value !== 'string') return undefined;
-    const range = rangeOf(lengthOf(value, budget), args, budget);
+  slice: (got, args, budget) => {
+    const list = look(got) as List;
+    const range = rangeOf(countItems(list, budget), args.map(look), budget);
     if (!range) return undefined;
-    budget.make(range[1] - range[0]);
-    return partOf(value, ...range, budget);
-  },
-  concat: (value, args, context) => {
-    if (!(value instanceof List)) return undefined;
+    const [from, to] = range;
+    if (list instanceof List) {
+      budget.spend(to - from);
+      return new List(list.items.slice(from, to).map((item) => copy(item, budget)));
+    }
     const made: Value[] = [];
-    addItems(made, value, context);
-    for (const arg of args) {
-      if (arg instanceof List) addItems(made, arg, context);
-      else made.push(arg);
+    if (from < to) {
+      let at = 0;
+      for (const item of itemsOf(list, budget)) {
+        if (at >= from) made.push(item);
+        at += 1;
+        if (at === to) break;
+      }
     }
     return new List(made);
   },
-  join: (value, args, context) => {
-    const between = plain(argumentOr(',', args, 0), context.budget);
-    if (!(value instanceof List) || typeof between !== 'string') return undefined;
-    context.budget.spend(value.items.length);
-    const texts = value.items.map((item) => (item === null ? '' : (textOf(item, context) ?? '')));
-    return join(texts, between, context.budget);
+  concat: (got, args, budget) => {
+    const made: Value[] = [];
+    addItems(made, got, budget);
+    for (const arg of args) {
+      if (isList(look(arg))) addItems(made, arg, budget);
+      else made.push(keep(arg, budget));
+    }
+    return new List(made);
   },
-  startsWith: ofTexts((text, [start = '']) => text.startsWith(start)),
-  endsWith: ofTexts((text, [end = '']) => text.endsWith(end)),
+  join: (got, args, budget) => {
+    // An argument can be given and not be there.
+    const between = args.length > 0 ? textIn(look(args[0]), budget) : heldText(',');
+    if (!between) return undefined;
+    const texts: string[] = [];
+    for (const item of itemsOf(look(got) as List, budget)) {
+      if (texts.length > 0) budget.make(between.bytes);
+      const text = item === null ? undefined : asText(item, budget);
+      if (text) budget.make(text.bytes);
+      texts.push(text?.text ?? '');
+    }
+    return new Text(texts.join(between.text), 'made');
+  },
+};
+
+type TextMethod = (text: Text, args: Value[], budget: Budget) => Value;
+
+/** A method whose arguments are texts. */
+const ofTexts =
+  (method: (text: Text, args: Text[], budget: Budget) => Value): TextMethod =>
+  (text, args, budget) => {
+    const texts: Text[] = [];
+    for (const arg of args) {
+      const one = textIn(arg, budget);
+      if (!one) return undefined;
+      texts.push(one);
+    }
+    return method(text, texts, budget);
+  };
+
+/** How often a text has another one that is not empty. */
+function countOf(text: string, part: string): number {
+  let count = 0;
+  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length)) count += 1;
+  return count;
+}
+
+const changed = (change: (text: string) => string): TextMethod =>
+  ofTexts((text, _, budget) => {
+    budget.make(text.bytes);
+    const made = new Text(change(text.text), 'made');
+    // Some letters get longer.
+    budget.make(Math.max(made.bytes - text.bytes, 0));
+    return made;
+  });
+
+/** Methods of a text. Reading it is counted already. */
+const TEXT_METHODS: { [N in MethodName]?: TextMethod } = {
+  includes: ofTexts((text, [part], budget) => {
+    if (!part || part.bytes > text.bytes) return false;
+    // The search gets ready for all of it first.
+    budget.read(part.bytes);
+    return text.text.includes(part.text);
+  }),
+  at: (text, [position], budget) => {
+    const place = placeOf(position, budget);
+    if (place === undefined) return undefined;
+    const from = place < 0 ? text.length + place : place;
+    const character = from < 0 ? '' : text.slice(from, from + 1);
+    return character === '' ? undefined : text.part(character, budget);
+  },
+  slice: (text, args, budget) => {
+    const range = rangeOf(text.length, args, budget);
+    return range && text.part(text.slice(...range), budget);
+  },
+  startsWith: ofTexts((text, [start]) => text.text.startsWith(start?.text ?? '')),
+  endsWith: ofTexts((text, [end]) => text.text.endsWith(end?.text ?? '')),
   toLowerCase: changed((text) => text.toLowerCase()),
   toUpperCase: changed((text) => text.toUpperCase()),
-  trim: changed((text) => text.trim()),
-  split: ofTexts((text, [between = ''], budget) => {
-    budget.make(text.length);
-    budget.spend(between === '' ? lengthOf(text, budget) : countOf(text, between, budget));
-    return new List(between === '' ? (budget.charactersOf(text) ?? text.split('')) : text.split(between));
+  trim: ofTexts((text, _, budget) => {
+    const trimmed = text.text.trim();
+    return trimmed.length === text.text.length ? text.kept(budget) : text.part(trimmed, budget);
   }),
-  replaceAll: ofTexts((text, [part = '', other = ''], budget) => {
+  split: ofTexts((text, [between], budget) => {
+    if (!between || between.bytes > text.bytes) return new List([text.part(text.text, budget)]);
+    budget.read(between.bytes);
+    const isByCharacter = between.text === '';
+    // Counted before: there can be more parts than there is memory for.
+    budget.spend(isByCharacter ? text.length : countOf(text.text, between.text) + 1);
+    const parts = isByCharacter ? text.characters() : text.text.split(between.text);
+    return new List(parts.map((part) => text.part(part, budget)));
+  }),
+  replaceAll: ofTexts((text, [part, other], budget) => {
+    if (!part || !other) return undefined;
+    if (part.bytes > text.bytes) {
+      budget.make(text.bytes);
+      return new Text(text.text, 'made');
+    }
+    budget.read(part.bytes);
     // An empty text stands before each character and at the end.
-    const count = part === '' ? lengthOf(text, budget) + 1 : countOf(text, part, budget);
-    budget.make(text.length + count * Math.max(other.length - part.length, 0));
-    if (part !== '') return text.split(part).join(other);
+    const count = part.text === '' ? text.length + 1 : countOf(text.text, part.text);
     budget.spend(count);
-    return other + (budget.charactersOf(text) ?? text.split('')).map((char) => char + other).join('');
+    budget.make(text.bytes + count * (other.bytes - part.bytes));
+    if (part.text !== '') return new Text(text.text.split(part.text).join(other.text), 'made');
+    const characters = text.characters().map((char) => char + other.text);
+    return new Text(other.text + characters.join(''), 'made');
   }),
-  padStart: (value, args, { budget }) => {
-    const most = placeOf(plain(args[0], budget));
-    const text = plain(argumentOr(' ', args, 1), budget);
-    if (typeof value !== 'string' || most === undefined || typeof text !== 'string') return undefined;
-    const lacks = most - lengthOf(value, budget);
-    if (lacks <= 0 || text === '') return value;
-    budget.make(lacks + value.length);
-    const characters = lengthOf(text, budget);
-    const whole = text.repeat(Math.floor(lacks / characters));
-    return whole + partOf(text, 0, lacks % characters, budget) + value;
+  padStart: (text, args, budget) => {
+    const wanted = placeOf(args[0], budget);
+    const fill = args.length > 1 ? textIn(args[1], budget) : heldText(' ');
+    if (wanted === undefined || !fill) return undefined;
+    const lacks = wanted - text.length;
+    if (lacks <= 0 || fill.text === '') return text.kept(budget);
+    budget.read(fill.bytes);
+    const whole = Math.floor(lacks / fill.length);
+    const rest = fill.slice(0, lacks % fill.length);
+    budget.make(whole * fill.bytes + bytesOf(rest) + text.bytes);
+    return new Text(fill.text.repeat(whole) + rest + text.text, 'made');
   },
 };
 
 // --------------------------------------------------------------- functions
 
-type Call = (args: Value[], context: Context) => Value;
+type Call = (args: Got[], budget: Budget) => Got;
 
 const ofObject =
-  (make: (members: ReadonlyMap<string, Value>) => Value[]): Call =>
-  ([value], { budget }) => {
-    if (!(value instanceof Members)) return undefined;
-    budget.spend(value.members.size);
-    return new List(make(value.members));
+  (make: (members: Member[], budget: Budget) => Value[]): Call =>
+  ([got], budget) => {
+    const object = look(got);
+    return isObject(object) ? new List(make(membersOf(object, budget), budget)) : undefined;
   };
 
 const ofNumber =
   (exact: (number: bigint) => bigint, change: (number: number) => number): Call =>
-  ([value], { budget }) => {
-    const number = plain(value, budget);
+  ([got], budget) => {
+    const number = numberIn(look(got), budget);
     if (typeof number === 'bigint') return exact(number);
     return number instanceof Double ? calculated(change(number.value)) : undefined;
   };
@@ -558,56 +699,60 @@ const rounded = (round: (number: number) => number): Call => ofNumber((number) =
 
 const ofNumbers =
   (isBetter: (order: number) => boolean): Call =>
-  (args, { budget }) => {
+  (args, budget) => {
+    const numbers = args.map((arg) => numberIn(look(arg), budget));
     let best: NumberValue | undefined;
-    for (const arg of args) {
-      const number = plain(arg, budget);
-      if (!isNumber(number)) return undefined;
+    for (const number of numbers) {
+      if (number === undefined) return undefined;
       if (best === undefined || isBetter(orderOfNumbers(number, best))) best = number;
     }
     return typeof best === 'bigint' ? best : calculated(doubleOf(best as Double));
   };
 
 const FUNCTIONS: Record<FunctionName, Call> = {
-  Number: ([value], { budget }) => {
-    const read = plain(value, budget);
-    if (typeof read === 'boolean') return read ? 1n : 0n;
-    if (typeof read !== 'string') return isNumber(read) ? value : undefined;
+  Number: ([got], budget) => {
+    const value = look(got);
+    if (typeof value === 'boolean') return value ? 1n : 0n;
+    if (isNumber(value)) return value;
+    const read = textIn(value, budget);
+    if (!read) return undefined;
     // Each digit counts, so this is slower than a search.
-    budget.make(read.length);
-    const text = read.trim();
+    budget.make(read.bytes);
+    const text = read.text.trim();
     const number = FORMATS.numeric?.(text) ? numberOf(text) : undefined;
-    return number && !Number.isFinite(doubleOf(number)) ? undefined : number;
+    return number !== undefined && !Number.isFinite(doubleOf(number)) ? undefined : number;
   },
-  String: ([value], context) => textOf(value, context),
-  'Object.keys': ofObject((members) => [...members.keys()]),
-  'Object.values': ofObject((members) => [...members.values()]),
-  'Object.entries': ofObject((members) => [...members].map((entry) => new List(entry))),
-  'Object.fromEntries': ([list], { budget }) => {
-    if (!(list instanceof List)) return undefined;
-    budget.spend(list.items.length);
-    const made = new Map<string, Value>();
-    for (const entry of list.items) {
-      const name = entry instanceof List ? plain(entry.items[0], budget) : undefined;
-      if (typeof name !== 'string') return undefined;
-      made.set(name, (entry as List).items[1]);
+  String: ([got], budget) => asText(look(got), budget)?.kept(budget),
+  'Object.keys': ofObject((members) => members.map(({ name }) => name)),
+  'Object.values': ofObject((members) => members.map(({ value }) => value)),
+  'Object.entries': ofObject((members, budget) => {
+    // A list with two items for each.
+    budget.spend(2 * members.length);
+    return members.map(({ name, value }) => new List([name, value]));
+  }),
+  'Object.fromEntries': ([got], budget) => {
+    const list = look(got);
+    if (!isList(list)) return undefined;
+    const made: Member[] = [];
+    for (const item of itemsOf(list, budget)) {
+      if (!isList(item)) return undefined;
+      const entry = refTo(item);
+      const name = textIn(look(itemOf(entry, 0, budget)), budget)?.kept(budget);
+      if (!name) return undefined;
+      budget.spend(1);
+      made.push({ name, value: keep(itemOf(entry, 1, budget), budget) });
     }
-    return new Members(made);
+    return new Members(eachOnce(made, budget));
   },
-  'JSON.parse': ([value], { budget }) => {
-    const text = plain(value, budget);
-    if (typeof text !== 'string') return undefined;
+  'JSON.parse': ([got], budget) => {
+    const text = textIn(look(got), budget);
+    if (!text) return undefined;
     // More than for a search: each value in it is made.
-    budget.spend(Math.ceil(text.length / 16));
-    return readJson(text)?.value;
+    budget.spend(Math.ceil(text.bytes / 16));
+    return readJson(text.text, text.holder !== 'record')?.value;
   },
-  'JSON.stringify': ([value], { budget, json }) => {
-    if (value === undefined) return undefined;
-    const { text } = json.write(value);
-    budget.make(text.length);
-    return text;
-  },
-  'Array.isArray': ([value]) => value instanceof List,
+  'JSON.stringify': ([got], budget) => jsonText(look(got), budget)?.kept(budget),
+  'Array.isArray': ([got]) => isList(look(got)),
   'Math.floor': rounded(Math.floor),
   'Math.ceil': rounded(Math.ceil),
   'Math.round': rounded(Math.round),
@@ -621,19 +766,26 @@ const FUNCTIONS: Record<FunctionName, Call> = {
 
 /** The outputs of a value that goes into a step. */
 function buildSteps(steps: readonly Step[]): (record: Value, context: Context) => Value[] {
-  const calls = steps.map((step) => ({ name: step.name, call: buildFunction(step.function) }));
+  // Behind a step that is no filter the name is another value.
+  const made = steps.findIndex(({ name }) => name !== 'filter');
+  const calls = steps.map((step, at) => ({
+    name: step.name,
+    call: buildFunction(step.function, made < 0 || at <= made),
+  }));
   return (record, context) => {
+    const { budget } = context;
     let values = [record];
     for (const { name, call } of calls) {
       const next: Value[] = [];
       for (const value of values) {
-        const result = call([value], context);
+        budget.spend(1);
+        const got = call([refTo(value)], context);
         if (name === 'filter') {
-          if (result === true) next.push(value);
-        } else if (name === 'flatMap' && result instanceof List) {
-          addItems(next, result, context);
+          if (look(got) === true) next.push(value);
+        } else if (name === 'flatMap' && isList(look(got))) {
+          addItems(next, got, budget);
         } else {
-          next.push(result);
+          next.push(keep(got, budget));
         }
       }
       values = next;
@@ -686,18 +838,17 @@ export function openExport(settings: ExportSettings): OpenExport {
 
   const form: TableForm = { format, columns, isGuarded: guard, missing: '' };
   if (other) {
-    const budget = new Budget();
-    const json = new JsonWriter(null, QUERY_OUTPUT_BYTES, budget);
-    form.missing = cellOf(other.value, { ...form, isGuarded: false }, json, budget);
+    const json = new JsonWriter(null, QUERY_OUTPUT_BYTES);
+    form.missing = cellOf(other.value, { ...form, isGuarded: false }, json);
   }
   const end = LINE_ENDS[format];
   const head = `${excel ? '\ufeff' : ''}${headOf(form)}${end}`;
   return {
     columns,
     outputsOf: (record) =>
-      runOn(record, run, other?.json ?? null, (output, json, budget, most) => {
+      runOn(record, run, other?.json ?? null, (output, json, most) => {
         if (output === undefined && isOmitted) return null;
-        const text = rowOf(output, form, json, budget, most);
+        const text = rowOf(output, form, json, most);
         return { text, bytes: utf8Length(text) };
       }),
     textOf: (outputs) => head + outputs.map((output) => output + end).join(''),
@@ -727,12 +878,12 @@ function openWithoutQuery(format: ExportSettings['format']): OpenExport {
 function missingOf(text: string): { value: Value; json: string } {
   const read = readJson(text);
   if (!read) throw new Refusal('bad_request', 'The value must be JSON: text needs double quotes');
-  const json = new JsonWriter(null, QUERY_OUTPUT_BYTES, new Budget()).write(read.value).text;
+  const json = new JsonWriter(null, QUERY_OUTPUT_BYTES).write(read.value).text;
   return { value: read.value, json };
 }
 
 /** Writes an output. `null`: it is left out. `most`: the characters that are left. */
-type Write = (output: Value, json: JsonWriter, budget: Budget, most: number) => Json | null;
+type Write = (output: Value, json: JsonWriter, most: number) => Json | null;
 
 function runOn(
   record: QueryRecord,
@@ -745,16 +896,15 @@ function runOn(
   if (bytes > RECORD_BYTES) return 'failed';
   const read = readJson(record.text);
   if (!read) return 'broken';
-  const budget = new Budget();
-  // No text that a query makes can be larger: it takes a step for each 32 bytes.
-  const json = new JsonWriter(null, QUERY_STEPS * 32, budget);
   try {
-    const outputs = run(read.value, { record, bytes: BigInt(bytes), names: [], budget, json });
-    const writer = new JsonWriter(missing, QUERY_OUTPUT_BYTES, budget);
+    const budget = new Budget();
+    budget.read(bytes);
+    const outputs = run(read.value, { record, bytes: BigInt(bytes), names: [], budget });
+    const writer = new JsonWriter(missing, QUERY_OUTPUT_BYTES);
     const texts: string[] = [];
     let left = QUERY_OUTPUT_BYTES;
     for (const output of outputs) {
-      const written = write(output, writer, budget, left);
+      const written = write(output, writer, left);
       if (!written) continue;
       left -= written.bytes;
       if (left < 0) return 'failed';
@@ -774,6 +924,17 @@ function runOn(
  */
 const hasNoRoom = (error: unknown): boolean =>
   error instanceof RangeError || (error instanceof Error && error.name === 'InternalError');
+
+/** The steps that a query takes for a record, for the tests. Throws a `Stop` above the limit. */
+export function stepsOf(query: string, text: string): number {
+  const budget = new Budget();
+  const bytes = utf8Length(text);
+  budget.read(bytes);
+  const { value } = readJson(text) ?? {};
+  const record = { text, number: 1 };
+  buildSteps(parse(query))(value, { record, bytes: BigInt(bytes), names: [], budget });
+  return budget.used;
+}
 
 /** A whole export, in memory. */
 export interface Written {

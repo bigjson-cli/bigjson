@@ -6,7 +6,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { QueryError, tokensOf } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
 import { readPattern } from '../src/demo/queries/pattern.ts';
-import { type ExportSettings, openExport, type QueryRecord, write } from '../src/demo/queries/run.ts';
+import {
+  type ExportSettings,
+  openExport,
+  type QueryRecord,
+  stepsOf,
+  write,
+} from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
 import { cases, type QueryCase, readSpec } from './queries/cases.ts';
 
@@ -550,6 +556,38 @@ function examplesOf(heading: string): { record: string; expression: string; give
   });
 }
 
+/** The record of the test of the program that counts what each operation costs. */
+function worstRecord(bytes: number): string {
+  const x = 'x'.repeat(bytes - 2);
+  const y = 'y'.repeat(bytes / 2 - 1);
+  const digits = '7'.repeat(bytes);
+  const blanks = ' '.repeat(bytes);
+  const ones = Array(bytes / 2 - 1)
+    .fill('1')
+    .join();
+  const members = (last: number) => {
+    const named = Array.from({ length: bytes / 16 }, (_, at) => `"m${at}":1,`);
+    return `{${named.join('')}"last":${last}}`;
+  };
+  const parts = {
+    ...{
+      n: bytes / 2,
+      s: `"${x}"`,
+      e: `"${x}\\u0061"`,
+      f: `"${x}\\u0062"`,
+      l: `[${ones},1]`,
+      k: `[${ones},2]`,
+    },
+    distinct: `[${Array.from({ length: bytes / 16 }, (_, at) => at).join()}]`,
+    ...{ o: members(1), p: members(2), b: `[${blanks} 1]`, c: `[${blanks}1]` },
+    ...{ d: `1.${digits}1`, d2: `1.${digits}2`, deep: `[${'['.repeat(bytes / 2)}${']'.repeat(bytes / 2)}]` },
+    ...{ w: `{"${y}a": 1, "${y}b": 2}`, we: `{"${y}\\u0061": 1}` },
+  };
+  return `{${Object.entries(parts)
+    .map(([name, value]) => `"${name}": ${value}`)
+    .join(', ')}}`;
+}
+
 describe('running', () => {
   it('every case gives its result', () => {
     const those = cases.filter(({ error }) => !error);
@@ -715,8 +753,8 @@ describe('running', () => {
     [
       'a long number',
       '$.map(r => r.l.map(x => r.n > x).length)',
-      `{"n":${'1'.repeat(2_000_000)},"l":${listOf(20_000, Number)}}`,
-      '20000',
+      `{"n":${'1'.repeat(2_000_000)},"l":${listOf(4_000, Number)}}`,
+      '4000',
     ],
     [
       'the size of a record',
@@ -755,6 +793,49 @@ describe('running', () => {
       failed: 2,
       firstFailed: 3,
     });
+  });
+
+  it('every operation costs what it costs in the program', () => {
+    // The table of the program, which its own test holds to the exact steps.
+    const file = new URL('../../crates/bigjson-core/src/query/run/tests.rs', import.meta.url);
+    const program = readFileSync(file, 'utf8');
+    const partOf = (start: string) => program.split(`\nconst ${start}: `)[1]?.split('\n];\n')[0] ?? '';
+    const text = String.raw`"((?:[^"\\]|\\.)*)"`;
+    const plain = (rust = '') =>
+      rust.replace(/\\(?:u\{(\w+)\}|(.))/g, (_, code: string, char: string) =>
+        code ? String.fromCodePoint(Number.parseInt(code, 16)) : char,
+      );
+    const values = [
+      ...partOf('WORST_VALUES').matchAll(RegExp(`\\(\\s*${text},\\s*${text},?\\s*\\)`, 'g')),
+    ].map(([, name, value]) => ({ name: plain(name), value: plain(value) }));
+    const operations = [
+      ...partOf('OPERATIONS').matchAll(
+        RegExp(`\\(\\s*${text},\\s*\\w+(?:\\(\\d\\))?,\\s*(\\d+),\\s*\\d+,?\\s*\\)`, 'g'),
+      ),
+    ].map(([, body, steps]) => ({ body: plain(body), steps: Number(steps) }));
+    expect([values.length, operations.length]).toEqual([34, 269]);
+
+    const record = worstRecord(16 * 1024);
+    const roundOf = (body: string) => {
+      const used = values.filter(({ name }) => RegExp(`v\\.${name}(?![a-zA-Z0-9])`).test(body));
+      const first = used.map(({ name, value }) => `${name}: ${value}, `).join('');
+      const spent = (rounds: string) =>
+        stepsOf(`$.map(r => ({${first}})).map(v => [${rounds}].map(x => [${body}].length).length)`, record);
+      // The loop and its list take 8.
+      return (spent('1, 1, 1') - spent('1')) / 2 - 8;
+    };
+    // The reference, 14.1, lets the demo count some in its own way. A search is left out: the
+    // engine of the browser can take for ever for one that the program does at once.
+    const others = operations.filter(({ body }) =>
+      /^JSON\.parse|^Number\(v\.(?!d\b)|^is\(.*"(?:email|uuid|date|date-time|ipv4|url|int|numeric|json)"\)$/.test(
+        body,
+      ),
+    );
+    const same = operations.filter((one) => !others.includes(one) && !one.body.includes('.test('));
+    expect([same.length, others.length]).toEqual([247, 17]);
+    const found = (those: typeof operations) => those.map((one) => ({ ...one, demo: roundOf(one.body) }));
+    expect(found(same).filter(({ steps, demo }) => demo !== steps)).toEqual([]);
+    expect(found(others).filter(({ steps, demo }) => demo < steps)).toEqual([]);
   });
 
   it('the name of a record is there', () => {

@@ -4,7 +4,7 @@ import { QUERY_COLUMN_NAMES_BYTES, QUERY_COLUMNS } from '../limits.ts';
 import { utf8Length } from '../text.ts';
 import { QueryError } from './lexer.ts';
 import type { Node, Step } from './parser.ts';
-import { type Budget, type JsonWriter, Members, plain, Stop, type Value, WrittenText } from './values.ts';
+import { Budget, isText, type JsonWriter, Members, Stop, textIn, type Value } from './values.ts';
 
 // ----------------------------------------------------------------- columns
 
@@ -125,11 +125,12 @@ const guarded = (text: string, { isGuarded }: TableForm): string =>
   isGuarded && /^[=+\-@]/.test(text) ? `'${text}` : text;
 
 /** The cell of a value, before anything is quoted. */
-export function cellOf(value: Value, form: TableForm, json: JsonWriter, budget: Budget): string {
+export function cellOf(value: Value, form: TableForm, json: JsonWriter): string {
   if (value === undefined) return form.missing;
   if (value === null) return '';
-  const read = value instanceof WrittenText ? plain(value, budget) : value;
-  return typeof read === 'string' ? guarded(read, form) : json.write(read).text;
+  // Writing an output takes no steps.
+  if (isText(value)) return guarded(textIn(value, new Budget())?.text ?? '', form);
+  return json.write(value).text;
 }
 
 const TSV_ESCAPES: Record<string, string> = { '\\': '\\\\', '\t': '\\t', '\n': '\\n', '\r': '\\r' };
@@ -152,18 +153,12 @@ export const headOf = (form: TableForm): string =>
   );
 
 /** The line of an output. More than `most` characters break a limit. */
-export function rowOf(
-  output: Value,
-  form: TableForm,
-  json: JsonWriter,
-  budget: Budget,
-  most: number,
-): string {
+export function rowOf(output: Value, form: TableForm, json: JsonWriter, most: number): string {
   let length = 0;
   const cells = form.columns.map(({ path }) => {
     let value = output;
-    for (const name of path) value = value instanceof Members ? value.members.get(name) : undefined;
-    const cell = cellOf(value, form, json, budget);
+    for (const name of path) value = value instanceof Members ? value.get(name) : undefined;
+    const cell = cellOf(value, form, json);
     length += cell.length;
     if (length > most) throw new Stop();
     return cell;
