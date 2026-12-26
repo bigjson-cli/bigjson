@@ -1,0 +1,37 @@
+// Written from crates/bigjson-text/texts/. Do not edit.
+// To write it again: cargo texts
+
+import { made, type Text } from '../text.ts';
+
+/** action: Cancel */
+export const cancel: Text = /* @__PURE__ */ made(`Cancel`);
+
+/** action: Close */
+export const close: Text = /* @__PURE__ */ made(`Close`);
+
+/** action: Create */
+export const create: Text = /* @__PURE__ */ made(`Create`);
+
+/** action: Delete */
+export const doDelete: Text = /* @__PURE__ */ made(`Delete`);
+
+/** action: Download */
+export const download: Text = /* @__PURE__ */ made(`Download`);
+
+/** action: Duplicate */
+export const duplicate: Text = /* @__PURE__ */ made(`Duplicate`);
+
+/** label: More */
+export const more: Text = /* @__PURE__ */ made(`More`);
+
+/** label: Name */
+export const name: Text = /* @__PURE__ */ made(`Name`);
+
+/** action: Rename */
+export const rename: Text = /* @__PURE__ */ made(`Rename`);
+
+/** action: Save */
+export const save: Text = /* @__PURE__ */ made(`Save`);
+
+/** action: Try again */
+export const tryAgain: Text = /* @__PURE__ */ made(`Try again`);

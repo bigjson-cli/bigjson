@@ -1,12 +1,14 @@
 // The filter bar: the input with its colours, errors and completion list. What a
 // text means, only the server knows.
 import { CompletionList, cut, replaceText } from './completion.ts';
-import { $, h, icon } from './dom.ts';
+import { $, icon } from './dom.ts';
+import { h, openPopover, say, sayAs } from './doors.ts';
 import type { Place } from './files.ts';
-import { formatCount, formatPercent } from './format.ts';
-import { arrowKeys, closePopover, openPopover, togglePopover } from './layers.ts';
+import { arrowKeys, closePopover, togglePopover } from './layers.ts';
 import type { AnalyzeAnswer, HistoryEntry, Token, ViewCount } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { data, type Text, told } from './text.ts';
+import * as filterBar from './texts/filter_bar.ts';
 
 /** So long an unfinished condition is not yet called an error. */
 const PATIENCE = 800;
@@ -17,8 +19,6 @@ const PATIENCE = 800;
 const COLOURED_LENGTH = 20_000;
 /** So much of a message of the server, and of a filter of the history, is shown. */
 const SHOWN_MESSAGE = 300;
-
-const PLACEHOLDER = 'Filter records, e.g. level == "error" and latency_ms > 500';
 
 /** A refusal that the session does not keep, because nothing is wrong with the text itself. */
 const failures = new WeakMap<Place, { draft: string; message: string }>();
@@ -127,7 +127,7 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
   /** What the message under the input is about; `null` while there is none. */
   let shown: { text: string; isFailure: boolean } | null = null;
 
-  input.placeholder = PLACEHOLDER;
+  sayAs(input, 'placeholder', filterBar.placeholder);
   const completion = new CompletionList(input, {
     want() {
       isListWanted = true;
@@ -207,7 +207,7 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     let at = 0;
     const add = (from: number, to: number, type: string) => {
       if (from >= to) return;
-      const span = h('span', {}, text.slice(from, to));
+      const span = h('span', {}, data(text.slice(from, to)));
       span.className = type;
       if (marked && from < marked.end && to > marked.start) span.classList.add('wrong');
       parts.push(span);
@@ -232,9 +232,9 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     if (wrong === undefined) return;
     clearTimeout(timer);
     const show = () => {
-      let message = wrong ? cut(wrong.message, SHOWN_MESSAGE) : '';
-      if (wrong?.start !== undefined) message += ` (column ${wrong.start + 1})`;
-      messageLine.textContent = message;
+      const message = wrong ? cut(wrong.message, SHOWN_MESSAGE) : '';
+      const column = wrong?.start === undefined ? null : wrong.start + 1;
+      say(messageLine, column === null ? told(message) : filterBar.atColumn(column, message));
       messageLine.hidden = !wrong;
       box.classList.toggle('invalid', Boolean(wrong));
       const { place } = session;
@@ -260,7 +260,7 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     clearTimeout(timer);
     shown = null;
     messageLine.hidden = true;
-    messageLine.textContent = '';
+    say(messageLine, '');
     box.classList.remove('invalid');
   }
 
@@ -268,8 +268,8 @@ export function mountFilterBar(session: Session, signal: AbortSignal): void {
     const { place } = session;
     // After a fault of the pass nothing is counting; the data view tells what happened.
     const count = place?.isBroken ? null : (place?.count ?? null);
-    if (!place?.isDraft) summary.textContent = resultOf(count);
-    else summary.textContent = place.applying === place.draft.trim() ? 'applying…' : 'Enter to apply';
+    if (!place?.isDraft) say(summary, resultOf(count));
+    else say(summary, place.applying === place.draft.trim() ? filterBar.applying : filterBar.enterToApply);
   }
 
   function showState(): void {
@@ -382,7 +382,7 @@ function mountHistory(session: Session): void {
           h(
             'button.item',
             { type: 'button', onclick: (event: MouseEvent) => use(session, text, event) },
-            h('span.text.mono', {}, cut(text, SHOWN_MESSAGE)),
+            h('span.text.mono', {}, data(cut(text, SHOWN_MESSAGE))),
           ),
           h(
             'button.icon-btn.star',
@@ -398,8 +398,8 @@ function mountHistory(session: Session): void {
       const button = row.querySelector('.star') as HTMLElement;
       button.classList.toggle('on', starred);
       button.setAttribute('aria-pressed', String(starred));
-      button.setAttribute('aria-label', starred ? 'Remove star' : 'Star');
-      button.title = starred ? 'Remove star' : 'Keep at the top';
+      sayAs(button, 'aria-label', starred ? filterBar.removeStar : filterBar.star);
+      sayAs(button, 'title', starred ? filterBar.removeStar : filterBar.keepAtTop);
       return row;
     }
 
@@ -410,14 +410,14 @@ function mountHistory(session: Session): void {
       // A sort keeps the order inside each half: newest first.
       const sorted = [...next].sort((a, b) => Number(b.starred) - Number(a.starred));
       const parts: HTMLElement[] = sorted.map(rowOf);
-      if (next.length === 0) parts.push(h('div.empty-note', {}, 'Filters you use appear here.'));
+      if (next.length === 0) parts.push(h('div.empty-note', {}, filterBar.historyEmpty));
       if (next.some(({ starred }) => !starred)) {
         parts.push(
           h('hr'),
           h(
             'button.item',
             { type: 'button', onclick: () => void clear() },
-            h('span.text', {}, 'Clear history'),
+            h('span.text', {}, filterBar.clearHistory),
           ),
         );
       }
@@ -438,7 +438,12 @@ function mountHistory(session: Session): void {
 
     fill(entries);
     arrowKeys(list, 'button.item');
-    openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: 'Recent filters' });
+    openPopover(anchor, list, {
+      align: 'right',
+      width: 420,
+      cls: 'has-menu',
+      label: filterBar.recentFilters,
+    });
   }
 
   anchor.onclick = () => togglePopover(anchor, () => void open());
@@ -459,95 +464,96 @@ function mountCheatSheet(session: Session): void {
             'button.example',
             {
               type: 'button',
-              title: 'Click to use, Shift-click to add with "and"',
+              title: filterBar.clickToUse,
               onclick: (event: MouseEvent) => use(session, text, event),
             },
-            h('code', {}, text),
+            h('code', {}, data(text)),
             h('span', {}, meaning),
           ),
         ),
       ),
     );
     const sheet = h('div.cheat', {}, ...groups);
-    openPopover(anchor, sheet, { align: 'right', width: 680, label: 'Filter syntax' });
+    openPopover(anchor, sheet, { align: 'right', width: 680, label: filterBar.syntax });
   }
   anchor.onclick = () => togglePopover(anchor, open);
 }
 
-const CHEAT_SHEET: [string, [string, string][]][] = [
+// not a text: the examples are the syntax of the filter language; what explains them is from the catalogue
+const CHEAT_SHEET: [Text, [string, Text][]][] = [
   [
-    'Compare',
+    filterBar.compare,
     [
-      ['level == "error"', 'equals'],
-      ['status != 200', 'is not, or is missing'],
-      ['latency_ms > 500', 'also >= < <='],
-      ['ts >= 2026-12-15', 'dates need no quotes'],
+      ['level == "error"', filterBar.equals],
+      ['status != 200', filterBar.isNotOrMissing],
+      ['latency_ms > 500', filterBar.alsoComparisons],
+      ['ts >= 2026-12-15', filterBar.datesNeedNoQuotes],
     ],
   ],
   [
-    'Text',
+    filterBar.textGroup,
     [
-      ['msg contains "timed out"', 'icontains ignores case'],
-      ['path startswith "/v1/orders"', 'also endswith'],
-      ['msg matches /time(d)? ?out/i', 'regular expression'],
-      ['"connection reset"', 'anywhere in the record'],
+      ['msg contains "timed out"', filterBar.icontainsIgnoresCase],
+      ['path startswith "/v1/orders"', filterBar.alsoEndswith],
+      ['msg matches /time(d)? ?out/i', filterBar.regularExpression],
+      ['"connection reset"', filterBar.anywhere],
     ],
   ],
   [
-    'Sets',
+    filterBar.sets,
     [
-      ['status in [500, 502, 503]', 'one of these'],
-      ['service not in ["auth"]', 'none of these'],
+      ['status in [500, 502, 503]', filterBar.oneOfThese],
+      ['service not in ["auth"]', filterBar.noneOfThese],
     ],
   ],
   [
-    'Existence and types',
+    filterBar.existenceAndTypes,
     [
-      ['missing(trace_id)', 'also exists(…)'],
-      ['user.plan == null', 'present, but null'],
-      ['latency_ms is string', 'type of the value'],
-      ['type(tags) == "array"', 'type as text'],
+      ['missing(trace_id)', filterBar.alsoExists],
+      ['user.plan == null', filterBar.presentButNull],
+      ['latency_ms is string', filterBar.typeOfValue],
+      ['type(tags) == "array"', filterBar.typeAsText],
     ],
   ],
   [
-    'Formats',
+    filterBar.formats,
     [
-      ['not (user.email is email)', 'also uuid, date-time, url'],
-      ['trace_id is not uuid', 'also ipv4, json, int'],
+      ['not (user.email is email)', filterBar.alsoUuid],
+      ['trace_id is not uuid', filterBar.alsoIpv4],
     ],
   ],
   [
-    'Arrays',
+    filterBar.arrays,
     [
-      ['items[*].price > 100', 'any element'],
-      ['any(items, price > 100 and qty >= 2)', 'one element, both'],
-      ['count(items, qty > 1) >= 2', 'how many elements'],
-      ['tags contains "beta"', 'holds this value'],
-      ['len(tags) == 0', 'length'],
+      ['items[*].price > 100', filterBar.anyElement],
+      ['any(items, price > 100 and qty >= 2)', filterBar.oneElementBoth],
+      ['count(items, qty > 1) >= 2', filterBar.howManyElements],
+      ['tags contains "beta"', filterBar.holdsThisValue],
+      ['len(tags) == 0', filterBar.valueLength],
     ],
   ],
   [
-    'Combine',
+    filterBar.combine,
     [
-      ['level == "warn" or level == "error"', 'either'],
-      ['not (level == "info")', 'opposite'],
-      ['(status >= 500 or latency_ms > 5000) and service == "api"', 'group'],
+      ['level == "warn" or level == "error"', filterBar.either],
+      ['not (level == "info")', filterBar.opposite],
+      ['(status >= 500 or latency_ms > 5000) and service == "api"', filterBar.grouped],
     ],
   ],
   [
-    'Record info',
+    filterBar.recordInfo,
     [
-      ['$line > 500000', 'record number'],
-      ['$bytes > 900', 'size of the record'],
-      ['$valid == false', 'broken lines'],
-      ['$raw contains "retry"', 'the raw text'],
+      ['$line > 500000', filterBar.recordNumber],
+      ['$bytes > 900', filterBar.sizeOfRecord],
+      ['$valid == false', filterBar.brokenLines],
+      ['$raw contains "retry"', filterBar.rawText],
     ],
   ],
   [
-    'Calculate and names',
+    filterBar.calculateAndNames,
     [
-      ['end_ms - start_ms > 1000', 'numbers, with spaces around the minus'],
-      ['$key startswith "user_"', 'the name, in an object'],
+      ['end_ms - start_ms > 1000', filterBar.numbersWithMinus],
+      ['$key startswith "user_"', filterBar.nameInObject],
     ],
   ],
 ];
@@ -559,9 +565,9 @@ function visibleSpan(text: string, start: number, end: number): { start: number;
   return { start: Math.max(0, last.search(/\S+$/)), end: last.length };
 }
 
-function resultOf(count: ViewCount | null): string {
+function resultOf(count: ViewCount | null): Text | '' {
   if (!count || count.cancelled) return '';
-  if (!count.done) return `${formatCount(count.matched)} so far`;
+  if (!count.done) return filterBar.soFar(count.matched);
   const share = count.matched / Math.max(1, count.checked);
-  return `${formatCount(count.matched)} match · ${formatPercent(share, 2)}`;
+  return filterBar.matches(count.matched, share);
 }

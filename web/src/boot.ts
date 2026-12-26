@@ -9,5 +9,6 @@ export function boot(): void {
     history.replaceState(history.state, '', address.pathname + address.search + address.hash);
   }
   const { dataset } = document.documentElement;
+  // not a text: a media query of the browser
   dataset.theme ??= matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
