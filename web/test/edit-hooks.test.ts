@@ -6,8 +6,9 @@ import type { ChangeHost } from '../src/changes.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import type { Editors } from '../src/editing.ts';
 import type { LineRef, TabFile, TabPlace } from '../src/files.ts';
-import type { Stage } from '../src/protocol/index.ts';
+import type { Limits, Stage } from '../src/protocol/index.ts';
 import type { Topic } from '../src/session.ts';
+import { Windows } from '../src/windows.ts';
 import { until } from './backend.ts';
 import { connect } from './connect.ts';
 import { drawn, fileOf, giveSizes, type Shown, showView } from './view.ts';
@@ -124,6 +125,13 @@ it('what the changes can ask of the session', async () => {
   host.tell('Wait until the save is done');
   expect(session.notice).toBe('Wait until the save is done');
 
+  // A second place of the first file, which keeps its view.
+  const inside = one.placeAt(['0'], 2);
+  const { windows } = one.place;
+  if (!windows) throw new Error('The file has no view.');
+  inside.windows = new Windows(client, one.info.id, ['0'], windows.view, client.hello?.limits as Limits);
+  const ofInside = vi.spyOn(inside.windows, 'refresh');
+
   session.activate(two);
   expect([host.active, host.place]).toEqual([two, two.place]);
   await until(() => Boolean(two.place.windows), 'the view');
@@ -138,11 +146,13 @@ it('what the changes can ask of the session', async () => {
   // What is not on the screen has no line to keep in its place.
   expect(update).not.toHaveBeenCalled();
   expect(ofOne).toHaveBeenCalledExactlyOnceWith(5, ['0']);
+  expect(ofInside).toHaveBeenCalledExactlyOnceWith(5, ['0']);
   expect(ofTwo).not.toHaveBeenCalled();
   host.refresh(two, 6, null, pin);
   expect(update).toHaveBeenCalledExactlyOnceWith(expect.any(Function), pin);
   expect(ofTwo).toHaveBeenCalledExactlyOnceWith(6, null);
   expect(ofOne).toHaveBeenCalledOnce();
+  expect(ofInside).toHaveBeenCalledOnce();
 });
 
 it('a save leads each place on', async () => {
