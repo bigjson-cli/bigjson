@@ -321,6 +321,44 @@ fn a_place_without_room_is_not_forgotten() {
     assert!(matches!(found, Err(Error::TooLarge { .. })), "{found:?}");
 }
 
+/// The texts of a member that does not count take no room from the one that does.
+#[test]
+fn hidden_members_take_no_room() {
+    let value = mebibyte();
+    let count = |record: &str| acted(record, "l[].a", Act::Set(&value)).map(|found| found.len());
+    let lists = |hidden: &str, last: &str| format!(r#"{{"l":[{hidden}],"l":[{last}]}}"#);
+    let hidden = objects(63);
+    assert_eq!(count(&lists(&hidden, r#"{"q":1}"#)).expect("one text"), 1);
+    // The last list has all the room, and no more.
+    assert_eq!(count(&lists(&hidden, &hidden)).expect("63 texts"), 63);
+    let found = count(&lists(&hidden, &objects(64)));
+    assert!(matches!(found, Err(Error::TooLarge { .. })), "{found:?}");
+}
+
+/// Texts from before a hidden member stay, and still count.
+#[test]
+fn what_came_before_a_hidden_member_keeps_its_room() {
+    let value = mebibyte();
+    let record = |last: &str| {
+        let before = objects(40);
+        let hidden = r#"{"b":1 }, {"b" :1}"#;
+        format!(r#"{{"x":[{{"l":[{before}]}},{{"l":[{hidden}],"l":[{last}]}}]}}"#)
+    };
+    let count =
+        |record: &str| acted(record, "x[].l[].a", Act::Set(&value)).map(|found| found.len());
+    // These share the texts of before.
+    assert_eq!(count(&record(&objects(40))).expect("40 texts"), 80);
+    let others: Vec<_> = (0..24)
+        .map(|at| format!("{{{}}}", "\t".repeat(at + 1)))
+        .collect();
+    assert_eq!(
+        count(&record(&others[..23].join(","))).expect("63 texts"),
+        63
+    );
+    let found = count(&record(&others.join(",")));
+    assert!(matches!(found, Err(Error::TooLarge { .. })), "{found:?}");
+}
+
 /// Runs the cases of a group that space a text.
 fn run_spacing(group: &str) {
     let mut wrong = String::new();

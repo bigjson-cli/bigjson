@@ -509,8 +509,18 @@ struct Sink<'r> {
     nothing: Arc<[u8]>,
     /// The texts of added members. Most are alike.
     added: HashMap<Around<'r>, Arc<[u8]>>,
+    /// The same in the order in which they were made.
+    made: Vec<Made<'r>>,
     /// The bytes of these.
     added_bytes: u64,
+}
+
+/// A text of added members.
+struct Made<'r> {
+    around: Around<'r>,
+    /// How many splices came before the first that has it.
+    before: usize,
+    bytes: u64,
 }
 
 /// Why splices from some on are not kept.
@@ -541,6 +551,7 @@ impl<'r> Sink<'r> {
             refused: None,
             nothing: Arc::default(),
             added: HashMap::new(),
+            made: Vec::new(),
             added_bytes: 0,
         }
     }
@@ -550,6 +561,11 @@ impl<'r> Sink<'r> {
         self.splices.truncate(count);
         self.count = count;
         self.refused = self.refused.take().filter(|one| one.before < count);
+        // Nothing before uses a text that was made later.
+        while let Some(last) = self.made.pop_if(|one| one.before >= count) {
+            self.added.remove(&last.around);
+            self.added_bytes -= last.bytes;
+        }
     }
 
     fn refuse(&mut self, bytes: Option<u64>) {
@@ -626,14 +642,19 @@ impl<'r> Sink<'r> {
             around.behind,
         ];
         let bytes = parts.iter().map(|part| part.len() as u64).sum::<u64>();
-        let bytes = self.added_bytes + bytes;
-        if bytes > TESTED_RECORD_MAX_BYTES {
-            self.refuse(Some(bytes));
+        let all_bytes = self.added_bytes + bytes;
+        if all_bytes > TESTED_RECORD_MAX_BYTES {
+            self.refuse(Some(all_bytes));
             self.count += 1;
             return;
         }
         let text: Arc<[u8]> = parts.concat().into();
-        self.added_bytes = bytes;
+        self.added_bytes = all_bytes;
+        self.made.push(Made {
+            around,
+            before: self.count,
+            bytes,
+        });
         self.added.insert(around, Arc::clone(&text));
         self.push(Span::new(at, at), text);
     }
