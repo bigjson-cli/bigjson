@@ -509,6 +509,27 @@ test.describe('a picked value is brought into the view', () => {
       await isSeen(page);
     }
   });
+
+  test('with its name when it is wider than the line', async ({ page, run }, testInfo) => {
+    // Wider than the line, and together below the 700 characters that a line has.
+    const long = 'x'.repeat(120);
+    const name = 'n'.repeat(90);
+    const text = `{"first":"${long}","second":"${long}","${name}":"${long}","list":["${long}"]}`;
+    await open(page, run({ files: [linesOf(testInfo.outputPath('names.jsonl'), [text])] }));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('.');
+    await page.keyboard.press('.');
+    await isSeen(page);
+    const names = record(page, '1').locator('.k');
+    await expect(names.nth(1)).toHaveText('"second"');
+    expect(await names.nth(1).evaluate(isPainted)).toBe(true);
+    // A name that leaves no room for its value has to go.
+    await page.keyboard.press('.');
+    await isSeen(page);
+    await page.keyboard.press('.');
+    await expect(picked(page)).toHaveAttribute('data-path', '["list",0]');
+    await isSeen(page);
+  });
 });
 
 test('a star keeps the focus', async ({ page, run }) => {

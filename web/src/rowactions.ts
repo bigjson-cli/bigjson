@@ -166,18 +166,29 @@ function isValue(part: HTMLElement): boolean {
   return part.nextElementSibling?.getAttribute('data-path') === part.dataset.path;
 }
 
+/** Where the name of a value in a closed record begins; without a name, the value. */
+function startOf(value: HTMLElement): number {
+  const name = value.previousElementSibling?.previousElementSibling;
+  return name instanceof HTMLElement && name.classList.contains('k') ? name.offsetLeft : value.offsetLeft;
+}
+
 /**
  * Moves the text of a line that is not wrapped until a value in it can be seen. Of a value
- * that is wider than the line, the start is shown. Not by scrolling: the browser would cut
- * the text for the `…` first, and nothing would be left to scroll to.
+ * that is wider than the line, the start is shown, with its name when that leaves it half of
+ * the line. Not by scrolling: the browser would cut the text for the `…` first, and nothing
+ * would be left to scroll to.
  */
 function reveal(value: HTMLElement): void {
   const code = value.closest<HTMLElement>('.code');
   if (!code || code.closest('.wrap')) return;
   code.style.textIndent = '';
   const { offsetLeft, offsetWidth } = value;
-  const beyond = offsetLeft + offsetWidth - (code.clientWidth - COVERED);
-  if (beyond > 0) code.style.textIndent = `${-Math.min(offsetLeft, beyond)}px`;
+  const room = code.clientWidth - COVERED;
+  const beyond = offsetLeft + offsetWidth - room;
+  if (beyond <= 0) return;
+  const start = startOf(value);
+  const most = offsetLeft - start > room / 2 ? offsetLeft : start;
+  code.style.textIndent = `${-(offsetWidth > room ? most : beyond)}px`;
 }
 
 export function mountRowActions(session: Session): void {
