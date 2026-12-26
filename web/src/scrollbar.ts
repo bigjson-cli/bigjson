@@ -38,6 +38,8 @@ export class Scrollbar {
   constructor(track: HTMLElement, on: ScrollbarEvents) {
     this.#track = track;
     this.#on = on;
+    // It has no name and takes no key: the keys of the records and "Go to" lead to every place.
+    track.setAttribute('aria-hidden', 'true');
     track.append(this.#marks, this.#thumb, this.#tip);
     track.addEventListener('pointerdown', (event) => this.#press(event));
     track.addEventListener('pointermove', (event) => this.#move(event));
