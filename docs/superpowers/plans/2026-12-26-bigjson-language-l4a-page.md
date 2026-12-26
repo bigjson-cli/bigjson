@@ -20,4 +20,8 @@ holds a word of the file.
 - [x] `suggestbar.ts` (area `suggestions`)
 - [x] `topbar.ts` (area `top_bar`)
 - [x] A proof that no word changed, kept outside the repository
-- [ ] Merge `origin/main`, `cargo texts`, `cargo not-moved`, `moved.mjs`, all checks, one push
+- [x] Merge `origin/main`, `cargo texts`, `cargo not-moved`, `moved.mjs`, all checks, one push
+
+Not moved: the two counts of the status bar (records, members) and the count of files on the
+empty screen. `cargo texts` writes a message that is a count alone as `format!("{count}")`, which
+Clippy refuses; the generator belongs to package l1.
