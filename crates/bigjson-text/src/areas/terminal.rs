@@ -164,6 +164,9 @@ pub static NOT_FROM_PAGE: Text = Text::fixed("This request does not come from th
 /// error: This is not possible here.
 pub static NOT_POSSIBLE: Text = Text::fixed("This is not possible here.");
 
+/// error: This version of bigjson cannot do this yet.
+pub static NOT_YET: Text = Text::fixed("This version of bigjson cannot do this yet.");
+
 /// error: There is nothing here.
 pub static NOTHING_HERE: Text = Text::fixed("There is nothing here.");
 

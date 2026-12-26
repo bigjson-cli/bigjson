@@ -159,6 +159,9 @@ export const notFromPage: Text = /* @__PURE__ */ made(`This request does not com
 /** error: This is not possible here. */
 export const notPossible: Text = /* @__PURE__ */ made(`This is not possible here.`);
 
+/** error: This version of bigjson cannot do this yet. */
+export const notYet: Text = /* @__PURE__ */ made(`This version of bigjson cannot do this yet.`);
+
 /** error: There is nothing here. */
 export const nothingHere: Text = /* @__PURE__ */ made(`There is nothing here.`);
 

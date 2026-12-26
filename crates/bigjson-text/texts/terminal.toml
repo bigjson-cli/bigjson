@@ -239,3 +239,8 @@ text = "a value is required for '--missing <omit|JSON>' but none was supplied"
 [joined_to_option]
 kind = "hint"
 text = "a text that begins with - is joined to its option: {option}='…'"
+
+[not_yet]
+kind = "error"
+code = "internal"
+text = "This version of bigjson cannot do this yet."
