@@ -2,6 +2,7 @@
 
 use bigjson_core::cond::{ChainError, Condition, Link, compile_chain};
 use bigjson_core::limits::{STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
+use bigjson_text::stages;
 
 use super::filter::{is_blank, trimmed};
 use crate::failure::Failure;
@@ -25,13 +26,13 @@ impl Chain {
         check_length(&text)?;
         let stages = within.len();
         if stages > STAGE_DEPTH_MAX {
-            let message = format!("A chain has at most {STAGE_DEPTH_MAX} stages");
-            return Err(Failure::new(ErrorCode::StageRefused, message));
+            let message = stages::chain_too_deep(STAGE_DEPTH_MAX as u64);
+            return Err(Failure::said(ErrorCode::StageRefused, message));
         }
         let bytes: usize = within.iter().map(|link| link.text.len()).sum();
         if bytes as u64 > STAGE_TEXTS_MAX_BYTES {
-            let message = "The filters of these stages are too long together";
-            return Err(Failure::new(ErrorCode::Filter, message));
+            let message = stages::FILTERS_TOO_LONG_TOGETHER.clone();
+            return Err(Failure::said(ErrorCode::Filter, message));
         }
         let mut links = within;
         if !is_blank(&text) {

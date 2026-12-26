@@ -123,6 +123,9 @@ export const joinedToOption = (option: string): Text => made(`a text that begins
 /** warning: {path} is {kind:text}, so {effect:text}. */
 export const leftAlone = (effect: Text, kind: Text, path: string): Text => made(`${path} is ${kind}, so ${effect}.`);
 
+/** error: The message cannot be read: {reason:system} */
+export const messageUnreadable = (reason: string): Text => made(`The message cannot be read: ${reason}`);
+
 /** error: a value is required for '--missing <omit|JSON>' but none was supplied */
 export const missingNone: Text = /* @__PURE__ */ made(`a value is required for '--missing <omit|JSON>' but none was supplied`);
 
@@ -173,6 +176,9 @@ export const port: Text = /* @__PURE__ */ made(`Use this port`);
 
 /** error: Port {port:plain} is in use. Choose another with --port. */
 export const portInUse = (port: number): Text => made(`Port ${port} is in use. Choose another with --port.`);
+
+/** error: bigjson was started with --read-only, so nothing can be changed */
+export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so nothing can be changed`);
 
 /** reason: it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else. */
 export const secretDamaged: Text = /* @__PURE__ */ made(`it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else.`);

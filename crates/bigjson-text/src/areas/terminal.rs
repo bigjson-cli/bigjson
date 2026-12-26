@@ -128,6 +128,9 @@ pub fn joined_to_option(option: impl Display) -> Text { Text::made(format!("a te
 /// warning: {path} is {kind:text}, so {effect:text}.
 pub fn left_alone(effect: &Text, kind: &Text, path: impl Display) -> Text { Text::made(format!("{path} is {kind}, so {effect}.")) }
 
+/// error: The message cannot be read: {reason:system}
+pub fn message_unreadable(reason: impl Display) -> Text { Text::made(format!("The message cannot be read: {reason}")) }
+
 /// error: a value is required for '--missing <omit|JSON>' but none was supplied
 pub static MISSING_NONE: Text = Text::fixed("a value is required for '--missing <omit|JSON>' but none was supplied");
 
@@ -178,6 +181,9 @@ pub static PORT: Text = Text::fixed("Use this port");
 
 /// error: Port {port:plain} is in use. Choose another with --port.
 pub fn port_in_use(port: u64) -> Text { Text::made(format!("Port {port} is in use. Choose another with --port.")) }
+
+/// error: bigjson was started with --read-only, so nothing can be changed
+pub static READ_ONLY: Text = Text::fixed("bigjson was started with --read-only, so nothing can be changed");
 
 /// reason: it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else.
 pub static SECRET_DAMAGED: Text = Text::fixed("it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else.");

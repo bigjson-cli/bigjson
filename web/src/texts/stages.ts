@@ -9,6 +9,9 @@ export const chainTooDeep = (max: number): Text => made(`A chain has at most ${m
 /** error: The filters of these stages are too long together. Delete some stages first. */
 export const filtersTooLong: Text = /* @__PURE__ */ made(`The filters of these stages are too long together. Delete some stages first.`);
 
+/** error: The filters of these stages are too long together */
+export const filtersTooLongTogether: Text = /* @__PURE__ */ made(`The filters of these stages are too long together`);
+
 /** error: This stage is no longer there */
 export const gone: Text = /* @__PURE__ */ made(`This stage is no longer there`);
 
@@ -26,6 +29,9 @@ export const noMoreLists: Text = /* @__PURE__ */ made(`This file cannot have sta
 
 /** error: There is a stage with this filter already */
 export const sameFilter: Text = /* @__PURE__ */ made(`There is a stage with this filter already`);
+
+/** error: This chain is too long for one filter */
+export const tooLongForOneFilter: Text = /* @__PURE__ */ made(`This chain is too long for one filter`);
 
 /** error: A file has at most {max:plain} lists with stages. Delete the stages of some first. */
 export const tooManyLists = (max: number): Text => made(`A file has at most ${max} lists with stages. Delete the stages of some first.`);
