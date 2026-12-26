@@ -58,6 +58,7 @@
 }
 .session-row:has([aria-selected="true"]) {
   background: var(--accent-soft);
+  --text-faint: var(--text-muted);
 }
 .session {
   display: grid;
@@ -137,6 +138,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 24px;
 }
 .form .choices {
   display: grid;
