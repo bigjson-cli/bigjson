@@ -365,8 +365,9 @@ pub struct ExportAnswer {
     /// The number of broken records left out: of a JSON array, of a table, and with a
     /// query.
     pub skipped: u64,
-    /// The number of records that the query could not finish: too large, or too much
-    /// work.
+    /// The number of records that are missing for their size or their work: those that
+    /// the filter could not test, also without a query, and those that the query could
+    /// not finish.
     pub failed: u64,
     /// The number of the first of these.
     #[serde(
