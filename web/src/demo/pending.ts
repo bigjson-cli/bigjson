@@ -148,8 +148,6 @@ interface Asked {
   isExport?: boolean;
 }
 
-export const anExportRuns = () => new Refusal('busy', 'An export is running.');
-
 export class DemoPending {
   readonly #server: DemoServer;
   readonly #files = new Map<FileId, FileChanges>();
@@ -252,9 +250,10 @@ export class DemoPending {
 
   /**
    * Before all files are closed. `force` says yes to what this tab was asked, and to nothing
-   * else. What it has said yes to is not asked again while it is the same.
+   * else. What it has said yes to is not asked again while it is the same. `false`: the caller has
+   * to ask about the export.
    */
-  mayLeave(tab: DemoTab, force: boolean, isExporting: boolean): void {
+  mayLeave(tab: DemoTab, force: boolean, isExporting: boolean): boolean {
     const asked = this.#asked.get(tab);
     // A yes to a later question is also one to those before it.
     const known = force ? asked : undefined;
@@ -279,9 +278,10 @@ export class DemoPending {
     // Without another question before it, the yes of a page can only be for the export.
     if (isExporting && !(force && (!asked || asked.isExport))) {
       this.#asked.set(tab, { files: revs, saves: all, isExport: true });
-      throw anExportRuns();
+      return false;
     }
     this.#asked.delete(tab);
+    return true;
   }
 
   stopSaves(): void {

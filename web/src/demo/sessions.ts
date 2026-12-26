@@ -16,7 +16,6 @@ import type {
 import type { IndexedContainer } from './fieldindexes.ts';
 import { Refusal } from './handler.ts';
 import { SESSION_INDEX_FILE_BYTES, SESSION_NAME_CHARS, SESSION_UNUSED_AGE } from './limits.ts';
-import { anExportRuns } from './pending.ts';
 import type { DemoServer, DemoTab } from './server.ts';
 
 /** A session that the demo server starts with. */
@@ -503,8 +502,8 @@ export class DemoSessions {
    */
   #leave(force: boolean, tab?: DemoTab): void {
     const { pending } = this.#server;
-    if (tab) pending.mayLeave(tab, force, this.isExporting);
-    else if (this.isExporting && !force) throw anExportRuns();
+    const isAllowed = tab ? pending.mayLeave(tab, force, this.isExporting) : force || !this.isExporting;
+    if (!isAllowed) throw new Refusal('busy', 'An export is running.');
     pending.stopSaves();
     this.isExporting = false;
   }
