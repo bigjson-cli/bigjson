@@ -32,10 +32,10 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 ### 3. `nohup` (`src/server/program.rs`, `src/export/command.rs`, `tests/export_command.rs`)
 
-- [ ] `an_export_survives_its_terminal`: started with `SIGHUP` ignored, then `SIGHUP` → it goes on to its end, code 0. The same start, then `SIGINT` → it stops. A normal start, then `SIGHUP` → it stops, as before
-- [ ] added: `an_ignored_hangup_is_seen` (`program.rs`): lines of `/proc/self/status` with and without the signal, with other signals, without the line
-- [ ] `a_signal_leaves_nothing` leaves `SIGHUP` out when the tests themselves run with it ignored
-- [ ] Commit `fix: let an export go on that ignores the end of its terminal`
+- [x] `an_export_survives_its_terminal`: started with `SIGHUP` ignored, then `SIGHUP` → it goes on to its end, code 0. The same start, then `SIGINT` → it stops. A normal start, then `SIGHUP` → it stops, as before
+- [x] added: `an_ignored_hangup_is_seen` (`program.rs`): lines of `/proc/self/status` with and without the signal, with other signals, without the line
+- [x] `a_signal_leaves_nothing` leaves `SIGHUP` out when the tests themselves run with it ignored
+- [x] Commit `fix: let an export go on that ignores the end of its terminal`
 
 ### 4. The end
 
