@@ -1778,7 +1778,8 @@ mod tests {
             }
             let start = "$.map(n0 => ".len() + before.len();
             let place = Some((start, start + name.len()));
-            let expected = (format!("\"{name}\" is written {}", called.signature), place);
+            let message = queries::function_signature(name, called.signature);
+            let expected = (message.to_string(), place);
             if least > 0 && !first.contains("=>") {
                 assert_eq!(error(&text(0)), expected);
             }
@@ -1812,10 +1813,10 @@ mod tests {
         let all = names.join(",");
         with_a_stack(move || {
             let place = Some((7, 7 + all.len()));
-            let one = "This function takes one name".to_owned();
+            let one = queries::TAKES_ONE_NAME.to_string();
             assert_eq!(error(&format!("$.map(({all})=>1)")), (one, place));
             // A name that comes twice goes before their number.
-            let twice = "This function has the name \"a0Z\" twice".to_owned();
+            let twice = queries::name_twice("a0Z").to_string();
             let place = Some((8 + all.len(), 11 + all.len()));
             assert_eq!(error(&format!("$.map(({all},a0Z)=>1)")), (twice, place));
         });
@@ -1831,7 +1832,7 @@ mod tests {
         (message.into(), span.map(|span| (span.start, span.end)))
     }
 
-    const TOO_DEEP: &str = "This query is nested too deeply";
+    const TOO_DEEP: &Text = &queries::NESTED_TOO_DEEPLY;
 
     #[test]
     fn a_deep_query_fits_the_stack() {
@@ -1870,10 +1871,14 @@ mod tests {
                 drop(query);
                 let start = before.len() + open.len() * (200 - outside);
                 let expected = Some((start + token.start, start + token.end));
-                assert_eq!(error(&text(201)), (TOO_DEEP.to_owned(), expected), "{open}");
+                assert_eq!(
+                    error(&text(201)),
+                    (TOO_DEEP.to_string(), expected),
+                    "{open}"
+                );
                 assert_eq!(
                     error(&text(5_000)),
-                    (TOO_DEEP.to_owned(), expected),
+                    (TOO_DEEP.to_string(), expected),
                     "{open}"
                 );
             }
@@ -1928,7 +1933,7 @@ mod tests {
         let text = |count: usize| format!("$.map(r => [{}])", "/a/.test(r),".repeat(count));
         assert!(compile(&text(QUERY_PATTERNS_MAX)).is_ok());
         let start = "$.map(r => [".len() + 16 * "/a/.test(r),".len();
-        let expected = "This query has more than 16 regular expressions".to_owned();
+        let expected = queries::too_many_patterns(16).to_string();
         assert_eq!(error(&text(17)), (expected, Some((start, start + 3))));
     }
 
@@ -2017,44 +2022,32 @@ mod tests {
     /// the text; `«»` at the end is the end of the text.
     #[test]
     fn errors_that_no_case_shows() {
-        let steps = "Expected .filter(…), .map(…) or .flatMap(…)";
-        let no_function = "Expected a function such as r => r.id";
-        let plain_names = "A function takes plain names, such as r => r.id";
-        let only =
-            "A function can stand only in map, filter, flatMap, some, every, find and reduce";
-        let set = "Nothing can be set in a query. Use == to compare";
-        let kind_of = "Use is(x, \"string\") in place of typeof";
-        let pattern = "A regular expression can stand only in /…/.test(text)";
-        let no_statements = |word: &str| {
-            format!("\"{word}\" is not part of this language: a query has no statements")
-        };
-        let hyphen = |name: &str, path: &str| {
-            format!("Unknown name \"{name}\". Write {path} for a name with a hyphen")
+        let steps = queries::EXPECTED_STEP.as_str();
+        let no_function = queries::EXPECTED_FUNCTION.as_str();
+        let plain_names = queries::PLAIN_NAMES.as_str();
+        let only = queries::FUNCTION_ONLY_IN_METHODS.as_str();
+        let set = queries::NOTHING_IS_SET.as_str();
+        let kind_of = queries::USE_IS_NOT_TYPEOF.as_str();
+        let pattern = queries::PATTERN_ONLY_IN_TEST.as_str();
+        let no_statements = |word: &str| queries::statement(word).to_string();
+        let hyphen = |word: &str, value: &str, name: &str| {
+            queries::unknown_name_hyphen(name, value, word).to_string()
         };
         for (text, message) in [
             // Steps.
-            (
-                "«$line».map(r => r)",
-                "Expected a query such as $.map(r => r.id)",
-            ),
+            ("«$line».map(r => r)", queries::EXPECTED_QUERY.as_str()),
             ("$«?.»map(r => r)", steps),
             ("$.«(»r => r)", steps),
-            (
-                "$.«$»(r => r)",
-                "\"$\" is no step. The steps are filter, map and flatMap, and each works on one record by itself",
-            ),
+            ("$.«$»(r => r)", queries::no_step("$").as_str()),
             (
                 "$.map(r => r)«?.»map(r => r)",
-                "Unexpected \"?.\" after the end of the query",
+                queries::after_the_end("?.").as_str(),
             ),
-            (
-                "$.map(r => r) «=» 1",
-                "Unexpected \"=\" after the end of the query",
-            ),
-            ("$.map«;»", "Unexpected \";\""),
-            ("$.map«|»", "Unexpected \"|\""),
+            ("$.map(r => r) «=» 1", queries::after_the_end("=").as_str()),
+            ("$.map«;»", queries::unexpected(";").as_str()),
+            ("$.map«|»", queries::unexpected("|").as_str()),
             ("$.map «=» r", set),
-            ("$.map «r»", "Missing \"(\""),
+            ("$.map «r»", queries::missing("(").as_str()),
             ("$.map «typeof»", kind_of),
             ("$.map(«»", no_function),
             // Functions.
@@ -2064,21 +2057,21 @@ mod tests {
             ("$.map(«Number».max)", no_function),
             (
                 "$.map(r => «Number.max»)",
-                "Unknown function \"Number.max\". Did you mean \"Number\"?",
+                queries::unknown_function_meant("Number", "Number.max").as_str(),
             ),
-            ("$.map(r => «is.a»)", "Unknown function \"is.a\"."),
+            (
+                "$.map(r => «is.a»)",
+                queries::unknown_function("is.a").as_str(),
+            ),
             ("$.map(r => r.l.map(«async» x => x))", no_function),
             ("$.map(«Number»(1))", no_function),
             ("$.map(«Math».pow)", no_function),
             ("$.map(«...»f)", no_function),
             ("$.map(«typeof» r)", no_function),
-            (
-                "$.map(«is»)",
-                "Write a function here, such as x => Number(x)",
-            ),
+            ("$.map(«is»)", queries::WRITE_A_FUNCTION.as_str()),
             (
                 "$.map(r => r.l.reduce(«Math.max», 0))",
-                "Write a function here, such as x => Number(x)",
+                queries::WRITE_A_FUNCTION.as_str(),
             ),
             ("$.map(r => r.l.map(«=» 1))", no_function),
             ("$.map(«$» => 1)", plain_names),
@@ -2088,78 +2081,111 @@ mod tests {
             ("$.map((r, «if») => 1)", &no_statements("if")),
             (
                 "$.map(r => r.l.reduce((«a, b, c, d») => a))",
-                "This function takes two or three names: the result so far, the item and its position",
+                queries::TAKES_RESULT_NAMES.as_str(),
             ),
             ("$.map(r => («)» => 1)", only),
             ("$.map(r => 1 + «x» => x)", only),
             (
                 "$.map(r => «{»a} => 1)",
-                "Put ( ) around the object: r => ({ … })",
+                queries::OBJECT_NEEDS_PARENTHESES.as_str(),
             ),
             ("$.map(r => Number(«x» => x))", only),
             // Operators.
             (
                 "$.map(r => 1 < 2 «in» r)",
-                "Put ( ) around one of the comparisons",
+                queries::COMPARISONS_NEED_PARENTHESES.as_str(),
             ),
             (
                 "$.map(r => r || r && r «??» r)",
-                "Put ( ) around \"??\" or around \"&&\"",
+                queries::else_needs_parentheses("&&").as_str(),
             ),
-            ("$.map(r => r.a -«»", "Expected a value after \"-\""),
-            ("$.map(r => «in» r)", "Expected a value after \"=>\""),
+            (
+                "$.map(r => r.a -«»",
+                queries::expected_value_after("-").as_str(),
+            ),
+            (
+                "$.map(r => «in» r)",
+                queries::expected_value_after("=>").as_str(),
+            ),
             ("$.map(r => r.a «--» r.b)", set),
             ("$.map(r => «=» 1)", set),
             ("$.map(r => r ? 1 «=» 2)", set),
-            ("$.map(r => r«.»= 1)", "Expected a name after \".\""),
-            ("$.map(r => [1 «|» 2])", "Unexpected \"|\""),
-            ("$.map(r => r.a + «;»)", "Unexpected \";\""),
+            ("$.map(r => r«.»= 1)", queries::EXPECTED_NAME.as_str()),
+            ("$.map(r => [1 «|» 2])", queries::unexpected("|").as_str()),
+            ("$.map(r => r.a + «;»)", queries::unexpected(";").as_str()),
             ("$.map(r => (r.a «typeof»))", kind_of),
             ("$.map(r => `${r «instanceof» Array}`)", kind_of),
-            ("$.map(r => r.a «if» r.b)", "Missing \")\""),
-            ("$.map(r => r.a ? «:» 1)", "Expected a value after \"?\""),
+            ("$.map(r => r.a «if» r.b)", queries::missing(")").as_str()),
+            (
+                "$.map(r => r.a ? «:» 1)",
+                queries::expected_value_after("?").as_str(),
+            ),
             // Members and methods.
-            ("$.map(r => r«?.»(1))", "Expected a name after \".\""),
-            ("$.map(r => r«.»[0])", "Expected a name after \".\""),
-            ("$.map(r => r[«»", "Expected a value after \"[\""),
-            ("$.map(r => r[0«)»)", "Missing \"]\""),
+            ("$.map(r => r«?.»(1))", queries::EXPECTED_NAME.as_str()),
+            ("$.map(r => r«.»[0])", queries::EXPECTED_NAME.as_str()),
+            (
+                "$.map(r => r[«»",
+                queries::expected_value_after("[").as_str(),
+            ),
+            ("$.map(r => r[0«)»)", queries::missing("]").as_str()),
             // Texts and patterns.
-            ("$.map(r => `${r«:»1}`)", "Missing \"}\""),
+            ("$.map(r => `${r«:»1}`)", queries::missing("}").as_str()),
             ("$.map(r => «/a/i»)", pattern),
             ("$.map(r => «/a/»?.test(r))", pattern),
             ("$.map(r => «/a/».exec(r))", pattern),
             ("$.map(r => «/a/».test)", pattern),
             (
                 "$.map(r => /a/.«test»(r, 1))",
-                "\"test\" is written /…/.test(s)",
+                queries::TEST_IS_WRITTEN.as_str(),
             ),
             // Lists and objects.
-            ("$.map(r => [...«]»)", "Expected a value after \"...\""),
-            ("$.map(r => [«»", "Expected a value after \"[\""),
-            ("$.map(r => ({a: «}»))", "Expected a value after \":\""),
+            (
+                "$.map(r => [...«]»)",
+                queries::expected_value_after("...").as_str(),
+            ),
+            (
+                "$.map(r => [«»",
+                queries::expected_value_after("[").as_str(),
+            ),
+            (
+                "$.map(r => ({a: «}»))",
+                queries::expected_value_after(":").as_str(),
+            ),
             ("$.map(r => ({a «=» 1}))", set),
             ("$.map(r => ({«=» 1}))", set),
-            ("$.map(r => ({a«(»b) {}}))", "Missing \":\""),
-            ("$.map(r => ({«x»}))", "Unknown name \"x\"."),
+            ("$.map(r => ({a«(»b) {}}))", queries::missing(":").as_str()),
+            ("$.map(r => ({«x»}))", queries::unknown_name("x").as_str()),
             (
                 "$.map(r => ({«$foo»}))",
-                "Unknown field \"$foo\". Use $line, $key, $bytes",
+                queries::unknown_field("$line, $key, $bytes", "$foo").as_str(),
             ),
-            ("$.map(r => ({\"$line\"«}»))", "Missing \":\""),
-            ("$.map(r => ({let«,» r}))", "Missing \":\""),
-            ("$.map(r => ({a: 1«»", "Missing \"}\""),
-            ("$.map(r => ({«/a/»: 1}))", "Unexpected \"/a/\""),
+            (
+                "$.map(r => ({\"$line\"«}»))",
+                queries::missing(":").as_str(),
+            ),
+            ("$.map(r => ({let«,» r}))", queries::missing(":").as_str()),
+            ("$.map(r => ({a: 1«»", queries::missing("}").as_str()),
+            (
+                "$.map(r => ({«/a/»: 1}))",
+                queries::unexpected("/a/").as_str(),
+            ),
             // Words.
-            ("$.map(r => «r»(1))", "Unknown function \"r\"."),
+            (
+                "$.map(r => «r»(1))",
+                queries::unknown_function("r").as_str(),
+            ),
             (
                 "$.map(r => «$foo»(1))",
-                "Unknown field \"$foo\". Use $line, $key, $bytes",
+                queries::unknown_field("$line, $key, $bytes", "$foo").as_str(),
             ),
-            ("$.map(r => Number«[»0])", "Missing \"(\""),
-            ("$.map(r => «Math»?.floor(1))", "Unknown function \"Math\"."),
+            ("$.map(r => Number«[»0])", queries::missing("(").as_str()),
+            (
+                "$.map(r => «Math»?.floor(1))",
+                queries::unknown_function("Math").as_str(),
+            ),
             (
                 "$.map(r => is(r, «`string`»))",
-                "\"is\" needs a type in quotes, such as \"string\"",
+                queries::IS_NEEDS_TYPE.as_str(),
             ),
             ("$.map(r => is(«x» => 1, 2, 3))", only),
             (
@@ -2172,25 +2198,28 @@ mod tests {
             ),
             (
                 "$.map(r => is([is(r, \"string\")], «\"strin\"»))",
-                "Unknown type \"strin\". Did you mean \"string\"?",
+                queries::unknown_type_meant("string", "strin").as_str(),
             ),
             ("$.map(r => («{a}») => 1)", only),
-            ("$.map(r => r.trim()«(»1))", "Missing \")\""),
+            ("$.map(r => r.trim()«(»1))", queries::missing(")").as_str()),
             // Names with a hyphen.
             (
                 "$.map(r => r.x-«request»-id-2 + 1)",
-                &hyphen("request", "r[\"x-request-id-2\"]"),
+                &hyphen("request", "r", "x-request-id-2"),
             ),
-            ("$.map(r => r.l[0]?.a-«b»)", &hyphen("b", "r.l[0][\"a-b\"]")),
+            ("$.map(r => r.l[0]?.a-«b»)", &hyphen("b", "r.l[0]", "a-b")),
             (
                 "$.map(r => (r.a)\n .b-«c» -d)",
-                &hyphen("c", "(r.a)\n [\"b-c\"]"),
+                &hyphen("c", "(r.a)\n ", "b-c"),
             ),
-            ("$.map(r => r.trim()-«b»)", "Unknown name \"b\"."),
-            ("$.map(r => r.a-«b»-1.5)", &hyphen("b", "r[\"a-b-1\"]")),
-            ("$.map(r => r .a-«b»- 1)", &hyphen("b", "r [\"a-b\"]")),
-            ("$.map(r => r-«b»)", "Unknown name \"b\"."),
-            ("$.map(r => r.a- «b»)", "Unknown name \"b\"."),
+            (
+                "$.map(r => r.trim()-«b»)",
+                queries::unknown_name("b").as_str(),
+            ),
+            ("$.map(r => r.a-«b»-1.5)", &hyphen("b", "r", "a-b-1")),
+            ("$.map(r => r .a-«b»- 1)", &hyphen("b", "r ", "a-b")),
+            ("$.map(r => r-«b»)", queries::unknown_name("b").as_str()),
+            ("$.map(r => r.a- «b»)", queries::unknown_name("b").as_str()),
         ] {
             let (before, rest) = text.split_once('«').expect("a place");
             let (inside, after) = rest.split_once('»').expect("its end");
