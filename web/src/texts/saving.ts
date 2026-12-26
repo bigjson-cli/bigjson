@@ -25,5 +25,11 @@ export const onlyRead: Text = /* @__PURE__ */ made(`This file can only be read. 
 /** error: This is the file that you are saving. Choose another name. */
 export const ownName: Text = /* @__PURE__ */ made(`This is the file that you are saving. Choose another name.`);
 
+/** error: {file} is still being written to. What is added after the save is lost if that program keeps the file open. */
+export const stillGrowing = (file: string): Text => made(`${file} is still being written to. What is added after the save is lost if that program keeps the file open.`);
+
+/** error: {file} is open here. Choose another name. */
+export const targetIsOpen = (file: string): Text => made(`${file} is open here. Choose another name.`);
+
 /** error: Saving needs about {needed:bytes}, and {free:bytes} are free */
 export const tooLittleSpace = (free: number, needed: number): Text => made(`Saving needs about ${formatBytes(needed)}, and ${formatBytes(free)} are free`);

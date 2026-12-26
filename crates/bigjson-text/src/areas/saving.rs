@@ -29,5 +29,11 @@ pub static ONLY_READ: Text = Text::fixed("This file can only be read. Use Save a
 /// error: This is the file that you are saving. Choose another name.
 pub static OWN_NAME: Text = Text::fixed("This is the file that you are saving. Choose another name.");
 
+/// error: {file} is still being written to. What is added after the save is lost if that program keeps the file open.
+pub fn still_growing(file: impl Display) -> Text { Text::made(format!("{file} is still being written to. What is added after the save is lost if that program keeps the file open.")) }
+
+/// error: {file} is open here. Choose another name.
+pub fn target_is_open(file: impl Display) -> Text { Text::made(format!("{file} is open here. Choose another name.")) }
+
 /// error: Saving needs about {needed:bytes}, and {free:bytes} are free
 pub fn too_little_space(free: u64, needed: u64) -> Text { let free = format::bytes(free); let needed = format::bytes(needed); Text::made(format!("Saving needs about {needed}, and {free} are free")) }

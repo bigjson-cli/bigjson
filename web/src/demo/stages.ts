@@ -90,6 +90,15 @@ export class DemoStages {
     return { ...answer, stages: [...answer.stages] };
   }
 
+  /** The file was saved: each tree goes along with its list. */
+  followSave(file: FileId, follow: (container: ContainerPath) => ContainerPath | null): void {
+    const trees = [...(this.#files.get(file) ?? [])].flatMap(([key, tree]): [string, Tree][] => {
+      const container = follow(JSON.parse(key) as ContainerPath);
+      return container ? [[keyOf(container), tree]] : [];
+    });
+    this.#files.set(file, new Map(trees));
+  }
+
   forget(file: FileId): void {
     this.#files.delete(file);
   }

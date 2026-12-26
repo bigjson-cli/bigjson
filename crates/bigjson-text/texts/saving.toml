@@ -10,6 +10,18 @@ kind = "error"
 code = "locked"
 text = "Another program has this file open"
 
+[still_growing]
+kind = "error"
+code = "busy"
+where = "a save of a file that has grown since it was opened"
+text = "{file} is still being written to. What is added after the save is lost if that program keeps the file open."
+
+[target_is_open]
+kind = "error"
+code = "write_failed"
+where = "Save as onto another open file"
+text = "{file} is open here. Choose another name."
+
 [has_names]
 kind = "error"
 code = "cannot_replace"

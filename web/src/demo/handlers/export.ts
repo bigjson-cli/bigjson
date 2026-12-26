@@ -1,8 +1,10 @@
 // `export` and `export.preview`. Nothing is written in truth: an export only counts.
 import type { ExportAnswer, ExportPreviewAnswer, PreviewEnd } from '../../protocol/index.ts';
-import { type DemoRecord, wholeText } from '../containers.ts';
+import { wholeText } from '../containers.ts';
 import { type Call, type Handlers, Refusal } from '../handler.ts';
+import type { Index } from '../indexing.ts';
 import { PREVIEW_OUTPUTS, PREVIEW_RECORDS, PREVIEW_TEXT_BYTES } from '../limits.ts';
+import type { DemoRow, DemoRows } from '../overlay.ts';
 import { matches } from '../passes.ts';
 import { queryFromFields } from '../queries/analysis.ts';
 import { QueryError } from '../queries/lexer.ts';
@@ -22,7 +24,7 @@ const WORK_MS = 50;
 
 /** What becomes of the records. */
 interface Plan {
-  outcomeOf(record: DemoRecord, number: number): Outcome;
+  outcomeOf(row: DemoRow): Outcome;
   /** The text of an export with these outputs. */
   textOf(outputs: readonly string[]): string;
   /** The records are written as they are: there is no query, and no table. */
@@ -38,20 +40,22 @@ const needsFields = (settings: ExportSettings): boolean => isTable(settings) && 
 function planOf(settings: ExportSettings): Plan {
   const isPlain = hasNoQuery(settings) && !isTable(settings);
   const { outputsOf, textOf } = refusing(() => openExport(settings));
-  const outcomeOf = (record: DemoRecord, number: number): Outcome => {
+  const outcomeOf = ({ record, key: place }: DemoRow): Outcome => {
     const { key, valid } = record;
+    // A new record has no number until it is saved.
+    const number = typeof place === 'number' ? place + 1 : undefined;
     const text = wholeText(record);
     // As it is, a record is written whatever its size is.
     if (isPlain && settings.format === 'json') return valid === false ? 'broken' : [text ?? record.text];
     if (text === null) return isPlain ? [record.text] : 'failed';
-    return outputsOf({ text, number, ...(key !== undefined && { key }) });
+    return outputsOf({ text, ...(number !== undefined && { number }), ...(key !== undefined && { key }) });
   };
   return { outcomeOf, textOf, isPlain };
 }
 
 /** The plan of a table without a query, from the records that are known. */
-function planFromFields({ container }: DemoView, records: number, settings: ExportSettings): Plan {
-  return planOf({ ...settings, query: refusing(() => queryFromFields(profileOf(container, records))) });
+function planFromFields({ rows, rev }: Source, records: number, settings: ExportSettings): Plan {
+  return planOf({ ...settings, query: refusing(() => queryFromFields(profileOf(rows, rev, records))) });
 }
 
 function refusing<T>(work: () => T): T {
@@ -65,6 +69,21 @@ function refusing<T>(work: () => T): T {
 
 // ------------------------------------------------------------------- the records
 
+/** What is written: the records as they looked when it began. A save does not touch them. */
+interface Source {
+  rows: DemoRows;
+  rev: number;
+  index: Index;
+  filter: DemoView['filter'];
+}
+
+const sourceOf = (server: DemoServer, { file, path, container, filter }: DemoView): Source => {
+  // One that is gone is refused.
+  server.pending.rowsThere(file, path);
+  const rows = server.pending.copyOf(file, path);
+  return { rows, rev: file.rev, index: server.index(file, path, container), filter };
+};
+
 /**
  * Shows the records of a view, in their order, until `see` says no. `isMatch` is `null` for a
  * record that the filter cannot test. It tests all of them itself, so it needs no count.
@@ -72,12 +91,12 @@ function refusing<T>(work: () => T): T {
  * @param ends  resolves when there is no more time. With it the first records come at once
  */
 async function walk(
-  { file, path, container, filter }: DemoView,
+  { rows, index, filter }: Source,
   { server, signal }: Call,
-  see: (record: DemoRecord, number: number, isMatch: true | null) => boolean,
+  see: (row: DemoRow, isMatch: true | null) => boolean,
   ends?: Promise<void>,
 ): Promise<'all' | 'stopped' | 'time'> {
-  const index = server.index(file, path, container);
+  const { container } = rows;
   let isOver = false;
   const over = ends?.then(() => {
     isOver = true;
@@ -92,6 +111,14 @@ async function walk(
 
   let toTest = ends ? server.pace.recordsAtOnce : 0;
   let begun = performance.now();
+  /** Those that are marked deleted do not leave the file. */
+  const show = (row: DemoRow | null): boolean => {
+    if (!row || row.state === 'deleted') return true;
+    const isMatch = filter ? matches(filter, row) : true;
+    return isMatch === false || see(row, isMatch);
+  };
+  const showNews = (at: number) => rows.newsAfter(at).every((id) => show(rows.newRow(id)));
+  if (!showNews(-1)) return 'stopped';
   for (let at = 0; !index.done || at < container.count; ) {
     const isKnown = at < index.records;
     if (!isKnown || toTest === 0) {
@@ -103,11 +130,9 @@ async function walk(
       begun = performance.now();
     }
     for (const last = Math.min(at + toTest, index.records); at < last; ) {
-      const record = container.record(at);
-      const isMatch = filter ? matches(filter, record, at) : true;
+      if (!show(rows.at(at)) || !showNews(at)) return 'stopped';
       at += 1;
       toTest -= 1;
-      if (isMatch !== false && !see(record, at, isMatch)) return 'stopped';
       if (performance.now() - begun > WORK_MS) break;
     }
   }
@@ -169,7 +194,7 @@ class Shown {
 export default {
   export: async ({ view: id, path, overwrite = false, ...settings }, call): Promise<ExportAnswer> => {
     const { server, tab, signal } = call;
-    const view = tab.view(id);
+    const source = sourceOf(server, tab.view(id));
     let plan = needsFields(settings) ? null : planOf(settings);
     const paths = written.get(server) ?? new Set();
     written.set(server, paths);
@@ -182,22 +207,22 @@ export default {
     }
     if (!plan) {
       // The columns are those of the best sample.
-      const index = server.index(view.file, view.path, view.container);
+      const { index } = source;
       while (!index.done) await index.next(signal);
-      plan = planFromFields(view, index.records, settings);
+      plan = planFromFields(source, index.records, settings);
     }
 
     const { outcomeOf } = plan;
     let [records, skipped, failed] = [0, 0, 0];
     let firstFailed: number | undefined;
-    await walk(view, call, (record, number, isMatch) => {
+    await walk(source, call, (row, isMatch) => {
       // The filter cannot test it for its size, so nobody knows whether it belongs there.
-      const outcome = isMatch ? outcomeOf(record, number) : 'failed';
+      const outcome = isMatch ? outcomeOf(row) : 'failed';
       if (outcome === 'broken') skipped += 1;
       else if (outcome !== 'failed') records += outcome.length;
       else {
         failed += 1;
-        firstFailed ??= number;
+        if (typeof row.key === 'number') firstFailed ??= row.key + 1;
       }
       return true;
     });
@@ -210,20 +235,20 @@ export default {
   // A newer one ends the older ones of its tab: `DemoTab.receive`.
   'export.preview': async ({ view: id, ...settings }, call): Promise<ExportPreviewAnswer> => {
     const { server, tab, signal } = call;
-    const view = tab.view(id);
+    const source = sourceOf(server, tab.view(id));
     const ends = server.previewEnds();
     let [looked, skipped, failed] = [0, 0, 0];
     let plan: Plan;
     if (needsFields(settings)) {
       // The fields that are known now. An export waits for all records.
-      const index = server.index(view.file, view.path, view.container);
+      const { index } = source;
       let isOver = false;
       const over = ends.then(() => {
         isOver = true;
       });
       while (!index.done && index.records === 0 && !isOver) await Promise.race([index.next(signal), over]);
       if (isOver) return { text: '', outputs: 0, looked, skipped, failed, end: 'time' };
-      plan = planFromFields(view, index.records, settings);
+      plan = planFromFields(source, index.records, settings);
     } else {
       plan = planOf(settings);
     }
@@ -231,9 +256,9 @@ export default {
     const { outcomeOf } = plan;
     const shown = new Shown(settings.format, plan);
     const end = await walk(
-      view,
+      source,
       call,
-      (record, number, isMatch) => {
+      (row, isMatch) => {
         if (isMatch === null) {
           // As an export counts it. It is none of the records of the view.
           if (looked < PREVIEW_RECORDS) failed += 1;
@@ -242,7 +267,7 @@ export default {
         // One more than are looked at: so it is known whether these are all.
         if (looked === PREVIEW_RECORDS || shown.isFull) return false;
         looked += 1;
-        const outcome = outcomeOf(record, number);
+        const outcome = outcomeOf(row);
         if (outcome === 'broken') skipped += 1;
         else if (outcome === 'failed') failed += 1;
         else shown.add(outcome);

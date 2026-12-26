@@ -14,9 +14,11 @@ export default {
     return {};
   },
 
-  // The sample files never change: only the views go, and all indexes begin again.
-  'index.rebuild': ({ file: id }, { server, afterAnswer }) => {
+  // The file is as it was: only the views and the changes go, and all indexes begin again.
+  'index.rebuild': ({ file: id, drop }, { server, afterAnswer }) => {
     const file = server.file(id);
+    server.fields.needSession();
+    server.pending.mayBeDropped(file, drop);
     server.fields.startAgain(file);
     server.readAgain(file);
     afterAnswer(() => {

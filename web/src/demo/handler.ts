@@ -29,6 +29,9 @@ export type Handler<O extends Op> = (fields: Fields<O>, call: Call) => Answers[O
 /** The default export of a file in `handlers/`. */
 export type Handlers = { readonly [O in Op]?: Handler<O> };
 
+/** The reason of `Call.signal` when the tab is gone, and nobody has stopped the request. */
+export const TAB_CLOSED = Symbol('closed');
+
 /** Thrown by a handler: the request is answered by the event `error`. */
 export class Refusal extends Error {
   readonly code: ErrorCode;

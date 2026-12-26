@@ -1,7 +1,6 @@
 import type { Handlers } from '../handler.ts';
 import { complete, parse, QueryError, tokenize } from '../query.ts';
 import { profileOf } from './query.ts';
-import { follow } from './view.ts';
 
 function errorOf(text: string) {
   try {
@@ -18,9 +17,10 @@ export default {
   // A newer one ends the older ones of its tab: `DemoTab.receive`.
   analyze: ({ file: id, container: path, text, cursor }, { server }) => {
     const file = server.file(id);
-    const container = follow(file.root, path);
+    const rows = server.pending.rowsThere(file, path);
+    const { container } = rows;
     const { records } = server.index(file, path, container);
-    const known = { ...profileOf(container, records), kind: container.kind };
+    const known = { ...profileOf(rows, file.rev, records), kind: container.kind };
     const tokens = tokenize(text).map(({ start, end, type }) => ({ start, end, type }));
     return {
       tokens,
