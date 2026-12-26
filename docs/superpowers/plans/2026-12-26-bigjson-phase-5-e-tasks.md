@@ -110,5 +110,5 @@ The records of `benches/cond.rs`: criterion's own numbers differ by up to 20 in 
   What was merged from `main` after that commit changes nothing in `src/scan/`, `src/doc/` or `fuzz/`. An input of the fuzzer has at most 4,096 bytes and never reaches the border of a piece: the tests in `doc/stream.rs` and `doc/value.rs` do.
 - [x] each guard taken out once, 17 in all: a test fails for each
 - [x] `git diff` shows no change in a case, a fixture or an expectation: what the branch takes away is the stub of the bench and five lines of code and comments outside of the tests
-- [ ] all checks, merge of `origin/main`, checks again
+- [x] all checks, merge of `origin/main`, checks again
 - [ ] push once, report
