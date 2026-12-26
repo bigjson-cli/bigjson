@@ -1,6 +1,16 @@
 // Stages with the real program: step by step through a file, by pointer and by keyboard, in
 // two tabs, over a new start, and in a narrow window (design spec, section 8b).
-import { readFileSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import {
   answered,
@@ -19,7 +29,7 @@ import {
   test,
   zoomIntoOrders,
 } from './page.ts';
-import { generate, large } from './program.ts';
+import { generate, large, type Program } from './program.ts';
 
 /** With all levels, five services, and two broken lines. */
 const events = () => generate('events.jsonl', { records: 2_000 });
@@ -337,7 +347,9 @@ test('a second tab follows', async ({ page, context, run }) => {
   await test.step('delete', async () => {
     await choose(page, stage(page, 'latency_ms > 100'), 'Delete…');
     await expect(shown(other)).toHaveText('level == "info"');
-    await expect(toast(other, 'The stage latency_ms > 100 was deleted in another tab')).toBeVisible();
+    await expect(
+      toast(other, /^The stage \u2068latency_ms > 100\u2069 was deleted in another tab$/),
+    ).toBeVisible();
     await expect(toast(page, 'in another tab')).toHaveCount(0);
     const left = [
       await countOf(stage(page, 'level == "info"')),
@@ -473,6 +485,128 @@ async function zoomIntoOrdersOf(page: Page): Promise<void> {
   await page.getByRole('menuitem', { name: 'Zoom in' }).click();
   await expect(page.locator('#crumbs button')).toHaveCount(2);
 }
+
+/** Zooms into a member of the document on the screen. */
+async function zoomInto(page: Page, name: string): Promise<void> {
+  await rows(page)
+    .filter({ hasText: `"${name}"` })
+    .locator('.num')
+    .click();
+  await page
+    .getByRole('group', { name: 'Actions for this line' })
+    .getByRole('button', { name: 'More' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Zoom in' }).click();
+  await expect(page.locator('#crumbs button')).toHaveCount(2);
+}
+
+/** How many lists with stages the session `work` has on the disk. */
+const treesOnDisk = (program: Program): number => {
+  const places = (savedSessions(program).get('work')?.view.places ?? []) as { stages?: unknown[] }[];
+  return places.filter(({ stages }) => stages).length;
+};
+
+test('finds the stages for which a message had no room', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('lists.json');
+  const names = Array.from({ length: 9 }, (_, at) => `l${at}`);
+  const text = JSON.stringify(Object.fromEntries(names.map((name) => [name, [1, 2]])));
+  writeFileSync(path, text);
+  const first = await run({ args: IN_SESSION, files: [path] });
+  await openPage(page, first);
+  const lists = names.map((name) => String(text.indexOf(`"${name}"`)));
+  // 1 MiB each, of blanks that take six bytes in a message: nobody types that.
+  await page.evaluate(async (lists) => {
+    const socket = new WebSocket(`ws://${location.host}/ws`);
+    await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }));
+    for (const [id, list] of lists.entries()) {
+      const answered = new Promise<void>((resolve, reject) => {
+        const listen = ({ data }: MessageEvent) => {
+          const { re, ev, message } = JSON.parse(String(data));
+          if (re !== id) return;
+          socket.removeEventListener('message', listen);
+          if (ev) reject(new Error(message));
+          else resolve();
+        };
+        socket.addEventListener('message', listen);
+      });
+      const change = { kind: 'add', text: `. >${'\v'.repeat(1024 * 1024 - 100)}1` };
+      socket.send(JSON.stringify({ id, op: 'stages.change', file: 1, container: [list], change }));
+      await answered;
+    }
+    socket.close();
+  }, lists);
+  // Something that the page saves.
+  await zoomInto(page, 'l0');
+  await expect.poll(() => treesOnDisk(first)).toBe(9);
+  await first.stop();
+
+  const second = await run({ args: IN_SESSION });
+  await page.goto(second.url);
+  await expect(page.locator('#crumbs button')).toHaveCount(2);
+  await expect(stages(page)).toHaveCount(2);
+  // The last ones were left out of `hello`.
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('Backspace');
+  await zoomInto(page, 'l8');
+  await expect(stages(page)).toHaveCount(2);
+  await stages(page).last().click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect
+    .poll(() => {
+      const places = savedSessions(second).get('work')?.view.places as { container: unknown[] }[];
+      return places[0]?.container;
+    })
+    .toEqual([lists[8]]);
+  expect(treesOnDisk(second)).toBe(9);
+  await expect(page.locator('.toast')).toHaveCount(0);
+});
+
+test('comes back to a list that the index has not reached', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('large', 'late.json');
+  mkdirSync(dirname(path), { recursive: true });
+  try {
+    const file = openSync(path, 'w');
+    const items = Buffer.from(`,{"a":"${'x'.repeat(60)}","b":[1,2,3]}`.repeat(10_000));
+    writeSync(file, '{"big":[1');
+    for (let part = 0; part < 700; part++) writeSync(file, items);
+    writeSync(file, '],\n"orders":[{"s":1},{"s":2},{"s":3}]}');
+    closeSync(file);
+    const first = await run({ args: IN_SESSION, files: [path] });
+    await page.goto(first.url);
+    await expect(rows(page).filter({ hasText: '"orders"' })).toBeVisible();
+    await zoomInto(page, 'orders');
+    await narrow(page, 's > 1');
+    await filterBy(page, 's > 2');
+    await expect(rows(page)).toHaveCount(1);
+    await expect
+      .poll(() => JSON.stringify(savedSessions(first).get('work')?.view))
+      .toContain('"filter":"s > 2"');
+    await first.kill();
+    // As if it had been ended before the index was there.
+    const sessions = join(first.data, 'sessions');
+    for (const id of readdirSync(sessions)) {
+      rmSync(join(sessions, id, 'indexes'), { recursive: true, force: true });
+    }
+
+    const second = await run({ args: IN_SESSION });
+    const said: string[] = [];
+    await page.exposeFunction('noteToast', (text: string) => said.push(text));
+    await page.addInitScript(() => {
+      new MutationObserver(() => {
+        const text = document.querySelector('.toast')?.textContent;
+        if (text) (window as unknown as { noteToast(text: string): void }).noteToast(text);
+      }).observe(document, { subtree: true, childList: true, characterData: true });
+    });
+    await page.goto(second.url);
+    await expect(rows(page)).toHaveCount(1);
+    await expect(shown(page)).toHaveText('s > 1');
+    await expect(query(page)).toHaveValue('s > 2');
+    await expect(page.locator('#crumbs button')).toHaveCount(2);
+    expect(said.filter((text) => text.includes('gone'))).toEqual([]);
+  } finally {
+    rmSync(path, { force: true });
+  }
+});
 
 test('exports the stage', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [events()] }));
