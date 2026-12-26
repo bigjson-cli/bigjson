@@ -346,7 +346,7 @@ it('names are text', async () => {
     completions: [all],
   });
   await until(isListed, 'the list');
-  expect(message()).toBe(`Unexpected "${HTML}" (line 1, column 1)`);
+  expect(message()).toBe(filterBar.atLineColumn(1, 1, `Unexpected "${HTML}"`));
   expect(list().querySelector('.text')?.textContent).toBe(HTML);
   expect(document.querySelector('img')).toBeNull();
 });
@@ -396,7 +396,8 @@ it('a long message is cut, and shows no control characters', () => {
   const { field, message } = open('$\n$');
   field.refuse(`Unexpected "\u0007\u001b[31m\u202e\n${'x'.repeat(256 * 1024)}"`, { start: 2, end: 3 });
   expect(message()?.length).toBeLessThan(340);
-  expect(message()).toMatch(/^Unexpected "\ufffd\ufffd\[31m\ufffd\ufffdx+… \(line 2, column 1\)$/);
+  expect(message()).toMatch(/^Unexpected "\ufffd\ufffd\[31m\ufffd\ufffdx+…/);
+  expect(message()?.endsWith(`…${filterBar.atLineColumn(1, 2, '')}`)).toBe(true);
 });
 
 it('it grows with its text', () => {
