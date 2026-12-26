@@ -8,6 +8,9 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// error: The connection was lost during the copy
+pub static CONNECTION_LOST: Text = Text::fixed("The connection was lost during the copy");
+
 /// error: The file could not be copied: {error:system}
 pub fn copy_failed(error: impl Display) -> Text { Text::made(format!("The file could not be copied: {error}")) }
 
@@ -31,3 +34,6 @@ pub static NO_SPACE_FOR_FILE: Text = Text::fixed("There is not enough space to c
 
 /// error: Another session was opened during the copy. Drop the file again.
 pub static OTHER_SESSION: Text = Text::fixed("Another session was opened during the copy. Drop the file again.");
+
+/// error: The copy was stopped, because nothing more of the file came
+pub static STALLED: Text = Text::fixed("The copy was stopped, because nothing more of the file came");

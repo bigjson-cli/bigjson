@@ -45,7 +45,6 @@
 10 crates/bigjson/src/server/download.rs
 8 crates/bigjson/src/server/http.rs
 20 crates/bigjson/src/server/program.rs
-6 crates/bigjson/src/server/upload.rs
 4 crates/bigjson/src/server/work.rs
 4 crates/bigjson/src/session/chain.rs
 2 crates/bigjson/src/session/export.rs

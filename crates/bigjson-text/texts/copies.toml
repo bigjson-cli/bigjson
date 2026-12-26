@@ -38,3 +38,13 @@ text = "The file could not be copied: {error:system}"
 [folder_left_alone]
 kind = "reason"
 text = "the folder for copies is a link or a file, so it is left alone"
+
+[stalled]
+kind = "error"
+code = "upload"
+text = "The copy was stopped, because nothing more of the file came"
+
+[connection_lost]
+kind = "error"
+code = "upload"
+text = "The connection was lost during the copy"

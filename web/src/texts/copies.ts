@@ -3,6 +3,9 @@
 
 import { made, type Text } from '../text.ts';
 
+/** error: The connection was lost during the copy */
+export const connectionLost: Text = /* @__PURE__ */ made(`The connection was lost during the copy`);
+
 /** error: The file could not be copied: {error:system} */
 export const copyFailed = (error: string): Text => made(`The file could not be copied: ${error}`);
 
@@ -26,3 +29,6 @@ export const noSpaceForFile: Text = /* @__PURE__ */ made(`There is not enough sp
 
 /** error: Another session was opened during the copy. Drop the file again. */
 export const otherSession: Text = /* @__PURE__ */ made(`Another session was opened during the copy. Drop the file again.`);
+
+/** error: The copy was stopped, because nothing more of the file came */
+export const stalled: Text = /* @__PURE__ */ made(`The copy was stopped, because nothing more of the file came`);
