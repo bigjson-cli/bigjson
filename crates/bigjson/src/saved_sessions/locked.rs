@@ -1,5 +1,6 @@
 //! A session that is open here.
 
+use bigjson_text::sessions;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -164,7 +165,7 @@ impl Locked {
     pub fn copies(&self) -> Result<PathBuf, Failure> {
         let copies = self.inner.folder.join(COPIES);
         if is_something_else(&copies) {
-            return Err(not_saved(&"its folder for copies is a link or a file"));
+            return Err(not_saved(&sessions::COPIES_IS_NO_FOLDER));
         }
         let made = self.inner.settings.disk.make_folder(&copies);
         made.map_err(|error| not_saved(&error))?;

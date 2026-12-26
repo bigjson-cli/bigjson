@@ -9,6 +9,9 @@ export const anObject: Text = /* @__PURE__ */ made(`an object`);
 /** error: The session {name} cannot be read: {reason:text} */
 export const cannotBeRead = (name: string, reason: Text): Text => made(`The session ${name} cannot be read: ${reason}`);
 
+/** reason: its folder for copies is a link or a file */
+export const copiesIsNoFolder: Text = /* @__PURE__ */ made(`its folder for copies is a link or a file`);
+
 /** reason: the field {name} is missing */
 export const fieldMissing = (name: string): Text => made(`the field ${name} is missing`);
 

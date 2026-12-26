@@ -14,6 +14,9 @@ pub static AN_OBJECT: Text = Text::fixed("an object");
 /// error: The session {name} cannot be read: {reason:text}
 pub fn cannot_be_read(name: impl Display, reason: &Text) -> Text { Text::made(format!("The session {name} cannot be read: {reason}")) }
 
+/// reason: its folder for copies is a link or a file
+pub static COPIES_IS_NO_FOLDER: Text = Text::fixed("its folder for copies is a link or a file");
+
 /// reason: the field {name} is missing
 pub fn field_missing(name: impl Display) -> Text { Text::made(format!("the field {name} is missing")) }
 

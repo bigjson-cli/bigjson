@@ -89,3 +89,7 @@ text = "an object"
 [field_twice]
 kind = "reason"
 text = "a field is there twice"
+
+[copies_is_no_folder]
+kind = "reason"
+text = "its folder for copies is a link or a file"
