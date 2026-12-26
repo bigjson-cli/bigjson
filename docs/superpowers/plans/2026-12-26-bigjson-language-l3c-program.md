@@ -31,4 +31,4 @@ tests pass unchanged, then the tests name the messages.
       `the package has the texts of its launcher`
 - [x] 11. `not-moved.txt`, `old.txt`, `moved.mjs`
 - [x] 12. The proof that no word changed: the core's strings and the program's answers
-- [ ] 13. Merge `origin/main`, all checks, one push
+- [x] 13. Merge `origin/main`, all checks, one push
