@@ -1465,15 +1465,23 @@ fn a_preview_leaves_out_what_an_export_leaves_out() {
     text.extend(b"\"".iter().chain(&vec![b'x'; 65 * MIB as usize]));
     text.extend(b"\"\n[3]");
     let container = lines(text);
-    let first_of = |kind, frame: Frame| {
-        let found = first(&*container, &AsIs(kind), &frame, PLENTY);
-        assert_eq!((found.looked, found.is_all), (4, true));
-        (found.text, found.outputs, found.skipped, found.failed)
+    let first_of = |kind, frame: Frame, most| {
+        let found = first(&*container, &AsIs(kind), &frame, most);
+        (
+            found.text,
+            found.outputs,
+            found.looked,
+            found.skipped,
+            found.failed,
+        )
     };
-    let of_json = first_of(FileKind::Json, of_json());
-    assert_eq!(of_json, ("[\n[1],\n[3]".to_owned(), 2, 1, 1));
-    let of_lines_ = first_of(FileKind::Jsonl, of_lines());
-    assert_eq!(of_lines_, ("[1]\n[2\n[3]\n".to_owned(), 3, 0, 1));
+    // A record that is too large to be read as a whole is shown as far as there is room.
+    let begun = format!("\"{}…", "x".repeat(8));
+    let few = |bytes| First { bytes, ..PLENTY };
+    let of_json = first_of(FileKind::Json, of_json(), few(19));
+    assert_eq!(of_json, (format!("[\n[1],\n{begun}"), 2, 3, 1, 0));
+    let of_lines_ = first_of(FileKind::Jsonl, of_lines(), few(19));
+    assert_eq!(of_lines_, (format!("[1]\n[2\n{begun}"), 3, 3, 0, 0));
 
     // The names of members and the numbers reach the maker.
     let object = document("{\"a\\u0062\": 1, \"c\": [\n2]}");
