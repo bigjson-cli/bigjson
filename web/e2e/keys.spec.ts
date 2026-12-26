@@ -1,12 +1,13 @@
 // Every shortcut of the shortcuts dialog does what the dialog says.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   answered,
   applyTyped,
   count,
   expect,
+  filterBy,
   matches,
   openPage,
   query,
@@ -207,14 +208,16 @@ test('every shortcut', async ({ page, run }) => {
 
   await test.step('Shift → unfolds a record fully', async () => {
     const inside = rows(page).filter({ hasText: /^\s*"sku":/ });
+    // Not the first record: what was once unfolded fully is so again after the next click.
     await press('ArrowDown');
+    await expect(current(page)).toContainText('700001');
     await press('ArrowRight');
-    await expect(rows(page).nth(1)).toContainText('"id": 700000');
+    await expect(rows(page).nth(2)).toContainText('"id": 700001');
     await expect(inside).toHaveCount(0);
     await press('Shift+ArrowRight');
     await expect(inside.first()).toBeVisible();
     await press('ArrowLeft');
-    await expect(rows(page).nth(1)).toContainText('700001');
+    await expect(rows(page).nth(2)).toContainText('700002');
   });
 
   await test.step('Alt click unfolds a record fully', async () => {
@@ -343,6 +346,7 @@ test('every shortcut', async ({ page, run }) => {
     await first.focus();
     await press('Enter');
     await expect(input).toHaveValue(texts[0] ?? '');
+    await matches(page); // only what is applied is added to
     await second.focus();
     await press('Shift+Enter');
     await expect(input).toHaveValue(texts.join(' and '));
@@ -355,4 +359,151 @@ test('every shortcut', async ({ page, run }) => {
     await press('Backspace');
     await expect(page.locator('#crumbs button')).toHaveCount(1);
   });
+});
+
+/** A file of these lines. */
+function linesOf(path: string, lines: string[]): string {
+  writeFileSync(path, lines.map((line) => `${line}\n`).join(''));
+  return path;
+}
+
+test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) => {
+  const long = `{"first":1,"text":"${'x'.repeat(300)}","second":2,"last":3}`;
+  await openPage(page, await run({ files: [linesOf(testInfo.outputPath('wide.jsonl'), [long, '{"a":1}'])] }));
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('ArrowDown');
+  const box = async (at: Locator) => {
+    const found = await at.boundingBox();
+    if (!found) throw new Error('it is not on the page');
+    return { from: found.x, to: found.x + found.width };
+  };
+  const code = record(page, '1').locator('.code');
+  const name = record(page, '1').locator('.k').first();
+  const start = await box(name);
+  // Before the keys the last value is beyond the edge.
+  const last = record(page, '1').locator('.n').last();
+  expect((await box(last)).from).toBeGreaterThan((await box(code)).to);
+  for (const value of ['1', /^"x/, '2', '3']) {
+    await page.keyboard.press('.');
+    await expect(picked(page)).toHaveText([value]);
+    const [seen, edge] = [await box(picked(page)), await box(code)];
+    expect(seen.from).toBeGreaterThanOrEqual(edge.from - 1);
+    if (typeof value === 'string') expect(seen.to).toBeLessThanOrEqual(edge.to);
+  }
+  // The line does not fade out over it.
+  await expect(code).toHaveCSS('mask-image', 'none');
+  // The start of the line is there again when the pick is gone.
+  await page.keyboard.press('ArrowDown');
+  await expect(picked(page)).toHaveCount(0);
+  expect(await box(name)).toEqual(start);
+  await expect(code).not.toHaveCSS('mask-image', 'none');
+});
+
+test('a star keeps the focus', async ({ page, run }) => {
+  await openPage(page, await run({ files: [generate('events.jsonl', { records: 2_000 })] }));
+  const oldest = 'level == "error"';
+  for (const text of [oldest, 'level == "warn"', 'level == "info"']) {
+    await filterBy(page, text);
+    await matches(page);
+  }
+  await page.locator('#filter-history').focus();
+  await page.keyboard.press('Enter');
+  const history = page.getByRole('dialog', { name: 'Recent filters' });
+  // With a star it goes to the top.
+  const row = history.locator('.item-row').filter({ hasText: oldest });
+  const star = row.locator('.star');
+  await expect(history.locator('.item-row').last()).toContainText(oldest);
+  await star.focus();
+  for (const [isOn, place] of [
+    [true, 0],
+    [false, 2],
+  ] as const) {
+    await page.keyboard.press('Space');
+    await expect(star).toHaveAttribute('aria-pressed', String(isOn));
+    await expect(history.locator('.item-row').nth(place)).toContainText(oldest);
+    await expect(star).toBeFocused();
+  }
+});
+
+test('Shift Enter adds with and', async ({ page, run }) => {
+  await openPage(page, await run({ files: [generate('events.jsonl', { records: 2_000 })] }));
+  const input = query(page);
+  const first = 'level == "error"';
+  await filterBy(page, 'level == "info"'); // for the history
+  await matches(page);
+  /** From the same filter each time: the button is pressed, and then an entry of what it opens. */
+  const add = async (opener: Locator, entry: Locator, text: string) => {
+    await filterBy(page, first);
+    await matches(page);
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await entry.focus();
+    await page.keyboard.press('Shift+Enter');
+    await expect(input).toHaveValue(`${first} and ${text}`);
+    await expect(page.locator('.popover')).toHaveCount(0);
+    await expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+  };
+
+  await test.step('in the history', async () => {
+    const entry = page.getByRole('dialog', { name: 'Recent filters' }).locator('button.item');
+    const text = 'level == "info"';
+    await add(page.locator('#filter-history'), entry.filter({ hasText: text }), text);
+  });
+
+  await test.step('in the cheat sheet', async () => {
+    const entry = page.locator('.popover .cheat button.example');
+    const text = 'status != 200';
+    await add(page.locator('#filter-help'), entry.filter({ hasText: text }), text);
+  });
+
+  await test.step('in all suggestions', async () => {
+    const entry = page.locator('.popover .all-suggestions button.example').first();
+    await expect(page.locator('#chips .more')).toBeVisible();
+    await page.locator('#chips .more').click();
+    const text = (await entry.locator('code').textContent()) ?? '';
+    await page.keyboard.press('Escape');
+    await add(page.locator('#chips .more'), entry, text);
+  });
+
+  await test.step('in "Filter by this"', async () => {
+    await filterBy(page, first);
+    await matches(page);
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('.');
+    await expect(picked(page)).toHaveCount(1);
+    const entry = page.locator('.popover.conditions').getByRole('menuitem').first();
+    await page.getByRole('button', { name: 'Filter by this' }).click();
+    const text = (await entry.textContent()) ?? '';
+    await page.keyboard.press('Shift+Enter');
+    await expect(input).toHaveValue(`${first} and ${text}`);
+    await expect(page.locator('#viewport')).toBeFocused();
+  });
+});
+
+test('the drawer keeps the focus on a switch', async ({ page, run }, testInfo) => {
+  for (const name of ['first', 'second']) {
+    const files = [linesOf(testInfo.outputPath(`${name}.jsonl`), [`{"name":"${name}"}`])];
+    await (await run({ args: ['--session', name], files })).stop();
+  }
+  await openPage(page, await run({ args: ['--session', 'first'] }));
+  const drawer = page.locator('#drawer');
+  const list = page.getByRole('dialog', { name: 'Sessions' });
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('i');
+  // The file is small, so there is no field to type into.
+  await expect(drawer.getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.keyboard.press('Shift+S');
+  await expect(list.getByRole('option', { name: /^first/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('option', { name: /^second/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(record(page, '1')).toContainText('"second"');
+  await expect(list).toHaveCount(0);
+  await expect(drawer).toBeHidden();
+  await expect(page.locator('#viewport')).toBeFocused();
+  // The keys of the records work at once.
+  await page.keyboard.press('ArrowDown');
+  await expect(current(page)).toContainText('"second"');
 });
