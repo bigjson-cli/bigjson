@@ -1,0 +1,376 @@
+// The contrast of WCAG AA in both themes, read from the style sheets. No browser.
+import { readdir, readFile } from 'node:fs/promises';
+import { describe, expect, it } from 'vitest';
+
+type Color = [number, number, number];
+interface Rule {
+  file: string;
+  /** The condition of the `@media` around it, or nothing. */
+  media: string;
+  selectors: string[];
+  declarations: Map<string, string>;
+}
+
+const FOLDER = 'src/styles';
+
+/** Every rule of every style sheet with the `@media` around it; the steps of `@keyframes` too. */
+function rulesOf(file: string, css: string, media = ''): Rule[] {
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const found = bare.matchAll(/@media([^{]*)\{((?:[^{}]*\{[^{}]*\})*)\s*\}|([^{};]+)\{([^{}]*)\}/g);
+  return [...found].flatMap(([, condition, inner = '', selector = '', body = '']) => {
+    if (condition !== undefined) return rulesOf(file, inner, condition.trim());
+    const rule: Rule = {
+      file,
+      media,
+      // A comma inside `:is()` or `:has()` does not end a selector.
+      selectors: selector
+        .trim()
+        .split(/,(?![^(]*\))/)
+        .map((one) => one.trim().replace(/\s+/g, ' ')),
+      declarations: new Map(
+        body
+          .split(';')
+          .filter((one) => one.includes(':'))
+          .map((one) => [one.slice(0, one.indexOf(':')).trim(), one.slice(one.indexOf(':') + 1).trim()]),
+      ),
+    };
+    return [rule];
+  });
+}
+
+const names = (await readdir(FOLDER)).filter((name) => name.endsWith('.css'));
+const sheets = await Promise.all(
+  names.map(async (name) => rulesOf(name, await readFile(`${FOLDER}/${name}`, 'utf8'))),
+);
+const rules = sheets.flat();
+
+/** What a selector of one file declares outside `@media`; a later rule wins. */
+function declared(file: string, selector: string): Map<string, string> {
+  return new Map(
+    rules
+      .filter((rule) => rule.file === file && !rule.media && rule.selectors.includes(selector))
+      .flatMap((rule) => [...rule.declarations]),
+  );
+}
+
+const THEMES = ['dark', 'light'] as const;
+type Theme = (typeof THEMES)[number];
+
+function token(theme: Theme, name: string): string {
+  const value = declared('tokens.css', `:root[data-theme="${theme}"]`).get(name);
+  if (value === undefined) throw new Error(`${theme} has no ${name}`);
+  return value;
+}
+
+/** A token over what lies below it: `rgba()` is mixed in sRGB, as browsers do. */
+function over(value: string, below: Color): Color {
+  const hex = /^#([0-9a-f]{6})$/i.exec(value)?.[1];
+  if (hex) return [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as Color;
+  const parts = /^rgba\(([^)]*)\)$/.exec(value)?.[1]?.split(',').map(Number);
+  if (parts?.length !== 4) throw new Error(`not a color: ${value}`);
+  const alpha = parts[3] as number;
+  return below.map((was, at) => (parts[at] as number) * alpha + was * (1 - alpha)) as Color;
+}
+
+/** A token that stands for itself, with nothing below it. */
+const solid = (theme: Theme, name: string) => over(token(theme, name), [0, 0, 0]);
+
+function luminance(color: Color): number {
+  const [r, g, b] = color.map((part) => {
+    const share = part / 255;
+    return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+  }) as Color;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(one: Color, other: Color): number {
+  const [high, low] = [luminance(one), luminance(other)].sort((a, b) => b - a) as [number, number];
+  return (high + 0.05) / (low + 0.05);
+}
+
+const PLAIN = ['--bg', '--bg-raised', '--bg-float', '--bg-hover', '--bg-active', '--bg-input'];
+const TEXTS = [
+  ...['--text', '--text-muted', '--text-faint', '--accent', '--accent-hover', '--focus'],
+  ...['--syn-key', '--syn-string', '--syn-number', '--syn-bool', '--syn-null', '--syn-punct'],
+  ...['--added', '--modified', '--deleted', '--danger', '--warn'],
+];
+
+/** The pairs below `least`, as sentences: an empty list says that all pass. */
+function short(least: number, pairs: [string, Color, Color][]): string[] {
+  return pairs
+    .filter(([, one, other]) => contrast(one, other) < least)
+    .map(([what, one, other]) => `${what}: ${contrast(one, other).toFixed(2)}`);
+}
+
+it('text reaches 4.5 on every background', () => {
+  const pairs = THEMES.flatMap((theme) => {
+    const backgrounds: [string, Color][] = [
+      ...PLAIN.map((name): [string, Color] => [name, solid(theme, name)]),
+      ['a found row', over(token(theme, '--accent-soft'), solid(theme, '--bg'))],
+    ];
+    return [
+      ...TEXTS.flatMap((text) =>
+        backgrounds.map(([name, color]): [string, Color, Color] => [
+          `${theme} ${text} on ${name}`,
+          solid(theme, text),
+          color,
+        ]),
+      ),
+      // The words of a primary button stand on the accent.
+      ...['--accent', '--accent-hover'].map((name): [string, Color, Color] => [
+        `${theme} --accent-fg on ${name}`,
+        solid(theme, '--accent-fg'),
+        solid(theme, name),
+      ]),
+    ];
+  });
+  expect(short(4.5, pairs)).toEqual([]);
+});
+
+describe('a chosen row in a dialog has no faint text', () => {
+  it('muted text passes on it', () => {
+    const pairs = THEMES.flatMap((theme) =>
+      ['--bg-raised', '--bg-float'].map((name): [string, Color, Color] => [
+        `${theme} --text-muted on --accent-soft over ${name}`,
+        solid(theme, '--text-muted'),
+        over(token(theme, '--accent-soft'), solid(theme, name)),
+      ]),
+    );
+    expect(short(4.5, pairs)).toEqual([]);
+  });
+
+  it('every row that is chosen with --accent-soft turns faint into muted', () => {
+    const chosen = rules
+      .filter(
+        (rule) =>
+          rule.declarations.get('background') === 'var(--accent-soft)' &&
+          rule.selectors.some((one) => one.includes('aria-selected')),
+      )
+      .flatMap((rule) => rule.selectors);
+    expect(chosen.length).toBeGreaterThanOrEqual(2);
+    const muted = rules
+      .filter((rule) => rule.declarations.get('--text-faint') === 'var(--text-muted)')
+      .flatMap((rule) => rule.selectors);
+    expect(chosen.filter((one) => !muted.includes(one))).toEqual([]);
+  });
+});
+
+it('marked text is readable', () => {
+  const pairs = THEMES.flatMap((theme) =>
+    ['--bg', '--bg-hover'].map((name): [string, Color, Color] => [
+      `${theme} --text on --mark-bg over ${name}`,
+      solid(theme, '--text'),
+      over(token(theme, '--mark-bg'), solid(theme, name)),
+    ]),
+  );
+  expect(short(4.5, pairs)).toEqual([]);
+  expect(declared('data.css', 'mark').get('color')).toBe('var(--text)');
+});
+
+it('the order of brightness stays', () => {
+  for (const theme of THEMES) {
+    const [text, muted, faint] = ['--text', '--text-muted', '--text-faint'].map((name) =>
+      contrast(solid(theme, name), solid(theme, '--bg')),
+    ) as Color;
+    expect([theme, text > muted, muted > faint]).toEqual([theme, true, true]);
+  }
+});
+
+it('a key in a primary button is as strong as its words', () => {
+  expect(declared('layout.css', '.btn.primary kbd').get('opacity')).toBeUndefined();
+});
+
+describe('rows of a refused filter have one color', () => {
+  const ROWS = ['.viewport.stale .flow', '.viewport.stale .flow :not(mark)'];
+
+  it('every part of them is muted, but for marked text', () => {
+    for (const row of ROWS)
+      expect([row, declared('data.css', row).get('color')]).toEqual([row, 'var(--text-muted)']);
+  });
+
+  it('the rule stands behind the colors that it must win over', () => {
+    const at = (selector: string) =>
+      rules.findIndex((rule) => rule.file === 'data.css' && rule.selectors.includes(selector));
+    expect(at('.viewport.stale .flow :not(mark)')).toBeGreaterThan(at('.row.current .num'));
+  });
+
+  it('neither they nor an old preview are made transparent', () => {
+    const stale = rules.filter((rule) => rule.selectors.some((one) => one.includes('.stale')));
+    expect(stale.filter((rule) => rule.declarations.has('opacity'))).toEqual([]);
+    expect(declared('export.css', '.preview.stale').get('color')).toBe('var(--text-muted)');
+  });
+});
+it('edges of fields and the thumb reach 3', () => {
+  const pairs = THEMES.flatMap((theme) =>
+    ['--border-field', '--scroll-thumb', '--scroll-thumb-hover'].flatMap((edge) =>
+      ['--bg', '--bg-raised', '--bg-float'].map((name): [string, Color, Color] => {
+        const below = solid(theme, name);
+        return [`${theme} ${edge} on ${name}`, over(token(theme, edge), below), below];
+      }),
+    ),
+  );
+  expect(short(3, pairs)).toEqual([]);
+});
+
+it('every field has the edge that can be seen', () => {
+  // What holds or is an `input` or a `textarea` with an edge of its own.
+  const fields = [
+    ['layers.css', '.text-input'],
+    ['layout.css', '.field-search'],
+    ['filter.css', '.query'],
+    ['export.css', '.query-lines'],
+  ] as const;
+  for (const [file, selector] of fields) {
+    const edge = declared(file, selector).get('border');
+    expect([selector, edge]).toEqual([selector, '1px solid var(--border-field)']);
+  }
+});
+
+it('a sentence for screen readers takes no room and is not seen', () => {
+  expect(Object.fromEntries(declared('layout.css', '.said'))).toEqual({
+    position: 'absolute',
+    width: '1px',
+    height: '1px',
+    overflow: 'hidden',
+    'clip-path': 'inset(50%)',
+    'white-space': 'nowrap',
+  });
+});
+
+describe('small targets are 24 pixels large', () => {
+  const size = (file: string, selector: string, name: string) =>
+    Number.parseFloat(declared(file, selector).get(name) ?? '0');
+
+  it('the buttons for the depth', () => {
+    // The group less its two borders is the height of a button, when it has no padding.
+    expect(declared('layout.css', '.stepper').get('padding')).toBe('0');
+    expect(size('layout.css', '.stepper', 'height') - 2).toBeGreaterThanOrEqual(24);
+    expect(size('layout.css', '.stepper button', 'min-width')).toBeGreaterThanOrEqual(24);
+    // The group of this height must fit into the bar of the view.
+    expect(size('layout.css', '.stepper', 'height')).toBeLessThan(size('layout.css', '.toolbar', 'height'));
+  });
+
+  it('the parts of the folder path', () => {
+    // A least width of its own lets a flex item shrink below its words, so it must not shrink.
+    expect(declared('layers.css', '.browser-bar .crumbs button').get('flex')).toBe('none');
+    for (const name of ['min-width', 'min-height']) {
+      expect(size('layers.css', '.browser-bar .crumbs button', name)).toBeGreaterThanOrEqual(24);
+    }
+  });
+});
+
+/** What may be below 1, and why: nothing of it is text that is there to be read. */
+const FADED: Record<string, string> = {
+  'data.css .viewport .flow.waiting': 'placeholder: rows that the next frame replaces',
+  'export.css .query-lines:has(.query-area:disabled)': 'disabled',
+  'layout.css button:disabled': 'disabled',
+  'layers.css from': 'the first moment of a box that fades in',
+  'panels.css .file .row-button': 'hidden until hovered or focused',
+  'stages.css .stage .more': 'hidden until hovered or focused',
+};
+
+it('no text is made transparent', () => {
+  const faded = rules
+    .filter((rule) => {
+      const opacity = rule.declarations.get('opacity');
+      // What is no number, such as `var()`, counts too, and so does the filter that fades.
+      const filtered = rule.declarations.get('filter')?.includes('opacity(') ?? false;
+      return filtered || (opacity !== undefined && !(Number(opacity) >= 1));
+    })
+    .flatMap((rule) => rule.selectors.map((selector) => `${rule.file} ${selector}`));
+  expect(faded.sort()).toEqual(Object.keys(FADED).sort());
+});
+
+/** Colors that are written out on purpose. */
+const WRITTEN_OUT = [
+  // The shade over the page behind a dialog: no text stands on it.
+  'layers.css .dialog::backdrop background: rgba(0, 0, 0, 0.4)',
+];
+
+it('every colour is a token', () => {
+  const written =
+    /^(var\(--[\w-]+\)|color-mix\(in srgb, var\(--[\w-]+\) \d+%, transparent\)|none|transparent|inherit|currentColor)( !important)?$/;
+  // Words take a color that is measured above: an edge or a line is too faint for them.
+  const words = new RegExp(
+    `^(var\\((${[...TEXTS, '--accent-fg'].join('|')})\\)|inherit|transparent)( !important)?$`,
+  );
+  const other = rules
+    .filter((rule) => rule.file !== 'tokens.css')
+    .flatMap((rule) =>
+      ['color', 'background', 'background-color'].flatMap((name) => {
+        const value = rule.declarations.get(name);
+        const allowed = name === 'color' ? words : written;
+        // Where the system sets the colors, its own words are the ones to use.
+        const isSystem = rule.media === '(forced-colors: active)' && value === 'GrayText';
+        return value === undefined || isSystem || allowed.test(value)
+          ? []
+          : [`${rule.file} ${rule.selectors.join(', ')} ${name}: ${value}`];
+      }),
+    );
+  expect(other).toEqual(WRITTEN_OUT);
+});
+
+it('no later rule weakens the edge of a field', () => {
+  // The last part of the selector is the element that the rule is about.
+  const field =
+    /(^|[\s>+~])((input|textarea|select)(?![\w-])[^\s>+~]*|[^\s>+~]*\.(text-input|field-search|query|query-lines)(?![\w-])[^\s>+~]*)$/;
+  const edge = /^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-(color|width|style))?$/;
+  const allowed = ['border: 1px solid var(--border-field)'].concat(
+    ['--border-field', '--focus', '--danger'].map((name) => `border-color: var(${name})`),
+  );
+  const weak = rules.flatMap((rule) =>
+    rule.selectors
+      .filter((selector) => field.test(selector))
+      .flatMap((selector) =>
+        [...rule.declarations]
+          .filter(([name, value]) => edge.test(name) && !allowed.includes(`${name}: ${value}`))
+          .map(([name, value]) => `${rule.file} ${selector} ${name}: ${value}`),
+      ),
+  );
+  expect(weak).toEqual([]);
+});
+
+it('selected text in the filter and the query is readable', () => {
+  // The words of the colored copy, and `--text` of a field that shows its own.
+  const colored = rules
+    .filter((rule) => rule.selectors.some((one) => /\.t-[a-z]+/.test(one)))
+    .flatMap((rule) => /^var\((--[\w-]+)\)$/.exec(rule.declarations.get('color') ?? '')?.[1] ?? []);
+  expect(colored.length).toBeGreaterThanOrEqual(8);
+  const words = [...new Set(['--text', ...colored])];
+  const pairs = (['filter.css .query-input', 'export.css .query-area'] as const).flatMap((field) => {
+    const [file, selector] = field.split(' ') as [string, string];
+    const paint = declared(file, `${selector}::selection`).get('background') ?? '';
+    const share = /^color-mix\(in srgb, var\(--accent\) (\d+)%, transparent\)$/.exec(paint)?.[1];
+    if (share === undefined) throw new Error(`${field} has no selection of the accent`);
+    return THEMES.flatMap((theme) => {
+      // The selection is painted over the copy: it tints the words as it does what is behind them.
+      const [r, g, b] = solid(theme, '--accent');
+      const tint = `rgba(${r}, ${g}, ${b}, ${Number(share) / 100})`;
+      const behind = over(tint, solid(theme, '--bg-input'));
+      return words.map((name): [string, Color, Color] => [
+        `${theme} ${name} selected in ${selector}`,
+        over(tint, solid(theme, name)),
+        behind,
+      ]);
+    });
+  });
+  expect(short(4.5, pairs)).toEqual([]);
+});
+
+it('where the system sets the colors, old rows and an old preview are still told apart', () => {
+  const gray = rules
+    .filter(
+      (rule) => rule.media === '(forced-colors: active)' && rule.declarations.get('color') === 'GrayText',
+    )
+    .flatMap((rule) => rule.selectors.map((selector) => `${rule.file} ${selector}`));
+  expect(gray.sort()).toEqual([
+    'data.css .viewport.stale .flow',
+    'data.css .viewport.stale .flow :not(mark)',
+    'export.css .preview.stale',
+  ]);
+});
+
+it('a choice of a dialog is 24 pixels high', () => {
+  const height = declared('sessions.css', '.form .choices label').get('min-height') ?? '0';
+  expect(Number.parseFloat(height)).toBeGreaterThanOrEqual(24);
+});

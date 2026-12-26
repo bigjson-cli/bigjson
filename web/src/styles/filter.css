@@ -30,7 +30,7 @@
   min-width: 0;
   height: 28px;
   padding-right: 1px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-field);
   border-radius: 5px;
   background: var(--bg-input);
 }
@@ -79,8 +79,9 @@
   color: var(--text-faint);
   opacity: 1;
 }
+/* It is painted over the colored copy: more of it, and the words below 4.5 begin. */
 .query-input::selection {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: transparent;
 }
 .query-input.plain::selection {
@@ -134,10 +135,6 @@
   color: var(--danger);
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-/* The records on screen are not those of the text. */
-.viewport.stale .flow {
-  opacity: 0.6;
 }
 
 /* -------------------------------------------------------------- completion */

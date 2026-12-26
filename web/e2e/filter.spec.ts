@@ -121,7 +121,10 @@ test('finds one match at the end', async ({ page, run }) => {
   const program = await run();
   await page.goto(program.url);
   await openFromDisk(page, path);
-  await expect(record(page, '1')).toBeVisible();
+  // The first record. While the file is indexed, it has no number yet, or an estimate.
+  const first = rows(page).first();
+  await expect(first).toContainText('{"ts":"2026-12-01T00:00:00.');
+  await expect(first.locator('.num')).toHaveText(/^(≈?1)?$/);
   // What was read while opening is taken out again, so that the search takes long.
   dropFromMemory(path);
   await page.evaluate(() => {

@@ -9,6 +9,8 @@ use clap::builder::PossibleValue;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ArgMatches, Args, CommandFactory, Error, FromArgMatches, Parser, ValueEnum};
 
+use bigjson_text::terminal;
+
 use crate::protocol::{ExportFormat, FileKind};
 use crate::saved_sessions::checked_name;
 
@@ -54,8 +56,7 @@ impl Command {
                   See bigjson export --help."
 )]
 pub struct Options {
-    /// Use this port
-    #[arg(short, long)]
+    #[arg(short, long, help = terminal::PORT.as_str())]
     pub port: Option<u16>,
 
     /// Bind this address instead of 127.0.0.1. Anyone on the network who has

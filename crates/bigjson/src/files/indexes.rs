@@ -470,6 +470,8 @@ struct Field {
     is_known: bool,
     share: f64,
     bytes: u64,
+    /// The most chunks that the index had, as far as anybody has looked. Fewer than these
+    /// are a loss: see [`Files::look_for_lost_chunks`].
     chunks: u64,
     built: Option<SystemTime>,
     message: Option<String>,
@@ -539,17 +541,18 @@ impl State {
     }
 
     /// Takes in what lies on the disk. `known` are the chunks of the container, when all
-    /// are known.
+    /// are known. A filter can have met damage just before this, so that there are fewer
+    /// chunks: that is not for this to forget.
     fn take_in(&mut self, list: &[FieldIndex], known: Option<u64>) {
         for field in &mut self.fields {
             let Some(index) = list.iter().find(|index| index.field == field.path) else {
                 if field.state != IndexState::Failed {
-                    (field.bytes, field.chunks, field.built) = (0, 0, None);
+                    (field.bytes, field.built) = (0, None);
                 }
                 continue;
             };
             (field.bytes, field.built) = (index.bytes, index.built);
-            field.chunks = index.chunks;
+            field.chunks = field.chunks.max(index.chunks);
             if let Some(known) = known
                 && field.state != IndexState::Ready
             {
@@ -1262,7 +1265,9 @@ impl Files {
             field.is_known = true;
             // The last chunk of a file of lines is never kept. That of a document is.
             let kept = known.map(|known| known.saturating_sub(u64::from(file.lines.is_some())));
-            let is_whole = kept.is_some_and(|kept| field.chunks >= kept);
+            let now = list.iter().find(|index| index.field == field.path);
+            let now = now.map_or(0, |index| index.chunks);
+            let is_whole = kept.is_some_and(|kept| now >= kept);
             if field.state == IndexState::Building && field.built.is_some() && is_whole {
                 (field.state, field.share) = (IndexState::Ready, 1.0);
             }
@@ -2138,11 +2143,15 @@ pub(crate) fn indexed_chunks(files: &Files, file: FileId, field: &str) -> Option
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read as _;
+
+    use bigjson_core::limits::CHUNK_BYTES;
+
     use super::*;
     use crate::browse::Access;
     use crate::folders::Folders;
     use crate::saved_sessions::SavedSessions;
-    use crate::server::testing::runtime;
+    use crate::server::testing::{PassGate, runtime};
     use crate::server::work::Work;
 
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -2317,6 +2326,97 @@ mod tests {
         drop((first, opened));
         files.stop();
         assert!(!fields.are_open_below(below));
+    }
+
+    fn wait_until(what: &str, is_so: impl Fn() -> bool) {
+        let until = std::time::Instant::now() + PATIENCE;
+        while !is_so() {
+            assert!(std::time::Instant::now() < until, "{what}: not in time");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Writes over all values that lie in the folder of a file.
+    fn damage_values(folder: &IndexFolder) {
+        let entries = |path: &Path| {
+            let entries = std::fs::read_dir(path).expect("a folder");
+            entries.map(|entry| entry.expect("an entry").path())
+        };
+        let containers = entries(folder.path()).filter(|path| is_real_folder(path));
+        for path in containers.flat_map(|container| entries(&container)) {
+            let name = path.file_name().expect("a name").to_string_lossy();
+            if name.ends_with(".data") && !name.starts_with("records") {
+                let bytes = std::fs::metadata(&path).expect("a file").len();
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .expect("it opens");
+                std::io::copy(&mut std::io::repeat(b'!').take(bytes), &mut file)
+                    .expect("it is written");
+            }
+        }
+    }
+
+    /// A filter meets a damaged chunk, and before it ends, the look at a build that still
+    /// runs asks how many chunks there are. The loss is seen all the same.
+    #[test]
+    fn a_look_at_a_build_hides_no_lost_chunk() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let gate = PassGate::new();
+        let hooks = Hooks {
+            pass_gate: Some(gate.clone()),
+            ..any_size()
+        };
+        let line = format!("{{\"a\":1,\"b\":2,\"pad\":\"{}\"}}\n", "-".repeat(1000));
+        let chunk = usize::try_from(CHUNK_BYTES).expect("it is small");
+        // Two chunks are kept, and the last one is not.
+        let (_folder, files, file) = in_session(hooks, &line.repeat(3 * chunk / line.len()));
+        gate.let_through(2);
+        create(&files, &file, &["a"]);
+        wait_for(&file, &[("a", IndexState::Ready)]);
+        let indexed = file.indexed(&ContainerPath(Vec::new())).expect("a file");
+        let opened = lock(&indexed.state).opened.clone().expect("it is open");
+        let chunks = |field: &str| indexed_chunks(&files, file.id(), field);
+        assert_eq!(chunks("a"), Some(2));
+        damage_values(&opened.folder);
+
+        // The pass for both fields is done with one chunk, and stays at the gate with the
+        // other one.
+        create(&files, &file, &["b"]);
+        gate.let_through(1);
+        wait_until("the end of a chunk", || {
+            let state = lock(&indexed.state);
+            // The pass of before is done with all.
+            let run = state.run.as_ref().filter(|_| !state.is_stale);
+            run.is_some_and(|run| run.filtered.count().checked > 0)
+        });
+        assert_eq!((chunks("a"), chunks("b")), (Some(2), Some(1)));
+
+        // The filter comes to the chunk that the pass is done with, and has not ended yet.
+        let condition = |text| bigjson_core::cond::compile(text).expect("it compiles");
+        let (of_a, of_b) = (condition("a == 1"), condition("b == 2"));
+        let container = file.root.job().container();
+        let answers = |condition: &Condition, chunk: u64| {
+            let chunk = container.chunk(chunk).expect("a chunk");
+            let reader = opened.indexes.reader(condition).expect("an index");
+            let answer = reader.answer(condition, container, &chunk, &Cancel::new());
+            answer.expect("no error").is_some()
+        };
+        let done = (0..2).find(|chunk| answers(&of_b, *chunk));
+        assert!(!answers(&of_a, done.expect("one is done")), "no damage");
+        assert_eq!(chunks("a"), Some(1));
+        assert_eq!(files.look_at_indexes(&file, &indexed), Next::Wait);
+        let states = indexed.fields().into_iter().map(|field| field.index.state);
+        assert!(states.eq([IndexState::Ready, IndexState::Building]));
+
+        // Now it ends.
+        file.look_for_damage(&ContainerPath(Vec::new()));
+        gate.open();
+        wait_until("the repair", || chunks("a") == Some(2));
+        wait_for(&file, &[("a", IndexState::Ready), ("b", IndexState::Ready)]);
+        drop(opened);
+        files.stop();
     }
 
     /// The test of a filter lives as long as its result, and must not keep the indexes.
