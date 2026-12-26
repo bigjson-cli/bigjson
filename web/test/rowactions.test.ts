@@ -554,3 +554,169 @@ it('show in context shows the stage above when the bar is empty', async () => {
   await settle();
   expect(rows().length).toBeGreaterThan(1);
 });
+
+/** The rows with the first one current, and what the keys pick there. */
+async function withKeys(texts: string[]) {
+  const shown = await withRecords(fileOf(texts));
+  const { session, rows } = shown;
+  const viewport = $('viewport');
+  const key = async (name: string, init: KeyboardEventInit = {}, target: Element = viewport) => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    await settle();
+    return event.defaultPrevented;
+  };
+  /** The picked values with their paths. */
+  const picked = () =>
+    rows().flatMap((row) =>
+      [...row.querySelectorAll<HTMLElement>('.picked')].map((value) => [
+        value.dataset.path,
+        value.textContent,
+      ]),
+    );
+  viewport.focus();
+  await key('ArrowDown');
+  expect(session.place?.current?.kind).toBe('compact');
+  return { ...shown, viewport, key, picked };
+}
+
+it('. and , go through the values of a closed record', async () => {
+  const { session, key, picked, items } = await withKeys(['{"a": 1, "b": {"c": 2}, "d": [3]}']);
+  const seen: unknown[] = [];
+  for (const name of ['.', '.', '.', '.', ',']) {
+    expect(await key(name)).toBe(true);
+    seen.push(picked());
+  }
+  expect(seen).toEqual([
+    [['["a"]', '1']],
+    [['["b","c"]', '2']],
+    [['["d",0]', '3']],
+    [['["d",0]', '3']],
+    [['["b","c"]', '2']],
+  ]);
+
+  // The three actions are about it.
+  const copyValue = vi.spyOn(session, 'copyValue').mockResolvedValue();
+  const id = session.place?.current?.id;
+  button('Copy value').click();
+  expect(copyValue).toHaveBeenCalledExactlyOnceWith(id, ['b', 'c'], 'value');
+  button('Filter by this').click();
+  expect(items()[0]?.textContent).toBe('b.c == 2');
+  button('Filter by this').click();
+  button('More', $('viewport')).click();
+  expect(items()[0]?.querySelector('.hint')?.textContent).toBe('b.c');
+  button('More', $('viewport')).click();
+
+  // Before the first value there is none either.
+  for (let i = 0; i < 3; i++) await key(',');
+  expect(picked()).toEqual([['["a"]', '1']]);
+});
+
+it('. and , begin at the start and at the end', async () => {
+  const text = '{"none":[],"o":{"x":[[],{}]},"s":"<img src=x onerror=alert(1)>","s":null,"t":true}';
+  const { key, picked } = await withKeys([text]);
+  await key(',');
+  expect(picked()).toEqual([['["t"]', 'true']]);
+  await key('ArrowUp'); // the same line: the pick stays
+  const seen = [];
+  for (let i = 0; i < 6; i++) {
+    seen.push(picked()[0]?.[0]);
+    await key(',');
+  }
+  // Two values with one name are two places. An empty list is a value.
+  expect(seen).toEqual(['["t"]', '["s"]', '["s"]', '["o","x",1]', '["o","x",0]', '["none"]']);
+  expect(document.querySelector('.flow img')).toBeNull();
+});
+
+it('a click and the keys go on from each other', async () => {
+  const { key, picked, pick } = await withKeys(['{"a":1,"b":2,"c":3}']);
+  await pick(0, ['b']);
+  await key('.');
+  expect(picked()).toEqual([['["c"]', '3']]);
+});
+
+it('the pick stays the same value when the row is drawn anew', async () => {
+  const { session, key, picked } = await withKeys(['{"a":1,"a":2,"b":3}']);
+  await key('.');
+  await key('.');
+  expect(picked()).toEqual([['["a"]', '2']]);
+  session.toggleLook('wrap');
+  await settle();
+  await key('.');
+  expect(picked()).toEqual([['["b"]', '3']]);
+});
+
+it('the keys find back from behind the end of the line', async () => {
+  // Without `Wrap` a line has 700 characters.
+  const { session, key, picked } = await withKeys([`{"a":1,"s":"${'x'.repeat(800)}","b":2,"c":3}`]);
+  session.toggleLook('wrap');
+  await settle();
+  await key(',');
+  expect(picked()).toEqual([['["c"]', '3']]);
+  session.toggleLook('wrap');
+  await settle();
+  await key('.');
+  expect(picked()).toEqual([]);
+  await key(',');
+  expect(picked()[0]?.[0]).toBe('["s"]');
+});
+
+it('the keys begin anew when the pick is in another record', async () => {
+  const { key, picked, rows } = await withKeys(['{"a":1,"b":2}', '{"a":3,"b":4}']);
+  // A click with a selected text picks a value, and does not make its line the current one.
+  vi.spyOn(window, 'getSelection').mockReturnValue({ isCollapsed: false } as Selection);
+  rows()[1]?.querySelector<HTMLElement>('[data-path=\'["a"]\']')?.click();
+  expect(picked()).toEqual([['["a"]', '3']]);
+  await key('.');
+  expect(picked()).toEqual([['["a"]', '1']]);
+});
+
+it('the pick goes with its record', async () => {
+  const { session, key, picked } = await withKeys(['{"a":1}', '{"a":2}']);
+  const copyValue = vi.spyOn(session, 'copyValue').mockResolvedValue();
+  const copied = () => {
+    button('Copy value').click();
+    return copyValue.mock.lastCall?.[1];
+  };
+  await key('.');
+  expect(copied()).toEqual(['a']);
+  await key('ArrowDown');
+  expect(picked()).toEqual([]);
+  expect(copied()).toEqual([]);
+  // It is not there again when the record is.
+  await key('ArrowUp');
+  expect(picked()).toEqual([]);
+  expect(copied()).toEqual([]);
+  // Nor when the record was open meanwhile.
+  await key('.');
+  await key('ArrowRight');
+  await key('ArrowLeft');
+  expect(session.place?.current?.kind).toBe('compact');
+  expect(picked()).toEqual([]);
+  expect(copied()).toEqual([]);
+});
+
+it('. and , leave other keys, fields and lines alone', async () => {
+  const { session, key, picked, viewport } = await withKeys(['{"a":1,"b":2}', '5']);
+  for (const init of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+    expect(await key('.', init)).toBe(false);
+    expect(await key(',', init)).toBe(false);
+  }
+  const field = h('input');
+  viewport.append(field);
+  expect(await key('.', {}, field)).toBe(false);
+  expect(picked()).toEqual([]);
+  // While other rows are looked for, these are out of date.
+  const waiting = vi.spyOn(session.view, 'waiting', 'get').mockReturnValue(true);
+  await key('.');
+  expect(picked()).toEqual([]);
+  waiting.mockRestore();
+  // A record that is a plain value, and a line of an open one.
+  await key('ArrowDown');
+  await key('.');
+  expect(picked()).toEqual([]);
+  await key('ArrowUp');
+  await key('ArrowRight');
+  await key('.');
+  expect(picked()).toEqual([]);
+});
