@@ -38,6 +38,11 @@ const TOO_LARGE: &str =
     "This filter needs too much memory. Use fewer or simpler regular expressions.";
 const NO_ROOM: &str = "The open filters need too much memory. Clear one of them first.";
 
+/// A filter for which there is no room. The page says it at the filter.
+fn refused(message: &'static str) -> Failure {
+    Failure::new(ErrorCode::Filter, message)
+}
+
 /// The conditions that are in use, by the names of their filters. Clones share
 /// them.
 #[derive(Clone)]
@@ -174,7 +179,7 @@ impl Conditions {
         // It can have come meanwhile.
         if !uses.can_share(name) {
             let checked = self.limits.check(&uses, name, bytes, list);
-            let passed = checked.map_err(|message| Failure::new(ErrorCode::Filter, message))?;
+            let passed = checked.map_err(refused)?;
             if let Some(Passed { name: passed, open }) = passed
                 && let Some(one) = uses.by_name.get_mut(&passed)
             {
@@ -343,7 +348,7 @@ impl Room {
     pub fn place(&self, condition: Condition) -> Result<Placed, Failure> {
         let mut uses = lock(&self.conditions.uses);
         if uses.is_passed_by(&self.name) {
-            return Err(Failure::new(ErrorCode::Filter, NO_ROOM));
+            return Err(refused(NO_ROOM));
         }
         let one = uses.by_name.get_mut(&self.name);
         let known = one.as_ref().and_then(|one| one.slot.upgrade());
