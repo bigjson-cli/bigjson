@@ -8,7 +8,7 @@
 
 **Tech Stack:** as in phase 2y. No new crate in the program and no new npm package. One new crate for tests only: `jsonschema` 0.67.0 (MIT), without its default features, as a `dev-dependency` of `bigjson-core`. Rust 1.96.0 (edition 2024).
 
-**Where it stands:** phase 4 is built **after** phase 3 (editing) and not beside it. The seams below were written and compiled on `main` at `5222624` with the pull requests 119 (`1cfe2f3`) and 120 (`e8f2637`) merged into it, because phase 3 is planned and not built. Its plan (`docs/superpowers/plans/2026-12-26-bigjson-phase-3-editing.md`, on `claude/plan-phase-3` at `c2ba51a`) was read, and the packages are written for a `main` that has it. "To be tried again" lists the seams that must be compiled once more there.
+**Where it stands:** phase 4 is built **after** phase 3 (editing) and not beside it. The seams below were written and compiled on `main` at `5222624` with the pull requests 119 (`1cfe2f3`) and 120 (`e8f2637`) merged into it, because phase 3 is planned and not built. Its plan (`docs/superpowers/plans/2026-12-26-bigjson-phase-3-editing.md`, on `claude/plan-phase-3` at `d52f2b4`) was read, and the packages are written for a `main` that has it. "To be tried again" lists the seams that must be compiled once more there.
 
 ## What was tried before this plan was written
 
@@ -37,10 +37,13 @@ The seams were built in a scratch copy of `main`, which is thrown away. They com
 | Size of the stripped program | 11.47 MB grows to 11.78 MB; packed 4.60 to 4.73 MB, **+3 %**, with inference and the server part |
 | Speed on the same file | 147 to 173 MB/s with an inferred schema, one thread |
 | The schema of 28 levels | the record is "too large to test" after 10 ms |
-| A schema nested 5,000 deep; a record nested 200,000 deep; 4,000,001 values; `(a+)+$` on 30 MB of text | read in 4 ms; untested after 7 ms; untested after 72 ms; 92 ms |
+| A schema nested 5,000 deep; a record nested 200,000 deep, under a schema that goes into it; 4,000,001 values; `(a+)+$` on 30 MB of text | read in 4 ms; untested after 7 ms; untested after 72 ms; 92 ms |
 | 100 patterns of 167 bytes with large classes (16 KiB together) | 1.6 s and 429 MiB: this is why the patterns of a schema have a limit together |
-| **Random schemas over all keywords, against the crate `jsonschema`** | about 171,000 schemas, 1,026,726 checks with the last form of the trial, **no difference** in fits or breaks. The first run of all found one fault of the trial, which was mended. Schemas that lead back to themselves are left out: we refuse them, the crate does not |
-| Long lists in a schema, each with 80,000 to 150,000 entries, on records of 2,000,000 to 3,900,000 values: `enum`, `required`, `dependentRequired`, `dependentSchemas`, 100 `patternProperties`; `uniqueItems` | all untested after 0.08 to 0.8 s; a signal in the middle ends them within 33 ms. Before each entry counted as a step, some were not counted at all |
+| **Random schemas over all keywords, against the crate `jsonschema`** | about 171,000 schemas, 1,026,726 checks, **no difference** in fits or breaks; the reviewer had none in 1,140,948 checks either, and there was none in 684,312 more after the last three changes of the table below. **`format` was never drawn, so the formats were not compared with the crate.** The first run of all found one fault of the trial, which was mended. Schemas that lead back to themselves are left out: we refuse them, the crate does not |
+| Long lists in a schema, each with 80,000 to 150,000 entries, on records of 2,000,000 to 3,900,000 values: `enum`, `required`, `dependentRequired`, `dependentSchemas`, 100 `patternProperties` | all untested after 0.08 to 0.9 s; a signal in the middle ends them within 33 ms. Before each entry counted as a step, some were not counted at all |
+| `uniqueItems` on 3,900,000 different numbers | at first it **fitted**, after 2.7 s and with 870 MiB (review): its table of hashes counted nothing. With 20 steps for each item: untested after 0.1 s; 900,000 numbers still fit, after 0.44 s |
+| `multipleOf` with 1,000,000 digits | at first 13 s on 20,000 numbers, and 2.9 s until it heard a signal (review). With the number of the schema worked out once: 0.35 s on 3,900,000 numbers |
+| A schema of 1 MB with 35,000 names in `$defs` and 20,000 `$ref` to the last one | at first 9.8 s to read (review). With the names of an object looked up in a map: 34 ms |
 | A schema of 1 MiB with as many small schemas as fit | read in at most 130 ms; at most 58 MiB, 170 to 230 bytes for each value of its text |
 | The same engine in TypeScript, without a package | 8,000 schemas, 30,556 checks compared with Rust in kinds, paths, messages and order: **no difference** |
 
@@ -91,7 +94,7 @@ The seams were built in a scratch copy of `main`, which is thrown away. They com
 | other kinds | All kinds beyond the first 1,000, and those with a name above 256 bytes, counted as one |
 | own schema | One that the user has pasted or changed; the other one is the inferred schema |
 | untested record | One that cannot be checked: above 64 MiB, above 4,000,000 values, nested too deep, or too much work |
-| step | One unit of work on a record: a schema looks at a value, or 1 KiB of text is gone through |
+| step | One unit of work on a record. Decision 8 lists them |
 | oracle | The crate `jsonschema` in the tests: another program's opinion on the same schema and value |
 | reason | The text at the right of a row: what is wrong there |
 
@@ -102,7 +105,7 @@ A file marked "stub" is made by the seams package with the contents given under 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
 | **s1** Reference and cases | new `docs/superpowers/specs/2026-12-26-bigjson-schema-reference.md`, `docs/superpowers/specs/2026-12-26-bigjson-schema-cases.json`; core: new `tests/schema/cases.json` (an equal copy), `tests/schema_files.rs` | phase 3, the owner's answers | Opus: both engines are built from it | `claude/p4-s1-reference` |
-| **s2** Seams in Rust | core: `src/limits.rs`, `src/pass.rs`, `src/pass/`, `tests/{limits,usage_pass,pass_property,pass_changes}.rs`; `crates/bigjson/`: `src/protocol/{views,fields,sessions}.rs`, `src/protocol/changes.rs`, `tests/protocol/`, `tests/typescript/usage.ts`, `src/saved_sessions/content.rs`, `src/saved_sessions/tests.rs`, `src/saved_sessions/tests/state.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs`, `src/stages/tests.rs`; the generated `web/src/protocol/` | phase 3, the owner's answers, the seams tried again | Opus: the pass counts what everything else shows, and a state file is the user's work | `claude/p4-s2-seams` |
+| **s2** Seams in Rust | core: `src/limits.rs`, `src/pass.rs`, `src/pass/`, `tests/{limits,usage_pass,pass_property,pass_changes}.rs`; `crates/bigjson/`: `src/protocol/{views,fields,sessions}.rs`, `tests/protocol/`, `tests/typescript/usage.ts`, `src/saved_sessions/content.rs`, `src/saved_sessions/tests.rs`, `src/saved_sessions/tests/state.rs`, `src/session/saved.rs`, `src/session/saved/tests.rs`, `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs`, `src/stages/tests.rs`; the generated `web/src/protocol/` | phase 3, the owner's answers, the seams tried again | Opus: the pass counts what everything else shows, and a state file is the user's work | `claude/p4-s2-seams` |
 | **s3** Seams in the page | `web/`: `src/{files,savestate,session,stages,layout,panels,help,limits}.ts`, `index.html`, `demo.html`, `src/demo/{passes,server,limits}.ts`, `src/demo/handlers/export.ts`, `test/{files,savestate,session,saved-session,stages,stages-random,layout,help,limits}.test.ts`, new `test/check-hooks.test.ts`; stubs `src/{schemacheck,schemapanel,reasons}.ts`, `src/styles/schema.css`, `src/demo/{schema,infer}.ts`, `src/demo/handlers/schema.ts` | s2 | Opus: it touches the core of the page | `claude/p4-s3-page-seams` |
 | **a1** Reading a schema | core: `src/schema.rs`, new `src/schema/{tape,read}.rs`, new `src/schema/formats.rs`, new `tests/{schema_read,schema_outside}.rs` | s1, s2 | Opus: a schema can come from anybody | `claude/p4-a1-reading` |
 | **a2** Checking a record | core: new `src/schema/{check,kinds}.rs` (stubs by a1), `src/cond.rs`, `src/cond/watch.rs`, new `tests/{schema,schema_property,schema_limits}.rs`, new `benches/schema.rs`, `Cargo.toml`; the root `Cargo.toml` and `Cargo.lock` | a1 | Opus: a wrong verdict hides a broken record | `claude/p4-a2-checking` |
@@ -114,7 +117,7 @@ A file marked "stub" is made by the seams package with the contents given under 
 | **f1** Bar and drawer | `web/`: `src/schemapanel.ts` (stub), `src/styles/schema.css` (stub), `src/{statusbar,suggestbar,sidebar,stagebar}.ts`, new `test/schemapanel.test.ts`, `test/{statusbar,suggestbar,sidebar,stagebar}.test.ts` | w | Sonnet: plain page work against the demo server | `claude/p4-f1-bar` |
 | **f2** Reasons in rows | `web/`: `src/reasons.ts` (stub), `src/{render,dataview,rowactions,bulk}.ts`, `src/styles/data.css`, new `test/reasons.test.ts`, `test/{render,states,rowactions,bulk}.test.ts` | w | Sonnet: the same | `claude/p4-f2-rows` |
 | **j** Joining | new `web/contract/schema.test.ts`, new `web/e2e/schema.spec.ts`, `README.md`, the UI reference (a new section 22) | c2, f1, f2 | Opus: its faults lie between threads, tabs and two programs | `claude/p4-j-joining` |
-| **q** A bulk change on a kind | new `crates/bigjson/tests/check_bulk.rs`, new `web/e2e/schema-bulk.spec.ts`; `crates/bigjson/src/session/changes.rs` | j | Opus: a wrong set changes records that the user did not choose | `claude/p4-q-bulk` |
+| **q** A bulk change on a kind | new `crates/bigjson/tests/check_bulk.rs`, new `web/e2e/schema-bulk.spec.ts`; `crates/bigjson/src/session/filter.rs` (after c1) | j | Opus: a wrong set changes records that the user did not choose | `claude/p4-q-bulk` |
 
 "Core" is `crates/bigjson-core/`.
 
@@ -153,19 +156,20 @@ The packages 4a to 4d of the spec are: 4a = s1, a1, a2; 4b = b; 4c = s2, c1, c2;
 
 | Seam | What phase 3 changes there |
 |---|---|
-| `Notes`, `test_noting`, `Count::kinds` in `pass.rs` and `pass/` | Phase 3 rebuilds the pass (`open_over`, `after_change`, `Laid`). It asks its `RecordTest` in **one** function, for chunks, touched records and new ones; that call becomes `test_noting`, and the kinds must reach the sums from all three. `Filtered::after_change` must carry them over |
+| `Notes`, `test_noting`, `Count::kinds` in `pass.rs` and `pass/` | Phase 3 rebuilds the pass (`open_over`, `after_change`, `Laid`). It asks its `RecordTest` in **one** place, `Job::ask` in `pass/chunk.rs`, for chunks, touched records and new ones; that call becomes `test_noting`, and the kinds must reach the sums from all three. `Filtered::after_change(laid, differs, rev, is_settled, news)` must carry them over. Only the records that `Differs` names are asked again |
+| `Profile::shape` | The profile is made by `profile_over(container, laid, cancel)`. b fills `shape` there, so `schema.infer` describes the records with their pending changes |
 | `Filter`, `open_check`, `Held` in `session/filter.rs` | A view holds `(Laid, rev)`, is opened through `open_over` with a `Question`, and is derived after each change. The diff of this file is written again |
 | `Reasons::put_into`, called in `session/windows.rs` | Rows are `rows::Row`s, drawn by `draw_row`. `put_into` takes the `Row` and the `Laid`: the reasons are about the record **as the row shows it**. See package c2 |
 | `check: None` where a place is written out; `session/saved.rs` | New fields and new callers |
 | The hooks in `session.ts`, `files.ts`, `savestate.ts`, `stages.ts` | Views are derived, rows are kept, saving opens them anew |
 | `RecordTest` of the demo server | Its package v changes `demo/passes.ts` and `demo/server.ts` |
-| `within?` in `BulkWhere::Schema` | Phase 3 has it at `Filter`. The coordinator asks phase 3 for both; if it is not there when s2 starts, s2 adds it |
+| The files of f1 and f2 in the page | Phase 3 changes `render.ts`, `dataview.ts`, `rowactions.ts`, `bulk.ts` and `sidebar.ts` |
 
 **What is there already.** `web/src/drawers.ts` comes whole from phase 3 (its package s2), with the names of this plan; `Indexes` and `Changes` use it, and `Schema` is its third panel. The lines "Where …" of a view are made by one function in `bulk.ts` (its package k). The frozen set comes from the `Filtered` of any view. Section 21 of the UI reference is phase 3's, so ours is section 22.
 
-**Pull request 120** was still open when this was written. If it is merged in another form than `e8f2637`, the page's seams are compared with it in the same step.
+**Pull requests 119 and 120.** 119 is on `main` since `cc5cb28`. 120 is still open and has moved from `e8f2637`, on which the page's seams were tried, to `dacdd49`. The review found three hunks that do not apply there any more: the one with `waiting` in `files.ts`, and in `session.ts` the call of `checks.load` and `return this.#open(place, '', { check })`. They are written again, against the form that is merged, in the same step as those of phase 3.
 
-**The trial.** The code of the trial engine, in Rust and TypeScript, is meant for a branch `claude/p4-trial-engine`, which is **never merged**. a1, a2, b and d start from it, and reviewers can run it. It is there once the owner has allowed that push; without it the packages start from this plan and the Schema reference. It is a trial: it has no tests of its own, `allow(clippy)` at its head, and faults that the packages name.
+**The trial.** The code of the trial engine, in Rust and TypeScript, is on the branch `claude/p4-trial-engine` at `2ac43a2`, which is **never merged**. a1, a2, b and d start from it, and reviewers can run it: see `trial/README.md` there. It is a trial: it has `allow(clippy)` at its head, hardly any tests, and faults that the packages name. The last three changes of "What was tried" (references, long numbers, `uniqueItems`) are not on that branch: a1 and a2 make them.
 
 ## Rules for every package
 
@@ -197,9 +201,9 @@ Every package has the same first and last steps:
 3. **`$schema` is not followed and not refused.** Any draft is accepted and read as 2020-12; the note in the drawer says so. Most schemas that people have say "draft-07" and use only what is the same in both. `definitions` works as a place that `$ref` leads to. **A list in `items`**, which older drafts allow, is refused with `#/items must be a schema`, as the crate does: read as nothing it would let every list pass.
 4. **References.** `$ref` and `$dynamicRef` work inside the schema: `#`, `#/way/to`, `#name`, and the `$id` of a schema inside it. Everything else is refused with `schema_ref` before any record is looked at, also when no record would ever need it. One that leads to nothing inside the schema is refused with `schema`. So is a schema that leads back to itself without going into the value (`{"$ref": "#"}`): it says nothing about anything.
 5. **Patterns** are the regular expressions of the filter, with the same crate and the same limits. They search the text, they are not anchored. A schema has at most 100, each at most 8 KiB, all together at most 16 KiB. One that uses what this crate has not, such as `(?=a)`, is refused with `schema` and its place.
-6. **Numbers** compare as in the filter: whole numbers of 64 bits exactly, others as doubles; `1.0` is an `integer`. `multipleOf` counts in decimals, so 0.3 is a multiple of 0.1. A name that is twice in an object counts once, with its last value.
+6. **Numbers** compare as in the filter: whole numbers of 64 bits exactly, others as doubles; `1.0` is an `integer`. `multipleOf` counts in decimals, so 0.3 is a multiple of 0.1. That holds up to a border, behind which it divides doubles; the Schema reference fixes the border, and both engines have the same. The trial counts in decimals when both numbers have at most 30 digits and the value does not go more than 8 decimal places further than the step. A name that is twice in an object counts once, with its last value.
 7. **Formats that are checked:** `email`, `uuid`, `date-time`, `date` and `ipv4` by the module `formats`, as in the filter; `time`, `duration`, `hostname`, `ipv6`, `uri`, `uri-reference`, `iri`, `iri-reference`, `uri-template`, `json-pointer`, `relative-json-pointer` and `regex` by tests of the module `schema`, whose rules the Schema reference writes down. `idn-email` and `idn-hostname` are not checked: they need tables of Unicode that bigjson does not have. An unknown format is ignored, as the standard says.
-8. **Limits of the work for one record:** 10,000,000 steps and 10 more for each value. A step is a schema that looks at a value, 1 KiB of text gone through, **each entry of an `enum`, each name of `required`, each name on either side of `dependentRequired` and of `dependentSchemas`, each pattern tried on a name, and each pair of items compared for `uniqueItems`**: a schema of 1 MiB has room for 170,000 numbers in one `enum`. Also: 4,000,000 values (24 bytes each while it is checked); 1,000 schemas inside one another. A record above one of them is untested.
+8. **Limits of the work for one record:** 10,000,000 steps and 10 more for each value. A step is a schema that looks at a value, 1 KiB of text gone through, **each entry of an `enum`, each name of `required`, each name on either side of `dependentRequired` and of `dependentSchemas`, each pattern tried on a name, each KiB of a number each time that it is read; and each item of a list with `uniqueItems` is 20 steps**, because it is kept in a table while the list is looked at. A schema of 1 MiB has room for 170,000 numbers in one `enum`. A number of the schema is worked out once, when the schema is read. So a list of more than about 1,000,000 items is untested under `uniqueItems`, and the table of one record stays near 220 MiB. Also: 4,000,000 values (24 bytes each while it is checked); 1,000 schemas inside one another. A record above one of them is untested.
 
 **Violations and kinds**
 
@@ -465,6 +469,10 @@ impl Schema {
 
     /// What a schema would take, found without reading it as one and without compiling a
     /// regular expression: the caller makes room first.
+    ///
+    /// Neither this nor [`read`](Self::read) asks how long the text is. Who takes it from outside
+    /// asks for [`SCHEMA_MAX_BYTES`](crate::limits::SCHEMA_MAX_BYTES) first: the server, before
+    /// it hands the text on.
     ///
     /// # Errors
     ///
@@ -893,7 +901,7 @@ impl Shape {
 
 `ViewCount.kinds`, `ViewRecord.{reason, violations, kinds}`, `BulkWhere::Schema` and the codes `schema` and `schema_ref` are there since phase 0. `kinds` of a count is there in every `view.count` of a check, also when it is empty; it never names a kind without records. `kind` in a spec wins over `show`.
 
-`BulkWhere::Schema` in `protocol/changes.rs` gets `within?` too, with the same lines and the comment "The stages above the check, as in the view.", unless phase 3 has done it.
+`BulkWhere::Schema` has `within?` from phase 3.
 
 **The state of a session** (written by s2):
 
@@ -2107,7 +2115,7 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 
 `says` is `fits`, `breaks`, `broken` or `untested`. `schema` and `record` are texts, so that digits and doubled names stay. `"demo": false` marks a case that the demo server cannot give, with the reason in `note`.
 
-**Sections of the reference:** 1 What a check is; 2 Reading a schema (JSON, doubled names, unknown keywords, `$schema`); 3 References, with how an `$id` resolves; 4 Each keyword, in the order of the check; 5 Formats, with the exact rule of each; 6 Numbers; 7 Regular expressions; 8 Messages; 9 Kinds; 10 Limits; 11 Refused schemas, with every sentence; 12 Inference; 13 The demo server; 14 The cases.
+**Sections of the reference:** 1 What a check is; 2 Reading a schema (JSON, doubled names, unknown keywords, `$schema`); 3 References, with how an `$id` resolves; 4 Each keyword, in the order of the check; 5 Formats, with the exact rule of each; 6 Numbers, with the border up to which `multipleOf` counts in decimals and a case on each side of it; 7 Regular expressions; 8 Messages; 9 Kinds; 10 Limits; 11 Refused schemas, with every sentence; 12 Inference; 13 The demo server; 14 The cases.
 
 **Steps**
 
@@ -2150,7 +2158,7 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 
 **Read first:** "Seams"; spec 6, 9, 12, 14a; `pass.rs`, `pass/{chunk,state}.rs`, `saved_sessions/content.rs`, `session/saved.rs`.
 
-**Files:** those of the map. In `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs` and the tests beside them only `check: None` where a place is written out. In `src/protocol/changes.rs` only `within?` of `BulkWhere::Schema`. Must not touch: `src/schema.rs`, `src/profile*`, `src/session/requests.rs`, `src/session/filter.rs`.
+**Files:** those of the map. In `src/session/stages.rs`, `src/files/restore.rs`, `src/stages.rs` and the tests beside them only `check: None` where a place is written out. Must not touch: `src/schema.rs`, `src/profile*`, `src/session/requests.rs`, `src/session/filter.rs`.
 
 **Interfaces.** Consumes: nothing. Produces: the limits, `Notes`, `test_noting`, `Count::kinds`, the messages, for a1, a2, b, c1, c2 and s3.
 
@@ -2166,7 +2174,6 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 | `a_check_can_be_within_stages` | `within` with a stage and a rest | the same list in both directions |
 | `an_inferred_schema_can_be_partly` | with and without | `"partly":true`; no field |
 | `a_place_has_its_check` | `SessionCheck` with all fields; only `show` | as given; `on`, `schema` and `kind` left out |
-| `a_bulk_change_names_the_stages_of_its_check` | `BulkWhere::Schema` with and without `within` | in both directions; no field |
 | `an_old_place_has_no_check` | a place of phase 2z as text | read; written as it was |
 
 - [ ] Commit `feat: add the messages of the schema check`
@@ -2208,8 +2215,8 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 
 **Pitfalls**
 
-- The change from `test` to `test_noting` belongs into the **one** function of `pass/` in which phase 3 asks every record, and nowhere else.
-- `after_change` carries the kinds over. For each record that differs, the old text is tested once more with notes of its own, and these are taken off; then those of the new text are added. An untested record had none. An old text that cannot be read any more, or whose test is cancelled, must not leave half of it done: work the difference out first, then put it into the sums.
+- The change from `test` to `test_noting` belongs into `Job::ask` in `pass/chunk.rs`, the **one** place in which phase 3 asks every record, and nowhere else.
+- `after_change` carries the kinds over. For each record that `Differs` names, the old text is tested once more with notes of its own, and these are taken off; then those of the new text are added. An untested record had none. An old text that cannot be read any more, or whose test is cancelled, must not leave half of it done: work the difference out first, then put it into the sums.
 - `is_untested` is one mark for the record at hand: it has to be taken back after each record, or the next one counts as too large.
 - `revise` in `state.rs` takes a chunk out of the sums. What `keep` adds and `revise` takes has to be the same list: both read `checked.kinds`.
 - `save/ordered/work.rs` calls `test`, not `test_noting`. That is right: an export counts no kinds.
@@ -2320,6 +2327,7 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 | `patterns_are_bounded` | 100 and 101 of them; 8 KiB and one byte more; 16 KiB together and one byte more; names of `patternProperties` count too | read, refused with their place |
 | `a_pattern_is_not_built_before_its_length_is_known` | `\W1` 87,000 times | refused; the memory grows by less than 16 MiB |
 | `a_schema_is_read_without_recursion` | nested 5,000 deep and 170,000 deep, on a thread with 256 KiB of stack | read |
+| `many_references_are_read_in_bounded_time` | 35,000 names in `$defs` and 20,000 `$ref` to the last of them; the same through a list of 100,000 schemas | the lookups are counted, not the time: at most 10 for each value of the text |
 | `an_outline_is_above_the_memory` | 1 MiB of `{}`; of small objects with one keyword each; of long names | the memory of the process grows by less than `values × SCHEMA_VALUE_BYTES` |
 | `an_outline_compiles_nothing` | 100 patterns that take 1.6 s to compile | the patterns; the memory grows by less than 16 MiB |
 
@@ -2331,6 +2339,8 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 
 - `$id`, `$anchor` and references inside `enum` and `const` are data.
 - An error of a regular expression quotes the pattern: cut it.
+- **Each place in the text is looked up once:** names of an object that references go through are kept in a map, and items of a list in a table. The trial walked through all siblings for each reference: 9.8 s for a schema of 1 MB, without hearing a signal, and a page can send many.
+- `Schema::read` does not ask for the length of the text; `SCHEMA_MAX_BYTES` is asked by the server before it calls anything here (c1).
 - The place of a fault is found by walking from the top: once, for the error, and not for each node.
 - A reference that leads to nothing is an error also where nothing uses it.
 
@@ -2376,7 +2386,7 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 | `kinds_do_not_depend_on_most` (proptest) | the same cases | the kinds of `most` 0 and 20 are equal; `Breaks` has at least one kind or `has_others` |
 | `a_check_is_the_same_on_any_spacing` (proptest) | the record with other white space and escapes | equal |
 
-**The generator of random schemas.** A schema has 1 to 4 keywords, each drawn with the same chance from: `type` (one or two), `enum`, `const`, the lengths, `pattern` (of `^a`, `b$`, `^$`, `a{2}`), the four bounds, `multipleOf` (1, 0.5, 0.25, 2, 0.1), the counts of items and members, `uniqueItems`, `required`; and while it is less than 3 deep: `properties`, `patternProperties`, `additionalProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `items`, `prefixItems`, `contains` with its counts, `allOf`, `anyOf`, `oneOf`, `not`, `if` with `then` and `else`, both `unevaluated…`, `$ref`. One in twelve is `true` or `false`. The root has an `$id`, and `$defs` with an ordinary schema, one with an `$anchor`, one with an `$id` of its own, an anchor of the same name, a `$dynamicRef`, and one whose name needs `~0` and `~1`; `$ref` leads to each of them. Names come from `a`, `b`, `ab`, `x~/`; values are at most 3 deep, with small whole and quarter numbers and texts such as `é😀`. `format` is drawn only from `date`, `ipv4`, `ipv6`, `json-pointer` and `uuid`, with texts for which the reference says that both rules are equal. Six values for each schema.
+**The generator of random schemas.** A schema has 1 to 4 keywords, each drawn with the same chance from: `type` (one or two), `enum`, `const`, the lengths, `pattern` (of `^a`, `b$`, `^$`, `a{2}`), the four bounds, `multipleOf` (1, 0.5, 0.25, 2, 0.1), the counts of items and members, `uniqueItems`, `required`; and while it is less than 3 deep: `properties`, `patternProperties`, `additionalProperties`, `propertyNames`, `dependentRequired`, `dependentSchemas`, `items`, `prefixItems`, `contains` with its counts, `allOf`, `anyOf`, `oneOf`, `not`, `if` with `then` and `else`, both `unevaluated…`, `$ref`. One in twelve is `true` or `false`. The root has an `$id`, and `$defs` with an ordinary schema, one with an `$anchor`, one with an `$id` of its own, an anchor of the same name, a `$dynamicRef`, and one whose name needs `~0` and `~1`; `$ref` leads to each of them. Names come from `a`, `b`, `ab`, `x~/`; values are at most 3 deep, with small whole and quarter numbers and texts such as `é😀`. `format` is drawn only from `date`, `ipv4`, `ipv6`, `json-pointer` and `uuid`, with texts for which the reference says that both rules are equal. Six values for each schema. The generator of the trial has no `format` yet.
 
 **Where the oracle differs**, so the generator leaves it out and the reference has a case for it:
 
@@ -2397,13 +2407,15 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 | `large_records_get_more_steps` | 3,900,000 numbers with `items: {type, minimum}` | tested |
 | `a_record_has_a_most_of_values` | 4,000,000 and 4,000,001 values | tested, `Untested` |
 | `the_room_of_a_large_record_is_given_back` | a record of 4,000,000 values, then a small one | the thread holds less than 1 MiB |
-| `nesting_is_bounded` | a recursive schema on records nested 999 and 1,001 deep; a record nested 200,000 deep under `{}`; a schema nested 5,000 deep | tested, `Untested`; fits; read; no stack overflow, on a thread of `STACK_BYTES` |
+| `nesting_is_bounded` | a recursive schema on records nested 999 and 1,001 deep; a record nested 200,000 deep under `{}`, and under a schema that goes into it; a schema nested 5,000 deep | tested, `Untested`; fits, `Untested`; read; no stack overflow, on a thread of `STACK_BYTES` |
 | `long_texts_are_counted` | a text of 30 MB with `[a-z]{1,200}x$` | `Untested` or an answer; cancelled in between: `Cancelled` |
 | `kinds_are_bounded` | an object with 20,000 missing members; one name of 300 bytes | 1,000 kinds and `has_others`; `has_others` |
 | `messages_and_paths_are_cut` | names and values of 1 MiB, with quotes and U+202E; a path of 1,000 names | at most 400 characters, never in the middle of an escape; at most 4 KiB of names |
 | `cancelling_ends_a_check_soon` | the signal is set by the 1,000th step, through a `Cancel` that the test turns | `Cancelled`, before the next 100,000 steps |
 | `the_table_of_kinds_is_bounded` | 8 threads ask for 5,000 names | numbers 1 to 1,000, each once; the others get `OTHER_KINDS`; a name keeps its number |
-| `long_lists_in_a_schema_are_counted` | schemas of 1 MiB: `enum` with 150,000 numbers and with texts, `required`, `dependentRequired` with many names on either side, `dependentSchemas`; 100 `patternProperties` on an object with 400,000 names; `uniqueItems`; each on 2,000,000 to 3,900,000 values | `Untested`, by the count of steps; a signal that the test sets after its first 1,000,000 steps: `Cancelled` before the next 100,000 |
+| `long_lists_in_a_schema_are_counted` | schemas of 1 MiB: `enum` with 150,000 numbers and with texts, `required`, `dependentRequired` with many names on either side, `dependentSchemas`; 100 `patternProperties` on an object with 400,000 names; `uniqueItems` on 3,900,000 different numbers and on 900,000; `multipleOf` with 1,000,000 digits on 2,000,000 numbers; the others on 2,000,000 to 3,900,000 values | `Untested`, by the count of steps; for the 900,000 and for `multipleOf` an answer, and the number of the schema was worked out once; a signal that the test sets after its first 1,000,000 steps: `Cancelled` before the next 100,000 |
+| `long_numbers_in_a_record_are_counted` | a list of 60 numbers of 1 MiB each, with `type`, `minimum`, `multipleOf` and 1,000 numbers in an `enum` | the steps go up by 1,024 for each time that one is read; `Untested` or an answer, never more steps than the limit |
+| `unique_items_have_a_most_of_memory` | 900,000 different numbers; a list of lists | the memory of the process grows by less than 256 MiB, and is given back |
 
 *Task 4: the speed* (`benches/schema.rs`): an inferred schema on 60,000 generated events, with and without violations; `{}`; a wide `enum`; a schema of 200 properties. The table goes into the report. No goal is fixed in the spec; the trial had 147 to 173 MB/s on one thread of the machine of the session. Below half of that, look for the reason.
 
@@ -2430,7 +2442,7 @@ export function inferSchema(container: Container): { schema: string; partly: boo
 
 **Goal:** a profile gives a schema that its sample fits, by the four rules of the spec.
 
-**Read first:** spec 8 (the field profile) and 9; "Decided in the plan" 22 to 24; section 12 of the Schema reference; `profile.rs`, `profile/fields.rs`.
+**Read first:** spec 8 (the field profile) and 9; "Decided in the plan" 22 to 24; section 12 of the Schema reference; `profile.rs` (`profile_over`, from phase 3), `profile/fields.rs`.
 
 **Files:** those of the map. Must not touch: `profile/{sample,suggest,number,members}.rs`, `formats.rs`.
 
@@ -2455,6 +2467,7 @@ Why a new part of the profile: `Profile::fields` does not say whether a field is
 | `lists_and_lists_of_lists` | items that are objects, numbers and lists; only empty lists | `items` with `items`; `"type": "array"` alone |
 | `names_are_quoted` | names with quotes, U+202E, `</script>` and `\u0000`; one that occurs twice in an object | JSON that parses to those names; once |
 | `an_object_container_describes_its_values` | a document of members | the shape of a value, no member names |
+| `the_changes_are_in_it` | a record whose text field was changed to a number, an inserted record with a new field, a deleted one, over a `Laid` of the test | the shape of the records as they are now |
 | `nothing_was_read` | an empty file; only broken records | `{ "$schema": … }` alone |
 
 *Task 2: the whole text.*
@@ -2558,7 +2571,7 @@ Why a new part of the profile: `Profile::fields` does not say whether a field is
 
 **Interfaces.** Consumes: c1, b. Produces: `Reasons`, the answer to `schema.infer`, for j.
 
-**The text of a row.** `Reasons::put_into(&mut self, shown: &mut ViewRecord, row: &Row, laid: &dyn Laid, container: &dyn Container, cancel)` takes the row and the changes, not a `Record` and the bytes of the file. The text is `Now::text` of `Laid::now(record, Look::All, cancel)` for a record that is touched, `Inserted::text` for one that is not in the file, and the file otherwise. Its size is known before anything is read, so the limit of bytes is asked first. A row that is only kept and fits now has no reason.
+**The text of a row.** `Reasons::put_into(&mut self, shown: &mut ViewRecord, row: &Row, laid: &dyn Laid, container: &dyn Container, cancel)` takes the row and the changes, not a `Record` and the bytes of the file. The text is `Now::text` of `Laid::now(record, Look::Whole, cancel)` for a record that is touched, `Inserted::text` for one that is not in the file, and the file otherwise. Its size is known before anything is read, so the limit of bytes is asked first. A row that is only kept and fits now has no reason.
 
 **Steps**
 
@@ -2929,11 +2942,11 @@ How violations are compared: as whole lists in their order, paths as JSON and me
 | `Filtered::freeze` gives the set of any view, whatever its test is | there: test `a_set_of_any_test` of phase 3 |
 | `change.add` names a `view`; `bulk.preview` takes any view, also while it counts | there |
 | The lines "Where …" of all dialogs come from one function in `bulk.ts` | there; f2 has put the words of a check into it |
-| Each record is asked in one function of `pass/`, and a pass that is derived by `after_change` can reach the old `Laid` as well as the new one | there. s2 has put `test_noting` into it |
+| Each record is asked in one place, `Job::ask` in `pass/chunk.rs`, and a pass that is derived by `after_change` can reach the old `Laid` as well as the new one | there. s2 has put `test_noting` into it |
 | The kinds follow every change, a bulk change included | there: s2, `kinds_follow_a_change` |
-| `BulkWhere::Schema` is made from the spec of the view, with `show`, `kind?` and `within?` | **q:** phase 3 makes `Filter` and refuses the other. The values, and the refusal goes |
+| `BulkWhere::Schema` is made from the spec of the view, with `show`, `kind?` and `within?` | **q:** phase 3 makes it in `filter::bulk_step`, in `session/filter.rs`, for `Filter`, and refuses the other. The values, and the refusal goes |
 
-**Files:** those of the map. When the dialog needs more than the words that f2 has put into `bulk.ts`, stop and report it.
+**Files:** those of the map; in `session/filter.rs` only `bulk_step`. When the dialog needs more than the words that f2 has put into `bulk.ts`, stop and report it.
 
 **Steps**
 
