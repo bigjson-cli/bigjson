@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use bigjson_text::Text;
+use bigjson_text::{Text, filters};
 use regex::Regex;
 
 use super::number::Number;
@@ -72,7 +72,7 @@ impl Lexical {
 /// A piece that is no token.
 #[derive(Clone, Debug)]
 pub(super) struct Bad {
-    pub(super) message: String,
+    pub(super) message: Text,
     pub(super) reason: Reason,
 }
 
@@ -231,8 +231,7 @@ impl<'a> Lexer<'a> {
         });
     }
 
-    fn push_error(&mut self, length: usize, reason: Reason, message: impl Into<String>) {
-        let message = message.into();
+    fn push_error(&mut self, length: usize, reason: Reason, message: Text) {
         self.push(length, Lexical::Error(Bad { message, reason }));
     }
 
@@ -263,23 +262,21 @@ impl<'a> Lexer<'a> {
     fn read_string(&mut self, quote: char) {
         let rest = self.rest();
         let Some(length) = string_length(rest, quote) else {
-            self.push_error(rest.len(), Reason::OpenQuote, "Missing closing quote");
+            let message = filters::MISSING_QUOTE.clone();
+            self.push_error(rest.len(), Reason::OpenQuote, message);
             return;
         };
         match decode(&rest[1..length - 1], quote) {
             Some(value) => self.push(length, Lexical::String(value)),
-            None => self.push_error(
-                length,
-                Reason::Other,
-                "This text has an escape that JSON does not allow",
-            ),
+            None => self.push_error(length, Reason::Other, filters::BAD_ESCAPE.clone()),
         }
     }
 
     fn read_regex(&mut self) {
         let rest = self.rest();
         let Some(body) = regex_length(rest) else {
-            self.push_error(rest.len(), Reason::Other, "Missing closing \"/\"");
+            let message = filters::MISSING_SLASH.clone();
+            self.push_error(rest.len(), Reason::Other, message);
             return;
         };
         let flags = rest[body..]
@@ -289,13 +286,14 @@ impl<'a> Lexer<'a> {
         let length = body + flags;
         self.patterns += 1;
         if self.patterns > PATTERNS_MAX {
-            let message = format!("This filter has more than {PATTERNS_MAX} regular expressions");
+            let message = filters::too_many_patterns(PATTERNS_MAX as u64);
             self.push_error(length, Reason::Pattern, message);
             return;
         }
         match (self.pattern)(&rest[1..body - 1], &rest[body..length]) {
             Ok(pattern) => self.push(length, Lexical::Regex(pattern)),
-            Err(message) => self.push_error(length, Reason::Pattern, message),
+            // `pattern.rs` gives its sentences as a `String` until l3c has moved them.
+            Err(message) => self.push_error(length, Reason::Pattern, Text::data(message)),
         }
     }
 
@@ -352,13 +350,9 @@ impl<'a> Lexer<'a> {
             last.end = last.end.min(start);
         }
         let message = if run.starts_with(char::is_numeric) {
-            format!(
-                "\"{run}\" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around \"-\" to subtract"
-            )
+            filters::not_a_date_or_number(run)
         } else {
-            format!(
-                "Write .\"{run}\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract"
-            )
+            filters::hyphen_in_name(run)
         };
         self.at = start;
         self.push_error(run.len(), Reason::Hyphen, message);
@@ -417,7 +411,7 @@ impl<'a> Lexer<'a> {
             ('%', _) => (1, Lexical::Calculate(Arithmetic::Remainder)),
             ('(' | ')' | '[' | ']' | ',', _) => (1, Lexical::Punctuation(first)),
             _ => {
-                let message = format!("Unexpected \"{first}\"");
+                let message = filters::unexpected(first);
                 return self.push_error(first.len_utf8(), Reason::Other, message);
             }
         };
@@ -573,7 +567,7 @@ fn decode_unit(rest: &mut std::str::Chars<'_>) -> Option<char> {
 /// A mistake in a text, in bytes.
 #[derive(Clone, Debug)]
 pub(super) struct Mistake {
-    pub(super) message: String,
+    pub(super) message: Text,
     pub(super) start: usize,
     pub(super) end: usize,
     /// Whether it is about a regular expression.
@@ -602,7 +596,7 @@ impl Mistake {
             start,
             end: start + units(&text[self.start..self.end]),
         };
-        let message = Text::data(self.message);
+        let message = self.message;
         if self.pattern {
             ConditionError::Pattern { message, span }
         } else {

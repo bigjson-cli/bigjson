@@ -2,6 +2,8 @@
 
 use std::cmp::min;
 
+use bigjson_text::Text;
+
 use super::MetaField;
 use super::lexer::{Arithmetic, Keyword, Lexeme, Lexical, Mistake, is_space};
 use super::moment::{DayExists, moment};
@@ -59,7 +61,7 @@ impl<'a> Parser<'a> {
     fn mistake(&self, message: impl Into<String>, token: Option<&Lexeme>) -> Mistake {
         let end = self.text.trim_end_matches(is_space).len();
         Mistake {
-            message: message.into(),
+            message: Text::data(message.into()),
             start: token.map_or(end, |token| token.start),
             end: token.map_or(end, |token| token.end),
             pattern: false,

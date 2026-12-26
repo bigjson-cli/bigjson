@@ -1,0 +1,43 @@
+# Why a filter does not compile.
+
+[missing_quote]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "Missing closing quote"
+
+[bad_escape]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = "This text has an escape that JSON does not allow"
+
+[missing_slash]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Missing closing "/"'
+
+[too_many_patterns]
+kind = "error"
+code = "regex"
+where = "under the filter field"
+text = "This filter has more than {max:plain} regular expressions"
+
+[not_a_date_or_number]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract'
+
+[hyphen_in_name]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract'
+
+[unexpected]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = 'Unexpected "{sign}"'
