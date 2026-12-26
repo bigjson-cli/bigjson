@@ -192,3 +192,39 @@ describe('rows of a refused filter have one color', () => {
     expect(declared('export.css', '.preview.stale').get('color')).toBe('var(--text-muted)');
   });
 });
+it('edges of fields and the thumb reach 3', () => {
+  const pairs = THEMES.flatMap((theme) =>
+    ['--border-field', '--scroll-thumb', '--scroll-thumb-hover'].flatMap((edge) =>
+      ['--bg', '--bg-raised', '--bg-float'].map((name): [string, Color, Color] => {
+        const below = solid(theme, name);
+        return [`${theme} ${edge} on ${name}`, over(token(theme, edge), below), below];
+      }),
+    ),
+  );
+  expect(short(3, pairs)).toEqual([]);
+});
+
+it('every field has the edge that can be seen', () => {
+  // What holds or is an `input` or a `textarea` with an edge of its own.
+  const fields = [
+    ['layers.css', '.text-input'],
+    ['layout.css', '.field-search'],
+    ['filter.css', '.query'],
+    ['export.css', '.query-lines'],
+  ] as const;
+  for (const [file, selector] of fields) {
+    const edge = declared(file, selector).get('border');
+    expect([selector, edge]).toEqual([selector, '1px solid var(--border-field)']);
+  }
+});
+
+it('a sentence for screen readers takes no room and is not seen', () => {
+  expect(Object.fromEntries(declared('layout.css', '.said'))).toEqual({
+    position: 'absolute',
+    width: '1px',
+    height: '1px',
+    overflow: 'hidden',
+    'clip-path': 'inset(50%)',
+    'white-space': 'nowrap',
+  });
+});

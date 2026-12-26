@@ -154,7 +154,7 @@ code {
 .text-input {
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-field);
   border-radius: 5px;
   background: var(--bg-input);
 }

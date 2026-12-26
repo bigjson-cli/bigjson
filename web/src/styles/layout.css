@@ -67,6 +67,15 @@ button:disabled {
 .muted {
   color: var(--text-muted);
 }
+/* For screen readers only. */
+.said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .grow {
   flex: 1;
   min-width: 0;
@@ -346,7 +355,7 @@ kbd {
   height: 26px;
   margin: 0 12px 6px;
   padding: 0 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-field);
   border-radius: 5px;
   background: var(--bg-input);
   font-size: 12px;

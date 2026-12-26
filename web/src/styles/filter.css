@@ -30,7 +30,7 @@
   min-width: 0;
   height: 28px;
   padding-right: 1px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-field);
   border-radius: 5px;
   background: var(--bg-input);
 }
