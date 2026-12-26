@@ -12,3 +12,4 @@ pub mod status_bar;
 pub mod storage;
 pub mod suggestions;
 pub mod terminal;
+pub mod top_bar;
