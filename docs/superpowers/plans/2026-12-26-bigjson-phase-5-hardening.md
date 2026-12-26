@@ -117,7 +117,7 @@ In Chromium, with `e10`: from the link to the first rows 233 ms, longest 244 (6 
 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
-| **sa** Limits and stubs | core `src/limits.rs`, `tests/limits.rs`, `Cargo.toml`; `xtask/src/main.rs`, new `xtask/src/table.rs`; `.gitignore`; stubs named below | nothing | Opus: small, and everybody waits for it | `claude/p5-sa-limits` |
+| **sa** Limits and stubs | core `src/limits.rs`, `tests/limits.rs`, `Cargo.toml`; `xtask/src/main.rs`, new `xtask/src/table.rs`; `.gitignore`; `web/e2e/open.spec.ts`; stubs named below | nothing | Opus: small, and everybody waits for it | `claude/p5-sa-limits` |
 | **sb** Driver and axe | new `xtask/src/drive.rs`, new `xtask/tests/drive.rs`; new `docs/measurements/README.md`; `web/package.json`, `web/package-lock.json`, new `web/e2e/axe.ts`, `web/test/shipped.test.ts` | sa | Opus: everybody measures with it | `claude/p5-sb-tools` |
 | **a** The shipped program | `Cargo.toml`, `Cargo.lock`, server `Cargo.toml`, `src/main.rs`, new `tests/allocator.rs` | nothing | Opus: it changes the program of every user | `claude/p5-a-allocator` |
 | **b** Measuring | `xtask/src/measure.rs`, `xtask/src/large.rs`, new `xtask/tests/measure.rs`, `xtask/src/generate.rs`, `xtask/src/generate/`, new `docs/measurements/{targets,large-file}.md` | sb, a, c1 | Opus: a wrong measurement is believed | `claude/p5-b-measure` |
@@ -302,7 +302,7 @@ Every package has the same first and last steps:
 
 26. **CI stays off.** `hardening.yml` has only `workflow_dispatch`: a workflow with a schedule or a push trigger would start by itself as soon as it is on `main`, whatever is switched off beside it.
 27. **The guide is Markdown in `docs/guide/`**, linked from the README, no site. A test takes every `sh` example out of it and runs it against the program, and compares the options with `--help`, so it cannot grow old unseen.
-28. **The default port becomes 4191, up to 4290.** 4190 is on the list of ports that the Fetch standard tells browsers to refuse; Firefox and Safari do. 4191 to 4290 are not on it. **Only when the owner has answered question 2a:** the hand-off lists the port under "Open decisions". Then it is a commit of its own, `fix: begin with a port that every browser opens`, by the package that holds `limits.rs` at that time: two constants, and `the default link opens` in `web/e2e/open.spec.ts` loses its `test.skip`.
+28. **The default port becomes 4191, up to 4290.** 4190 is on the list of ports that the Fetch standard tells browsers to refuse; Firefox and Safari do. 4191 to 4290 are not on it. The owner said yes on 2026-12-26 (question 2a). sa builds it: two constants, and `the default link opens` in `web/e2e/open.spec.ts` loses its `test.skip`.
 29. **Version 1.0.0 is not set by any package.** `docs/releasing.md` says where it stands and in which order things happen; the owner says when.
 
 ### The points left open by phases 2x to 2z
@@ -389,6 +389,10 @@ pub const LONG_RECORDS_AT_ONCE: usize = 4;
 /// Values of one record that a profile looks at (spec section 8, "Field profile and
 /// suggestions").
 pub const SAMPLE_RECORD_MAX_VALUES: u64 = 100_000;
+
+// changed, with their comments
+pub const FIRST_PORT: u16 = 4191;
+pub const LAST_PORT: u16 = 4290;
 ```
 
 `web/src/demo/limits.ts` gets `CONDITION_PATTERN_MAX_BYTES` from d2.
@@ -625,7 +629,7 @@ export async function findings(page: Page): Promise<Finding[]>;
 
 *Task 1 (sa): tables* (unit tests in `table.rs`): `a_table_names_no_user`, `a_row_shows_best_middle_and_worst`, `a_changed_tree_is_marked` (`table` asks git itself, so the test goes through an inner function that is given the answer), `a_head_stands_alone`. Commit `feat: write measurements as tables`.
 
-*Task 2 (sa): limits, stubs, folders.* `tests/limits.rs` gets the four constants. The port stays 4190 here. Commit `chore: add the limits and commands of phase 5`.
+*Task 2 (sa): limits, stubs, folders, the port.* `tests/limits.rs` gets the four constants. The port is two constants: `the default link opens` in `web/e2e/open.spec.ts` loses its `test.skip` and its comment on 4190 (it can run in Chromium only here); the tests of `tests/start.rs` use the constants. Commits `chore: add the limits and commands of phase 5`, `fix: begin with a port that every browser opens`.
 
 *Task 3 (sb): the driver* (`xtask/tests/drive.rs`; it starts `target/release/bigjson`, and is skipped with a line that says so when that is not built, unless `BIGJSON_REQUIRE_PROGRAM` is set). `xtask` is a program without a library, so the test file begins, from the first day, with `#[allow(dead_code, reason = "a part is enough here")] #[path = "../src/drive.rs"] mod drive;`: when b takes the `allow` out of `drive.rs`, the test still uses only a part of it.
 
@@ -1374,26 +1378,26 @@ Exact sentences for the coordinator to bring to the owner. The packages are buil
 10. **UI reference.** Section 2, a sentence below the table: "**[product]** The product has other values where the preview's do not meet a contrast of 4.5: those of `web/src/styles/tokens.css`, and a token `--border-field` for the edges of fields." Section 10, three rows: "`Shift →` | data view, current line | Unfold a record fully | yes", "`.` `,` | data view, a closed record | Next, previous value of the record; the row's actions are about it | yes", "`Shift Enter` | chips, history, cheat sheet, card, Filter by this | Add with `and` | yes". Section 13, in place of the paragraph that begins "**Not** reachable by keyboard": "Everything can be done by keyboard. Two things have another way there: the scrollbar (`PgUp PgDn Home End`, and `G` with a percentage) and dropping a file (`Open…` with its path). The current line is said through a hidden element with `role="status"` when a key has moved it, and has `aria-current`." z writes the rest of section 13 as built.
 11. **Queries reference 14.1**: "Reading an item, a member or the length of a list or an object that is not built yet costs one step for each eight of its children." The program does so (pull request 107).
 12. **Section 15, "Accessibility"**, in place of "text contrast at WCAG AA": "contrast at WCAG AA in both themes: 4.5 for text, 3 for the edges of fields and the thumb of the scrollbar".
-13. **Section 12, "Start"**: "bigjson binds `127.0.0.1` on the first free port from 4191 up (**decision:** to 4290), or on `--port`. 4190 is left out because browsers refuse it." **Section 17**: "No free port from 4191 to 4290". Only with question 2a.
+13. **Section 12, "Start"**: "bigjson binds `127.0.0.1` on the first free port from 4191 up (**decision:** to 4290), or on `--port`. 4190 is left out because browsers refuse it." **Section 17**: "No free port from 4191 to 4290". The owner agreed to it on 2026-12-26.
 14. **Section 20**, the row "A query": add "256 KiB for the value that stands for what is not there".
 15. **Sections 9 and 10 have no targets for speed.** Package m measures against the goals in its section; if the owner takes them, they become rows of section 18.
 
 ## Questions for the owner
 
-The plan is built by the defaults, so nothing waits, but for the three that say "not built". The most weighty first.
+The plan is built by the defaults, so nothing waits, but for those that say "not built". Two are answered: 2a and 9. The most weighty first.
 
 | # | Question | Default |
 |---|---|---|
 | 1 | Will the three systems run on GitHub before 1.0? Nothing has run on Windows since the filter was built, and replacing a file while saving is where Windows differs most | **Yes, before 1.0, not before part two.** One full run costs about 0.40 US dollars by the comment in `ci.yml`, the release run about 2. If not: 1.0 for Linux, with macOS and Windows marked as untested |
 | 2 | A regular expression of 260 KB that repeats a class such as `\W` takes 1.1 seconds and 1.7 to 1.9 GB today before it is refused; one of 60 KB takes 0.4 GB, one of 8 KB 0.08 GB. Long lists of plain words are cheap: 20,000 words take less than 0.1 seconds and 43 MB. May bigjson refuse a pattern above 8 KiB, unless it is made of plain characters and bars alone, and then above 256 KiB? | Yes. Lists of words go on working as far as they do today: up to 256 KiB, and with the flag `i` about 20,000 words of 8 letters are refused already as too large. What can be refused now and worked before: a pattern above 8 KiB with groups, classes or repeats in it |
-| 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | Yes: 4191 to 4290. **Not built before the answer.** Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
+| 2a | bigjson begins with port 4190, which Firefox and Safari refuse to open, though the spec names both as supported. Begin with 4191? | **Answered by the owner on 2026-12-26: yes.** 4191 to 4290, built by sa. Who has a link or a tunnel with 4190 written down changes it, or uses `--port 4190` |
 | 3 | The approved colours change: 3 text colours in the dark theme, 11 in the light one, the thumb of the scrollbar, and the edges of fields can be seen. In the light theme faint text can then hardly be told from muted text: there is no room between them that both can be read in. Will the owner look at eight screenshots? | Built as in "Seams"; any value can still be changed, and the test says whether it passes |
 | 4 | What speed is expected of Save and of the schema check? | The goals in package m: a save takes at most twice as long as copying the file; the check at least 50 MB/s for each core |
 | 5 | New keys: `Shift →` unfolds fully, `.` and `,` go through the values of a closed record. Free to take? | Yes |
 | 6 | After Rebuild, or when an index gets ready, the filter on the screen is not counted again (the count is right, it was only slow). Leave it? | Yes |
 | 7 | One record made by somebody hostile can hold a query for up to 93 seconds; and a text of 16 KiB that is looked for in itself again and again costs few steps, so that one record had not ended after 10 seconds. Both can be cancelled. Leave the charges and the limit of steps as they are? | Yes for the limit. The search in the text itself needs a look at what it costs before a charge can be named, and a change of the reference: not built here. The limit stays: lowering it would refuse real queries on large records |
 | 8 | A document is indexed on one core at about half a gigabyte a second. Enough for 1.0? | Yes; parallel reading is in "Later" |
-| 9 | `mimalloc`, written in C by Microsoft under the MIT licence, goes into the Linux programs. Agreed? | Yes: the spec names it, and patterns are twice as fast |
+| 9 | `mimalloc`, written in C by Microsoft under the MIT licence, goes into the Linux programs. Agreed? | **Answered by the owner on 2026-12-26: yes.** Built by a |
 | 10 | Who listens to the page with a screen reader before 1.0? | The owner, 15 minutes with VoiceOver, by the steps in "Acceptance". If nobody does, the guide says that it was not tried |
 | 11 | `bigjson export` of a document that breaks off in the middle writes what was there, says so, and ends with code 0. Or code 1, so that a script notices? | Code 1 with the same sentence, and the file stays. **Not built here** until it is answered: it stays at 0 |
 | 12 | One single line from a pipe is taken for a document, not for JSONL (spec 14). For `bigjson export -` this means that one record that is a list gives its items. Leave it? | Yes: `--as jsonl` says it, and the guide names it |
