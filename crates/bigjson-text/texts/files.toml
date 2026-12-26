@@ -89,3 +89,21 @@ text = "This tab is not open"
 kind = "error"
 code = "not_open"
 text = "This {what} is not open"
+
+[settings_unreadable]
+kind = "warning"
+code = "internal"
+text = "Your settings cannot be read, so the defaults are used: {reason:system}"
+
+[setting_not_stored]
+kind = "error"
+code = "internal"
+text = "The setting could not be stored: {reason:text}"
+
+[setting_not_json]
+kind = "reason"
+text = "it cannot be written as JSON"
+
+[setting_no_key]
+kind = "reason"
+text = "it has no key and value"

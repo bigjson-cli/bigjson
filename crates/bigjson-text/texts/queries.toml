@@ -353,3 +353,9 @@ kind = "error"
 code = "query"
 where = "under the query field"
 text = 'Unknown type "{name}". Did you mean "{meant}"?'
+
+[history_full]
+kind = "error"
+code = "query"
+where = "when a query is used"
+text = "The query history is full. Remove a starred query first."

@@ -48,6 +48,9 @@ export const functionOnlyInMethods: Text = /* @__PURE__ */ made(`A function can 
 /** error: "{name}" is written {signature} */
 export const functionSignature = (name: string, signature: string): Text => made(`"${name}" is written ${signature}`);
 
+/** error: The query history is full. Remove a starred query first. */
+export const historyFull: Text = /* @__PURE__ */ made(`The query history is full. Remove a starred query first.`);
+
 /** error: "is" needs a type in quotes, such as "string" */
 export const isNeedsType: Text = /* @__PURE__ */ made(`"is" needs a type in quotes, such as "string"`);
 

@@ -39,6 +39,9 @@ export const expectedValueInList: Text = /* @__PURE__ */ made(`Expected a value 
 /** error: "{name}" is written {signature} */
 export const functionSignature = (name: string, signature: string): Text => made(`"${name}" is written ${signature}`);
 
+/** error: The filter history is full. Remove a starred filter first. */
+export const historyFull: Text = /* @__PURE__ */ made(`The filter history is full. Remove a starred filter first.`);
+
 /** error: Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract */
 export const hyphenInName = (run: string): Text => made(`Write ."${run}" for a field with a hyphen in its name, or put spaces around "-" to subtract`);
 
@@ -74,6 +77,9 @@ export const notADateOrNumber = (run: string): Text => made(`"${run}" is neither
 
 /** error: "{source}" is not a real date */
 export const notARealDate = (source: string): Text => made(`"${source}" is not a real date`);
+
+/** error: This filter is too long */
+export const tooLong: Text = /* @__PURE__ */ made(`This filter is too long`);
 
 /** error: This filter has more than {max:plain} regular expressions */
 export const tooManyPatterns = (max: number): Text => made(`This filter has more than ${max} regular expressions`);

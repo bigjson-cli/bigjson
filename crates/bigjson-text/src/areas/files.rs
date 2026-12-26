@@ -53,6 +53,18 @@ pub fn not_found(path: impl Display) -> Text { Text::made(format!("No file at {p
 /// error: This {what} is not open
 pub fn not_open(what: impl Display) -> Text { Text::made(format!("This {what} is not open")) }
 
+/// reason: it has no key and value
+pub static SETTING_NO_KEY: Text = Text::fixed("it has no key and value");
+
+/// reason: it cannot be written as JSON
+pub static SETTING_NOT_JSON: Text = Text::fixed("it cannot be written as JSON");
+
+/// error: The setting could not be stored: {reason:text}
+pub fn setting_not_stored(reason: &Text) -> Text { Text::made(format!("The setting could not be stored: {reason}")) }
+
+/// warning: Your settings cannot be read, so the defaults are used: {reason:system}
+pub fn settings_unreadable(reason: impl Display) -> Text { Text::made(format!("Your settings cannot be read, so the defaults are used: {reason}")) }
+
 /// error: This was cancelled
 pub static STOPPED: Text = Text::fixed("This was cancelled");
 

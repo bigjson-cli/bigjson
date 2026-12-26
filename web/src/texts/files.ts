@@ -48,6 +48,18 @@ export const notFound = (path: string): Text => made(`No file at ${path}`);
 /** error: This {what} is not open */
 export const notOpen = (what: string): Text => made(`This ${what} is not open`);
 
+/** reason: it has no key and value */
+export const settingNoKey: Text = /* @__PURE__ */ made(`it has no key and value`);
+
+/** reason: it cannot be written as JSON */
+export const settingNotJson: Text = /* @__PURE__ */ made(`it cannot be written as JSON`);
+
+/** error: The setting could not be stored: {reason:text} */
+export const settingNotStored = (reason: Text): Text => made(`The setting could not be stored: ${reason}`);
+
+/** warning: Your settings cannot be read, so the defaults are used: {reason:system} */
+export const settingsUnreadable = (reason: string): Text => made(`Your settings cannot be read, so the defaults are used: ${reason}`);
+
 /** error: This was cancelled */
 export const stopped: Text = /* @__PURE__ */ made(`This was cancelled`);
 

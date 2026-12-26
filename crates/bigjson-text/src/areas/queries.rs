@@ -53,6 +53,9 @@ pub static FUNCTION_ONLY_IN_METHODS: Text = Text::fixed("A function can stand on
 /// error: "{name}" is written {signature}
 pub fn function_signature(name: impl Display, signature: impl Display) -> Text { Text::made(format!("\"{name}\" is written {signature}")) }
 
+/// error: The query history is full. Remove a starred query first.
+pub static HISTORY_FULL: Text = Text::fixed("The query history is full. Remove a starred query first.");
+
 /// error: "is" needs a type in quotes, such as "string"
 pub static IS_NEEDS_TYPE: Text = Text::fixed("\"is\" needs a type in quotes, such as \"string\"");
 

@@ -44,6 +44,9 @@ pub static EXPECTED_VALUE_IN_LIST: Text = Text::fixed("Expected a value in the l
 /// error: "{name}" is written {signature}
 pub fn function_signature(name: impl Display, signature: impl Display) -> Text { Text::made(format!("\"{name}\" is written {signature}")) }
 
+/// error: The filter history is full. Remove a starred filter first.
+pub static HISTORY_FULL: Text = Text::fixed("The filter history is full. Remove a starred filter first.");
+
 /// error: Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract
 pub fn hyphen_in_name(run: impl Display) -> Text { Text::made(format!("Write .\"{run}\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract")) }
 
@@ -79,6 +82,9 @@ pub fn not_a_date_or_number(run: impl Display) -> Text { Text::made(format!("\"{
 
 /// error: "{source}" is not a real date
 pub fn not_a_real_date(source: impl Display) -> Text { Text::made(format!("\"{source}\" is not a real date")) }
+
+/// error: This filter is too long
+pub static TOO_LONG: Text = Text::fixed("This filter is too long");
 
 /// error: This filter has more than {max:plain} regular expressions
 pub fn too_many_patterns(max: u64) -> Text { Text::made(format!("This filter has more than {max} regular expressions")) }
