@@ -96,6 +96,20 @@ it('the focus goes back', () => {
   expect(document.activeElement).toBe($('query'));
   opener.focus();
 
+  // The focus had fallen to the page in between: that is no place to go back to.
+  drawers.open(a);
+  a.inside.blur();
+  expect(document.activeElement).toBe(document.body);
+  drawers.open(b);
+  drawers.close(b);
+  expect(document.activeElement).toBe(opener);
+  // Nor is one of an earlier time.
+  opener.blur();
+  drawers.open(a);
+  drawers.close(a);
+  expect(document.activeElement).toBe($('viewport'));
+  opener.focus();
+
   // The button is hidden by then, or gone: the records.
   drawers.open(a);
   opener.hidden = true;

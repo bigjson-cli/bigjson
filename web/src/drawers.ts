@@ -45,9 +45,10 @@ export function makeDrawers(): Drawers {
         makeRoom();
         return;
       }
-      // What stands in the drawer is no place to go back to: from there the one of before stays.
+      // Neither the page itself nor what stands in the drawer is a place to go back to: then the
+      // one of before stays.
       const focused = document.activeElement as HTMLElement | null;
-      if (!element.contains(focused)) before = focused;
+      if (focused !== document.body && !element.contains(focused)) before = focused;
       // First: a panel that closes itself in `leave` is told only once.
       const last = shown;
       shown = panel;
@@ -67,9 +68,11 @@ export function makeDrawers(): Drawers {
       // As above.
       if (shown) return;
       element.hidden = true;
+      const back = before;
+      before = null;
       if (!hadFocus) return;
-      const isThere = before?.isConnected && !before.closest('[hidden]');
-      (isThere ? before : $('viewport'))?.focus();
+      const isThere = back?.isConnected && !back.closest('[hidden]');
+      (isThere ? back : $('viewport'))?.focus();
     },
     toggle(panel) {
       if (shown === panel) drawers.close(panel);
