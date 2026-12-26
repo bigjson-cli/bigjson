@@ -19,5 +19,6 @@ pub mod server;
 pub mod session;
 mod sources;
 mod stages;
+mod texts;
 
 pub use export::command::{refuse_words, run_export};

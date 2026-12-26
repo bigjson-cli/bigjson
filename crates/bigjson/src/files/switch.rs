@@ -99,6 +99,9 @@ impl Files {
 
     fn reason_in(&self, hub: &Hub) -> Option<Failure> {
         let busy = |text: &str| Some(Failure::new(ErrorCode::Busy, text));
+        if let Some(names) = super::pending::question_for(hub) {
+            return busy(&names);
+        }
         if hub.has_export() {
             return busy("An export is running. Stop it and switch?");
         }

@@ -5,8 +5,8 @@
 
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use axum::extract::ws::Utf8Bytes;
 use bigjson_core::cancel::Cancel;
@@ -28,11 +28,11 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
 use crate::files::convert::record_offset;
-use crate::files::{Ended, File, Histories, Hub, ReadAgain, Track, View};
+use crate::files::{Ended, File, Files, Histories, Hub, ReadAgain, Track, View, lock};
 use crate::protocol::{
-    ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileOpen,
-    FileReload, FsLocate, HelloAnswer, Limits, Prefs, PrefsSet, ProfileGet, ViewClose, ViewHint,
-    ViewOpen, ViewOpenAnswer, ViewSpec,
+    ClientRequest, ContainerPath, Empty, ErrorCode, FileAnswer, FileClose, FileId, FileKind,
+    FileOpen, FileReload, FsLocate, HelloAnswer, Limits, Prefs, PrefsSet, ProfileGet, ViewClose,
+    ViewHint, ViewOpen, ViewOpenAnswer, ViewSpec,
 };
 use crate::saved_sessions::Origin;
 use crate::server::work::internal;
@@ -209,7 +209,7 @@ impl Context {
             }
             ClientRequest::FsLocate(request) => self.locate(request).await,
             ClientRequest::FileOpen(request) => self.open(request).await,
-            ClientRequest::FileClose(request) => self.close(&request),
+            ClientRequest::FileClose(request) => self.close(request).await,
             ClientRequest::FileReload(request) => self.reload(request).await,
             ClientRequest::ViewOpen(request) => self.open_view(request).await,
             ClientRequest::ViewWindow(request) => windows::answer(self, request, charge).await,
@@ -363,25 +363,43 @@ impl Context {
         Ok(())
     }
 
-    fn close(&self, request: &FileClose) -> Result<(), Failure> {
+    /// Hundreds of files are closed at once, so this does not wait for a thread. Only when a
+    /// step of the file is being made does it go on where it may wait for that.
+    async fn close(&self, request: FileClose) -> Result<(), Failure> {
+        let (id, dropped) = (request.file, request.drop);
+        let closed = |files: &Files, gone| {
+            files.tell_files_soon();
+            files.closed(gone);
+        };
         let files = &self.app.files;
-        let gone = files.take_out(request.file, || {
+        let answer = || {
             self.answer(&Empty {});
-        })?;
-        files.tell_files_soon();
-        files.closed(gone);
-        Ok(())
+        };
+        if let Some(gone) = files.try_to_take_out(id, dropped, answer)? {
+            closed(files, gone);
+            return Ok(());
+        }
+        let app = Arc::clone(&self.app);
+        let (tab, call) = (Arc::clone(&self.tab), Arc::clone(&self.call));
+        let work = tokio::task::spawn_blocking(move || {
+            let gone = app.files.take_out(id, dropped, || {
+                tab.answer(&call, &Empty {});
+            })?;
+            closed(&app.files, gone);
+            Ok(())
+        });
+        work.await.unwrap_or_else(|_| Err(internal()))
     }
 
     async fn reload(&self, request: FileReload) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Open).await;
         {
             let hub = self.app.files.hub();
-            hub.file(request.file)?;
+            // Before it is read: that can take long, and would be for nothing.
+            hub.file(request.file)?.may_be_dropped(request.drop)?;
             // One that is closed need not be read again.
             self.call.end_with(Holder::AnyStateOf(request.file));
         }
-        let files = &self.app.files;
         loop {
             let app = Arc::clone(&self.app);
             let cancel = self.call.cancel.clone();
@@ -390,14 +408,30 @@ impl Context {
                 app.files.read_again(request.file, request.kind, &cancel)
             });
             let read: ReadAgain = read.await??;
-            let answer = |file: &File| {
-                let file = file.info();
-                self.answer(&FileAnswer { file });
-            };
-            if files.put_back(&read, request.kind, answer)? {
+            let answer = |file: &File| FileAnswer { file: file.info() };
+            let how = (request.kind, request.drop);
+            if self.put_back(read, how, answer).await? {
                 return Ok(());
             }
         }
+    }
+
+    /// [`Files::put_back`] on a thread that may wait: a step of the file can be at work.
+    /// The answer is that of this request.
+    pub async fn put_back<T: Serialize>(
+        &self,
+        read: ReadAgain,
+        (kind, dropped): (Option<FileKind>, Option<u64>),
+        answer: impl FnOnce(&File) -> T + Send + 'static,
+    ) -> Result<bool, Failure> {
+        let app = Arc::clone(&self.app);
+        let (tab, call) = (Arc::clone(&self.tab), Arc::clone(&self.call));
+        let work = tokio::task::spawn_blocking(move || {
+            app.files.put_back(&read, kind, dropped, |file| {
+                tab.answer(&call, &answer(file));
+            })
+        });
+        work.await.unwrap_or_else(|_| Err(internal()))
     }
 
     // ---------------------------------------------------------------- views
@@ -468,6 +502,7 @@ impl Context {
                 file,
                 track: Arc::clone(&track),
                 filter,
+                hinted: Mutex::default(),
             };
             show(&mut hub, &self.tab, &self.call, view)
         };
@@ -485,6 +520,17 @@ impl Context {
     fn hint(&self, request: &ViewHint) -> Result<(), Failure> {
         let files = &self.app.files;
         let view = files.hub().view(&self.tab, request.view)?;
+        let keep = request.keep.as_ref();
+        if keep.is_some_and(|keep| keep.len() > KEPT_IDS_MAX) {
+            return Err(bad_request("`keep` has too many ids"));
+        }
+        {
+            let mut hinted = lock(&view.hinted);
+            hinted.anchor.clone_from(&request.anchor);
+            if let Some(keep) = keep {
+                hinted.keep.clone_from(keep);
+            }
+        }
         if let Some(offset) = request.anchor.as_ref().and_then(record_offset) {
             view.track.focus(offset);
             if let Some(filter) = &view.filter {

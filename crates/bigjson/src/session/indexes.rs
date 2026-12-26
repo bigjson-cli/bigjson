@@ -105,7 +105,8 @@ pub(super) async fn rebuild(context: &Context, request: IndexRebuild) -> Result<
     let files = &context.app.files;
     {
         let hub = files.hub();
-        hub.file(request.file)?;
+        // Before the indexes are deleted: when this is refused, nothing has changed.
+        hub.file(request.file)?.may_be_dropped(request.drop)?;
         // One that is closed need not be read again.
         context.call.end_with(Holder::AnyStateOf(request.file));
     }
@@ -117,10 +118,8 @@ pub(super) async fn rebuild(context: &Context, request: IndexRebuild) -> Result<
             app.files.read_anew(request.file, &cancel)
         });
         let read = read.await??;
-        let answer = |_: &File| {
-            context.answer(&Empty {});
-        };
-        if files.put_back(&read, None, answer)? {
+        let how = (None, request.drop);
+        if context.put_back(read, how, |_| Empty {}).await? {
             return Ok(());
         }
     }

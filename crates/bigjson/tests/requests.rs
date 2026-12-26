@@ -2,10 +2,12 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bigjson::protocol::{ClientRequest, RequestMessage};
 use bigjson::server::testing::{Gate, Hooks, Load, load, opening, waiting_for_profiles};
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
@@ -14,6 +16,7 @@ use bigjson_core::limits::{
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
 use serde_json::{Value, json};
+use support::examples;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
 use support::tab::{Tab, each, window};
 
@@ -554,8 +557,9 @@ fn an_unreadable_message_is_a_bad_request() {
     tab.ask("hello", json!({}));
 }
 
+/// Until its handler is written, each is refused, and the tab goes on.
 #[test]
-fn requests_of_later_phases_are_refused() {
+fn the_requests_of_this_phase_answer() {
     let server = Server::new();
     let path = server.write("a.jsonl", "1\n");
     let mut tab = server.tab();
@@ -563,6 +567,7 @@ fn requests_of_later_phases_are_refused() {
     let id = file["id"].clone();
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
+    let find = json!({ "file": id, "container": [], "record": "0", "path": [] });
     for (op, fields) in [
         ("change.add", json!({ "file": id, "change": change })),
         ("change.undo", json!({ "file": id })),
@@ -572,8 +577,10 @@ fn requests_of_later_phases_are_refused() {
         ("change.list", json!({ "file": id })),
         ("changes.export", json!({ "file": id })),
         ("bulk.preview", json!({ "view": 1, "action": action })),
+        ("container.find", find),
         ("save", json!({ "file": id })),
         ("save.as", json!({ "file": id, "path": "b.jsonl" })),
+        // This one is of phase 4.
         ("schema.infer", json!({ "file": id, "container": [] })),
     ] {
         let request = tab.send(op, fields);
@@ -583,7 +590,168 @@ fn requests_of_later_phases_are_refused() {
             error["message"],
             "This version of bigjson cannot do this yet."
         );
+        tab.settle();
     }
+}
+
+/// Whether it changes something, so that `--read-only` refuses it. A new request does not
+/// compile until somebody has said it here.
+fn changes_something(request: &ClientRequest) -> bool {
+    match request {
+        ClientRequest::ChangeAdd(_)
+        | ClientRequest::ChangeUndo(_)
+        | ClientRequest::ChangeRedo(_)
+        | ClientRequest::ChangeDiscard(_)
+        | ClientRequest::ChangeRevert(_)
+        // It is refused by its name, like the others, and shows nothing that is not known:
+        // there are no changes.
+        | ClientRequest::ChangeList(_)
+        | ClientRequest::Save(_)
+        | ClientRequest::SaveAs(_) => true,
+        // With a path it writes a file, without one it becomes a download.
+        ClientRequest::Export(request) => request.path.is_some(),
+        ClientRequest::Hello(_)
+        | ClientRequest::PrefsGet(_)
+        | ClientRequest::PrefsSet(_)
+        | ClientRequest::FsList(_)
+        | ClientRequest::FsComplete(_)
+        | ClientRequest::FsRecent(_)
+        | ClientRequest::FsLocate(_)
+        | ClientRequest::FileOpen(_)
+        | ClientRequest::FileClose(_)
+        | ClientRequest::FileReload(_)
+        | ClientRequest::ViewOpen(_)
+        | ClientRequest::ViewWindow(_)
+        | ClientRequest::ViewHint(_)
+        | ClientRequest::ViewClose(_)
+        | ClientRequest::RecordGet(_)
+        | ClientRequest::ProfileGet(_)
+        | ClientRequest::Analyze(_)
+        | ClientRequest::QueryAnalyze(_)
+        | ClientRequest::ExportPreview(_)
+        | ClientRequest::Cancel(_)
+        // They write into the folders of bigjson, and never into a file of the user.
+        | ClientRequest::SessionList(_)
+        | ClientRequest::SessionOpen(_)
+        | ClientRequest::SessionCreate(_)
+        | ClientRequest::SessionRename(_)
+        | ClientRequest::SessionDuplicate(_)
+        | ClientRequest::SessionDelete(_)
+        | ClientRequest::SessionSave(_)
+        | ClientRequest::SessionMend(_)
+        | ClientRequest::IndexList(_)
+        | ClientRequest::IndexCreate(_)
+        | ClientRequest::IndexRebuild(_)
+        | ClientRequest::IndexStop(_)
+        | ClientRequest::IndexDelete(_)
+        | ClientRequest::StorageGet(_)
+        | ClientRequest::StorageClear(_)
+        | ClientRequest::StagesGet(_)
+        | ClientRequest::StagesChange(_)
+        | ClientRequest::StagesText(_)
+        | ClientRequest::ChangesExport(_)
+        | ClientRequest::BulkPreview(_)
+        | ClientRequest::ContainerFind(_)
+        | ClientRequest::SchemaInfer(_) => false,
+    }
+}
+
+#[test]
+fn read_only_refuses_every_change() {
+    let server = Place::new().start(&["--read-only"]);
+    let mut tab = server.tab();
+    let mut refused = BTreeSet::new();
+    for text in examples::all() {
+        let message: RequestMessage = serde_json::from_str(text).expect("an example is right");
+        let fields: Value = serde_json::from_str(text).expect("JSON");
+        let op = fields["op"].as_str().expect("a name").to_owned();
+        let request = tab.send(&op, fields.clone());
+        let answer = tab.answer(request);
+        let is_refused = answer["code"] == "read_only";
+        assert_eq!(
+            is_refused,
+            changes_something(&message.request),
+            "{text}: {answer}"
+        );
+        if is_refused {
+            refused.insert(op);
+        }
+    }
+    assert_eq!(refused.len(), 9, "{refused:?}");
+}
+
+/// The number of the change state that a view shows.
+fn rev(tab: &mut Tab, file: &Value) -> u64 {
+    let view = tab.view(file);
+    let shown = tab.window(&view, json!({ "fraction": 0 }), 1, 1);
+    shown["rev"].as_u64().expect("a number")
+}
+
+/// A page can still have the number of the state before, and must not take it for the new
+/// one.
+#[test]
+fn a_rev_never_goes_down() {
+    let place = Place::new();
+    let path = place.write("a.jsonl", numbered_lines(3));
+    let server = place.start(&["--session", "a"]);
+    let mut tab = server.tab();
+    let mut file = tab.open(&path);
+    let mut last = rev(&mut tab, &file);
+    let fields = json!({ "file": file["id"] });
+    let other = json!({ "file": file["id"], "as": "json" });
+    for (op, fields) in [
+        ("file.reload", &fields),
+        ("file.reload", &fields),
+        ("file.reload", &fields),
+        ("file.reload", &other),
+        ("index.rebuild", &fields),
+    ] {
+        let answer = tab.ask(op, fields.clone());
+        if op == "file.reload" {
+            assert_eq!(answer["file"]["id"], file["id"]);
+            file = answer["file"].clone();
+        }
+        let now = rev(&mut tab, &file);
+        assert!(now > last, "{op} {fields}: {now} after {last}");
+        last = now;
+    }
+    // The name of a session with nothing in it but this file.
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["files"][0]["id"], file["id"]);
+}
+
+#[test]
+fn a_file_without_changes_closes_without_a_word() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", "1\n");
+    let mut tab = server.tab();
+    for drop in [None, Some(0), Some(7)] {
+        let file = tab.open(&path);
+        let mut fields = json!({ "file": file["id"] });
+        if let Some(drop) = drop {
+            fields["drop"] = drop.into();
+        }
+        assert_eq!(tab.ask("file.close", fields.clone()).get("code"), None);
+        assert_eq!(tab.refused("file.close", fields), "not_open", "{drop:?}");
+    }
+}
+
+#[test]
+fn a_hint_has_at_most_so_many_ids() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", numbered_lines(3));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    let hint = |count: usize| {
+        let keep: Vec<_> = (0..count).map(|id| id.to_string()).collect();
+        json!({ "view": view["id"], "anchor": "0", "keep": keep })
+    };
+    tab.ask("view.hint", hint(KEPT_IDS_MAX));
+    assert_eq!(
+        tab.refused("view.hint", hint(KEPT_IDS_MAX + 1)),
+        "bad_request"
+    );
 }
 
 /// The fields of sessions and of indexes on fields are left out, not `null` or 0.
