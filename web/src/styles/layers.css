@@ -306,6 +306,8 @@ code {
   font-size: 12px;
 }
 .browser-bar .crumbs button {
+  /* A part with a least width of its own would shrink below its name. */
+  flex: none;
   min-width: 24px;
   min-height: 24px;
 }

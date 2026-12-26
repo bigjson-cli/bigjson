@@ -243,6 +243,8 @@ describe('small targets are 24 pixels large', () => {
   });
 
   it('the parts of the folder path', () => {
+    // A least width of its own lets a flex item shrink below its words, so it must not shrink.
+    expect(declared('layers.css', '.browser-bar .crumbs button').get('flex')).toBe('none');
     for (const name of ['min-width', 'min-height']) {
       expect(size('layers.css', '.browser-bar .crumbs button', name)).toBeGreaterThanOrEqual(24);
     }
