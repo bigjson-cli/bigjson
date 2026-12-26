@@ -548,8 +548,18 @@ describe('what is kept', () => {
     async () => {
       const shown = await showSmall();
       const [first] = shown.rows();
+      // From here on the clock is that of the test: it goes on until the rows are there, however
+      // long the machine takes to draw them.
+      vi.useFakeTimers();
       const pages = async (key: string, count: number) => {
-        for (let i = 0; i < count; i++) await press(shown, key);
+        const dir = key === 'PageDown' ? 1 : -1;
+        for (let i = 0; i < count; i++) {
+          const wanted = (top(shown) ?? 0) + dir * 19;
+          shown.key(key);
+          for (let turn = 0; turn < 1_000 && top(shown) !== wanted; turn++)
+            await vi.advanceTimersByTimeAsync(1);
+          expect(top(shown)).toBe(wanted);
+        }
       };
       await pages('PageDown', 5);
       await pages('PageUp', 5);
