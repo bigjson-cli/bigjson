@@ -71,11 +71,17 @@ pub fn member_about(number: u64, share: f64) -> Text { let number = format::numb
 /// status: member {number:number} · {share:percent}
 pub fn member_at(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("member {number} · {share}")) }
 
+/// status: {count:member}
+pub fn members(count: u64) -> Text { let count = format::counted(count, "member", "members"); Text::made(count) }
+
 /// status: record ≈{number:number} · {share:percent}
 pub fn record_about(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("record ≈{number} · {share}")) }
 
 /// status: record {number:number} · {share:percent}
 pub fn record_at(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("record {number} · {share}")) }
+
+/// status: {count:record}
+pub fn records(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(count) }
 
 /// status: counting stopped at {share:percent0}
 pub fn stopped_at(share: f64) -> Text { let share = format::percent0(share); Text::made(format!("counting stopped at {share}")) }

@@ -103,3 +103,11 @@ text = "Enter a number, a percentage, first or last"
 [go_to]
 kind = "reader"
 text = "Go to"
+
+[records]
+kind = "status"
+text = "{count:record}"
+
+[members]
+kind = "status"
+text = "{count:member}"

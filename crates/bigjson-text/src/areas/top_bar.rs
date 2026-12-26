@@ -20,6 +20,9 @@ pub fn no_files(name: impl Display) -> Text { Text::made(format!("{name} has no 
 /// empty: None of the files of this session could be opened
 pub static NONE_OPENED: Text = Text::fixed("None of the files of this session could be opened");
 
+/// status: {count:file}
+pub fn session_files(count: u64) -> Text { let count = format::counted(count, "file", "files"); Text::made(count) }
+
 /// label: {name}: {state}
 pub fn session_state(name: impl Display, state: impl Display) -> Text { Text::made(format!("{name}: {state}")) }
 

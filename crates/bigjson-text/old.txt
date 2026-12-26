@@ -38,3 +38,4 @@ suggestions.broken_lines
 suggestions.not_listed
 terminal.nothing_piped
 top_bar.go_on_with
+units.member

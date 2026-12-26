@@ -67,11 +67,17 @@ export const memberAbout = (number: number, share: number): Text => made(`member
 /** status: member {number:number} · {share:percent} */
 export const memberAt = (number: number, share: number): Text => made(`member ${formatCount(number)} · ${formatPercent(share)}`);
 
+/** status: {count:member} */
+export const members = (count: number): Text => made(`${plural(count, 'member', 'members')}`);
+
 /** status: record ≈{number:number} · {share:percent} */
 export const recordAbout = (number: number, share: number): Text => made(`record ≈${formatCount(number)} · ${formatPercent(share)}`);
 
 /** status: record {number:number} · {share:percent} */
 export const recordAt = (number: number, share: number): Text => made(`record ${formatCount(number)} · ${formatPercent(share)}`);
+
+/** status: {count:record} */
+export const records = (count: number): Text => made(`${plural(count, 'record', 'records')}`);
 
 /** status: counting stopped at {share:percent0} */
 export const stoppedAt = (share: number): Text => made(`counting stopped at ${formatPercent(share, 0)}`);

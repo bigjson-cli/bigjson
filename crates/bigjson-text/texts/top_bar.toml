@@ -24,3 +24,7 @@ text = "{name} has no files yet"
 [tab_title]
 kind = "label"
 text = "{name} · bigjson"
+
+[session_files]
+kind = "status"
+text = "{count:file}"

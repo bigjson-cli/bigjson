@@ -3,7 +3,6 @@
 import { START_COMMAND } from './banner.ts';
 import { $, keyLabel } from './dom.ts';
 import { h, say, sayAs } from './doors.ts';
-import { plural } from './format.ts';
 import type { SessionInfo } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { lastUsed, STATES, switchTo } from './sessionspanel.ts';
@@ -50,8 +49,7 @@ function mountGoOn(session: Session, to: TopbarActions): void {
       const button = row(info);
       const [name, count, used] = button.children as unknown as [HTMLElement, HTMLElement, HTMLElement];
       say(name, data(info.name));
-      // Not in the catalogue yet: a message that is a count alone does not pass Clippy as Rust.
-      say(count, data(plural(info.files, 'file')));
+      say(count, topBar.sessionFiles(info.files));
       // The words for the times and the states are those of the list of sessions.
       say(used, data(lastUsed(info.usedAt)));
       button.disabled = info.state === 'elsewhere' || info.state === 'damaged';
@@ -144,6 +142,7 @@ export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSi
   });
 
   $('toggle-theme').onclick = () => session.setTheme(session.theme === 'dark' ? 'light' : 'dark');
+  // Not a text of this package: the names of the keys, which `keyLabel` of `dom.ts` puts together.
   say($('open-key'), data(keyLabel('O')));
   // not a text: a command, the same in every language
   say($('empty-command'), data(`${START_COMMAND} big.jsonl`));
