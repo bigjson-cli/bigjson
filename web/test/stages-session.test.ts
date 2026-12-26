@@ -542,6 +542,17 @@ it('deleting what is on the screen goes up', async () => {
   expect(notices).toEqual([GONE]);
 });
 
+it('a place that is gone is left once', async () => {
+  const { session, stages, place } = await show([add(ODD)]);
+  await stages.show(1);
+  session.draftFilter('n >');
+  await session.enterFilter('n >');
+  expect(place).toMatchObject({ stage: 1, draft: 'n >', refused: { start: 3, end: 3 } });
+  // The bar of the stage goes with it, and no refusal stays below the empty one.
+  await stages.remove(1);
+  expect(place).toMatchObject({ stage: null, draft: '', refused: null });
+});
+
 it('a stage gets a name', async () => {
   const { stages, place, asked, tree } = await show([add(ODD)]);
   await stages.rename(1, ' odd ones ');

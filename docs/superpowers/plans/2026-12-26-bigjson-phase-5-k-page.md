@@ -9,7 +9,7 @@ Each task: the test, see it fail (or, for a guard or rule that is there already,
 ## Tasks
 
 - [x] 1. `text that was typed back stays` (`test/session.test.ts`): "Show in context", before its view is there a letter is typed and taken away; the bar keeps its text. `src/stages.ts` tells the count of writes, `src/session.ts` asks it instead of comparing texts, also where the view is that of the stage above.
-- [ ] 2. `a place that is gone is left once` (`test/stages-session.test.ts`): a refused text stands under the bar, this tab deletes the stage; the bar is empty and no refusal is left. Holds the guard of `#leaveGone`.
+- [x] 2. `a place that is gone is left once` (`test/stages-session.test.ts`): a refused text stands under the bar, this tab deletes the stage; the bar is empty and no refusal is left. Holds the guard of `#leaveGone`.
 - [ ] 3. `the bar is filled only with what was asked` (`test/stages-session.test.ts`): the bar has the filter of the edited stage; what the page writes on the way to another stage stays. Holds `bar.filled.text === draft`.
 - [ ] 4. `a refusal ends with the settings it was for` (`test/bulk.test.ts`): find by taking them out one by one which three parts of the refusal code in `src/bulk.ts` no test notices; one test case for each.
 - [ ] 5. `the note on whole records stays` (`test/bulk.test.ts`): a query with `{...r}`, a refused preview, a preview that succeeds; the note is there. The fault was mended by package j of 2y; the test holds it.
