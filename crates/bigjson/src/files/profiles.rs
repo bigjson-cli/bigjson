@@ -7,7 +7,7 @@ use std::time::Duration;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::limits::{MIB, SAMPLE_AFTER_INDEX_UNDER_BYTES, SAMPLE_MAX_RECORDS};
-use bigjson_core::profile::{Profile, profile};
+use bigjson_core::profile::{Profile, profile_within};
 use futures_util::FutureExt;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout_at};
@@ -342,6 +342,7 @@ async fn take_all(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
 async fn take(files: &Files, job: &Arc<Job>) -> Result<Latest, Failure> {
     let hook = files.shared.hooks.profile.clone();
     let shared = Arc::clone(job);
+    let all = files.clone();
     let work = &files.shared.work;
     let taken = work
         .run(&work.profiles, move || {
@@ -349,7 +350,8 @@ async fn take(files: &Files, job: &Arc<Job>) -> Result<Latest, Failure> {
             let bytes = container.extent().span.len();
             let profile = match hook {
                 Some(make) => make(container, cancel),
-                None => profile(container, cancel),
+                // It holds one of the few long records of the filters, and not one more.
+                None => profile_within(container, all.passes().walk(cancel)),
             }?;
             Ok::<_, Error>(Latest {
                 answer: Arc::new(convert::profile(&profile)),
@@ -399,6 +401,7 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use bigjson_core::cancel::Cancel;
+    use bigjson_core::limits::TESTED_ALONE_ABOVE_BYTES;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use tokio::time::timeout;
@@ -493,6 +496,42 @@ mod tests {
                 .expect("in time");
             let code = failed.err().map(|failure| failure.code);
             assert_eq!(code, Some(crate::protocol::ErrorCode::NotOpen));
+            files.stop();
+        });
+    }
+
+    /// While somebody else has the lock of the large records of the passes, the profile has
+    /// its place in their room and waits.
+    #[test]
+    fn the_profile_shares_the_room_of_the_filters() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            let bytes = usize::try_from(TESTED_ALONE_ABOVE_BYTES).expect("small");
+            std::fs::write(&path, format!("\"{}\"\n", "x".repeat(bytes))).expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let files = Files::new(folders, access, false, Work::new(), hooks);
+            let cancel = Cancel::new();
+            let room = files.passes().walk(&cancel);
+            let alone = room.alone.lock().expect("no panic");
+            let file = files.open(&path, None).expect("it opens");
+            let mut waits = Box::pin(files.final_profile(&file.root));
+            let until = std::time::Instant::now() + PATIENCE;
+            // Only its text tells from here how many places are held.
+            while !format!("{:?}", room.long).contains("held: 1,") {
+                assert!((&mut waits).now_or_never().is_none(), "it did not wait");
+                assert!(std::time::Instant::now() < until, "{:?}", room.long);
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            drop(alone);
+            let profile = timeout(PATIENCE, waits).await.expect("in time");
+            assert!(profile.expect("a profile").whole);
             files.stop();
         });
     }
