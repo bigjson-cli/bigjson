@@ -6,6 +6,8 @@ use bigjson_core::cond::ConditionError;
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::query::QueryError;
 
+use bigjson_text::Text;
+
 use crate::browse::shown_path;
 use crate::protocol::{self, TextRange};
 
@@ -32,6 +34,12 @@ impl Failure {
             span: None,
             link: None,
         }
+    }
+
+    /// The door for a text of the catalogue. [`Self::new`] takes any words: it is the old
+    /// door, and goes when nobody uses it any more.
+    pub fn said(code: protocol::ErrorCode, text: Text) -> Self {
+        Self::new(code, text)
     }
 
     /// For what comes in a later phase.
@@ -81,7 +89,7 @@ impl From<Error> for Failure {
             },
             error => error,
         };
-        Self::new(from_core(error.code()), error.to_string())
+        Self::said(from_core(error.code()), error.text())
     }
 }
 

@@ -14,7 +14,7 @@ Before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-t
 - **Counted lines** are used only for a file of lines whose session knows no earlier state of it that has grown: then the index of the session goes on where it ended.
 - **How a close waits for a step:** it looks again every 2 ms, as in the seams. A `Condvar` would need a second lock beside `steps`, and the wait is short and rare.
 - **`file.reload` and `index.rebuild`** put the new state back on a thread that may wait. Both ask `may_be_dropped` once more **before** they read: a rebuild deletes the indexes first, and a refusal must leave everything as it was.
-- **The place of the texts:** the sentences of the program stand in `crates/bigjson/src/texts/editing.rs`, as the page "Before l1" of the language plan says. The sentences of the error enums of the core (`Refused`, `Error`) stand at their entries, as the seams write them.
+- **The place of the texts:** l1 was merged just before the push, so all sentences of this package stand in the catalogue: `texts/editing.toml` and `texts/saving.toml`, and the unit `change` in `texts/units.toml`. `Refused` and `Error` give them with `text()`. No word was changed on the way.
 - **A close or a reload asks the state that is open.** Two tabs can have one file read again at the same time. The second one waits for the steps of a state that is gone by then, and the new state has changes of its own. So `take_out`, `try_to_take_out` and `put_back` look, once they have the steps, whether this state is still the open one, and begin again if not.
 - **`LastLook` is exported** from `bigjson_core::save` with the others: g1 uses it, and the seam leaves it out.
 - **An `export` with a path** counts as a change in `read_only_refuses_every_change`: it writes a file, and `main` refuses it already.
@@ -47,7 +47,7 @@ Files: `PROG/src/protocol/`, `PROG/src/failure.rs`, `PROG/tests/protocol/`, `PRO
 
 ## Task 3: hooks in the server
 
-Files: `PROG/src/files.rs`, `PROG/src/files/{pending,save,save_as,hub,switch,restore,profiles,watch}.rs`, `PROG/src/texts.rs`, `PROG/src/texts/editing.rs`, `PROG/src/server/testing.rs`, `PROG/src/session.rs`, `PROG/src/session/{changes,bulk,save,save_as,requests,filter,indexes}.rs`, `PROG/tests/{requests,indexes}.rs`.
+Files: `PROG/src/files.rs`, `PROG/src/files/{pending,save,save_as,hub,switch,restore,profiles,watch}.rs`, `PROG/src/server/testing.rs`, `PROG/src/session.rs`, `PROG/src/session/{changes,bulk,save,save_as,requests,filter,indexes}.rs`, `PROG/tests/{requests,indexes}.rs`.
 
 - [x] `a_rev_never_goes_down`: open; reload three times; reload as the other kind; rebuild in a session; `rev` goes up each time and the file keeps its id
 - [x] `a_file_without_changes_closes_without_a_word`: `file.close` with and without `drop`; closed

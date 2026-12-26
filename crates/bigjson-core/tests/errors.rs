@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::query::{QueryError, TextSpan};
+use bigjson_text::Text;
 
 #[test]
 fn every_error_has_its_code_and_its_sentence() {
@@ -92,7 +93,7 @@ fn every_error_has_its_code_and_its_sentence() {
         ),
         (
             Error::CannotReplace {
-                reason: "This file has more than one name. Use Save as.".to_owned(),
+                reason: Text::data("This file has more than one name. Use Save as."),
             },
             "cannot_replace",
             "This file has more than one name. Use Save as.",

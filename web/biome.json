@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "root": true,
   "files": {
-    "includes": ["**", "!src/protocol", "!dist"]
+    "includes": ["**", "!src/protocol", "!src/texts", "!dist"]
   },
   "formatter": {
     "indentStyle": "space",

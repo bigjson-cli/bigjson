@@ -601,6 +601,7 @@ impl Context {
         let view = files.hub().view(&self.tab, request.view)?;
         let keep = request.keep.as_ref();
         if keep.is_some_and(|keep| keep.len() > KEPT_IDS_MAX) {
+            // not a text: no page of bigjson sends this
             return Err(bad_request("`keep` has too many ids"));
         }
         {

@@ -16,11 +16,11 @@ use bigjson_core::error::Error;
 use bigjson_core::kind;
 use bigjson_core::overlay::Laid;
 use bigjson_core::overlay::changes::{Applied, Changes, Overlay, Place, Refused, Step};
+use bigjson_text::{Text, editing};
 
 use super::{File, Files, Hub, Track, convert, lock};
 use crate::failure::Failure;
 use crate::protocol::{ErrorCode, FileId};
-use crate::texts::editing;
 
 /// How long a close waits before it looks again whether the step has ended.
 const STEP_PAUSE: Duration = Duration::from_millis(2);
@@ -207,8 +207,8 @@ impl File {
         if now.count == 0 || rev == Some(now.rev) {
             return Ok(());
         }
-        let message = editing::would_be_lost(self.name(), now.count);
-        Err(Failure::new(ErrorCode::Busy, message))
+        let text = editing::would_be_lost(now.count, self.name());
+        Err(Failure::said(ErrorCode::Busy, text))
     }
 }
 
@@ -263,15 +263,18 @@ pub(super) fn unsaved_in(hub: &Hub) -> Vec<String> {
 }
 
 /// What to ask before all files are closed. `None`: nothing would be lost.
-pub(super) fn question_for(hub: &Hub) -> Option<String> {
+pub(super) fn question_for(hub: &Hub) -> Option<Text> {
     let names = unsaved_in(hub);
     let (first, others) = names.split_first()?;
-    Some(editing::discard_and_switch(first, others.len()))
+    Some(match others.len() {
+        0 => editing::discard_and_switch(first),
+        others => editing::discard_all_and_switch(first, others as u64),
+    })
 }
 
 /// While a save runs, no step is made.
 pub(crate) fn saving() -> Failure {
-    Failure::new(ErrorCode::Saving, editing::WAIT_FOR_SAVE)
+    Failure::said(ErrorCode::Saving, editing::WAIT_FOR_SAVE.clone())
 }
 
 /// The code of each reason.
@@ -288,7 +291,7 @@ pub(crate) fn refused(refused: Refused) -> Failure {
         | Refused::TooManyBulk
         | Refused::NoRoom => ErrorCode::ChangeRefused,
     };
-    Failure::new(code, refused.to_string())
+    Failure::said(code, refused.text())
 }
 
 /// Stands in for steps, which nobody can make yet: so many changes, and this `rev`.
@@ -503,7 +506,7 @@ mod tests {
         ]) {
             pretend(file, 1, 1);
             let asked = question_for(&place.files.hub());
-            assert_eq!(asked.as_deref(), Some(question));
+            assert_eq!(asked.as_ref().map(Text::as_str), Some(question));
         }
         let names = place.files.unsaved_names();
         assert_eq!(names, ["b.jsonl", "c.jsonl", "d.jsonl"]);
@@ -674,6 +677,10 @@ mod tests {
     #[test]
     fn a_refused_change_says_why() {
         let not_json = bigjson_core::scan::validate(b"{").expect_err("it has no end");
+        assert_eq!(
+            Refused::NotJson(not_json).to_string(),
+            "Not valid JSON: the value is not complete"
+        );
         let cases = [
             (Refused::NameTaken, ErrorCode::Exists),
             (Refused::NotJson(not_json), ErrorCode::ChangeRefused),

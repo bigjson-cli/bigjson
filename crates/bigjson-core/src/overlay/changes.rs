@@ -8,6 +8,8 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use bigjson_text::{Text, editing};
+
 use crate::cancel::Cancel;
 use crate::container::{Chunk, Container};
 use crate::error::Error;
@@ -120,39 +122,49 @@ pub enum Step {
 
 /// Why a change cannot be made. The text of each is a sentence for the user.
 #[derive(Debug, thiserror::Error)]
+#[error("{}", self.text())]
 pub enum Refused {
     /// The file cannot be read, or the record, value or list is not there.
-    #[error(transparent)]
     File(#[from] Error),
     /// The new text is not JSON.
-    #[error("Not valid JSON: {0}")]
     NotJson(JsonError),
     /// The object has this key.
-    #[error("This object has this key already")]
     NameTaken,
     /// The record is marked deleted.
-    #[error("Restore the record before editing it")]
     IsDeleted,
     /// The record is no valid JSON, so there is no value in it to change.
-    #[error("This record is not valid JSON. Edit it as a whole.")]
     IsBroken,
     /// Insert and duplicate in an object.
-    #[error("A new value in an object needs a key. Edit the record around it.")]
     IsObject,
     /// Insert and duplicate in a document that is one single value.
-    #[error("This file holds one single value, so there is no place for another one")]
     IsOneValue,
     /// The change of this number is not pending.
-    #[error("This change is no longer pending")]
     NoSuchChange,
     /// One more than [`BULK_CHANGES_MAX`](crate::limits::BULK_CHANGES_MAX): each read of a
     /// record goes through all of them.
-    #[error("There are too many bulk changes. Save, or discard some.")]
     TooManyBulk,
     /// More than [`PENDING_CHANGES_MAX`](crate::limits::PENDING_CHANGES_MAX), or they take
     /// more than the caller allows.
-    #[error("There is no room for more pending changes. Save, or discard some.")]
     NoRoom,
+}
+
+impl Refused {
+    /// The sentence for the user, from the catalogue.
+    #[must_use]
+    pub fn text(&self) -> Text {
+        match self {
+            Self::File(error) => error.text(),
+            Self::NotJson(error) => editing::not_json(&error.fault.text()),
+            Self::NameTaken => editing::NAME_TAKEN.clone(),
+            Self::IsDeleted => editing::IS_DELETED.clone(),
+            Self::IsBroken => editing::IS_BROKEN.clone(),
+            Self::IsObject => editing::IS_OBJECT.clone(),
+            Self::IsOneValue => editing::IS_ONE_VALUE.clone(),
+            Self::NoSuchChange => editing::NO_SUCH_CHANGE.clone(),
+            Self::TooManyBulk => editing::TOO_MANY_BULK.clone(),
+            Self::NoRoom => editing::NO_ROOM.clone(),
+        }
+    }
 }
 
 /// A step that is ready.
