@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+bigjson-text.workspace = true
 memchr.workspace = true
 rayon.workspace = true
 regex.workspace = true

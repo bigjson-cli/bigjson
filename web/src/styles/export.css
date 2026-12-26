@@ -20,7 +20,7 @@
   display: flex;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-field);
   border-radius: 5px;
   background: var(--bg-input);
 }
@@ -64,8 +64,9 @@
   opacity: 1;
   white-space: pre-wrap;
 }
+/* It is painted over the colored copy: more of it, and the words below 4.5 begin. */
 .query-area::selection {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: transparent;
 }
 .query-area.plain::selection {
@@ -161,7 +162,12 @@
   white-space: pre;
 }
 .preview.stale {
-  opacity: 0.55;
+  color: var(--text-muted);
+}
+@media (forced-colors: active) {
+  .preview.stale {
+    color: GrayText;
+  }
 }
 .preview-status:empty {
   display: none;

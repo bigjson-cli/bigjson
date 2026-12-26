@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use bigjson_core::cond::STACK_BYTES;
+use bigjson_text::{Text, terminal};
 use tokio::runtime::{Builder, Runtime};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
@@ -23,9 +24,7 @@ pub(crate) const END_TIME_MAX: Duration = Duration::from_millis(200);
 pub(super) fn run(mut options: Options) -> ExitCode {
     // Before anything else is done, and never a wait for somebody who types.
     if options.sources.input().is_some() && io::stdin().is_terminal() {
-        complain(
-            "Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe",
-        );
+        say_problem(&terminal::NOTHING_PIPED);
         return ExitCode::from(2);
     }
     if options.verbose {
@@ -212,6 +211,16 @@ pub(crate) fn complain(text: impl Display) {
     let _ = writeln!(io::stderr(), "{}", printable(&text.to_string()));
 }
 
+/// The door for a text of the catalogue, on standard error. `complain` is the old one.
+pub(crate) fn say_problem(text: &Text) {
+    complain(for_terminal(text));
+}
+
+/// The signs that hold a name apart are for the page: `printable` would show them.
+fn for_terminal(text: &Text) -> String {
+    text.as_str().replace(['\u{2068}', '\u{2069}'], "")
+}
+
 /// The text without what a terminal acts on, or what turns the direction of the text
 /// around: with that, a name can look like another one.
 pub(crate) fn printable(text: &str) -> String {
@@ -301,6 +310,18 @@ pub(super) mod tests {
         }
         // The frame is needed after the call, so it stays.
         use_the_stack(Some(from)).max(usize::from(frame[0]))
+    }
+
+    /// What the generator writes for `{name:apart}`. No message has such a place yet.
+    #[test]
+    fn a_name_held_apart_is_clean_in_the_terminal() {
+        let name = "a\u{202e}b.json";
+        let message = Text::data(format!("\u{2068}{name}\u{2069} was saved"));
+        let shown = printable(&for_terminal(&message));
+        // What the name itself has is still shown as a sign that cannot act.
+        assert_eq!(shown, "a\u{fffd}b.json was saved");
+        let message = Text::data("\u{2068}a.json\u{2069} was saved");
+        assert_eq!(printable(&for_terminal(&message)), "a.json was saved");
     }
 
     #[test]

@@ -1,14 +1,15 @@
 // What the page says about its state: that a list is empty or cannot be opened,
 // that the file changed on disk, or that the server is gone.
 import type { ClientState } from './client.ts';
-import { $, h, icon } from './dom.ts';
-import { plural } from './format.ts';
-import { openDialog } from './layers.ts';
+import { $, icon } from './dom.ts';
+import { h, openDialog, say } from './doors.ts';
 import type { FileId, MendHow } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { data, type Text, told } from './text.ts';
+import * as banners from './texts/banners.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
-export const START_COMMAND = 'npx bigjson';
+export const START_COMMAND = 'npx bigjson'; // not a text: a command, the same in every language
 
 /** A file that goes on growing is told once in so many milliseconds. */
 const GROWTH_PAUSE = 10_000;
@@ -32,10 +33,14 @@ function mountDiskBanner(session: Session): void {
     banner.hidden = what !== 'changed' && what !== 'gone';
     if (banner.hidden || !active) banner.replaceChildren();
     else if (what === 'changed') {
-      const reload = h('button.btn', { type: 'button', onclick: () => session.reload(active) }, 'Reload');
-      banner.replaceChildren(h('span', {}, 'This file changed on disk.'), reload);
+      const reload = h(
+        'button.btn',
+        { type: 'button', onclick: () => session.reload(active) },
+        banners.reload,
+      );
+      banner.replaceChildren(h('span', {}, banners.changed), reload);
     } else {
-      banner.replaceChildren(h('span', {}, 'This file was deleted. bigjson still shows what it had open.'));
+      banner.replaceChildren(h('span', {}, banners.deleted));
     }
   }
 
@@ -59,11 +64,9 @@ function mountDiskBanner(session: Session): void {
     }
     const file = session.files.find(({ info }) => info.id === id);
     if (!file) return;
-    const said = Number.isNaN(added)
-      ? 'Records were added.'
-      : `${plural(added, 'record')} ${added === 1 ? 'was' : 'were'} added.`;
+    const said = Number.isNaN(added) ? banners.recordsAddedUnknown : banners.recordsAdded(added);
     // A file that is not on screen is named.
-    session.tell(file === session.active ? said : `${file.info.name}: ${said}`);
+    session.tell(file === session.active ? said : banners.ofFile(file.info.name, said));
     lately.set(id, 0);
     setTimeout(() => {
       const more = lately.get(id);
@@ -80,10 +83,10 @@ function mountDiskBanner(session: Session): void {
 function mountSinceBanner(session: Session): void {
   const close = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: hide },
+    { type: 'button', 'aria-label': banners.close, title: banners.close, onclick: hide },
     icon('close'),
   );
-  const text = h('span', {}, 'This file changed since the session was used. The place can differ.');
+  const text = h('span', {}, banners.sinceSession);
   const banner = h('div.banner.since', { role: 'status', hidden: true }, text, close);
   $('viewport').before(banner);
 
@@ -145,17 +148,17 @@ export async function mendOnce(
  */
 function mountHeldBanner(session: Session): void {
   const text = h('span');
-  const show = h('button.btn', { type: 'button', onclick: showThem }, 'Show them');
-  const openAll = h('button.btn', { type: 'button', onclick: () => void open() }, 'Open them all');
+  const show = h('button.btn', { type: 'button', onclick: showThem }, banners.showThem);
+  const openAll = h('button.btn', { type: 'button', onclick: () => void open() }, banners.openAll);
   const banner = h('div.banner.held', { role: 'status', hidden: true }, text, show, openAll);
 
   const held = () => session.saved?.missing.filter(({ why }) => why === 'held').map(({ path }) => path) ?? [];
 
   function showThem(): void {
     openDialog({
-      title: 'Files that were not opened',
-      body: h('ul.paths', {}, ...held().map((path) => h('li', {}, path))),
-      actions: [{ label: 'Close', primary: true }],
+      title: banners.notOpenedTitle,
+      body: h('ul.paths', {}, ...held().map((path) => h('li', {}, data(path)))),
+      actions: [{ label: banners.close, primary: true }],
     });
   }
 
@@ -173,9 +176,7 @@ function mountHeldBanner(session: Session): void {
     const { length } = held();
     banner.hidden = length === 0;
     if (length === 0) return;
-    text.textContent = `This session was made by somebody else. ${plural(length, 'file')} ${
-      length === 1 ? 'was' : 'were'
-    } not opened.`;
+    say(text, banners.madeByAnother(length));
     const place = session.files.length > 0 ? $('viewport') : $('empty').firstElementChild;
     if (place && banner.nextElementSibling !== place) place.before(banner);
   }
@@ -245,14 +246,14 @@ function mountConnectionBanner(session: Session): void {
 
   function show(state: ClientState): void {
     banner.hidden = state !== 'reconnecting' && state !== 'stopped';
-    if (state === 'reconnecting') banner.replaceChildren('Connecting again…');
+    if (state === 'reconnecting') banner.replaceChildren(banners.connecting);
     else if (state === 'stopped') {
       const command = startCommand(session);
       banner.replaceChildren(
-        h('strong', {}, 'bigjson stopped.'),
+        h('strong', {}, banners.stopped),
         command === null
-          ? h('span', {}, 'Start it again with this session.')
-          : h('span', {}, 'Start it again: ', h('code', {}, command)),
+          ? h('span', {}, banners.startWithSession)
+          : h('span', {}, banners.startAgain, h('code', {}, data(command))),
       );
     } else banner.replaceChildren();
   }
@@ -270,7 +271,7 @@ function mountNothing(session: Session): void {
     const { place } = session;
     const reason = place ? session.view.nothing : null;
     const text = place && reason ? reasonText(session, reason) : '';
-    message.textContent = text;
+    say(message, text);
     message.hidden = text === '';
     // The data view may have replaced all that was in the viewport.
     if (text !== '' && !message.isConnected) viewport.append(message);
@@ -279,13 +280,13 @@ function mountNothing(session: Session): void {
   session.on('frame place files', showNothing);
 }
 
-function reasonText(session: Session, reason: 'empty' | 'failed'): string {
+function reasonText(session: Session, reason: 'empty' | 'failed'): Text | '' {
   const { place } = session;
   if (!place) return '';
   if (reason === 'failed') {
     // A fault of the page is not told to the user.
-    return place.failed && place.failed.code !== 'bad_request' ? place.failed.message : '';
+    return place.failed && place.failed.code !== 'bad_request' ? told(place.failed.message) : '';
   }
-  if (place.windows?.view.kind === 'object') return 'This object has no members.';
-  return place.path.length === 0 ? 'This file has no records.' : 'This list is empty.';
+  if (place.windows?.view.kind === 'object') return banners.objectEmpty;
+  return place.path.length === 0 ? banners.fileEmpty : banners.listEmpty;
 }

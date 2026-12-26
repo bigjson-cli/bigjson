@@ -1,0 +1,13 @@
+# `--help` and what the program prints.
+
+[port]
+kind = "help"
+text = "Use this port"
+
+[port_in_use]
+kind = "error"
+text = "Port {port:plain} is in use. Choose another with --port."
+
+[nothing_piped]
+kind = "error"
+text = "Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe"

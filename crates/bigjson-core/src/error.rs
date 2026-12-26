@@ -3,6 +3,8 @@
 use std::io;
 use std::path::PathBuf;
 
+use bigjson_text::{Text, files};
+
 /// The code of an error in the protocol (design spec, sections 12 and 17).
 ///
 /// These are the codes that the core gives. The program has more, for example
@@ -103,44 +105,38 @@ impl ErrorCode {
 /// the user. The errors of a condition are in `cond` and those of a query in `query`,
 /// because they carry a place in the text.
 #[derive(Debug, thiserror::Error)]
+#[error("{}", self.text())]
 pub enum Error {
     /// There is no file at the path.
-    #[error("No file at {path}")]
     NotFound {
         /// The path as it was given.
         path: PathBuf,
     },
     /// The system refuses to open the file.
-    #[error("You may not read {path}")]
     NoPermission {
         /// The path as it was given.
         path: PathBuf,
     },
     /// The path leads to a folder.
-    #[error("{path} is a folder")]
     IsFolder {
         /// The path as it was given.
         path: PathBuf,
     },
     /// The first bytes show that the file is not UTF-8.
-    #[error("This file is {found}. bigjson reads UTF-8 only.")]
     Encoding {
         /// `UTF-16`, `UTF-32` or `not text`.
         found: &'static str,
     },
     /// No record, or no value inside the record, is at the place that was
     /// named.
-    #[error("There is no record or value at {place}")]
     BadId {
         /// The record id, or the id and the steps inside the record.
         place: String,
     },
     /// The steps of a container path lead to nothing, or to a value that is
     /// neither an array nor an object.
-    #[error("This list is no longer there")]
     ContainerGone,
     /// The record or value is larger than what was asked allows.
-    #[error("This has {bytes} bytes. The limit is {limit} bytes.")]
     TooLarge {
         /// Its size.
         bytes: u64,
@@ -148,28 +144,22 @@ pub enum Error {
         limit: u64,
     },
     /// The file is shorter than it was when it was opened.
-    #[error("The file changed since it was opened")]
     Changed,
     /// The cancel signal was set.
-    #[error("This was cancelled")]
     Cancelled,
     /// The system reports an error while reading.
-    #[error("The file cannot be read: {0}")]
     Read(#[from] io::Error),
     /// There is something at the path, and it is not to be replaced.
-    #[error("{path} exists")]
     Exists {
         /// Only the last part of the path: the user is asked about this name.
         path: PathBuf,
     },
     /// The disk is full, or the user may not use more of it.
-    #[error("There is not enough space for {path}")]
     NoSpace {
         /// The path of the file that was to be written.
         path: PathBuf,
     },
     /// The system reports another error while writing.
-    #[error("{path} cannot be written: {reason}")]
     Write {
         /// The path of the file that was to be written.
         path: PathBuf,
@@ -178,17 +168,38 @@ pub enum Error {
     },
     /// An index that cannot be made or kept: too large for what it saves, or no room
     /// for it.
-    #[error("{reason}")]
     IndexRefused {
         /// A whole sentence.
         reason: String,
     },
     /// A fault in the program ended a pass, or an export.
-    #[error("Something went wrong while filtering")]
     Fault,
 }
 
 impl Error {
+    /// The sentence for the user, from the catalogue.
+    #[must_use]
+    pub fn text(&self) -> Text {
+        match self {
+            Self::NotFound { path } => files::not_found(path.display()),
+            Self::NoPermission { path } => files::no_permission(path.display()),
+            Self::IsFolder { path } => files::is_folder(path.display()),
+            Self::Encoding { found } => files::encoding(found),
+            Self::BadId { place } => files::bad_id(place),
+            Self::ContainerGone => files::LIST_GONE.clone(),
+            Self::TooLarge { bytes, limit } => files::too_large(*bytes, *limit),
+            Self::Changed => files::CHANGED.clone(),
+            Self::Cancelled => files::STOPPED.clone(),
+            Self::Read(error) => files::cannot_be_read(error),
+            Self::Exists { path } => files::exists(path.display()),
+            Self::NoSpace { path } => files::no_space(path.display()),
+            Self::Write { path, reason } => files::cannot_be_written(path.display(), reason),
+            // Its makers give a sentence as a `String` until l3c has moved them.
+            Self::IndexRefused { reason } => Text::data(reason),
+            Self::Fault => files::FAULT.clone(),
+        }
+    }
+
     /// The code for the protocol.
     #[must_use]
     pub fn code(&self) -> ErrorCode {

@@ -151,7 +151,7 @@ it('a refused text dims the rows until the next key', async () => {
   session.draftFilter('n == ');
   expect(isStale()).toBe(false);
   const css = await readFile('src/styles/data.css', 'utf8');
-  expect(css).toMatch(/\.viewport\.stale \.flow \{\s*opacity: 0\.6;/);
+  expect(css).toMatch(/\.viewport\.stale \.flow :not\(mark\) \{\s*color: var\(--text-muted\);/);
 });
 
 describe('when nothing is there', () => {
