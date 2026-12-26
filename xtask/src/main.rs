@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 // `gen` is a reserved word in edition 2024, so the module has the long name.
 mod generate;
 mod npm;
+mod table;
 
 #[derive(Parser)]
 #[command(name = "xtask", about = "Developer commands for bigjson")]
