@@ -235,6 +235,14 @@ mark {
   color: var(--text-muted);
 }
 
+/* Where the system sets the colors, `--text-muted` is gone: gray tells the old rows apart. */
+@media (forced-colors: active) {
+  .viewport.stale .flow,
+  .viewport.stale .flow :not(mark) {
+    color: GrayText;
+  }
+}
+
 /* ------------------------------------------------- notes above and below */
 .edge-note {
   height: var(--line);
