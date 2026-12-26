@@ -614,8 +614,8 @@ class Parser {
 
   #count(word: TextRange, name: string, { args, least, most }: Signature, found: number): void {
     if (found >= least && found <= most) return;
-    const written = name === 'test' ? '/…/.test' : name;
-    this.#fail(queries.functionSignature(name, `${written}(${args})`), word);
+    if (name === 'test') this.#fail(queries.testIsWritten, word);
+    this.#fail(queries.functionSignature(name, `${name}(${args})`), word);
   }
 
   // ---------------------------------------------------------- the values
