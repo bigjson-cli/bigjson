@@ -763,6 +763,19 @@ mod tests {
             has_ended
         }
 
+        /// As long as this lives, whoever waits on the thread of a test is stopped when it
+        /// takes too long. So a test whose place is lost fails and does not hang.
+        #[must_use]
+        fn no_wait_for_ever(&self) -> mpsc::Sender<()> {
+            let (shared, (running, ended)) = (self.clone(), mpsc::channel());
+            thread::spawn(move || {
+                if ended.recv_timeout(PATIENCE) == Err(mpsc::RecvTimeoutError::Timeout) {
+                    shared.0.0.cancel();
+                }
+            });
+            running
+        }
+
         fn all_places(&self) -> Vec<Held<'_>> {
             let one = |_| self.how().hold_for(LONG_RECORD_ABOVE_BYTES + 1);
             let all = (0..LONG_RECORDS_AT_ONCE).map(one);
@@ -880,6 +893,7 @@ mod tests {
     #[test]
     fn memory_goes_when_nobody_is_at_work() {
         let shared = Shared::default();
+        let _limit = shared.no_wait_for_ever();
         let long = &shared.0.2;
         let use_all = || {
             for bytes in [5 * MIB, 17 * MIB] {
@@ -913,6 +927,7 @@ mod tests {
     #[test]
     fn memory_is_bounded_by_the_places() {
         let shared = Shared::default();
+        let _limit = shared.no_wait_for_ever();
         let long = &shared.0.2;
         let _awake = long.stay_awake();
         thread::scope(|scope| {
