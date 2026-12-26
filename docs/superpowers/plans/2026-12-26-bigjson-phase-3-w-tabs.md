@@ -23,6 +23,9 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - **A list inside a record that has no view at a save** follows its record when the way to it has only names. With a number in the way it can be another item now, so it is left, and the file shows the list above.
 - **A draft whose record is gone** after a save is dropped with a sentence, also that of a new record behind it; one at the start of the list stays.
 
+- **While the ids of a file may be old, no change is sent.** After a lost connection the page asks for the list of changes and compares `rev`, and a view that is shown again, or whose file was told, is asked about with `view.hint`. A change that the user makes meanwhile waits for the answer, and is refused when the file is another one. What stays open: between a reload in another tab and the moment this tab hears of it, a change can still go out; only the server could refuse that one.
+- **An editor on a new record that is taken back** ends with the sentence. Whether the record is there, `record.get` tells, asked only when an event names it or any record.
+
 ## Where the plan's text and the code differ
 
 - The leftover "`show in context after typing the same text`" is done by package k of phase 5 (`text that was typed back stays`, `test/session.test.ts`). ~~Test: `show in context after typing the same text`.~~
@@ -84,6 +87,17 @@ The table of the plan, as it stands, and:
 `web/test/changes-random.test.ts`, as `stages-random.test.ts`: two tabs, random steps, answers and events delayed in every order: at the end both show what a new tab shows. The server is a model in the test: the demo server learns to edit in package v.
 
 - [x] Commit `test: mix the changes of two tabs at random`
+
+## After the review
+
+- [x] `a list in a document waits until the file is indexed again` (`changes`)
+- [x] `the server knows of its record at once` (`changes`)
+- [x] `a save that nobody told of`, `another tab has only changed something`, `it is lost once more before the answer`, `the server does not say what is pending` (`changes`)
+- [x] `while it was hidden`, `and one that nobody has touched`, `restore does not take an entry of the new file` (`changes`)
+- [x] `numbers in the breadcrumb of a document do not outlive a save` (`files`)
+- [x] `it was new, and is taken back` and its neighbours (`changes`); `goToRecord` leaves no current line that is not there
+- [x] `a view that nobody looks at does not gather what has changed` (`windows`)
+- [x] Seven guards that had no test
 
 ## At the end
 
