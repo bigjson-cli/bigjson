@@ -8,6 +8,7 @@ import {
   count,
   expect,
   filterBy,
+  goTo,
   matches,
   openPage,
   query,
@@ -15,9 +16,10 @@ import {
   rows,
   screen,
   test,
+  wheel,
   zoomIntoOrders,
 } from './page.ts';
-import { generate } from './program.ts';
+import { generate, type Program } from './program.ts';
 
 /**
  * The keys that the dialog lists. A new one needs a step below; those of stages have theirs in
@@ -427,6 +429,82 @@ test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) =
   await page.keyboard.press('ArrowDown');
   await expect(picked(page)).toHaveCount(0);
   expect(await box(name)).toEqual(start);
+});
+
+/** Whether the picked value lies inside of the view, and is not covered. */
+async function isSeen(page: Page): Promise<void> {
+  await expect(picked(page)).toHaveCount(1);
+  await expect.poll(() => picked(page).evaluate(isPainted)).toBe(true);
+}
+
+test.describe('a picked value is brought into the view', () => {
+  /** Opens a file of these lines with the focus on the records. */
+  const open = async (page: Page, program: Promise<Program>) => {
+    await openPage(page, await program);
+    await page.locator('#viewport').focus();
+  };
+  const toggle = async (page: Page, name: string) => {
+    await page.getByRole('button', { name }).click();
+    await page.locator('#viewport').focus();
+  };
+
+  test('in a record that is higher than the view', async ({ page, run }, testInfo) => {
+    const vals = Array.from({ length: 10_000 }, (_, n) => n);
+    const path = linesOf(testInfo.outputPath('tall.jsonl'), [JSON.stringify({ vals, end: 1 })]);
+    await open(page, run({ files: [path] }));
+    await toggle(page, 'Wrap');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press(',');
+    await isSeen(page);
+    const last = await picked(page).getAttribute('data-path');
+    // There is no next value, but the last one is out of sight.
+    await screen(page);
+    await wheel(page, -1_000);
+    await expect.poll(() => picked(page).evaluate(isPainted)).toBe(false);
+    await page.keyboard.press('.');
+    await isSeen(page);
+    await expect(picked(page)).toHaveAttribute('data-path', last ?? '');
+  });
+
+  test('in a row beside the view', async ({ page, run }, testInfo) => {
+    const lines = Array.from({ length: 200 }, (_, n) => `{"n":${n},"text":"${'x'.repeat(400)}"}`);
+    await open(page, run({ files: [linesOf(testInfo.outputPath('rows.jsonl'), lines)] }));
+    // Below the view.
+    await goTo(page, '100');
+    await expect(current(page)).toContainText('{"n":99,');
+    const height = (await page.locator('#viewport').boundingBox())?.height ?? 0;
+    const onScreen = Math.floor(height / 22);
+    for (let i = 1; i < onScreen; i++) await page.keyboard.press('ArrowDown');
+    await expect(current(page)).toContainText(`{"n":${98 + onScreen},`);
+    await screen(page);
+    await wheel(page, -44);
+    await screen(page);
+    await page.keyboard.press('.');
+    await expect(picked(page)).toHaveText([String(98 + onScreen)]);
+    await isSeen(page);
+    // Above it: the row has several lines, and the first has gone.
+    await toggle(page, 'Wrap');
+    await goTo(page, '50');
+    await expect(current(page)).toContainText('{"n":49,');
+    await screen(page);
+    await wheel(page, 30);
+    await screen(page);
+    await page.keyboard.press('.');
+    await expect(picked(page)).toHaveText(['49']);
+    await isSeen(page);
+  });
+
+  test('after a click on it', async ({ page, run }, testInfo) => {
+    const wide = `{"first":1,"text":"${'x'.repeat(300)}","last":2}`;
+    await open(page, run({ files: [linesOf(testInfo.outputPath('wide.jsonl'), [wide])] }));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press(',');
+    await isSeen(page);
+    await picked(page).click();
+    // The row is drawn anew.
+    await toggle(page, 'Colours');
+    await isSeen(page);
+  });
 });
 
 test('a star keeps the focus', async ({ page, run }) => {

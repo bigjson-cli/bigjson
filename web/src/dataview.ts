@@ -8,7 +8,7 @@ import { buildLines, errorLine, type Line } from './lines.ts';
 import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { numberText, renderLine } from './render.ts';
-import { Scroller, type Source } from './scroller.ts';
+import { LINE, Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
 import { shownLabel } from './stagebar.ts';
@@ -645,8 +645,25 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     End: () => session.goTo('last'),
   };
 
+  /** Scrolls just enough to show the line in which the picked value begins. */
+  function showPicked(): void {
+    const value = host.querySelector('.flow .picked')?.getClientRects()[0];
+    if (!value) return;
+    const view = host.getBoundingClientRect();
+    const room = (LINE - value.height) / 2;
+    const above = value.top - room - view.top;
+    const below = value.bottom + room - view.bottom;
+    if (above < 0) scroller.moveBy(above);
+    else if (below > 0) scroller.moveBy(below);
+  }
+
   host.addEventListener('keydown', (event) => {
     if (event.target !== host || event.metaKey || event.ctrlKey || event.altKey) return;
+    // `rowactions.ts` picks the value, after this. It takes the key when there is a record for it.
+    if (event.key === '.' || event.key === ',')
+      requestAnimationFrame(() => {
+        if (event.defaultPrevented) showPicked();
+      });
     const run = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
     if (!run) return;
     event.preventDefault();

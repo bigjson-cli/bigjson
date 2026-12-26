@@ -190,8 +190,11 @@ export function mountRowActions(session: Session): void {
     element: HTMLElement;
     /** Which of the parts of its line it is. */
     at: number;
-    /** With the keys: a click is on what can be seen already. */
-    isByKey: boolean;
+    /**
+     * The text of the line is moved for it. A click is on what can be seen already, so it is
+     * so only when a key has moved the text before.
+     */
+    isRevealed: boolean;
   } | null = null;
   let settling: ReturnType<typeof setTimeout> | undefined;
 
@@ -365,7 +368,9 @@ export function mountRowActions(session: Session): void {
       return;
     }
     const path = JSON.parse(json) as ValuePath;
-    picked = { line, path, element, at: partsOf(row).indexOf(element), isByKey };
+    const isMoved = Boolean(element.closest<HTMLElement>('.code')?.style.textIndent);
+    const at = partsOf(row).indexOf(element);
+    picked = { line, path, element, at, isRevealed: isByKey || isMoved };
     element.classList.add('picked');
     if (isByKey) reveal(element);
   }
@@ -373,10 +378,10 @@ export function mountRowActions(session: Session): void {
   /** A row that was drawn anew has another element for the value. */
   function pickAgain(): void {
     if (!picked || picked.element.isConnected) return;
-    const { line, path, at, isByKey } = picked;
+    const { line, path, at, isRevealed } = picked;
     const row = session.view.elementOf(line);
     const part = row && partsOf(row)[at];
-    if (part && part.dataset.path === keyOf(path)) pick(line, part, isByKey);
+    if (part && part.dataset.path === keyOf(path)) pick(line, part, isRevealed);
   }
 
   /** Picks the next or the previous value of the current closed record. At the last one it stays. */
@@ -391,7 +396,8 @@ export function mountRowActions(session: Session): void {
     const from = picked && isHere ? Math.min(picked.at, parts.length) : dir > 0 ? -1 : parts.length;
     let at = from + dir;
     while (parts[at] && !isValue(parts[at] as HTMLElement)) at += dir;
-    const value = parts[at];
+    // At the end the same one again: it can be out of sight.
+    const value = parts[at] ?? (isHere ? parts[from] : undefined);
     if (value) pick(line, value, true);
     setTarget(line);
     return true;
