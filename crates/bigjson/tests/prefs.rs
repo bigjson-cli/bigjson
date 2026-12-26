@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 
 use bigjson::prefs::Store;
 use bigjson::protocol::{Empty, ErrorCode, HistoryEntry, Prefs, PrefsSet, Theme};
+use bigjson::server::testing::{Clock, Gate, Hooks};
 use bigjson_core::limits::MESSAGE_MAX_BYTES;
 use serde_json::{Value, json};
-use support::server::Place;
+use support::PATIENCE;
+use support::server::{OpenAtEnd, Place, wait_until};
 use support::session::state;
+use support::tab::Tab;
 use tempfile::TempDir;
 
 fn folder() -> TempDir {
@@ -618,7 +621,7 @@ fn a_change_that_was_not_stored_is_stored_with_the_next() {
 fn the_history_goes_into_the_session() {
     let set = |key: &str, value: Value| ("prefs.set", json!({ "key": key, "value": value }));
     let star = |text: &str| set("historyStar", json!({ "text": text, "starred": true }));
-    let history = |tab: &mut support::tab::Tab| {
+    let history = |tab: &mut Tab| {
         let history = tab.ask("prefs.get", json!({}))["history"].take();
         let history = history.as_array().expect("a list").clone();
         let entry = |entry: &Value| {
@@ -920,4 +923,101 @@ fn steps_on_both_lists_are_done_again() {
     assert_eq!(first.set(PrefsSet::Wrap(true)), Ok(()));
     assert_eq!(history(&config, &first), listed(&["a", "b"]));
     assert_eq!(queries(&config, &first), listed(&["a*", "q", "y*"]));
+}
+
+/// Changes the history of the open session, or that of the user.
+fn set_in(tab: &mut Tab, key: &str, value: impl Into<Value>) {
+    tab.ask("prefs.set", json!({ "key": key, "value": value.into() }));
+}
+
+/// The two histories as the page gets them: the beginnings of the texts, with the stars.
+fn both_in(tab: &mut Tab) -> [Vec<(String, bool)>; 2] {
+    let prefs = tab.ask("prefs.get", json!({}));
+    ["history", "queries"].map(|key| {
+        let entries = serde_json::from_value(prefs[key].clone()).expect("entries");
+        let entries: Vec<HistoryEntry> = entries;
+        let beginnings = beginnings(&entries).into_iter();
+        beginnings
+            .map(|(text, starred)| (text.to_owned(), starred))
+            .collect()
+    })
+}
+
+/// The limits are for a session too, and its lists are its own.
+#[test]
+fn a_full_history_refuses_and_says_so() {
+    let server = Place::new().start(&["--session", "s"]);
+    let mut tab = server.tab();
+    let filters = (0..4).map(|number| ("history", long_filter(number)));
+    let queries = (0..8).map(|number| ("query", long_query(number)));
+    for (list, text) in filters.chain(queries) {
+        set_in(&mut tab, &format!("{list}Use"), text.as_str());
+        set_in(&mut tab, &format!("{list}Star"), json!(marked(&text)));
+    }
+    let full = [listed(&["3*", "2*", "1*", "0*"]), {
+        let numbers = (0..8).rev().map(|number| (number.to_string(), true));
+        numbers.collect()
+    }];
+    assert_eq!(both_in(&mut tab), full);
+
+    for (key, code, message) in [
+        (
+            "historyUse",
+            "filter",
+            "The filter history is full. Remove a starred filter first.",
+        ),
+        (
+            "queryUse",
+            "query",
+            "The query history is full. Remove a starred query first.",
+        ),
+    ] {
+        let id = tab.send("prefs.set", json!({ "key": key, "value": "a" }));
+        let error = tab.answer(id);
+        assert_eq!(
+            (&error["code"], &error["message"]),
+            (&json!(code), &json!(message))
+        );
+    }
+    assert_eq!(both_in(&mut tab), full);
+    drop(tab);
+    let server = server.stop().start(&["--session", "s"]);
+    assert_eq!(both_in(&mut server.tab()), full);
+}
+
+/// The clock stands still, so nothing else writes the session but its end.
+#[test]
+fn a_history_is_written_before_the_end() {
+    let gate = Gate::new();
+    let _opened = OpenAtEnd(gate.clone());
+    // For the state of a new session.
+    gate.open();
+    let hooks = Hooks {
+        clock: Some(Clock::new()),
+        disk_gate: Some(gate.clone()),
+        session_end_max: Some(PATIENCE),
+        ..Hooks::default()
+    };
+    let mut server = Place::new().start_with(&["--session", "s"], hooks);
+    let mut tab = server.tab();
+    gate.close();
+    set_in(&mut tab, "historyUse", "a == 1");
+    set_in(&mut tab, "queryUse", "$.map(r => r.a)");
+    assert_eq!(state(&server.place)["history"], json!([]));
+
+    let told = std::thread::scope(|scope| {
+        let end = scope.spawn(|| server.stop_running());
+        // Else a failure below would wait for the end of a thread at the gate.
+        let _opened = OpenAtEnd(gate.clone());
+        wait_until("the writer at the gate", || gate.waiting() == 1);
+        assert!(!end.is_finished(), "the end does not wait for the writer");
+        gate.open();
+        end.join().expect("no panic")
+    });
+    assert_eq!(told, Vec::<String>::new());
+    let server = server.stop().start(&["--session", "s"]);
+    assert_eq!(
+        both_in(&mut server.tab()),
+        [listed(&["a == 1"]), listed(&["$.map(r => r.a)"])]
+    );
 }
