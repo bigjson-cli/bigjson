@@ -15,6 +15,9 @@ export const fileIsSmall: Text = /* @__PURE__ */ made(`This file is small: filte
 /** error: This file is not in the session, so its indexes have no place there. */
 export const fileNotInSession: Text = /* @__PURE__ */ made(`This file is not in the session, so its indexes have no place there.`);
 
+/** reason: a link or a file is in the place of its folder */
+export const folderTaken: Text = /* @__PURE__ */ made(`a link or a file is in the place of its folder`);
+
 /** error: A list inside a record cannot be indexed. Go back to the file. */
 export const listInRecord: Text = /* @__PURE__ */ made(`A list inside a record cannot be indexed. Go back to the file.`);
 
@@ -23,6 +26,9 @@ export const noSpace: Text = /* @__PURE__ */ made(`There is not enough space for
 
 /** error: Indexes are kept in a session. */
 export const notInASession: Text = /* @__PURE__ */ made(`Indexes are kept in a session.`);
+
+/** reason: the state of the indexed file was not saved yet */
+export const stateNotSaved: Text = /* @__PURE__ */ made(`the state of the indexed file was not saved yet`);
 
 /** error: {max:plain} fields are indexed. Delete one to add another. */
 export const tooMany = (max: number): Text => made(`${max} fields are indexed. Delete one to add another.`);

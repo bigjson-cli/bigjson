@@ -39,3 +39,11 @@ text = "The index cannot be written: {reason:system}"
 kind = "error"
 code = "internal"
 text = "This is a fault of bigjson"
+
+[state_not_saved]
+kind = "reason"
+text = "the state of the indexed file was not saved yet"
+
+[folder_taken]
+kind = "reason"
+text = "a link or a file is in the place of its folder"
