@@ -29,10 +29,7 @@ fn which_names_are_allowed() {
         assert_eq!(checked.as_deref().ok(), result, "{name:?}");
         if let Err(failure) = checked {
             assert_eq!(failure.code, ErrorCode::BadName);
-            assert_eq!(
-                failure.message,
-                r"A name has 1 to 64 characters, without / and \"
-            );
+            assert_eq!(failure.message, sessions::name_length(64).as_str());
         }
     }
 }

@@ -526,7 +526,8 @@ fn a_name_that_is_not_allowed() {
     let place = Arc::new(Place::new());
     let (code, _, errors) = Program::start(Arc::clone(&place), &["--session", "a/b"]).end();
     assert_eq!(code, Some(2));
-    assert!(errors.contains("A name has 1 to 64 characters"), "{errors}");
+    let wrong = sessions::name_length(64);
+    assert!(errors.contains(wrong.as_str()), "{errors}");
     assert!(!place.data().exists());
 }
 
