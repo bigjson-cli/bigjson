@@ -72,3 +72,15 @@ Files: `crates/bigjson-text-tools/moved.mjs`, `crates/bigjson-text-tools/moved.t
 - [x] The rows of "What changes for s1 and s2" compile against this branch, tried in a scratch file
 - [x] All checks, the contract tests and the end-to-end tests with Chromium
 - [x] When `main` has moved: merge it, make `not-moved.txt` again, commit `chore: count the texts that have not moved`, all checks again
+
+## After the first review
+
+- [x] The code of a `Refusal` or `RequestError` is no text: `each_known_way_round_is_seen`, both directions
+- [x] Markup gives one use for each text and each attribute with words: `markup_gives_one_use_for_each_text`
+- [x] The values of a call stand by name, so other words never exchange two of them: `other_words_keep_the_order_of_the_values`. With several whole numbers, `by = "count"` names the one that chooses the form: `of_several_numbers_one_is_named`
+- [x] A note frees a string also in a door, and the whole statement below it, but no old door: `a_note_frees_a_string_and_no_old_door`
+- [x] One-letter words and the blank that does not break; strings in any value of `append`; help in every comment of a clap type
+- [x] More names in the strict `h` that take a `Text`, or nothing
+- [x] `cargo test` runs `moved.test.mjs` where Node is there (`tests/moved.rs`, `BIGJSON_REQUIRE_NODE`)
+- [x] Names that break what is written are refused, with the file: `names_that_break_what_is_written_are_refused`
+- [x] `not-moved.txt` is made again, because the check sees more
