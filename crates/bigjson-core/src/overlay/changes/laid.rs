@@ -612,7 +612,6 @@ mod tests {
     use crate::kind::FileKind;
     use crate::overlay::Seen;
     use crate::overlay::changes::join::{Put, Swap};
-    use crate::overlay::changes::read::read;
     use crate::overlay::changes::{Changes, NewChange, Step};
     use crate::path::{ContainerPath, PathStep};
     use crate::source::ReadAt;
@@ -782,7 +781,7 @@ mod tests {
                 let now = overlay.over(&root).now(record, Look::Whole, &cancel);
                 now.expect("the file can be read").map(|now| {
                     let whole = Span::new(0, now.text.size());
-                    (now.mark, read(&now.text, whole, &cancel).expect("a text"))
+                    (now.mark, now.text.read_span(whole).expect("a text"))
                 })
             };
             let with = |is_wanted: &dyn Fn(&Record) -> bool| -> Vec<u64> {
@@ -876,7 +875,7 @@ mod tests {
         let row = now(count, Look::Beginning).expect("it can be read");
         let row = row.expect("it is edited");
         assert_eq!(row.changed, [Vec::new()]);
-        let start = read(&row.text, Span::new(0, 4), &Cancel::new());
+        let start = row.text.read_span(Span::new(0, 4));
         assert_eq!(start.expect("a text"), b"[2,2");
     }
 }

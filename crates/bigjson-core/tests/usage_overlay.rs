@@ -92,16 +92,8 @@ fn insert(text: &str) -> NewChange {
 }
 
 fn written(text: &dyn ReadAt) -> String {
-    let size = usize::try_from(text.size()).expect("a small text");
-    let (mut bytes, mut at) = (vec![0; size], 0);
-    while at < size {
-        let count = text
-            .read_at(at as u64, &mut bytes[at..])
-            .expect("the text can be read");
-        assert!(count > 0, "the text ends before its size");
-        at += count;
-    }
-    String::from_utf8(bytes).expect("the text is UTF-8")
+    let whole = text.read_span(Span::new(0, text.size()));
+    String::from_utf8(whole.expect("the text can be read")).expect("the text is UTF-8")
 }
 
 /// What stands there: its mark and its text.

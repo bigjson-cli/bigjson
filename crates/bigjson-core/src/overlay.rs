@@ -96,6 +96,20 @@ impl ReadAt for Current {
     }
 
     fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let mut filled = 0;
+        while filled < buffer.len() {
+            match self.read_part(offset + filled as u64, &mut buffer[filled..])? {
+                0 => break,
+                count => filled += count,
+            }
+        }
+        Ok(filled)
+    }
+}
+
+impl Current {
+    /// The bytes from `offset` on, up to the next place where the text goes on elsewhere.
+    fn read_part(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
         if buffer.is_empty() || offset >= self.size {
             return Ok(0);
         }
@@ -320,6 +334,26 @@ impl Frozen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One read gives all that there is, over every place where the text goes on elsewhere.
+    #[test]
+    fn a_read_ends_only_with_the_text() {
+        let file = br#"{"a":1,"b":[1,2,3]}"#.to_vec();
+        let splice = Splice {
+            span: Span::new(14, 15),
+            text: b"22".as_slice().into(),
+        };
+        let size = file.len() as u64;
+        let now = Current::new(Arc::new(file), Span::new(0, size), [splice].into());
+        let after = br#"{"a":1,"b":[1,22,3]}"#;
+        let mut buffer = [0; 32];
+        assert_eq!(now.read_at(0, &mut buffer).expect("a read"), after.len());
+        assert_eq!(&buffer[..after.len()], after);
+        let whole = Span::new(0, now.size());
+        assert_eq!(now.read_span(whole).expect("a read"), after);
+        assert_eq!(now.read_at(13, &mut buffer[..4]).expect("a read"), 4);
+        assert_eq!(&buffer[..4], b",22,");
+    }
     use crate::container::Container;
     use crate::jsonl::Lines;
     use crate::record::RecordNumber;
