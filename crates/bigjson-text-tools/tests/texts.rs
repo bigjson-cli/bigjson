@@ -508,7 +508,10 @@ fn a_counted_place_alone_needs_no_format() {
     assert!(rust.contains("Text::made(n)"), "{rust}");
     assert!(!rust.contains("format!"), "{rust}");
     let prints = "println!(\"{}\", made::found(1)); println!(\"{}\", made::found(1234));";
-    assert_eq!(run_rust("alone", &rust, prints), ["1 record", "1,234 records"]);
+    assert_eq!(
+        run_rust("alone", &rust, prints),
+        ["1 record", "1,234 records"]
+    );
     let line =
         "export const found = (n: number): Text => made(`${plural(n, 'record', 'records')}`);";
     assert!(page.contains(line), "{page}");
