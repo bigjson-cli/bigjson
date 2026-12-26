@@ -162,6 +162,7 @@ dependencies = [
  "anyhow",
  "axum",
  "bigjson-core",
+ "bigjson-text",
  "clap",
  "directories",
  "futures-util",
