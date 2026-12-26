@@ -15,12 +15,12 @@ use crate::formats::Format;
 use crate::kind::ValueKind;
 use crate::limits::{
     DISTINCT_VALUES_MAX, KIB, MIB, NUMBERS_PERCENTILE, ONE_LINE_MAX_BYTES,
-    PROFILE_FORMAT_MIN_SHARE, TOP_VALUES_MAX,
+    PROFILE_FORMAT_MIN_SHARE, SAMPLE_RECORD_MAX_VALUES, TOP_VALUES_MAX,
 };
 use crate::path::{FieldPath, FieldStep};
-use crate::scan::decode_string;
 use crate::scan::machine::{Machine, Step};
 use crate::scan::text::is_space;
+use crate::scan::{decode_string, validate_within};
 use crate::span::Span;
 
 /// Most fields that are listed. When there are more, the less deep ones are
@@ -193,11 +193,9 @@ struct Open {
     members: HashMap<usize, u64>,
 }
 
-/// The three walks over a record. The first one checks that it is one valid
-/// JSON value, the second one finds the members that do not count because their
-/// name comes again, the third one counts.
+/// The two walks over a record that is known to be valid. The first one finds the
+/// members that do not count because their name comes again, the second one counts.
 enum Walk<'a> {
-    Check,
     FindRepeated(&'a mut Vec<u64>),
     Count(&'a [u64]),
 }
@@ -223,6 +221,8 @@ pub(super) struct Tree {
     pub(super) broken: u64,
     /// A limit has left a field out.
     pub(super) partly: bool,
+    /// Not all values of a valid record were looked at.
+    pub(super) cut: bool,
 }
 
 impl Tree {
@@ -240,33 +240,35 @@ impl Tree {
             numbers_max: NUMBERS_MAX_BYTES,
             broken: 0,
             partly: false,
+            cut: false,
         }
     }
 
     /// Counts the record `text`, if it is valid JSON. A name that comes twice
     /// in one object counts with its last value.
     ///
+    /// Of a record with more than [`SAMPLE_RECORD_MAX_VALUES`] values inside it only
+    /// the first ones count, and [`cut`](Self::cut) says so.
+    ///
     /// # Errors
     ///
     /// [`Error::Cancelled`] soon after `cancel` is set.
     pub(super) fn add(&mut self, text: &[u8], cancel: &Cancel) -> Result<(), Error> {
-        // As `scan::validate`, but it can be stopped. A broken record must
-        // not make a field.
-        if !self.walk(text, cancel, Walk::Check)? {
+        // All of it: a broken record must not make a field, wherever it breaks.
+        let checked = validate_within(text, Some(cancel)).ok_or(Error::Cancelled)?;
+        if checked.is_err() {
             self.broken += 1;
             return Ok(());
         }
         let mut repeated = Vec::new();
         self.walk(text, cancel, Walk::FindRepeated(&mut repeated))?;
         repeated.sort_unstable();
-        self.walk(text, cancel, Walk::Count(&repeated))?;
-        Ok(())
+        self.walk(text, cancel, Walk::Count(&repeated))
     }
 
-    /// Reads the record once, from its start to its end, and keeps only the
-    /// values that are open, at most one for each step of a path. `false` when
-    /// the record is broken.
-    fn walk(&mut self, text: &[u8], cancel: &Cancel, mut walk: Walk<'_>) -> Result<bool, Error> {
+    /// Reads a valid record once, from its start as far as its values count, and
+    /// keeps only the values that are open, at most one for each step of a path.
+    fn walk(&mut self, text: &[u8], cancel: &Cancel, mut walk: Walk<'_>) -> Result<(), Error> {
         let mut machine = Machine::strict(0);
         let mut open: Vec<Open> = Vec::new();
         // The field of the member whose name was read last.
@@ -274,14 +276,26 @@ impl Tree {
         // The depth of a value that is left out, with all that is inside it.
         let mut skipping = None;
         let mut tokens = 0_u32;
+        // The values inside the record so far, those that are left out too: both walks
+        // have to end at the same one.
+        let mut values = 0;
         loop {
             tokens = tokens.wrapping_add(1);
             if tokens.is_multiple_of(TOKENS_BETWEEN_CHECKS) && cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
             let step = machine.next(text, 0, true);
-            if matches!(walk, Walk::Check) && !matches!(step, Step::Done | Step::Fault(_)) {
-                continue;
+            if let Step::Key { .. } | Step::Start { depth: 1.., .. } = step
+                && values == SAMPLE_RECORD_MAX_VALUES
+            {
+                self.cut = true;
+                if matches!(walk, Walk::Count(_)) {
+                    self.count_open(open, text);
+                }
+                return Ok(());
+            }
+            if let Step::Start { depth: 1.., .. } = step {
+                values += 1;
             }
             match step {
                 Step::Key { span, .. } if skipping.is_none() => {
@@ -325,11 +339,19 @@ impl Tree {
                         self.count(value.node, value.kind, &text[span.range()]);
                     }
                 }
-                // The record is in one piece, so no more of it can come.
-                Step::Fault(_) | Step::More => return Ok(false),
-                Step::Done => return Ok(true),
+                // The record is valid and in one piece, so it can only be done.
+                Step::Done | Step::Fault(_) | Step::More => return Ok(()),
                 _ => {}
             }
+        }
+    }
+
+    /// Counts the lists and objects that the walk is still inside of when it ends early.
+    /// Each has something in it, so it is not taken for an empty one.
+    fn count_open(&mut self, open: Vec<Open>, text: &[u8]) {
+        for value in open.into_iter().rev() {
+            let rest = Span::new(value.start, text.len() as u64);
+            self.count(value.node, value.kind, &text[rest.range()]);
         }
     }
 
@@ -991,6 +1013,100 @@ mod tests {
         let kept = node.numbers.as_ref().expect("numbers");
         assert!((kept.list.len() as u64) < kept.seen, "nothing was thinned");
         assert_eq!((node.zeros, node.negatives), (12_000, 24_000));
+    }
+
+    /// The names of the fields that were counted.
+    fn names(tree: Tree) -> Vec<String> {
+        let fields = tree.into_fields(&Cancel::new(), &mut Suggestions::default());
+        let fields = fields.expect("not cancelled").into_iter();
+        fields.map(|field| field.path.to_string()).collect()
+    }
+
+    /// `{"n":[1,1,...` and what follows. The list is a value too, so the record has one more
+    /// than the list has.
+    fn with_numbers(count: u64, rest: &str) -> String {
+        let numbers = vec!["1"; usize::try_from(count).expect("small")];
+        format!("{{\"n\":[{}{rest}", numbers.join(","))
+    }
+
+    #[test]
+    fn values_behind_the_limit_are_not_counted() {
+        let seen = |count: u64| {
+            let mut tree = Tree::new();
+            add(&mut tree, &with_numbers(count - 1, "]}"));
+            let numbers = tree.nodes.iter().find_map(|node| node.numbers.as_ref());
+            // The list itself is there also when it was not seen to its end.
+            assert_eq!(tree.nodes[1].types, [(SeenType::Array, 1)]);
+            assert_eq!(tree.nodes[1].empty_arrays, 0);
+            assert_eq!(tree.nodes[RECORD].total(), 1);
+            (numbers.expect("numbers").seen, tree.cut, tree.broken)
+        };
+        const MOST: u64 = SAMPLE_RECORD_MAX_VALUES;
+        assert_eq!(seen(MOST), (MOST - 1, false, 0));
+        assert_eq!(seen(MOST + 1), (MOST - 1, true, 0));
+        assert_eq!(seen(3 * MOST), (MOST - 1, true, 0));
+    }
+
+    #[test]
+    fn a_record_behind_the_limit_is_still_checked() {
+        let mut tree = Tree::new();
+        add(
+            &mut tree,
+            &with_numbers(2 * SAMPLE_RECORD_MAX_VALUES, ",]}"),
+        );
+        // It gives nothing, so nothing of it was left out.
+        assert_eq!((tree.broken, tree.cut, tree.partly), (1, false, false));
+        assert!(names(tree).is_empty());
+    }
+
+    #[test]
+    fn the_last_of_equal_names_counts_within_the_limit() {
+        let kind = |count: u64| {
+            let mut tree = Tree::new();
+            let list = with_numbers(count, r#"],"a":true}"#);
+            add(&mut tree, &list.replacen('{', r#"{"a":"first","#, 1));
+            let node = tree.by_name[&(RECORD, "a".to_owned())];
+            tree.nodes[node].types.clone()
+        };
+        // The first `a`, the list, its numbers, the second `a`.
+        let most = SAMPLE_RECORD_MAX_VALUES - 3;
+        assert_eq!(kind(most), [(SeenType::Boolean, 1)]);
+        assert_eq!(kind(most + 1), [(SeenType::String, 1)]);
+    }
+
+    #[test]
+    fn values_that_are_left_out_count_too() {
+        let mut tree = Tree::new();
+        // Of the two lists the second one counts, and it is the last thing that is seen.
+        let list = with_numbers(SAMPLE_RECORD_MAX_VALUES - 2, r#"],"n":{"x":1},"z":1}"#);
+        add(&mut tree, &list);
+        assert!(tree.cut);
+        assert_eq!(names(tree), ["n"]);
+    }
+
+    #[test]
+    fn what_is_open_at_the_limit_is_there() {
+        let mut tree = Tree::new();
+        let list = with_numbers(SAMPLE_RECORD_MAX_VALUES, "]}]}}");
+        add(&mut tree, &list.replacen('{', r#"{"a":{"b":[{"#, 1));
+        let found: Vec<_> = tree.nodes.iter().map(|node| node.types.clone()).collect();
+        let (object, array) = ([(SeenType::Object, 1)], [(SeenType::Array, 1)]);
+        // The record, `a`, `a.b`, its item, `n`. The numbers come last.
+        assert_eq!(found[..5], [&object, &object, &array, &object, &array]);
+        let empty = |node: &Node| node.empty_arrays + node.empty_objects;
+        assert_eq!(tree.nodes.iter().map(empty).sum::<u64>(), 0);
+    }
+
+    #[test]
+    fn a_name_at_the_limit_makes_no_field() {
+        let mut tree = Tree::new();
+        add(
+            &mut tree,
+            &with_numbers(SAMPLE_RECORD_MAX_VALUES - 1, r#"],"z":1}"#),
+        );
+        assert!(tree.cut);
+        // It would take the place of another one.
+        assert!(!tree.by_name.contains_key(&(RECORD, "z".to_owned())));
     }
 
     #[test]

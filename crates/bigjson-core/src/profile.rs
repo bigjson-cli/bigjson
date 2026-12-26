@@ -26,8 +26,8 @@ use crate::path::FieldPath;
 pub struct Profile {
     /// Records that were read, broken ones included.
     pub sampled: u64,
-    /// Whether these are all records of the container. Then the shares are
-    /// exact, otherwise the UI marks them with `≈`.
+    /// Whether these are all records of the container, and all their values were
+    /// looked at. Then the shares are exact, otherwise the UI marks them with `≈`.
     pub whole: bool,
     /// Whether the container was not yet indexed far enough for the final
     /// sample. The caller takes the profile again when the index is complete.
@@ -59,6 +59,11 @@ pub struct Profile {
     /// - At most 1,000 fields with a name directly inside one field; the items
     ///   of an array do not count to these. The record itself has no such
     ///   limit.
+    /// - Of one record only what is in its first
+    ///   [`SAMPLE_RECORD_MAX_VALUES`](crate::limits::SAMPLE_RECORD_MAX_VALUES) values,
+    ///   counted with those inside lists and objects. The rest of it is checked, and
+    ///   not looked at. When a name comes again there, the one before counts.
+    ///   [`whole`](Self::whole) is then `false` too.
     /// - No path of more than 64 steps.
     /// - No path whose names take more than 4 KiB together.
     ///
@@ -316,16 +321,16 @@ pub fn profile_over(
     };
     let mut suggestions = suggest::Suggestions::default();
     suggestions.records(tree.broken, taken.sampled, sizes);
-    let partly = tree.partly;
+    let (partly, cut) = (tree.partly, tree.cut);
     let fields = tree.into_fields(cancel, &mut suggestions)?;
     Ok(Profile {
         sampled: taken.sampled,
-        whole: taken.whole,
+        whole: taken.whole && !cut,
         provisional: taken.provisional,
         fields,
         members,
         suggestions: suggestions.finish(taken.sampled, cancel)?,
-        partly,
+        partly: partly || cut,
     })
 }
 
@@ -337,6 +342,7 @@ mod tests {
     use super::*;
     use crate::doc::Containers;
     use crate::jsonl::Lines;
+    use crate::limits::SAMPLE_RECORD_MAX_VALUES;
 
     fn of_lines(text: &str) -> Profile {
         let file = Lines::new(Arc::new(text.as_bytes().to_vec()), 0, None);
@@ -489,10 +495,10 @@ mod tests {
     #[test]
     fn many_numbers_keep_their_smallest_and_largest() {
         let line = |first: u64| {
-            let numbers: Vec<String> = (first..first + 100_000).map(|n| n.to_string()).collect();
+            let numbers: Vec<String> = (first..first + 50_000).map(|n| n.to_string()).collect();
             format!("{{\"n\":[{}]}}\n", numbers.join(","))
         };
-        let text: String = (0..12).map(|n| line(n * 100_000)).collect();
+        let text: String = (0..24).map(|n| line(n * 50_000)).collect();
         let profile = of_lines(&text);
         let numbers = field(&profile, "n[]").numbers.clone().expect("numbers");
         assert_eq!(numbers.minimum, "0");
@@ -690,10 +696,10 @@ mod tests {
     #[test]
     fn thinned_numbers_say_so() {
         let line = |first: u64| {
-            let numbers: Vec<String> = (first..first + 100_000).map(|n| n.to_string()).collect();
+            let numbers: Vec<String> = (first..first + 50_000).map(|n| n.to_string()).collect();
             format!("{{\"n\":[{}],\"m\":1}}\n", numbers.join(","))
         };
-        let text: String = (0..12).map(|n| line(n * 100_000)).collect();
+        let text: String = (0..24).map(|n| line(n * 50_000)).collect();
         let profile = of_lines(&text);
         let estimated = |path| field(&profile, path).numbers.as_ref().map(|n| n.estimated);
         assert_eq!(estimated("n[]"), Some(true));
@@ -714,6 +720,21 @@ mod tests {
         };
         assert!(inside(1_001));
         assert!(!inside(1_000));
+    }
+
+    /// The tests of the limit itself are in `fields`.
+    #[test]
+    fn a_profile_that_has_not_seen_all_values_is_not_whole() {
+        let list = |items: u64| {
+            let numbers = vec!["1"; usize::try_from(items).expect("small")];
+            of_lines(&format!("{{\"n\":[{}]}}\n{{}}\n", numbers.join(",")))
+        };
+        // The list is a value too.
+        let all = list(SAMPLE_RECORD_MAX_VALUES - 1);
+        assert_eq!((all.sampled, all.whole, all.partly), (2, true, false));
+        let cut = list(SAMPLE_RECORD_MAX_VALUES);
+        assert_eq!((cut.sampled, cut.whole, cut.partly), (2, false, true));
+        assert_eq!((cut.provisional, field(&cut, "n").presence), (false, 0.5));
     }
 
     #[test]
