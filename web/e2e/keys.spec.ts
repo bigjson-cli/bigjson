@@ -494,7 +494,7 @@ test.describe('a picked value is brought into the view', () => {
     await isSeen(page);
   });
 
-  test('after a click on it', async ({ page, run }, testInfo) => {
+  test('after a click on it, and when the width changes', async ({ page, run }, testInfo) => {
     const wide = `{"first":1,"text":"${'x'.repeat(300)}","last":2}`;
     await open(page, run({ files: [linesOf(testInfo.outputPath('wide.jsonl'), [wide])] }));
     await page.keyboard.press('ArrowDown');
@@ -504,6 +504,10 @@ test.describe('a picked value is brought into the view', () => {
     // The row is drawn anew.
     await toggle(page, 'Colours');
     await isSeen(page);
+    for (const width of [700, 560, 1280]) {
+      await page.setViewportSize({ width, height: 720 });
+      await isSeen(page);
+    }
   });
 });
 

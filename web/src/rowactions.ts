@@ -446,8 +446,13 @@ export function mountRowActions(session: Session): void {
     if (picked && (line?.id !== picked.line.id || line.kind !== 'compact')) pick(picked.line, null);
     setTarget(line);
   });
+  let width = 0;
   session.on('frame', () => {
     pickAgain();
+    if (width !== viewport.clientWidth) {
+      width = viewport.clientWidth;
+      if (picked?.isRevealed) reveal(picked.element);
+    }
     place(); // rows move and are drawn after the target is set
   });
   session.on('place', () => {
