@@ -1311,7 +1311,7 @@ Filters on filters, as a tree. What a stage and its rest are: [design document](
 
 - A section `Stages` with their number, in the sidebar between the files and the fields. At most 35% of the height of the sidebar, then it scrolls. Rows of 26px, indented by 14px for each level, up to 6 levels.
 - The first row is `All records`. A rest stands directly behind its counterpart. The stage on the screen has a mark at the left edge.
-- **The label** is the name, else the filter; for a rest without a name `the rest`, when it stands beside its counterpart. Everywhere else, and when the counterpart is gone, it is `the rest of LABEL`. What turns the direction of a text, and control characters, are shown as `�`.
+- **The label** is the name, else the filter; for a rest without a name `the rest`, when it stands beside its counterpart. Everywhere else, and when the counterpart is gone, it is `the rest of LABEL`. At most 200 characters of it stand on the page, cut between two signs and never inside one. Tabs and line ends are shown as spaces, and other control characters and the signs that turn or isolate a direction as `�`. A name with nothing to see, of spaces or marks alone, is kept, and the filter is shown for it. Where a label stands in a sentence, its direction stays its own.
 - All rows are open at first. What the user closes stays closed as long as the page is open. When another stage comes on the screen, the rows above it open.
 - A click shows the stage. `More` at the right, which is seen when the pointer or the focus is in the row, opens a menu: `Show` · `Rename…` · `Edit the filter` · `The rest` | `Copy as one filter` | `Delete…`. `All records` has only `Show`. A menu or a dialog about a stage closes when that stage, or one above it, is changed or deleted.
 - **`Rename…`** opens a dialog. An empty name takes the name away. What the server refuses stands in the dialog.
@@ -1327,7 +1327,7 @@ In place of the records: `No records are left at this stage`, with the button `B
 ### What else is different in a stage
 
 - `Show in context` in the menu of a line empties the bar and stays in the stage. With an empty bar it shows the record in the stage above, and its hint is `shows the stage above`.
-- The export dialog has the line `In All records › LABEL › LABEL` above `Where …`, which is left out when the bar is empty.
+- The export dialog has the line `In All records › LABEL › LABEL` above `Where FILTER`, which is left out when the bar is empty. The labels are those of the chain. Of the filter, at most 200 characters are shown, by the same rules as a label.
 - The field list and the suggested conditions stay those of the container.
 
 ### Keyboard
@@ -1352,6 +1352,10 @@ A key that is held changes something only once. When a row with the focus goes, 
 ### Narrow windows
 
 At 900px and less the tree lies over the records with the sidebar: `T` opens the sidebar, and showing or editing a stage closes it. At 380px the chain keeps its top and its last two parts, with shorter labels.
+
+### A list that is not there yet
+
+When a session comes back to a list inside a document that the index has not reached, the page stays there and says `This part is shown as soon as the file has been read so far.` The list is opened as it was left, with its stage and its filter, when the index has come to it. When the whole file is read and has no such list, it is gone, as in section 4.
 
 ### Another tab
 

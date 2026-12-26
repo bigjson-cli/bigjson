@@ -108,8 +108,9 @@ can use anywhere.
 - **Stages are kept in a [session](#sessions)**, with their names and the place in each,
   also after a crash. Without a session they are there until you close the file or
   bigjson ends.
-- A session has room for about 32 MB of stages, filters and places. When there are more,
-  the page says so, and what has no room stays only until bigjson ends.
+- A session has room for the stages of 20 lists in each file, and for 64 MB in all. For
+  stages that have no room bigjson shows a message, and they are gone when you close the
+  file, leave the session or end bigjson.
 
 ## Sessions
 

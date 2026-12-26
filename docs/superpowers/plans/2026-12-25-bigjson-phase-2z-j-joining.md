@@ -10,8 +10,8 @@
 
 - **Two tabs in the contract test.** `servers.ts` gives one tab and is not changed. The test of the events starts its own program and connects two tabs to it.
 - **`link` in the contract test** is read from the message itself, because `Refused` of `servers.ts` does not keep it.
-- **While the index runs**, a change to the stages of a list that it has not reached is refused as `view.open` refuses the list. The page neither waits nor tells more: it shows stages only beside a view of their list, and there is none then. Spec section 12 gives one answer for a container that cannot be opened, and section 8b names no other.
-- **What a session may hold.** `hello`, the answers that open a session and `session.updated` all carry the whole view, and a message has at most 40 MiB. The view of a session takes at most 32 MiB of that as it is sent; 8 MiB stay for the files and what is missing. What is above goes as for the other limits of a session: the oldest places without a tree first, then the others, and the page says once for each file that there is no room for its trees. The message `session.save` of the page keeps to the same number, because it has the same limit. No message of the protocol changes. The trees stay in the server until it ends.
+- **While the index runs**, a change to the stages of a list that it has not reached is refused as `view.open` refuses the list: spec section 12 gives one answer for a container that cannot be opened. The page keeps the place, says that the list comes later, and opens it when the index has come to it.
+- **What a session may hold.** The state has at most 64 MiB, and a message 40 MiB. Only what is sent is held to the message: the state on the disk and the trees in the server are never cut for it. What the page was not told of, it asks for with `stages.get` when the user goes there; `session.save` keeps places that no page was told of. Its own message the page holds to 32 MiB. No message of the protocol changes.
 - **Files that others change now** (`web/src/{stages,stagespanel,stagebar,bulk}.ts`) and those of phase 2y are not touched. What a test shows there goes into the report.
 
 ## Before the tasks: open points of package b
@@ -34,10 +34,19 @@ Commit: `test: hold the guards of the stages in the server`
 
 | Test | Input | Result |
 |---|---|---|
-| `the_view_of_a_session_fits_a_message` (`saved_sessions/tests/state.rs`) | 51 trees of 1 MiB, by a change and from the disk; also with characters that take six bytes in JSON | at most 32 MiB as sent; the trees that go are told once; places without a tree go first |
-| `a_page_gets_a_session_full_of_trees` (`tests/stages.rs`) | 51 trees of 1 MiB made by requests, saved; `hello`; a new start | an answer each time; the hub still has all trees until the end |
-| `a save fits into a message` (`web/test/savestate.test.ts`) | 60 lists with 1 MiB of stages | a view below the limit; the list on the screen is in it |
+| `a_page_gets_a_session_full_of_trees` (`tests/stages.rs`) | 8 trees that take 6 MiB each in a message | `hello` has 6, that of the screen among them; the server and the disk have 8; no word |
+| `a save fits into a message` (`web/test/savestate.test.ts`) | more than 32 MiB of places | files are named whole or not at all; of the one on the screen the list on it first |
 | `blanks are those of the program` (`web/contract/stages.test.ts`) | U+0085 and U+FEFF in the bar, in a stage and in a name | equal |
+
+After the review of pull request 115:
+
+| Test | Input | Result |
+|---|---|---|
+| `a_state_is_larger_than_a_message`, `the_file_on_the_screen_goes_last` (`saved_sessions/tests/state.rs`) | 48 MiB of stages; a view held to less and less | nothing goes; the order in which it goes |
+| `a_place_that_no_page_was_told_of_stays`, `a_page_that_knows_no_anchors_takes_none_away`, `the_files_leave_the_rest_of_a_message_to_the_view` (`session/saved/tests.rs`) | saves of a page that knows a part; 500 missing files with paths of control characters | the state keeps the rest; a message below 40 MiB |
+| `stages_are_written_within_a_second` (`tests/sessions.rs`) | add, add, delete | on the disk after a second |
+| `no stage is lost because a message is too small`, `a state that this page could not have saved is opened whole`, `a project that moves to a longer path keeps its stages`, `what a page saves at its limit is taken` (`web/contract/stages.test.ts`) | new starts, leaving, opening, copies, a session from open files, a missing file, a closed file | every tree is on the disk and in the server |
+| `finds the stages for which a message had no room`, `comes back to a list that the index has not reached` (`web/e2e/stages.spec.ts`) | the same in the page; a document of 600 MB without its index | the stages; the list as it was left |
 
 Commits: `fix: keep the view of a session small enough for a message`, `fix: send no more of the stages than a message takes`, `fix: let the demo server know the blanks of the program`
 
@@ -71,10 +80,10 @@ Commit: `docs: describe the stages`
 
 Mends, each in a commit of its own:
 
-- `hello` was refused after a new start of a session with more than 40 MiB of stages, and a `session.save` of that size would not have been read. Shown by `a_page_gets_a_session_full_of_trees`, `the_view_of_a_session_fits_a_message` and `a save fits into a message`.
+- `hello` was refused after a new start of a session with more than 40 MiB of stages, and a `session.save` of that size would not have been read. Shown by `a_page_gets_a_session_full_of_trees` and `a save fits into a message`.
 - The demo server and the program disagreed on U+0085 and U+FEFF in the bar, in a stage and in a name (`blanks are those of the program`); on a stage in a list that is not there (`a tree goes round`); and on the copy of a chain of more than 20 stages (`the wrong link is named`).
 
-Not mended, because the file belongs to phase 2y (`web/src/session.ts`): while the index of a document runs, a page that comes back to a list which the index has not reached says "This part of the file is gone." and shows the file itself. The list is there, and its tree is kept: see `a_list_that_the_index_has_not_reached`.
+- While the index of a document ran, a page that came back to a list which the index had not reached said "This part of the file is gone." and showed the file itself (`comes back to a list that the index has not reached`).
 
 ## Acceptance
 
