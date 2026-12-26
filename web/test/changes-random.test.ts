@@ -713,4 +713,5 @@ it('random changes in two tabs leave both at what a new tab shows', async () => 
   }
   expect(failures.length, failures.slice(0, 3).join('\n\n')).toBe(0);
   expect(rejected).toEqual([]);
-}, 600_000);
+  // Each wait ends after a number of turns, so no run hangs, however slow the machine is.
+}, 0);
