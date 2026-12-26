@@ -1451,6 +1451,26 @@ it('a note about the query stays when a refusal is taken away', async () => {
   expect([fieldSays(), note()]).toEqual([null, 'This query needs whole records and is slower']);
 });
 
+it('the note on whole records stays', async () => {
+  const { backend, query, missing, fieldSays, one } = await exporting();
+  const note = () => one('.export-notes').textContent;
+  const WHOLE = 'This query needs whole records and is slower';
+  useClock();
+  await pass(1_000);
+  query('$.map(r => ({...r}))');
+  await pass(1_000);
+  expect([fieldSays(), note()]).toEqual([null, WHOLE]);
+  // A preview is refused, and the next one succeeds.
+  backend.reply = ({ op }) => (op === 'export.preview' ? failure('query', 'Not known yet') : undefined);
+  missing('null');
+  await pass(1_000);
+  expect([fieldSays(), note()]).toEqual(['Not known yet', WHOLE]);
+  backend.reply = () => undefined;
+  missing('omit');
+  await pass(1_000);
+  expect([fieldSays(), note()]).toEqual([null, WHOLE]);
+});
+
 it.each([
   ['the text', MAP, 'jsonl', '$.map(r => 2)'],
   ['the format', MAP, 'json', ''],
