@@ -233,6 +233,11 @@ function pathsAt(text: string, ranges: readonly { from: number; to: number }[]):
       return;
     }
     const below = new Map<number, { from: number; to: number }[]>();
+    // Of members with one name only the last can be named, so for another one it is the object.
+    const last = new Map(children.map((child, at) => [stepOf(child, at), at]));
+    const isNamed = (child: Child, at: number) => last.get(stepOf(child, at)) === at;
+    const noteChild = (child: Child, at: number) =>
+      note(isNamed(child, at) ? [...path, stepOf(child, at)] : path);
     for (const range of parts) {
       const [first, last] = [range.from - from, range.to - from];
       // The first child that ends behind the start of the range.
@@ -245,15 +250,17 @@ function pathsAt(text: string, ranges: readonly { from: number; to: number }[]):
       const child = children[low];
       const isIn =
         child && child.start <= first && last <= child.end && (first < last || child.start < first);
-      if (isIn && first >= child.valueStart) {
+      if (isIn && !isNamed(child, low)) {
+        note(path);
+      } else if (isIn && first >= child.valueStart) {
         below.set(low, [...(below.get(low) ?? []), range]);
       } else if (isIn) {
-        note([...path, stepOf(child, low)]);
+        noteChild(child, low);
       } else {
         let at = low;
         for (; at < children.length && (children[at] as Child).end <= last; at++) {
           if (first === last) break;
-          note([...path, stepOf(children[at] as Child, at)]);
+          noteChild(children[at] as Child, at);
         }
         if (at === low) note(path);
       }

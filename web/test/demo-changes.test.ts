@@ -1168,6 +1168,23 @@ describe('undo and redo walk the states', () => {
 
 // ---------------------------------------------------------------------- limits
 
+it('an edit in the first of two members with one name is shown in their object', async () => {
+  const { tab } = start([lines(['{"o":{"a":1,"a":[2],"b":3}}'])]);
+  const id = await idIn(tab, [], 0);
+  const container = [id, 'o'];
+  const changed = async () => (await read(tab))[0]?.changed;
+  await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: [], text: '5' });
+  expect(await changed()).toEqual([['o']]);
+  await tab.ask('change.undo', { file: 1 });
+  await add(tab, { kind: 'set', container, id: await idIn(tab, container, 1), path: [0], text: '5' });
+  expect(await changed()).toEqual([['o', 'a', 0]]);
+  await tab.ask('change.undo', { file: 1 });
+  // A name that two have after it.
+  await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: [], text: '{"x":1}' });
+  await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: ['x'], text: '2' });
+  expect(await changed()).toEqual([['o']]);
+});
+
 describe('limits are those of the program', () => {
   const quoted = (bytes: number) => `"${'x'.repeat(bytes - 2)}"`;
 
