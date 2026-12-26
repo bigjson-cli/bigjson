@@ -234,6 +234,35 @@ pub const DUPLICATE_MAX_BYTES: u64 = 16 * MIB;
 /// 10, "Bulk changes").
 pub const BULK_PREVIEW_RECORDS: usize = 3;
 
+/// Longest JSON text or name in a change, except for a duplicate: as a raw edit.
+pub const CHANGE_TEXT_MAX_BYTES: u64 = RAW_EDIT_MAX_BYTES;
+
+/// Most pending changes of a file. A bulk change is one.
+pub const PENDING_CHANGES_MAX: usize = 100_000;
+
+/// Most bulk changes that are pending in a file.
+pub const BULK_CHANGES_MAX: usize = 1_000;
+
+/// Most bytes around a change that a save compares with those of the moment at which the
+/// change was made.
+pub const SEEN_MAX_BYTES: u64 = 4 * KIB;
+
+/// Most memory for the pending changes of all files together, those for undo and redo
+/// included.
+pub const PENDING_MAX_BYTES: u64 = 512 * MIB;
+
+/// Most entries in an answer to `change.list`, the newest ones.
+pub const CHANGE_LIST_MAX: usize = 1_000;
+
+/// Most ids in `touched` of `changes.updated`. With more it is `null`.
+pub const TOUCHED_IDS_MAX: usize = 1_000;
+
+/// Most paths in `changed` of a record. With more, the record as a whole counts as changed.
+pub const CHANGED_PATHS_MAX: usize = 1_000;
+
+/// A record with more changed places inside can be shown as a row, and not opened.
+pub const CURRENT_SPLICES_MAX: usize = 1_000_000;
+
 // ---------------------------------------------- server and protocol, section 12
 
 /// First port that is tried without `--port` (spec section 12, "Start"). Not 4190: Firefox

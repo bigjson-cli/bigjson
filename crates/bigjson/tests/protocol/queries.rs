@@ -6,25 +6,8 @@ use bigjson::protocol::{
 };
 use serde_json::{Value, json};
 
+use crate::examples::queries::EXPORT_ALL;
 use crate::{answer, request, round_trip};
-
-const EXPORT_ALL: &str = r#"{"id": 9, "op": "export", "view": 3, "format": "csv",
-    "query": "$.map(r => ({id: r.id}))", "missing": {"value": "null"}, "guard": false,
-    "excel": true, "path": "/tmp/a.csv", "overwrite": true}"#;
-
-pub const REQUESTS: &[&str] = &[
-    r#"{"id": 9, "op": "export", "view": 3, "format": "csv",
-        "query": "$.map(r => ({id: r.id}))", "missing": {"value": "null"}, "excel": true,
-        "path": "/tmp/a.csv"}"#,
-    EXPORT_ALL,
-    r#"{"id": 10, "op": "export.preview", "view": 3, "format": "jsonl",
-        "query": "$.map(r => r.id)", "missing": "omit"}"#,
-    r#"{"id": 11, "op": "export.preview", "view": 3, "format": "tsv", "guard": false}"#,
-    r#"{"id": 12, "op": "query.analyze", "file": 1, "container": ["0", "items"],
-        "text": "$.map(", "cursor": 6}"#,
-    r#"{"id": 13, "op": "query.analyze", "file": 1, "container": [], "text": "$",
-        "cursor": 1, "format": "csv"}"#,
-];
 
 fn export(text: &str) -> Export {
     match request(text) {

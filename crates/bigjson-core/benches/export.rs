@@ -146,6 +146,7 @@ fn made<'a>(container: &'a Arc<dyn Container>, choice: Choice<'a>, threads: usiz
         };
         let work = Ordered {
             container,
+            laid: &bigjson_core::overlay::untouched(),
             choice,
             maker: &AsIs(FileKind::Jsonl),
             frame: &frame,

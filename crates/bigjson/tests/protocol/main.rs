@@ -10,6 +10,8 @@ use serde_json::Value;
 
 mod changes;
 mod events;
+#[path = "../support/examples.rs"]
+mod examples;
 mod fields;
 mod files;
 mod indexes;
@@ -45,30 +47,16 @@ fn refusal(text: &str) -> String {
         .to_string()
 }
 
-fn examples() -> Vec<&'static str> {
-    [
-        files::REQUESTS,
-        views::REQUESTS,
-        fields::REQUESTS,
-        changes::REQUESTS,
-        sessions::REQUESTS,
-        indexes::REQUESTS,
-        queries::REQUESTS,
-        stages::REQUESTS,
-    ]
-    .concat()
-}
-
 #[test]
 fn every_request_survives_a_round_trip() {
-    for text in examples() {
+    for text in examples::all() {
         request(text);
     }
 }
 
 #[test]
 fn every_request_has_an_example() {
-    let tested: BTreeSet<String> = examples()
+    let tested: BTreeSet<String> = examples::all()
         .into_iter()
         .map(|text| {
             let message: Value = serde_json::from_str(text).expect("the test text is JSON");

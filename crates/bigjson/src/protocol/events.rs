@@ -34,6 +34,8 @@ pub enum ServerEvent {
     FileChanged(FileChanged),
     #[serde(rename = "save.progress")]
     SaveProgress(SaveProgress),
+    #[serde(rename = "save.late")]
+    SaveLate(SaveLate),
     #[serde(rename = "session.updated")]
     SessionUpdated(SessionUpdated),
     #[serde(rename = "index.updated")]
@@ -200,10 +202,24 @@ pub struct SaveProgress {
     /// Bytes to write in all; may be an estimate.
     pub total: u64,
     pub done: bool,
-    /// One for each view of the receiving tab on the file. Only with `done`.
+    /// With `done`: the file was not saved, and its changes are still pending. The tab that
+    /// asked gets the reason as the error of its request.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub failed: bool,
+    /// One for each view of the receiving tab on the file. Only with `done`, and not with
+    /// `failed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub anchors: Option<Vec<Anchor>>,
+}
+
+/// `save.late`: another program has written to the old state of a file after a save had
+/// taken its place. What it wrote is not in the saved file. Sent to all tabs, at most once
+/// for each save. Phase 3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SaveLate {
+    pub file: FileId,
 }
 
 /// `error`: a request failed, or something went wrong by itself. Phase 1.
@@ -283,6 +299,10 @@ pub struct TextRange {
 /// - `busy`: something runs that the request would stop, or the session is open.
 /// - `bad_name`: a session cannot have this name.
 /// - `index_refused`: an index cannot be made or kept.
+/// - `change_refused`: a change cannot be made: the new text is not JSON, the record is
+///   marked deleted or broken, there is no room.
+/// - `unsaved`: the open session cannot be written, so what has changed in it would be lost.
+///   The answer that asks for `force`, as `busy` does.
 /// - `stage_refused`: a stage cannot be added or changed, or is no longer there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -322,4 +342,6 @@ pub enum ErrorCode {
     BadName,
     IndexRefused,
     StageRefused,
+    ChangeRefused,
+    Unsaved,
 }
