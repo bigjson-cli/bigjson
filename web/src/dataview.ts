@@ -653,8 +653,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     const room = (LINE - value.height) / 2;
     const above = value.top - room - view.top;
     const below = value.bottom + room - view.bottom;
-    if (above < 0) scroller.moveBy(above);
-    else if (below > 0) scroller.moveBy(below);
+    // A line has no whole number of pixels around its text.
+    if (above < -1) scroller.moveBy(above);
+    else if (below > 1) scroller.moveBy(below);
   }
 
   host.addEventListener('keydown', (event) => {
