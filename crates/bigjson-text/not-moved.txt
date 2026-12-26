@@ -32,7 +32,6 @@
 10 crates/bigjson/src/files/indexes.rs
 13 crates/bigjson/src/files/restore.rs
 17 crates/bigjson/src/files/switch.rs
-16 crates/bigjson/src/folders.rs
 14 crates/bigjson/src/prefs.rs
 24 crates/bigjson/src/saved_sessions.rs
 30 crates/bigjson/src/saved_sessions/content.rs

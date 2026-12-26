@@ -35,3 +35,55 @@ text = "This is not possible here."
 [nothing_here]
 kind = "error"
 text = "There is nothing here."
+
+[no_current_folder]
+kind = "error"
+code = "internal"
+text = "The current folder cannot be used: {error:system}"
+
+[no_home_folder]
+kind = "error"
+code = "internal"
+text = "Your home folder cannot be found"
+
+[secret_unusable]
+kind = "error"
+code = "internal"
+text = "The secret for your sessions, {path}, cannot be used: {reason:system}"
+
+[secret_damaged]
+kind = "reason"
+text = "it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else."
+
+[cache_not_emptied]
+kind = "error"
+code = "internal"
+text = "The cache cannot be emptied: {error:system}"
+
+[folder_left_as_is]
+kind = "reason"
+text = "{path} is not a folder but a link or a file, so it is left as it is"
+
+[left_alone]
+kind = "warning"
+text = "{path} is {kind:text}, so {effect:text}."
+
+[a_link]
+kind = "part"
+text = "a link"
+
+[not_a_folder]
+kind = "part"
+text = "not a folder"
+
+[not_emptied]
+kind = "part"
+text = "--clear-cache does not empty it"
+
+[no_copies]
+kind = "part"
+text = "nothing in it is used or deleted, and dropped files cannot be copied"
+
+[no_downloads]
+kind = "part"
+text = "nothing in it is used or deleted, and exports cannot be downloaded"
