@@ -136,6 +136,9 @@ it('numbers in the breadcrumb of a document do not outlive a save', () => {
   moveTo(['60', 'orders', 4]);
   // A name is still right, and a place in a list is counted from now.
   expect(labels()).toEqual(['data', 'orders', 'record 5']);
+  file.setLabel(['60', 'orders', 4], 'record 5', true);
+  moveTo(['60', 'orders', 2]);
+  expect(labels()).toEqual(['data', 'orders', 'record 3']);
   // In a document that is a list, the record itself has a number.
   file.setLabel(['60'], 'record 3', true);
   moveTo(['60', 'orders', 4]);

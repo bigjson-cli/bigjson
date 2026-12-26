@@ -1153,6 +1153,8 @@ describe('records of another change state', () => {
     const first = costOf(1);
     for (let rev = 2; rev < 500; rev++) windows.refresh(rev, ['0', `far${rev}`]);
     expect(costOf(500)).toBeLessThanOrEqual(first);
+    const sizes = every.mock.contexts.map((set) => (set as Set<unknown>).size);
+    expect(Math.max(0, ...sizes)).toBeLessThanOrEqual(100); // as many as there are records
     every.mockRestore();
     // The same for records that are here.
     windows.refresh(501, null);

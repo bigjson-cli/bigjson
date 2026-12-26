@@ -1575,6 +1575,17 @@ describe('a lost connection', () => {
     void changes.add(set('0'));
     expect(backend.count('change.add')).toBe(1);
   }, 20_000);
+  it('the state after a save is known from the windows', async () => {
+    const page = await show();
+    const { changes, one, answer } = page;
+    changes.openEditor('0', 'typed', false);
+    // No event has told it.
+    vi.spyOn(one.place.windows as Windows, 'rev', 'get').mockReturnValue(5);
+    expect(one.pending.rev).toBe(0);
+    await comeBack(page, {});
+    await answer('change.list', { changes: [], rev: 5, undoable: false, redoable: false });
+    expect(one.place.editor).toMatchObject({ text: 'typed' });
+  }, 20_000);
   it('another tab has only changed something', async () => {
     const page = await showAt200();
     const { changes, one, answer, notices } = page;
