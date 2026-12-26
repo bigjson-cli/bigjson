@@ -13,6 +13,7 @@ use bigjson_core::kind::FileKind as CoreKind;
 use bigjson_core::limits::{ENCODING_PROBE_BYTES, PIPE_FIRST_LINE_MAX_BYTES, PIPE_PART_BYTES};
 use bigjson_core::scan::{JsonFault, validate};
 use bigjson_core::source::{SourceFile, first_record_offset};
+use bigjson_text::copies;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::browse::{Browser, NamedCopy, remove_copy};
@@ -20,9 +21,6 @@ use crate::failure::Failure;
 use crate::files::{Files, lock};
 use crate::protocol::{ErrorCode, FileKind};
 use crate::saved_sessions::Origin;
-
-/// The name on the page.
-const NAME: &str = "stdin";
 
 /// Sentences for the terminal that come after the start.
 pub(crate) type Notices = mpsc::UnboundedSender<String>;
@@ -57,9 +55,10 @@ impl Place {
         // Under the lock, so that a copy that is made at the end is seen there.
         let mut state = lock(&self.0);
         if matches!(*state, State::Ended) {
-            return Err(io::Error::other("bigjson has stopped"));
+            return Err(io::Error::other(copies::STOPPED.as_str()));
         }
-        let NamedCopy { path, file, lock } = browser.begin_named_copy(NAME, session)?;
+        let NamedCopy { path, file, lock } =
+            browser.begin_named_copy(copies::STDIN_NAME.as_str(), session)?;
         *state = State::There {
             path: path.clone(),
             lock,
@@ -158,10 +157,8 @@ pub(crate) fn follow(
     place: Place,
     notices: Notices,
 ) -> Result<Opening, Failure> {
-    let not_begun = |error: &io::Error| {
-        let reason = format!("Standard input cannot be stored: {error}");
-        Failure::new(code_of_write(error), reason)
-    };
+    let not_begun =
+        |error: &io::Error| Failure::said(code_of_write(error), copies::stdin_not_stored(error));
     let copies = files.saved().map(|session| session.copies()).transpose()?;
     let made = place.make(browser, copies.as_deref());
     let (path, file) = made.map_err(|error| not_begun(&error))?;
@@ -201,11 +198,8 @@ pub(crate) fn copy_all(
     place: &Place,
 ) -> Result<(PathBuf, FileKind), Failure> {
     let not_stored = |error: io::Error| match code_of_write(&error) {
-        ErrorCode::NoSpace => Failure::new(
-            ErrorCode::NoSpace,
-            "There is not enough space to store standard input",
-        ),
-        code => Failure::new(code, format!("Standard input cannot be stored: {error}")),
+        ErrorCode::NoSpace => Failure::said(ErrorCode::NoSpace, copies::NO_SPACE_FOR_STDIN.clone()),
+        code => Failure::said(code, copies::stdin_not_stored(error)),
     };
     let (path, mut file) = place.make(browser, None).map_err(not_stored)?;
     let mut beginning = Beginning::new(kind);
@@ -217,8 +211,8 @@ pub(crate) fn copy_all(
             Ok(count) => count,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => {
-                let message = format!("Standard input cannot be read: {error}");
-                return Err(Failure::new(ErrorCode::ReadFailed, message));
+                let message = copies::stdin_unreadable(error);
+                return Err(Failure::said(ErrorCode::ReadFailed, message));
             }
         };
         if place.has_ended() {
@@ -337,22 +331,17 @@ impl Copying {
 }
 
 fn not_read(error: &io::Error) -> Failure {
-    Failure::new(
-        ErrorCode::ReadFailed,
-        format!(
-            "Standard input cannot be read any further: {error}. What came until then stays open."
-        ),
-    )
+    Failure::said(ErrorCode::ReadFailed, copies::stdin_read_no_further(error))
 }
 
 fn not_written(error: &io::Error) -> Failure {
     let code = code_of_write(error);
-    let what = if code == ErrorCode::NoSpace {
-        "There is not enough space for the rest of standard input.".to_owned()
+    let text = if code == ErrorCode::NoSpace {
+        copies::NO_SPACE_FOR_REST.clone()
     } else {
-        format!("The rest of standard input cannot be stored: {error}.")
+        copies::rest_not_stored(error)
     };
-    Failure::new(code, format!("{what} What came until then stays open."))
+    Failure::said(code, text)
 }
 
 fn code_of_write(error: &io::Error) -> ErrorCode {
