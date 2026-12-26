@@ -1,5 +1,53 @@
 # Why a query cannot be read or run.
 
+[too_long]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "This query is too long"
+
+[fields_unknown]
+kind = "error"
+code = "query"
+where = "instead of the first query for a table"
+text = "The fields of these records are not known. Write a query that ends in {{…}} with fixed names."
+
+[too_many_fields]
+kind = "error"
+code = "query"
+where = "instead of the first query for a table"
+text = "These records have more than 1,000 fields. Write a query with those that you want."
+
+[field_names_too_long]
+kind = "error"
+code = "query"
+where = "instead of the first query for a table"
+text = "The names of these fields are too long for one query. Write a query with those that you want."
+
+[table_needs_object]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "A table needs a query that ends in {{…}} with fixed names."
+
+[two_columns]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Two columns have the name "{name}"'
+
+[too_many_columns]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "A table can have at most 10,000 columns"
+
+[column_names_too_long]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "The names of these columns are too long"
+
 [missing_backquote]
 kind = "error"
 code = "query"

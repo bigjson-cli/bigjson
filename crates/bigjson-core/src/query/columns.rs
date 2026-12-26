@@ -3,7 +3,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use bigjson_text::Text;
+use bigjson_text::{Text, queries};
 
 use super::tree::{Each, Expr, Item, LinkKind, Member, Method, Node, Step, StepKind, Tree};
 use super::{Query, QueryError};
@@ -37,23 +37,21 @@ impl Query {
     /// The text tells none, or two with one name, or more than [`QUERY_COLUMNS_MAX`], or
     /// their names have more than [`QUERY_COLUMN_NAMES_MAX_BYTES`] together.
     pub fn columns(&self) -> Result<Vec<TableColumn>, QueryError> {
-        let fail = |message: String| QueryError {
-            message: Text::data(message),
+        let fail = |message: Text| QueryError {
+            message,
             span: Some(self.deciding),
         };
-        let fields = fields_of(self.tree.deciding_step()).ok_or_else(|| {
-            fail("A table needs a query that ends in {…} with fixed names.".to_owned())
-        })?;
+        let fields = fields_of(self.tree.deciding_step())
+            .ok_or_else(|| fail(queries::TABLE_NEEDS_OBJECT.clone()))?;
         let mut room = Room::default();
         let mut names = HashSet::new();
         let mut columns = Vec::new();
         walk(&fields, &mut Vec::new(), &mut |path| {
-            room.take(path)
-                .map_err(|message| fail(message.to_owned()))?;
+            room.take(path).map_err(&fail)?;
             let column = TableColumn::new(path);
             let name = column.name();
             if names.contains(&name) {
-                return Err(fail(format!("Two columns have the name \"{name}\"")));
+                return Err(fail(queries::two_columns(&name)));
             }
             names.insert(name);
             columns.push(column);
@@ -108,15 +106,15 @@ struct Room {
 
 impl Room {
     /// Counts a column before anything is made for it. The error is its message.
-    fn take(&mut self, path: &[&str]) -> Result<(), &'static str> {
+    fn take(&mut self, path: &[&str]) -> Result<(), Text> {
         self.columns += 1;
         if self.columns > QUERY_COLUMNS_MAX {
-            return Err("A table can have at most 10,000 columns");
+            return Err(queries::TOO_MANY_COLUMNS.clone());
         }
         let names: usize = path.iter().map(|name| name.len()).sum();
         self.bytes += (names + path.len() - 1) as u64;
         if self.bytes > QUERY_COLUMN_NAMES_MAX_BYTES {
-            return Err("The names of these columns are too long");
+            return Err(queries::COLUMN_NAMES_TOO_LONG.clone());
         }
         Ok(())
     }
@@ -129,7 +127,7 @@ fn first_columns(fields: &[Field<'_>]) -> Vec<TableColumn> {
     let _ = walk(fields, &mut Vec::new(), &mut |path| {
         room.take(path)?;
         columns.push(TableColumn::new(path));
-        Ok::<_, &str>(())
+        Ok::<_, Text>(())
     });
     columns
 }

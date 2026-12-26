@@ -1,6 +1,6 @@
 //! The first query for a container (Queries reference, 12.4).
 
-use bigjson_text::Text;
+use bigjson_text::{Text, queries};
 
 use super::super::QueryError;
 use super::super::lexer::{Lexical, tokens_before};
@@ -14,9 +14,9 @@ const ON_ONE_LINE_MAX: usize = 3;
 
 /// The query that makes a table of the fields of the record itself.
 pub(super) fn from_fields(profile: &Profile) -> Result<String, QueryError> {
-    let refused = |message: &str| {
+    let refused = |message: &Text| {
         Err(QueryError {
-            message: Text::data(message),
+            message: message.clone(),
             span: None,
         })
     };
@@ -27,15 +27,10 @@ pub(super) fn from_fields(profile: &Profile) -> Result<String, QueryError> {
     });
     let names: Vec<_> = names.collect();
     if names.is_empty() {
-        return refused(
-            "The fields of these records are not known. Write a query that ends in {…} with \
-             fixed names.",
-        );
+        return refused(&queries::FIELDS_UNKNOWN);
     }
     if names.len() > QUERY_FIELDS_MAX {
-        return refused(
-            "These records have more than 1,000 fields. Write a query with those that you want.",
-        );
+        return refused(&queries::TOO_MANY_FIELDS);
     }
     let members: Vec<_> = names.into_iter().map(member).collect();
     let text = if members.len() <= ON_ONE_LINE_MAX {
@@ -44,10 +39,7 @@ pub(super) fn from_fields(profile: &Profile) -> Result<String, QueryError> {
         format!("$.map(r => ({{\n  {}\n}}))", members.join(",\n  "))
     };
     if text.len() as u64 > QUERY_MAX_BYTES {
-        return refused(
-            "The names of these fields are too long for one query. Write a query with those \
-             that you want.",
-        );
+        return refused(&queries::FIELD_NAMES_TOO_LONG);
     }
     Ok(text)
 }

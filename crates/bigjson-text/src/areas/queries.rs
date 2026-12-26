@@ -11,6 +11,9 @@ use crate::{Text, format};
 /// error: Unexpected "{source}" after the end of the query
 pub fn after_the_end(source: impl Display) -> Text { Text::made(format!("Unexpected \"{source}\" after the end of the query")) }
 
+/// error: The names of these columns are too long
+pub static COLUMN_NAMES_TOO_LONG: Text = Text::fixed("The names of these columns are too long");
+
 /// error: Put ( ) around one of the comparisons
 pub static COMPARISONS_NEED_PARENTHESES: Text = Text::fixed("Put ( ) around one of the comparisons");
 
@@ -34,6 +37,12 @@ pub static EXPECTED_STEP: Text = Text::fixed("Expected .filter(…), .map(…) o
 
 /// error: Expected a value after "{before}"
 pub fn expected_value_after(before: impl Display) -> Text { Text::made(format!("Expected a value after \"{before}\"")) }
+
+/// error: The names of these fields are too long for one query. Write a query with those that you want.
+pub static FIELD_NAMES_TOO_LONG: Text = Text::fixed("The names of these fields are too long for one query. Write a query with those that you want.");
+
+/// error: The fields of these records are not known. Write a query that ends in {{…}} with fixed names.
+pub static FIELDS_UNKNOWN: Text = Text::fixed("The fields of these records are not known. Write a query that ends in {…} with fixed names.");
 
 /// error: The names in an object are fixed. Use Object.fromEntries for others
 pub static FIXED_NAMES: Text = Text::fixed("The names in an object are fixed. Use Object.fromEntries for others");
@@ -101,6 +110,9 @@ pub fn short_member_needs_name(short: impl Display, word: impl Display) -> Text 
 /// error: "{word}" is not part of this language: a query has no statements
 pub fn statement(word: impl Display) -> Text { Text::made(format!("\"{word}\" is not part of this language: a query has no statements")) }
 
+/// error: A table needs a query that ends in {{…}} with fixed names.
+pub static TABLE_NEEDS_OBJECT: Text = Text::fixed("A table needs a query that ends in {…} with fixed names.");
+
 /// error: This function takes one or two names: the item and its position
 pub static TAKES_ITEM_NAMES: Text = Text::fixed("This function takes one or two names: the item and its position");
 
@@ -116,8 +128,20 @@ pub static TEST_IS_WRITTEN: Text = Text::fixed("\"test\" is written /…/.test(s
 /// error: A text in quotes ends with its line. Write \n, or use backquotes
 pub static TEXT_ENDS_WITH_LINE: Text = Text::fixed("A text in quotes ends with its line. Write \\n, or use backquotes");
 
+/// error: This query is too long
+pub static TOO_LONG: Text = Text::fixed("This query is too long");
+
+/// error: A table can have at most 10,000 columns
+pub static TOO_MANY_COLUMNS: Text = Text::fixed("A table can have at most 10,000 columns");
+
+/// error: These records have more than 1,000 fields. Write a query with those that you want.
+pub static TOO_MANY_FIELDS: Text = Text::fixed("These records have more than 1,000 fields. Write a query with those that you want.");
+
 /// error: This query has more than {max:plain} regular expressions
 pub fn too_many_patterns(max: u64) -> Text { Text::made(format!("This query has more than {max} regular expressions")) }
+
+/// error: Two columns have the name "{name}"
+pub fn two_columns(name: impl Display) -> Text { Text::made(format!("Two columns have the name \"{name}\"")) }
 
 /// error: Unexpected "{sign}"
 pub fn unexpected(sign: impl Display) -> Text { Text::made(format!("Unexpected \"{sign}\"")) }

@@ -6,6 +6,9 @@ import { made, type Text } from '../text.ts';
 /** error: Unexpected "{source}" after the end of the query */
 export const afterTheEnd = (source: string): Text => made(`Unexpected "${source}" after the end of the query`);
 
+/** error: The names of these columns are too long */
+export const columnNamesTooLong: Text = /* @__PURE__ */ made(`The names of these columns are too long`);
+
 /** error: Put ( ) around one of the comparisons */
 export const comparisonsNeedParentheses: Text = /* @__PURE__ */ made(`Put ( ) around one of the comparisons`);
 
@@ -29,6 +32,12 @@ export const expectedStep: Text = /* @__PURE__ */ made(`Expected .filter(…), .
 
 /** error: Expected a value after "{before}" */
 export const expectedValueAfter = (before: string): Text => made(`Expected a value after "${before}"`);
+
+/** error: The names of these fields are too long for one query. Write a query with those that you want. */
+export const fieldNamesTooLong: Text = /* @__PURE__ */ made(`The names of these fields are too long for one query. Write a query with those that you want.`);
+
+/** error: The fields of these records are not known. Write a query that ends in {{…}} with fixed names. */
+export const fieldsUnknown: Text = /* @__PURE__ */ made(`The fields of these records are not known. Write a query that ends in {…} with fixed names.`);
 
 /** error: The names in an object are fixed. Use Object.fromEntries for others */
 export const fixedNames: Text = /* @__PURE__ */ made(`The names in an object are fixed. Use Object.fromEntries for others`);
@@ -96,6 +105,9 @@ export const shortMemberNeedsName = (short: string, word: string): Text => made(
 /** error: "{word}" is not part of this language: a query has no statements */
 export const statement = (word: string): Text => made(`"${word}" is not part of this language: a query has no statements`);
 
+/** error: A table needs a query that ends in {{…}} with fixed names. */
+export const tableNeedsObject: Text = /* @__PURE__ */ made(`A table needs a query that ends in {…} with fixed names.`);
+
 /** error: This function takes one or two names: the item and its position */
 export const takesItemNames: Text = /* @__PURE__ */ made(`This function takes one or two names: the item and its position`);
 
@@ -111,8 +123,20 @@ export const testIsWritten: Text = /* @__PURE__ */ made(`"test" is written /…/
 /** error: A text in quotes ends with its line. Write \n, or use backquotes */
 export const textEndsWithLine: Text = /* @__PURE__ */ made(`A text in quotes ends with its line. Write \\n, or use backquotes`);
 
+/** error: This query is too long */
+export const tooLong: Text = /* @__PURE__ */ made(`This query is too long`);
+
+/** error: A table can have at most 10,000 columns */
+export const tooManyColumns: Text = /* @__PURE__ */ made(`A table can have at most 10,000 columns`);
+
+/** error: These records have more than 1,000 fields. Write a query with those that you want. */
+export const tooManyFields: Text = /* @__PURE__ */ made(`These records have more than 1,000 fields. Write a query with those that you want.`);
+
 /** error: This query has more than {max:plain} regular expressions */
 export const tooManyPatterns = (max: number): Text => made(`This query has more than ${max} regular expressions`);
+
+/** error: Two columns have the name "{name}" */
+export const twoColumns = (name: string): Text => made(`Two columns have the name "${name}"`);
 
 /** error: Unexpected "{sign}" */
 export const unexpected = (sign: string): Text => made(`Unexpected "${sign}"`);
