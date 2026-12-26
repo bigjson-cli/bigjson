@@ -274,6 +274,7 @@ export class Session {
       this.#settle();
       this.#takeFiles(files);
       // Another tab may have reloaded the file: then the view is gone.
+      this.#hintChanged();
       this.#hint();
     });
     client.on('session.updated', ({ session }) => this.#takeSession(session));
@@ -1807,9 +1808,19 @@ export class Session {
     if (this.#hint(true)) this.#focusedAt = now;
   }
 
-  /** Sends `view.hint` for the view on screen. Says whether there is one. */
-  #hint(focus = false): boolean {
-    const place = this.#place;
+  /**
+   * A file that the session calls changed can be read again while another one is on the screen.
+   * That its view is gone then, only a question about it tells; and then there is no news left.
+   */
+  #hintChanged(): void {
+    const changed = this.#saved?.changed ?? [];
+    for (const place of this.#recent) {
+      if (place !== this.#place && changed.includes(place.file.info.path)) this.#hint(false, place);
+    }
+  }
+
+  /** Sends `view.hint` for the view of a place, if none is named the one on screen. `false`: none. */
+  #hint(focus = false, place = this.#place): boolean {
     const windows = place?.windows;
     if (!place || !windows || this.client.state !== 'open') return false;
     const fields = { view: windows.view.id, anchor: place.anchor?.id ?? null, ...(focus && { focus }) };
