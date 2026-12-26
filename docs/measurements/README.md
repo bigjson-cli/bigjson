@@ -9,6 +9,8 @@ This folder says where bigjson stands against the targets of the design spec (se
 | `cargo xtask fuzz` | Runs each fuzz target for some minutes. Fails when one finds something | `fuzzing.md` |
 | `cargo bench` | Says why a number has moved. Its numbers are not written here | nothing |
 
+`measure`, `large` and `fuzz` are not built yet: packages b and f of phase 5 bring them, with their tables.
+
 Their options (`--help` has all of them):
 
 | Option | Meaning |
@@ -39,7 +41,7 @@ On macOS and Windows, `cargo build --release -p bigjson` makes the kind that is 
 ## Rules
 
 - **One heavy job at a time.** No build, no test suite and no fuzzer runs beside a measurement.
-- **At least three runs**, and all of them count: the table shows the middle one, the best and the worst.
+- **At least three runs**, and all of them count: the table shows the middle one, the best and the worst. bigjson keeps the results of a filter, so the same filter again is answered from memory: each run changes a constant in it, or starts a new program.
 - **Say whether the file was in memory.** "Cold" means that the system was asked to forget the file before the run. The host of a virtual machine can still have it. Without that, the file was in memory.
 - **Before and after are measured on one machine, in turns**: old, new, old, new. Numbers of two machines are not compared.
 - **The commit is the one that was measured.** A `+` behind it means that files were changed: such a table is for yourself and is not checked in.
@@ -90,13 +92,15 @@ Then measure, with the shipped program:
 ```sh
 # Take the file out of memory. Ten copies are ten times 10 GB there: nothing is shared.
 dd of=target/gen/xfs/e100.jsonl oflag=nocache conv=notrunc,fdatasync count=0
-target/x86_64-unknown-linux-musl/release/bigjson --no-cache target/gen/xfs/e100.jsonl
+# Folders of its own, not yours.
+BIGJSON_DATA_DIR=target/gen/data \
+  target/x86_64-unknown-linux-musl/release/bigjson --no-cache target/gen/xfs/e100.jsonl &
+pid=$!     # of this program, also when another bigjson is running
 ```
 
-In the page: open the file, jump while it is being indexed, wait for the index, then filter on two fields. The memory, in a second terminal:
+In the page: jump while it is being indexed, wait for the index, then filter on two fields. The memory, in the same terminal:
 
 ```sh
-pid=$(pgrep -x bigjson)
 echo 5 > "/proc/$pid/clear_refs"                  # the peak begins anew
 grep -E 'VmHWM|RssAnon' "/proc/$pid/status"       # when the filter is done
 ```
@@ -104,6 +108,7 @@ grep -E 'VmHWM|RssAnon' "/proc/$pid/status"       # when the filter is done
 At the end:
 
 ```sh
+kill "$pid" && wait "$pid"
 sudo umount target/gen/xfs
-rm -r target/gen/xfs.img target/gen/xfs target/gen/clone.py
+rm -r target/gen/xfs.img target/gen/xfs target/gen/clone.py target/gen/data
 ```
