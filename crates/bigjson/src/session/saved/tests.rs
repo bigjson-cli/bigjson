@@ -442,7 +442,7 @@ fn a_place_that_no_page_was_told_of_stays() {
         ..place_in(X, "list 0")
     };
     save(2, vec![moved.clone()]);
-    assert!(places(&current) == [&[moved.clone()], &all[6..]].concat());
+    assert!(places(&current) == [std::slice::from_ref(&moved), &all[6..]].concat());
     // One that a page names is as it says, and then it can go.
     save(3, vec![place_in(X, "list 6"), moved.clone()]);
     let expected = [place_in(X, "list 6"), moved.clone(), all[7].clone()];
