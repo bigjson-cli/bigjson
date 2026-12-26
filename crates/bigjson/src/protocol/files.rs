@@ -298,6 +298,11 @@ pub enum InputState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct FileClose {
     pub file: FileId,
+    /// The `rev` of the pending changes that may be lost. Absent, or an older one, while
+    /// there are some: error `busy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub drop: Option<u64>,
 }
 
 /// `file.reload`: reads the file again from disk, also as another kind. Its
@@ -305,6 +310,10 @@ pub struct FileClose {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct FileReload {
     pub file: FileId,
+    /// As in `file.close`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub drop: Option<u64>,
     /// Absent: the kind stays.
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

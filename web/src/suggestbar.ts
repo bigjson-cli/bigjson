@@ -1,13 +1,17 @@
 // The strip of suggested conditions, and the popover with all of them. In an
 // object container it first offers the lists and objects to zoom into.
 import { cut } from './completion.ts';
-import { $, h } from './dom.ts';
+import { $ } from './dom.ts';
+import { h, openPopover, say, sayAs } from './doors.ts';
 import type { Place } from './files.ts';
 import { applyFilter } from './filterbar.ts';
-import { formatCount, formatPercent, plural } from './format.ts';
-import { arrowKeys, closePopover, openPopover, togglePopover } from './layers.ts';
+import { formatCount, formatPercent } from './format.ts';
+import { arrowKeys, closePopover, togglePopover } from './layers.ts';
 import type { Member, ProfileGetAnswer, Suggestion, SuggestionGroup } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { data, type Text } from './text.ts';
+import * as filterBar from './texts/filter_bar.ts';
+import * as suggested from './texts/suggestions.ts';
 
 /** So many conditions are in the strip … */
 const IN_STRIP = 14;
@@ -17,15 +21,15 @@ const IN_POPOVER = 1_000;
 const SHOWN = 200;
 
 /** The headings, in the order in which the groups are offered. */
-const GROUPS: [SuggestionGroup, string][] = [
-  ['values', 'Values'],
-  ['missing', 'Missing fields'],
-  ['types', 'Type outliers'],
-  ['formats', 'Format outliers'],
-  ['numbers', 'Numbers'],
-  ['empties', 'Nulls and empties'],
-  ['broken', 'Broken lines'],
-  ['large', 'Large records'],
+const GROUPS: [SuggestionGroup, Text][] = [
+  ['values', suggested.values],
+  ['missing', suggested.missingFields],
+  ['types', suggested.typeOutliers],
+  ['formats', suggested.formatOutliers],
+  ['numbers', suggested.numbers],
+  ['empties', suggested.nullsAndEmpties],
+  ['broken', suggested.brokenLines],
+  ['large', suggested.largeRecords],
 ];
 
 /**
@@ -52,7 +56,7 @@ export const totalOf = (place: Place): number => Math.max(place.found, place.pro
  * The conditions of each group that the popover lists. When there are too many, the
  * small groups stay whole and the large ones share the rest.
  */
-function byGroup(all: readonly Suggestion[]): [string, Suggestion[]][] {
+function byGroup(all: readonly Suggestion[]): [Text, Suggestion[]][] {
   const groups = GROUPS.map(([group, title]) => ({
     title,
     items: all.filter((suggestion) => suggestion.group === group),
@@ -101,28 +105,28 @@ export function mountSuggestBar(session: Session): void {
   };
 
   function chip(suggestion: Suggestion, write: (suggestion: Suggestion) => string): HTMLElement {
-    const element = h('span.est', {}, write(suggestion));
+    const element = h('span.est', {}, data(write(suggestion)));
     estimates.push({ element, suggestion });
     return h(
       'button.chip',
       {
         type: 'button',
-        title: 'Click to use, Shift-click to add with "and"',
+        title: filterBar.clickToUse,
         onclick: click(suggestion.text),
       },
-      h('span.text', {}, cut(suggestion.text, SHOWN)),
+      h('span.text', {}, data(cut(suggestion.text, SHOWN))),
       element,
     );
   }
 
   function zoomChip(place: Place, { id, key, children }: Member): HTMLElement {
     const path = place.path.length === 0 ? [id] : [...place.path, key];
-    const items = children === null ? '' : `${plural(children, 'item')} · `;
+    const zoom = children === null ? suggested.zoomIn : suggested.itemsZoomIn(children);
     return h(
       'button.chip',
       { type: 'button', onclick: () => session.zoomTo(path, key) },
-      h('span.text', {}, cut(key, SHOWN)),
-      h('span.est', {}, `${items}Zoom in`),
+      h('span.text', {}, data(cut(key, SHOWN))),
+      h('span.est', {}, zoom),
     );
   }
 
@@ -140,7 +144,7 @@ export function mountSuggestBar(session: Session): void {
 
   function chipsOf(place: Place): HTMLElement[] {
     const { profile } = place;
-    if (!profile) return [h('span.side-note', {}, 'Reading a sample…')];
+    if (!profile) return [h('span.side-note', {}, suggested.readingSample)];
     const zooms = (profile.members ?? [])
       .filter(({ type }) => type === 'array' || type === 'object')
       .map((member) => zoomChip(place, member));
@@ -150,7 +154,7 @@ export function mountSuggestBar(session: Session): void {
       const more: HTMLButtonElement = h(
         'button.chip.more',
         { type: 'button', onclick: () => togglePopover(more, () => openAll(more)) },
-        'More…',
+        suggested.moreSuggestions,
       );
       chips.push(more);
     }
@@ -161,7 +165,7 @@ export function mountSuggestBar(session: Session): void {
     const place = session.place;
     if (!place?.profile) return;
     const write = shareWriter(place.profile, totalOf(place));
-    for (const { element, suggestion } of estimates) element.textContent = write(suggestion);
+    for (const { element, suggestion } of estimates) say(element, data(write(suggestion)));
   }
 
   function openAll(anchor: HTMLElement): void {
@@ -176,29 +180,24 @@ export function mountSuggestBar(session: Session): void {
         h(
           'button.example',
           { type: 'button', onclick: click(suggestion.text) },
-          h('code', {}, cut(suggestion.text, SHOWN)),
-          h('span', {}, write(suggestion)),
+          h('code', {}, data(cut(suggestion.text, SHOWN))),
+          h('span', {}, data(write(suggestion))),
         ),
       );
       return h('section', {}, h('h3', {}, title), ...examples);
     });
     const rest = suggestions.length - shown;
     const all = h('div.all-suggestions', {}, ...sections);
-    const body = h(
-      'div',
-      {},
-      all,
-      rest > 0 ? h('p.form-note', {}, `${formatCount(rest)} more are not listed.`) : null,
-    );
+    const body = h('div', {}, all, rest > 0 ? h('p.form-note', {}, suggested.notListed(rest)) : null);
     arrowKeys(body);
-    openPopover(anchor, body, { align: 'right', width: 640, label: 'All suggestions' });
+    openPopover(anchor, body, { align: 'right', width: 640, label: suggested.allSuggestions });
   }
 
   function showFold(): void {
     const isFolded = session.isStripFolded;
     strip.classList.toggle('closed', isFolded);
     fold.setAttribute('aria-expanded', String(!isFolded));
-    fold.title = isFolded ? 'Show suggestions' : 'Hide suggestions';
+    sayAs(fold, 'title', isFolded ? suggested.showSuggestions : suggested.hideSuggestions);
   }
 
   fold.onclick = () => session.foldStrip(!session.isStripFolded);

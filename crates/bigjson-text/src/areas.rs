@@ -2,7 +2,16 @@
 // To write it again: cargo texts
 
 pub mod banners;
+pub mod common;
+pub mod dropping;
+pub mod editing;
 pub mod files;
+pub mod filter_bar;
 pub mod json;
 pub mod paths;
+pub mod saving;
+pub mod status_bar;
+pub mod storage;
+pub mod suggestions;
 pub mod terminal;
+pub mod top_bar;

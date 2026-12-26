@@ -61,6 +61,9 @@ send({ id: 16, op: 'prefs.set', key: 'queryClear', value: {} });
 send({ id: 13, op: 'session.open', session: null });
 
 send({ id: 17, op: 'stages.change', file: 1, container: [], change: { kind: 'delete', stage: 1 } });
+send({ id: 18, op: 'file.close', file: 1 });
+send({ id: 19, op: 'file.close', file: 1, drop: 4 });
+send({ id: 20, op: 'save', file: 1, force: true });
 
 // @ts-expect-error a stage is deleted by its id
 send({ id: 1, op: 'stages.change', file: 1, container: [], change: { kind: 'delete' } });

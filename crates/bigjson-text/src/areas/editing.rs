@@ -1,0 +1,48 @@
+// Written from crates/bigjson-text/texts/. Do not edit.
+// To write it again: cargo texts
+
+#![allow(unused_imports, reason = "an area can do without")]
+#![allow(clippy::must_use_candidate, clippy::too_many_arguments, reason = "generated")]
+
+use std::fmt::Display;
+
+use crate::{Text, format};
+
+/// question: {file} and {others:number} other file have pending changes. Discard them and switch? | {file} and {others:number} other files have pending changes. Discard them and switch?
+pub fn discard_all_and_switch(file: impl Display, others: u64) -> Text { let is_one = others == 1; let others = format::number(others); if is_one { Text::made(format!("{file} and {others} other file have pending changes. Discard them and switch?")) } else { Text::made(format!("{file} and {others} other files have pending changes. Discard them and switch?")) } }
+
+/// question: {file} has pending changes. Discard them and switch?
+pub fn discard_and_switch(file: impl Display) -> Text { Text::made(format!("{file} has pending changes. Discard them and switch?")) }
+
+/// error: This record is not valid JSON. Edit it as a whole.
+pub static IS_BROKEN: Text = Text::fixed("This record is not valid JSON. Edit it as a whole.");
+
+/// error: Restore the record before editing it
+pub static IS_DELETED: Text = Text::fixed("Restore the record before editing it");
+
+/// error: A new value in an object needs a key. Edit the record around it.
+pub static IS_OBJECT: Text = Text::fixed("A new value in an object needs a key. Edit the record around it.");
+
+/// error: This file holds one single value, so there is no place for another one
+pub static IS_ONE_VALUE: Text = Text::fixed("This file holds one single value, so there is no place for another one");
+
+/// error: This object has this key already
+pub static NAME_TAKEN: Text = Text::fixed("This object has this key already");
+
+/// error: There is no room for more pending changes. Save, or discard some.
+pub static NO_ROOM: Text = Text::fixed("There is no room for more pending changes. Save, or discard some.");
+
+/// error: This change is no longer pending
+pub static NO_SUCH_CHANGE: Text = Text::fixed("This change is no longer pending");
+
+/// error: Not valid JSON: {reason:text}
+pub fn not_json(reason: &Text) -> Text { Text::made(format!("Not valid JSON: {reason}")) }
+
+/// error: There are too many bulk changes. Save, or discard some.
+pub static TOO_MANY_BULK: Text = Text::fixed("There are too many bulk changes. Save, or discard some.");
+
+/// error: Wait until the save is done
+pub static WAIT_FOR_SAVE: Text = Text::fixed("Wait until the save is done");
+
+/// error: {file} has {count:change}, which would be lost
+pub fn would_be_lost(count: u64, file: impl Display) -> Text { let count = format::counted(count, "pending change", "pending changes"); Text::made(format!("{file} has {count}, which would be lost")) }

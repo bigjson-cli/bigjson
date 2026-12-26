@@ -142,6 +142,7 @@ fn export(
     let mut bytes = Vec::new();
     let work = Ordered {
         container,
+        laid: &crate::overlay::untouched(),
         choice,
         maker,
         frame: &frame(),

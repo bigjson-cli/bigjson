@@ -2,11 +2,14 @@
 
 mod support;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bigjson::protocol::{ClientRequest, RequestMessage};
 use bigjson::server::testing::{Gate, Hooks, Load, load, opening, waiting_for_profiles};
+use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
     RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
@@ -14,6 +17,7 @@ use bigjson_core::limits::{
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
 use serde_json::{Value, json};
+use support::examples;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
 use support::tab::{Tab, each, window};
 
@@ -554,8 +558,9 @@ fn an_unreadable_message_is_a_bad_request() {
     tab.ask("hello", json!({}));
 }
 
+/// Until its handler is written, each is refused, and the tab goes on.
 #[test]
-fn requests_of_later_phases_are_refused() {
+fn the_requests_of_this_phase_answer() {
     let server = Server::new();
     let path = server.write("a.jsonl", "1\n");
     let mut tab = server.tab();
@@ -563,6 +568,7 @@ fn requests_of_later_phases_are_refused() {
     let id = file["id"].clone();
     let action = json!({ "op": "delete" });
     let change = json!({ "kind": "delete", "container": [], "id": "0" });
+    let find = json!({ "file": id, "container": [], "record": "0", "path": [] });
     for (op, fields) in [
         ("change.add", json!({ "file": id, "change": change })),
         ("change.undo", json!({ "file": id })),
@@ -572,8 +578,10 @@ fn requests_of_later_phases_are_refused() {
         ("change.list", json!({ "file": id })),
         ("changes.export", json!({ "file": id })),
         ("bulk.preview", json!({ "view": 1, "action": action })),
+        ("container.find", find),
         ("save", json!({ "file": id })),
         ("save.as", json!({ "file": id, "path": "b.jsonl" })),
+        // This one is of phase 4.
         ("schema.infer", json!({ "file": id, "container": [] })),
     ] {
         let request = tab.send(op, fields);
@@ -583,7 +591,380 @@ fn requests_of_later_phases_are_refused() {
             error["message"],
             "This version of bigjson cannot do this yet."
         );
+        tab.settle();
     }
+}
+
+/// Whether it changes something, so that `--read-only` refuses it. A new request does not
+/// compile until somebody has said it here.
+fn changes_something(request: &ClientRequest) -> bool {
+    match request {
+        ClientRequest::ChangeAdd(_)
+        | ClientRequest::ChangeUndo(_)
+        | ClientRequest::ChangeRedo(_)
+        | ClientRequest::ChangeDiscard(_)
+        | ClientRequest::ChangeRevert(_)
+        // It is refused by its name, like the others, and shows nothing that is not known:
+        // there are no changes.
+        | ClientRequest::ChangeList(_)
+        | ClientRequest::Save(_)
+        | ClientRequest::SaveAs(_) => true,
+        // With a path it writes a file, without one it becomes a download.
+        ClientRequest::Export(request) => request.path.is_some(),
+        ClientRequest::Hello(_)
+        | ClientRequest::PrefsGet(_)
+        | ClientRequest::PrefsSet(_)
+        | ClientRequest::FsList(_)
+        | ClientRequest::FsComplete(_)
+        | ClientRequest::FsRecent(_)
+        | ClientRequest::FsLocate(_)
+        | ClientRequest::FileOpen(_)
+        | ClientRequest::FileClose(_)
+        | ClientRequest::FileReload(_)
+        | ClientRequest::ViewOpen(_)
+        | ClientRequest::ViewWindow(_)
+        | ClientRequest::ViewHint(_)
+        | ClientRequest::ViewClose(_)
+        | ClientRequest::RecordGet(_)
+        | ClientRequest::ProfileGet(_)
+        | ClientRequest::Analyze(_)
+        | ClientRequest::QueryAnalyze(_)
+        | ClientRequest::ExportPreview(_)
+        | ClientRequest::Cancel(_)
+        // They write into the folders of bigjson, and never into a file of the user.
+        | ClientRequest::SessionList(_)
+        | ClientRequest::SessionOpen(_)
+        | ClientRequest::SessionCreate(_)
+        | ClientRequest::SessionRename(_)
+        | ClientRequest::SessionDuplicate(_)
+        | ClientRequest::SessionDelete(_)
+        | ClientRequest::SessionSave(_)
+        | ClientRequest::SessionMend(_)
+        | ClientRequest::IndexList(_)
+        | ClientRequest::IndexCreate(_)
+        | ClientRequest::IndexRebuild(_)
+        | ClientRequest::IndexStop(_)
+        | ClientRequest::IndexDelete(_)
+        | ClientRequest::StorageGet(_)
+        | ClientRequest::StorageClear(_)
+        | ClientRequest::StagesGet(_)
+        | ClientRequest::StagesChange(_)
+        | ClientRequest::StagesText(_)
+        | ClientRequest::ChangesExport(_)
+        | ClientRequest::BulkPreview(_)
+        | ClientRequest::ContainerFind(_)
+        | ClientRequest::SchemaInfer(_) => false,
+    }
+}
+
+#[test]
+fn read_only_refuses_every_change() {
+    let server = Place::new().start(&["--read-only"]);
+    let mut tab = server.tab();
+    let mut refused = BTreeSet::new();
+    for text in examples::all() {
+        let message: RequestMessage = serde_json::from_str(text).expect("an example is right");
+        let fields: Value = serde_json::from_str(text).expect("JSON");
+        let op = fields["op"].as_str().expect("a name").to_owned();
+        let request = tab.send(&op, fields.clone());
+        let answer = tab.answer(request);
+        let is_refused = answer["code"] == "read_only";
+        assert_eq!(
+            is_refused,
+            changes_something(&message.request),
+            "{text}: {answer}"
+        );
+        if is_refused {
+            refused.insert(op);
+        }
+    }
+    assert_eq!(refused.len(), 9, "{refused:?}");
+}
+
+/// Stands in for the handlers of this phase. Each request waits at the gate of its name, or
+/// goes on at once without one. What happens is noted.
+#[derive(Clone, Default)]
+struct Steps {
+    gates: Arc<BTreeMap<&'static str, Gate>>,
+    noted: Arc<Mutex<Vec<String>>>,
+}
+
+impl Steps {
+    fn held(names: &[&'static str]) -> Self {
+        let gates = names.iter().map(|&name| (name, Gate::new())).collect();
+        Self {
+            gates: Arc::new(gates),
+            noted: Arc::default(),
+        }
+    }
+
+    /// With `next`, the request lets the one behind it begin before it waits.
+    fn hooks(&self, next: &'static [&'static str]) -> Hooks {
+        let steps = self.clone();
+        Hooks {
+            stub: Some(Arc::new(move |op, cancel, next_may_begin| {
+                steps.note(format!("{op} begins"));
+                if next.contains(&op) {
+                    next_may_begin();
+                }
+                if let Some(gate) = steps.gates.get(op) {
+                    gate.wait(cancel);
+                }
+                let how = if cancel.is_cancelled() {
+                    "is stopped"
+                } else {
+                    "ends"
+                };
+                steps.note(format!("{op} {how}"));
+            })),
+            ..Hooks::default()
+        }
+    }
+
+    fn note(&self, what: String) {
+        self.noted.lock().expect("no panic").push(what);
+    }
+
+    fn noted(&self) -> Vec<String> {
+        self.noted.lock().expect("no panic").clone()
+    }
+
+    fn has(&self, what: &str) -> bool {
+        self.noted().iter().any(|noted| noted == what)
+    }
+
+    /// Until so many requests wait there.
+    fn wait_at(&self, name: &str) {
+        wait_until(name, || self.gates[name].waiting() == 1);
+    }
+
+    /// Opens all gates when the test ends, also by a failure.
+    fn open_at_end(&self) -> Vec<OpenAtEnd> {
+        self.gates.values().cloned().map(OpenAtEnd).collect()
+    }
+}
+
+fn delete_first(file: &Value) -> Value {
+    let change = json!({ "kind": "delete", "container": [], "id": "0" });
+    json!({ "file": file["id"], "change": change })
+}
+
+/// How many messages are about this request, those in line.
+fn about(tab: &Tab, id: u64) -> usize {
+    let waiting = tab.waiting.iter();
+    waiting.filter(|message| message["re"] == id).count()
+}
+
+#[test]
+fn requests_of_a_file_keep_their_order() {
+    let steps = Steps::held(&["change.add", "change.undo"]);
+    let server = Place::new().start_with(&[], steps.hooks(&[]));
+    let _opened = steps.open_at_end();
+    let paths = ["a.jsonl", "b.jsonl"].map(|name| server.write(name, "1\n2\n"));
+    let (mut tab, mut other_tab) = (server.tab(), server.tab());
+    let [file, other] = paths.each_ref().map(|path| tab.open(path));
+    let of_file = json!({ "file": file["id"] });
+
+    let add = tab.send("change.add", delete_first(&file));
+    steps.wait_at("change.add");
+    let undo = tab.send("change.undo", of_file.clone());
+    let save = tab.send("save", of_file.clone());
+    let close = tab.send("file.close", of_file.clone());
+    // Another file, another tab, and what changes nothing do not wait.
+    tab.ask("change.redo", json!({ "file": other["id"] }));
+    other_tab.ask("change.discard", of_file.clone());
+    let view = tab.view(&file);
+    assert_eq!(
+        steps.noted(),
+        [
+            "change.add begins",
+            "change.redo begins",
+            "change.redo ends",
+            "change.discard begins",
+            "change.discard ends",
+        ]
+    );
+
+    steps.gates["change.add"].open();
+    tab.answer(add);
+    steps.wait_at("change.undo");
+    let begun = ["change.add ends", "change.undo begins"];
+    assert_eq!(steps.noted()[5..], begun);
+    // It is still open: its close is the last one in line.
+    let shown = tab.window(&view, json!({ "fraction": 0 }), 1, 9);
+    assert_eq!(each(&shown, "text"), ["1", "2"]);
+    for id in [undo, save, close] {
+        assert_eq!(about(&tab, id), 0);
+    }
+    steps.gates["change.undo"].open();
+    let answered = |message: &Value| [undo, save, close].iter().any(|&id| message["re"] == id);
+    for id in [undo, save, close] {
+        let next = tab.next_that("the next answer", answered);
+        assert_eq!((&next["re"], next.get("code")), (&json!(id), None));
+    }
+    assert_eq!(
+        steps.noted()[7..],
+        ["change.undo ends", "save begins", "save ends"]
+    );
+    assert_eq!(tab.refused("file.reload", of_file), "not_open");
+}
+
+/// It has noted that it runs, so the next one hears `saving` and need not wait for long.
+#[test]
+fn a_save_lets_the_next_one_begin() {
+    let steps = Steps::held(&["save"]);
+    let server = Place::new().start_with(&[], steps.hooks(&["save"]));
+    let _opened = steps.open_at_end();
+    let path = server.write("a.jsonl", "1\n");
+    let mut tab = server.tab();
+    let file = json!({ "file": tab.open(&path)["id"] });
+    let save = tab.send("save", file.clone());
+    tab.ask("change.undo", file);
+    steps.wait_at("save");
+    assert_eq!(about(&tab, save), 0);
+    steps.gates["save"].open();
+    assert_eq!(tab.answer(save).get("code"), None);
+}
+
+/// The work knows what was done already, so it gives the answer, and there is only one.
+#[test]
+fn a_cancel_is_told_and_not_answered() {
+    let steps = Steps::held(&["change.add"]);
+    let told = Gate::new();
+    let mut hooks = steps.hooks(&[]);
+    let (work, held) = (hooks.stub.take().expect("a stub"), told.clone());
+    hooks.stub = Some(Arc::new(move |op, cancel, next| {
+        work(op, cancel, next);
+        if op == "change.add" {
+            held.wait(&Cancel::new());
+        }
+    }));
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = (steps.open_at_end(), OpenAtEnd(told.clone()));
+    let path = server.write("a.jsonl", "1\n");
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let of_file = json!({ "file": file["id"] });
+
+    // One that is done.
+    let done = tab.send("change.redo", of_file.clone());
+    assert_eq!(tab.answer(done).get("code"), None);
+    tab.ask("cancel", json!({ "target": done }));
+    // One at work, and one behind it.
+    let add = tab.send("change.add", delete_first(&file));
+    steps.wait_at("change.add");
+    let undo = tab.send("change.undo", of_file);
+    tab.ask("cancel", json!({ "target": undo }));
+    tab.ask("cancel", json!({ "target": add }));
+    wait_until("the stop", || steps.has("change.add is stopped"));
+    tab.settle();
+    for id in [done, add, undo] {
+        assert_eq!(about(&tab, id), 0, "nobody but the work answers");
+    }
+    told.open();
+    for id in [add, undo] {
+        assert_eq!(tab.answer(id)["code"], "cancelled");
+    }
+    assert!(steps.has("change.undo is stopped"));
+    tab.settle();
+    for id in [done, add, undo] {
+        assert_eq!(about(&tab, id), 0, "a second answer");
+    }
+}
+
+/// The user has asked for it, and loads the page again.
+#[test]
+fn a_save_outlives_its_tab() {
+    let steps = Steps::held(&["save", "change.add"]);
+    let server = Place::new().start_with(&[], steps.hooks(&[]));
+    let _opened = steps.open_at_end();
+    let paths = ["a.jsonl", "b.jsonl"].map(|name| server.write(name, "1\n"));
+    let mut tab = server.tab();
+    let [file, other] = paths.each_ref().map(|path| tab.open(path));
+    tab.send("save", json!({ "file": file["id"] }));
+    tab.send("change.add", delete_first(&other));
+    steps.wait_at("save");
+    steps.wait_at("change.add");
+    drop(tab);
+    wait_until("the stop", || steps.has("change.add is stopped"));
+    // The tab is gone, and the save goes on.
+    assert_eq!(steps.gates["save"].waiting(), 1);
+    steps.gates["save"].open();
+    wait_until("the end of the save", || steps.has("save ends"));
+}
+
+/// The number of the change state that a view shows.
+fn rev(tab: &mut Tab, file: &Value) -> u64 {
+    let view = tab.view(file);
+    let shown = tab.window(&view, json!({ "fraction": 0 }), 1, 1);
+    shown["rev"].as_u64().expect("a number")
+}
+
+/// A page can still have the number of the state before, and must not take it for the new
+/// one.
+#[test]
+fn a_rev_never_goes_down() {
+    let place = Place::new();
+    let path = place.write("a.jsonl", numbered_lines(3));
+    let server = place.start(&["--session", "a"]);
+    let mut tab = server.tab();
+    let mut file = tab.open(&path);
+    let mut last = rev(&mut tab, &file);
+    let fields = json!({ "file": file["id"] });
+    let other = json!({ "file": file["id"], "as": "json" });
+    for (op, fields) in [
+        ("file.reload", &fields),
+        ("file.reload", &fields),
+        ("file.reload", &fields),
+        ("file.reload", &other),
+        ("index.rebuild", &fields),
+    ] {
+        let answer = tab.ask(op, fields.clone());
+        if op == "file.reload" {
+            assert_eq!(answer["file"]["id"], file["id"]);
+            file = answer["file"].clone();
+        }
+        let now = rev(&mut tab, &file);
+        assert!(now > last, "{op} {fields}: {now} after {last}");
+        last = now;
+    }
+    // The name of a session with nothing in it but this file.
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(hello["files"][0]["id"], file["id"]);
+}
+
+#[test]
+fn a_file_without_changes_closes_without_a_word() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", "1\n");
+    let mut tab = server.tab();
+    for drop in [None, Some(0), Some(7)] {
+        let file = tab.open(&path);
+        let mut fields = json!({ "file": file["id"] });
+        if let Some(drop) = drop {
+            fields["drop"] = drop.into();
+        }
+        assert_eq!(tab.ask("file.close", fields.clone()).get("code"), None);
+        assert_eq!(tab.refused("file.close", fields), "not_open", "{drop:?}");
+    }
+}
+
+#[test]
+fn a_hint_has_at_most_so_many_ids() {
+    let server = Server::new();
+    let path = server.write("a.jsonl", numbered_lines(3));
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let view = tab.view(&file);
+    let hint = |count: usize| {
+        let keep: Vec<_> = (0..count).map(|id| id.to_string()).collect();
+        json!({ "view": view["id"], "anchor": "0", "keep": keep })
+    };
+    tab.ask("view.hint", hint(KEPT_IDS_MAX));
+    assert_eq!(
+        tab.refused("view.hint", hint(KEPT_IDS_MAX + 1)),
+        "bad_request"
+    );
 }
 
 /// The fields of sessions and of indexes on fields are left out, not `null` or 0.

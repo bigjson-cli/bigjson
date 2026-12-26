@@ -101,6 +101,7 @@ impl<'a> Export<'a> {
     ) -> Result<Counted, Error> {
         let work = Ordered {
             container: &self.container,
+            laid: &bigjson_core::overlay::untouched(),
             choice: self.choice,
             maker: self.maker,
             frame: &self.frame,
@@ -759,6 +760,7 @@ fn a_panic_is_a_fault() {
     let ended = catch_unwind(AssertUnwindSafe(|| {
         let work = Ordered {
             container: &container,
+            laid: &bigjson_core::overlay::untouched(),
             choice: Choice::Every,
             maker: &maker,
             frame: &of_lines(),

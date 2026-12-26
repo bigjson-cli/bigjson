@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::query::{QueryError, TextSpan};
+use bigjson_text::Text;
 
 #[test]
 fn every_error_has_its_code_and_its_sentence() {
@@ -83,6 +84,26 @@ fn every_error_has_its_code_and_its_sentence() {
             "data/big.jsonl cannot be written: the disk is gone",
         ),
         (
+            Error::TooLittleSpace {
+                needed: 10_737_418_240,
+                free: 1_500_000,
+            },
+            "no_space",
+            "Saving needs about 10.7 GB, and 1.5 MB are free",
+        ),
+        (
+            Error::CannotReplace {
+                reason: Text::data("This file has more than one name. Use Save as."),
+            },
+            "cannot_replace",
+            "This file has more than one name. Use Save as.",
+        ),
+        (
+            Error::Locked,
+            "locked",
+            "Another program has this file open",
+        ),
+        (
             Error::IndexRefused {
                 reason: "The index on level would save too little.".to_owned(),
             },
@@ -110,7 +131,7 @@ fn the_codes_of_a_condition_are_spelled_as_in_the_spec() {
 #[test]
 fn the_code_of_a_query_is_spelled_as_in_the_spec() {
     assert_eq!(ErrorCode::Query.as_str(), "query");
-    assert_eq!(ErrorCode::ALL.len(), 18);
+    assert_eq!(ErrorCode::ALL.len(), 20);
 }
 
 #[test]
@@ -120,6 +141,15 @@ fn the_error_of_a_query_is_its_message() {
         let error = QueryError { message, span };
         assert_eq!(error.to_string(), "Unknown name \"x\".");
         assert_eq!(error.code(), ErrorCode::Query);
+    }
+}
+
+#[test]
+fn every_code_is_in_the_table() {
+    let codes = ErrorCode::ALL.map(ErrorCode::as_str);
+    assert_eq!(codes.len(), 20);
+    for code in ["cannot_replace", "locked"] {
+        assert!(codes.contains(&code), "{code}");
     }
 }
 

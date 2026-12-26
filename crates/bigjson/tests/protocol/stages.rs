@@ -6,29 +6,8 @@ use bigjson::protocol::{
 };
 use serde_json::{Value, json};
 
+use crate::examples::stages::{ADD, ADD_REST, CHAIN, DELETE, EDIT, RENAME, TEXT, UNNAME};
 use crate::{answer, request, round_trip};
-
-const GET: &str = r#"{"id": 1, "op": "stages.get", "file": 1, "container": ["0", "items"]}"#;
-const ADD: &str = r#"{"id": 2, "op": "stages.change", "file": 1, "container": [],
-    "change": {"kind": "add", "text": "a"}}"#;
-const ADD_REST: &str = r#"{"id": 3, "op": "stages.change", "file": 1, "container": [],
-    "change": {"kind": "add", "parent": 4, "text": "a", "rest": true}}"#;
-const EDIT: &str = r#"{"id": 4, "op": "stages.change", "file": 1, "container": [],
-    "change": {"kind": "edit", "stage": 4, "text": "b"}}"#;
-const RENAME: &str = r#"{"id": 5, "op": "stages.change", "file": 1, "container": [],
-    "change": {"kind": "rename", "stage": 4, "name": "errors"}}"#;
-const UNNAME: &str = r#"{"id": 6, "op": "stages.change", "file": 1, "container": [],
-    "change": {"kind": "rename", "stage": 4}}"#;
-const DELETE: &str = r#"{"id": 7, "op": "stages.change", "file": 1, "container": [],
-    "change": {"kind": "delete", "stage": 4}}"#;
-const TEXT: &str = r#"{"id": 8, "op": "stages.text",
-    "within": [{"text": "a"}, {"text": "b", "rest": true}]}"#;
-const CHAIN: &str = r#"{"id": 9, "op": "view.open", "file": 1, "container": [],
-    "spec": {"mode": "filter", "text": "", "within": [{"text": "a"}, {"text": "b", "rest": true}]}}"#;
-
-pub const REQUESTS: &[&str] = &[
-    GET, ADD, ADD_REST, EDIT, RENAME, UNNAME, DELETE, TEXT, CHAIN,
-];
 
 /// The two links of the examples.
 fn links() -> Vec<StageFilter> {

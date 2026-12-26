@@ -1,0 +1,71 @@
+# Pending changes: why a change cannot be made, and what is asked before changes are lost.
+
+[not_json]
+kind = "error"
+code = "change_refused"
+text = "Not valid JSON: {reason:text}"
+
+[name_taken]
+kind = "error"
+code = "exists"
+text = "This object has this key already"
+
+[is_deleted]
+kind = "error"
+code = "change_refused"
+text = "Restore the record before editing it"
+
+[is_broken]
+kind = "error"
+code = "change_refused"
+text = "This record is not valid JSON. Edit it as a whole."
+
+[is_object]
+kind = "error"
+code = "change_refused"
+where = "insert and duplicate in an object"
+text = "A new value in an object needs a key. Edit the record around it."
+
+[is_one_value]
+kind = "error"
+code = "change_refused"
+where = "insert and duplicate in a document that is no list"
+text = "This file holds one single value, so there is no place for another one"
+
+[no_such_change]
+kind = "error"
+code = "change_refused"
+text = "This change is no longer pending"
+
+[too_many_bulk]
+kind = "error"
+code = "change_refused"
+text = "There are too many bulk changes. Save, or discard some."
+
+[no_room]
+kind = "error"
+code = "change_refused"
+text = "There is no room for more pending changes. Save, or discard some."
+
+[wait_for_save]
+kind = "error"
+code = "saving"
+where = "a step, a close or a second save while a save runs"
+text = "Wait until the save is done"
+
+[would_be_lost]
+kind = "error"
+code = "busy"
+where = "a close, a reload or a rebuild of a file with pending changes"
+text = "{file} has {count:change}, which would be lost"
+
+[discard_and_switch]
+kind = "question"
+where = "before another session is opened"
+text = "{file} has pending changes. Discard them and switch?"
+
+[discard_all_and_switch]
+kind = "question"
+where = "the same, when more files have changes"
+one = "{file} and {others:number} other file have pending changes. Discard them and switch?"
+other = "{file} and {others:number} other files have pending changes. Discard them and switch?"

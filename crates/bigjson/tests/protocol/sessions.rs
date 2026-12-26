@@ -7,35 +7,8 @@ use bigjson::protocol::{
 };
 use serde_json::{Value, json};
 
+use crate::examples::sessions::{FORCED, LEAVE, MEND_MOVED, MEND_TWO, SAVE_OF_ONE};
 use crate::{answer, refusal, request, round_trip};
-
-const LEAVE: &str = r#"{"id": 2, "op": "session.open", "session": null}"#;
-const FORCED: &str = r#"{"id": 4, "op": "session.open", "session": "a-12345678", "force": true}"#;
-const SAVE_OF_ONE: &str = r#"{"id": 14, "op": "session.save", "session": "a-12345678",
-    "view": {"active": null, "places": []}}"#;
-const MEND_TWO: &str = r#"{"id": 11, "op": "session.mend",
-    "files": ["/data/a.jsonl", "/data/b.json"], "how": "open"}"#;
-const MEND_MOVED: &str = r#"{"id": 12, "op": "session.mend", "files": ["/data/a.jsonl"],
-    "how": "move", "path": "/archive/a.jsonl"}"#;
-
-pub const REQUESTS: &[&str] = &[
-    r#"{"id": 1, "op": "session.list"}"#,
-    LEAVE,
-    r#"{"id": 3, "op": "session.open", "session": "a-12345678"}"#,
-    FORCED,
-    r#"{"id": 5, "op": "session.create", "name": "API errors", "files": "current"}"#,
-    r#"{"id": 6, "op": "session.create", "name": "a", "files": "none", "force": true}"#,
-    r#"{"id": 7, "op": "session.rename", "session": "a-12345678", "name": "b"}"#,
-    r#"{"id": 8, "op": "session.duplicate", "session": "a-12345678", "name": "b"}"#,
-    r#"{"id": 9, "op": "session.delete", "session": "a-12345678"}"#,
-    r#"{"id": 10, "op": "session.save", "view": {"active": "/data/a.jsonl", "places": [
-        {"file": "/data/a.jsonl", "container": ["8421376", "items"], "filter": "price > 1",
-         "anchor": {"id": "8421400", "line": 3, "px": 7.5}, "fraction": 0.25}]}}"#,
-    SAVE_OF_ONE,
-    MEND_TWO,
-    MEND_MOVED,
-    r#"{"id": 13, "op": "session.mend", "files": [], "how": "remove"}"#,
-];
 
 /// `OpenSession` with neither view nor missing files.
 const SESSION: &str = r#"{"id": "a-12345678", "name": "a",

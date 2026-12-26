@@ -8,6 +8,7 @@ use ts_rs::TS;
 use super::common::{ContainerPath, FileId, RecordId, ValuePath, ViewId, is_false, nullable};
 use super::files::OpenFile;
 use super::queries::{ExportFormat, MissingValue};
+use super::stages::StageFilter;
 use super::views::SchemaShow;
 
 /// `change.add`: adds a pending change. Phase 3.
@@ -122,13 +123,23 @@ pub struct ChangeRevert {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ChangeList {
     pub file: FileId,
+    /// Only changes with a lower `seq`: those that the answer before left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub before: Option<u64>,
 }
 
 /// The answer to `change.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ChangeListAnswer {
-    /// Oldest first.
+    /// Oldest first. With too many, the newest ones.
     pub changes: Vec<ChangeEntry>,
+    /// How many older ones were left out. Absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub older: Option<u64>,
+    /// The change state that this describes.
+    pub rev: u64,
     /// There is a step to undo.
     pub undoable: bool,
     /// There is a step to redo.
@@ -212,12 +223,20 @@ pub enum ChangeSummary {
 pub enum BulkWhere {
     Filter {
         text: String,
+        /// The stages above `text`, as in the view.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<StageFilter>>", optional)]
+        within: Vec<StageFilter>,
     },
     Schema {
         show: SchemaShow,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         kind: Option<String>,
+        /// As for a filter.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<StageFilter>>", optional)]
+        within: Vec<StageFilter>,
     },
 }
 
@@ -271,6 +290,10 @@ pub struct BulkSample {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Save {
     pub file: FileId,
+    /// Save although the file has grown since it was opened. Absent: error `busy` then.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub force: bool,
 }
 
 /// The answer to `save`.
@@ -307,6 +330,23 @@ pub struct Anchor {
     /// From the old ids in `keep` to the new ones. Deleted records are left out.
     #[ts(type = "Partial<Record<RecordId, RecordId>>")]
     pub ids: BTreeMap<RecordId, RecordId>,
+}
+
+/// `container.find`: the path in the file on the disk of an array or object that is shown in
+/// a record with pending changes. For any other record the page knows it. Phase 3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContainerFind {
+    pub file: FileId,
+    pub container: ContainerPath,
+    pub record: RecordId,
+    /// As the record looks now. Empty: the record itself.
+    pub path: ValuePath,
+}
+
+/// The answer to `container.find`. A value that is not in the file: error `container_gone`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContainerFindAnswer {
+    pub container: ContainerPath,
 }
 
 /// `save.as`: writes the file with its changes to another path. Phase 3.

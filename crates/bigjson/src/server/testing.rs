@@ -10,6 +10,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::profile::Profile;
+use bigjson_core::save::SaveWatch;
 use tokio::sync::watch;
 
 use super::Running;
@@ -20,6 +21,14 @@ pub use crate::session::tab::Load;
 
 /// Called with the name of each request, before its work starts.
 pub type BeforeRequest = dyn Fn(&str) + Send + Sync;
+
+/// Called while a step is prepared, with what stops it.
+pub type Prepare = dyn Fn(&Cancel) + Send + Sync;
+
+/// Called with the name of a request, with what stops it, and with what lets the next request
+/// of its file begin. When it returns, the request is answered: with `cancelled` when it was
+/// stopped.
+pub type Stub = dyn Fn(&str, &Cancel, &dyn Fn()) + Send + Sync;
 
 /// Stands in for `bigjson_core::profile::profile`.
 pub type MakeProfile = dyn Fn(&dyn Container, &Cancel) -> Result<Profile, Error> + Send + Sync;
@@ -97,6 +106,18 @@ pub struct Hooks {
     pub field_index_min: Option<u64>,
     /// So many bytes all indexes on fields may take together.
     pub field_indexes_max: Option<u64>,
+    /// A step of changes has the lock of its file, and nobody can stop it before this gate is
+    /// open.
+    pub step_gate: Option<Gate>,
+    /// Called while a step is prepared, with what stops it.
+    pub prepare: Option<Arc<Prepare>>,
+    /// In the place of a request whose handler is not written yet. It goes with the last of
+    /// them.
+    pub stub: Option<Arc<Stub>>,
+    /// So many bytes the pending changes of all files may take together.
+    pub pending_max: Option<u64>,
+    /// Sees each step of a save.
+    pub save_watch: Option<Arc<dyn SaveWatch>>,
 }
 
 /// How long changes on disk are collected before a file is looked at.
@@ -111,6 +132,12 @@ pub fn load(server: &Running) -> Load {
         passes: files.passes().in_use(),
         ..load
     }
+}
+
+/// For the tests of the requests, which are in this crate.
+#[cfg(test)]
+pub(crate) fn app(server: &Running) -> Arc<super::App> {
+    Arc::clone(&server.app)
 }
 
 /// How often the state of the open session was written, or was tried to, and what it does
