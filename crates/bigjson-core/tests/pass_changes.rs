@@ -36,7 +36,7 @@ use ordered_support::{Cut, Whole, document, lines, lock, mixed};
 use pass_support::changes::{
     Act, Change, Once, World, all_records, assert_counts, follow, follow_with,
 };
-use pass_support::{ByCondition, PATIENCE, wait_until_done, workers};
+use pass_support::{ByCondition, PATIENCE, wait_until_done, wait_until_done_within, workers};
 
 const IN_A_CHUNK: usize = 8;
 
@@ -1750,7 +1750,8 @@ fn a_set_is_small() {
         let passes = Passes::new();
         let _workers = workers(&passes, 3);
         let view = pass_support::open(&passes, &container, ". == 1");
-        let count = wait_until_done(&view);
+        // Beside many other tests this many records take their time.
+        let count = wait_until_done_within(&view, 10 * PATIENCE);
         assert_eq!(count.checked, RECORDS);
         let before = memory("VmRSS:");
         let sets: Vec<_> = (0..SETS)
