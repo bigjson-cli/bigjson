@@ -11,20 +11,182 @@ use crate::{Text, format};
 /// reader: Pending changes
 pub static BAR: Text = Text::fixed("Pending changes");
 
+/// status: {count:change}
+pub fn bar_count(count: u64) -> Text { let count = format::counted(count, "pending change", "pending changes"); Text::made(count) }
+
+/// label: Delete {count:record} where
+pub fn bulk_delete(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("Delete {count} where")) }
+
+/// label: Remove {path:apart} from {count:record} where
+pub fn bulk_remove(count: u64, path: impl Display) -> Text { let count = format::counted(count, "record", "records"); let path = format!("\u{2068}{path}\u{2069}"); Text::made(format!("Remove {path} from {count} where")) }
+
+/// label: Rename {path:apart} to {name:apart} in {count:record} where
+pub fn bulk_rename(count: u64, name: impl Display, path: impl Display) -> Text { let count = format::counted(count, "record", "records"); let name = format!("\u{2068}{name}\u{2069}"); let path = format!("\u{2068}{path}\u{2069}"); Text::made(format!("Rename {path} to {name} in {count} where")) }
+
+/// label: Set {path:apart} to {value:apart} in {count:record} where
+pub fn bulk_set(count: u64, path: impl Display, value: impl Display) -> Text { let count = format::counted(count, "record", "records"); let path = format!("\u{2068}{path}\u{2069}"); let value = format!("\u{2068}{value}\u{2069}"); Text::made(format!("Set {path} to {value} in {count} where")) }
+
+/// warning: This file changed on disk. Its pending changes cannot be applied to it.
+pub static CANNOT_BE_APPLIED: Text = Text::fixed("This file changed on disk. Its pending changes cannot be applied to it.");
+
 /// action: Changes
 pub static CHANGES: Text = Text::fixed("Changes");
+
+/// question: Close {file:apart}?
+pub fn close_file(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Close {file}?")) }
+
+/// question: Close {files:file}?
+pub fn close_files(files: u64) -> Text { let files = format::counted(files, "file", "files"); Text::made(format!("Close {files}?")) }
+
+/// action: Close without saving
+pub static CLOSE_WITHOUT_SAVING: Text = Text::fixed("Close without saving");
 
 /// action: Discard all
 pub static DISCARD_ALL: Text = Text::fixed("Discard all");
 
+/// action: Discard changes and reload
+pub static DISCARD_AND_RELOAD: Text = Text::fixed("Discard changes and reload");
+
+/// action: Discard changes and switch
+pub static DISCARD_AND_SWITCH: Text = Text::fixed("Discard changes and switch");
+
+/// warning: This discards {count:change} to {file:apart}. The file on disk stays as it is.
+pub fn discard_text(count: u64, file: impl Display) -> Text { let count = format::counted(count, "pending change", "pending changes"); let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("This discards {count} to {file}. The file on disk stays as it is.")) }
+
+/// question: Discard all changes?
+pub static DISCARD_TITLE: Text = Text::fixed("Discard all changes?");
+
+/// action: Export pending changes
+pub static EXPORT_CHANGES: Text = Text::fixed("Export pending changes");
+
+/// hint: The file on disk stays as it is
+pub static FILE_STAYS: Text = Text::fixed("The file on disk stays as it is");
+
+/// hint: The files on disk stay as they are
+pub static FILES_STAY: Text = Text::fixed("The files on disk stay as they are");
+
+/// hint: Go to this record
+pub static GO_TO_RECORD: Text = Text::fixed("Go to this record");
+
+/// hint: Has pending changes
+pub static HAS_CHANGES: Text = Text::fixed("Has pending changes");
+
+/// part: {path:apart} renamed
+pub fn key_renamed(path: impl Display) -> Text { let path = format!("\u{2068}{path}\u{2069}"); Text::made(format!("{path} renamed")) }
+
+/// warning: Another program still writes to the old {file:apart}. What it writes is not in the saved file.
+pub fn late_changes(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Another program still writes to the old {file}. What it writes is not in the saved file.")) }
+
+/// warning: {count:change} in {files:file} will be lost
+pub fn lost_in_files(count: u64, files: u64) -> Text { let count = format::counted(count, "pending change", "pending changes"); let files = format::counted(files, "file", "files"); Text::made(format!("{count} in {files} will be lost")) }
+
+/// part: and {count:number} more
+pub fn more_files(count: u64) -> Text { let count = format::number(count); Text::made(format!("and {count} more")) }
+
+/// label: New record
+pub static NEW_RECORD: Text = Text::fixed("New record");
+
+/// label: New record after {number:number}
+pub fn new_record_after(number: u64) -> Text { let number = format::number(number); Text::made(format!("New record after {number}")) }
+
+/// label: New record at the start
+pub static NEW_RECORD_FIRST: Text = Text::fixed("New record at the start");
+
+/// title: {file:apart} was not saved
+pub fn not_saved(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("{file} was not saved")) }
+
+/// empty: No pending changes. Double-click a value to edit it.
+pub static NOTHING: Text = Text::fixed("No pending changes. Double-click a value to edit it.");
+
+/// label: Path
+pub static PATH: Text = Text::fixed("Path");
+
+/// error: Type a path
+pub static PATH_MISSING: Text = Text::fixed("Type a path");
+
+/// question: Read {file:apart} again?
+pub fn read_again(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Read {file} again?")) }
+
+/// label: Record {number:number}
+pub fn record(number: u64) -> Text { let number = format::number(number); Text::made(format!("Record {number}")) }
+
+/// part: deleted
+pub static RECORD_DELETED: Text = Text::fixed("deleted");
+
+/// notification: This record is gone, or it does not match the filter
+pub static RECORD_NOT_SHOWN: Text = Text::fixed("This record is gone, or it does not match the filter");
+
+/// part: renamed
+pub static RECORD_RENAMED: Text = Text::fixed("renamed");
+
+/// label: Record
+pub static RECORD_SOMEWHERE: Text = Text::fixed("Record");
+
 /// action: Redo
 pub static REDO: Text = Text::fixed("Redo");
+
+/// action: Replace
+pub static REPLACE: Text = Text::fixed("Replace");
+
+/// question: {file:apart} exists. Replace it?
+pub fn replace_file(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("{file} exists. Replace it?")) }
+
+/// action: Revert
+pub static REVERT: Text = Text::fixed("Revert");
+
+/// reader: Revert this change
+pub static REVERT_CHANGE: Text = Text::fixed("Revert this change");
 
 /// action: Save
 pub static SAVE: Text = Text::fixed("Save");
 
+/// action: Save anyway
+pub static SAVE_ANYWAY: Text = Text::fixed("Save anyway");
+
+/// question: Save {file:apart} anyway?
+pub fn save_anyway_title(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Save {file} anyway?")) }
+
+/// action: Save as…
+pub static SAVE_AS: Text = Text::fixed("Save as…");
+
+/// title: Save as
+pub static SAVE_AS_TITLE: Text = Text::fixed("Save as");
+
+/// notification: Saved
+pub static SAVED: Text = Text::fixed("Saved");
+
+/// notification: Saved as {file:apart}
+pub fn saved_as(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Saved as {file}")) }
+
+/// action: Show older
+pub static SHOW_OLDER: Text = Text::fixed("Show older");
+
+/// hint: Your file is unchanged and your changes are still pending
+pub static STILL_PENDING: Text = Text::fixed("Your file is unchanged and your changes are still pending");
+
+/// action: Stop the save and switch
+pub static STOP_AND_SWITCH: Text = Text::fixed("Stop the save and switch");
+
 /// action: Stop
 pub static STOP_SAVING: Text = Text::fixed("Stop");
 
+/// title: A file is being saved
+pub static SWITCH_WHILE_SAVING: Text = Text::fixed("A file is being saved");
+
+/// title: There are pending changes
+pub static SWITCH_WITH_CHANGES: Text = Text::fixed("There are pending changes");
+
 /// action: Undo
 pub static UNDO: Text = Text::fixed("Undo");
+
+/// label: {record:text} · {what:text}
+pub fn what_changed(record: &Text, what: &Text) -> Text { Text::made(format!("{record} · {what}")) }
+
+/// part: whole record
+pub static WHOLE_RECORD: Text = Text::fixed("whole record");
+
+/// warning: It has {count:change}. It will be lost. | It has {count:change}. They will be lost.
+pub fn will_be_lost(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "pending change", "pending changes"); if is_one { Text::made(format!("It has {count}. It will be lost.")) } else { Text::made(format!("It has {count}. They will be lost.")) } }
+
+/// status: Writing a new copy… {share:percent0}
+pub fn writing(share: f64) -> Text { let share = format::percent0(share); Text::made(format!("Writing a new copy… {share}")) }

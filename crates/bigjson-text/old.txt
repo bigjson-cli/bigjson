@@ -53,6 +53,7 @@ launcher.report_it
 launcher.supported
 paths.bad_entry
 paths.not_a_list
+pending.discard_text
 queries.dollar_only_at_start
 queries.fixed_names
 queries.no_step

@@ -1,6 +1,21 @@
 // The dialog `Save as`, and the questions before pending changes are lost.
 import type { FileTab } from './files.ts';
 import type { Session } from './session.ts';
+import { shownText } from './stagebar.ts';
+
+/** So much of a name is shown in a sentence. */
+const SHOWN_NAME = 200;
+
+export const shownName = (name: string): string => shownText(name, SHOWN_NAME);
+
+/** The files of which this tab runs a save: only that one it can stop. */
+const saves = new WeakMap<Session, Set<FileTab>>();
+
+export function ownSaves(session: Session): Set<FileTab> {
+  const known = saves.get(session) ?? new Set();
+  saves.set(session, known);
+  return known;
+}
 
 export function mountSaveAs(_session: Session): { open(file?: FileTab, reason?: string): void } {
   return { open: () => {} };

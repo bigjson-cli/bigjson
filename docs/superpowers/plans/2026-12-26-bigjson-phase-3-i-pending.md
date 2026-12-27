@@ -47,7 +47,7 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 | `the focus stays when a button goes` (added) | `Undo` of the last step, a save that begins | never on a button that is off or hidden |
 | `the drawer follows the file` (added) | another file, none; `leave` before `show` | its changes; closed; no fault |
 
-- [ ] Commit `feat: show, review and take back pending changes`
+- [x] Commit `feat: show, review and take back pending changes`
 
 ## Task 2: Save (`pending.test.ts`, `saveas.test.ts`, `banner.test.ts`)
 

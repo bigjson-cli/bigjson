@@ -1,1 +1,124 @@
 /* The bar of the pending changes, the drawer `Changes`, and `Save as`. Package i of phase 3. */
+
+.pending {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+  font-variant-numeric: tabular-nums;
+}
+.pending .progress {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  height: 2px;
+  background: var(--accent);
+}
+#pending-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.no-file .pending {
+  display: none;
+}
+/* The buttons stay whole: the bar takes a second line. */
+@media (max-width: 600px) {
+  .pending {
+    flex-wrap: wrap;
+    gap: 4px;
+    height: auto;
+    padding: 4px 8px;
+  }
+  .pending .grow {
+    display: none;
+  }
+  #pending-text {
+    flex: 1 1 100%;
+  }
+}
+
+/* -------------------------------------------------------------- the drawer */
+/* What comes above is taken from the place by hand, in every browser. */
+.changes-body {
+  position: relative;
+  overflow-anchor: none;
+}
+.changes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.change {
+  min-width: 0;
+  padding: 4px 4px 10px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.change:last-child {
+  border-bottom: 0;
+}
+.change-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.change-title {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+button.change-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.change code {
+  display: block;
+  padding: 2px 8px;
+  border-left: 2px solid var(--border-strong);
+  font: 12px / 18px var(--font-data);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+}
+.change code + code {
+  margin-top: 3px;
+}
+/* The dialogs of `Bulk edit` have these two as well. */
+code.before {
+  border-left-color: var(--deleted);
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+code.after {
+  border-left-color: var(--added);
+}
+.drawer .changes-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ------------------------------------------- the questions, and `Save as` */
+.lost-names {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+/* All of it is border, which stays when the system chooses the colors. */
+.file .changed {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 3px solid var(--modified);
+  border-radius: 50%;
+}

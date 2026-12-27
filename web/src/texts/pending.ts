@@ -1,25 +1,188 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatCount, formatPercent, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** reader: Pending changes */
 export const bar: Text = /* @__PURE__ */ made(`Pending changes`);
 
+/** status: {count:change} */
+export const barCount = (count: number): Text => made(`${plural(count, 'pending change', 'pending changes')}`);
+
+/** label: Delete {count:record} where */
+export const bulkDelete = (count: number): Text => made(`Delete ${plural(count, 'record', 'records')} where`);
+
+/** label: Remove {path:apart} from {count:record} where */
+export const bulkRemove = (count: number, path: string): Text => made(`Remove ${`\u2068${path}\u2069`} from ${plural(count, 'record', 'records')} where`);
+
+/** label: Rename {path:apart} to {name:apart} in {count:record} where */
+export const bulkRename = (count: number, name: string, path: string): Text => made(`Rename ${`\u2068${path}\u2069`} to ${`\u2068${name}\u2069`} in ${plural(count, 'record', 'records')} where`);
+
+/** label: Set {path:apart} to {value:apart} in {count:record} where */
+export const bulkSet = (count: number, path: string, value: string): Text => made(`Set ${`\u2068${path}\u2069`} to ${`\u2068${value}\u2069`} in ${plural(count, 'record', 'records')} where`);
+
+/** warning: This file changed on disk. Its pending changes cannot be applied to it. */
+export const cannotBeApplied: Text = /* @__PURE__ */ made(`This file changed on disk. Its pending changes cannot be applied to it.`);
+
 /** action: Changes */
 export const changes: Text = /* @__PURE__ */ made(`Changes`);
+
+/** question: Close {file:apart}? */
+export const closeFile = (file: string): Text => made(`Close ${`\u2068${file}\u2069`}?`);
+
+/** question: Close {files:file}? */
+export const closeFiles = (files: number): Text => made(`Close ${plural(files, 'file', 'files')}?`);
+
+/** action: Close without saving */
+export const closeWithoutSaving: Text = /* @__PURE__ */ made(`Close without saving`);
 
 /** action: Discard all */
 export const discardAll: Text = /* @__PURE__ */ made(`Discard all`);
 
+/** action: Discard changes and reload */
+export const discardAndReload: Text = /* @__PURE__ */ made(`Discard changes and reload`);
+
+/** action: Discard changes and switch */
+export const discardAndSwitch: Text = /* @__PURE__ */ made(`Discard changes and switch`);
+
+/** warning: This discards {count:change} to {file:apart}. The file on disk stays as it is. */
+export const discardText = (count: number, file: string): Text => made(`This discards ${plural(count, 'pending change', 'pending changes')} to ${`\u2068${file}\u2069`}. The file on disk stays as it is.`);
+
+/** question: Discard all changes? */
+export const discardTitle: Text = /* @__PURE__ */ made(`Discard all changes?`);
+
+/** action: Export pending changes */
+export const exportChanges: Text = /* @__PURE__ */ made(`Export pending changes`);
+
+/** hint: The file on disk stays as it is */
+export const fileStays: Text = /* @__PURE__ */ made(`The file on disk stays as it is`);
+
+/** hint: The files on disk stay as they are */
+export const filesStay: Text = /* @__PURE__ */ made(`The files on disk stay as they are`);
+
+/** hint: Go to this record */
+export const goToRecord: Text = /* @__PURE__ */ made(`Go to this record`);
+
+/** hint: Has pending changes */
+export const hasChanges: Text = /* @__PURE__ */ made(`Has pending changes`);
+
+/** part: {path:apart} renamed */
+export const keyRenamed = (path: string): Text => made(`${`\u2068${path}\u2069`} renamed`);
+
+/** warning: Another program still writes to the old {file:apart}. What it writes is not in the saved file. */
+export const lateChanges = (file: string): Text => made(`Another program still writes to the old ${`\u2068${file}\u2069`}. What it writes is not in the saved file.`);
+
+/** warning: {count:change} in {files:file} will be lost */
+export const lostInFiles = (count: number, files: number): Text => made(`${plural(count, 'pending change', 'pending changes')} in ${plural(files, 'file', 'files')} will be lost`);
+
+/** part: and {count:number} more */
+export const moreFiles = (count: number): Text => made(`and ${formatCount(count)} more`);
+
+/** label: New record */
+export const newRecord: Text = /* @__PURE__ */ made(`New record`);
+
+/** label: New record after {number:number} */
+export const newRecordAfter = (number: number): Text => made(`New record after ${formatCount(number)}`);
+
+/** label: New record at the start */
+export const newRecordFirst: Text = /* @__PURE__ */ made(`New record at the start`);
+
+/** title: {file:apart} was not saved */
+export const notSaved = (file: string): Text => made(`${`\u2068${file}\u2069`} was not saved`);
+
+/** empty: No pending changes. Double-click a value to edit it. */
+export const nothing: Text = /* @__PURE__ */ made(`No pending changes. Double-click a value to edit it.`);
+
+/** label: Path */
+export const path: Text = /* @__PURE__ */ made(`Path`);
+
+/** error: Type a path */
+export const pathMissing: Text = /* @__PURE__ */ made(`Type a path`);
+
+/** question: Read {file:apart} again? */
+export const readAgain = (file: string): Text => made(`Read ${`\u2068${file}\u2069`} again?`);
+
+/** label: Record {number:number} */
+export const record = (number: number): Text => made(`Record ${formatCount(number)}`);
+
+/** part: deleted */
+export const recordDeleted: Text = /* @__PURE__ */ made(`deleted`);
+
+/** notification: This record is gone, or it does not match the filter */
+export const recordNotShown: Text = /* @__PURE__ */ made(`This record is gone, or it does not match the filter`);
+
+/** part: renamed */
+export const recordRenamed: Text = /* @__PURE__ */ made(`renamed`);
+
+/** label: Record */
+export const recordSomewhere: Text = /* @__PURE__ */ made(`Record`);
+
 /** action: Redo */
 export const redo: Text = /* @__PURE__ */ made(`Redo`);
+
+/** action: Replace */
+export const replace: Text = /* @__PURE__ */ made(`Replace`);
+
+/** question: {file:apart} exists. Replace it? */
+export const replaceFile = (file: string): Text => made(`${`\u2068${file}\u2069`} exists. Replace it?`);
+
+/** action: Revert */
+export const revert: Text = /* @__PURE__ */ made(`Revert`);
+
+/** reader: Revert this change */
+export const revertChange: Text = /* @__PURE__ */ made(`Revert this change`);
 
 /** action: Save */
 export const save: Text = /* @__PURE__ */ made(`Save`);
 
+/** action: Save anyway */
+export const saveAnyway: Text = /* @__PURE__ */ made(`Save anyway`);
+
+/** question: Save {file:apart} anyway? */
+export const saveAnywayTitle = (file: string): Text => made(`Save ${`\u2068${file}\u2069`} anyway?`);
+
+/** action: Save as… */
+export const saveAs: Text = /* @__PURE__ */ made(`Save as…`);
+
+/** title: Save as */
+export const saveAsTitle: Text = /* @__PURE__ */ made(`Save as`);
+
+/** notification: Saved */
+export const saved: Text = /* @__PURE__ */ made(`Saved`);
+
+/** notification: Saved as {file:apart} */
+export const savedAs = (file: string): Text => made(`Saved as ${`\u2068${file}\u2069`}`);
+
+/** action: Show older */
+export const showOlder: Text = /* @__PURE__ */ made(`Show older`);
+
+/** hint: Your file is unchanged and your changes are still pending */
+export const stillPending: Text = /* @__PURE__ */ made(`Your file is unchanged and your changes are still pending`);
+
+/** action: Stop the save and switch */
+export const stopAndSwitch: Text = /* @__PURE__ */ made(`Stop the save and switch`);
+
 /** action: Stop */
 export const stopSaving: Text = /* @__PURE__ */ made(`Stop`);
 
+/** title: A file is being saved */
+export const switchWhileSaving: Text = /* @__PURE__ */ made(`A file is being saved`);
+
+/** title: There are pending changes */
+export const switchWithChanges: Text = /* @__PURE__ */ made(`There are pending changes`);
+
 /** action: Undo */
 export const undo: Text = /* @__PURE__ */ made(`Undo`);
+
+/** label: {record:text} · {what:text} */
+export const whatChanged = (record: Text, what: Text): Text => made(`${record} · ${what}`);
+
+/** part: whole record */
+export const wholeRecord: Text = /* @__PURE__ */ made(`whole record`);
+
+/** warning: It has {count:change}. It will be lost. | It has {count:change}. They will be lost. */
+export const willBeLost = (count: number): Text => count === 1 ? made(`It has ${plural(count, 'pending change', 'pending changes')}. It will be lost.`) : made(`It has ${plural(count, 'pending change', 'pending changes')}. They will be lost.`);
+
+/** status: Writing a new copy… {share:percent0} */
+export const writing = (share: number): Text => made(`Writing a new copy… ${formatPercent(share, 0)}`);
