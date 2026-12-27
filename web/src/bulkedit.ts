@@ -96,6 +96,8 @@ function sampleLines(kind: Kind, action: BulkAction, sample: BulkSample): HTMLEl
   ];
   if (action.op === 'set' || isOfEach(action.path)) return values();
   if (before === null) return [missing()];
+  // The value is still there: an item of an array is not taken out or renamed.
+  if (after !== null) return values();
   const named = (path: string) => `${shownText(path, SHOWN)}: ${before}`;
   if (action.op === 'remove') return [code('before', named(action.path))];
   return [code('', named(action.path)), code('after', named(renamed(action.path, action.to)))];

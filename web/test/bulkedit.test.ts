@@ -287,6 +287,35 @@ it('a set of each item shows the whole array', async () => {
   ]);
 });
 
+describe('an item of an array is not taken out or renamed, and the preview says so', () => {
+  const unchanged = async (of: Page, value: string) => {
+    await until(() => of.samples()[0]?.[0]?.[1] === value && of.samples()[0]?.length === 2, 'the preview');
+    expect(of.samples()[0]).toEqual([
+      ['', value],
+      ['after', value],
+    ]);
+  };
+
+  it('remove', async () => {
+    const of = await page();
+    await of.open(bulkEdit.removeField);
+    of.type('path', 'tags[0]');
+    await unchanged(of, '1');
+    of.type('path', '.');
+    await unchanged(of, RECORDS[0] as string);
+  });
+
+  it('rename', async () => {
+    const of = await page();
+    await of.open(bulkEdit.renameField);
+    of.type('to', 'x');
+    of.type('path', 'tags[0]');
+    await unchanged(of, '1');
+    of.type('path', '.');
+    await unchanged(of, RECORDS[0] as string);
+  });
+});
+
 it('a delete shows the records struck through', async () => {
   const of = await page();
   await of.open(bulkEdit.deleteMatches);
