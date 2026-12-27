@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, Stepper } from '../src/demo/server.ts';
 import type { Change, ViewCount } from '../src/protocol/index.ts';
+import { wouldBeLost } from '../src/texts/editing.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -735,6 +736,29 @@ describe('the keys of the current line', () => {
     await settle();
     expect(backend.requests('file.reload')).toMatchObject([{ file: session.active?.info.id, as: 'jsonl' }]);
   });
+});
+
+it('reading the file as JSONL loses no pending change', async () => {
+  const shown = await show(ORDERS);
+  const { session, backend, host } = shown;
+  const { windows } = shown.place();
+  const syntaxError = { offset: 9, reason: 'unexpected character', context: '}}' };
+  vi.spyOn(windows as NonNullable<typeof windows>, 'syntaxError', 'get').mockReturnValue(syntaxError);
+  session.foldAll(false);
+  const id = shown.line(0).id;
+  await session.changes.add({ kind: 'rename', container: [], id, path: [], to: 'other' });
+  await until(() => session.active?.pending.count === 1, 'the change');
+  await settle();
+  const message = wouldBeLost(1, 'orders.json');
+  backend.reply = ({ op }) => (op === 'file.reload' ? failure('busy', message) : undefined);
+  host.querySelector<HTMLElement>('[data-act=reopen]')?.click();
+  await until(() => backend.count('file.reload') === 1, 'the question');
+  await settle();
+  // The server refuses as long as nobody has asked the user, and says what would be lost.
+  expect(backend.requests('file.reload')[0]).not.toHaveProperty('drop');
+  expect(session.notice).toBe(message);
+  expect(session.active?.pending.count).toBe(1);
+  expect(session.active?.info.kind).toBe('json');
 });
 
 describe('when the last file has gone and another one comes', () => {

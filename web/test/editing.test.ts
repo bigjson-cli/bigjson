@@ -166,6 +166,15 @@ describe('a value becomes a field', () => {
     expect(plain.textOf(0)).toBe('6');
   });
 
+  it('Enter that is held opens it, and does not close it', async () => {
+    const page = await show(['5']);
+    page.viewport.focus();
+    await page.key('ArrowDown');
+    await page.key('Enter');
+    for (let i = 0; i < 3; i++) await page.key('Enter', { repeat: true }, page.field());
+    expect(page.field().value).toBe('5');
+  });
+
   it('a picked value', async () => {
     const page = await show();
     page.viewport.focus();
@@ -468,6 +477,22 @@ describe('a record that goes away', () => {
     await page.other.ask('save', { file: page.file });
     await settle();
     isGone(page);
+  });
+
+  it('another tab saves while the connection is lost', async () => {
+    const page = await show();
+    await page.fromOther(setOf(page, ['n'], '1'));
+    await typed(page);
+    const windows = page.session.place?.windows;
+    page.backend.lose();
+    // A line above it is gone, so its id leads elsewhere.
+    await page.other.ask('save', { file: page.file });
+    await until(
+      () => page.session.place?.windows !== windows && page.input() === null,
+      'the end of the field',
+    );
+    expect(page.notices).toContain(editing.draftLost);
+    expect(page.changes()).toEqual([]);
   });
 
   it('another tab closes the file', async () => {
