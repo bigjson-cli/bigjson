@@ -14,6 +14,16 @@ const UNITS: [(&str, u64); 6] = [
 /// The most digits after the point.
 const MOST_DECIMALS: usize = 9;
 
+/// A size as `parse` reads it, such as `10GB`.
+pub fn text(bytes: u64) -> String {
+    // The largest unit of which it is a whole number, those of 1000 first.
+    let is_whole = |(_, unit): &&(&str, u64)| bytes >= *unit && bytes.is_multiple_of(*unit);
+    match UNITS.iter().rev().find(is_whole) {
+        Some((name, unit)) => format!("{}{name}", bytes / unit),
+        None => format!("{}.{:03}KB", bytes / 1000, bytes % 1000),
+    }
+}
+
 /// The number of bytes that `text` names. A part of a byte is dropped.
 pub fn parse(text: &str) -> Result<u64, String> {
     let wrong = || {
@@ -57,5 +67,15 @@ mod tests {
         assert_eq!(parse("1.5KB"), Ok(1_500));
         assert_eq!(parse("0.999999999GiB"), Ok(1_073_741_822));
         assert_eq!(parse("0KB"), Ok(0));
+    }
+
+    #[test]
+    fn a_size_is_written_as_it_is_read() {
+        assert_eq!(text(10_000_000_000), "10GB");
+        assert_eq!(text(60_000_000), "60MB");
+        assert_eq!(text(1 << 30), "1GiB");
+        for bytes in [0, 1, 999, 1_000, 1_500_000, 1_234_567, 1 << 20, 1 << 31] {
+            assert_eq!(parse(&text(bytes)), Ok(bytes), "{}", text(bytes));
+        }
     }
 }

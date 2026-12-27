@@ -14,19 +14,20 @@ mod events;
 mod json;
 mod orders;
 mod output;
-mod random;
+pub(crate) mod random;
 mod report;
-mod size;
+pub(crate) mod size;
 mod time;
 mod users;
 mod vocabulary;
 
 use output::Limit;
-use report::{Marks, Tally};
+use report::Marks;
+pub(crate) use report::Tally;
 
 /// The data sets of the recipe.
 #[derive(Clone, Copy, clap::ValueEnum)]
-enum Dataset {
+pub(crate) enum Dataset {
     /// Requests of a web shop, as JSONL
     Events,
     /// Orders, as one JSON document
@@ -81,7 +82,7 @@ impl Dataset {
 /// How much to write: exactly one of the two.
 #[derive(clap::Args)]
 #[group(required = true, multiple = false)]
-struct Amount {
+pub(crate) struct Amount {
     /// The size of the file, such as 500MB or 1GiB (KB, MB, GB: powers of
     /// 1000; KiB, MiB, GiB: powers of 1024). Whole records are added until the
     /// file is at least this large, so it can be larger by part of a record.
@@ -91,6 +92,16 @@ struct Amount {
     /// The number of records
     #[arg(long, value_name = "N")]
     records: Option<u64>,
+}
+
+impl Amount {
+    /// Whole records until the file has at least this number of bytes.
+    pub(crate) fn of_size(bytes: u64) -> Self {
+        Self {
+            size: Some(bytes),
+            records: None,
+        }
+    }
 }
 
 /// Options of `cargo xtask gen`.
@@ -116,7 +127,7 @@ pub fn run(args: Args) -> ExitCode {
         .out
         .clone()
         .unwrap_or_else(|| args.dataset.default_path());
-    match write_file(&args, &path) {
+    match write(args.dataset, &args.amount, args.seed, &path) {
         Ok(tally) => {
             print(args.dataset, &path, &tally);
             ExitCode::SUCCESS
@@ -128,8 +139,19 @@ pub fn run(args: Args) -> ExitCode {
     }
 }
 
+/// Appends event `index` of the file with this seed, without a line end. `false` when it
+/// is a broken one.
+pub(crate) fn push_event(seed: u64, index: u64, out: &mut String) -> bool {
+    !events::record(seed, index, out).broken
+}
+
 /// Creates the file and its folders, and writes the records.
-fn write_file(args: &Args, path: &Path) -> io::Result<Tally> {
+pub(crate) fn write(
+    dataset: Dataset,
+    amount: &Amount,
+    seed: u64,
+    path: &Path,
+) -> io::Result<Tally> {
     if let Some(folder) = path.parent() {
         // The parent of a bare file name is the empty path.
         if !folder.as_os_str().is_empty() {
@@ -137,12 +159,12 @@ fn write_file(args: &Args, path: &Path) -> io::Result<Tally> {
         }
     }
     let mut out = BufWriter::with_capacity(1 << 20, File::create(path)?);
-    let limit = match args.amount.size {
+    let limit = match amount.size {
         Some(size) => Limit::Size(size),
         // clap lets exactly one of the two through.
-        None => Limit::Records(args.amount.records.unwrap_or_default()),
+        None => Limit::Records(amount.records.unwrap_or_default()),
     };
-    let tally = output::write(args.dataset, args.seed, limit, &mut out)?;
+    let tally = output::write(dataset, seed, limit, &mut out)?;
     // Dropping the writer would hide an error of the last write.
     out.flush()?;
     Ok(tally)

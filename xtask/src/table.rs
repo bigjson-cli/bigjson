@@ -1,5 +1,4 @@
 //! Measurements as a Markdown table, for `docs/measurements/`.
-#![allow(dead_code, reason = "used by measure, large and fuzz")] // b takes it out
 
 use std::fmt::Write as _;
 use std::fs;
