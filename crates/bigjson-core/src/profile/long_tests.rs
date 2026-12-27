@@ -1,7 +1,7 @@
 //! What a profile holds while it has a long record in memory: a place in the room that the
 //! filters use, and nothing when it looks for the next one.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -451,6 +451,27 @@ fn a_profile_does_not_keep_the_memory_of_others() {
         seen.len() > 10 && seen[5..].iter().all(|read| read.1 == 0),
         "{seen:?}"
     );
+}
+
+#[test]
+fn a_profile_can_be_stopped_while_it_reads() {
+    let cancel = Cancel::new();
+    let (reads, signal) = (Arc::new(AtomicUsize::new(0)), cancel.clone());
+    let count = Arc::clone(&reads);
+    let file = Watched::new(lines(line(17 * MIB)), move |_, bytes| {
+        count.fetch_add(1, Ordering::SeqCst);
+        signal.cancel();
+        bytes
+    });
+    let long = LongRecords::default();
+    let how = Walk {
+        cancel: &cancel,
+        alone: &Mutex::new(()),
+        long: &long,
+    };
+    assert!(matches!(profile_within(&file, how), Err(Error::Cancelled)));
+    // One of five pieces.
+    assert_eq!((reads.load(Ordering::SeqCst), long.taken()), (1, 0));
 }
 
 /// The memory still holds the record before.
