@@ -195,6 +195,11 @@ fn measure_writes_its_rows() {
         return;
     };
     let folder = folder();
+    // One of another size has the name: it is made anew.
+    let files = folder.path().join("target/gen/measure");
+    let events = files.join("events-20000000.jsonl");
+    fs::create_dir_all(&files).unwrap();
+    fs::write(&events, "{}\n").unwrap();
     let mut args = vec!["measure", "--program", &program, "--size", "20MB"];
     args.extend(["--runs", "2", "--write", "out/table.md"]);
     args.extend(["--only", "filter: two"]);
