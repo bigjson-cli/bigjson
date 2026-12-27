@@ -393,6 +393,43 @@ fn growth_after_a_discard_keeps_nothing() {
     assert_eq!(listed(&settled, Direction::Forward, 100), shown.listed);
 }
 
+/// So much differs that the chunk is walked, and it has more records by then. The passes
+/// hear of that only later.
+#[test]
+fn growth_before_a_walk_to_the_changes_is_no_fault() {
+    let (file, mut world) = one_chunk_of(200);
+    let passes = Passes::new();
+    let test = starts_with_x();
+    let first = {
+        let _workers = workers(&passes, 1);
+        let first = open_over(&passes, &world, &test);
+        wait_until_done(&first);
+        first
+    };
+    // The first job says that so much differs. Before the only thread goes on with the walk,
+    // it tells that.
+    let has_grown = AtomicBool::new(false);
+    let news = Arc::new(move || {
+        if !has_grown.swap(true, Ordering::SeqCst) {
+            grow(&file, part_of_a_chunk(400));
+        }
+    });
+    let change = world.act((20..120).map(|number| set(number, true)));
+    let second = follow_with(&first, &change, false, news);
+    let _workers = workers_again(&passes, 1);
+    wait_for("the walk", || {
+        let count = second.count();
+        count.checked == 400 || second.failure().is_some()
+    });
+    assert!(second.failure().is_none(), "{:?}", second.failure());
+    passes.grown(&world.container);
+    world.look_again();
+    let count = wait_until_done(&second);
+    let shown = counted_as_valid(world.shown(&*test, &mut Once::default()));
+    assert_counts(&count, &shown, world.container.extent().span);
+    assert_sound(&passes);
+}
+
 /// The file grows while a thread walks to the records that differ.
 #[test]
 fn growth_during_a_walk_to_the_changes() {

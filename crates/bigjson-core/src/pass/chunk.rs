@@ -173,6 +173,10 @@ impl Job {
         how: Walk<'_>,
     ) -> Result<Outcome, Error> {
         let old = past.checked.as_deref().ok_or(Error::Fault)?;
+        // It has more records by now, so all of it is tested.
+        if chunk.span != old.span {
+            return Ok(Outcome::Left);
+        }
         let mut differ = self.history.since(past.at, chunk, &self.cancel)?;
         let all = Collector::all(old.records);
         differ.keep_only(&all);
