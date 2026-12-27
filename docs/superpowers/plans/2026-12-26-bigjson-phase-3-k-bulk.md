@@ -45,3 +45,7 @@ Files: `web/src/bulkedit.ts`, `web/src/styles/bulkedit.css`, `web/test/bulkedit.
 | `a refused add keeps the dialog` | a save that another tab runs; a refusal | the message; the dialog stays |
 | `names and values are text` | markup, U+202E, a line break in names and values | text, cleaned |
 | `a view that is gone closes the dialog` | file reloaded | closed, nothing left running |
+
+Added while taking the guards out: late refusals, a preview that fails after one that was shown, a count that must not hold back typing, the same settings asked twice, a message that is not written again, a refusal that goes with the next keystroke, a closed dialog that asks for nothing, another file, quoted names.
+
+- **A name with a control character or a direction mark** is not offered in the list of field names: the browser would show it as it is. It can be typed.
