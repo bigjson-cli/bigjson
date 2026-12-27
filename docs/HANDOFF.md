@@ -1,199 +1,144 @@
 # bigjson: hand-off
 
-Written 2026-12-24 (UTC), last brought up to date 2026-12-25 18:10 UTC. Repository `nullseal/bigjson`. `main` after wave 6, the last of phase 2x, is `df2c5a1b58576c19c6d08395326f0831c02fed55` (plus this file and five lines of the spec).
+Written 2026-12-27 (UTC), in place of the one of 2026-12-25 (`git show c3c885d:docs/HANDOFF.md` has it, with the decisions of phases 1 to 2x in full). Repository `nullseal/bigjson`. `main` before this file is `b3f87c6`.
+
+**The work is paused at the owner's word.** Nothing is open: no pull request, no running session, no scheduled task. The next coordinator starts at "What comes next", when the owner says so.
 
 ## Where things stand
 
-| Phase | State |
-|---|---|
-| 0 Setup | merged |
-| 1 Viewer | merged |
-| 2 Filter | merged (last follow-up: pull request 50). No acceptance report yet. |
-| 2h Load files (`--from-file`, `--from-dir`, `--from-pipe`, close and find files in the page) | merged (pull requests 48, 52) |
-| 2x Sessions and field indexes | design and plan merged (pull request 51); waves 1 to 3 merged (`s`: pull requests 54, 55; `c`, `w`, `a`, `b`: 57 to 60; `f`, `g`, `e1`, `d`: 62 to 65; `e2`: 67; repair 1: 69; `h`: 70; `j`: 72). Phase 2x is built; what is left waits for the owner. |
-| 2y Queries, 2z Stages | being built: 7 of 25 packages merged, 4 in open pull requests, the coordinator paused on 2026-12-25 (see "In flight") |
-| 3 Editing, 4 Schema check, 5 Hardening | not planned, not started |
-
-Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md` (with the Conditions reference and the UI reference beside it).
-Plans: `docs/superpowers/plans/` (phase 2: `2026-12-23-bigjson-phase-2-filter.md`; phase 2x: `2026-12-24-bigjson-phase-2x-sessions-and-indexes.md`).
-
-## In flight
-
-**Phases 2y and 2z are being built, side by side** (started on 2026-12-25).
-
-- **2y, queries** (spec section 11a): exports through a query in a language of bigjson's own that looks like JavaScript, as JSONL, JSON, CSV or TSV, also from the command line. Plan: `docs/superpowers/plans/2026-12-25-bigjson-phase-2y-queries.md`, 17 packages in 6 waves.
-- **2z, stages** (spec section 8b): filters on filters as a tree, with "the rest". Plan: `docs/superpowers/plans/2026-12-25-bigjson-phase-2z-stages.md`, 8 packages in 6 waves.
-- The owner approved both sections and took every default of both plans on 2026-12-25; the answers stand in the plans as "Decided by the owner on 2026-12-25". Both plans were reviewed by independent readers until they approved (pull requests 80 and 81).
-- **Order:** s1, s2, s3 of 2y; then s1 and s2 of 2z from a `main` with s2 of 2y, while a1, c, d1, e1, f1a of 2y run; then everything else of both. Both j packages change the README: one after the other. Package q of 2z comes last, after both j.
-- **The Queries reference wins over the plan's "The language"** (`docs/superpowers/specs/2026-12-25-bigjson-queries-reference.md`, 951 cases beside it and an equal copy in `crates/bigjson-core/tests/queries/cases.json`). Two repairs settled double readings (pull requests 92, 95); section 16.1 says where patterns differ in the demo.
-
-### State on 2026-12-25, 18:10 UTC: the coordinator paused here at the owner's word
-
-**Merged** (7 of 25 packages): of 2y s3, s1, s2 (pull requests 85, 86, 87), e1 words of `bigjson export` (89), c forms of an output (91), f1a the language in the demo server (90), two repairs of the reference (92, 95); of 2z s1 seams in Rust (93). `main` is `1e34819` plus this file. Last full checks on a merged tree (2z s1 merged with `main`, Linux, Chromium only): fmt and clippy clean, 1,611 Rust tests, 1,767 web tests, 18 contract tests, 73 end-to-end tests. Nothing new works for a user yet, except the button "Next stage", off, once s2 of 2z is in.
-
-**Open pull requests. Each is built, reviewed on Opus and mended; what is left is named.** Merge with a merge commit when the named check is green.
-
-| Pull request | Package, branch, head | Left to do |
+| Phase | Merged | State |
 |---|---|---|
-| 94 | 2y d1 ordered outputs, `claude/p2y-d1-ordered`, `8ff1312` | Review points all mended (a standstill with a line of 64 MiB + 1, memory counted by length). On the head merged with `main`: fmt, clippy clean, 1,647 Rust tests, 18 contract tests. **Owed: the end-to-end run** (the coordinator's run built the program before the page, so it proves nothing). |
-| 96 | 2y a1 parser, `claude/p2y-a1-parser`, `5aee404` | Review points all mended by the session's report (1,649 Rust tests there). **Owed: the coordinator's own run** of fmt, clippy and `cargo test --workspace --no-fail-fast` on the head merged with `main`, and `web/test/limits.test.ts`. |
-| 97 | 2z s2 seams in the page, `claude/p2z-s2-page-seams`, `b7c5c3a` | Review points all mended by the session's report (1,810 web tests, 73 end-to-end there). **Owed: the coordinator's own run** of the page checks and the end-to-end tests. |
-| 98 | 2z a chain as one text, `claude/p2z-a-chain`, `af3817a` | **Owed: the review** (it was running when this was written; its result is not in this file) **and the coordinator's run** of the Rust checks. |
+| 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes | all | complete |
+| 2y Queries | 17 of 17 | complete |
+| 2z Stages | 8 of 8 | complete |
+| 3 Editing | 13 of 22 | s1, s2, a, b1, b2, c, d, f1, w, v, h, i, k. **Editing works in the demo page only: the program cannot save yet** |
+| 4 Schema check | 1 of 14 | s1, the reference with 927 cases. The rest comes after phase 3 |
+| 5 Hardening | 16 of 25 | part one but l and j: sa, sb, a, b, c1, c2, d1, d2, e, f, g, h1, h2, i1, i2, k. Part two comes after phases 3 and 4 |
+| Language | 7 of 14 | l0, l1, l2, l3a, l3b, l4a, l5a, and the first round of l3c |
 
-The sessions of these four are alive and take must-fixes by `send_message`: a1 `session_01QSYr17U43xZepd7ZTYZRVe`, d1 `session_01QSYr15soF6xS9FncMoMTey`, 2z s2 `session_01QSYr17dWaX2xjbyxd5gZ9a`, 2z a `session_01QSYr16xZH3ev6eDrt5v31i`. They report to the old coordinator session; a new coordinator names itself in its first message to them, or archives them and sends mends through a repair session.
+**No release from this `main`.** The page offers editing, and the server side is not whole: views do not follow changes yet (f2), nothing can be saved (g1), and `force` says yes to every question (q). The last `main` whose page shows nothing of editing is `ceebb56`: it is the one to build from if somebody wants to use the viewer, the filter, sessions, indexes, stages and exports now.
 
-**Then start, each from the `main` that has what it needs** (models and branches in the plans' maps):
-- after a1: a2 (analysis). After a1 and d1 (c is in): b (running queries).
-- after s2 of 2z: d2 (history), f2 (query field), f1b (demo requests) of 2y, and w (tab state) of 2z.
-- after a of 2z: b of 2z (server and session).
-- later, by the maps: f3 and d3, then e2, the two j one after the other, then q of 2z.
-- **The briefs** follow the pattern of the first messages of the sessions above. What each later package must be told stands in `docs/superpowers/plans/2026-12-25-bigjson-phases-2y-2z-notes-for-later-packages.md`: read the lines of a package before its brief is written.
+Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`, with the UI reference, the Conditions, Queries and Schema references and the style guide beside it.
+Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes, each question in them answered by the owner:
 
-**Decided by the coordinator in this stretch** (in the reference unless said):
-- `$.map typeof` is `Use is(x, "string") in place of typeof` (6, 12); `$.map(r => r.= 1)` is `Expected a name after "."` (12, 13); `$.map(r => is.a)` is `Unknown function "is.a".` (11, 15) without a hint. Both sides do so.
-- Three new limits: a table has at most 10,000 columns; the joined names of its columns at most 4 MiB; one pattern of a query at most 8 KiB as written. Without them a query of 256 KiB took up to 3.9 GB for its columns and 1.7 GB for one pattern. The Rust side has all three (pull request 96). The demo has only the first: f1b adds the other two.
-- The CSV guard marks exactly `= + - @`. Whether tab and carriage return join them is the owner's to say.
+- `2026-12-26-bigjson-phase-3-editing.md`
+- `2026-12-26-bigjson-phase-4-schema.md`
+- `2026-12-26-bigjson-phase-5-hardening.md`
+- `2026-12-26-bigjson-language-packages.md`
 
-**Owed, not started:**
-- Cases in the reference for the three readings and the three limits. The number of cases is pinned in `crates/bigjson-core/tests/queries_files.rs`, in tests of a1 and in `web/test/`, and the demo fails five classes that a reviewer found (in the notes, under f1b), so the cases come with or after f1b.
-- **A fault in what users have today:** a very long pattern in a FILTER (such as `\W1` 87,000 times) takes about a second and up to 1.7 GB before it is refused, because the limit of the `regex` crate does not bound its first step. `cond/pattern.rs`, `Pattern::new`; a limit on the length of a pattern as in queries would end it, with a line in the Conditions reference. Nobody writes such a text by hand.
-- Valid but heavy patterns: 16 of `/\pL…/i` with 200 repeats each compile in 1.8 s and 183 MiB. a2 analyses at each key, so it must keep compiled patterns between two analyses, and d3 must run the analysis on a work thread where a newer one replaces an older one.
-- Three tests that fail now and then, each a fault of the test: `files::indexes::tests::a_reader_can_be_taken_back` (`crates/bigjson/src/files/indexes.rs:2345` asserts right after a close while a thread may still hold the index), `two_pipes_in_one_session` (`crates/bigjson/tests/start.rs:700` waits for one file and expects two gone), `a_later_field_joins_the_build` (`crates/bigjson/tests/indexes.rs`, in optimized builds). One repair for the three.
-- `is(x, "url")` in the demo is quadratic (`web/src/demo/evaluate.ts`: 100 KB take 7 s).
+## What comes next
 
-**How the checks are run, and what went wrong here:**
-- The program takes the built page in when it is compiled (`crates/bigjson/build.rs` reads `web/dist`). So: `npm run build` in `web/` FIRST, then `cargo build --release -p bigjson -p xtask`, then `npm run contract` and `npm run e2e -- --trace off --project=chromium`. In the other order every end-to-end test times out after 20 s.
-- One build folder for one checkout. Cargo gave two checkouts of this workspace the same artifact names, and a reviewer saw the binary of a scratch copy run for another worktree. Either a `CARGO_TARGET_DIR` for each, or `cargo clean -p bigjson -p bigjson-core -p xtask` before a run.
-- `cargo test --workspace --no-fail-fast`, or one of the three flaky tests hides every test group behind it. Read exit codes, not the last line of output.
-- One heavy job at a time on the coordinator's machine (4 cores, 15 GiB): three reviews and a check run together, with one probe that took gigabytes, restarted it. Web tests (`scroller`, `marks`, session tests) time out under load; repeat a failing one alone before it is called a fault.
-- Reviewers get limits in their brief: memory and time on every probe, their own build folders, no full suites.
+**Free to start now, side by side** (models are those of the plans; no two share a file):
 
-- For the briefs of later packages, kept from before: marks of unused items are `expect(dead_code)` only where the owner of a file is the first user, else `allow`; b warms the patterns up once with an unlimited `Watch` (the first use of a pattern costs 4,096 units) and asks `is_spent` before it trusts a result; d2 replaces the refusal in `Step::of`; f1b takes away the demo's refusals in `handlers/export.ts` and `handlers/prefs.ts` but keeps the guard for the key `queries`.
-- A branch `claude/query-export-spec` on the remote is a leftover of the coordinator and can be deleted; it holds nothing that `main` lacks.
+| Package | Model | Why now |
+|---|---|---|
+| r of phase 3, rows | Opus | c is merged. f2 waits for it alone, and everything behind f2 |
+| e of phase 3, exports and the profile | Opus | c, and c1 and c2 of phase 5 are merged |
+| m of phase 3, the JSON editor | Sonnet | h is merged |
+| l of phase 5, workflows | Sonnet | a, b and f are merged. It starts no workflow |
+| l4b, rounds 1 and 3 | Sonnet, reviewed on Opus | w, h, i and k are merged. Not beside m where a file is shared |
+| l3c, round 2 | Sonnet, reviewed on Opus | the files named in the notes |
+| "An export clears the leftovers of its own target" | Opus | approved by the owner on 2026-12-26 ("Accept all three"), in no plan: `crates/bigjson/src/export.rs` and `Clear` in `crates/bigjson-core/src/save/target.rs`. Before l3c touches `target.rs`, and not beside p of phase 3 |
 
-**Phase 2x is built and merged.** All eleven packages and one repair are in `main`, every session is archived. Checks on the last head, which is `main` (Linux, Chromium only): fmt and clippy clean, 1,498 Rust tests, in `web/` check, typecheck, build, 1,514 tests, 18 contract tests, 73 end-to-end tests. Each row of the plan's "Acceptance" has a result in the task list of `j` (`docs/superpowers/plans/2026-12-24-bigjson-phase-2x-j-joining.md`).
+**Then:** f2 (after r) → p (f2, e) and g1 (f2) → g2 and q (g1) → j. That closes phase 3. Phase 4 follows by its map, after one session has tried its seams again in code. j of phase 5 closes part one after l; part two (m, n, o, p, q, r, z) comes after phase 4. l5b after l3c; then l6a with l6d, l6b, and l7 at the end.
 
-**Waits for the owner:**
-- Done on 2026-12-25: the owner ran the end-to-end tests on a Mac (Apple silicon) and reports that all passed, after one test was mended for WebKit, which cuts the text of a field at 524,288 characters (pull request 74). His cargo builds for an explicit target, so the program lies in `target/aarch64-apple-darwin/release/` and the tests need `BIGJSON_BIN` set to it. The steps: in `web/` `npm ci`, `npx playwright install chromium firefox webkit`, `npm run build`; in the root `cargo build --release -p bigjson -p xtask`; in `web/` `ulimit -n 2048`, then `npm run e2e -- --trace off --project=firefox`, the same with `webkit` and `chromium`. In that WebKit run the page also said once "Refused to apply a stylesheet" in the test with the very long filter; it was not seen again.
-- Nothing ran on Windows, the Rust tests did not run on macOS, and nothing ran with a screen reader.
-- After Rebuild the filter on the screen is counted while the indexes are still being built, and not again when they are ready (2.4 s against 0.1 s on 2 GiB); a filter counted before its index existed shows no `· index`. Forgetting a kept result when an index becomes ready would cure both; it is a decision on the server's order of work.
-- A code of its own (such as `unsaved`) in place of the words " cannot be saved: " in a `busy` message; `session.updated` when a file is read again, so that every tab drops the note about a changed file.
-- The points under "Decided by the coordinator" below.
+- **What each package must be told** stands in `docs/superpowers/plans/2026-12-27-bigjson-notes-for-later-packages.md`. Read its lines before the brief is written.
+- **Two small spec changes are owed**, through a pull request: section 8 says nothing of "at most four long records at once", which `limits.rs` quotes from it; and the points 5 and 14 of "Points about the spec" in plan 5.
 
-**The repair between the waves.** A test of the library sometimes never ended (`fields::tests::a_file_that_grows_during_the_walk`). The fault was in the test only; the program cannot reach it (pull request 69).
+## Held faults
 
-Left open by the last reviews (not blocking, not started):
-- Memory guess of filters: long paths of positions (`a[0][0]…`) are guessed about 5 times too low; five rules have no test; a client that never closes its old views can hold up to three times the 1 GiB limit.
-- Memory guess of filters, from the fourth review: it is a tenth to a twentieth of the real memory for a class or an optional character behind a separator in a repeated group, such as `/-1(-\d){30}x/`. A hundred of these took 831 MB where 101 MB were guessed. Needs a follow-up.
-- Two older tests of the page fail by time under heavy load: `many texts to mark are spread over turns` (`marks.test.ts`), `row elements are kept for a while` (`scroller.test.ts`). The end-to-end test `keeps the record on top` (`filter.spec.ts`) can read an estimated number; package j mends it.
-- From wave 3: `user.id startswith "da28"` is slower with a field index than the pass (109 against 80 ms); two goals of package d were missed in one of two runs (building a field in 1.5 passes: up to 1.69; `level != "info"` under 20 ms: 21.0). The drawer of the indexes closes on a session switch.
-- Nothing of wave 3 ran on Windows or macOS (clippy alone ran for those targets), in Firefox or WebKit, or with a screen reader.
+Known, not mended, in no package of a plan. The owner asked not to widen the work, so each waits for a package that has the file, or for the owner's word.
 
-## What comes next (not started)
-
-Phase 2x by its plan: 11 packages in 6 waves. All waves are merged. What the waves leave for the later packages: `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-notes-from-wave-2.md` and `…-notes-from-wave-3.md` `…-notes-from-wave-4.md` and `…-notes-from-wave-5.md` beside it.
-
-| Wave | Packages |
-|---|---|
-| 1 | `s` seams (merged) |
-| 2 | `a` columns and conditions, `b` saved record indexes and pass, `c` sessions on disk, `w` tab state and demo server (merged) |
-| 3 | `d` field indexes on disk, `e1` sessions from the command line, `f` session pages, `g` index pages (merged) |
-| 4 | `e2` switching, sessions from open files, storage (merged) |
-| 5 | `h` field indexes in the server (merged) |
-| 6 | `j` joining (merged) |
-
-Then: the phase 2 acceptance report, and phases 3, 4, 5, each planned (plan into `docs/` through a pull request) and then built.
-
-## How the work is run
-
-- One cloud session per package, started from `main`, on its own branch `claude/<phase>-<id>-<name>`. It gets the full brief, works test-first from the plan, pushes **once** at its end, and reports to the coordinator.
-- The coordinator checks the commits, opens the pull request (`gh api`, REST only), has it reviewed by an Opus subagent on a detached worktree, sends must-fixes back to the same session, and merges with a merge commit.
-- Models: as the plan says per package; reviews always on Opus.
-- Finished sessions are archived.
-
-## Rules of the owner (in force)
-
-- Commits only as `ltmin` (set with `git config --local` in each checkout; never `--author` or the `GIT_*` variables). No name or mail with `claude` or `anthropic`. Cloud sessions see a hook asking to re-author commits because GitHub shows them as "Unverified": they do not.
-- Commit messages: one line with a prefix, no line about any tool. Pull request texts likewise (the platform appends its own footer; it cannot be removed).
-- Never push to `main`; no tag, no release, no publish to npm or crates.io; no other repository; nothing under `design/`; no personal data or secrets in files.
-- Never look up the package name on the npm registry; never start a workflow by hand; the paid release run waits for the owner.
-- **No test runs on GitHub.** The workflows "CI" (id 465661512) and "End to end" (id 466014273) are disabled; "Release" is manual. Re-enable only at the owner's word. GitHub Actions also refused jobs for an account billing reason.
-- If the network refuses a download: stop and report the host name.
-- Spec changes are allowed through pull requests. Merging by the coordinator is allowed.
-
-## What the proof does and does not cover
-
-- Everything since the pass-locks package (pull request 44) was proven on **Linux only**, in cloud sessions and reviews, with **Chromium only**.
-- Never run since then: Windows, macOS, Firefox, WebKit. File locks and file times on Windows, and the handle limit on macOS, were judged by reading.
-- Nothing above 10 GB was measured.
+- **Memory with changes in long records.** `Holders::walk` (`crates/bigjson-core/src/overlay/changes/laid.rs`) makes a room of its own for each call: 9 edits in each of 20 lines of 60 MiB took 489 to 513 MB, against a goal of 250. The review of b2 saw 446 to 486 MB with a bulk change. One shared room is a change of 8 lines and gave 113 to 173 MB there, but took 2.7 times as long.
+- **Memory of many bulk changes in one large record.** Since the mend of b2 a value keeps all its names (at most 32). A single edit in a record with 1,000,000 items under 4 bulk changes had a peak of 1.7 GB; the limit of 512 MiB is looked at only after the step is worked out. Idea: fewer names, 8 for instance.
+- **An edit can still move to another value** after a rename, 32 texts on that one value, an edit, and 32 reverts one by one. It should rest instead.
+- **A reload overtakes a waiting change** (`web/src/changes.ts`, `#untilSure`). Idea: look into `#trusts` again after the wait.
+- **After a jump by id the server holds the old top record** (`web/src/windows.ts`). Idea: compare with `told` too.
+- **A repaired index can still hide a loss** when the file has grown by a whole chunk since: see p of phase 5 in the notes.
+- **The normal Linux build passes 250 MB** in about half of the runs with 15 threads on lines of 15 to 60 MiB (302 MB at most); the shipped build never did (212 MB at most). On a busy machine both do.
 
 ## Open decisions for the owner
 
-Each stands at the default named until he says otherwise.
+Each stands as it is built until the owner says otherwise. "Advice" is that of the reviewer and the coordinator.
 
-**Phase 1 and 2**
-- Default port 4190 is refused by Firefox and Safari. Recommended: 4191 to 4290. Not changed.
-- Marks on JSON text; three spec places (sections 15 and 20 shares without `≈`; section 4 "blocking threads"; the first page's status line).
-- The 1 GiB limit for open filters, and 1 GiB for all small filters together (chosen by the coordinator).
-- Pass order "fewest chunks first" departs from the phase 2 plan.
-- Patterns such as `(?-u:\B)` now follow `find`, not `is_match`.
-- Percentages are written `0.1%` (UI reference), where the approved preview writes `0.10%`.
-- The phase 2 plan's own 10 questions.
+| # | Question | Now | Advice |
+|---|---|---|---|
+| 1 | One of two members with the same name is renamed on the screen | both are renamed | only the one that was clicked; through a bulk change all |
+| 2 | A change whose target is gone rests: it stays in the list and is not saved, and nobody is told | no mark | mark it in the list (a small change of a seam) |
+| 3 | A draft of a new record, when another tab deletes and saves its neighbor | thrown away | keep |
+| 4 | "The record that you were editing is gone." is also said after a reload, when nobody knows | as written | "The file was saved or read again, and your text for a record is lost." |
+| 5 | The words `folded` and `unfolded` for screen readers are not in the dictionary | in `old.txt` | add them |
+| 6 | Page Up, Page Down, Space, End and zoom say nothing to a screen reader | silent | decide after the VoiceOver try |
+| 7 | NVDA and JAWS keep the arrow keys unless the records have the role `application` | a region | decide after the VoiceOver try |
+| 8 | A change can carry the `rev` in which the page saw the record, so that a crossing reload can never hit another record | not sent; 0 of 4,880 edits lost in the review | yes: a small package for protocol, page and demo |
+| 9 | At the limit of memory, the sentence proposes to discard, which frees nothing at once | as written | "There is no room for more pending changes. Save, or undo some." |
+| 10 | Decision 10 of plan 3: "numbers of new records are never used again". After a reload they are | they restart | change the words of the decision |
+| 11 | Save as onto the own path, when the file was deleted meanwhile | refused, and Save too | allow it in g2 |
+| 12 | A rename onto a name that exists removes the other member, by the spec | the dialog does not say it | one line in the dialog, later |
+| 13 | A refused value that was already left is lost; only the reason is told | as built | say that the text is lost, later |
+| 14 | Memory for a filter over chunks with changes: up to 4 bits for each record, where the spec says 1 | as built | accept, one sentence in the spec |
+| 15 | Marks on the scrollbar above 16,384 matches can stand a thousandth too early after changes | as built | accept |
+| 16 | A suggestion `missing(…)` can be untrue for records with more than 100,000 values | as built | accept |
+| 17 | Records just above 64 KiB are indexed 1.2 to 1.9 times slower since e; everything else about twice as fast | as built | accept |
+| 18 | Spec 18 asks for 1 GB/s of indexing. A document reaches 1.11 to 1.16 on a 2.3 GHz Xeon and 0.88 to 0.93 on a 2.1 GHz one | missed on the slower one | "lines at least 1 GB/s, a document at least 0.5 GB/s on one core" (question 8 of plan 5 accepted that speed) |
+| 19 | Spec 18: a filter that an index answers takes under 100 ms for each GB. A text search over values that are all different takes 169 to 236 | missed for that kind | "under 100 ms for a value or a range, under 300 ms for a text search over values that are all different" |
 
-**Load files (2h)**
-- The copy of piped data is deleted when bigjson ends. Default: yes.
-- More than 100 files need `--yes`; 500 is a hard limit. Default: keep.
-- `Find a file`, `Close N files`, `Close the others`. Default: keep.
-- In phase 3, Save on piped data leads to "Save as". Default: yes.
+**How to begin to use bigjson** is open too. The two ways named to the owner: build it from source (README, "For contributors"), or a first release on npm of a `main` that is whole. A release needs the owner's word three times: for the lookup of the package name, for the paid `release.yml` run, and for the publishing.
 
-**Sessions and field indexes (2x)**: the plan's "Questions for the owner" has 15. The main ones:
-- Build this phase before editing (phase 3). Default: yes.
-- No field index offered below 256 MiB. Default: yes.
-- All field indexes in one sessions folder limited to 50 GB; building stops there, nothing is deleted.
-- Sessions are unencrypted; indexed values from the files lie in the session folder. With `--session-dir` in a project, bigjson writes a `.gitignore` there.
-- A second bigjson on the same session is refused.
-- Keys `Shift S` (sessions) and `I` (indexes).
+## How the work is run
 
-**Decided by the coordinator in wave 2** (each stands until he says otherwise):
-- `session.save` gets an optional field `session`, so that a tab that has not heard of a switch cannot write into the new session. Package e2 does it. The other way would be a guard in the server alone.
-- What a session leaves out when it is saved is asked with `Locked::refused()`; package e1 must call it. A return value that cannot be forgotten would change a seam.
-- Stricter than the spec: no project where the folder around contains the home folder, or contains or lies inside bigjson's data folder. The spec should say so.
-- An existing `.gitignore` is never touched, also when it is empty. A session state above 500,000 values, or with a field twice in one object, counts as damaged.
-- The summary of a column answers "true for all" also for ranges of numbers; the spec names only dates. The review judged it sound. The spec should get the line.
-- Up to 64 open records of a chunk are read one by one (the plan's first number was 16, left to a measurement).
-- A field index is refused for `inside` first, then `small`, then `session`.
+- **One cloud session for each package**, as many side by side as the maps allow (the owner's rule), from the present `main`, on the branch that the plan names, with the model that the plan names. **Reviews always run on Opus**, in a session of their own.
+- The brief: goal, files owned, the package's section in the plan, its lines in the notes, the rules below, the checks, and the one line to send at the end (`3-r DONE <hash>`); the report is the session's last message. The coordinator pastes the brief itself: a helper cut one once.
+- The loop: the author builds test-first, merges `main` once, runs all checks, pushes → the coordinator opens the pull request → the Opus review with probes of its own → must-fixes back to the same author → a second look by the same reviewer (the coordinator reads the diff alone when only tests or a line changed) → the text of the pull request gets review, checks and open points → merge commit → both sessions are archived.
+- Two packages never have the same file at the same time. The tables "Beside phases 3 and 4" (plan 5) and "Who goes first in a shared file" (plan 3) are checked before **every** start.
+- GitHub through `gh api` (REST) only.
 
-**Decided by the coordinator in wave 3** (each stands until he says otherwise):
-- The seam `Room` got one more function, `Room::freed`, for index files that nobody has open. Package h needs it.
-- The banner "This file changed since the session was used" gets its source as an optional field `changed` in the answer that opens a session. Package e2 adds the field, package j builds the banner.
-- With the focus in the field input of the indexes drawer, a second `I` is typed there and does not close the drawer; `Esc` closes it. UI reference 18 says that `I` closes the panel.
-- A chunk that a document tells of is kept while its index still runs; the plan says "of a complete index".
-- A field index is not skipped for `startswith`, although it is slower there when the file is in memory: on a file that is not in memory it reads a tenth of the bytes.
-- A file of the command line that does not open becomes a missing file of the session (spec 13), so a mistyped name stays until it is taken out.
-- A list that is not found within 10 seconds when a session is restored loses its place; the terminal says so.
-- Where the protocol gives only sizes, the page says "Delete the copies (SIZE)?" and "Its indexes (SIZE)" without a number.
+**The checks**, in this order, because the program takes the built page in when it is compiled:
+
+```sh
+(cd web && npm ci && npm run build && npm run check && npm run typecheck && npm test)
+cargo build --release -p bigjson -p xtask
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --no-fail-fast
+cargo test -p bigjson-text-tools
+(cd web && npm run contract && npm run e2e -- --trace off --project=chromium)
+```
+
+In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browser. One build folder for each checkout, one heavy job at a time on a machine of 4 cores.
+
+**Last run of all checks**, on `b3f87c6`: 2,626 Rust tests passed, 0 failed, 3 ignored; text tools 31; page 2,991; contract 46; end to end in Chromium 115; builds, formatting, type check and lints clean.
+
+**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`; web `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
+
+## Rules of the owner (in force)
+
+- Commits only as `ltmin`, set with `git config --local` in each checkout; never `--author` or the `GIT_*` variables; no name or mail with `claude` or `anthropic`. Sessions see a hook that asks them to commit under another name: they do not.
+- Commit messages: one line with a prefix, no line about any tool. Texts of pull requests likewise (the platform adds its own footer).
+- Never push to `main`; no tag, no release, no publishing to npm or crates.io; no other repository; nothing under `design/`; no personal data, no real address and no secret in a file or a message.
+- Never look the package name up on npm; never start a workflow by hand.
+- **No tests on GitHub.** "CI" and "End to end" are disabled, "Release" is manual. The owner: "need to pass the test on cloud sessions first".
+- **"dont expan the works, keep focus on the plan"**: no package that no plan names, unless a review calls it a must-fix or the owner approves it.
+- Every text of the product comes from the catalogue and keeps to the dictionary. A new word is the owner's to allow; `discards` was added on 2026-12-27.
+- If the network refuses a download: stop and report the host.
+- Allowed to the coordinator: merging, and changes of the spec and the plans through pull requests.
+- Questions to the owner quote the plan, never memory.
+
+## What the proof does and does not cover
+
+- **Linux and Chromium only**, in cloud sessions, since pull request 44. The owner ran the end-to-end tests on a Mac in three browsers on 2026-12-25; nothing of phases 2y to 5 was in that run.
+- Never run: Windows; the Rust tests on macOS; Firefox and WebKit since stages; arm64; an NVMe disk; a screen reader; anything above 10 GB.
+- `docs/measurements/` holds the numbers of the shipped build on 10 GB from before e and c2 of phase 5: j of phase 5 takes them again.
 
 ## Checks only the owner can do
 
-- A real 10 GB file (open, scroll, filter, cancel a search).
+- 15 minutes with VoiceOver before 1.0 (plan 5, "Acceptance").
+- A real file of 10 GB on a disk of the owner's, later with a bulk change and Save.
 - Dropping a file from Downloads; the clipboard in Safari.
-- The paid `release.yml` run and everything about npm.
-**Decided by the coordinator in wave 4** (each stands until he says otherwise):
-- When the state of the open session cannot be written, bigjson refuses to switch, to leave and to create, and the page asks "Switch and lose what changed?". Spec 14a is silent about a failed write. The page knows the case by the words of the message; a code of its own would change the protocol.
-- `Files::keep_in` is private inside `Files::make_from_open`; the plan's signature could not name the copies.
-- A copy in the cache that is opened while a session is open is copied into the session.
-- Left as they are, and his to decide: leaving without a session does nothing (spec 12 can be read more strictly); a history entry sent during a switch can land in the other history (a field `session` in `prefs.set` would cure it); a crash during a long copy leaves an empty named session; clearing the copies also deletes those that another running bigjson has open.
-
-**Decided by the coordinator in wave 5** (each stands until he says otherwise):
-- Filters without an index that test every record are 2 to 3 % slower than before the indexes (314 against 323 ms on 400 MiB). Accepted.
-- If a file changes and has its old bytes and time back within one build, the index keeps what was read in between. Accepted as a limit; closing it needs a change in the library.
-- A log that stops growing is answered from its index only after the next save of its state, which today comes only with a later growth or on leaving. Given to package `j` to mend.
-- Measured by `h` on 10 GB (29.5 million records, 4 virtual cores): `level != "info"` 9.0 s without and 152 ms with an index; building two indexes 10.8 s, 35 MB.
-
-- GitHub billing, if runs on GitHub are wanted again.
+- Everything on Windows and macOS, through the workflows when they are turned on again; billing on GitHub first.
+- The `release.yml` run and everything about npm.
 
 ## Housekeeping
 
-- Remote branch `claude/exciting-euler-h6pwrl` holds only a probe commit. It must never be merged and can be deleted.
-- About 45 merged `claude/…` branches remain on the remote.
-- Known, not fixed: a panic inside a container's own answers is still unguarded in the pass.
+- About 155 merged `claude/…` branches are on the remote and can be deleted. Never merge `claude/exciting-euler-h6pwrl` (a probe) and `claude/p4-trial-engine` (the trial engine: phase 4 starts from it, keep it until then).
+- All sessions of the packages are archived.
