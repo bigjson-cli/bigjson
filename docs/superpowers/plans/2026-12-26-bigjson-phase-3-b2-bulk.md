@@ -54,6 +54,9 @@ The tests of the plan by their names: `a_bulk_change_applies_to_its_set`, `the_t
 | `a_million_items_in_a_changed_record` | a bulk change over the record around such a list, before and after the one over the list | worked out; with one more left alone, or `TooLarge` |
 | `a_record_above_the_limit_is_left_alone`, `a_set_has_its_positions` (`bulk.rs`) | a record of 64 MiB, and one byte more; sets made of positions | changed, left alone; the numbers of the chunks |
 | `a_list_in_a_large_record_is_changed`, `a_large_record_costs_little` | bulk changes over a record above 64 MiB and over a list in it | only the list; little is read and kept |
+| `a_record_that_grows_is_not_read` | 400 items get 1 MB each | the text is held once, measured |
+| `so_many_records_are_named` | `touched_since` at its limit, and one below | named; `None`, without a read |
+| `a_change_behind_an_earlier_bulk_change_comes_back` | a change that rests, and the revert of what hides it | it is there again |
 | `a_record_whose_end_is_not_known_shows_bulk_changes` | the index is still in the record | the change shows |
 | the limit of the list (in `the_list_has_a_limit` of b1) | a bulk change as number 100,001 | `NoRoom` |
 
@@ -67,6 +70,9 @@ The tests of the plan by their names: `a_bulk_change_applies_to_its_set`, `the_t
 |---|---|---|
 | `edits_know_what_was_seen` | a single change, one under a bulk change; the bytes change before the save | `Seen` for the first; `Changed` for both |
 | `edits_can_be_stopped` | cancel, and a drop, while threads work | `Cancelled`; no thread is left |
+| `edits_of_many_items_need_little_memory` | 3,000,000 items in a record that another bulk change has in its set | at most 128 MiB, measured |
+| `long_records_do_not_stop_the_edits` | threads with long records, and one before them that needs a place | all edits come |
+| `a_list_that_is_gone_has_no_ways` | the list was replaced, or its record deleted | no way; there again after undo |
 | `threads_do_not_run_ahead` | a writer that is slower than the threads | at most two chunks for each thread are read ahead |
 | `a_writer_that_waits_can_be_stopped` | the threads wait for the disk; cancel | `Cancelled` while they still wait |
 | `the_size_after_a_save` | single changes; bulk changes | exact; about right |
