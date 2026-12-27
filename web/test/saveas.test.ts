@@ -343,7 +343,10 @@ describe('before changes are lost', () => {
     const files = session.files;
     expect(files[0]?.pending).toMatchObject({ count: 1, rev: 0 });
     const run = vi.fn();
-    const ask = vi.fn((_lost, _files, yes: () => void) => yes());
+    const ask = vi.fn((_lost, _files, yes: () => void) => {
+      yes();
+      return null;
+    });
     await dropChanges(session, files.slice(0, 1), { loss: 'close', ask, run });
     expect(run.mock.calls[0]?.[1]).toMatchObject({ revs: new Map([[1, 1]]) });
     // One that another tab has closed is not asked about.
@@ -354,6 +357,36 @@ describe('before changes are lost', () => {
     await dropChanges(session, [gone], { loss: 'close', ask, run });
     expect(ask).not.toHaveBeenCalled();
     session.client.close();
+  });
+
+  it('a question goes with its file', async () => {
+    const { session, other, backend, change } = await page();
+    const close = () => button('Close a.jsonl', $('files')).click();
+    await change(0, 7);
+    close();
+    expect(title()).toBe(pending.closeFile('a.jsonl'));
+    // The other file closes: this question is still a good one.
+    await other.ask('file.close', { file: 2 });
+    await until(() => session.files.length === 1, 'the end of the other file');
+    expect(title()).toBe(pending.closeFile('a.jsonl'));
+    await other.ask('file.close', { file: 1, drop: session.files[0]?.pending.rev ?? 0 });
+    await until(() => session.files.length === 0, 'the end of the file');
+    expect(dialog()).toBeUndefined();
+    closePages();
+
+    // A double click before this tab has heard of the change: one yes is enough.
+    const two = await page();
+    two.backend.keepsBack = (message) => 'ev' in message && message.ev !== 'error';
+    const id = two.backend.server.file(1).root.record(0).id;
+    await two.other.ask('change.add', { file: 1, change: { kind: 'delete', container: [], id } });
+    close();
+    close();
+    await until(() => dialog() !== undefined, 'the question');
+    await settle();
+    choose('Close without saving');
+    await until(() => two.session.files.length === 1, 'the end of the file');
+    expect(dialog()).toBeUndefined();
+    expect(backend.count('file.close')).toBe(0);
   });
 
   it('a server that never says why comes to an end', async () => {

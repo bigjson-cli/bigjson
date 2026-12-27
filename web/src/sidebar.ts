@@ -93,10 +93,7 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
     loss: 'close',
     ask(lost, open, yes) {
       const question = questionOf(session, open);
-      if (!question) {
-        askToDrop(lost, yes);
-        return;
-      }
+      if (!question) return askToDrop(lost, yes);
       const { title, texts, label, opened } = question;
       const dialog = openDialog({
         title,
@@ -104,6 +101,7 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
         actions: [{ label: 'Cancel' }, { label, primary: true, run: yes }],
       });
       opened?.(dialog);
+      return dialog;
     },
     run(open, asked) {
       const before = session.active;

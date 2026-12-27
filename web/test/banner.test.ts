@@ -78,6 +78,37 @@ it('a changed file with changes', async () => {
   expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
 });
 
+it('the banner of a changed file follows its changes', async () => {
+  const { backend } = await openPage({ samples: [events] });
+  backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
+  const said = () => banner('disk')?.querySelector('span')?.textContent;
+  expect(said()).toBe('This file changed on disk.');
+  pushed(backend, 1);
+  expect(said()).toBe(pending.cannotBeApplied);
+  pushed(backend, 0, 6);
+  expect(said()).toBe('This file changed on disk.');
+});
+
+it('the focus goes to the records when the banner goes', async () => {
+  const { backend, session } = await openPage({ samples: [events] });
+  const changed = () => backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
+  changed();
+  button('Reload', banner('disk') as HTMLElement).focus();
+  // Its buttons are others now: the focus stays in it.
+  pushed(backend, 1);
+  expect(document.activeElement).toBe(button('Export pending changes', banner('disk') as HTMLElement));
+  pushed(backend, 0, 6);
+  expect(document.activeElement).toBe(button('Reload', banner('disk') as HTMLElement));
+  button('Reload', banner('disk') as HTMLElement).click();
+  await until(() => banner('disk') === null, 'the end of the reload');
+  expect(document.activeElement).toBe($('viewport'));
+  // Who is elsewhere stays there.
+  changed();
+  $('query').focus();
+  await session.reload(session.active as FileTab);
+  expect([banner('disk'), document.activeElement]).toEqual([null, $('query')]);
+});
+
 it('a file that is gone', async () => {
   const { backend, session } = await openPage({ samples: [events, users] });
   const [first, second] = session.files as [FileTab, FileTab];

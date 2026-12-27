@@ -478,7 +478,8 @@ describe.each([
     expect(backend.requests('session.create').at(-1)).toMatchObject({ files: 'current', force: true });
   });
 
-  describe('switching asks once', () => {
+  // Each builds a page of its own: on a busy computer that takes its time.
+  describe('switching asks once', { timeout: 20_000 }, () => {
     const said = () => [...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent);
     const asked = () => [title(), said(), primary()?.textContent];
     /** Another tab changes a record of an open file. */
@@ -595,9 +596,10 @@ describe.each([
       expect(asked()).toEqual(['A file is being saved', [editing.stopSaveAndSwitch(file)], STOP]);
       enter();
       await until(() => shownName() === 'march import', 'the other session');
-      closePages();
+    });
 
-      // Save as writes a file without changes, too.
+    it('a save as without changes that runs', async () => {
+      const stepper = new Stepper();
       const as = await open({ ...three(), saving: { steps: 1, step: stepper } });
       const other = connect(as.backend.server);
       const { id, path } = as.session.files[0]?.info ?? { id: 0, path: '' };
@@ -623,25 +625,24 @@ describe.each([
       ]);
     });
 
-    it('a session that cannot be written has a code of its own', async () => {
-      const sentence = 'a.jsonl has pending changes, and the session cannot be written: No space.';
-      for (const [, ask, name] of ways) {
-        closePages();
-        const { backend } = await open(three());
-        backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
-          (op === 'session.open' || op === 'session.create') && !force
-            ? failure('unsaved', sentence)
-            : undefined;
-        await ask();
-        await until(() => title() === 'The session cannot be saved', 'the question');
-        expect(asked()).toEqual(['The session cannot be saved', [sentence], 'Switch anyway']);
-        enter();
-        await until(() => shownName() === name(), 'the other session');
-      }
-      // Also when the open files are kept, and after another question.
-      closePages();
+    const UNSAVED = 'a.jsonl has pending changes, and the session cannot be written: No space.';
+
+    it.each(ways)('%s, when the session cannot be written: a code of its own', async (_way, ask, name) => {
+      const { backend } = await open(three());
+      backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
+        (op === 'session.open' || op === 'session.create') && !force
+          ? failure('unsaved', UNSAVED)
+          : undefined;
+      await ask();
+      await until(() => title() === 'The session cannot be saved', 'the question');
+      expect(asked()).toEqual(['The session cannot be saved', [UNSAVED], 'Switch anyway']);
+      enter();
+      await until(() => shownName() === name(), 'the other session');
+    });
+
+    it('a session that cannot be written, when the open files are kept, after another question', async () => {
       const { backend, session } = await open();
-      let refusals = [failure('busy'), failure('unsaved', sentence)];
+      const refusals = [failure('busy'), failure('unsaved', UNSAVED)];
       backend.reply = ({ op }) => (op === 'session.create' ? refusals.shift() : undefined);
       await pick('Save as session…');
       type(input(), 'fresh');
@@ -651,7 +652,17 @@ describe.each([
       await until(() => title() === 'The session cannot be saved', 'the second question');
       enter();
       await until(() => session.saved?.name === 'fresh', 'the session');
-      refusals = [];
+    });
+
+    it('the sentence of the server is text, cleaned', async () => {
+      const { backend } = await open(three());
+      await changeIn(backend);
+      backend.reply = ({ op }) =>
+        op === 'session.open' ? failure('busy', '<img src=x>\u202e has pending changes') : undefined;
+      await pick('march import');
+      await until(() => title() === 'There are pending changes', 'the question');
+      expect(said()).toEqual(['<img src=x>\ufffd has pending changes']);
+      expect(dialog()?.querySelector('img')).toBeNull();
     });
   });
 

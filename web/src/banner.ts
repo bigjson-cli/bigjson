@@ -43,6 +43,7 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
     const now = JSON.stringify([active?.info.id, what, hasChanges, canSaveAs]);
     if (now === said) return;
     said = now;
+    const hadFocus = banner.contains(document.activeElement);
     banner.hidden = what !== 'changed' && what !== 'gone';
     if (banner.hidden || !active) {
       banner.replaceChildren();
@@ -60,6 +61,10 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
         ...(canSaveAs ? [action(pending.saveAs, () => saveAs(undefined, active))] : []),
       );
     }
+    if (!hadFocus) return;
+    const button = banner.querySelector('button');
+    if (button) button.focus();
+    else session.view.focus();
   }
 
   session.on('disk files changes connection', show);

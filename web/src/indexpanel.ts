@@ -373,7 +373,7 @@ export function mountIndexes(
       loss: 'rebuild',
       // One question: with pending changes it says also what becomes of them.
       ask(lost, _, yes) {
-        if (at !== key) return;
+        if (at !== key) return null;
         question = openDialog({
           title: lost?.title ?? `Rebuild the indexes of ${active.info.name}?`,
           body: h(
@@ -391,6 +391,7 @@ export function mountIndexes(
             question = null;
           },
         });
+        return question;
       },
       run(_, { revs, busy }) {
         if (at !== key) return;

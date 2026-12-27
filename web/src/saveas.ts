@@ -316,8 +316,11 @@ function lostOf(files: readonly FileTab[], loss: Loss): Lost | null {
 /** How the user is asked, and what happens then. */
 export interface Drop {
   loss: Loss;
-  /** Opens one dialog for all that is lost, or calls `yes` at once. `lost`: `null` without changes. */
-  ask(lost: Lost | null, files: readonly FileTab[], yes: () => void): void;
+  /**
+   * Opens one dialog for all that is lost, or calls `yes` at once and gives `null`. `lost`: `null`
+   * without changes.
+   */
+  ask(lost: Lost | null, files: readonly FileTab[], yes: () => void): Pick<Dialog, 'el' | 'close'> | null;
   /** Sends the request with what the user was asked about. */
   run(files: readonly FileTab[], asked: Asked): void;
 }
@@ -345,10 +348,18 @@ export async function dropChanges(
     for (const file of refused) await session.changes.list(file);
     await dropChanges(session, refused, drop, lost ? 0 : tries + 1);
   };
-  drop.ask(lost, open, () => {
+  const dialog = drop.ask(lost, open, () => {
     // Without `busy` the server's own sentence is told, so this comes to an end.
     const isStuck = !lost && tries >= TRIES;
     drop.run(open, { ...(lost && { revs }), ...(!isStuck && { busy: (some) => void busy(some) }) });
+  });
+  if (!dialog) return;
+  // Another tab, or the yes to an earlier question, can close what it is about.
+  const stop = session.on('files', () => {
+    const isOpen = dialog.el.isConnected;
+    if (isOpen && open.some((file) => session.files.includes(file))) return;
+    stop();
+    if (isOpen) dialog.close();
   });
 }
 
