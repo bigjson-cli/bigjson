@@ -916,3 +916,55 @@ it('a quoted name with a dot or brackets is one name', async () => {
     ['after', '.d: 7'],
   ]);
 });
+
+it('a sign that turns the text is replaced in the preview', async () => {
+  // The character itself in the record, not its escape.
+  const records = ['{"a":"x\u202ey","n":1}'];
+  const of = await page({ records, filter: 'n == 1' });
+  await of.open(bulkEdit.setField);
+  of.type('path', 'a');
+  of.type('value', '"z\u2066"');
+  await until(() => of.samples()[0]?.length === 2, 'the preview');
+  expect(of.samples()[0]).toEqual([
+    ['', '"x\ufffdy"'],
+    ['after', '"z\ufffd"'],
+  ]);
+});
+
+it('a new record is called so above its preview', async () => {
+  const of = await page();
+  const sample = (id: string) => ({ id, number: null, before: '1', after: null });
+  vi.spyOn(of.session.changes, 'preview').mockResolvedValue({
+    count: 2,
+    complete: true,
+    samples: [sample('+1'), sample('5')],
+  });
+  await of.open(bulkEdit.deleteMatches);
+  await until(() => of.samples().length === 2, 'the preview');
+  const titles = [...of.dialog().querySelectorAll('.bulk-sample')].map(
+    (one) => one.querySelector('span')?.textContent ?? null,
+  );
+  // A record with no number that is not new has no title.
+  expect(titles).toEqual([bulkEdit.sampleNew, null]);
+});
+
+it('a new name is taken letter by letter', async () => {
+  const of = await page();
+  await of.open(bulkEdit.renameField);
+  of.type('path', 'n');
+  of.type('to', '$&');
+  await until(() => of.samples()[0]?.length === 2, 'the preview');
+  expect(of.samples()[0]?.[1]).toEqual(['after', '$&: 0']);
+});
+
+it('the field names follow a profile that comes later', async () => {
+  const of = await page();
+  await of.open(bulkEdit.removeField);
+  const place = of.session.place as unknown as { profile: object };
+  place.profile = { ...place.profile, fields: [{ path: 'later', types: [] }] };
+  of.session.emit('profile');
+  const names = [...of.dialog().querySelectorAll('datalist option')].map(
+    (option) => (option as HTMLOptionElement).value,
+  );
+  expect(names).toEqual(['later']);
+});
