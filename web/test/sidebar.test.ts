@@ -4,8 +4,18 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
-import type { Field, ProfileGetAnswer, Suggestion, SuggestionGroup } from '../src/protocol/index.ts';
-import { until } from './backend.ts';
+import type { FileTab } from '../src/files.ts';
+import type {
+  Change,
+  Field,
+  Member,
+  ProfileGetAnswer,
+  Suggestion,
+  SuggestionGroup,
+} from '../src/protocol/index.ts';
+import * as pending from '../src/texts/pending.ts';
+import { type TestBackend, until } from './backend.ts';
+import { connect } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 
 const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
@@ -72,7 +82,7 @@ it('closing by keyboard', async () => {
   x.focus();
   expect(document.activeElement).toBe(x);
   x.click();
-  expect(close).toHaveBeenCalledExactlyOnceWith([session.files[0]]);
+  expect(close.mock.calls.map(([files]) => files)).toEqual([[session.files[0]]]);
   await until(() => session.files.length === 1);
   expect($('files').querySelectorAll('li')).toHaveLength(1);
   // The focus does not fall back to the start of the page.
@@ -211,6 +221,163 @@ it('standard input is closed only after a question', async () => {
   await until(() => session.files.length === 1);
 });
 
+/** So many changes are pending in a file, as an event says it. */
+const pushed = (backend: TestBackend, file: number, count: number, rev = count) =>
+  backend.push({ ev: 'changes.updated', file, count, rev, undoable: true, redoable: false, touched: [] });
+
+it('closing asks', async () => {
+  const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
+  const title = () => dialog()?.querySelector('h2')?.textContent;
+  const said = () =>
+    [...dialog().querySelectorAll('.dialog-body :is(p, li)')].map(({ textContent }) => textContent);
+  const choices = () => [...dialog().querySelectorAll('footer button')].map((one) => one.textContent);
+
+  // One file.
+  const { backend, session } = await openPage({ samples: many(5) });
+  pushed(backend, 1, 3);
+  button('Close Log-0.jsonl', $('files')).click();
+  expect(title()).toBe(pending.closeFile('Log-0.jsonl'));
+  expect(title()?.replace(/[\u2068\u2069]/g, '')).toBe('Close Log-0.jsonl?');
+  expect(said()).toEqual(['It has 3 pending changes. They will be lost.', 'The file on disk stays as it is']);
+  expect(choices()).toEqual(['Cancel', 'Close without saving']);
+  button('Cancel', dialog()).click();
+  expect([session.files.length, backend.count('file.close')]).toEqual([5, 0]);
+
+  // Several: one question for all, with the first three names.
+  const closeOthers = () => {
+    button('More', $('files').querySelectorAll('li')[4]).click();
+    inMenu('Close the others')?.click();
+  };
+  pushed(backend, 2, 1);
+  closeOthers();
+  expect(title()).toBe('Close 4 files?');
+  expect(said()).toEqual([
+    '4 pending changes in 2 files will be lost',
+    ...['Log-0.jsonl', 'Log-1.jsonl'],
+    'The files on disk stay as they are',
+  ]);
+  button('Cancel', dialog()).click();
+  pushed(backend, 3, 1);
+  pushed(backend, 4, 1_000);
+  closeOthers();
+  expect(said()).toEqual([
+    '1,005 pending changes in 4 files will be lost',
+    ...['Log-0.jsonl', 'Log-1.jsonl', 'Log-2.jsonl', 'and 1 more'],
+    'The files on disk stay as they are',
+  ]);
+  expect(document.querySelectorAll('dialog')).toHaveLength(1);
+  button('Close without saving', dialog()).click();
+  await until(() => session.files.length === 1, 'the end');
+  expect(backend.requests('file.close').map(({ drop }) => drop)).toEqual([3, 1, 1, 1_000]);
+  closePages();
+
+  // Piped data with changes: one question, not two.
+  const piped = await openPage({ samples: many(2) });
+  piped.backend.push({
+    ev: 'files.updated',
+    files: piped.session.files.map(({ info }, n) =>
+      n === 0 ? { ...info, name: 'stdin', input: 'ended' } : info,
+    ),
+  });
+  pushed(piped.backend, 1, 1);
+  button('Close stdin', $('files')).click();
+  expect(title()).toBe('Close stdin?');
+  expect(said()).toEqual([
+    'It has 1 pending change. It will be lost.',
+    'The copy of stdin is deleted. What was piped in cannot be opened again.',
+  ]);
+  button('Close and delete', dialog()).click();
+  await until(() => piped.session.files.length === 1, 'the end');
+  expect(document.querySelector('dialog')).toBeNull();
+  closePages();
+
+  // Indexes and changes. A name is text.
+  const bad = '<img src=x>\u202e.jsonl';
+  const samples = [{ ...events, dir: '/', name: bad }];
+  const saved = await openPage({ samples, sessions: [{ name: 'work', files: [`/${bad}`], state: 'open' }] });
+  const files = (more: object) =>
+    saved.backend.push({
+      ev: 'files.updated',
+      files: saved.session.files.map(({ info }) => ({ ...info, ...more })),
+    });
+  pushed(saved.backend, 1, 2);
+  button(`Close ${bad}`, $('files')).click();
+  expect(title()).toBe(pending.closeFile('<img src=x>\ufffd.jsonl'));
+  expect(dialog().querySelector('img')).toBeNull();
+  button('Cancel', dialog()).click();
+  files({ indexes: 3_000_000 });
+  button(`Close ${bad}`, $('files')).click();
+  expect(title()).toMatch(/^Take .* out of the session\?$/);
+  expect(said()).toEqual([
+    'It has 2 pending changes. They will be lost.',
+    'Its indexes (3.0 MB) are deleted. The file stays as it is.',
+  ]);
+});
+
+it('closing several files brings the one of before back', async () => {
+  const { backend, session } = await openPage({ samples: many(3) });
+  const [first, , third] = session.files;
+  const id = backend.server.file(1).root.record(0).id;
+  const other = connect(backend.server);
+  // This tab has not heard of the change yet.
+  backend.keepsBack = (message) => 'ev' in message && message.ev !== 'error';
+  const change: Change = { kind: 'delete', container: [], id };
+  await other.ask('change.add', { file: 1, change });
+  expect(session.active).toBe(first);
+  const closeOthers = () => {
+    button('More', $('files').querySelectorAll('li')[session.files.length - 1]).click();
+    inMenu('Close the others')?.click();
+  };
+  closeOthers();
+  const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
+  await until(() => dialog() !== null, 'the question');
+  // The second file had nothing to lose.
+  expect(session.files).toEqual([first, third]);
+  expect(session.active).toBe(first);
+  button('Cancel', dialog()).click();
+  expect(session.active).toBe(first);
+  backend.letIn();
+  other.transport.close();
+});
+
+it('who has gone to another file meanwhile stays there', async () => {
+  const { backend, session } = await openPage({ samples: many(21) });
+  const [zero, one] = session.files as [FileTab, FileTab];
+  const five = session.files[5] as FileTab;
+  session.activate(one);
+  find('log-1');
+  backend.reply = ({ op }) => (op === 'file.close' ? 'hold' : undefined);
+  $('close-listed').click();
+  // It is about to be closed, so another one is shown.
+  await until(() => session.active === zero, 'the other file');
+  session.activate(five);
+  const id = backend.server.file(2).root.record(0).id;
+  const { tell } = backend.server.pending.add(
+    backend.server.file(2),
+    { kind: 'delete', container: [], id },
+    null,
+  );
+  tell();
+  backend.release();
+  await until(() => document.querySelector('dialog') !== null, 'the question');
+  expect(session.active).toBe(five);
+});
+
+it('a file with changes has a dot', async () => {
+  const { backend, session } = await openPage({ samples: many(2) });
+  const dots = () =>
+    [...$('files').querySelectorAll<HTMLElement>('.changed')].map(({ hidden, title }) => !hidden && title);
+  expect(dots()).toEqual([false, false]);
+  pushed(backend, 2, 3);
+  expect(dots()).toEqual([false, 'Has pending changes']);
+  pushed(backend, 2, 0, 4);
+  expect(dots()).toEqual([false, false]);
+  pushed(backend, 2, 1, 5);
+  Object.assign(session.client.hello as object, { readOnly: true });
+  session.emit('files');
+  expect(dots()).toEqual([false, false]);
+});
+
 it("reopen from the file's menu", async () => {
   const { session } = await openPage({ samples: [events, orders] });
   const reload = vi.spyOn(session, 'reload').mockResolvedValue();
@@ -221,11 +388,11 @@ it("reopen from the file's menu", async () => {
   const [asJson] = menu(0);
   expect(asJson?.textContent).toBe('Reopen as JSON');
   asJson?.click();
-  expect(reload).toHaveBeenLastCalledWith(session.files[0], 'json');
+  expect(reload.mock.lastCall?.slice(0, 2)).toEqual([session.files[0], 'json']);
   const [asLines] = menu(1);
   expect(asLines?.textContent).toBe('Reopen as JSONL');
   asLines?.click();
-  expect(reload).toHaveBeenLastCalledWith(session.files[1], 'jsonl');
+  expect(reload.mock.lastCall?.slice(0, 2)).toEqual([session.files[1], 'jsonl']);
 });
 
 it('the field list', async () => {
@@ -489,6 +656,13 @@ it('a part of the fields is said', async () => {
   closePages();
   await withProfile(profile([field('a')]));
   await until(() => rows().length === 1, 'the fields');
+  expect($('fields').textContent).not.toContain('Only a part');
+  closePages();
+  // Of an object every key is listed, also when a record in it was too large to be read whole.
+  const members: Member[] = [{ key: 'orders', type: 'array', id: '0', children: null }];
+  await withProfile({ ...profile([]), members, partly: true });
+  await until(() => rows().length === 1, 'the keys');
+  expect(texts()).toEqual([['orders', 'arr', '']]);
   expect($('fields').textContent).not.toContain('Only a part');
 });
 

@@ -6,7 +6,9 @@ import { $, h, icon } from './dom.ts';
 import { formatBytes, formatCount, plural } from './format.ts';
 import { type MenuItem, openDialog, openMenu, toast } from './layers.ts';
 import type { SessionId, SessionInfo, SessionState } from './protocol/index.ts';
+import { sentence } from './saveas.ts';
 import type { Session } from './session.ts';
+import * as pending from './texts/pending.ts';
 
 /** A session's name has so many characters at most: design spec, section 14a. */
 const NAME_CHARS = 64;
@@ -98,33 +100,63 @@ function tellRefusal(session: Session, error: RequestError, name: string): void 
 }
 
 /**
- * Whether the server has said `busy` because the open session cannot be written, so that
- * leaving it loses something. Only its sentence tells.
+ * Whether the open session cannot be written, so that leaving it loses something. A server from
+ * before the code `unsaved` says `busy`, and only its sentence tells.
  */
-const isUnsaved = ({ message }: RequestError): boolean => message.includes(' cannot be saved: ');
+const isUnsaved = ({ code, message }: RequestError): boolean =>
+  code === 'unsaved' || (code === 'busy' && message.includes(' cannot be saved: '));
+
+/** Whether the server wants to know that the user has been asked: then `force` says yes. */
+const isQuestion = ({ code }: RequestError): boolean => code === 'busy' || code === 'unsaved';
+
+/**
+ * Whether changes are pending in any file. The events of other tabs can be on their way, and a
+ * question about something else would lose the changes. So where the page knows of none it asks.
+ */
+async function hasPendingChanges({ client, files, readOnly }: Session): Promise<boolean> {
+  if (readOnly) return false;
+  if (files.some(({ pending: { count } }) => count > 0)) return true;
+  for (const { info } of files) {
+    const listed = await client.request('change.list', { file: info.id }).catch(() => null);
+    if (listed && listed.changes.length > 0) return true;
+  }
+  return false;
+}
 
 /**
  * The question before something is lost or cut off: the server has said `busy`. When the
- * open session cannot be saved, the server's sentence says so. Else the page sees from its
- * files what it is: standard input that still arrives, or a copy of it that no session
- * has. Else it is an export.
+ * open session cannot be saved, or files have pending changes, the server's sentence says so.
+ * Else the page sees from its files what it is: standard input that still arrives, or a copy of
+ * it that no session has. Else it is an export. After a yes only the sentence tells what the next
+ * question is about.
  */
-function askBusy(session: Session, error: RequestError, go: () => void): void {
+async function askBusy(
+  session: Session,
+  error: RequestError,
+  go: () => void,
+  isAgain = false,
+): Promise<void> {
+  const isSaving = session.files.some(({ pending: { saving } }) => saving !== null);
+  const isPending = !isUnsaved(error) && (isSaving || (await hasPendingChanges(session)));
   const piped = session.files.filter(({ info }) => info.input !== undefined);
   const isArriving = piped.some(({ info }) => info.input === 'arriving');
   const isLost = !session.saved && piped.length > 0;
+  const ofPipe = [
+    'Opening another session ends the reading.',
+    ...(isLost ? ['What was piped in is deleted. It cannot be opened again.'] : []),
+  ];
+  const [aboutChanges, discard] = isAgain
+    ? [pending.switchAnywayTitle, pending.switchAnyway]
+    : isSaving
+      ? [pending.switchWhileSaving, pending.stopAndSwitch]
+      : [pending.switchWithChanges, pending.discardAndSwitch];
   const [title, texts, label] = isUnsaved(error)
-    ? ['The session cannot be saved', [error.message], 'Switch anyway']
-    : isArriving || isLost
-      ? [
-          'Standard input is open',
-          [
-            'Opening another session ends the reading.',
-            ...(isLost ? ['What was piped in is deleted. It cannot be opened again.'] : []),
-          ],
-          'Switch',
-        ]
-      : ['An export is running', ['Opening another session stops it.'], 'Stop it and switch'];
+    ? ['The session cannot be saved', [sentence(error.message)], 'Switch anyway']
+    : isPending
+      ? [aboutChanges, [sentence(error.message), ...(isArriving || isLost ? ofPipe : [])], discard]
+      : isArriving || isLost
+        ? ['Standard input is open', ofPipe, 'Switch']
+        : ['An export is running', ['Opening another session stops it.'], 'Stop it and switch'];
   openDialog({
     title,
     body: h('div.form', {}, ...texts.map((text) => h('p', {}, text))),
@@ -150,15 +182,19 @@ export async function switchTo(
   going.set(session, out);
   if (out.has(id)) return;
   out.add(id);
-  const error = await switchesOf(session).during(to?.name ?? null, () => session.openSession(id, force));
-  out.delete(id);
-  if (!error) {
-    // By force, the server leaves it also when it cannot be written.
-    if (!to && left) toast(`Left ${left.name}.${force ? '' : ' Everything in it is saved.'}`);
-    return;
+  try {
+    const open = () => session.openSession(id, force);
+    const error = await switchesOf(session).during(to?.name ?? null, open);
+    if (!error) {
+      // By force, the server leaves it also when it cannot be written.
+      if (!to && left) toast(`Left ${left.name}.${force ? '' : ' Everything in it is saved.'}`);
+    } else if (isQuestion(error)) {
+      // A yes is for the question that was asked. When something else would be lost, there is another.
+      await askBusy(session, error, () => void switchTo(session, to, true), force);
+    } else tellRefusal(session, error, to?.name ?? left?.name ?? '');
+  } finally {
+    out.delete(id);
   }
-  if (error.code === 'busy' && !force) askBusy(session, error, () => void switchTo(session, to, true));
-  else tellRefusal(session, error, to?.name ?? left?.name ?? '');
 }
 
 // ---------------------------------------------------------------------- dialogs
@@ -284,15 +320,17 @@ function askInstead(
 ): void {
   if (!dialog.el.isConnected) return;
   dialog.close();
-  askBusy(session, error, () => {
-    const create = () => session.createSession(name, files, true);
+  const create = () => session.createSession(name, files, true);
+  const go = async () => {
     // The page says what is being opened only when the files go.
-    const made =
-      files === 'none' ? switchesOf(session).during(name, create) : create().then(() => null, asError);
-    void made.then((failure) => {
-      if (failure) tellRefusal(session, failure, name);
-    });
-  });
+    const failure = await (files === 'none'
+      ? switchesOf(session).during(name, create)
+      : create().then(() => null, asError));
+    if (!failure) return;
+    if (isQuestion(failure)) await askBusy(session, failure, () => void go(), true);
+    else tellRefusal(session, failure, name);
+  };
+  void askBusy(session, error, () => void go());
 }
 
 function openSaveAs(session: Session): void {
@@ -324,11 +362,11 @@ function openSaveAs(session: Session): void {
         });
     },
     explain(error) {
-      if (error.code !== 'busy' || force) return field.explain(error);
       if (isUnsaved(error)) {
         askInstead(session, form.dialog, error, field.input.value.trim(), 'current');
         return null;
       }
+      if (error.code !== 'busy' || force) return field.explain(error);
       force = true;
       question.textContent = PIPE_QUESTION;
       question.hidden = false;
@@ -386,8 +424,9 @@ function openNewSession(session: Session): void {
         });
     },
     explain(error) {
-      if (error.code !== 'busy' || (sent === 'current' && force)) return field.explain(error);
+      if (!isQuestion(error)) return field.explain(error);
       if (sent === 'current' && !isUnsaved(error)) {
+        if (force) return field.explain(error);
         // Who has closed the dialog is asked nothing.
         if (!form.dialog.el.isConnected) return null;
         force = true;

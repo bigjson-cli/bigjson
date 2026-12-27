@@ -9,6 +9,7 @@ import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.
 import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { numberText, renderLine } from './render.ts';
+import { reloadFile } from './saveas.ts';
 import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
@@ -673,7 +674,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         void session.copyValue(line.id, line.path, 'value');
         break;
       case 'reopen':
-        if (place) void session.reload(place.file, 'jsonl');
+        if (place) reloadFile(session, place.file, 'jsonl');
     }
   }
 

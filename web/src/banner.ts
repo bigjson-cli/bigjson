@@ -3,10 +3,14 @@
 import type { ClientState } from './client.ts';
 import { $, icon } from './dom.ts';
 import { h, openDialog, say } from './doors.ts';
+import type { FileTab } from './files.ts';
 import type { FileId, MendHow } from './protocol/index.ts';
+import { reloadFile, shownName } from './saveas.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
 import * as banners from './texts/banners.ts';
+import * as common from './texts/common.ts';
+import * as pending from './texts/pending.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
 export const START_COMMAND = 'npx bigjson'; // not a text: a command, the same in every language
@@ -14,8 +18,9 @@ export const START_COMMAND = 'npx bigjson'; // not a text: a command, the same i
 /** A file that goes on growing is told once in so many milliseconds. */
 const GROWTH_PAUSE = 10_000;
 
-export function mountBanners(session: Session, _saveAs: (reason?: string) => void): void {
-  mountDiskBanner(session);
+export function mountBanners(session: Session, saveAs: (reason?: string, file?: FileTab) => void): void {
+  mountDiskBanner(session, saveAs);
+  mountLateBanner(session);
   mountSinceBanner(session);
   mountHeldBanner(session);
   mountConnectionBanner(session);
@@ -23,28 +28,46 @@ export function mountBanners(session: Session, _saveAs: (reason?: string) => voi
 }
 
 /** The file on screen is not what is on disk any more. */
-function mountDiskBanner(session: Session): void {
+function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: FileTab) => void): void {
   const banner = h('div.banner.disk', { role: 'alert', hidden: true });
   $('viewport').before(banner);
+  const action = (label: Text, onclick: () => void) => h('button.btn', { type: 'button', onclick }, label);
+  /** What the banner says. While a save runs or changes come, it stays as it is, with its focus. */
+  let said = '';
 
   function show(): void {
-    const { active } = session;
+    const { active, readOnly } = session;
     const what = active?.disk?.what;
+    const hasChanges = !readOnly && (active?.pending.count ?? 0) > 0;
+    const canSaveAs = !readOnly && (active?.disk?.canSaveAs ?? false);
+    const now = JSON.stringify([active?.info.id, what, hasChanges, canSaveAs]);
+    if (now === said) return;
+    said = now;
+    const hadFocus = banner.contains(document.activeElement);
     banner.hidden = what !== 'changed' && what !== 'gone';
-    if (banner.hidden || !active) banner.replaceChildren();
-    else if (what === 'changed') {
-      const reload = h(
-        'button.btn',
-        { type: 'button', onclick: () => session.reload(active) },
-        banners.reload,
+    if (banner.hidden || !active) {
+      banner.replaceChildren();
+    } else if (what === 'changed') {
+      banner.replaceChildren(
+        h('span', {}, hasChanges ? pending.cannotBeApplied : banners.changed),
+        ...(hasChanges
+          ? [action(pending.exportChanges, () => void session.changes.exportChanges(active))]
+          : []),
+        action(banners.reload, () => reloadFile(session, active)),
       );
-      banner.replaceChildren(h('span', {}, banners.changed), reload);
     } else {
-      banner.replaceChildren(h('span', {}, banners.deleted));
+      banner.replaceChildren(
+        h('span', {}, banners.deleted),
+        ...(canSaveAs ? [action(pending.saveAs, () => saveAs(undefined, active))] : []),
+      );
     }
+    if (!hadFocus) return;
+    const button = banner.querySelector('button');
+    if (button) button.focus();
+    else session.view.focus();
   }
 
-  session.on('disk files', show);
+  session.on('disk files changes connection', show);
   session.client.on('file.changed', ({ file, what, added }) => {
     // None is new when a half-written last line was completed: that goes without a word.
     if (what === 'grown' && added !== 0) grew(file, added ?? Number.NaN);
@@ -74,6 +97,36 @@ function mountDiskBanner(session: Session): void {
       if (more !== 0 && more !== undefined) grew(id, more);
     }, GROWTH_PAUSE);
   }
+}
+
+/** Another program goes on writing to the file as it was before the last save. */
+function mountLateBanner(session: Session): void {
+  const text = h('span');
+  const close = h('button.btn', { type: 'button', onclick: hide }, common.close);
+  const banner = h('div.banner.late', { role: 'alert', hidden: true }, text, close);
+  $('viewport').before(banner);
+  /** The files whose banner was closed. It comes again after another save. */
+  const closed = new Set<FileTab>();
+  /** The file that it speaks of. */
+  let of: FileTab | null = null;
+
+  function hide(): void {
+    if (session.active) closed.add(session.active);
+    update();
+    session.view.focus();
+  }
+
+  function update(): void {
+    const { active } = session;
+    for (const file of closed) if (!file.isLate) closed.delete(file);
+    const late = active?.isLate && !closed.has(active) ? active : null;
+    // It is said when it comes, and not again with each event.
+    if (late && late !== of) say(text, pending.lateChanges(shownName(late.info.name)));
+    of = late;
+    banner.hidden = !late;
+  }
+
+  session.on('changes files', update);
 }
 
 /**
