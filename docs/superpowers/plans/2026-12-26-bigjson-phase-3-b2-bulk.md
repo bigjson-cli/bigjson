@@ -25,6 +25,7 @@
 
 - **The text of a bulk set** is one for all records. One with a line end in it is written compact, on one line; any other stays as typed, without the white space around it. The demo server does the same.
 - **What is too large.** Set, remove and rename leave a record alone that is above 64 MiB as single changes have left it, or as earlier bulk changes have, one that would be above 64 MiB afterwards, and one in which more than 1,000,000 places would change. Delete works on all.
+- **Too many records in one record.** Bulk changes over a list that lies in a record are worked out together with those over that record, in memory. So with more than 1,000,000 records in such lists, set, remove and rename leave the record around them alone. When these came first, a bulk change over the list that would be too much is refused with `TooLarge`.
 - **An empty set** makes no change: `is_changed` is `false`.
 - **A set is kept as it was given**, but for a delete the records that are marked deleted already are left out: they cannot be deleted twice, and `deleted` counts each once.
 - **The only value of a document can be deleted.** What is left is a file without a value: the white space around it stays. The same goes for the only line of a file of lines. The user has asked for it, and undo is there until Save.
@@ -50,6 +51,8 @@ The tests of the plan by their names: `a_bulk_change_applies_to_its_set`, `the_t
 | `a_text_is_put_in_as_it_was_typed` | spaces, line ends | as typed; on one line |
 | `a_record_around_a_list_is_read_once` | 2,000 items, four threads | one reading |
 | `a_record_with_a_million_places`, `a_list_with_a_million_changed_items`, `a_member_among_a_million_deleted_ones_is_renamed`, `a_look_ends_at_the_limit` | 1,000,000 places in one record, and one more | changed; left alone, or `TooLarge` for the record around |
+| `a_million_items_in_a_changed_record` | a bulk change over the record around such a list, before and after the one over the list | worked out; with one more left alone, or `TooLarge` |
+| `a_record_above_the_limit_is_left_alone`, `a_set_has_its_positions` (`bulk.rs`) | a record of 64 MiB, and one byte more; sets made of positions | changed, left alone; the numbers of the chunks |
 | `a_list_in_a_large_record_is_changed`, `a_large_record_costs_little` | bulk changes over a record above 64 MiB and over a list in it | only the list; little is read and kept |
 | `a_record_whose_end_is_not_known_shows_bulk_changes` | the index is still in the record | the change shows |
 | the limit of the list (in `the_list_has_a_limit` of b1) | a bulk change as number 100,001 | `NoRoom` |
@@ -64,6 +67,8 @@ The tests of the plan by their names: `a_bulk_change_applies_to_its_set`, `the_t
 |---|---|---|
 | `edits_know_what_was_seen` | a single change, one under a bulk change; the bytes change before the save | `Seen` for the first; `Changed` for both |
 | `edits_can_be_stopped` | cancel, and a drop, while threads work | `Cancelled`; no thread is left |
+| `threads_do_not_run_ahead` | a writer that is slower than the threads | at most two chunks for each thread are read ahead |
+| `a_writer_that_waits_can_be_stopped` | the threads wait for the disk; cancel | `Cancelled` while they still wait |
 | `the_size_after_a_save` | single changes; bulk changes | exact; about right |
 | `the_only_value_can_be_deleted` | `7`; one line | white space; nothing |
 | `edits_of_short_lines_need_little_memory` | 3,000,000 lines `{}` | at most 64 MiB, measured |
