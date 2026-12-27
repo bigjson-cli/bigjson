@@ -339,8 +339,9 @@ fn growth_during_a_walk_to_the_changes() {
 /// Two passes have the same chunks, and the cells of the marks grow in one of them.
 #[test]
 fn marks_get_coarser_in_one_pass_alone() {
-    let all = 8 * 2_100;
-    let file = lines(numbered(2_100, |number| number < 16_000));
+    // So many that they do not fit without those of the chunks that both have.
+    let all = 8 * 2_150;
+    let file = lines(numbered(2_150, |number| number < 16_376));
     file.index(&Cancel::new()).expect("it reads");
     let mut world = World::new(&dynamic(&file));
     let passes = Passes::new();
@@ -350,10 +351,10 @@ fn marks_get_coarser_in_one_pass_alone() {
     let before = wait_until_done(&first);
     let second = follow(
         &first,
-        &world.act((16_000..all).map(|number| set(number, true))),
+        &world.act((16_376..all).map(|number| set(number, true))),
     );
     let count = wait_until_done(&second);
-    assert_eq!((before.matched, count.matched), (16_000, all as u64));
+    assert_eq!((before.matched, count.matched), (16_376, all as u64));
     assert_eq!(count.density.iter().sum::<u64>(), all as u64);
     assert_eq!(first.count().density, before.density);
     assert_sound(&passes);
@@ -363,7 +364,7 @@ fn marks_get_coarser_in_one_pass_alone() {
         spots.sum::<usize>()
     });
     let spots: Vec<usize> = spots.collect();
-    assert_eq!(spots[0], 16_000);
+    assert_eq!(spots[0], 16_376);
     assert!(spots[1] <= super::density::SPOTS_MAX, "{spots:?}");
 }
 
