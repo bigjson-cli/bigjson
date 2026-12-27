@@ -14,8 +14,8 @@ use crate::limits::{
 };
 use crate::overlay::changes::bulk::{Bulk, Stands};
 use crate::overlay::changes::join::{
-    Difference, Fate, Fresh, Gap, GapKey, Gone, Joined, List, Mapped, New, Part, Piece, Side, Slot,
-    SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in, which_at,
+    Difference, Fate, Fresh, Gap, GapKey, Gone, Joined, List, Mapped, Names, New, Part, Piece,
+    Side, Slot, SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in, which_at,
 };
 use crate::overlay::changes::read::{
     Level, Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, read,
@@ -163,10 +163,10 @@ impl Reach {
 }
 
 /// A member that is renamed.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Member {
-    pub object: Which,
-    pub value: Which,
+    pub object: Names,
+    pub value: Names,
 }
 
 /// What a change does, so that it can be done again.
@@ -176,7 +176,7 @@ pub(super) enum Does {
         /// The way to the value when the change was made. It is only shown: the change stays
         /// with its value, wherever that is by now.
         path: Box<[PathStep]>,
-        which: Which,
+        which: Names,
         /// As it is spaced in its place.
         text: Arc<[u8]>,
     },
@@ -320,15 +320,20 @@ struct Text {
 
 impl Text {
     /// The value that starts at `at` in the text as it looks now.
-    fn which(&self, at: u64) -> Option<Which> {
+    fn which(&self, at: u64) -> Option<Names> {
         if let Some(own) = &self.own {
             return which_at(&own.parts, at);
         }
         Mapped::new(self.base, &self.pieces).which(at)
     }
 
-    /// Where a value starts in the text as it looks now. `None`: it is not there.
-    fn place(&self, which: Which) -> Option<u64> {
+    /// Where a value starts in the text as it looks now, by the newest of its names that is
+    /// still there. `None`: it is not there.
+    fn place(&self, names: &Names) -> Option<u64> {
+        names.iter().find_map(|which| self.place_of(*which))
+    }
+
+    fn place_of(&self, which: Which) -> Option<u64> {
         if let Some(own) = &self.own {
             return place_of(&own.parts, own.text.len() as u64, which);
         }
@@ -371,7 +376,7 @@ struct Edited {
     text: Arc<[u8]>,
     before: Box<str>,
     /// The value that is another one now.
-    which: Which,
+    which: Names,
     member: Option<Member>,
 }
 
@@ -736,7 +741,7 @@ impl<'a> Maker<'a> {
                 edited.map(|edited| {
                     let does = Does::Set {
                         path: path.as_slice().into(),
-                        which: edited.which,
+                        which: Arc::clone(&edited.which),
                         text: Arc::clone(&edited.text),
                     };
                     let after = cut_bytes(&edited.text);
@@ -758,7 +763,7 @@ impl<'a> Maker<'a> {
                 edited.map(|edited| {
                     let does = Does::Rename {
                         path: path.as_slice().into(),
-                        which: edited.member,
+                        which: edited.member.clone(),
                         to: to.as_str().into(),
                     };
                     // What a member on the screen may be called depends on the whole object.
@@ -780,7 +785,7 @@ impl<'a> Maker<'a> {
                     seen: gone.as_ref().and_then(|gone| gone.seen.clone()),
                     text: Arc::default(),
                     before: Box::default(),
-                    which: Which::File(0),
+                    which: Names::default(),
                     member: None,
                 };
                 Some(made(reach, Does::Delete { gone }, edited, Box::default()))
@@ -801,7 +806,7 @@ impl<'a> Maker<'a> {
     }
 
     /// Where a value is now that a change has found when it was made.
-    fn place(text: &Text, which: Which) -> Result<u64, Refused> {
+    fn place(text: &Text, which: &Names) -> Result<u64, Refused> {
         // Nobody reads this: the change rests.
         text.place(which).ok_or_else(|| no_record(String::new()))
     }
@@ -810,7 +815,7 @@ impl<'a> Maker<'a> {
         &self,
         at: &Place,
         target: &Target,
-        which: Which,
+        which: &Names,
         text: &Arc<[u8]>,
     ) -> Result<Option<Edited>, Refused> {
         let now = self.text_of(at, target)?;
@@ -891,7 +896,7 @@ impl<'a> Maker<'a> {
             text: Arc::clone(&new),
         }];
         let which = text.which(value_now.start);
-        let which = which.unwrap_or(Which::File(text.base.start));
+        let which = which.unwrap_or_else(|| [Which::File(text.base.start)].into());
         let before = match &old {
             Some(old) => cut_bytes(old),
             None => cut_bytes(&read(
@@ -900,7 +905,7 @@ impl<'a> Maker<'a> {
                 self.cancel,
             )?),
         };
-        let brought = Part::whole(self.seq, Some(which));
+        let brought = Part::whole(self.seq, Some(Arc::clone(&which)));
         let (difference, seen) = self.join(list_of(at), target, text, (&edits, brought))?;
         Ok(Some(Edited {
             difference,
@@ -964,8 +969,8 @@ impl<'a> Maker<'a> {
         to: &str,
     ) -> Result<Option<Edited>, Refused> {
         let text = self.text_of(at, target)?;
-        let value = Self::place(&text, member.value)?;
-        let mut owner = text.place(member.object);
+        let value = Self::place(&text, &member.value)?;
+        let mut owner = text.place(&member.object);
         let mut name = match owner {
             Some(owner) => name_before(&text.now, owner, value, self.cancel)?,
             None => None,
@@ -1035,7 +1040,7 @@ impl<'a> Maker<'a> {
             seen,
             text: new,
             before: cut(from),
-            which: Which::File(0),
+            which: Names::default(),
             member,
         }))
     }
@@ -1584,13 +1589,13 @@ impl<'a> Maker<'a> {
         }
         let edited = match (&change.does, &change.target) {
             (Does::Set { which, text, .. }, Some(target)) => {
-                self.set_again(&change.at, target, *which, text)?
+                self.set_again(&change.at, target, which, text)?
             }
             (Does::Replace { text }, Some(target)) => {
                 self.replace(&change.at, target, Input::Spaced(text))?
             }
             (Does::Rename { which, to, .. }, Some(target)) => match which {
-                Some(member) => self.rename_again(&change.at, target, *member, to)?,
+                Some(member) => self.rename_again(&change.at, target, member.clone(), to)?,
                 None => self.rename_record(&change.at, target, to)?,
             },
             (Does::Delete { gone }, Some(target)) => {

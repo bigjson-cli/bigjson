@@ -988,6 +988,154 @@ fn a_bulk_change_in_a_list_that_goes_earlier_rests() {
     assert_eq!(open.seen(&list), [deleted("1")]);
 }
 
+/// Makes the first change of a line and what `more` adds, takes the first one back, and gives
+/// the text that is saved.
+fn without_the_first(text: &str, more: impl Fn(&mut Opened, &Place) -> u64) -> String {
+    let mut open = lines(&format!("{text}\n"));
+    let root = open.root();
+    let first = more(&mut open, &root);
+    open.revert(first);
+    open.saved().trim_end().to_owned()
+}
+
+/// A value has a name of its own and one for each change that has put its text there. An edit
+/// stays with it, whichever of them are left when an earlier change is taken back. Here the
+/// value replaced another one, and then it is a new member.
+#[test]
+fn an_edit_stays_with_a_value_that_gets_new() {
+    let saved = without_the_first("{\"cost\":1}", |open, root| {
+        let first = open.bulk(root, &[0], set_all("price", "0"));
+        open.bulk(root, &[0], set_all("price", "1"));
+        open.change(root, 0, set(&[key("price")], "5"));
+        first
+    });
+    assert_eq!(saved, "{\"cost\":1,\"price\":5}");
+}
+
+/// It was a new member, and then it takes the place of a value.
+#[test]
+fn an_edit_stays_with_a_value_that_was_new() {
+    let saved = without_the_first("{\"price\":1}", |open, root| {
+        let first = open.bulk(root, &[0], remove_all("price"));
+        open.bulk(root, &[0], set_all("price", "0"));
+        open.change(root, 0, set(&[key("price")], "5"));
+        open.change(root, 0, set(&[key("price")], "6"));
+        first
+    });
+    assert_eq!(saved, "{\"price\":6}");
+}
+
+/// The value whose place it took is there again, under another name.
+#[test]
+fn an_edit_stays_when_the_old_value_is_back() {
+    for is_bulk in [false, true] {
+        let saved = without_the_first("{\"cost\":1}", |open, root| {
+            let first = if is_bulk {
+                open.bulk(root, &[0], rename_all("cost", "price"))
+            } else {
+                open.change(root, 0, rename(&[key("cost")], "price"))
+            };
+            open.bulk(root, &[0], set_all("price", "0"));
+            open.change(root, 0, set(&[key("price")], "5"));
+            first
+        });
+        assert_eq!(saved, "{\"cost\":1,\"price\":5}");
+    }
+}
+
+/// An edit that goes elsewhere takes the one after it along.
+#[test]
+fn an_edit_stays_with_the_one_before_it() {
+    let mut open = lines("{\"a\":1}\n");
+    let root = open.root();
+    let renamed = open.change(&root, 0, rename(&[key("a")], "b"));
+    let brought = open.bulk(&root, &[0], set_all("b", "0"));
+    open.change(&root, 0, set(&[key("b")], "2"));
+    open.revert(renamed);
+    assert_eq!(open.saved(), "{\"a\":1,\"b\":2}\n");
+    open.change(&root, 0, set(&[key("b")], "3"));
+    open.revert(brought);
+    assert_eq!(open.saved(), "{\"a\":3}\n");
+}
+
+/// The same inside of what a bulk change has brought into an object that has several names: any
+/// of them can be the one that is left.
+#[test]
+fn an_edit_stays_inside_of_what_was_brought() {
+    let inside = [key("p"), key("q"), key("v")];
+    for goes in [0, 1] {
+        let saved = without_the_first("{\"c\":1}", |open, root| {
+            let both = ["{\"q\":0}", "{\"q\": 0, \"r\": 0}"];
+            let both = both.map(|text| open.bulk(root, &[0], set_all("p", text)));
+            open.bulk(root, &[0], set_all("p.q", "{\"v\":1}"));
+            open.change(root, 0, set(&inside, "5"));
+            open.change(root, 0, rename(&inside, "w"));
+            both[goes]
+        });
+        let left = ["{\"q\": {\"w\":5}, \"r\": 0}", "{\"q\":{\"w\":5}}"][goes];
+        assert_eq!(saved, format!("{{\"c\":1,\"p\":{left}}}"));
+    }
+}
+
+/// And when the object had taken the place of one that is somewhere else then.
+#[test]
+fn an_edit_stays_inside_when_the_old_object_is_back() {
+    let saved = without_the_first("{\"b\":{\"w\":1}}", |open, root| {
+        let first = open.change(root, 0, rename(&[key("b")], "a"));
+        open.bulk(root, &[0], set_all("a", "{}"));
+        open.bulk(root, &[0], set_all("a.v", "{\"x\":1}"));
+        open.change(root, 0, set(&[key("a"), key("v"), key("x")], "5"));
+        first
+    });
+    assert_eq!(saved, "{\"b\":{\"w\":1},\"a\":{\"v\":{\"x\":5}}}");
+}
+
+/// A single change on top of a bulk change makes that what the bulk change has made is there for
+/// good. What this takes the place of was seen before: when another program has changed those
+/// bytes meanwhile, it is said, and not hidden behind the new ones.
+#[test]
+fn a_change_on_top_does_not_hide_what_others_did() {
+    let far = " ".repeat(3_000);
+    let text = format!("{{\"a\":1,{far}\"b\":2}}\n");
+    let bytes = Counting::new(text.into_bytes());
+    let mut open = lines_of(Arc::clone(&bytes) as _);
+    let root = open.root();
+    open.change(&root, 0, set_one("a", "5"));
+    open.bulk(&root, &[0], set_all("a", "6"));
+    bytes.bytes.lock().expect("no thread has failed")[5] = b'7';
+    let refused = open.add(&root, Some(RecordId::File(0)), set_one("b", "3"));
+    assert_eq!(code(refused), ErrorCode::Changed);
+    bytes.bytes.lock().expect("no thread has failed")[5] = b'1';
+    open.change(&root, 0, set_one("b", "3"));
+    assert_eq!(open.saved(), format!("{{\"a\":6,{far}\"b\":3}}\n"));
+}
+
+/// A member that came, and that was changed, and that a bulk change takes out again: the record
+/// is what it was, and has no mark.
+#[test]
+fn a_record_that_is_itself_again_has_no_mark() {
+    let mut open = lines("{\"a\":1}\n");
+    let root = open.root();
+    open.bulk(&root, &[0], set_all("b", "2"));
+    open.change(&root, 0, set_one("b", "3"));
+    assert_eq!(open.seen(&root), [edited("{\"a\":1,\"b\":3}")]);
+    open.bulk(&root, &[0], remove_all("b"));
+    assert_eq!(open.seen(&root), [untouched("{\"a\":1}")]);
+}
+
+/// Two bulk changes over the same items are not twice as many items.
+#[test]
+fn items_with_two_bulk_changes_count_once() {
+    let mut open = document(&many_items(CURRENT_SPLICES_MAX * 3 / 5));
+    let (root, inner) = (open.root(), open.inside(1, &[]));
+    for text in ["2", "3"] {
+        open.try_bulk(&inner, every(&inner, 1), set_all("a", text))
+            .expect("made");
+    }
+    open.bulk(&root, &[0], set_all("", "4"));
+    assert_eq!(open.saved(), "[4]");
+}
+
 /// Nothing in a list that is gone has a way to it, whatever took the list away.
 #[test]
 fn a_list_that_is_gone_has_no_ways() {

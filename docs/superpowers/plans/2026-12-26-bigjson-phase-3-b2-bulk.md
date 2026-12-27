@@ -12,6 +12,7 @@
 - **Settling.** For a part of the file (a record, a chunk) the bulk changes that touch it are worked out, in the order of `seq`, into a state of its own that only holds this part. Everything of b1 that reads a state reads that one, so there is one way to look at a record.
 - **Fixing.** A single change inside of a record that a bulk change has in its set comes on top of it. Then the settled entries of this record become entries of the list's state, and a mark (`Fixed`) says up to which `seq` that was done. A bulk change with a lower `seq` is not worked out there again.
 - **Who brought which bytes.** A bulk change brings one text to many places, so the number of the change and the offset in its text do not name a value. The part also carries the *anchor*: a hash of the identity of the object that got the member, or of the value that was replaced. So a later change finds its value after a revert, wherever it is by then.
+- **All names of a value.** A value that takes the place of another one goes on being that one, and is also that of each change that has put its text there. A change keeps all these names, and is made again on the value with the newest one that is left. So it stays with its value when an earlier change is taken back and the text is a new member, or in another place. There are at most 32: the newest, and that of the beginning.
 - **Revert** works out anew the parts of the file in which the reverted change can be noticed: records of the set that later single changes lie in, and what they overlap with. Each part is made anew on its own, so the cost is that of these parts.
 - **A member that is taken out** by a bulk change is a deleted record for the container it lies in, whoever looks: so one rule says which comma goes with it. A member that is added is only text behind the last one, with its comma, and no record of the container before Save.
 - **`edits`** goes through the file in its order. Chunks in which a bulk change has records are settled ahead by the threads; the rest comes from the sets. Which commas or line ends go is decided in one place, in order, so it does not matter where a chunk ends.
@@ -58,6 +59,10 @@ The tests of the plan by their names: `a_bulk_change_applies_to_its_set`, `the_t
 | `so_many_records_are_named` | `touched_since` at its limit, and one below | named; `None`, without a read |
 | `a_change_behind_an_earlier_bulk_change_comes_back` | a change that rests, and the revert of what hides it | it is there again |
 | `a_doubled_name_that_comes_back_is_renamed`, `deleted_records_count_once`, `a_rename_stays_with_its_member`, `what_comes_and_goes_is_not_marked`, `a_bulk_change_in_a_deleted_list_rests`, `a_bulk_change_in_a_list_that_goes_earlier_rests` | what the random model has found, mostly after a revert | as if the list of changes was played from its start |
+| six tests `an_edit_stays_...` | an edit on a value, or inside of one, that a bulk change has brought; an earlier change is taken back | the edit is on that value |
+| `a_value_has_so_many_names` (`join.rs`) | 1,000 bulk changes on one value | 32 names; the first of all is there |
+| `a_change_on_top_does_not_hide_what_others_did` | the bytes under a bulk change are others when a single change comes on top | `Changed` |
+| `a_record_that_is_itself_again_has_no_mark`, `items_with_two_bulk_changes_count_once` | a member that came and went; two bulk changes over 600,000 items in a record | no mark; worked out |
 | `a_record_whose_end_is_not_known_shows_bulk_changes` | the index is still in the record | the change shows |
 | the limit of the list (in `the_list_has_a_limit` of b1) | a bulk change as number 100,001 | `NoRoom` |
 

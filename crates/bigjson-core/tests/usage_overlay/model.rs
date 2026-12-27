@@ -33,16 +33,18 @@ impl Chance {
 }
 
 /// Which value it is, whatever the way to it: the text that brought it, 0 for the file or the
-/// number of a change, and its place among the values there. A value that takes the place of
-/// another one goes on being that one.
+/// number of a change, and its place among the values there.
 pub type Which = (u64, u64);
+
+/// All that a value is called, the newest first. One that takes the place of another one goes on
+/// being that one. It is also that of the change that has put it there: without the other one it
+/// is still there, as a new member or in the place of a third one.
+pub type Names = Vec<Which>;
 
 /// A value, or a line that is none.
 #[derive(Clone, Debug)]
 pub struct Node {
-    pub which: Which,
-    /// The same value by the bulk change that has put it in the place of another one.
-    also: Option<Which>,
+    pub names: Names,
     /// Where it starts in the file. `None`: it came with a change.
     pub start: Option<u64>,
     /// What stands before it in a line, and behind it.
@@ -306,8 +308,7 @@ impl Node {
             return Self::read(text, Some(base), 0);
         }
         Self {
-            which: (0, base),
-            also: None,
+            names: vec![(0, base)],
             start: Some(base),
             beside: Default::default(),
             body: Body::Plain(text.to_owned()),
@@ -336,7 +337,13 @@ impl Node {
     }
 
     fn is(&self, which: Which) -> bool {
-        self.which == which || self.also == Some(which)
+        self.names.contains(&which)
+    }
+
+    /// The first of these names that a value here has.
+    fn name_here(&mut self, names: &[Which]) -> Option<Which> {
+        let mut names = names.iter().copied();
+        names.find(|which| self.find(*which).is_some())
     }
 
     /// The value itself, if it is there.
@@ -433,8 +440,7 @@ impl Reader<'_> {
         let is_object = self.text[self.at..].starts_with('{');
         if !is_object && !self.text[self.at..].starts_with('[') {
             return Node {
-                which,
-                also: None,
+                names: vec![which],
                 start,
                 beside: Default::default(),
                 body: Body::Plain(self.plain()),
@@ -473,8 +479,7 @@ impl Reader<'_> {
         };
         self.at += 1;
         Node {
-            which,
-            also: None,
+            names: vec![which],
             start,
             beside: Default::default(),
             body: Body::List(Children {
@@ -524,7 +529,7 @@ pub enum Act {
 #[derive(Clone, Debug)]
 pub struct Change {
     /// The value that a path led to when the change was made.
-    pub which: Option<Which>,
+    pub which: Option<Names>,
     pub seq: u64,
     pub list: List,
     pub record: Option<Id>,
@@ -679,7 +684,7 @@ impl Model {
     }
 
     /// Makes a change, or says why not. The answer is the value to which its path leads.
-    pub fn make(&mut self, change: &Change, how: How) -> Result<Option<Which>, Not> {
+    pub fn make(&mut self, change: &Change, how: How) -> Result<Option<Names>, Not> {
         let is_reverted = how == How::Reverted;
         let has_lines = change.list.is_none() && self.has_lines;
         let is_deleted = self.list(change.list).ok_or(Not::ListGone)?.1;
@@ -762,7 +767,7 @@ impl Model {
         place: usize,
         change: &Change,
         how: How,
-    ) -> Result<Option<Which>, Not> {
+    ) -> Result<Option<Names>, Not> {
         if list.all[place].state == State::Deleted {
             return Err(Not::Deleted);
         }
@@ -783,18 +788,18 @@ impl Model {
             }
             // What stands beside the value in its line stays, and it goes on being that value.
             let beside = std::mem::take(&mut node.beside);
-            let which = node.which;
+            let names = std::mem::take(&mut node.names);
             *node = Node::read(text, None, change.seq);
-            node.which = which;
+            node.names.extend(names.iter().copied());
             if is_valid {
                 node.beside = beside;
             }
-            Ok(Some(which))
+            Ok(Some(names))
         };
         // The value that is changed, or the member whose name is.
         let mut value = |path: &[PathStep]| {
             if how == How::Again {
-                return change.which.ok_or(Not::NoRecord);
+                return change.which.clone().ok_or(Not::NoRecord);
             }
             if path.is_empty() {
                 return Err(Not::NoRecord);
@@ -802,21 +807,23 @@ impl Model {
             if !is_valid {
                 return Err(Not::Broken);
             }
-            Ok(child.node.follow(path).ok_or(Not::NoRecord)?.which)
+            Ok(child.node.follow(path).ok_or(Not::NoRecord)?.names.clone())
         };
         match &change.doing {
             Doing::Set(path, text) => {
-                let which = value(path)?;
+                let names = value(path)?;
+                let which = child.node.name_here(&names).ok_or(Not::NoRecord)?;
                 put(child.node.find(which).ok_or(Not::NoRecord)?, text, true)
             }
             Doing::Rename(path, to) => {
-                let which = value(path)?;
+                let names = value(path)?;
+                let which = child.node.name_here(&names).ok_or(Not::NoRecord)?;
                 let owner = child.node.owner_of(which).ok_or(Not::NoRecord)?;
                 let mut all = owner.all.iter();
                 let from = all.find(|child| child.is_shown() && child.node.is(which));
                 let from = from.and_then(Child::name).ok_or(Not::NoRecord)?;
                 rename(owner, &from, to)?;
-                Ok(Some(which))
+                Ok(Some(names))
             }
             Doing::Replace(text) => put(&mut child.node, text, is_valid),
             _ => {
@@ -831,7 +838,8 @@ impl Model {
 }
 
 /// The number of a value in a text that a bulk change has put in many places: `owner` is the
-/// object that got it as a member, or else the value whose place it took.
+/// object that got it as a member, or else the value whose place it took. It has one for each
+/// name of that.
 fn number_of(owner: Which, count: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
     (owner, count).hash(&mut hasher);
@@ -859,9 +867,11 @@ impl Child {
 
 impl Node {
     /// The text of a bulk change as a value.
-    fn brought(text: &str, seq: u64, owner: Which) -> Self {
-        fn number(node: &mut Node, owner: Which) {
-            node.which.1 = number_of(owner, node.which.1);
+    fn brought(text: &str, seq: u64, owner: &[Which]) -> Self {
+        fn number(node: &mut Node, owner: &[Which]) {
+            let (seq, count) = node.names[0];
+            let called = |owner: &Which| (seq, number_of(*owner, count));
+            node.names = owner.iter().map(called).collect();
             for child in node.children_mut().into_iter().flat_map(|one| &mut one.all) {
                 number(&mut child.node, owner);
             }
@@ -871,22 +881,22 @@ impl Node {
         node
     }
 
-    fn replace(&mut self, text: &str, seq: u64, owner: Which) {
+    fn replace(&mut self, text: &str, seq: u64, owner: &[Which]) {
         if is_same_but_for_space(self.text().as_bytes(), text.as_bytes()) {
             return;
         }
-        let (which, beside) = (self.which, std::mem::take(&mut self.beside));
+        let beside = std::mem::take(&mut self.beside);
+        let names = std::mem::take(&mut self.names);
         *self = Self::brought(text, seq, owner);
-        self.also = Some(self.which);
-        self.which = which;
+        self.names.extend(names);
         self.beside = beside;
     }
 
     fn act(&mut self, path: &[FieldStep], act: &Act, seq: u64) {
-        let which = self.which;
+        let names = self.names.clone();
         let Some((step, rest)) = path.split_first() else {
             if let Act::Set(_, text) = act {
-                self.replace(text, seq, which);
+                self.replace(text, seq, &names);
             }
             return;
         };
@@ -898,7 +908,7 @@ impl Node {
                 return;
             }
             if rest.is_empty() {
-                children.act(name, act, seq, which);
+                children.act(name, act, seq, &names);
                 return;
             }
             let mut shown = children.all.iter_mut().filter(|child| child.is_shown());
@@ -933,7 +943,7 @@ impl Node {
 
 impl Children {
     /// To the members with a name. `owner` is the object itself.
-    fn act(&mut self, name: &str, act: &Act, seq: u64, owner: Which) {
+    fn act(&mut self, name: &str, act: &Act, seq: u64, owner: &[Which]) {
         let has =
             |child: &Child, name: &str| child.is_shown() && child.name().as_deref() == Some(name);
         match act {

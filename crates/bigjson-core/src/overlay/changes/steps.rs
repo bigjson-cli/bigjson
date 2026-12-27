@@ -16,10 +16,11 @@ use crate::overlay::changes::bulk::{
     self, Bulk, MadeBulk, NewBulk, Stands, on_new_records, record_around,
 };
 use crate::overlay::changes::join::{
-    Difference, Fixed, Gap, Gone, Group, List, New, Part, Put, SlotSwap, State, Swap, Which, turned,
+    Brought, Difference, Fixed, Gap, Gone, Group, List, Names, New, Part, Put, SlotSwap, State,
+    Swap, turned,
 };
 use crate::overlay::changes::settle::{Swaps, difference};
-use crate::overlay::changes::single::{Change, Does, Maker, Reach, Tail, Target};
+use crate::overlay::changes::single::{Change, Does, Maker, Member, Reach, Tail, Target};
 use crate::overlay::changes::{
     ALLOCATED_BYTES, Action, Applied, NewChange, Overlay, Place, Refused,
 };
@@ -971,10 +972,18 @@ fn path_bytes(path: &ContainerPath) -> u64 {
     }
 }
 
+fn names_bytes(names: &Names) -> u64 {
+    allocated(size_of_val(&**names))
+}
+
 fn change_bytes(change: &Change) -> u64 {
     let own = match &change.does {
+        // The names of the value are those that its new text has, too.
         Does::Set { path, text, .. } => steps_bytes(path) + allocated(text.len()),
-        Does::Rename { path, to, .. } => steps_bytes(path) + allocated(to.len()),
+        Does::Rename { path, which, to } => {
+            let of = |member: &Member| names_bytes(&member.object) + names_bytes(&member.value);
+            steps_bytes(path) + which.as_ref().map_or(0, of) + allocated(to.len())
+        }
         Does::Replace { text } => allocated(text.len()),
         Does::Insert { text, gap, .. } => {
             let beside = [Some(&gap.comma), Some(&gap.space), gap.lead.as_ref()];
@@ -1016,8 +1025,15 @@ fn difference_bytes(difference: &Difference, shared: &HashSet<*const u8>) -> u64
     // The value that a text took the place of is shared by all texts that hold a part of it.
     let parts = |parts: &[Part], seq: u64| {
         let own = parts.iter().filter(|part| part.seq == seq);
-        let replaced = own.filter(|part| part.replaced.is_some()).count() as u64;
-        allocated(size_of_val(parts)) + replaced * allocated(size_of::<Which>())
+        let brought = own.filter_map(|part| part.brought.as_ref());
+        let brought = brought.filter(|one| known.borrow_mut().insert(Arc::as_ptr(one).cast()));
+        let brought = brought.map(|one| {
+            let names = one.replaced.as_ref();
+            allocated(size_of::<Brought>())
+                + allocated(size_of_val(&*one.anchors))
+                + names.map_or(0, names_bytes)
+        });
+        allocated(size_of_val(parts)) + brought.sum::<u64>()
     };
     let refs = |out: usize, put: usize| {
         allocated(out * size_of::<usize>()) + allocated(put * size_of::<usize>())
@@ -1059,6 +1075,7 @@ mod tests {
     use crate::limits::SEEN_MAX_BYTES;
     use crate::overlay::Seen;
     use crate::overlay::changes::join::Slot;
+    use crate::overlay::changes::join::Which;
 
     #[test]
     fn a_change_remembers_its_place() {
@@ -1183,6 +1200,27 @@ mod tests {
         let more = 999 * size_of::<Part>() as u64;
         assert_eq!(of_put(1_000) - of_put(1), more);
         assert_eq!(of_new(1_000) - of_new(1), more);
+        // The names of a value count, too, and once for all parts of its text.
+        let of_names = |count: usize, pieces: usize| {
+            let names: Names = vec![Which::File(0); count].into();
+            let part = Part::of_bulk(1, &names, Some(Arc::clone(&names)));
+            let put = Put {
+                span: Span::new(0, 1),
+                text: Arc::clone(&text),
+                parts: vec![part; pieces].into(),
+                seq: 1,
+                seen: None,
+                tail: None,
+            };
+            let mut difference = Difference::default();
+            if let Difference::Parts { puts, .. } = &mut difference {
+                puts.put = [Arc::new(put)].into();
+            }
+            difference_bytes(&difference, &HashSet::new())
+        };
+        let more = 9 * (size_of::<Which>() + size_of::<u64>()) as u64;
+        assert_eq!(of_names(10, 1) - of_names(1, 1), more);
+        assert_eq!(of_names(10, 5) - of_names(1, 5), more);
         // One text in many places counts once.
         let put = |at: u64| {
             Arc::new(Put {

@@ -28,7 +28,7 @@ use crate::span::Span;
 pub(super) type List = Option<u64>;
 
 /// Which value it is, whatever the way to it is by now: where its first byte came from. A
-/// value that takes the place of another one goes on being that one.
+/// value that takes the place of another one goes on being that one: see [`Names`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Which {
     /// It starts there in the file.
@@ -53,6 +53,37 @@ impl Which {
     }
 }
 
+/// All that a value is called, the newest first. The last one is that of its own beginning. Each
+/// change that puts its text there gives it one more. When an earlier change is taken back, that
+/// text can be somewhere else, or be a new member and take the place of nothing. It is still that
+/// value: so a later change belongs to it by the newest name that is left.
+pub(super) type Names = Arc<[Which]>;
+
+/// A value can be changed very often, but it keeps not more names: the newest ones, and that of
+/// its beginning. The one before is among them, and leads to those before that. In the text of a
+/// bulk change each value has one name for each of those of the object around that text.
+const NAMES_MAX: usize = 32;
+
+/// So many of them: the newest ones, and the last.
+fn some_of<T>(mut all: impl ExactSizeIterator<Item = T>, most: usize) -> Vec<T> {
+    if all.len() <= most {
+        return all.collect();
+    }
+    let mut some: Vec<T> = all.by_ref().take(most - 1).collect();
+    some.extend(all.last());
+    some
+}
+
+/// To what a change has brought its text.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Brought {
+    /// See [`Which::Text`]: one for each name of the object that got the text as a member, or
+    /// else of the value whose place it took. None for a single change.
+    pub anchors: Box<[u64]>,
+    /// The names of the value whose place it took.
+    pub replaced: Option<Names>,
+}
+
 /// A run of bytes in a new text that came with one change. A text with many edits has very
 /// many of them, so they are small.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,22 +93,52 @@ pub(super) struct Part {
     pub seq: u64,
     /// Where it starts in the text of that change.
     pub from: u64,
-    /// See [`Which::Text`].
-    pub anchor: u64,
-    /// The value that the text of the change took the place of, if this is its beginning.
-    pub replaced: Option<Arc<Which>>,
+    /// One for all parts of a text.
+    pub brought: Option<Arc<Brought>>,
 }
 
 impl Part {
     /// The text of a change as it brought it.
-    pub fn whole(seq: u64, replaced: Option<Which>) -> Self {
+    pub fn whole(seq: u64, replaced: Option<Names>) -> Self {
+        let brought = replaced.map(|names| Brought {
+            anchors: Box::default(),
+            replaced: Some(names),
+        });
         Self {
             start: 0,
             seq,
             from: 0,
-            anchor: 0,
-            replaced: replaced.map(Arc::new),
+            brought: brought.map(Arc::new),
         }
+    }
+
+    /// The same for a bulk change. `around` are the names of the object, or of the value.
+    pub fn of_bulk(seq: u64, around: &Names, replaced: Option<Names>) -> Self {
+        let anchors = some_of(around.iter(), NAMES_MAX);
+        let brought = Brought {
+            anchors: anchors.into_iter().map(|which| which.anchor()).collect(),
+            replaced,
+        };
+        Self {
+            brought: Some(Arc::new(brought)),
+            ..Self::whole(seq, None)
+        }
+    }
+
+    fn anchors(&self) -> &[u64] {
+        match &self.brought {
+            Some(brought) if !brought.anchors.is_empty() => &brought.anchors,
+            _ => &[0],
+        }
+    }
+
+    /// The names of the value whose place it took, if this is its beginning.
+    fn replaced(&self) -> Option<&Names> {
+        self.brought
+            .as_ref()?
+            .replaced
+            .as_ref()
+            .filter(|_| self.from == 0)
     }
 }
 
@@ -85,34 +146,35 @@ impl Part {
 pub(super) type Sourced = (Arc<[u8]>, Box<[Part]>);
 
 /// The value that starts at `at` in a text of these parts.
-pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Which> {
+pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Names> {
     let index = parts
         .partition_point(|part| part.start <= at)
         .checked_sub(1)?;
     let part = &parts[index];
     let inside = at - part.start;
-    Some(match &part.replaced {
-        Some(which) if inside == 0 => **which,
-        _ => Which::Text {
-            seq: part.seq,
-            at: part.from + inside,
-            anchor: part.anchor,
-        },
-    })
+    let replaced = part.replaced().filter(|_| inside == 0);
+    let own = part.anchors().iter().map(|anchor| Which::Text {
+        seq: part.seq,
+        at: part.from + inside,
+        anchor: *anchor,
+    });
+    let older = replaced.into_iter().flat_map(|names| names.iter().copied());
+    let all: Vec<Which> = own.chain(older).collect();
+    Some(some_of(all.into_iter(), NAMES_MAX).into())
 }
 
-/// Where a value starts in a text of these parts, which has so many bytes.
+/// Where the value with this name starts in a text of these parts, which has so many bytes.
 pub(super) fn place_of(parts: &[Part], size: u64, which: Which) -> Option<u64> {
     let ends = parts.iter().skip(1).map(|next| next.start).chain([size]);
     parts.iter().zip(ends).find_map(|(part, end)| {
-        if part.replaced.as_deref() == Some(&which) {
+        if part.replaced().is_some_and(|names| names.contains(&which)) {
             return Some(part.start);
         }
         let Which::Text { seq, at, anchor } = which else {
             return None;
         };
         let inside = at.checked_sub(part.from)?;
-        let is_it = (part.seq, part.anchor) == (seq, anchor);
+        let is_it = part.seq == seq && part.anchors().contains(&anchor);
         (is_it && inside < end - part.start).then_some(part.start + inside)
     })
 }
@@ -158,8 +220,7 @@ impl Pieced {
                 start: start + (part.start + cut - span.start),
                 seq: part.seq,
                 from: part.from + cut,
-                anchor: part.anchor,
-                replaced: part.replaced.clone().filter(|_| cut == 0),
+                brought: part.brought.clone(),
             });
         }
         self.text.extend_from_slice(&text[span.range()]);
@@ -1403,9 +1464,9 @@ impl<'p> Mapped<'p> {
     }
 
     /// The value that starts at `at`.
-    pub fn which(&self, at: u64) -> Option<Which> {
+    pub fn which(&self, at: u64) -> Option<Names> {
         let (piece, text) = match self.place(at) {
-            Ok(place) => return Some(Which::File(place)),
+            Ok(place) => return Some([Which::File(place)].into()),
             Err(found) => found,
         };
         let inside = at - text.start;
@@ -1483,8 +1544,8 @@ mod tests {
             let start = next(file.len() as u64 + 1);
             let base = Span::new(start, start + next(file.len() as u64 - start + 1));
             // Each byte with its origin.
-            let of_file: Vec<(u8, Which)> = (base.start..base.end)
-                .map(|at| (file[at as usize], Which::File(at)))
+            let of_file: Vec<(u8, Vec<Which>)> = (base.start..base.end)
+                .map(|at| (file[at as usize], vec![Which::File(at)]))
                 .collect();
             let mut plain = of_file.clone();
             let mut state = State::default();
@@ -1516,8 +1577,11 @@ mod tests {
                 };
                 // As a bulk change does it, whose texts are told apart by their anchors.
                 let brought = |edit: &Splice| Part {
-                    anchor: edit.span.start,
-                    ..Part::whole(step + 1, Some(first))
+                    brought: Some(Arc::new(Brought {
+                        anchors: [edit.span.start].into(),
+                        replaced: Some([first].into()),
+                    })),
+                    ..Part::whole(step + 1, None)
                 };
                 let fresh = edits
                     .iter()
@@ -1540,7 +1604,7 @@ mod tests {
                             at,
                             anchor: splice.span.start,
                         };
-                        (*byte, if at == 0 { first } else { own })
+                        (*byte, if at == 0 { vec![own, first] } else { vec![own] })
                     });
                     (splice.span, bytes.collect())
                 };
@@ -1557,11 +1621,11 @@ mod tests {
                     let parts = &piece.put.as_ref().expect("no record goes or comes").parts;
                     let size = text.len() as u64;
                     let bytes = (0..size).map(|at| {
-                        let which = which_at(parts, at).expect("a part holds it");
+                        let names = which_at(parts, at).expect("a part holds it");
                         // The same text can be there more than once, and then it is the first.
-                        let place = place_of(parts, size, which).expect("it is there");
-                        assert_eq!(which_at(parts, place), Some(which));
-                        (text[at as usize], which)
+                        let place = place_of(parts, size, names[0]).expect("it is there");
+                        assert_eq!(which_at(parts, place).as_ref(), Some(&names));
+                        (text[at as usize], names.to_vec())
                     });
                     let span = Span::new(span.start - start, span.end - start);
                     (span, bytes.collect())
@@ -1571,5 +1635,31 @@ mod tests {
             }
         }
         assert!(met > 400, "edits meet each other too seldom: {met}");
+    }
+
+    /// However many bulk changes have put a text in place of one value, it has so many names:
+    /// the newest, and that of its own beginning.
+    #[test]
+    fn a_value_has_so_many_names() {
+        let own: Names = [Which::File(7)].into();
+        let mut names = Arc::clone(&own);
+        for seq in 1..=1_000 {
+            let part = Part::of_bulk(seq, &own, Some(Arc::clone(&names)));
+            names = which_at(&[part], 0).expect("a value");
+            let count = usize::try_from(seq).expect("it is small") + 1;
+            assert_eq!(names.len(), count.min(NAMES_MAX));
+            assert_eq!(names.last(), Some(&Which::File(7)));
+            assert!(matches!(names[0], Which::Text { seq: newest, .. } if newest == seq));
+        }
+        // What is brought into it has a name for each of these, up to its own limit.
+        let part = Part::of_bulk(2_000, &names, None);
+        let inside = which_at(&[part], 3).expect("a value");
+        assert_eq!(inside.len(), NAMES_MAX);
+        let last = Which::Text {
+            seq: 2_000,
+            at: 3,
+            anchor: Which::File(7).anchor(),
+        };
+        assert_eq!(inside.last(), Some(&last));
     }
 }

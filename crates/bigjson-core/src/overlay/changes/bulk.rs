@@ -17,7 +17,7 @@ use crate::limits::{
     TESTED_RECORD_MAX_BYTES,
 };
 use crate::overlay::changes::join::{
-    Difference, Fresh, List, New, Part, Slot, SlotSwap, State, Swap, Which, edited, which_at,
+    Difference, Fresh, List, Names, New, Part, Slot, SlotSwap, State, Swap, edited, which_at,
 };
 use crate::overlay::changes::settle::is_crowded;
 use crate::overlay::changes::single::Maker;
@@ -206,7 +206,7 @@ impl Bulk {
         &self,
         record: &[u8],
         splices: Vec<Splice>,
-        which: impl Fn(u64) -> Option<Which>,
+        which: impl Fn(u64) -> Option<Names>,
     ) -> Result<Vec<Fresh>, Error> {
         let Action::Set { path, .. } = &self.action else {
             // Nobody asks for a name.
@@ -229,11 +229,11 @@ impl Bulk {
             } else {
                 Some(of(splice.span.start)?)
             };
-            let anchor = owner.or(replaced).ok_or(Error::Fault)?.anchor();
+            let around = owner.as_ref().or(replaced.as_ref()).ok_or(Error::Fault)?;
+            let whole = Part::of_bulk(self.seq, around, replaced.clone());
             let part = |start: usize| Part {
                 start: start as u64,
-                anchor,
-                ..Part::whole(self.seq, replaced)
+                ..whole.clone()
             };
             let parts = if is_added {
                 // The name stands before the value, and white space can stand behind it.
