@@ -7,7 +7,7 @@ use tokio::sync::Notify;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::STACK_BYTES;
-use bigjson_core::container::Container;
+use bigjson_core::container::{Container, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::limits::PASS_SPARE_CORES;
 use bigjson_core::pass::{Filtered, News, Passes, RecordTest};
@@ -92,6 +92,12 @@ impl PassThreads {
             *started += 1;
         }
         Ok(())
+    }
+
+    /// See [`Passes::walk`]: what the profile holds, so that it shares the room of the
+    /// filters.
+    pub fn walk<'a>(&'a self, cancel: &'a Cancel) -> Walk<'a> {
+        self.passes.walk(cancel)
     }
 
     /// To be called after the lines of a file have grown.

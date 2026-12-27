@@ -2,9 +2,9 @@
 //! containers").
 
 use super::number::Number;
-use super::{Member, SeenType};
+use super::{Member, SeenType, read_text};
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction, End, Place, Query, Record};
+use crate::container::{Container, Direction, End, Place, Query, Record, Walk};
 use crate::doc;
 use crate::error::Error;
 use crate::limits::{KIB, LISTED_MEMBERS_MAX, ONE_LINE_MAX_BYTES, TESTED_RECORD_MAX_BYTES};
@@ -20,8 +20,9 @@ const PIECE_BYTES: u64 = 256 * KIB;
 /// found them. `None` when there are more than [`LISTED_MEMBERS_MAX`].
 pub(super) fn members(
     container: &dyn Container,
-    cancel: &Cancel,
+    how: Walk<'_>,
 ) -> Result<Option<Vec<Member>>, Error> {
+    let cancel = how.cancel;
     if container.progress().records > LISTED_MEMBERS_MAX as u64 {
         return Ok(None);
     }
@@ -38,7 +39,7 @@ pub(super) fn members(
             return Ok(None);
         }
         for record in &found.records {
-            members.push(member(container, record, cancel)?);
+            members.push(member(container, record, how)?);
         }
         let Some(last) = found.records.last().filter(|_| found.end == End::More) else {
             return Ok(Some(members));
@@ -48,7 +49,7 @@ pub(super) fn members(
     }
 }
 
-fn member(container: &dyn Container, record: &Record, cancel: &Cancel) -> Result<Member, Error> {
+fn member(container: &dyn Container, record: &Record, how: Walk<'_>) -> Result<Member, Error> {
     let bytes = container.bytes();
     let name = match record.key {
         // A very long name is cut, as in the row of the record.
@@ -66,11 +67,11 @@ fn member(container: &dyn Container, record: &Record, cancel: &Cancel) -> Result
         b'[' => SeenType::Array,
         b't' | b'f' => SeenType::Boolean,
         b'n' => SeenType::Null,
-        _ => number_type(&*bytes, record.text())?,
+        _ => number_type(&*bytes, record.text(), how)?,
     };
     let children = match (seen, record.text()) {
         (SeenType::Object | SeenType::Array, Some(text)) => {
-            Some(count_children(&*bytes, text, cancel)?)
+            Some(count_children(&*bytes, text, how.cancel)?)
         }
         _ => None,
     };
@@ -84,12 +85,14 @@ fn member(container: &dyn Container, record: &Record, cancel: &Cancel) -> Result
 
 /// `Number` also for a number whose end is not known, or that is too long to
 /// be read.
-fn number_type(bytes: &dyn ReadAt, text: Option<Span>) -> Result<SeenType, Error> {
+fn number_type(bytes: &dyn ReadAt, text: Option<Span>, how: Walk<'_>) -> Result<SeenType, Error> {
     let Some(text) = text.filter(|text| text.len() <= TESTED_RECORD_MAX_BYTES) else {
         return Ok(SeenType::Number);
     };
-    let text = bytes.read_span(text)?;
-    let whole = std::str::from_utf8(&text).is_ok_and(|text| Number::written(text.trim()).whole);
+    let (mut own, mut held) = (Vec::new(), how.hold_for(text.len())?);
+    let memory = held.memory(&mut own, text.range().len());
+    read_text(bytes, text, memory, how.cancel)?;
+    let whole = std::str::from_utf8(memory).is_ok_and(|text| Number::written(text.trim()).whole);
     Ok(if whole {
         SeenType::Integer
     } else {
