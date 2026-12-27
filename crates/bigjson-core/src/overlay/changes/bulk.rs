@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Direction, Place as At, Query, Record, Walk};
+use crate::container::{
+    Chunk, Container, Direction, LongRecords, Place as At, Query, Record, Walk,
+};
 use crate::error::Error;
 use crate::limits::{
     BULK_CHANGES_MAX, CHANGE_TEXT_MAX_BYTES, CURRENT_SPLICES_MAX, PENDING_MAX_BYTES,
@@ -162,6 +164,7 @@ impl Bulk {
         let how = Walk {
             cancel,
             alone: &alone,
+            long: &LongRecords::default(),
         };
         let mut position = u32::MAX;
         container.walk(chunk, how, &mut |walked| {

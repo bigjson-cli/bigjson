@@ -13,10 +13,10 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Walk};
+use crate::container::{Chunk, Container, LongRecords, Walk};
 use crate::error::Error;
 use crate::kind::FileKind;
-use crate::limits::{MIB, TESTED_ALONE_ABOVE_BYTES};
+use crate::limits::{CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, MIB};
 use crate::overlay::changes::bulk::{Bulk, Stands, positions, record_around, size_with};
 use crate::overlay::changes::join::{
     Event, Gap, Gone, Group, List, Piece, Runs, Side, State, span_holds,
@@ -35,6 +35,12 @@ const CHUNKS_AHEAD: usize = 2;
 
 /// What all chunks together may take that the writer has not come to yet, about.
 const AHEAD_MAX_BYTES: u64 = 32 * MIB;
+
+/// A walk can have a place among the long records while a record of this size is in memory: it
+/// takes it for one that may be longer until its line end was read. Over lines it keeps the
+/// place until it ends, so that line must be the last one of its chunk.
+const MAY_BE_LONG_BYTES: u64 = LONG_RECORD_ABOVE_BYTES;
+const _: () = assert!(CHUNK_BYTES <= MAY_BE_LONG_BYTES);
 
 /// So many records are handed on at once.
 const BATCH_RECORDS: usize = 1_024;
@@ -460,7 +466,7 @@ impl Work {
     fn run(
         &self,
         task: &Task,
-        alone: &Mutex<()>,
+        (alone, long): (&Mutex<()>, &LongRecords),
         cancel: &Cancel,
         give: &mut dyn FnMut(Changed, bool) -> Result<(), Error>,
     ) -> Result<(), Error> {
@@ -483,7 +489,11 @@ impl Work {
                 return give(changed, true);
             }
         };
-        let how = Walk { cancel, alone };
+        let how = Walk {
+            cancel,
+            alone,
+            long,
+        };
         let list = run[0].list;
         run[0].at.container.walk(chunk, how, &mut |walked| {
             let record = &walked.record;
@@ -529,8 +539,10 @@ impl Work {
                 text: of.text,
                 what,
             };
-            // While a large record is in memory no other thread may wait for this one.
-            give(changed, of.text.len() <= TESTED_ALONE_ABOVE_BYTES)
+            // While a long record is in memory this thread can have the place that the one
+            // before the writer waits for. So it must not wait for the writer.
+            let is_short = record.bytes().is_some_and(|bytes| bytes < MAY_BE_LONG_BYTES);
+            give(changed, is_short)
         })?;
         Ok(())
     }
@@ -634,6 +646,8 @@ struct Shared {
     moved: Condvar,
     /// So that only one large record is in memory at a time.
     alone: Mutex<()>,
+    /// And only a few long ones, whatever the number of threads.
+    long: LongRecords,
     cancel: Cancel,
     /// What one task may have ready before it waits for the writer.
     most_bytes: u64,
@@ -694,6 +708,7 @@ impl Shared {
 
     /// Takes one task after the other.
     fn work(&self, work: &Work) {
+        let _awake = self.long.stay_awake();
         loop {
             let mut queue = self.queue();
             let task = loop {
@@ -729,7 +744,12 @@ impl Shared {
             bytes = 0;
             self.give(task, std::mem::take(&mut batch), may_wait)
         };
-        work.run(&self.tasks[task], &self.alone, &self.cancel, &mut give)?;
+        work.run(
+            &self.tasks[task],
+            (&self.alone, &self.long),
+            &self.cancel,
+            &mut give,
+        )?;
         self.give(task, batch, true)
     }
 }
@@ -757,6 +777,7 @@ impl Ahead {
             queue: Mutex::default(),
             moved: Condvar::new(),
             alone: Mutex::new(()),
+            long: LongRecords::default(),
             cancel: Cancel::new(),
             most_bytes: AHEAD_MAX_BYTES / most_ahead as u64,
             most_ahead,
@@ -810,11 +831,15 @@ impl Ahead {
             return Ok(None);
         };
         let mut all = Vec::new();
-        self.work
-            .run(task, &self.shared.alone, cancel, &mut |changed, _| {
+        self.work.run(
+            task,
+            (&self.shared.alone, &self.shared.long),
+            cancel,
+            &mut |changed, _| {
                 all.push(changed);
                 Ok(())
-            })?;
+            },
+        )?;
         Ok(Some(all))
     }
 

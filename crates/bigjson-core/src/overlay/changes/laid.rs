@@ -228,6 +228,7 @@ impl Holders {
         let how = Walk {
             cancel,
             alone: &alone,
+            long: &LongRecords::default(),
         };
         self.container.walk(chunk, how, &mut |walked| {
             let stands = Stands::InChunk(chunk.span.start, walked.position);

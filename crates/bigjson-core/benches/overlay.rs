@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Chunk, Container, Direction, Place as At, Query, Record, Walk};
+use bigjson_core::container::{
+    Chunk, Container, Direction, LongRecords, Place as At, Query, Record, Walk,
+};
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::FileKind;
 use bigjson_core::overlay::changes::{Action, Applied, Changes, NewChange, Overlay, Place, Step};
@@ -163,6 +165,7 @@ fn untouched() {
         let how = Walk {
             cancel: &Cancel::new(),
             alone: &std::sync::Mutex::new(()),
+            long: &LongRecords::default(),
         };
         let container = &open.root.container;
         container

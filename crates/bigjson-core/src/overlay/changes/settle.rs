@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction, End, Place as At, Query, Record, Walk};
+use crate::container::{Container, Direction, End, LongRecords, Place as At, Query, Record, Walk};
 use crate::error::Error;
 use crate::kind::FileKind;
 use crate::limits::{CURRENT_SPLICES_MAX, TESTED_RECORD_MAX_BYTES};
@@ -450,6 +450,9 @@ impl<'a> Settling<'a> {
             return Ok(());
         };
         let container = &first.at.container;
+        // Not those of whoever is at work with the record around: it can hold them.
+        let (alone, long) = (Mutex::new(()), LongRecords::default());
+        let _awake = long.stay_awake();
         let from = container.chunk_at(within.start).unwrap_or(0);
         for index in from..container.chunks().known {
             let Some(chunk) = container.chunk(index) else {
@@ -462,10 +465,10 @@ impl<'a> Settling<'a> {
                 continue;
             }
             self.go_on()?;
-            let alone = Mutex::new(());
             let how = Walk {
                 cancel: self.cancel,
                 alone: &alone,
+                long: &long,
             };
             let mut is_over = false;
             let walked = container.walk(&chunk, how, &mut |walked| {

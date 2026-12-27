@@ -829,16 +829,18 @@ fn a_million_items_in_a_changed_record() {
 
         // What came later does not count: without the first one there is room for the second.
         assert!(open.undo());
-        let half = every(&inner, 2);
         let first = open.try_bulk(&inner, every(&inner, 1), set_all("a", "2"));
         open.bulk(&root, &[0], set_all("[0].b", "4"));
-        let third = open.try_bulk(&inner, half, set_all("c", "5"));
+        let third = open.try_bulk(&inner, every(&inner, 1), set_all("c", "5"));
         third.expect("the one before it does nothing");
-        assert!(open.saved().starts_with("[[{\"a\":2,\"c\":5},{\"a\":2},"));
+        assert!(
+            open.saved()
+                .starts_with("[[{\"a\":2,\"c\":5},{\"a\":2,\"c\":5},")
+        );
         open.revert(first.expect("made").seq.expect("it is one"));
         assert!(
             open.saved()
-                .starts_with("[[{\"a\":1,\"b\":4,\"c\":5},{\"a\":1},")
+                .starts_with("[[{\"a\":1,\"b\":4,\"c\":5},{\"a\":1,\"c\":5},")
         );
     }
 }
@@ -1614,6 +1616,85 @@ fn threads_do_not_run_ahead() {
         assert!(read <= most, "{read} at edit {taken}, and not {most}");
     }
     assert!(taken >= 12, "{taken}");
+}
+
+/// Only a few long records are in memory at a time. A thread that has one of these places does
+/// not wait for the writer: that can wait for one who needs the place.
+#[test]
+fn long_records_do_not_stop_the_edits() {
+    /// The first long line can only be read when so many others were read to their end.
+    struct FirstIsLast {
+        bytes: Vec<u8>,
+        period: u64,
+        ends: Mutex<u64>,
+        moved: std::sync::Condvar,
+        cancel: Cancel,
+    }
+    impl ReadAt for FirstIsLast {
+        fn size(&self) -> u64 {
+            self.bytes.len() as u64
+        }
+
+        fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+            if std::thread::current().name() == Some("edits") {
+                let mut ends = self.ends.lock().expect("no thread has failed");
+                let end = offset + buffer.len() as u64;
+                if offset >= self.period && end / self.period > offset / self.period {
+                    *ends += 1;
+                    self.moved.notify_all();
+                }
+                let step = std::time::Duration::from_millis(20);
+                while offset < self.period && *ends < PLACES && !self.cancel.is_cancelled() {
+                    let waited = self.moved.wait_timeout(ends, step);
+                    ends = waited.expect("no thread has failed").0;
+                }
+            }
+            self.bytes.read_at(offset, buffer)
+        }
+    }
+    const PLACES: u64 = bigjson_core::limits::LONG_RECORDS_AT_ONCE as u64;
+    const THREADS: usize = 6;
+    // Two chunks each: short lines, and a long one that begins in the first of them. With so many
+    // threads there is room for two new texts ahead of the writer, and not for three.
+    let period = 2 * usize::try_from(bigjson_core::limits::CHUNK_BYTES).expect("it fits");
+    let short = "{\"a\":1}\n".repeat(2);
+    let around = "{\"a\":1,\"p\":\"\"}\n";
+    let long = "p".repeat(period - short.len() - around.len());
+    let part = format!("{short}{{\"a\":1,\"p\":\"{long}\"}}\n");
+    assert_eq!(part.len(), period);
+    let cancel = Cancel::new();
+    let bytes = Arc::new(FirstIsLast {
+        bytes: part.repeat(THREADS).into_bytes(),
+        period: period as u64,
+        ends: Mutex::new(0),
+        moved: std::sync::Condvar::new(),
+        cancel: cancel.clone(),
+    });
+    let mut open = lines_of(bytes);
+    let root = open.root();
+    let text = format!("\"{}\"", "n".repeat((1 << 20) - 2));
+    open.try_bulk(&root, every(&root, 1), set_all("a", &text))
+        .expect("made");
+    let overlay = open.changes.overlay();
+    // If they wait for each other, somebody ends it.
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let signal = cancel.clone();
+    let watch = std::thread::spawn(move || {
+        let _ = ended.recv_timeout(std::time::Duration::from_secs(60));
+        signal.cancel();
+    });
+    let mut edits = overlay.edits(NonZeroUsize::new(THREADS).expect("some"));
+    let mut count = 0;
+    let found = loop {
+        match edits.next(&cancel) {
+            Ok(Some(_)) => count += 1,
+            Ok(None) => break Ok(count),
+            Err(error) => break Err(error.code()),
+        }
+    };
+    drop(end);
+    watch.join().expect("it only waits");
+    assert_eq!(found, Ok(3 * THREADS));
 }
 
 /// The writer waits for a thread that waits for the disk. When it is stopped, it does not wait
