@@ -508,3 +508,26 @@ fn a_long_number_of_a_member_has_a_place() {
     assert_eq!(begins, 2);
     assert!(texts.iter().all(|read| read.2 == 1), "{texts:?}");
 }
+
+/// The sample reads all of the number, and then it is cut short.
+#[test]
+fn a_number_of_a_member_that_ends_early_has_no_type() {
+    let digits = "7".repeat(usize::try_from(5 * MIB).expect("small"));
+    let text = format!("{{\"n\":{digits}}}");
+    let root = Containers::new().document(Arc::new(text.into_bytes()), 0);
+    let begins = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&begins);
+    let file = Watched::new(root.expect("it opens"), move |at, bytes| {
+        // One byte is read there too, to see what kind of value it is.
+        let is_second = at == 5 && bytes > 1 && count.fetch_add(1, Ordering::SeqCst) == 1;
+        bytes - usize::from(is_second)
+    });
+    let long = LongRecords::default();
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &Mutex::new(()),
+        long: &long,
+    };
+    assert!(matches!(profile_within(&file, how), Err(Error::Changed)));
+    assert_eq!((begins.load(Ordering::SeqCst), long.taken()), (2, 0));
+}
