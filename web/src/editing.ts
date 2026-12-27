@@ -50,6 +50,9 @@ const EDGE = 5;
 /** Pixels at the right that belong to the scrollbar. */
 const BAR = 14;
 
+/** No change state has this number. */
+const UNKNOWN = -1;
+
 /** Lines without a value of their own. */
 const NOT_EDITED: ReadonlySet<LineRef['kind']> = new Set([
   ...(['waiting', 'more', 'gone', 'syntax-error', 'editor'] as const),
@@ -118,7 +121,9 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     input.value = before;
     const own: Field = {
       ...{ line, path, place, folds: place.folds, windows: place.windows, isCut: false },
-      ...{ before, input, note, value: null, record: null, asked: place.windows?.rev ?? 0 },
+      ...{ before, input, note, value: null, record: null },
+      // A row that is out of date says nothing of its record.
+      asked: place.windows && !place.windows.isOutdated ? place.windows.rev : UNKNOWN,
       ...{ isAway: false, sending: null },
     };
     field = own;
@@ -312,7 +317,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (own.asked !== windows.rev) void askFor(own, windows.rev);
     } else if (record !== own.record) {
       own.record = record;
-      own.asked = windows.rev;
+      if (!windows.isOutdated) own.asked = windows.rev;
       if (!isThere(own, record)) lose(own, editing.valueGone);
     }
   }

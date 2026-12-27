@@ -717,6 +717,20 @@ it('a deleted record is not edited', async () => {
   expect(page.notices).toEqual([editing.isDeleted, editing.isDeleted]);
 });
 
+it('the row of a new record goes after its field was opened on it', async () => {
+  const page = await show();
+  await page.fromOther({ kind: 'duplicate', container: [], id: page.id(0) });
+  page.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+  await page.other.ask('change.undo', { file: page.file });
+  await settle();
+  expect(page.session.place?.windows?.isOutdated).toBe(true);
+  await page.twice(page.partOf(1, ['level']));
+  page.backend.release();
+  await settle();
+  expect([page.input(), page.notices]).toEqual([null, [editing.draftLost]]);
+  expect(document.activeElement).toBe(page.viewport);
+});
+
 it('far away nobody asks for its record without a reason', async () => {
   const page = await show(Array.from({ length: 5_000 }, (_, n) => `{"n":${n},"level":"info"}`));
   await page.edit(['level']);
