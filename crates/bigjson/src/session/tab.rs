@@ -5,21 +5,21 @@
 //! takes it out: its own work, a `cancel`, or the end of its view. Only that one
 //! sends its last message. What the others still have to say is dropped.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use axum::extract::ws::Utf8Bytes;
 use bigjson_core::cancel::Cancel;
-use bigjson_core::limits::MESSAGE_MAX_BYTES;
+use bigjson_core::limits::{MESSAGE_MAX_BYTES, TOUCHED_IDS_MAX};
 use serde::Serialize;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::failure::Failure;
-use crate::files::{lock, not_open};
+use crate::files::{File, lock, not_open};
 use crate::protocol::{
-    AnswerMessage, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged, FileId,
-    IndexState, ServerEvent, ViewId,
+    AnswerMessage, ChangesUpdated, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged,
+    FileId, IndexState, RecordId, ServerEvent, ViewId,
 };
 use crate::server::work::internal;
 
@@ -44,6 +44,8 @@ pub(crate) enum Kind {
     Folder,
     Prefs,
     Open,
+    /// A step of changes. It can wait for the one of another tab.
+    Step,
 }
 
 /// One browser tab.
@@ -59,7 +61,7 @@ pub(crate) struct Tab {
     calls: Mutex<Calls>,
     asked: Mutex<Vec<(FileId, u64)>>,
     /// One for each [`Kind`].
-    turns: [Arc<Semaphore>; 5],
+    turns: [Arc<Semaphore>; 6],
 }
 
 /// What a tab costs at a moment. Both numbers change under one lock: a request
@@ -112,6 +114,9 @@ pub(crate) struct Call {
     serial: u64,
     /// The `id` that the page gave it.
     id: u64,
+    /// The state of its file that the page knew when it sent the request. `None`: none that is
+    /// known here.
+    seen: OnceLock<Weak<File>>,
     stops: Stops,
     /// What it ends with, apart from its tab.
     holder: Mutex<Option<Holder>>,
@@ -149,6 +154,19 @@ pub(crate) enum Holder {
 impl Call {
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// The page has seen records of this state of the file. Said once, when the request came:
+    /// the view can be closed before the work begins.
+    pub fn note_seen(&self, file: &Arc<File>) {
+        let _ = self.seen.set(Arc::downgrade(file));
+    }
+
+    /// Whether the page has seen just this state. After the file was read again there is
+    /// another one, whatever views the tab has by now.
+    pub fn has_seen(&self, file: &File) -> bool {
+        let seen = self.seen.get();
+        seen.is_some_and(|seen| std::ptr::eq(seen.as_ptr(), file))
     }
 
     /// The request ends with this. The caller holds the hub, so that it cannot
@@ -202,6 +220,7 @@ impl Tab {
         let call = Arc::new(Call {
             serial: calls.last,
             id,
+            seen: OnceLock::new(),
             stops,
             holder: Mutex::new(None),
             cancel: Cancel::new(),
@@ -532,6 +551,8 @@ enum Topic {
     /// The open session. It follows the list of files that belongs to it.
     Session,
     Disk(FileChanged),
+    /// The pending changes of a file. A newer one names the records of both.
+    Changes(Arc<ChangesUpdated>),
     /// The same failure again says nothing new.
     Error(ErrorReport),
     Other,
@@ -578,6 +599,7 @@ impl Topic {
                 },
             ) => view == old_view && (*is_last || !old_is_last),
             (Self::Disk(new), Self::Disk(old)) => new.file == old.file,
+            (Self::Changes(new), Self::Changes(old)) => new.file == old.file,
             (Self::Other, _) => false,
             (new, old) => new == old,
         }
@@ -617,6 +639,7 @@ impl Event {
             ServerEvent::FilesUpdated(_) => Topic::Files,
             ServerEvent::SessionUpdated(_) => Topic::Session,
             ServerEvent::FileChanged(changed) => Topic::Disk(changed.clone()),
+            ServerEvent::ChangesUpdated(changes) => Topic::Changes(Arc::new(changes.clone())),
             ServerEvent::Error(report) => Topic::Error(report.clone()),
             _ => Topic::Other,
         };
@@ -627,7 +650,7 @@ impl Event {
     }
 
     /// This event when `old`, which it replaces, was never sent: the records
-    /// that were added are those of both.
+    /// that were added, or touched, are those of both.
     fn after(&self, old: &Self) -> Self {
         if let (Topic::Disk(new), Topic::Disk(old)) = (&self.topic, &old.topic)
             && new.what == FileChange::Grown
@@ -639,8 +662,23 @@ impl Event {
                 ..new.clone()
             }));
         }
+        if let (Topic::Changes(new), Topic::Changes(old)) = (&self.topic, &old.topic) {
+            return Self::new(ServerEvent::ChangesUpdated(ChangesUpdated {
+                touched: touched_by_both(old.touched.as_deref(), new.touched.as_deref()),
+                ..ChangesUpdated::clone(new)
+            }));
+        }
         self.clone()
     }
+}
+
+/// Each record once. `None`, "any record", when one of them is that, and when there are too many.
+fn touched_by_both(old: Option<&[RecordId]>, new: Option<&[RecordId]>) -> Option<Vec<RecordId>> {
+    let (old, new) = old.zip(new)?;
+    let known: HashSet<&RecordId> = old.iter().collect();
+    let more = new.iter().filter(|id| !known.contains(id));
+    let both: Vec<RecordId> = old.iter().chain(more).cloned().collect();
+    (both.len() <= TOUCHED_IDS_MAX).then_some(both)
 }
 
 fn text_of<T: Serialize>(message: &T) -> Utf8Bytes {
@@ -756,6 +794,66 @@ mod tests {
 
         tab.tell(&grown(None));
         assert_eq!(in_line(&tab)[3].get("added"), None);
+    }
+
+    fn changed(file: u64, rev: u64, touched: Option<&[&str]>) -> Event {
+        let id = |id: &&str| RecordId((*id).to_owned());
+        Event::new(ServerEvent::ChangesUpdated(ChangesUpdated {
+            file: FileId(file),
+            count: 10 * rev,
+            rev,
+            touched: touched.map(|ids| ids.iter().map(id).collect()),
+            undoable: rev.is_multiple_of(2),
+            redoable: !rev.is_multiple_of(2),
+        }))
+    }
+
+    /// The numbers of the last one count, and each record that any of them has named.
+    #[test]
+    fn changes_that_wait_are_joined() {
+        let tab = Tab::new(1);
+        for event in [
+            changed(1, 1, Some(&["0", "4"])),
+            changed(2, 1, Some(&["7"])),
+            changed(1, 2, Some(&[])),
+            changed(1, 3, Some(&["4+1", "0"])),
+        ] {
+            tab.tell(&event);
+        }
+        let line = |file: u64, rev: u64, touched: serde_json::Value| {
+            serde_json::json!({
+                "ev": "changes.updated", "file": file, "count": 10 * rev, "rev": rev,
+                "touched": touched, "undoable": rev.is_multiple_of(2), "redoable": !rev.is_multiple_of(2),
+            })
+        };
+        let other = line(2, 1, serde_json::json!(["7"]));
+        let joined = line(1, 3, serde_json::json!(["0", "4", "4+1"]));
+        assert_eq!(in_line(&tab), [other.clone(), joined]);
+        // "Any record", whichever of them says so.
+        tab.tell(&changed(1, 4, None));
+        let any = |rev| line(1, rev, serde_json::Value::Null);
+        assert_eq!(in_line(&tab), [other.clone(), any(4)]);
+        tab.tell(&changed(1, 5, Some(&["0"])));
+        assert_eq!(in_line(&tab), [other, any(5)]);
+        let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
+        assert_eq!(tab.load().unsent_bytes, bytes);
+    }
+
+    #[test]
+    fn so_many_ids_are_joined_and_no_more() {
+        let ids: Vec<String> = (0..=TOUCHED_IDS_MAX).map(|id| id.to_string()).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let (last, most) = ids.split_last().expect("there are some");
+        let tab = Tab::new(1);
+        for (rev, id) in (1..).zip(most) {
+            tab.tell(&changed(1, rev, Some(&[id])));
+        }
+        // One of them again.
+        tab.tell(&changed(1, 2_000, Some(&[most[0]])));
+        // Not `assert_eq`, which would write all of them.
+        assert!(in_line(&tab)[0]["touched"] == serde_json::json!(most));
+        tab.tell(&changed(1, 2_001, Some(&[last])));
+        assert_eq!(in_line(&tab)[0]["touched"], serde_json::Value::Null);
     }
 
     fn listed(size: u64) -> Event {
