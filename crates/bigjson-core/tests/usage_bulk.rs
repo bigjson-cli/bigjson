@@ -969,6 +969,25 @@ fn a_bulk_change_in_a_deleted_list_rests() {
     assert_eq!(open.seen(&object), [deleted("[{\"v\":2},{\"v\":1}]")]);
 }
 
+/// The same when the list goes with a member that a bulk change takes out, and somebody looks at
+/// the list itself.
+#[test]
+fn a_bulk_change_in_a_list_that_goes_earlier_rests() {
+    let mut open = lines("{\"a\":{\"v\":1},\"d\":2}\n");
+    let (root, object) = (open.root(), open.inside(0, &[]));
+    let list = open.inside(0, &[key("a")]);
+    let member = records(&object)[0].start;
+    let renamed = open.change(&object, member, rename(&[], "b"));
+    open.bulk(&root, &[0], remove_all("a"));
+    // After this one the record is worked out for good.
+    open.change(&root, 0, set(&[key("d")], "4"));
+    open.bulk(&list, &[0], set_all("", "3"));
+    assert_eq!(open.saved(), "{\"b\":{\"v\":3},\"d\":4}\n");
+    open.revert(renamed);
+    assert_eq!(open.saved(), "{\"d\":4}\n");
+    assert_eq!(open.seen(&list), [deleted("1")]);
+}
+
 /// Nothing in a list that is gone has a way to it, whatever took the list away.
 #[test]
 fn a_list_that_is_gone_has_no_ways() {

@@ -128,7 +128,7 @@ impl<'a> Settling<'a> {
     ) -> Vec<Vec<&'s Arc<Bulk>>> {
         let mut runs: Vec<Vec<&Arc<Bulk>>> = Vec::new();
         for bulk in &*state.bulks {
-            if bulk.seq >= self.below || !is_wanted(bulk) {
+            if bulk.seq >= self.below || !is_wanted(bulk) || state.rests(bulk.list, bulk.seq) {
                 continue;
             }
             match runs.last_mut() {

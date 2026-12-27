@@ -698,9 +698,9 @@ fn random_steps(seed: u64, tally: &mut Tally) {
 }
 
 /// Cases beyond the first ones that have found a fault, among more than a million.
-const FOUND: [u64; 17] = [
+const FOUND: [u64; 18] = [
     8_117, 17_706, 21_990, 24_364, 33_466, 52_183, 54_634, 57_448, 69_014, 406_994, 592_623,
-    850_903, 1_118_032, 1_139_247, 1_152_311, 1_305_015, 1_335_082,
+    850_903, 1_118_032, 1_139_247, 1_152_311, 1_305_015, 1_335_082, 2_435_755,
 ];
 
 /// Each change stays with what it has changed, whatever goes and comes: a single one with its
