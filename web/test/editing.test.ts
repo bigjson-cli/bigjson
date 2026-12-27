@@ -132,6 +132,7 @@ describe('a value becomes a field', () => {
     expect(page.changes()).toEqual([]);
     // A bracket, a name and the number are no values.
     await page.key('Escape', {}, page.field());
+    const opened = vi.spyOn(page.editor, 'open');
     for (const element of [
       page.partOf(0, ['user']),
       page.rows()[0]?.querySelector('.k'),
@@ -140,6 +141,7 @@ describe('a value becomes a field', () => {
       await page.twice(element as Element);
       expect(page.input()).toBeNull();
     }
+    expect(opened).not.toHaveBeenCalled();
   });
 
   it('by Enter and by the button', async () => {
@@ -173,6 +175,19 @@ describe('a value becomes a field', () => {
     await page.key('Enter');
     for (let i = 0; i < 3; i++) await page.key('Enter', { repeat: true }, page.field());
     expect(page.field().value).toBe('5');
+  });
+
+  it('not in rows that are out of date', async () => {
+    const page = await show();
+    page.viewport.focus();
+    await page.key('ArrowDown');
+    await page.key('.');
+    page.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    page.session.goTo({ fraction: 0.9 });
+    await until(() => page.session.view.waiting, 'the rows to be out of date');
+    await page.key('Enter');
+    await page.edit(['n']);
+    expect(page.input()).toBeNull();
   });
 
   it('a picked value', async () => {
@@ -212,7 +227,10 @@ describe('a value becomes a field', () => {
       });
     });
     expect(page.session.readOnly).toBe(true);
+    // The word that a double-click selects stays selected.
+    const unselect = vi.spyOn(Selection.prototype, 'removeAllRanges');
     await page.edit(['n']);
+    expect(unselect).not.toHaveBeenCalled();
     page.viewport.focus();
     await page.key('ArrowDown');
     await page.key('Enter');
@@ -667,9 +685,18 @@ describe('a long value', () => {
     }
     page.backend.reply = ({ op }) =>
       op === 'record.get' ? { ev: 'error', code: 'internal', message: 'no' } : undefined;
+    const before = page.backend.count('record.get');
     page.editing.edit(page.line(0), ['s']);
     await settle();
     expect([page.input(), page.notices]).toEqual([null, ['no']]);
+    expect(page.backend.count('record.get')).toBe(before + 1);
+    // It is deleted before its text is there.
+    page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    page.editing.edit(page.line(0), ['s']);
+    await page.fromOther({ kind: 'delete', container: [], id: page.id(0) });
+    page.backend.release();
+    await settle();
+    expect([page.input(), page.notices]).toEqual([null, ['no', editing.isDeleted]]);
   });
 
   it('behind the cut there is nothing to edit', async () => {
@@ -688,6 +715,68 @@ it('a deleted record is not edited', async () => {
   page.editing.edit(page.line(0), []);
   expect([page.input(), opened.mock.calls]).toEqual([null, []]);
   expect(page.notices).toEqual([editing.isDeleted, editing.isDeleted]);
+});
+
+it('far away nobody asks for its record without a reason', async () => {
+  const page = await show(Array.from({ length: 5_000 }, (_, n) => `{"n":${n},"level":"info"}`));
+  await page.edit(['level']);
+  page.type('"typed"');
+  const { session, backend } = page;
+  const own = page.id(0);
+  session.goTo({ number: 4_000 });
+  await settle();
+  expect(session.place?.windows?.record(own)).toBeNull();
+  for (let i = 0; i < 3; i++) await page.wheel(100);
+  expect(backend.count('record.get')).toBe(0);
+  // Something was changed: perhaps it is gone.
+  await page.fromOther({ kind: 'delete', container: [], id: page.id(3) });
+  for (let i = 0; i < 3; i++) await page.wheel(100);
+  expect(backend.requests('record.get').map(({ record }) => record)).toEqual([own]);
+  expect([page.field().value, page.notices]).toEqual(['"typed"', []]);
+});
+
+it('a value behind the first part of a large record stays', async () => {
+  const page = await show([`{"s":"${'x'.repeat(10_000)}","n":1,"m":2}`]);
+  page.session.foldAll(true, 9);
+  await until(() => page.rows().length > 3, 'the lines');
+  await settle();
+  await page.twice(page.partOf(2, ['n']));
+  page.type('5');
+  await page.fromOther(setOf(page, ['m'], '3'));
+  expect(page.textOf(3)).toBe('"m": 3');
+  expect([page.field().value, page.notices]).toEqual(['5', []]);
+});
+
+it('lines that show no value are left alone', async () => {
+  const page = await show();
+  const opened = vi.spyOn(page.editor, 'open');
+  for (const kind of ['waiting', 'more', 'gone', 'syntax-error', 'editor'] as const) {
+    page.editing.edit({ ...page.line(0), kind }, []);
+  }
+  await settle();
+  expect([opened.mock.calls, page.input(), page.notices]).toEqual([[], null, []]);
+});
+
+it('the field stays left of the scrollbar', async () => {
+  const page = await show();
+  // The view is 800 pixels wide.
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    const isField = this.classList.contains('value-input');
+    return { top: 0, left: 0, width: isField ? 300 : 800, height: isField ? 22 : 440 } as DOMRect;
+  });
+  const at = (left: number) =>
+    vi
+      .spyOn(HTMLElement.prototype, 'getClientRects')
+      .mockReturnValue([{ top: 44, left, width: 40, height: 22 }] as unknown as DOMRectList);
+  at(100);
+  await page.edit(['level']);
+  expect([page.field().style.left, page.field().style.top]).toEqual(['95px', '44px']);
+  at(700);
+  page.type('"x"');
+  expect(page.field().style.left).toBe('486px');
+  at(2);
+  page.type('"y"');
+  expect(page.field().style.left).toBe('0px');
 });
 
 it('nothing is edited while a save runs', async () => {

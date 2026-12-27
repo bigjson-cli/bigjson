@@ -319,7 +319,12 @@ describe('records that were changed under a filter', () => {
     await session.changes.undo();
     await until(() => view.nothing === 'empty', 'the empty list');
     expect(texts()).toEqual([]);
+    // Whoever has found it: the view hears of it.
+    const show = vi.spyOn(view, 'show').mockImplementation(() => {});
     await session.changes.redo();
+    await settle();
+    show.mockRestore();
+    session.place?.windows?.seek({ fraction: 0 }, 1, () => {});
     await until(() => texts().length === 1, 'the new record');
     // It has a record, so it is the filter that finds none.
     await session.setFilter('n == 2');

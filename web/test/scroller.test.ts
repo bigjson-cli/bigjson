@@ -676,6 +676,7 @@ describe('the row of the JSON editor', () => {
     shown.key('ArrowRight', { shiftKey: true });
     await settle();
     expect(shown.place().current?.kind).toBe('editor');
+    expect(shown.place().folds.isOpen(shown.line(2).id, [])).toBe(false);
     // `Enter` leads into it.
     shown.key('Enter');
     expect(document.activeElement).toBe(area);

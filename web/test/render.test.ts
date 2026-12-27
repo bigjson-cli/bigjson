@@ -233,6 +233,12 @@ it('new and deleted records', () => {
   expect(deleted.map((row) => row.classList.contains('deleted'))).toEqual(Array(4).fill(true));
   expect(numberOf(deleted[0])).toBe('1,204,331');
   expect(added.some((row) => row.classList.contains('deleted'))).toBe(false);
+  // The row of a syntax error stands behind it, and is no line of it.
+  const error = rowOf(
+    errorLine('7', { offset: 1, reason: 'x', context: 'y' }, true),
+    recordOf(text, { state: 'deleted' }),
+  );
+  expect([error.classList.contains('deleted'), error.querySelector('.bar')]).toEqual([false, null]);
   // A new record that a bulk change has deleted has no number either; one that is not indexed waits for it.
   const both = recordOf(text, { state: 'deleted', number: null });
   expect(numberOf(rowsOf(both, false)[0])).toBe('new');

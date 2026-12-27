@@ -30,10 +30,7 @@ const LABEL_SHOWN = 60;
 type Reached = Pick<IndexProgress, 'bytes' | 'records'>;
 
 /** The JSON editor stands in place of a record, or as a new one above or below it. */
-interface Beside {
-  editor: Editor;
-  where: 'instead' | 'above' | 'below';
-}
+type Beside = 'instead' | 'above' | 'below';
 
 /** The lines of a record, and what they were made from. */
 interface Entry {
@@ -138,8 +135,8 @@ class Rows implements Source {
     const { windows } = this;
     const { folds, file } = this.#place;
     const last = error ? [errorLine(id, error, file.info.kind === 'json')] : [];
-    const edited = editor ? [editorLine(id, editor.editor.isNew)] : [];
-    if (id === NO_RECORD || editor?.where === 'instead') return [...edited, ...last];
+    const edited = editor ? [editorLine(id, editor !== 'instead')] : [];
+    if (id === NO_RECORD || editor === 'instead') return [...edited, ...last];
     const lines = buildLines({
       ...{ id, record, folds, children },
       isMember: windows.view.kind === 'object',
@@ -154,20 +151,21 @@ class Rows implements Source {
     const [first] = lines;
     // Closed again: nobody waits for its text any more.
     if (first && !first.isOpen && (first.kind === 'compact' || first.kind === 'raw')) windows.stopOpening(id);
-    return editor?.where === 'above' ? [...edited, ...lines, ...last] : [...lines, ...edited, ...last];
+    return editor === 'above' ? [...edited, ...lines, ...last] : [...lines, ...edited, ...last];
   }
 
   #editorAt(id: RecordId): Beside | null {
     const { editor } = this.#place;
     if (!editor) return null;
     if (editor.id !== null) {
-      return editor.id === id ? { editor, where: editor.isNew ? 'below' : 'instead' } : null;
+      if (editor.id !== id) return null;
+      return editor.isNew ? 'below' : 'instead';
     }
     const isFirst =
       id === NO_RECORD
         ? this.windows.isEmpty
         : this.windows.record(id) !== null && this.windows.next(id, -1) === 'end';
-    return isFirst ? { editor, where: 'above' } : null;
+    return isFirst ? 'above' : null;
   }
 
   /** The line of the editor, when its record is here. `near`: a record on the screen. */
@@ -318,8 +316,7 @@ function isRight(
     entry.record === now.record &&
     entry.error === now.error &&
     entry.children === now.children &&
-    entry.editor?.editor === now.editor?.editor &&
-    entry.editor?.where === now.editor?.where &&
+    entry.editor === now.editor &&
     entry.opened.every(({ path, opened }) => openedNow(path) === opened)
   );
 }
@@ -578,8 +575,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   session.on('changes', () => {
     if (!place || place !== session.place || edited === place.editor) return;
     edited = place.editor;
-    // After a save the records are opened again, and the editor with them.
-    if (!rows || rows.windows !== place.windows) return;
+    // Without a view there are no rows. They come with the next one.
+    if (!rows) return;
     rows.changed();
     scroller.changed();
     isHidden = edited !== null;

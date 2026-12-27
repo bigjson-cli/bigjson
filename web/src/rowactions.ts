@@ -324,6 +324,8 @@ export function mountRowActions(session: Session): void {
 
   function setTarget(line: LineRef | null): void {
     target = line && !NO_VALUE.has(line.kind) ? line : null;
+    // Asks what stands above it, if nobody knows: the menu tells by that whether it is the first.
+    if (target && !session.readOnly) windows()?.next(target.id, -1);
     place();
   }
 

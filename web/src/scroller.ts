@@ -298,8 +298,7 @@ export class Scroller {
   #editorResized(): void {
     if (!this.#editorLine) return;
     const { line, element } = this.#editorLine;
-    // Off the screen it has no height at all.
-    if (!element.isConnected || element.getBoundingClientRect().height === this.#heights.get(line)) return;
+    if (element.getBoundingClientRect().height === this.#heights.get(line)) return;
     this.#heights.delete(line);
     this.schedule();
   }

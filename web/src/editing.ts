@@ -89,7 +89,10 @@ function isJson(text: string): boolean {
   }
 }
 
-/** Which of several values with the same path a line shows: see `LineRef.key`. */
+/**
+ * Which of several values with the same path a line shows: see `LineRef.key`. On the one line of a
+ * closed record nobody can tell, so it counts as the first.
+ */
 const timeOf = ({ key, path }: LineRef): number => Number(key.slice(keyOf(path).length + 1)) || 1;
 
 export function mountEditing(session: Session, editor: RecordEditor): Editing {
@@ -238,7 +241,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   function valueIn(row: Element, path: ValuePath): HTMLElement | null {
     const key = keyOf(path);
     const parts = [...row.querySelectorAll<HTMLElement>('[data-path]')];
-    return parts.findLast(({ dataset }) => dataset.path === key) ?? null;
+    return parts.find(({ dataset }) => dataset.path === key) ?? null;
   }
 
   function follow(): void {
@@ -285,12 +288,12 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   function check(): void {
     const own = field;
     if (!own) return;
-    const { place } = session;
-    if (place !== own.place || place.folds !== own.folds) {
+    // Another place, or none, has other folds, too.
+    if (session.place?.folds !== own.folds) {
       lose(own, editing.draftLost);
       return;
     }
-    const { windows } = place;
+    const { windows } = own.place;
     if (windows !== own.windows) {
       // The file was saved or read again, also by another tab: its ids can lead to other records.
       if (!own.isCut) {
@@ -301,7 +304,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       own.windows = windows;
       own.isCut = false;
     }
-    if (!windows || windows.isOutdated) return;
+    if (!windows) return;
     const record = windows.record(own.line.id);
     if (record?.state === 'deleted') {
       lose(own, editing.draftLost);
@@ -370,7 +373,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     wanted = own;
     const { value, times, isUnclear } = findValue(session, line, path);
     if (!value) return; // behind the end of a line that is cut
-    const isOther = times > 1 && (line.kind === 'compact' || timeOf(line) !== times);
+    const isOther = timeOf(line) !== times;
     const isPart = value.is === 'part' && value.kind !== 'string';
     const isFull = value.is === 'text' && /^[[{]/.test(value.text);
     if (value.is === 'broken' || isPart || isFull || isUnclear || isOther) {

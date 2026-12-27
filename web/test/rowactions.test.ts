@@ -889,8 +889,11 @@ describe('the menu knows what is possible', () => {
   it('above the first record only', async () => {
     const page = await withMenu(numbered(50));
     await page.change({ kind: 'insert', container: [], after: null, text: '{"new":1}' });
-    expect(await page.offers(0)).toEqual(FIRST); // the new one
-    expect(await page.offers(1)).toEqual(ON); // record 1
+    page.session.goTo('first'); // it came above the screen
+    await settle();
+    expect(page.rows().map((row) => row.querySelector('.num')?.textContent)[1]).toBe('1');
+    expect(await page.offers(0)).toEqual(FIRST);
+    expect(await page.offers(1)).toEqual(ON);
     // What a filter hides above it, nobody sees.
     await page.session.setFilter('n > 3');
     await settle();
@@ -970,6 +973,11 @@ describe('the menu knows what is possible', () => {
     vi.spyOn(reader.session, 'readOnly', 'get').mockReturnValue(true);
     expect(await reader.offers(0)).toEqual({});
     expect(reader.buttons()).toEqual(['Filter by this', 'Copy value', 'More']);
+    const { editing: none, editor: closed } = reader.session.editors as Editors;
+    const insert = vi.spyOn(closed, 'insert');
+    none.insertBelow(line);
+    none.insertAbove(line);
+    expect(insert).not.toHaveBeenCalled();
   });
 });
 
@@ -1055,6 +1063,30 @@ it('delete of a new record takes it back', async () => {
   await choose(1, editing.deleteRecord);
   expect(sent()).toHaveLength(before);
   expect(notices).toEqual(['The server says internal.', editing.noSuchChange]);
+  // Or only the older ones cannot.
+  backend.reply = (message) => {
+    if (message.op !== 'change.list') return undefined;
+    if (message.before !== undefined) return failure('internal');
+    const entry = { seq: 9, kind: 'delete', container: [], id: '0', number: 1 };
+    const facts = { rev: session.active?.pending.rev, undoable: true, redoable: false };
+    return { ...facts, changes: [entry], older: 1 };
+  };
+  await choose(1, editing.deleteRecord);
+  expect(sent()).toHaveLength(before);
+  expect(new Set(notices.slice(2))).toEqual(new Set(['The server says internal.', editing.noSuchChange]));
+});
+
+it('another file is on the screen before the changes are listed', async () => {
+  const page = await withMenu(numbered(50), { samples: [numbered(50), { ...numbered(5), name: 'b.jsonl' }] });
+  const { session, change, choose, sent, notices, backend } = page;
+  await change({ kind: 'duplicate', container: [], id: page.id(1) });
+  backend.reply = ({ op }) => (op === 'change.list' ? 'hold' : undefined);
+  await choose(2, editing.deleteRecord);
+  session.activate(session.files[1] as FileTab);
+  backend.release();
+  await settle();
+  expect(sent().map(({ op }) => op)).toEqual(['change.add']);
+  expect(notices).toEqual([]);
 });
 
 it('zoom into a changed record asks first', async () => {
@@ -1115,6 +1147,20 @@ describe('everything has a key', () => {
     expect(rename).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: '0' }), ['a']);
   });
 
+  it('a line that has to be read again gets the menu when it is there', async () => {
+    const texts = Array.from({ length: 5_000 }, (_, n) => `{"a":${n}}`);
+    const { key, items, session, backend, rows } = await withKeys(texts);
+    session.goTo({ fraction: 0.8 });
+    await settle();
+    backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    await key('ContextMenu');
+    session.emit('frame');
+    expect(items()).toEqual([]);
+    backend.release();
+    await until(() => items().length > 0, 'the menu');
+    expect(rows().find((row) => row.classList.contains('current'))?.textContent).toContain('"a":0');
+  });
+
   it('the line comes back for it, and without one there is no menu', async () => {
     const texts = Array.from({ length: 200 }, (_, n) => `{"a":${n}}`);
     const { key, items, rows, viewport, session } = await withKeys(texts);
@@ -1129,9 +1175,19 @@ describe('everything has a key', () => {
     expect(session.place?.current?.id).toBe('0');
 
     const page = await withRecords(numbered(5));
-    $('viewport').dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
-    await settle();
-    expect(page.items()).toEqual([]);
+    const press = async (target: Element) => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
+      await settle();
+      return page.items().length;
+    };
+    expect(await press($('viewport'))).toBe(0);
+    await page.pick(1);
+    // The key of a field is its own, and so are rows that are out of date.
+    expect(await press($('viewport').appendChild(h('input')))).toBe(0);
+    const waiting = vi.spyOn(page.session.view, 'waiting', 'get').mockReturnValue(true);
+    expect(await press($('viewport'))).toBe(0);
+    waiting.mockRestore();
+    expect(await press($('viewport'))).toBeGreaterThan(0);
   });
 
   it('what a key has done from the menu is said', async () => {
@@ -1139,10 +1195,9 @@ describe('everything has a key', () => {
     const status = () => $('viewport').querySelector('.said')?.textContent ?? '';
     const choose = async (label: string, isByPointer = false) => {
       await key('ContextMenu');
-      if (isByPointer) document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-      items()
-        .find(({ textContent }) => textContent === label)
-        ?.click();
+      const item = items().find(({ textContent }) => textContent === label) as HTMLElement;
+      if (isByPointer) item.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      item.click();
       await settle();
     };
     await choose(records.unfoldFully);
@@ -1152,6 +1207,7 @@ describe('everything has a key', () => {
     await until(() => status() !== '', 'a sentence');
     expect(status()).toBe('Record 1, unfolded, 1 key, deleted');
     await choose(editing.restoreRecord, true);
+    expect($('viewport').querySelector('.row.deleted')).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(status()).toBe('');
   });
