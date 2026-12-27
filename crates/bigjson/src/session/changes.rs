@@ -148,14 +148,14 @@ pub(super) fn file_of_records(request: &ClientRequest) -> Option<FileId> {
     }
 }
 
-/// Notes which state of a file the page can know: the tab has a view on it, and had the answer
-/// to its `view.open` before it sent the request. Asked once, as soon as the request has come:
-/// a page sends a change and closes the view behind it.
+/// Notes which state of a file the page can know: the tab has a view on it. A view is there
+/// only from the moment on in which its `view.open` was answered. Asked once, as soon as the
+/// request has come: a page sends a change and closes the view behind it.
 pub(super) fn note_seen(files: &Files, tab: &Tab, call: &Call, file: FileId) {
     let hub = files.hub();
     let Ok(file) = hub.file(file) else { return };
     let mut views = hub.views_of(&file).filter(|view| view.tab == tab.id);
-    if views.any(|view| call.came_after_answer_to(view.opened_by)) {
+    if views.next().is_some() {
         call.note_seen(&file);
     }
 }

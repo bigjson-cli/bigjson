@@ -74,7 +74,7 @@ Files: the same.
 | `the_limit_holds_for_all_files_together` (added, `pending.rs`) | the limit of the core and one from the hook, at its value and one byte above; undo, redo, discard, revert without room | refused; taken; taken; refused |
 | `a_step_of_a_file_that_was_closed_is_not_made`, `a_step_is_shown_only_in_the_open_state`, `a_file_that_changes_during_a_step_takes_none`, `a_list_that_is_opened_during_a_step_shows_any_record` (added, `pending.rs`) | what can come between the halves of a step | `not_open`, `not_open`, `changed`, `null` |
 | `a_change_while_saving_reads_nothing` (added, `session/changes.rs`) | a change of a list that is not there, while a save runs | `saving`, and not `container_gone` |
-| `changes_that_wait_are_joined`, `so_many_ids_are_joined_and_no_more`, `a_request_knows_the_answers_before_it` (added, `tab.rs`) | events in line; 1,000 ids and one more; requests around an answer | one event; the ids, `null`; only what came after the answer |
+| `changes_that_wait_are_joined`, `so_many_ids_are_joined_and_no_more` (added, `tab.rs`) | events in line; 1,000 ids and one more | one event; the ids, `null` |
 | `a_page_can_name_anything` (added) | ids, ways and views of every kind | a short error, nothing has changed |
 
 - [x] Commits `feat: join the events of a slow tab`, `test: send changes from hostile pages`

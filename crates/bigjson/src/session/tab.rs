@@ -114,8 +114,6 @@ pub(crate) struct Call {
     serial: u64,
     /// The `id` that the page gave it.
     id: u64,
-    /// The ids of the requests that had no answer when this one came.
-    unanswered: Box<[u64]>,
     /// The state of its file that the page knew when it sent the request. `None`: none that is
     /// known here.
     seen: OnceLock<Weak<File>>,
@@ -156,12 +154,6 @@ pub(crate) enum Holder {
 impl Call {
     pub fn id(&self) -> u64 {
         self.id
-    }
-
-    /// Whether an earlier request of the tab had its answer when this one came, so that the
-    /// page can have known the answer. A page numbers its requests upwards.
-    pub fn came_after_answer_to(&self, request: u64) -> bool {
-        request < self.id && !self.unanswered.contains(&request)
     }
 
     /// The page has seen records of this state of the file. Said once, when the request came:
@@ -228,7 +220,6 @@ impl Tab {
         let call = Arc::new(Call {
             serial: calls.last,
             id,
-            unanswered: calls.open.values().map(|call| call.id).collect(),
             seen: OnceLock::new(),
             stops,
             holder: Mutex::new(None),
@@ -863,23 +854,6 @@ mod tests {
         assert!(in_line(&tab)[0]["touched"] == serde_json::json!(most));
         tab.tell(&changed(1, 2_001, Some(&[last])));
         assert_eq!(in_line(&tab)[0]["touched"], serde_json::Value::Null);
-    }
-
-    /// What a page sends before it has the answer to an earlier request cannot rest on it.
-    #[test]
-    fn a_request_knows_the_answers_before_it() {
-        let tab = Tab::new(1);
-        let begin = |id| tab.begin(id, Stops::Never).expect("there is room");
-        let view = begin(3);
-        let too_early = begin(4);
-        tab.answer(&view, &serde_json::json!({}));
-        let in_time = begin(5);
-        assert!(!too_early.came_after_answer_to(3));
-        assert!(in_time.came_after_answer_to(3));
-        assert!(!in_time.came_after_answer_to(4), "it has none yet");
-        // One that came later, however soon it was answered.
-        tab.answer(&begin(6), &serde_json::json!({}));
-        assert!(!in_time.came_after_answer_to(6));
     }
 
     fn listed(size: u64) -> Event {
