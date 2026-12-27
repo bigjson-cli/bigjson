@@ -34,7 +34,7 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - The bar has `Stop`, not `Cancel`, while a save runs, as the dictionary says.
 - "A bulk change deletes this record …" and the refusals of Save as are texts of other areas and come from the server.
 - `web/test/session-files.test.ts` (package w) had two checks of the exact arguments of `closeAll`; they look at the files now, because each call carries `busy`.
-- The word `discards` of the reference is not in the dictionary: `pending.discard_text` stands in `old.txt`.
+- The word `discards` of the reference was not in the dictionary. The owner has allowed it, so it stands in `plain.txt`.
 
 ## Files
 
