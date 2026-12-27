@@ -116,6 +116,9 @@ impl Reader {
         let Some(call) = self.tab.begin(id, stops) else {
             return;
         };
+        if let Some(file) = changes::file_of_records(&request) {
+            changes::note_seen(&self.app.files, &self.tab, &call, file);
+        }
         // In the order in which they came.
         let number = if matches!(request, ClientRequest::SessionSave(_)) {
             self.app.files.number_of_view()
@@ -1080,7 +1083,7 @@ mod tests {
         let fields = json!({ "file": files[8].id() });
         let rebuild = page.send("index.rebuild", fields.clone());
         // It has asked, and lets the next one begin.
-        assert_eq!(page.refused("change.undo", fields), "internal");
+        page.ask("change.undo", fields);
         pretend(&files[8], 1, 3);
         gate.open();
         assert_eq!(page.answer(rebuild)["code"], "busy");
