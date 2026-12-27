@@ -731,6 +731,20 @@ it('the row of a new record goes after its field was opened on it', async () => 
   expect(document.activeElement).toBe(page.viewport);
 });
 
+it('a refused value is sent again when it is corrected', async () => {
+  const page = await show();
+  await page.edit(['n']);
+  page.type('13');
+  page.backend.reply = ({ op }) =>
+    op === 'change.add' ? { ev: 'error', code: 'change_refused', message: editing.noRoom } : undefined;
+  await page.key('Enter', {}, page.field());
+  page.backend.reply = () => undefined;
+  page.type('14');
+  await page.key('Enter', {}, page.field());
+  expect(page.changes()).toEqual([setOf(page, ['n'], '13'), setOf(page, ['n'], '14')]);
+  expect(page.input()).toBeNull();
+});
+
 it('far away nobody asks for its record without a reason', async () => {
   const page = await show(Array.from({ length: 5_000 }, (_, n) => `{"n":${n},"level":"info"}`));
   await page.edit(['level']);
