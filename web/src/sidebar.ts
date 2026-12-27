@@ -460,7 +460,8 @@ function mountFields(session: Session): void {
     if (items.length === 0) {
       list.append(h('li.side-note', {}, profile ? 'No matching field' : 'Reading a sample…'));
     }
-    if (profile?.partly) list.append(h('li.side-note', {}, 'Only a part of the fields is listed.'));
+    if (profile?.partly && !isObject)
+      list.append(h('li.side-note', {}, 'Only a part of the fields is listed.'));
   }
 
   function row(name: string, badge: string, share: string, onclick: () => void): HTMLButtonElement {

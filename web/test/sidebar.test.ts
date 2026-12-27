@@ -5,7 +5,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
-import type { Change, Field, ProfileGetAnswer, Suggestion, SuggestionGroup } from '../src/protocol/index.ts';
+import type {
+  Change,
+  Field,
+  Member,
+  ProfileGetAnswer,
+  Suggestion,
+  SuggestionGroup,
+} from '../src/protocol/index.ts';
 import * as pending from '../src/texts/pending.ts';
 import { type TestBackend, until } from './backend.ts';
 import { connect } from './connect.ts';
@@ -649,6 +656,13 @@ it('a part of the fields is said', async () => {
   closePages();
   await withProfile(profile([field('a')]));
   await until(() => rows().length === 1, 'the fields');
+  expect($('fields').textContent).not.toContain('Only a part');
+  closePages();
+  // Of an object every key is listed, also when a record in it was too large to be read whole.
+  const members: Member[] = [{ key: 'orders', type: 'array', id: '0', children: null }];
+  await withProfile({ ...profile([]), members, partly: true });
+  await until(() => rows().length === 1, 'the keys');
+  expect(texts()).toEqual([['orders', 'arr', '']]);
   expect($('fields').textContent).not.toContain('Only a part');
 });
 
