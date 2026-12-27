@@ -36,6 +36,13 @@ const WINDOWS: usize = 200;
 /// Filters one behind the other over long lines.
 const FILTERS_IN_A_ROW: usize = 10;
 
+/// What the windows of a row show, about. Their file is in memory when next to nothing of
+/// that comes from the disk: measured by the whole file, nobody would notice.
+const WINDOWS_BYTES: u64 = WINDOWS as u64 * 64 * KIB;
+
+/// What the start of a session reads, about: its state, its index and the ends of the file.
+const SESSION_BYTES: u64 = MIB;
+
 /// How often a state that ends too early is begun again for one row.
 const ROUNDS_MAX: usize = 200;
 
@@ -107,7 +114,7 @@ type Rows = Result<Vec<Row>, NoRows>;
 type Group = fn(&Bench) -> Rows;
 
 /// The groups of rows, in the order of the table.
-const GROUPS: [(&str, Group); 25] = [
+const GROUPS: [(&str, Group); 28] = [
     ("open cold", |b| b.first_window(true)),
     ("open in memory", |b| b.first_window(false)),
     ("jump cold", |b| b.jumps(true)),
@@ -128,8 +135,15 @@ const GROUPS: [(&str, Group); 25] = [
     ("filter: all of them", |b| b.filter_pass(&ALL_FIELDS)),
     ("filter: a pattern", |b| b.filter_pass(&PATTERN)),
     ("fields: level", |b| b.field_index(&LEVEL)),
+    ("index in a new program: level", |b| {
+        b.memory_of_an_index(&LEVEL)
+    }),
     ("fields: latency_ms", |b| b.field_index(&LATENCY)),
+    ("index in a new program: latency_ms", |b| {
+        b.memory_of_an_index(&LATENCY)
+    }),
     ("fields: ts", |b| b.field_index(&TS)),
+    ("index in a new program: ts", |b| b.memory_of_an_index(&TS)),
     ("session cold", |b| b.session(true)),
     ("session in memory", |b| b.session(false)),
     ("long lines of 4 to 8 MiB", |b| {
@@ -523,7 +537,7 @@ impl Bench {
         let what = format!("A jump, {}, the index done", state(cold));
         // Out of memory, what a place needs is at least 4 KiB from the disk.
         let least = (WINDOWS as u64 * 4 * KIB).min(size_of(&path)? / 2);
-        let bytes = if cold { least } else { size_of(&path)? };
+        let bytes = if cold { least } else { WINDOWS_BYTES };
         page.check_reads(before, bytes, cold)?;
         Ok(vec![window_row(what, runs, JUMP)])
     }
@@ -567,7 +581,7 @@ impl Bench {
             runs.push(ms(took));
             from = behind(&answer);
         }
-        page.check_reads(before, size_of(&path)?, false)?;
+        page.check_reads(before, WINDOWS_BYTES, false)?;
         let what = "The next 200 records while scrolling, in memory";
         Ok(vec![window_row(what, runs, SCROLL)])
     }
@@ -598,7 +612,7 @@ impl Bench {
                 runs.push(ms(took));
             }
             if runs.len() == WINDOWS {
-                page.check_reads(before, size_of(&path)?, false)?;
+                page.check_reads(before, WINDOWS_BYTES, false)?;
                 return Ok(vec![window_row(format!("{what}, in memory"), runs, goal)]);
             }
             page.close(&counting.view)?;
@@ -654,6 +668,12 @@ impl Bench {
                 }
                 let done = page.wait_for_index(&file, &container)?;
                 let took = page.driven.came(&done).saturating_sub(sent);
+                // The document itself ends before the last line end of the file.
+                let whole = page.wait_for_index(&file, &json!([]))?;
+                if whole["bytes"] != bytes - 1 {
+                    let why = "the index did not read all of the document";
+                    return Err(Failed(why.to_owned()).into());
+                }
                 page.check_reads(before, bytes, false)?;
                 runs.push(mb(bytes) / 1e3 / took.as_secs_f64());
             }
@@ -704,9 +724,7 @@ impl Bench {
 
     fn field_index(&self, field: &Field) -> Rows {
         if self.size < FIELD_INDEX_MIN_BYTES {
-            return Err(NoRows::LeftOut(
-                "a field can be indexed from 256 MiB on".to_owned(),
-            ));
+            return Err(too_small());
         }
         let name = field.name;
         let path = self.events()?;
@@ -717,7 +735,7 @@ impl Bench {
         page.view_all(&file, &json!([]))?;
         let of = json!({ "file": file["id"], "container": [], "fields": [name] });
         let (mut reading, mut building, mut shares) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut memory, mut for_each) = (Vec::new(), Vec::new());
+        let mut memory = Vec::new();
         let mut answered = vec![Vec::new(); field.answered.len()];
         for run in 0..self.runs {
             // What the index before this one has written took room in memory.
@@ -727,13 +745,9 @@ impl Bench {
             if read.from_index > 0.0 {
                 return Err(Failed("an index had a part in the filter".to_owned()).into());
             }
-            let now = page.forget_peak()?;
+            page.forget_peak()?;
             let built = page.build_index(&of, name)?;
-            if let (Some(now), Some(then)) = (now, page.driven.memory()) {
-                memory.push(mb(then.peak));
-                let more = then.peak.saturating_sub(now.peak);
-                for_each.push(mb(more) / pass_threads() as f64);
-            }
+            memory.extend(page.driven.memory().map(|memory| mb(memory.peak)));
             for ((_, text), times) in field.answered.iter().zip(&mut answered) {
                 let answer = page.count(&file, &json!([]), &text(run))?;
                 if answer.from_index < 0.95 {
@@ -773,16 +787,37 @@ impl Bench {
             format!("Peak memory while the index on `{name}` is built"),
             memory,
         ));
-        if !for_each.is_empty() {
-            rows.push(row(
-                format!("What the peak is higher than before it, for each thread, `{name}`"),
-                "MB",
-                for_each,
-                "at most 5 MB",
-                |run| run <= 5.0,
-            ));
-        }
         Ok(rows)
+    }
+
+    /// Each run has a new program: a filter before the index would have raised already what
+    /// the program holds, and the index would seem to need less.
+    fn memory_of_an_index(&self, field: &Field) -> Rows {
+        if self.size < FIELD_INDEX_MIN_BYTES {
+            return Err(too_small());
+        }
+        let name = field.name;
+        let path = self.events()?;
+        let session = ["--session", "measure"].map(OsStr::new);
+        let mut runs = Vec::new();
+        for _ in 0..self.runs {
+            self.clear()?;
+            let (mut page, file) = self.ready_with(&self.program, &session, &path)?;
+            // Only a tab with a view on the container is told how the indexes go.
+            page.view_all(&file, &json!([]))?;
+            let of = json!({ "file": file["id"], "container": [], "fields": [name] });
+            let now = page.forget_peak()?;
+            page.build_index(&of, name)?;
+            let (Some(now), Some(then)) = (now, page.driven.memory()) else {
+                return Err(no_memory());
+            };
+            let more = then.peak.saturating_sub(now.peak);
+            runs.push(mb(more) / pass_threads() as f64);
+        }
+        let what = format!("What the peak is higher than before it, for each thread, `{name}`");
+        Ok(vec![row(what, "MB", runs, "at most 5 MB", |run| {
+            run <= 5.0
+        })])
     }
 
     // ------------------------------------------------------------------ a session
@@ -810,7 +845,7 @@ impl Bench {
                 return Err(Failed("the session has no index of the file".to_owned()).into());
             }
             // Its state, its index and the ends of the file.
-            let bytes = if cold { 128 * KIB } else { size_of(&path)? };
+            let bytes = if cold { 128 * KIB } else { SESSION_BYTES };
             page.check_reads(Some(0), bytes, cold)?;
             page.stop()?;
         }
@@ -881,9 +916,7 @@ impl Bench {
         let what = format!("Peak memory while ten filters replace each other, lines of {name}");
         match peaks(what, memory) {
             Some(row) => Ok(vec![row]),
-            None => Err(NoRows::LeftOut(
-                "the system does not tell the memory".to_owned(),
-            )),
+            None => Err(no_memory()),
         }
     }
 
@@ -1020,6 +1053,14 @@ fn is_of_size(found: u64, wanted: u64, longest: u64) -> bool {
     (wanted..=wanted + longest).contains(&found)
 }
 
+fn too_small() -> NoRows {
+    NoRows::LeftOut("a field can be indexed from 256 MiB on".to_owned())
+}
+
+fn no_memory() -> NoRows {
+    NoRows::LeftOut("the system does not tell the memory".to_owned())
+}
+
 fn too_short(what: &str) -> NoRows {
     NoRows::Failed(format!(
         "the {what} ended too early for {WINDOWS} windows, {ROUNDS_MAX} times"
@@ -1133,6 +1174,20 @@ mod tests {
         assert!(!went_on(at(6), Some(at(5))));
         // Which was first cannot be told.
         assert!(!went_on(at(5), Some(at(5))));
+    }
+
+    /// What these rows read from the disk when the file is out of memory: seen by the
+    /// review, with 10 GB.
+    #[test]
+    fn windows_and_sessions_out_of_memory_are_not_called_in_memory() {
+        for (disk, bytes) in [
+            (83_000_000, WINDOWS_BYTES),
+            (14_000_000, WINDOWS_BYTES),
+            (3_000_000, SESSION_BYTES),
+        ] {
+            assert!(page::came_from(disk, bytes, false).is_err(), "{disk}");
+            assert!(page::came_from(0, bytes, false).is_ok());
+        }
     }
 
     #[test]

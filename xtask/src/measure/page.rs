@@ -266,7 +266,7 @@ impl Page {
         Ok(answer["view"].clone())
     }
 
-    /// A window of 200 records onwards from `from`. It must have records. One that `from`
+    /// A window of 200 records onwards from `from`, fewer only at the end. One that `from`
     /// names is not among them: a page that scrolls has it.
     pub fn window(&mut self, view: &Value, from: Value) -> Result<(Value, Duration), Failed> {
         let inclusive = from.get("id").is_none();
@@ -283,8 +283,9 @@ impl Page {
             "view": view["id"], "from": from, "dir": 1, "count": WINDOW, "inclusive": inclusive,
         });
         let (answer, took) = self.ask("view.window", fields)?;
-        if answer["records"].as_array().is_none_or(Vec::is_empty) {
-            return Err(Failed("a window has no records".to_owned()));
+        if !is_full(&answer) {
+            let records = answer["records"].as_array().map_or(0, Vec::len);
+            return Err(Failed(format!("a window has only {records} records")));
         }
         Ok((answer, took))
     }
@@ -516,8 +517,14 @@ fn has_ended(message: &Value, name: &str) -> bool {
     state_of(message, name).is_some_and(|(state, _)| state != "building")
 }
 
+/// Whether a window has all the records that were asked for, or the last ones.
+fn is_full(answer: &Value) -> bool {
+    let records = answer["records"].as_array().map_or(0, Vec::len) as u64;
+    records >= WINDOW || (records > 0 && answer["end"] == "end")
+}
+
 /// Whether the bytes that came from the disk fit a file that was in memory, or was not.
-fn came_from(disk: u64, bytes: u64, cold: bool) -> Result<(), Failed> {
+pub fn came_from(disk: u64, bytes: u64, cold: bool) -> Result<(), Failed> {
     let is_right = if cold {
         disk >= part(bytes, 0.9)
     } else {
@@ -628,6 +635,21 @@ mod tests {
     #[test]
     fn a_file_that_cannot_leave_the_memory_is_told() {
         assert!(cool(Path::new("no/such/file")).is_err());
+    }
+
+    #[test]
+    fn a_window_that_is_cut_short_is_refused() {
+        let of = |records: u64, end: Value| {
+            let records: Vec<_> = (0..records).collect();
+            is_full(&json!({ "records": records, "end": end }))
+        };
+        assert!(of(WINDOW, json!(null)));
+        assert!(!of(WINDOW - 1, json!(null)));
+        assert!(!of(WINDOW - 1, json!("pending")));
+        // The last records of the file.
+        assert!(of(1, json!("end")));
+        assert!(!of(0, json!("end")));
+        assert!(!is_full(&json!({})));
     }
 
     #[test]

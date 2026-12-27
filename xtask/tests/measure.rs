@@ -238,6 +238,19 @@ fn a_row_that_cannot_be_taken_is_named() {
 }
 
 #[test]
+fn a_row_that_fails_fails_the_command() {
+    let folder = folder();
+    let program = env!("CARGO_BIN_EXE_xtask"); // it prints no link
+    let mut args = vec!["measure", "--program", program, "--size", "2MB"];
+    args.extend(["--write", "out/table.md", "--only", "open in memory"]);
+    let ended = xtask(folder.path(), &args);
+    assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
+    // It is named all the same.
+    let table = table(folder.path());
+    assert!(table.contains("`open in memory` failed: "), "{table}");
+}
+
+#[test]
 fn a_word_that_no_group_has_is_refused() {
     let folder = folder();
     let program = env!("CARGO_BIN_EXE_xtask"); // any file: it is not started
