@@ -909,6 +909,66 @@ fn deleted_records_count_once() {
     assert_eq!(open.saved(), "{\"d\":4}\n");
 }
 
+/// A bulk change puts the same object in place of a value, or as a new member when that value
+/// goes, or beside it. A member of the object that has got another name keeps it.
+#[test]
+fn a_rename_stays_with_its_member() {
+    let mut open = lines("{\"a\":1}\n");
+    let root = open.root();
+    let renamed = open.bulk(&root, &[0], rename_all("a", "c"));
+    open.bulk(&root, &[0], set_all("c", "{\"m\":2}"));
+    open.change(&root, 0, rename(&[key("c"), key("m")], "k"));
+    open.revert(renamed);
+    assert_eq!(open.saved(), "{\"a\":1,\"c\":{\"k\":2}}\n");
+
+    let mut open = lines("{\"a\":1}\n");
+    let root = open.root();
+    let added = open.bulk(&root, &[0], set_all("c", "0"));
+    open.bulk(&root, &[0], set_all("c", "{\"m\":2}"));
+    open.change(&root, 0, rename(&[key("c"), key("m")], "k"));
+    open.revert(added);
+    assert_eq!(open.saved(), "{\"a\":1,\"c\":{\"k\":2}}\n");
+}
+
+/// What one bulk change adds, one over a list further out takes away again. Then nothing is
+/// marked, whichever container somebody looks at.
+#[test]
+fn what_comes_and_goes_is_not_marked() {
+    let mut open = lines("[[{}]]\n");
+    let (root, outer) = (open.root(), open.inside(0, &[]));
+    let inner = open.inside(0, &[item(0)]);
+    open.bulk(&inner, &[0], set_all("a", "1"));
+    assert_eq!(open.seen(&root), [edited("[[{\"a\":1}]]")]);
+    open.bulk(&outer, &[0], remove_all("[0].a"));
+    for (at, text) in [(&root, "[[{}]]"), (&outer, "[{}]"), (&inner, "{}")] {
+        assert_eq!(open.seen(at), [untouched(text)]);
+    }
+}
+
+/// A list that is deleted looks as it did before that. When it is deleted earlier than
+/// before, because another change was taken back, a bulk change that came later does nothing in
+/// it, neither to records of the file nor to new ones.
+#[test]
+fn a_bulk_change_in_a_deleted_list_rests() {
+    let mut open = lines("{\"a\":[{\"v\":1}]}\n");
+    let (root, object) = (open.root(), open.inside(0, &[]));
+    let list = open.inside(0, &[key("a")]);
+    open.new_record(&list, None, insert("{\"v\":2}"));
+    let member = records(&object)[0].start;
+    let renamed = open.change(&object, member, rename(&[], "b"));
+    open.bulk(&root, &[0], remove_all("a"));
+    let new = RecordId::Inserted {
+        after: None,
+        sequence: 1,
+    };
+    let both = set_of(&list, &[0], &[new]);
+    open.try_bulk(&list, both, set_all("v", "3")).expect("made");
+    assert_eq!(open.saved(), "{\"b\":[{\"v\":3},{\"v\":3}]}\n");
+    open.revert(renamed);
+    assert_eq!(open.saved(), "{}\n");
+    assert_eq!(open.seen(&object), [deleted("[{\"v\":2},{\"v\":1}]")]);
+}
+
 /// Nothing in a list that is gone has a way to it, whatever took the list away.
 #[test]
 fn a_list_that_is_gone_has_no_ways() {

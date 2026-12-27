@@ -667,6 +667,9 @@ pub(super) fn on_new_records(
     }
     let fixed = maker.fixed_around(bulk.list)?;
     let state = fixed.as_ref().map_or(maker.state, |fixed| &fixed.state);
+    if state.rests(bulk.list, bulk.seq) {
+        return Ok(Difference::default());
+    }
     let mut slots = Vec::new();
     let mut bytes = 0;
     for group in state.groups.iter() {

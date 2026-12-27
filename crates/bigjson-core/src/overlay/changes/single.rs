@@ -18,7 +18,8 @@ use crate::overlay::changes::join::{
     SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in, which_at,
 };
 use crate::overlay::changes::read::{
-    Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, read, side_before,
+    Level, Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, read,
+    side_before, way_to,
 };
 use crate::overlay::changes::settle::{
     FixedAround, Of, Purpose, Settling, Swaps, behind, difference, seen_in, swap_of,
@@ -963,10 +964,25 @@ impl<'a> Maker<'a> {
         to: &str,
     ) -> Result<Option<Edited>, Refused> {
         let text = self.text_of(at, target)?;
-        let owner = Self::place(&text, member.object)?;
         let value = Self::place(&text, member.value)?;
-        let name = name_before(&text.now, owner, value, self.cancel)?;
-        let name = name.ok_or_else(|| no_record(to.to_owned()))?;
+        let mut owner = text.place(member.object);
+        let mut name = match owner {
+            Some(owner) => name_before(&text.now, owner, value, self.cancel)?,
+            None => None,
+        };
+        if name.is_none() {
+            // The object that it was in can be another one now: a bulk change that has put its
+            // text in place of one value puts it in place of another one, or adds it.
+            let way = way_to(&text.now, 0, value, self.cancel)?;
+            let last = way.as_deref().and_then(<[Level]>::last);
+            (owner, name) = (
+                last.map(|level| level.list),
+                last.and_then(|level| level.key),
+            );
+        }
+        let (Some(owner), Some(name)) = (owner, name) else {
+            return Err(no_record(to.to_owned()));
+        };
         let from = decode_string(&read(&text.now, name, self.cancel)?).into_owned();
         self.rename_all(
             list_of(at),

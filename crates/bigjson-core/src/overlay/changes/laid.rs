@@ -520,7 +520,12 @@ impl Over {
             let is_touched = match known {
                 Some(is_touched) => is_touched,
                 None => {
-                    let is_touched = self.has_touched_record(start, cancel)?;
+                    // In a record that bulk changes over a list further out have in their set, it
+                    // counts what these leave of it. That list is one of these here, too.
+                    let place = Span::new(start, start);
+                    let around = Settling::to_look(cancel).around(&self.state, place, None)?;
+                    let is_touched =
+                        around.unit.is_none() && self.has_touched_record(start, cancel)?;
                     lock().insert(start, is_touched);
                     is_touched
                 }
