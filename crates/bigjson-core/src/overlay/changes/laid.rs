@@ -815,15 +815,30 @@ impl Laid for Over {
         if is_gone {
             return self.holders.container.progress().records;
         }
-        let gone = state.gone.iter().filter(|gone| gone.list == list);
-        let mut deleted = gone.count() as u64;
-        if !is_settled {
-            let is_fixed = |seq| list.is_some_and(|start| state.is_fixed(start, seq));
-            let deletes = state
-                .bulks
-                .iter()
-                .filter(|bulk| bulk.list == list && bulk.is_delete() && !is_fixed(bulk.seq));
-            deleted += deletes.map(|bulk| bulk.count_in_file()).sum::<u64>();
+        let is_fixed = |seq| list.is_some_and(|start| state.is_fixed(start, seq));
+        let deletes: Vec<&Arc<Bulk>> = state
+            .bulks
+            .iter()
+            .filter(|bulk| !is_settled && bulk.list == list && bulk.is_delete())
+            .filter(|bulk| !is_fixed(bulk.seq))
+            .collect();
+        let mut deleted: u64 = deletes.iter().map(|bulk| bulk.count_in_file()).sum();
+        // Two of them never have the same record, and no single change deletes one of theirs.
+        // But an earlier bulk change can take a member out that is in a set, when the one that
+        // stood between them was taken back.
+        let of_bulk = |seq| state.bulks.binary_search_by_key(&seq, |bulk| bulk.seq);
+        for gone in state.gone.iter().filter(|gone| gone.list == list) {
+            let mut is_counted = false;
+            if !deletes.is_empty() && of_bulk(gone.seq).is_ok() {
+                let stands = Stands::Number(None);
+                for bulk in &deletes {
+                    let Ok(is_in) = bulk.holds(gone.span.start, stands, &cancel) else {
+                        return 0;
+                    };
+                    is_counted |= is_in;
+                }
+            }
+            deleted += u64::from(!is_counted);
         }
         *self.deleted.get_or_init(|| deleted)
     }

@@ -892,6 +892,23 @@ fn a_doubled_name_that_comes_back_is_renamed() {
     }
 }
 
+/// When a change is taken back, an earlier one can delete what a later one has in its set. It
+/// is deleted once all the same.
+#[test]
+fn deleted_records_count_once() {
+    let mut open = lines("{\"a\":1,\"b\":2,\"d\":3}\n");
+    let (root, object) = (open.root(), open.inside(0, &[]));
+    let renamed = open.bulk(&root, &[0], rename_all("a", "c"));
+    open.bulk(&root, &[0], remove_all("a"));
+    open.change(&root, 0, set(&[key("d")], "4"));
+    open.bulk(&object, &[0, 1], Action::Delete);
+    let count = |open: &Opened| open.changes.overlay().over(&object).deleted();
+    assert_eq!(count(&open), 2);
+    open.revert(renamed);
+    assert_eq!(count(&open), 2);
+    assert_eq!(open.saved(), "{\"d\":4}\n");
+}
+
 /// Nothing in a list that is gone has a way to it, whatever took the list away.
 #[test]
 fn a_list_that_is_gone_has_no_ways() {
