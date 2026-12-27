@@ -28,7 +28,7 @@ What follows: the steps inside of a record cost more than half, in the machine a
 
 - **When to stop:** when the index of `orders` is above 0.6 GB/s in the benchmark and with the file of 1 GB, or when the next change needs more than about 300 new lines in all, or gives up a check. A further change is taken only when it gives 5 in 100 or more on `orders`.
 - **The loop inside of the machine only takes what is right.** `Machine::skip_container` is asked after the start of a list or an object. When the whole of it lies in the piece and is correct, the machine stands behind it. In every other case (the piece ends, a fault, a byte that is not UTF-8, more than 64 levels) nothing has changed, and the steps come one by one as before. So faults, their offsets, `bad_text` and the borders of pieces stay the business of the code that is there. `skip_plain_value` has the same contract.
-- **Where it is asked:** in `Stream::step`, which only the pass of the index calls, for containers inside of the root. A piece has at most 1 MiB, far below `NESTED_INDEX_ABOVE_BYTES`, so what is left out can never have an index of its own. `Stream::next` stays as it is: others need the steps.
+- **Where it is asked:** in `Stream::step`, which only the pass of the index calls, for containers inside of the root. It looks only from directly behind the bracket and at most 64 KiB far, so what is left out is far below `NESTED_INDEX_ABOVE_BYTES` and can never have an index of its own. (At first it also looked behind blanks that had crossed the border of a piece, where the rest is short in a container of any size: the review found a list above 64 MiB that was indexed as empty.) `Stream::next` stays as it is: others need the steps.
 - **What a refusal costs is bounded.** After one the stream asks again only when the parser has gone on by as many bytes as were read in vain, and one look goes at most 64 KiB far. So at most as much is read in vain as is read.
 - **Idea 4 (names)** falls away: names inside of a record are not told any more.
 - **No change of `marks.rs`:** the pass gets fewer tokens, so its bookkeeping needs none.
@@ -50,6 +50,7 @@ What follows: the steps inside of a record cost more than half, in the machine a
   - `a_fault_behind_the_border_of_a_piece_is_found_where_it_is`: five wrong bytes in each place of a record that crosses the border
   - `a_long_container_is_told_and_what_is_in_it_left_out`: the bound of 64 KiB
   - `at_most_as_much_is_read_in_vain_as_is_read`: nothing but brackets, and a byte that is not UTF-8 in every record; what was read in vain is counted
+- [x] From the review, both seen to fail before the mend: `nothing_is_left_out_behind_blanks_that_cross_the_border_of_a_piece` in `stream.rs`, and `a_large_container_with_blanks_behind_its_bracket_has_its_records` in `value.rs`
 - [x] Test in `value.rs`, `the_index_of_a_document_of_several_pieces_is_that_of_its_text`: compared with `scan::children`, also with a fault behind the border
 - [x] `benches/cond.rs` before and after
 
@@ -107,8 +108,9 @@ The records of `benches/cond.rs`: criterion's own numbers differ by up to 20 in 
 | scan | 60.0 | 160057721 | 44448 | 1001 | 1616 | under 1 s | 33 MB | no find |
 | document | 60.0 | 49543289 | 13758 | 1269 | 1957 | under 1 s | 34 MB | no find |
 
-  What was merged from `main` after that commit changes nothing in `src/scan/`, `doc/stream.rs`, `doc/value.rs`, `doc/pass.rs` or `fuzz/`. It does change how the walk in `doc/chunks.rs` reads and moves its bytes (package c1); the hours were not repeated for that. An input of the fuzzer has at most 4,096 bytes and never reaches the border of a piece: the tests in `doc/stream.rs` and `doc/value.rs` do.
+  **The hour on `scan` says nothing about what is left out:** that target never uses `Stream`, and only `Stream::step` asks `skip_container`. Only `document` reaches it. An input of the fuzzer has at most 4,096 bytes and never reaches the border of a piece: the tests in `doc/stream.rs` and `doc/value.rs` do.
+- [x] after the mend of the review `cargo xtask fuzz --only document` again, 60 minutes on `fdc9a5c0beb8`, nothing beside it: 65,854,311 runs, no find, slowest input under 1 s, 46 MB. `scan/machine.rs` had not changed, so `scan` was not run again
 - [x] each guard taken out once, 17 in all: a test fails for each
 - [x] `git diff` shows no change in a case, a fixture or an expectation: what the branch takes away is the stub of the bench and five lines of code and comments outside of the tests
 - [x] all checks, merge of `origin/main`, checks again
-- [ ] push once, report
+- [x] push, report
