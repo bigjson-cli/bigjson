@@ -870,6 +870,28 @@ fn so_many_records_are_named() {
     assert_eq!(named(&open, 100_000), Some(100_000));
 }
 
+/// Nothing in a list that is gone has a way to it, whatever took the list away.
+#[test]
+fn a_list_that_is_gone_has_no_ways() {
+    let mut open = lines("{\"a\":[[1]]}\n");
+    let (root, a) = (open.root(), open.inside(0, &[key("a")]));
+    let item = RecordId::File(records(&a)[0].start);
+    let way = |open: &Opened| {
+        let overlay = open.changes.overlay();
+        let way = overlay.path_in_file(&a, item, &[], &Cancel::new());
+        way.expect("the file can be read").is_some()
+    };
+    assert!(way(&open));
+    open.bulk(&root, &[0], set_all("a", "2"));
+    assert!(!way(&open));
+    assert!(open.undo() && way(&open));
+    open.bulk(&root, &[0], Action::Delete);
+    assert!(!way(&open));
+    assert!(open.undo() && way(&open));
+    open.change(&root, 0, NewChange::Delete);
+    assert!(!way(&open));
+}
+
 /// A change can come to rest behind a bulk change that was made before it. It is there again
 /// when that one goes.
 #[test]
@@ -1639,7 +1661,9 @@ fn long_records_do_not_stop_the_edits() {
             if std::thread::current().name() == Some("edits") {
                 let mut ends = self.ends.lock().expect("no thread has failed");
                 let end = offset + buffer.len() as u64;
-                if offset >= self.period && end / self.period > offset / self.period {
+                // A walk begins with the line end before its chunk, which does not count.
+                let first = offset + 1;
+                if first > self.period && end / self.period > first / self.period {
                     *ends += 1;
                     self.moved.notify_all();
                 }
