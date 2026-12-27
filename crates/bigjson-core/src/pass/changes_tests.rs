@@ -161,8 +161,11 @@ fn the_moments_go() {
         let first = first.count() as u64;
         wait_for("the edit", || view.count().matched == first);
     }
-    let held = between.iter().filter(|laid| laid.strong_count() > 0);
-    assert!(held.count() <= 1, "the last one alone");
+    // A thread lets them go a moment after it has told what it found.
+    wait_for("only the last one to be held", || {
+        let held = between.iter().filter(|laid| laid.strong_count() > 0);
+        held.count() <= 1
+    });
     assert!(applied.strong_count() > 0, "it tells what is kept");
     let mut all = view.search(0, Direction::Forward, true);
     wait_for("the rest", || {
@@ -536,7 +539,12 @@ proptest! {
                 // From now on it is known what is kept.
                 sure.file.extend(forward.iter().map(|one| one.0));
                 sure.new.extend(new.iter().map(|one| one.0.to_string()));
-                *maybe = Once::default();
+                // But not of those that are gone at the moment.
+                let edits = &world.state.edits;
+                (maybe.file).retain(|start| edits.get(start).is_some_and(|edit| edit.is_deleted));
+                let there: Vec<String> =
+                    world.state.new.iter().map(|new| new.id.to_string()).collect();
+                maybe.new.retain(|id| !there.contains(id));
             }
             assert_sound(&passes);
         }
