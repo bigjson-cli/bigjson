@@ -16,16 +16,25 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - **A number that nobody has told yet** (`rev` is 0) is asked for before the question. Otherwise the first yes would always be refused.
 - **While a save of the file runs nothing is asked:** the server refuses with "Wait until the save is done".
 - **Closing several files** shows another one before `busy` comes back. Who asks brings the file of before back to the screen, unless the user has gone elsewhere, so it is there after `Cancel`.
-- **Switching:** the server's sentence is shown whenever changes are pending or a save runs. What the page knows of its files chooses only the title and the button. When it knows of none it asks each file once, so that a question about an export is never shown for changes. `busy` and `unsaved` come back to the dialog as often as the server sends them.
+- **Switching:** the server's sentence is shown whenever changes are pending or a save runs. What the page knows of its files chooses only the title and the button; after a yes the title is "Switch anyway?", because only the sentence says what the next question is about. When it knows of none it asks each file once, so that a question about an export is never shown for changes. `busy` and `unsaved` come back to the dialog as often as the server sends them.
 - **Rebuild** has one question: "Read `<name>` again?", with the sentences of today and the number of changes.
 - **Why Save cannot do it** leads straight to Save as with the reason (`no_space`, `cannot_replace`, `locked`): one dialog, not two. `changed` and `write_failed` have a dialog of their own.
 - **Save as stays open until it is done,** with its progress and `Stop`. Who closes it lets the save go on: the bar has its progress and `Stop`, too. A failure is told then as one of Save.
+- **`Stop` before the save has begun** (it waits for the changes before it) stops it as soon as it begins.
 - **`Stop` is there only for a save of this tab.** With one of another tab `Discard all` stays, and is off.
 - **"Saved" is told only when something was written.** `changes.save` ends without a word when nothing is pending.
 - **An entry of the drawer is kept by its `seq`,** so the place, the focus and a selection stay when others come.
 - **Renamed keys and duplicates** are not in the table of the reference. "Record 5 · user.plan renamed" has the old and the new name below it; a duplicate is "New record after 5".
 - **A file with pending changes has the dot of the reference,** section 8, in the sidebar: no other package has it.
 - **The browser is not asked to ask** when bigjson has stopped: the changes are lost already.
+
+## Where the plan's text and the code differ
+
+- `askToDrop(files, loss, run)` became `dropChanges(session, files, { loss, ask, run })`: a second question needs the session, and the caller adds its own sentences. `askToDrop` is the question about changes alone. `Loss` has no `switch`: there the server's sentence is the question.
+- The bar has `Stop`, not `Cancel`, while a save runs, as the dictionary says.
+- "A bulk change deletes this record …" and the refusals of Save as are texts of other areas and come from the server.
+- `web/test/session-files.test.ts` (package w) had two checks of the exact arguments of `closeAll`; they look at the files now, because each call carries `busy`.
+- The word `discards` of the reference is not in the dictionary: `pending.discard_text` stands in `old.txt`.
 
 ## Files
 
