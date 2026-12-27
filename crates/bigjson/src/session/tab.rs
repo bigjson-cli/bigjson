@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use axum::extract::ws::Utf8Bytes;
 use bigjson_core::cancel::Cancel;
@@ -16,7 +16,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::failure::Failure;
-use crate::files::{lock, not_open};
+use crate::files::{File, lock, not_open};
 use crate::protocol::{
     AnswerMessage, ChangesUpdated, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged,
     FileId, IndexState, RecordId, ServerEvent, ViewId,
@@ -116,6 +116,9 @@ pub(crate) struct Call {
     id: u64,
     /// The ids of the requests that had no answer when this one came.
     unanswered: Box<[u64]>,
+    /// The state of its file that the page knew when it sent the request. `None`: none that is
+    /// known here.
+    seen: OnceLock<Weak<File>>,
     stops: Stops,
     /// What it ends with, apart from its tab.
     holder: Mutex<Option<Holder>>,
@@ -159,6 +162,19 @@ impl Call {
     /// page can have known the answer. A page numbers its requests upwards.
     pub fn came_after_answer_to(&self, request: u64) -> bool {
         request < self.id && !self.unanswered.contains(&request)
+    }
+
+    /// The page has seen records of this state of the file. Said once, when the request came:
+    /// the view can be closed before the work begins.
+    pub fn note_seen(&self, file: &Arc<File>) {
+        let _ = self.seen.set(Arc::downgrade(file));
+    }
+
+    /// Whether the page has seen just this state. After the file was read again there is
+    /// another one, whatever views the tab has by now.
+    pub fn has_seen(&self, file: &File) -> bool {
+        let seen = self.seen.get();
+        seen.is_some_and(|seen| std::ptr::eq(seen.as_ptr(), file))
     }
 
     /// The request ends with this. The caller holds the hub, so that it cannot
@@ -213,6 +229,7 @@ impl Tab {
             serial: calls.last,
             id,
             unanswered: calls.open.values().map(|call| call.id).collect(),
+            seen: OnceLock::new(),
             stops,
             holder: Mutex::new(None),
             cancel: Cancel::new(),

@@ -116,6 +116,9 @@ impl Reader {
         let Some(call) = self.tab.begin(id, stops) else {
             return;
         };
+        if let Some(file) = changes::file_of_records(&request) {
+            changes::note_seen(&self.app.files, &self.tab, &call, file);
+        }
         // In the order in which they came.
         let number = if matches!(request, ClientRequest::SessionSave(_)) {
             self.app.files.number_of_view()

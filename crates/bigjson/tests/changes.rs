@@ -744,6 +744,94 @@ fn a_change_from_before_the_answer_is_refused() {
     }
 }
 
+/// The page closes a view as soon as it has the next one, and sends what was typed just before.
+/// What counts is what the page had seen when it sent the request.
+#[test]
+fn a_change_outlives_the_view_that_it_was_made_in() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let hooks = Hooks {
+        before_request: Some(Arc::new(move |op| {
+            if op == "change.revert" || op == "container.find" || op == "change.add" {
+                held.wait(&bigjson_core::cancel::Cancel::new());
+            }
+        })),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let path = server.write("a.jsonl", "1\n2\n");
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    let id = file["id"].clone();
+    let add = json!({ "file": id, "change": delete("0") });
+    let revert = json!({ "file": id, "seq": 1 });
+    let find = json!({ "file": id, "container": [], "record": "2", "path": [] });
+    for (op, fields, code) in [
+        ("change.add", add.clone(), None),
+        ("change.revert", revert, None),
+        // It is asked, and b2 has not written the answer yet.
+        ("container.find", find, Some("container_gone")),
+    ] {
+        gate.close();
+        let view = tab.view(&file);
+        let sent = tab.send(op, fields);
+        wait_until(op, || gate.waiting() == 1);
+        tab.ask("view.close", json!({ "view": view["id"] }));
+        gate.open();
+        let answer = tab.answer(sent);
+        assert_eq!(
+            answer.get("code").and_then(Value::as_str),
+            code,
+            "{op}: {answer}"
+        );
+    }
+    // One that comes behind the end of the last view has none.
+    assert_eq!(tab.refused("change.add", add), "not_open");
+}
+
+/// The same without a gate, as the page does it: whatever overtakes what, no edit is lost.
+#[test]
+fn no_edit_is_lost_when_its_view_closes() {
+    let server = Server::new();
+    let filter = |file: &Value| {
+        json!({ "file": file["id"], "container": [],
+            "spec": { "mode": "filter", "text": "n >= 0" } })
+    };
+    let is_made = |tab: &mut Tab, sent: Vec<u64>, what: &str| {
+        for id in sent {
+            let answer = tab.answer(id);
+            assert_eq!(answer.get("code"), None, "{what}: {answer}");
+        }
+    };
+    let mut tab = server.tab();
+    let small = tab.open(&server.write("a.jsonl", numbered_lines(9)));
+    let edit = |file: &Value, id: &str, value: u64| {
+        let change = set(id, json!(["n"]), &value.to_string());
+        json!({ "file": file["id"], "change": change })
+    };
+    for round in 0..60 {
+        let view = tab.view(&small);
+        let sent = tab.send("change.add", edit(&small, "0", 100 + round));
+        tab.send("view.close", json!({ "view": view["id"] }));
+        is_made(&mut tab, vec![sent], "closed at once");
+    }
+    let large = format!("{{\"n\":1,\"x\":\"{}\"}}\n", "x".repeat(8 << 20));
+    let large = tab.open(&server.write("b.jsonl", large));
+    for (file, edits, rounds) in [(&small, 5, 40), (&large, 1, 10)] {
+        let mut view = tab.view(file);
+        for round in 0..rounds {
+            let sent = (0..edits)
+                .map(|n| tab.send("change.add", edit(file, &(8 * n).to_string(), 1000 + round)))
+                .collect();
+            let next = tab.ask("view.open", filter(file))["view"].take();
+            tab.send("view.close", json!({ "view": view["id"] }));
+            view = next;
+            is_made(&mut tab, sent, "closed behind the next one");
+        }
+    }
+}
+
 /// One change is a change of each list around it.
 #[test]
 fn other_lists_hear_of_a_change() {

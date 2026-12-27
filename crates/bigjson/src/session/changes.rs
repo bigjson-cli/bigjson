@@ -26,8 +26,8 @@ use crate::files::{File, Files, Track, Waiter, not_open};
 use crate::protocol::{
     BulkAction, BulkWhere, Change, ChangeAdd, ChangeAddAnswer, ChangeDiscard, ChangeEntry,
     ChangeList, ChangeListAnswer, ChangeRedo, ChangeRevert, ChangeSummary, ChangeUndo,
-    ContainerFind, ContainerFindAnswer, ContainerPath, Empty, FileId, PathStep, RecordId,
-    ValuePath,
+    ClientRequest, ContainerFind, ContainerFindAnswer, ContainerPath, Empty, FileId, PathStep,
+    RecordId, ValuePath,
 };
 
 /// What the entries of a list may take of a message. The texts in them are cut, but not the
@@ -45,7 +45,7 @@ pub(super) async fn add(context: &Context, request: ChangeAdd) -> Result<(), Fai
     // Asked now, before anything is read, and again when no other step can be made.
     let file = app.files.get(id)?;
     file.may_step()?;
-    has_seen(&app.files, &context.tab, &context.call, &file)?;
+    has_seen(&app.files, &context.call, &file)?;
     // Held, so that it need not be opened again.
     let _track = match named(&change) {
         Some((container, record)) => {
@@ -59,7 +59,7 @@ pub(super) async fn add(context: &Context, request: ChangeAdd) -> Result<(), Fai
     };
     let (tab, call) = (Arc::clone(&context.tab), Arc::clone(&context.call));
     let make = move |file: &Arc<File>| {
-        has_seen(&app.files, &tab, &call, file)?;
+        has_seen(&app.files, &call, file)?;
         match change {
             Change::Bulk { view, action } => {
                 let view = app.files.hub().view(&tab, view)?;
@@ -98,9 +98,9 @@ pub(super) async fn discard(context: &Context, request: ChangeDiscard) -> Result
 pub(super) async fn revert(context: &Context, request: ChangeRevert) -> Result<(), Failure> {
     let _turn = context.tab.turn(Kind::Step).await;
     let app = Arc::clone(&context.app);
-    let (tab, call) = (Arc::clone(&context.tab), Arc::clone(&context.call));
+    let call = Arc::clone(&context.call);
     let make = move |file: &Arc<File>| {
-        has_seen(&app.files, &tab, &call, file)?;
+        has_seen(&app.files, &call, file)?;
         // One of an older state becomes 0, which no change has.
         let first = file.pending_now().first_rev;
         Ok(Step::Revert(request.seq.saturating_sub(first)))
@@ -138,17 +138,39 @@ async fn step<T: Serialize>(
     made
 }
 
-/// Whether the page can know the records of this state of a file: the tab has a view on it, and
-/// had the answer to its `view.open` before it sent the request. All others name records of an
-/// older state, or of none, and the same id can be another record by now.
+/// The file of a request that names records, or changes of them, by what the page has seen.
+pub(super) fn file_of_records(request: &ClientRequest) -> Option<FileId> {
+    match request {
+        ClientRequest::ChangeAdd(request) => Some(request.file),
+        ClientRequest::ChangeRevert(request) => Some(request.file),
+        ClientRequest::ContainerFind(request) => Some(request.file),
+        _ => None,
+    }
+}
+
+/// Notes which state of a file the page can know: the tab has a view on it, and had the answer
+/// to its `view.open` before it sent the request. Asked once, as soon as the request has come:
+/// a page sends a change and closes the view behind it.
+pub(super) fn note_seen(files: &Files, tab: &Tab, call: &Call, file: FileId) {
+    let hub = files.hub();
+    let Ok(file) = hub.file(file) else { return };
+    let mut views = hub.views_of(&file).filter(|view| view.tab == tab.id);
+    if views.any(|view| call.came_after_answer_to(view.opened_by)) {
+        call.note_seen(&file);
+    }
+}
+
+/// Whether the request is about this state of a file, and the state is still open. All others
+/// name records of an older state, or of none, and the same id can be another record by now.
 ///
 /// # Errors
 ///
 /// `not_open`.
-fn has_seen(files: &Files, tab: &Tab, call: &Call, file: &File) -> Result<(), Failure> {
-    let hub = files.hub();
-    let mut views = hub.views_of(file).filter(|view| view.tab == tab.id);
-    let has_seen = views.any(|view| call.came_after_answer_to(view.opened_by));
+fn has_seen(files: &Files, call: &Call, file: &Arc<File>) -> Result<(), Failure> {
+    let is_open = files
+        .get(file.id())
+        .is_ok_and(|open| Arc::ptr_eq(&open, file));
+    let has_seen = is_open && call.has_seen(file);
     has_seen.then_some(()).ok_or_else(|| not_open("list"))
 }
 
@@ -472,7 +494,7 @@ pub(super) async fn find(context: &Context, request: ContainerFind) -> Result<()
     let record = record_id(&request.record)?;
     let steps = value_path(&request.path);
     let Context { app, tab, call, .. } = context;
-    has_seen(&app.files, tab, call, &*app.files.get(request.file)?)?;
+    has_seen(&app.files, call, &app.files.get(request.file)?)?;
     let (file, track) = context.track(request.file, request.container).await?;
     let _turn = tab.turn(Kind::Record).await;
     let work = &app.work;
@@ -485,7 +507,7 @@ pub(super) async fn find(context: &Context, request: ContainerFind) -> Result<()
     let found = found.await?.map_err(Failure::from);
     context.note_change(&file, &found);
     // The way leads to another list when the file was read again meanwhile.
-    has_seen(&app.files, tab, call, &file)?;
+    has_seen(&app.files, call, &file)?;
     let found = found?.ok_or(Error::ContainerGone)?;
     context.answer(&ContainerFindAnswer {
         container: shown_container(&found),
