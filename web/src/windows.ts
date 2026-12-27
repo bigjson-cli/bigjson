@@ -54,6 +54,8 @@ interface Edge {
   ended: boolean;
   /** The last request failed, and nothing has moved since. */
   blocked: boolean;
+  /** It had ended before a change that nobody here can place. That is told until a fetch knows more. */
+  isUnsure: boolean;
   fetch: Running | null;
 }
 
@@ -67,6 +69,8 @@ interface Running {
   readonly growth: number;
   /** … and where it ended then. */
   readonly end: number;
+  /** The newest change state that was known when it was asked for. */
+  readonly rev: number;
 }
 
 interface Wish {
@@ -84,19 +88,34 @@ interface Search extends Wish, Running {
 
 interface Opening {
   opened: Opened;
+  /** Of the newest request. */
   stop: AbortController;
+  /** The change state that `opened` shows. */
+  rev: number;
+  /** The record has changed since. The text stays until there is a new one. */
+  isOld: boolean;
+}
+
+/** What a window or a search does with what comes. */
+interface Reader {
+  /** `isOld`: the file has grown since the request. */
+  part(part: WindowPart, isOld: boolean): void;
+  /** The answer shows an older change state than this tab knows of, so it has to be asked for again. */
+  stale(): void;
+  failed(error: RequestError): void;
 }
 
 const nothing = () => {};
 /** The longest line end. It is no part of a record. */
 const LINE_END = 2;
-const noEdge = (): Edge => ({ ended: false, blocked: false, fetch: null });
-/**
- * The index had not reached the record yet, or not its end: the number or the size
- * is missing. An inserted record never has a number.
- */
-const isIncomplete = ({ number, bytes, state }: ViewRecord) =>
-  (number === null || bytes === null) && state !== 'inserted';
+const opposite = (dir: Direction): Direction => (dir === 1 ? -1 : 1);
+const noEdge = (): Edge => ({ ended: false, blocked: false, isUnsure: false, fetch: null });
+/** It is not in the file. Such a record never has a number, also when it was marked deleted. */
+const isNew = ({ number, estimate, state }: ViewRecord) =>
+  state === 'inserted' || (state === 'deleted' && number === null && estimate === undefined);
+/** The index had not reached the record yet, or not its end: the number or the size is missing. */
+const isIncomplete = (record: ViewRecord) =>
+  (record.number === null || record.bytes === null) && !isNew(record);
 
 /** Whether a record may be the last line of a file that ended there. Then its line may go on. */
 const reaches = ({ at, bytes }: ViewRecord, end: number) => bytes === null || at + bytes + LINE_END >= end;
@@ -139,9 +158,25 @@ export class Windows {
   #cursor: RecordId | null = null;
   #fraction: number;
   #hinted: RecordId | null = null;
+  /** What was to be kept then, … */
+  #hintedKeep = '';
+  /** … and what the server knows. */
+  #toldKeep = '';
+  /** The record at the top that the server was told last. After a save it says where that is. */
+  told: RecordId | null = null;
+  /** Gives the records whose new ids are wanted after a save. */
+  keeping: () => readonly RecordId[] = () => [];
   #hintTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** The newest change state that is known here, from an event or from an answer. */
   #rev = 0;
+  /**
+   * The records are of an older one. Those that were touched since, as far as that is known;
+   * `null`: any. The part on the screen is asked for again when the view looks at it.
+   */
+  #outdated: { touched: Set<RecordId> | null } | null = null;
+  /** The fetch that brings that part, until its first records are there. */
+  #renewal: Running | null = null;
   #whole = false;
   readonly #openings = new Map<RecordId, Map<string, Opening>>();
   /** What opening a record has told about it. A later window does not know it. */
@@ -213,10 +248,7 @@ export class Windows {
     this.#nextSearch = null;
     if (this.#rereading) this.#miss(this.#rereading.at);
     this.#rereading = null;
-    for (const edge of Object.values(this.#edges)) {
-      edge.fetch?.stop();
-      edge.fetch = null;
-    }
+    for (const edge of Object.values(this.#edges)) this.#stopEdge(edge);
     this.#changed();
   }
 
@@ -239,22 +271,160 @@ export class Windows {
   #unstop(): void {
     if (this.#stopped === null) return;
     this.#stopped = null;
+    this.#unblock();
     const missed = this.#missed;
     this.#missed = null;
     if (missed !== null) this.#readEndAgain(missed);
   }
 
-  /** The change state that the records here belong to. */
+  // ------------------------------------------------------------------- changes
+
+  /** The newest change state that is known here. */
   get rev(): number {
     return this.#rev;
+  }
+
+  /** The records are of an older state, and stay until the new ones are there. */
+  get isOutdated(): boolean {
+    return this.#outdated !== null;
+  }
+
+  /** No record is here, and none is looked for. */
+  get isEmpty(): boolean {
+    return this.#records.length === 0 && !this.#search;
   }
 
   /**
    * Records are other ones since `rev`: these, or any. The rows stay until the new ones are
    * there. Answers of an older state are dropped, and what was asked is asked again.
    */
-  refresh(rev: number, _touched: readonly RecordId[] | null): void {
-    this.#rev = Math.max(this.#rev, rev);
+  refresh(rev: number, touched: readonly RecordId[] | null): void {
+    // An answer can have told of this state before: then all of it was asked for again.
+    if (rev <= this.#rev) return;
+    this.#rev = rev;
+    if (this.#isOver || touched?.length === 0) return;
+    this.#outdate(touched);
+  }
+
+  #outdate(touched: readonly RecordId[] | null): void {
+    this.#outdateOpenings(touched);
+    const isEmpty = this.#records.length === 0;
+    const before = this.#outdated;
+    if (!isEmpty) {
+      // One that is not here can be a new one, and stand anywhere. So these are never more than
+      // the records of the cache, however long nobody looks.
+      const isAny = before?.touched === null || !touched?.every((id) => this.#positions.has(id));
+      const all = before?.touched ?? new Set();
+      for (const id of isAny ? [] : (touched ?? [])) all.add(id);
+      this.#outdated = { touched: isAny ? null : all };
+    }
+    this.#rereading = null;
+    for (const edge of Object.values(this.#edges)) {
+      this.#stopEdge(edge);
+      // Where nothing matched, something may now. Otherwise the end is told until more is known.
+      if (isEmpty) edge.ended = false;
+    }
+    this.#unblock();
+    this.#changed();
+  }
+
+  #outdateOpenings(touched: readonly RecordId[] | null): void {
+    for (const id of touched ?? [...this.#openings.keys()]) {
+      for (const opening of this.#openings.get(id)?.values() ?? []) {
+        if (opening.rev < this.#rev) opening.isOld = true;
+      }
+    }
+    if (touched) for (const id of touched) this.#checks.delete(id);
+    else this.#checks.clear();
+  }
+
+  /** Where to begin, and whether the records above that are right. */
+  #partToRenew(): { from: ViewRecord; keepsAbove: boolean } {
+    const touched = this.#outdated?.touched ?? null;
+    const [top, bottom] = this.#kept();
+    let first = top;
+    let keepsAbove = false;
+    // A record that is not here can be a new one, and stand anywhere between the others.
+    if (touched && [...touched].every((id) => this.#positions.has(id))) {
+      const highest = Math.min(top, ...[...touched].map((id) => this.#positions.get(id) ?? 0));
+      // The window has to reach the end of the screen.
+      if (bottom - highest < this.#limits.windowRecords) {
+        first = highest;
+        keepsAbove = true;
+      }
+    }
+    // A new record can be gone. One of the file is always known.
+    const inFile = this.#records.slice(0, first + 1).findLast((record) => !isNew(record));
+    return { from: inFile ?? (this.#records[first] as ViewRecord), keepsAbove };
+  }
+
+  /** Asks for the part on the screen again, in one window. What is beside it follows as after a jump. */
+  #renew(): void {
+    const edge = this.#edges[1];
+    if (!this.#outdated || this.#renewal || edge.blocked || this.#isOver || this.#records.length === 0)
+      return;
+    const { from, keepsAbove } = this.#partToRenew();
+    const all = this.#limits.windowRecords;
+    // The user has stopped the search: no more than what is here.
+    const isStopped = this.#stopped !== null;
+    const here = this.#records.length - (this.#positions.get(from.id) ?? 0);
+    const fetch = this.#ask({ id: from.id }, 1, isStopped ? Math.min(all, here) : all, true, {
+      part: (part) => {
+        if (edge.fetch !== fetch) return;
+        const isFound = part.records.length > 0 || part.end !== 'pending';
+        if (this.#renewal === fetch && isFound) this.#takeRenewed(from.id, keepsAbove, part.records);
+        if (isStopped && part.end === 'pending') {
+          fetch.stop();
+          edge.fetch = null;
+          // Nothing at once: the rows stay as they are until the user goes on.
+          if (!isFound) edge.blocked = true;
+          this.#renewal = null;
+          if (isFound) this.#changed();
+        } else if (edge.fetch === fetch) {
+          this.#extend(1, fetch, part);
+        } else {
+          this.#changed(); // no record is left
+        }
+      },
+      stale: () => {
+        if (edge.fetch !== fetch) return;
+        this.#stopEdge(edge);
+        this.#renew();
+      },
+      failed: (error) => this.#fetchFailed(1, fetch, error),
+    });
+    edge.fetch = fetch;
+    this.#renewal = fetch;
+  }
+
+  #takeRenewed(from: RecordId, keepsAbove: boolean, read: ViewRecord[]): void {
+    const at = this.#positions.get(from) ?? 0;
+    this.#outdated = null;
+    this.#renewal = null;
+    this.#edges[1].ended = false;
+    const above = this.#edges[-1];
+    if (!keepsAbove) {
+      above.ended = above.ended && at === 0;
+      above.isUnsure = above.ended;
+    }
+    this.#setRecords([...(keepsAbove ? this.#records.slice(0, at) : []), ...this.#taken(read)]);
+    this.#checkComplete(read);
+    if (above.isUnsure) this.#fetch(-1);
+  }
+
+  /** What has not changed stays the same object: then nothing is drawn again for it. */
+  #taken(read: readonly ViewRecord[]): ViewRecord[] {
+    return read.map((one) => {
+      const record = this.#withCheck(one);
+      const before = this.record(record.id);
+      return before && JSON.stringify(before) === JSON.stringify(record) ? before : record;
+    });
+  }
+
+  #stopEdge(edge: Edge): void {
+    edge.fetch?.stop();
+    if (edge.fetch === this.#renewal) this.#renewal = null;
+    edge.fetch = null;
   }
 
   /** A record that is in the cache. */
@@ -338,6 +508,7 @@ export class Windows {
       isOtherWay: false,
       isFresh: false,
       growth: this.#growth,
+      rev: this.#rev,
       end: this.#endOfFile,
       ...options,
       waits: false,
@@ -351,6 +522,17 @@ export class Windows {
         if (fetch) this.#extend(wish.dir, fetch, part);
         else if (this.#search === search) fetch = this.#searched(search, part);
       },
+      stale: () => {
+        if (fetch) this.#fetchAgain(wish.dir, fetch);
+        else if (this.#search !== search) return;
+        else if (this.#nextSearch) this.#startNext();
+        // What was said of the way that was asked for first is out of date, too.
+        else
+          this.#start(
+            { ...wish, dir: search.isOtherWay ? opposite(wish.dir) : wish.dir },
+            { isFresh: search.isFresh },
+          );
+      },
       failed: (error) => {
         if (fetch) this.#fetchFailed(wish.dir, fetch, error);
         else if (this.#search === search) this.#searchFailed(search, error);
@@ -361,7 +543,7 @@ export class Windows {
 
   /** Reads the answer to a search. Gives what still runs after a record was found. */
   #searched(search: Search, part: WindowPart): Running | null {
-    const { dir, isOtherWay, isFresh, growth } = search;
+    const { dir, isOtherWay, isFresh, growth, rev } = search;
     const { records, end } = part;
     search.checked = part.checked;
     search.waits = end === 'pending' && records.length === 0;
@@ -376,19 +558,21 @@ export class Windows {
     }
     if (part.syntaxError) this.#syntaxError = part.syntaxError;
     if (records.length === 0 && !isOtherWay && this.view.records !== 0) {
-      this.#start({ ...search, dir: dir === 1 ? -1 : 1 }, { isOtherWay: true, isFresh, growth });
+      this.#start({ ...search, dir: opposite(dir) }, { isOtherWay: true, isFresh, growth });
       return null;
     }
 
     this.#search = null;
-    if (isFresh || records.length === 0) this.#setRecords([]);
+    if (isFresh || this.#outdated || records.length === 0) this.#keepOnly(records);
+    /** Since the search began, nothing can have come the way in which nothing was found. */
+    const isCertain = growth === this.#growth && rev === this.#rev;
     const found = (dir === 1 ? records[0] : records.at(-1)) ?? null;
     let fetch: Running | null = null;
     if (found) {
       const isAtEdge = this.#merge(records, dir, end === 'end');
       if (end === 'pending' && isAtEdge) {
         fetch = { ...search, checked: part.checked };
-        this.#edges[dir].fetch?.stop();
+        this.#stopEdge(this.#edges[dir]);
         this.#edges[dir].fetch = fetch;
       } else {
         search.stop();
@@ -398,14 +582,14 @@ export class Windows {
       if (isOtherWay && outermost?.id === found.id) {
         // Unless the file has grown since the search began: below there may be something now.
         // And a fraction may lead to another record by now, with some above it.
-        const isSure = dir === 1 ? 'id' in search.from : growth === this.#growth;
-        this.#edges[dir === 1 ? -1 : 1].ended = isSure;
+        const isSure = dir === 1 ? 'id' in search.from && rev === this.#rev : isCertain;
+        this.#edges[opposite(dir)].ended = isSure;
       }
       this.#cursor = found.id;
       this.#fraction = this.#fractionOf(found);
       this.#trim();
     } else {
-      this.#edges[1].ended = growth === this.#growth;
+      this.#edges[1].ended = isCertain;
       this.#edges[-1].ended = true;
     }
     search.found(found);
@@ -447,6 +631,7 @@ export class Windows {
     if (this.#screen?.top !== top || this.#screen.bottom !== bottom) this.#unblock();
     this.#screen = { top, bottom };
     this.#hint(top);
+    this.#renew();
     const first = this.#positions.get(top);
     const last = this.#positions.get(bottom);
     if (first === undefined || last === undefined) return;
@@ -473,15 +658,40 @@ export class Windows {
   }
 
   #hint(top: RecordId): void {
-    if (top === this.#hinted || this.#isOver) return;
+    if (this.#isOver) return;
+    const keep = this.#keep().join(' ');
+    if (top === this.#hinted && keep === this.#hintedKeep) return;
     this.#hinted = top;
+    this.#hintedKeep = keep;
     clearTimeout(this.#hintTimer);
-    this.#hintTimer = setTimeout(() => {
-      this.#client.request('view.hint', { view: this.view.id, anchor: top }).catch((error: RequestError) => {
-        // The view is gone. No window may be asked for soon, so it is told here.
-        if (error.code === 'not_open') this.#report(error);
-      });
-    }, HINT_PAUSE);
+    this.#hintTimer = setTimeout(() => this.#sendHint(), HINT_PAUSE);
+  }
+
+  #keep(): readonly RecordId[] {
+    return this.keeping().slice(0, this.#limits.keepIds);
+  }
+
+  /** Tells the server at once what it does not know yet: a save has begun. */
+  hintNow(): void {
+    const top = this.#screen?.top ?? this.told;
+    if (this.#isOver || (top === this.told && this.#keep().join(' ') === this.#toldKeep)) return;
+    this.#hinted = top;
+    this.#sendHint();
+  }
+
+  #sendHint(): void {
+    clearTimeout(this.#hintTimer);
+    const anchor = this.#hinted;
+    const keep = [...this.#keep()];
+    const isNew = keep.join(' ') !== this.#toldKeep;
+    this.#hintedKeep = keep.join(' ');
+    this.#toldKeep = this.#hintedKeep;
+    this.told = anchor;
+    const fields = { view: this.view.id, anchor, ...(isNew && { keep }) };
+    this.#client.request('view.hint', fields).catch((error: RequestError) => {
+      // The view is gone. No window may be asked for soon, so it is told here.
+      if (error.code === 'not_open') this.#report(error);
+    });
   }
 
   // ------------------------------------------------------------ opened records
@@ -498,8 +708,13 @@ export class Windows {
       return { state: 'text', text: record.text, bytes: record.bytes ?? record.text.length, cut: false };
     }
     const known = this.#openings.get(id)?.get(keyOf(path));
-    if (known) return known.opened;
-    const opening: Opening = { opened: { state: 'pending' }, stop: new AbortController() };
+    if (known) {
+      if (known.isOld && !this.#isOver) this.#openAgain(id, path, known);
+      return known.opened;
+    }
+    const opening: Opening = {
+      ...{ opened: { state: 'pending' }, stop: new AbortController(), rev: -1, isOld: false },
+    };
     if (this.#isOver) return opening.opened;
     let ofRecord = this.#openings.get(id);
     if (!ofRecord) {
@@ -509,6 +724,13 @@ export class Windows {
     ofRecord.set(keyOf(path), opening);
     this.#open(id, path, opening);
     return opening.opened;
+  }
+
+  #openAgain(id: RecordId, path: ValuePath, opening: Opening): void {
+    opening.stop.abort();
+    opening.stop = new AbortController();
+    opening.isOld = false;
+    this.#open(id, path, opening);
   }
 
   /** Cancels the reading of a large record. The next `opened` asks again, also after a failure. */
@@ -527,10 +749,17 @@ export class Windows {
       record: id,
       ...(path.length > 0 && { path }),
     };
-    const isWanted = () => this.#openings.get(id)?.get(keyOf(path)) === opening;
+    const { stop } = opening;
+    const isWanted = () => this.#openings.get(id)?.get(keyOf(path)) === opening && opening.stop === stop;
     try {
-      const answer = await this.#client.request('record.get', fields, opening.stop.signal);
+      const answer = await this.#client.request('record.get', fields, stop.signal);
       if (!isWanted()) return;
+      if (opening.isOld && answer.rev < this.#rev) {
+        this.#changed(); // who shows it asks again
+        return;
+      }
+      opening.isOld = false;
+      opening.rev = answer.rev;
       const { bytes } = answer;
       opening.opened =
         'outline' in answer
@@ -578,12 +807,21 @@ export class Windows {
     }
   }
 
+  /** Before these are the new stretch. What was opened of them stays. */
+  #keepOnly(records: readonly ViewRecord[]): void {
+    this.#outdated = null;
+    this.#resetEdge(1);
+    this.#resetEdge(-1);
+    const ids = new Set(records.map(({ id }) => id));
+    this.#setRecords(this.#records.filter(({ id }) => ids.has(id)));
+  }
+
   /**
    * Puts a window into the stretch. If the two have no record in common, the window
    * is the new stretch. Says whether the window now is the edge towards `dir`.
    */
   #merge(window: ViewRecord[], dir: Direction, isEnd: boolean): boolean {
-    const records = window.map((record) => this.#withCheck(record));
+    const records = this.#taken(window);
     const first = this.#positions.get((records[0] as ViewRecord).id);
     const last = this.#positions.get((records.at(-1) as ViewRecord).id);
     const above = first === undefined ? [] : this.#records.slice(0, first);
@@ -598,7 +836,7 @@ export class Windows {
   }
 
   #resetEdge(dir: Direction): void {
-    this.#edges[dir].fetch?.stop();
+    this.#stopEdge(this.#edges[dir]);
     Object.assign(this.#edges[dir], noEdge());
   }
 
@@ -612,12 +850,25 @@ export class Windows {
   #fetch(dir: Direction): void {
     const edge = this.#edges[dir];
     const from = dir === 1 ? this.#records.at(-1) : this.#records[0];
-    if (this.#isOver || !from || edge.fetch || edge.ended || edge.blocked || this.#stopped !== null) return;
+    if (this.#outdated) {
+      this.#renew(); // nothing is put beside records of an older state
+      return;
+    }
+    if (this.#isOver || !from || edge.fetch || edge.blocked || this.#stopped !== null) return;
+    if (edge.ended && !edge.isUnsure) return;
     const fetch = this.#ask({ id: from.id }, dir, this.#limits.windowRecords, false, {
       part: (part) => this.#extend(dir, fetch, part),
+      stale: () => this.#fetchAgain(dir, fetch),
       failed: (error) => this.#fetchFailed(dir, fetch, error),
     });
     edge.fetch = fetch;
+  }
+
+  #fetchAgain(dir: Direction, fetch: Running): void {
+    const edge = this.#edges[dir];
+    if (edge.fetch !== fetch) return;
+    this.#stopEdge(edge);
+    this.#fetch(dir);
   }
 
   /** Adds the records of a fetch at its edge. */
@@ -627,6 +878,10 @@ export class Windows {
     fetch.checked = part.checked;
     fetch.waits = part.end === 'pending' && part.records.length === 0;
     if (part.end !== 'pending') edge.fetch = null;
+    if (edge.isUnsure && (part.records.length > 0 || part.end !== 'pending')) {
+      edge.isUnsure = false;
+      edge.ended = false;
+    }
     if (part.end === 'end') edge.ended = true;
     // The server never does this. It would be asked again with every frame.
     if (part.end === null && part.records.length === 0) edge.blocked = true;
@@ -643,7 +898,7 @@ export class Windows {
   #fetchFailed(dir: Direction, fetch: Running, error: RequestError): void {
     const edge = this.#edges[dir];
     if (edge.fetch !== fetch) return;
-    edge.fetch = null;
+    this.#stopEdge(edge);
     if (error.code === 'bad_id') {
       this.#askByFraction();
       return;
@@ -717,6 +972,7 @@ export class Windows {
 
   /** @param before  the first incomplete record when it was asked last */
   #askAgain(before: RecordId | null = null): void {
+    if (this.#outdated) return; // what comes in their place is looked at then
     const first = this.#records.find(isIncomplete);
     const last = this.#records.findLastIndex(isIncomplete);
     if (!first || first.id === before) return;
@@ -736,6 +992,7 @@ export class Windows {
         this.#changed();
         if (end !== 'pending') this.#askAgain(first.id);
       },
+      stale: () => this.#askAgain(),
       failed: (error) => this.#rereadFailed(error),
     });
   }
@@ -778,6 +1035,7 @@ export class Windows {
    * may come in parts.
    */
   #readAgainFrom(first: ViewRecord): void {
+    if (this.#outdated) return; // all of it is read again
     const edge = this.#edges[1];
     // One that is on its way and begins here or above does this too. If the file has
     // grown since it was asked for, its answer is looked at again. So a file that grows
@@ -797,6 +1055,12 @@ export class Windows {
         // Without any record left the search is over, and the next `seek` begins anew.
         if (edge.fetch === fetch) this.#extend(1, fetch, part);
         else this.#changed();
+      },
+      stale: () => {
+        if (edge.fetch !== fetch) return;
+        this.#rereading = null;
+        this.#stopEdge(edge);
+        this.#readAgainFrom(first);
       },
       failed: (error) => {
         if (this.#rereading?.fetch === fetch) this.#rereading = null;
@@ -834,19 +1098,13 @@ export class Windows {
 
   // ------------------------------------------------------ requests and listeners
 
-  #ask(
-    from: WindowFrom,
-    dir: Direction,
-    count: number,
-    inclusive: boolean,
-    // `isOld`: the file has grown since the request.
-    on: { part(part: WindowPart, isOld: boolean): void; failed(error: RequestError): void },
-  ): Running {
+  #ask(from: WindowFrom, dir: Direction, count: number, inclusive: boolean, on: Reader): Running {
     const running: Running = {
       stop: nothing,
       checked: 0,
       waits: false,
       growth: this.#growth,
+      rev: this.#rev,
       end: this.#endOfFile,
     };
     if (this.#isOver) return running;
@@ -854,8 +1112,20 @@ export class Windows {
     const cancel = this.#client.window(fields, {
       part: (part) => {
         if (part.end !== 'pending') this.#running.delete(running);
+        // An answer that is older than its request was asked for in vain: it would come again.
+        if (part.rev < this.#rev && part.rev >= running.rev) {
+          running.stop();
+          on.stale();
+          return;
+        }
         const isOld = running.growth !== this.#growth;
+        const isNews = part.rev > this.#rev;
+        if (isNews) {
+          this.#rev = part.rev;
+          this.#outdateOpenings(null);
+        }
         on.part(part, isOld);
+        if (isNews) this.#outdateOthers(part.records);
         // First, because it may begin higher up than what this answer has brought.
         if (!this.#isOver) this.#goOnRereading();
         const hasNews = part.records.length > 0 || part.end !== 'pending';
@@ -872,6 +1142,16 @@ export class Windows {
     };
     this.#running.add(running);
     return running;
+  }
+
+  /**
+   * An answer was faster than the event of its change state. All that it did not bring is older.
+   * It counts for what stands here now: nobody may have waited for it any more.
+   */
+  #outdateOthers(read: readonly ViewRecord[]): void {
+    if (this.#isOver) return;
+    const newest = new Set(this.#taken(read));
+    if (this.#records.some((record) => !newest.has(record))) this.#outdate(null);
   }
 
   /** Called after records, texts, `view` or `syntaxError` changed, and when a search has ended. */
