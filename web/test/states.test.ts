@@ -270,6 +270,32 @@ describe('records that were changed under a filter', () => {
     expect([said(), texts()]).toEqual([null, ['{"n":7,"even":false}']]);
   });
 
+  it('they leave when the same filter is applied again', async () => {
+    const shown = await show(numbered(50));
+    const { session, texts, backend, host } = shown;
+    await session.setFilter('n < 3');
+    await settle();
+    // Nothing was changed: nothing is counted again.
+    const opened = backend.count('view.open');
+    await session.setFilter(' n < 3 ');
+    expect(backend.count('view.open')).toBe(opened);
+    await session.changes.add({ kind: 'set', container: [], id: at(shown, 1), path: ['n'], text: '9' });
+    await until(() => host.querySelector('.stray') !== null, 'the words');
+    expect(await session.setFilter('n < 3')).toBe(true);
+    await settle();
+    expect(host.querySelector('.stray')).toBeNull();
+    expect(texts().map((text) => JSON.parse(text).n)).toEqual([0, 2]);
+    await session.setFilter('n < 3');
+    expect(backend.count('view.open')).toBe(opened + 1);
+    // Without a filter nothing is left out.
+    await session.setFilter('');
+    await settle();
+    const all = backend.count('view.open');
+    await session.changes.undo();
+    await session.setFilter('');
+    expect(backend.count('view.open')).toBe(all);
+  });
+
   it('a list without a match gets one', async () => {
     const shown = await show(numbered(50));
     const { session, said, texts, backend } = shown;

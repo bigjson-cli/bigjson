@@ -135,6 +135,8 @@ export interface DataView {
   flash(id: RecordId): void;
   /** Makes a line current, and shows it a third of the way down, also when it is far away. */
   showLine?(line: LineRef): void;
+  /** Makes a line current, and scrolls just enough to show it. Nothing when it is not here. */
+  select?(line: LineRef): void;
   /** Says the current line to a screen reader, when the user has pressed a key last. */
   sayCurrent?(): void;
 }
@@ -221,6 +223,8 @@ export class Session {
   #isStripFolded = false;
   /** Views that the server did not know while a save was running. */
   readonly #refused = new WeakSet<Windows>();
+  /** The change state of the file when a view was opened. */
+  readonly #openedAt = new WeakMap<Windows, number>();
   /** The lines that keep their places when the records of a new change state are there. */
   readonly #pins = new WeakMap<Windows, LineRef>();
   /** As the server told them last. */
@@ -1322,6 +1326,7 @@ export class Session {
     const isFirst = place.windows === null;
     place.opening = null;
     place.takeView(windows, stopCount);
+    this.#openedAt.set(windows, place.file.pending.rev);
     // Of a change that came while it was being opened, it has not heard.
     windows.refresh(place.file.pending.rev, null);
     // Another tab can save before anybody looks here, or when the user has left the list.
@@ -1573,7 +1578,12 @@ export class Session {
     // When another stage is on its way, the text is for that one.
     const { stage } = place.opening ?? place;
     const isWhole = place.windows !== null && !place.isBroken && !place.count?.cancelled;
-    if (isWhole && stage === place.stage && wanted === (place.filter?.text ?? '')) {
+    const isSame = isWhole && stage === place.stage && wanted === (place.filter?.text ?? '');
+    // Records that were changed since stay listed until the filter is applied again: now.
+    const { windows, filter, file } = place;
+    const hasKept =
+      filter !== null && windows !== null && file.pending.rev > (this.#openedAt.get(windows) ?? 0);
+    if (isSame && !hasKept) {
       place.opening = null; // a view that is on its way is not wanted any more
     } else if (!(await this.#open(place, wanted, { stage }))) {
       if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted);
