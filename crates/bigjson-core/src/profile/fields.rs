@@ -15,12 +15,12 @@ use crate::formats::Format;
 use crate::kind::ValueKind;
 use crate::limits::{
     DISTINCT_VALUES_MAX, KIB, MIB, NUMBERS_PERCENTILE, ONE_LINE_MAX_BYTES,
-    PROFILE_FORMAT_MIN_SHARE, TOP_VALUES_MAX,
+    PROFILE_FORMAT_MIN_SHARE, SAMPLE_RECORD_MAX_VALUES, TOP_VALUES_MAX,
 };
 use crate::path::{FieldPath, FieldStep};
-use crate::scan::decode_string;
 use crate::scan::machine::{Machine, Step};
 use crate::scan::text::is_space;
+use crate::scan::{decode_string, validate_within};
 use crate::span::Span;
 
 /// Most fields that are listed. When there are more, the less deep ones are
@@ -57,6 +57,14 @@ const TRIED: [Format; 5] = [
     Format::Url,
     Format::Int,
 ];
+
+/// So much of a long text is decoded first. When a blank is in it, the text has none of the
+/// formats, and it is too long to be a value: then the rest is not decoded. With escapes in
+/// it that would take as much memory again as the record has.
+const FIRST_TEXT_BYTES: usize = 64 << 10;
+
+/// One byte of text takes at most six in a literal.
+const _: () = assert!(FIRST_TEXT_BYTES as u64 > 6 * (ONE_LINE_MAX_BYTES + 1) + 2);
 
 /// The node of the record itself.
 const RECORD: usize = 0;
@@ -189,15 +197,26 @@ struct Open {
     node: usize,
     kind: ValueKind,
     start: u64,
-    /// In an object, where the last member of each field starts so far.
-    members: HashMap<usize, u64>,
+    /// In an object: where the next name is looked for first, among the children of
+    /// `node`. Most objects of one kind have their members in one order.
+    next_child: usize,
 }
 
-/// The three walks over a record. The first one checks that it is one valid
-/// JSON value, the second one finds the members that do not count because their
-/// name comes again, the third one counts.
+/// Where a field was last seen as a member of an object.
+#[derive(Clone, Copy, Default)]
+struct LastMember {
+    /// The object, by its start and one more, counted through all records: 0 for none.
+    object: u64,
+    at: u64,
+}
+
+/// How many children are looked at before a name is looked up. More than one, because a
+/// member can be missing.
+const NEXT_CHILDREN: usize = 4;
+
+/// The two walks over a record that is known to be valid. The first one finds the
+/// members that do not count because their name comes again, the second one counts.
 enum Walk<'a> {
-    Check,
     FindRepeated(&'a mut Vec<u64>),
     Count(&'a [u64]),
 }
@@ -219,10 +238,16 @@ pub(super) struct Tree {
     numbers_limit: u64,
     /// [`NUMBERS_MAX_BYTES`], or less in a test.
     numbers_max: u64,
+    /// For each node, as far as one has been a member.
+    last_members: Vec<LastMember>,
+    /// The bytes of the records that were counted before.
+    read: u64,
     /// Records that are not valid JSON.
     pub(super) broken: u64,
     /// A limit has left a field out.
     pub(super) partly: bool,
+    /// Not all values of a valid record were looked at.
+    pub(super) cut: bool,
 }
 
 impl Tree {
@@ -238,21 +263,27 @@ impl Tree {
             numbers_bytes: 0,
             numbers_limit: NUMBERS_MAX_BYTES,
             numbers_max: NUMBERS_MAX_BYTES,
+            last_members: Vec::new(),
+            read: 0,
             broken: 0,
             partly: false,
+            cut: false,
         }
     }
 
     /// Counts the record `text`, if it is valid JSON. A name that comes twice
     /// in one object counts with its last value.
     ///
+    /// Of a record with more than [`SAMPLE_RECORD_MAX_VALUES`] values inside it only
+    /// the first ones count, and [`cut`](Self::cut) says so.
+    ///
     /// # Errors
     ///
     /// [`Error::Cancelled`] soon after `cancel` is set.
     pub(super) fn add(&mut self, text: &[u8], cancel: &Cancel) -> Result<(), Error> {
-        // As `scan::validate`, but it can be stopped. A broken record must
-        // not make a field.
-        if !self.walk(text, cancel, Walk::Check)? {
+        // All of it: a broken record must not make a field, wherever it breaks.
+        let checked = validate_within(text, Some(cancel)).ok_or(Error::Cancelled)?;
+        if checked.is_err() {
             self.broken += 1;
             return Ok(());
         }
@@ -260,13 +291,13 @@ impl Tree {
         self.walk(text, cancel, Walk::FindRepeated(&mut repeated))?;
         repeated.sort_unstable();
         self.walk(text, cancel, Walk::Count(&repeated))?;
+        self.read += text.len() as u64;
         Ok(())
     }
 
-    /// Reads the record once, from its start to its end, and keeps only the
-    /// values that are open, at most one for each step of a path. `false` when
-    /// the record is broken.
-    fn walk(&mut self, text: &[u8], cancel: &Cancel, mut walk: Walk<'_>) -> Result<bool, Error> {
+    /// Reads a valid record once, from its start as far as its values count, and
+    /// keeps only the values that are open, at most one for each step of a path.
+    fn walk(&mut self, text: &[u8], cancel: &Cancel, mut walk: Walk<'_>) -> Result<(), Error> {
         let mut machine = Machine::strict(0);
         let mut open: Vec<Open> = Vec::new();
         // The field of the member whose name was read last.
@@ -274,20 +305,33 @@ impl Tree {
         // The depth of a value that is left out, with all that is inside it.
         let mut skipping = None;
         let mut tokens = 0_u32;
+        // The values inside the record so far, those that are left out too: both walks
+        // have to end at the same one.
+        let mut values = 0;
         loop {
             tokens = tokens.wrapping_add(1);
             if tokens.is_multiple_of(TOKENS_BETWEEN_CHECKS) && cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
             let step = machine.next(text, 0, true);
-            if matches!(walk, Walk::Check) && !matches!(step, Step::Done | Step::Fault(_)) {
-                continue;
+            if let Step::Key { .. } | Step::Start { depth: 1.., .. } = step
+                && values == SAMPLE_RECORD_MAX_VALUES
+            {
+                self.cut = true;
+                if matches!(walk, Walk::Count(_)) {
+                    self.count_open(open, text);
+                }
+                return Ok(());
+            }
+            if let Step::Start { depth: 1.., .. } = step {
+                values += 1;
             }
             match step {
                 Step::Key { span, .. } if skipping.is_none() => {
+                    let is_plain = machine.name_is_plain();
                     named = open
-                        .last()
-                        .and_then(|object| self.named(object.node, &text[span.range()]));
+                        .last_mut()
+                        .and_then(|object| self.named(object, &text[span.range()], is_plain));
                 }
                 Step::Start { at, kind, depth } if skipping.is_none() => {
                     let node = match open.last() {
@@ -302,9 +346,9 @@ impl Tree {
                         continue;
                     };
                     if let Walk::FindRepeated(repeated) = &mut walk
-                        && let Some(parent) = open.last_mut()
+                        && let Some(parent) = open.last()
                         && parent.kind == ValueKind::Object
-                        && let Some(earlier) = parent.members.insert(node, at)
+                        && let Some(earlier) = self.earlier_member(parent.start, node, at)
                     {
                         repeated.push(earlier);
                     }
@@ -312,7 +356,7 @@ impl Tree {
                         node,
                         kind,
                         start: at,
-                        members: HashMap::new(),
+                        next_child: 0,
                     });
                 }
                 Step::End { at, depth } => {
@@ -325,22 +369,55 @@ impl Tree {
                         self.count(value.node, value.kind, &text[span.range()]);
                     }
                 }
-                // The record is in one piece, so no more of it can come.
-                Step::Fault(_) | Step::More => return Ok(false),
-                Step::Done => return Ok(true),
+                // The record is valid and in one piece, so it can only be done.
+                Step::Done | Step::Fault(_) | Step::More => return Ok(()),
                 _ => {}
             }
         }
     }
 
-    /// The field of a member with the name `literal`, quotes included.
-    fn named(&mut self, parent: usize, literal: &[u8]) -> Option<usize> {
+    /// Counts the lists and objects that the walk is still inside of when it ends early.
+    /// Each has something in it, so it is not taken for an empty one.
+    fn count_open(&mut self, open: Vec<Open>, text: &[u8]) {
+        for value in open.into_iter().rev() {
+            let rest = Span::new(value.start, text.len() as u64);
+            self.count(value.node, value.kind, &text[rest.range()]);
+        }
+    }
+
+    /// Notes that the object that starts at `object` has the field `node` at `at`, and
+    /// gives where it had it before.
+    fn earlier_member(&mut self, object: u64, node: usize, at: u64) -> Option<u64> {
+        if self.last_members.len() <= node {
+            let nodes = self.nodes.len();
+            self.last_members.resize(nodes, LastMember::default());
+        }
+        let object = self.read + object + 1;
+        let last = std::mem::replace(&mut self.last_members[node], LastMember { object, at });
+        (last.object == object).then_some(last.at)
+    }
+
+    /// The field of a member of `object` with the name `literal`, quotes included.
+    /// `is_plain`: it has no escape.
+    fn named(&mut self, object: &mut Open, literal: &[u8], is_plain: bool) -> Option<usize> {
+        if is_plain && let Some(name) = literal.get(1..literal.len() - 1) {
+            let children = &self.nodes[object.node].children;
+            let next = children.iter().enumerate().skip(object.next_child);
+            for (place, &child) in next.take(NEXT_CHILDREN) {
+                if let Some(FieldStep::Key(other)) = &self.nodes[child].step
+                    && other.as_bytes() == name
+                {
+                    object.next_child = place + 1;
+                    return Some(child);
+                }
+            }
+        }
         // An escape takes at most six bytes for one.
         if literal.len() as u64 > 6 * PATH_MAX_BYTES + 2 {
             self.partly = true;
             return None;
         }
-        self.member(parent, &decode_string(literal))
+        self.member(object.node, &decode_string(literal))
     }
 
     fn member(&mut self, parent: usize, name: &str) -> Option<usize> {
@@ -485,6 +562,8 @@ impl Tree {
     /// Counts one value of a field.
     fn count(&mut self, node: usize, kind: ValueKind, literal: &[u8]) {
         let short = literal.len() as u64 <= ONE_LINE_MAX_BYTES;
+        // The record itself is not listed, so its values are not kept.
+        let is_listed = node != RECORD && self.nodes[node].values.is_some();
         let is_empty = || {
             let inside = literal.get(1..literal.len().saturating_sub(1));
             inside.is_some_and(|inside| inside.iter().all(|&byte| is_space(byte)))
@@ -519,24 +598,35 @@ impl Tree {
                 self.tell_apart(node, number.equal);
                 if short {
                     self.keep_number(node, number, text);
-                    let scalar = Scalar::Number(text.to_owned());
-                    (seen, Some((ValueKey::Number(number.equal), scalar)))
+                    let scalar = is_listed.then(|| {
+                        let scalar = Scalar::Number(text.to_owned());
+                        (ValueKey::Number(number.equal), scalar)
+                    });
+                    (seen, scalar)
                 } else {
                     self.drop_values(node);
                     self.nodes[node].long_numbers.push(number.equal);
                     (seen, None)
                 }
             }
+            ValueKind::String if is_long_with_blanks(literal) => {
+                self.drop_values(node);
+                (SeenType::String, None)
+            }
             ValueKind::String => {
                 self.nodes[node].empty_strings += u64::from(literal == b"\"\"");
                 let text = decode_string(literal);
+                #[cfg(test)]
+                DECODED_BYTES.with(|decoded| decoded.set(decoded.get().max(text.len())));
                 for (matches, format) in self.nodes[node].formats.iter_mut().zip(TRIED) {
                     *matches += u64::from(format.matches(&text));
                 }
                 if text.len() as u64 <= ONE_LINE_MAX_BYTES {
-                    let text = text.into_owned();
-                    let scalar = Scalar::String(text.clone());
-                    (SeenType::String, Some((ValueKey::String(text), scalar)))
+                    let scalar = is_listed.then(|| {
+                        let text = text.into_owned();
+                        (ValueKey::String(text.clone()), Scalar::String(text))
+                    });
+                    (SeenType::String, scalar)
                 } else {
                     self.drop_values(node);
                     (SeenType::String, None)
@@ -548,8 +638,7 @@ impl Tree {
             Some((_, count)) => *count += 1,
             None => types.push((seen, 1)),
         }
-        // The record itself is not listed, so its values are not kept.
-        if let Some((key, scalar)) = scalar.filter(|_| node != RECORD) {
+        if let Some((key, scalar)) = scalar.filter(|_| is_listed) {
             self.keep_value(node, key, scalar);
         }
     }
@@ -819,6 +908,20 @@ impl Tree {
     }
 }
 
+/// Whether a text is so long that it is no value, and shows at its start that it has none of
+/// the formats in [`TRIED`]: they allow no blank. `false` says nothing.
+fn is_long_with_blanks(literal: &[u8]) -> bool {
+    // An escape that is cut in two is left out.
+    let first = literal.get(..FIRST_TEXT_BYTES);
+    first.is_some_and(|first| decode_string(first).contains([' ', '\n', '\t']))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The longest text that was decoded whole on this thread.
+    static DECODED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether a number with this hash is kept at this level.
 fn selected(hash: u32, level: u32) -> bool {
     hash.trailing_zeros() >= level
@@ -993,6 +1096,180 @@ mod tests {
         assert_eq!((node.zeros, node.negatives), (12_000, 24_000));
     }
 
+    /// The names of the fields that were counted.
+    fn names(tree: Tree) -> Vec<String> {
+        let fields = tree.into_fields(&Cancel::new(), &mut Suggestions::default());
+        let fields = fields.expect("not cancelled").into_iter();
+        fields.map(|field| field.path.to_string()).collect()
+    }
+
+    /// `{"n":[1,1,...` and what follows. The list is a value too, so the record has one more
+    /// than the list has.
+    fn with_numbers(count: u64, rest: &str) -> String {
+        let numbers = vec!["1"; usize::try_from(count).expect("small")];
+        format!("{{\"n\":[{}{rest}", numbers.join(","))
+    }
+
+    #[test]
+    fn values_behind_the_limit_are_not_counted() {
+        let seen = |count: u64| {
+            let mut tree = Tree::new();
+            add(&mut tree, &with_numbers(count - 1, "]}"));
+            let numbers = tree.nodes.iter().find_map(|node| node.numbers.as_ref());
+            // The list itself is there also when it was not seen to its end.
+            assert_eq!(tree.nodes[1].types, [(SeenType::Array, 1)]);
+            assert_eq!(tree.nodes[1].empty_arrays, 0);
+            assert_eq!(tree.nodes[RECORD].total(), 1);
+            (numbers.expect("numbers").seen, tree.cut, tree.broken)
+        };
+        const MOST: u64 = SAMPLE_RECORD_MAX_VALUES;
+        assert_eq!(seen(MOST), (MOST - 1, false, 0));
+        assert_eq!(seen(MOST + 1), (MOST - 1, true, 0));
+        assert_eq!(seen(3 * MOST), (MOST - 1, true, 0));
+    }
+
+    #[test]
+    fn a_record_behind_the_limit_is_still_checked() {
+        let mut tree = Tree::new();
+        add(
+            &mut tree,
+            &with_numbers(2 * SAMPLE_RECORD_MAX_VALUES, ",]}"),
+        );
+        // It gives nothing, so nothing of it was left out.
+        assert_eq!((tree.broken, tree.cut, tree.partly), (1, false, false));
+        assert!(names(tree).is_empty());
+    }
+
+    #[test]
+    fn the_last_of_equal_names_counts_within_the_limit() {
+        let kind = |count: u64| {
+            let mut tree = Tree::new();
+            let list = with_numbers(count, r#"],"a":true}"#);
+            add(&mut tree, &list.replacen('{', r#"{"a":"first","#, 1));
+            let node = tree.by_name[&(RECORD, "a".to_owned())];
+            tree.nodes[node].types.clone()
+        };
+        // The first `a`, the list, its numbers, the second `a`.
+        let most = SAMPLE_RECORD_MAX_VALUES - 3;
+        assert_eq!(kind(most), [(SeenType::Boolean, 1)]);
+        assert_eq!(kind(most + 1), [(SeenType::String, 1)]);
+    }
+
+    #[test]
+    fn values_that_are_left_out_count_too() {
+        let mut tree = Tree::new();
+        // Of the two lists the second one counts, and it is the last thing that is seen.
+        let list = with_numbers(SAMPLE_RECORD_MAX_VALUES - 2, r#"],"n":{"x":1},"z":1}"#);
+        add(&mut tree, &list);
+        assert!(tree.cut);
+        assert_eq!(names(tree), ["n"]);
+    }
+
+    #[test]
+    fn what_is_open_at_the_limit_is_there() {
+        let mut tree = Tree::new();
+        let list = with_numbers(SAMPLE_RECORD_MAX_VALUES, "]}]}}");
+        add(&mut tree, &list.replacen('{', r#"{"a":{"b":[{"#, 1));
+        let found: Vec<_> = tree.nodes.iter().map(|node| node.types.clone()).collect();
+        let (object, array) = ([(SeenType::Object, 1)], [(SeenType::Array, 1)]);
+        // The record, `a`, `a.b`, its item, `n`. The numbers come last.
+        assert_eq!(found[..5], [&object, &object, &array, &object, &array]);
+        let empty = |node: &Node| node.empty_arrays + node.empty_objects;
+        assert_eq!(tree.nodes.iter().map(empty).sum::<u64>(), 0);
+    }
+
+    #[test]
+    fn a_name_at_the_limit_makes_no_field() {
+        let mut tree = Tree::new();
+        add(
+            &mut tree,
+            &with_numbers(SAMPLE_RECORD_MAX_VALUES - 1, r#"],"z":1}"#),
+        );
+        assert!(tree.cut);
+        // It would take the place of another one.
+        assert!(!tree.by_name.contains_key(&(RECORD, "z".to_owned())));
+    }
+
+    /// A name is first compared as it is written.
+    #[test]
+    fn a_name_with_an_escape_is_another_one() {
+        let mut tree = Tree::new();
+        // `a\n` with a backslash, then `a` and a line break, twice each and in this order.
+        for _ in 0..2 {
+            add(&mut tree, r#"{"a\\n":1,"a\n":"x","b":true}"#);
+            add(&mut tree, r#"{"a\n":"x","b":true}"#);
+        }
+        let types = |name: &str| {
+            tree.nodes[tree.by_name[&(RECORD, name.to_owned())]]
+                .types
+                .clone()
+        };
+        assert_eq!(types("a\\n"), [(SeenType::Integer, 2)]);
+        assert_eq!(types("a\n"), [(SeenType::String, 4)]);
+        assert_eq!(types("b"), [(SeenType::Boolean, 4)]);
+    }
+
+    #[test]
+    fn a_long_text_with_blanks_is_not_decoded() {
+        // What is behind the first piece is looked at only when there was no blank in it.
+        let first = FIRST_TEXT_BYTES;
+        let decoded = |blank_at: usize, blank: &str| {
+            let mut tree = Tree::new();
+            add(&mut tree, r#"{"f":1}"#);
+            let (before, behind) = ("a".repeat(blank_at), "b".repeat(2 * first));
+            DECODED_BYTES.with(|decoded| decoded.set(0));
+            add(
+                &mut tree,
+                &format!("{{\"f\":\"{before}{blank}{behind}\\n\"}}"),
+            );
+            let node = &tree.nodes[1];
+            assert_eq!(node.count(SeenType::String), 1);
+            assert_eq!((node.formats, node.values.is_none()), ([0; 5], true));
+            DECODED_BYTES.with(|decoded| decoded.get() > 0)
+        };
+        for blank in [" ", "\\n", "\\t", "\\u0020"] {
+            assert!(!decoded(10, blank), "{blank}");
+            // The quote is in the piece too. The last escape is cut.
+            assert!(!decoded(first - 1 - blank.len(), blank), "{blank}");
+            assert!(decoded(first - blank.len(), blank), "{blank}");
+        }
+        // As long as the piece, and one byte shorter.
+        assert!(is_long_with_blanks(
+            format!("\" {}\"", "a".repeat(first - 3)).as_bytes()
+        ));
+        assert!(!is_long_with_blanks(
+            format!("\" {}\"", "a".repeat(first - 4)).as_bytes()
+        ));
+    }
+
+    #[test]
+    fn a_long_text_can_have_a_format() {
+        let mut tree = Tree::new();
+        let long = "a".repeat(3 * FIRST_TEXT_BYTES);
+        add(
+            &mut tree,
+            &format!("{{\"f\":\"https:\\/\\/example.com\\/{long}\"}}"),
+        );
+        assert_eq!(tree.nodes[1].formats, [0, 0, 0, 1, 0]);
+    }
+
+    #[test]
+    fn a_record_can_be_cancelled() {
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let stops = |record: &str| {
+            let mut tree = Tree::new();
+            let added = tree.add(record.as_bytes(), &cancel);
+            assert_eq!((tree.broken, tree.cut), (0, false));
+            matches!(added, Err(Error::Cancelled))
+        };
+        // While it is checked. It is broken, so nothing reads it after that.
+        let blanks = " ".repeat(usize::try_from(5 * MIB).expect("small"));
+        assert!(stops(&format!("[{blanks}x")));
+        // While its fields are looked for: too short for the check to ask.
+        assert!(stops(&with_numbers(5_000, "]}")));
+    }
+
     #[test]
     fn the_conditions_can_be_cancelled() {
         let mut tree = Tree::new();
@@ -1012,6 +1289,25 @@ mod tests {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(60))]
+
+        /// [`is_long_with_blanks`] counts on it.
+        #[test]
+        fn no_format_allows_a_blank(
+            text in prop::sample::select(&[
+                "ada@example.com",
+                "123e4567-e89b-12d3-a456-426614174000",
+                "2026-12-15T08:30:00.123Z",
+                "https://example.com/a?b#c",
+                "-123",
+            ][..]),
+            place in any::<prop::sample::Index>(),
+            blank in prop::sample::select(&[' ', '\n', '\t'][..]),
+        ) {
+            prop_assert!(TRIED.iter().any(|format| format.matches(text)));
+            let mut text = text.to_owned();
+            text.insert(place.index(text.len() + 1), blank);
+            prop_assert!(!TRIED.iter().any(|format| format.matches(&text)), "{text:?}");
+        }
 
         /// The error that the doc comment of `Suggestion::share` states.
         #[test]

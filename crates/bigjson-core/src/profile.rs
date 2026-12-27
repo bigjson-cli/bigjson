@@ -6,26 +6,34 @@
 //! sends it to the UI. Inferred schemas come in phase 4.
 
 mod fields;
+#[cfg(test)]
+mod long_tests;
 mod members;
 mod number;
 mod sample;
 mod suggest;
+#[cfg(test)]
+mod usual_tests;
+
+use std::sync::Mutex;
 
 use crate::cancel::Cancel;
-use crate::container::Container;
+use crate::container::{Container, LongRecords, Walk};
 use crate::error::Error;
 use crate::formats::Format;
 use crate::kind::ContainerKind;
-use crate::limits::TESTED_RECORD_MAX_BYTES;
+use crate::limits::{CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::path::FieldPath;
+use crate::source::ReadAt;
+use crate::span::Span;
 
 /// What a sample of a container shows. Shares are between 0 and 1.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
     /// Records that were read, broken ones included.
     pub sampled: u64,
-    /// Whether these are all records of the container. Then the shares are
-    /// exact, otherwise the UI marks them with `≈`.
+    /// Whether these are all records of the container, and all their values were
+    /// looked at. Then the shares are exact, otherwise the UI marks them with `≈`.
     pub whole: bool,
     /// Whether the container was not yet indexed far enough for the final
     /// sample. The caller takes the profile again when the index is complete.
@@ -57,6 +65,11 @@ pub struct Profile {
     /// - At most 1,000 fields with a name directly inside one field; the items
     ///   of an array do not count to these. The record itself has no such
     ///   limit.
+    /// - Of one record only what is in its first
+    ///   [`SAMPLE_RECORD_MAX_VALUES`](crate::limits::SAMPLE_RECORD_MAX_VALUES) values,
+    ///   counted with those inside lists and objects. The rest of it is checked, and
+    ///   not looked at. When a name comes again there, the one before counts.
+    ///   [`whole`](Self::whole) is then `false` too.
     /// - No path of more than 64 steps.
     /// - No path whose names take more than 4 KiB together.
     ///
@@ -279,8 +292,24 @@ pub struct Member {
 ///
 /// [`Error::Cancelled`] soon after `cancel` is set, [`Error::Changed`] and
 /// [`Error::Read`].
+///
+/// It has room for long records of its own. Beside filters it is
+/// [`profile_within`] that keeps memory low.
 pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Error> {
     profile_over(container, &crate::overlay::Untouched, cancel)
+}
+
+/// As [`profile`]. Holds what a walk holds while it has the text of a long record, so
+/// that the profile and the filters together have no more of them in memory than the
+/// filters alone (design spec, section 8, "Testing one record"). It holds nothing while
+/// it looks for a record, and waits for a place with nothing in its hands.
+///
+/// # Errors
+///
+/// As [`profile`]. [`Error::Cancelled`] also soon after the signal of `how` is set while
+/// it waits.
+pub fn profile_within(container: &dyn Container, how: Walk<'_>) -> Result<Profile, Error> {
+    taken(container, &crate::overlay::Untouched, how)
 }
 
 /// [`profile`] of the records as they look now. The places of the sample are those of the
@@ -292,11 +321,29 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
 /// As [`profile`].
 pub fn profile_over(
     container: &dyn Container,
-    _laid: &dyn crate::overlay::Laid,
+    laid: &dyn crate::overlay::Laid,
     cancel: &Cancel,
 ) -> Result<Profile, Error> {
+    let (alone, long) = (Mutex::default(), LongRecords::default());
+    let how = Walk {
+        cancel,
+        alone: &alone,
+        long: &long,
+    };
+    taken(container, laid, how)
+}
+
+fn taken(
+    container: &dyn Container,
+    _laid: &dyn crate::overlay::Laid,
+    how: Walk<'_>,
+) -> Result<Profile, Error> {
+    let cancel = how.cancel;
     let mut tree = fields::Tree::new();
     let mut sizes = Vec::new();
+    // For the records that are not long.
+    let mut own = Vec::new();
+    let mut awake = None;
     let taken = sample::sample(container, cancel, &mut |record| {
         sizes.extend(record.text().map(|text| text.len()));
         let Some(text) = record
@@ -305,26 +352,58 @@ pub fn profile_over(
         else {
             return Ok(());
         };
-        let text = container.bytes().read_span(text)?;
-        tree.add(&text, cancel)
+        // Among long records the memory is used again: new memory for each took a tenth of
+        // the time. It is let go as soon as there is none.
+        if text.len() > LONG_RECORD_ABOVE_BYTES {
+            awake.get_or_insert_with(|| how.long.stay_awake());
+        } else {
+            awake = None;
+        }
+        let mut held = how.hold_for(text.len())?;
+        let memory = held.memory(&mut own, text.range().len());
+        read_text(&*container.bytes(), text, memory, cancel)?;
+        tree.add(memory, cancel)
     })?;
+    // What follows takes time and reads no records.
+    drop((own, awake));
     let members = match container.kind() {
-        ContainerKind::Object => members::members(container, cancel)?,
+        ContainerKind::Object => members::members(container, how)?,
         ContainerKind::List => None,
     };
     let mut suggestions = suggest::Suggestions::default();
     suggestions.records(tree.broken, taken.sampled, sizes);
-    let partly = tree.partly;
+    let (partly, cut) = (tree.partly, tree.cut);
     let fields = tree.into_fields(cancel, &mut suggestions)?;
     Ok(Profile {
         sampled: taken.sampled,
-        whole: taken.whole,
+        whole: taken.whole && !cut,
         provisional: taken.provisional,
         fields,
         members,
         suggestions: suggestions.finish(taken.sampled, cancel)?,
-        partly,
+        partly: partly || cut,
     })
+}
+
+/// Fills `memory` with `text`. What was in it before is another record, so this fails when
+/// a byte is missing.
+fn read_text(
+    bytes: &dyn ReadAt,
+    text: Span,
+    memory: &mut [u8],
+    cancel: &Cancel,
+) -> Result<(), Error> {
+    let mut at = text.start;
+    for piece in memory.chunks_mut(Span::new(0, CHUNK_BYTES).range().len()) {
+        if bytes.read_at(at, piece)? < piece.len() {
+            return Err(Error::Changed);
+        }
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        at += piece.len() as u64;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -335,6 +414,7 @@ mod tests {
     use super::*;
     use crate::doc::Containers;
     use crate::jsonl::Lines;
+    use crate::limits::SAMPLE_RECORD_MAX_VALUES;
 
     fn of_lines(text: &str) -> Profile {
         let file = Lines::new(Arc::new(text.as_bytes().to_vec()), 0, None);
@@ -487,10 +567,10 @@ mod tests {
     #[test]
     fn many_numbers_keep_their_smallest_and_largest() {
         let line = |first: u64| {
-            let numbers: Vec<String> = (first..first + 100_000).map(|n| n.to_string()).collect();
+            let numbers: Vec<String> = (first..first + 50_000).map(|n| n.to_string()).collect();
             format!("{{\"n\":[{}]}}\n", numbers.join(","))
         };
-        let text: String = (0..12).map(|n| line(n * 100_000)).collect();
+        let text: String = (0..24).map(|n| line(n * 50_000)).collect();
         let profile = of_lines(&text);
         let numbers = field(&profile, "n[]").numbers.clone().expect("numbers");
         assert_eq!(numbers.minimum, "0");
@@ -688,10 +768,10 @@ mod tests {
     #[test]
     fn thinned_numbers_say_so() {
         let line = |first: u64| {
-            let numbers: Vec<String> = (first..first + 100_000).map(|n| n.to_string()).collect();
+            let numbers: Vec<String> = (first..first + 50_000).map(|n| n.to_string()).collect();
             format!("{{\"n\":[{}],\"m\":1}}\n", numbers.join(","))
         };
-        let text: String = (0..12).map(|n| line(n * 100_000)).collect();
+        let text: String = (0..24).map(|n| line(n * 50_000)).collect();
         let profile = of_lines(&text);
         let estimated = |path| field(&profile, path).numbers.as_ref().map(|n| n.estimated);
         assert_eq!(estimated("n[]"), Some(true));
@@ -712,6 +792,21 @@ mod tests {
         };
         assert!(inside(1_001));
         assert!(!inside(1_000));
+    }
+
+    /// The tests of the limit itself are in `fields`.
+    #[test]
+    fn a_profile_that_has_not_seen_all_values_is_not_whole() {
+        let list = |items: u64| {
+            let numbers = vec!["1"; usize::try_from(items).expect("small")];
+            of_lines(&format!("{{\"n\":[{}]}}\n{{}}\n", numbers.join(",")))
+        };
+        // The list is a value too.
+        let all = list(SAMPLE_RECORD_MAX_VALUES - 1);
+        assert_eq!((all.sampled, all.whole, all.partly), (2, true, false));
+        let cut = list(SAMPLE_RECORD_MAX_VALUES);
+        assert_eq!((cut.sampled, cut.whole, cut.partly), (2, false, true));
+        assert_eq!((cut.provisional, field(&cut, "n").presence), (false, 0.5));
     }
 
     #[test]
