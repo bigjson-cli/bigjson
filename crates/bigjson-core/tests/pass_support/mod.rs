@@ -103,6 +103,12 @@ pub fn open(passes: &Arc<Passes>, container: &Arc<dyn Container>, condition: &st
 /// The count of a pass that has tested every record.
 #[track_caller]
 pub fn wait_until_done(filtered: &Filtered) -> Count {
+    wait_until_done_within(filtered, PATIENCE)
+}
+
+/// The same for a pass that has much to do.
+#[track_caller]
+pub fn wait_until_done_within(filtered: &Filtered, patience: Duration) -> Count {
     let started = Instant::now();
     loop {
         let count = filtered.count();
@@ -112,7 +118,13 @@ pub fn wait_until_done(filtered: &Filtered) -> Count {
         if let Some(error) = filtered.failure() {
             panic!("the pass has failed: {error}");
         }
-        assert!(started.elapsed() < PATIENCE, "the pass does not end");
+        assert!(started.elapsed() < patience, "the pass does not end");
         thread::sleep(Duration::from_millis(1));
     }
 }
+
+/// The library, by the name that `changes` uses. The unit tests of the pass take that module
+/// in as well, and call it something else.
+pub use bigjson_core as base;
+
+pub mod changes;

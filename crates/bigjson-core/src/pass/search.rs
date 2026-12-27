@@ -1,5 +1,6 @@
 //! Finding the matches around a place, and all of them.
 
+use std::collections::HashSet;
 use std::sync::{Arc, PoisonError};
 
 use super::state::{Cursor, Here, Wish};
@@ -21,13 +22,15 @@ pub struct Search {
     from: u64,
     direction: Direction,
     inclusive: bool,
+    /// Where those start that it has found and that are only kept.
+    kept: HashSet<u64>,
 }
 
 impl Search {
     /// Whether a record that this search has found is only kept: it is listed and does not
     /// count.
-    pub(crate) fn is_kept(&self, _record: &Record) -> bool {
-        false
+    pub(crate) fn is_kept(&self, record: &Record) -> bool {
+        self.kept.contains(&record.start)
     }
 
     pub(super) fn new(
@@ -36,12 +39,17 @@ impl Search {
         direction: Direction,
         inclusive: bool,
         wanted: usize,
+        only_counted: bool,
     ) -> Self {
         let container = Arc::clone(&filtered.container);
         let mut state = filtered.passes.state();
         let id = state.tick();
         if let Some(pass) = state.passes.get_mut(&filtered.pass) {
-            pass.wish(id, Wish::new(from, direction, wanted), &*container);
+            pass.wish(
+                id,
+                Wish::new(from, direction, wanted, only_counted),
+                &*container,
+            );
         }
         drop(state);
         filtered.passes.work.notify_all();
@@ -53,6 +61,7 @@ impl Search {
             from,
             direction,
             inclusive,
+            kept: HashSet::new(),
         }
     }
 
@@ -108,7 +117,7 @@ impl Search {
                         ..at
                     });
                 }
-                Here::Matches(mut positions, is_all) => {
+                Here::Matches(mut positions, is_all, mut kept) => {
                     if let Some(&last) = positions.last() {
                         cursor = Some(Cursor {
                             bound: Some(match self.direction {
@@ -119,6 +128,10 @@ impl Search {
                         });
                         positions.sort_unstable();
                         let records = self.pick(at.chunk, &positions, cancel)?;
+                        let only_kept = records.iter().zip(&positions);
+                        kept.sort_unstable();
+                        let only_kept = only_kept.filter(|(_, at)| kept.binary_search(at).is_ok());
+                        self.kept.extend(only_kept.map(|(record, _)| record.start));
                         count += records.len();
                         parts.push(records);
                     }
@@ -250,7 +263,7 @@ impl Drop for Search {
     }
 }
 
-/// All matches in file order. It waits for the pass, and it asks for the chunks
+/// All records of the file that match and are not marked deleted, in file order. It waits for the pass, and it asks for the chunks
 /// that it needs. So it needs the threads in [`Passes::work`], and an index that
 /// runs or is complete: see [`Passes`] about one that fails, and
 /// [`Passes::grown`] about a file that grows meanwhile.
@@ -262,7 +275,7 @@ impl InOrder {
     pub(super) fn new(filtered: &Filtered) -> Self {
         // All of them are wanted, so the pass does not wait for the reader.
         Self {
-            search: Search::new(filtered, 0, Direction::Forward, true, usize::MAX),
+            search: Search::new(filtered, 0, Direction::Forward, true, usize::MAX, true),
         }
     }
 }
