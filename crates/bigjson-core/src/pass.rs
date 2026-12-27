@@ -31,14 +31,15 @@ use self::chunk::Job;
 use self::density::{Density, draw};
 use self::state::{Asked, Next, Pass, State, again};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Direction, Walk};
+use crate::container::{Awake, Chunk, Container, Direction, LongRecords, Progress, Walk};
 use crate::error::Error;
 use crate::limits::KEPT_RESULTS_MAX_BYTES;
 use crate::overlay::{Differs, Frozen, Laid, Untouched};
 use crate::record::RecordId;
+use crate::span::Span;
 use crate::truth::Truth;
 
-pub(crate) use self::chunk::{PICKED_MAX, has_bit, ones, read_record};
+pub(crate) use self::chunk::{PICKED_MAX, has_bit, ones, read_into, read_record};
 pub(crate) use self::matches::Matches;
 pub use self::search::{InOrder, Search};
 
@@ -199,6 +200,8 @@ pub struct Passes {
     answers: Condvar,
     /// Held while a large record is in memory.
     alone: Mutex<()>,
+    /// The room for long records.
+    long: LongRecords,
     /// Kept results are dropped when all results together take more.
     max_bytes: u64,
 }
@@ -216,6 +219,7 @@ impl Passes {
             work: Condvar::new(),
             answers: Condvar::new(),
             alone: Mutex::new(()),
+            long: LongRecords::default(),
             max_bytes,
         })
     }
@@ -229,10 +233,12 @@ impl Passes {
     /// Tests chunks until [`stop`](Self::stop) is called. The program calls it on
     /// threads of its own, each with the stack that its tests need.
     ///
-    /// A panic in a test, or while the file is read, ends the pass that it belongs
-    /// to with [`Error::Fault`], and nothing else.
+    /// A panic in a test, in an answer of a container, or while the file is read, ends the
+    /// pass that it belongs to with [`Error::Fault`], and nothing else.
     pub fn work(&self) {
-        while let Some((job, news)) = self.next_job() {
+        // Only a thread with nothing to do lets it go.
+        let mut awake = Some(self.long.stay_awake());
+        while let Some((job, news)) = self.next_job(&mut awake) {
             if !news.is_empty() {
                 // An export waits for the end of an index too. It would look by
                 // itself, but later.
@@ -240,6 +246,7 @@ impl Passes {
                 tell(news);
             }
             if let Some(job) = job {
+                awake.get_or_insert_with(|| self.long.stay_awake());
                 self.run(job);
             }
         }
@@ -249,8 +256,9 @@ impl Passes {
     /// passes were stopped.
     ///
     /// The lock is free when the caller gets the news, and so when they are
-    /// dropped: this can be the last one to hold them.
-    fn next_job(&self) -> Option<(Option<Box<Job>>, Vec<News>)> {
+    /// dropped: this can be the last one to hold them. And so when `awake` goes, before the
+    /// thread waits: the last one gives back the memory of the long records.
+    fn next_job(&self, awake: &mut Option<Awake<'_>>) -> Option<(Option<Box<Job>>, Vec<News>)> {
         let mut state = self.state();
         loop {
             if state.is_stopped {
@@ -260,6 +268,12 @@ impl Passes {
             match next {
                 Next::Test(job) => return Some((Some(job), news)),
                 Next::Nothing { .. } if !news.is_empty() => return Some((None, news)),
+                Next::Nothing { .. } if awake.is_some() => {
+                    drop(state);
+                    *awake = None;
+                    // There can be something by now.
+                    state = self.state();
+                }
                 Next::Nothing { asks_again: true } => {
                     let waited = self.work.wait_timeout(state, CONTAINER_CHECK_INTERVAL);
                     state = waited.unwrap_or_else(PoisonError::into_inner).0;
@@ -280,10 +294,23 @@ impl Passes {
         }
     }
 
+    /// What a walk outside of a pass has to hold, so that it shares the room of the filters:
+    /// for the profile.
+    pub fn walk<'a>(&'a self, cancel: &'a Cancel) -> Walk<'a> {
+        Walk {
+            cancel,
+            alone: &self.alone,
+            long: &self.long,
+        }
+    }
+
     fn run(&self, job: Box<Job>) {
         // The error of a source can hold anything. Only its kind and its text go
         // behind the lock, and it is dropped here.
-        let result = guarded(|| job.run(&self.alone).map_err(|error| again(&error)));
+        let result = guarded(|| {
+            job.run(self.walk(&job.cancel))
+                .map_err(|error| again(&error))
+        });
         let result = result.unwrap_or(Err(Error::Fault));
         let (news, gone) = {
             let mut state = self.state();
@@ -484,9 +511,12 @@ impl Filtered {
 
     /// What is known so far.
     pub fn count(&self) -> Count {
-        let extent = self.container.extent().span;
-        let progress = self.container.progress();
+        let asked = guarded(|| (self.container.extent().span, self.container.progress()));
         self.with(|pass| {
+            let (extent, progress) = asked.unwrap_or_else(|| {
+                pass.fault();
+                (Span::new(0, 0), Progress::default())
+            });
             pass.refresh(&*self.container);
             let tally = pass.tally;
             let done = pass.is_done();
@@ -593,7 +623,13 @@ impl Filtered {
     fn with<T>(&self, action: impl FnOnce(&mut Pass) -> T) -> T {
         let mut state = self.passes.state();
         let pass = state.passes.get_mut(&self.pass);
-        action(pass.expect("a pass stays as long as it is held"))
+        let pass = pass.expect("a pass stays as long as it is held");
+        let result = action(pass);
+        if pass.is_failure_new {
+            // A thread tells the others who hold it.
+            self.passes.work.notify_all();
+        }
+        result
     }
 }
 

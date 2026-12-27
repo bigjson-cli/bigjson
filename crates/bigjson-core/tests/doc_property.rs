@@ -9,8 +9,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{
-    Chunk, Chunks, Container, Direction, End, Extent, Found, Place, Progress, Query, Record,
-    SyntaxError, Walk, Walked,
+    Chunk, Chunks, Container, Direction, End, Extent, Found, LongRecords, Place, Progress, Query,
+    Record, SyntaxError, Walk, Walked,
 };
 use bigjson_core::doc::{Containers, Content, Opened, Outline, OutlinePart, draw, read_value};
 use bigjson_core::error::{Error, ErrorCode};
@@ -1669,6 +1669,7 @@ fn walked_in(
     let how = Walk {
         cancel: &Cancel::new(),
         alone: &alone,
+        long: &LongRecords::default(),
     };
     let mut found = Vec::new();
     let count = container
@@ -1765,6 +1766,7 @@ fn a_walk_over_a_document_can_be_stopped() {
     let how = Walk {
         cancel: &cancel,
         alone: &alone,
+        long: &LongRecords::default(),
     };
     let before = bytes.read();
     let result = root.walk(&chunk, how, &mut |_| {
@@ -1805,6 +1807,7 @@ fn a_walk_over_a_document_that_changed_ends() {
         let how = Walk {
             cancel: &Cancel::new(),
             alone: &Mutex::new(()),
+            long: &LongRecords::default(),
         };
         let error = root.walk(&chunk, how, &mut |_| Ok(()));
         assert_eq!(error.expect_err("it changed").code(), ErrorCode::Changed);

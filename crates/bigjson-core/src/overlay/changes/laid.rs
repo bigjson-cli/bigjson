@@ -12,7 +12,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Direction, Place as At, Query, Record, Walk};
+use crate::container::{
+    Chunk, Container, Direction, LongRecords, Place as At, Query, Record, Walk,
+};
 use crate::error::Error;
 use crate::limits::{CURRENT_SPLICES_MAX, DRAW_CHECK_MAX_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::overlay::changes::bulk::{Bulk, Stands, positions, record_around};
@@ -263,6 +265,7 @@ impl Holders {
         let how = Walk {
             cancel,
             alone: &alone,
+            long: &LongRecords::default(),
         };
         self.container.walk(chunk, how, &mut |walked| {
             each(&walked.record, walked.position);
@@ -1173,6 +1176,7 @@ mod tests {
             let how = Walk {
                 cancel: &Cancel::new(),
                 alone: &alone,
+                long: &LongRecords::default(),
             };
             let count = container.walk(&chunk, how, &mut |_| Ok(()));
             let set = |at: &u64| {
@@ -1231,6 +1235,7 @@ mod tests {
                         let how = Walk {
                             cancel: &Cancel::new(),
                             alone: &Mutex::new(()),
+                            long: &LongRecords::default(),
                         };
                         lines.walk(&chunk, how, &mut |_| Ok(())).expect("lines");
                     }

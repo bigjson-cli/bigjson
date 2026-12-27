@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Chunk, Container, Direction, End, Place, Query, Record, Walk};
+use bigjson_core::container::{
+    Chunk, Container, Direction, End, LongRecords, Place, Query, Record, Walk,
+};
 use bigjson_core::error::Error;
 use bigjson_core::kind::{self, ContainerKind};
 use bigjson_core::limits::{QUERY_MAX_BYTES, TESTED_RECORD_MAX_BYTES};
@@ -430,6 +432,7 @@ impl Taken {
         let how = Walk {
             cancel,
             alone: &alone,
+            long: &LongRecords::default(),
         };
         self.track.walk(chunk, how, &mut |walked| {
             let record = &walked.record;

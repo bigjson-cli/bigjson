@@ -457,6 +457,12 @@ pub(crate) fn workers(passes: &Arc<Passes>, count: usize) -> Workers {
 }
 
 impl Workers {
+    /// How many of its threads have not ended.
+    pub(crate) fn running(&self) -> usize {
+        let threads = self.threads.iter();
+        threads.filter(|thread| !thread.is_finished()).count()
+    }
+
     /// Waits until all threads have ended.
     pub(crate) fn join(&mut self) {
         let started = Instant::now();
@@ -480,6 +486,25 @@ impl Drop for Workers {
         self.passes.stop();
         self.join();
     }
+}
+
+/// Waits until so many threads, which are all there are and have nothing to do, sleep and no
+/// earlier call wakes them any more. The number of those that sleep does not tell that: one
+/// that was called counts until it has the lock.
+#[track_caller]
+pub(crate) fn settle(passes: &Passes, threads: usize) {
+    wait_for("the threads to sleep", || {
+        passes.state().sleeping == threads
+    });
+    let looks = {
+        let state = passes.state();
+        passes.work.notify_all();
+        state.looks + threads as u64
+    };
+    wait_for("the threads to sleep again", || {
+        let state = passes.state();
+        state.looks >= looks && state.sleeping == threads
+    });
 }
 
 pub(crate) fn no_news() -> News {

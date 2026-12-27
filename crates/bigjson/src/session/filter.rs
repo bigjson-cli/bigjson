@@ -1285,6 +1285,7 @@ mod tests {
             let how = Walk {
                 cancel: &cancel,
                 alone: &alone,
+                long: &bigjson_core::container::LongRecords::default(),
             };
             let mut kept = Vec::new();
             let chunk = track.chunk(0).expect("a chunk");

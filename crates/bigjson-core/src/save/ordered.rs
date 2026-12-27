@@ -25,7 +25,7 @@ use super::sink::{Sink, Stream};
 use super::{Exported, Matching, Output, Told, into_file, records};
 use crate::cancel::Cancel;
 use crate::cond::STACK_BYTES;
-use crate::container::Container;
+use crate::container::{Container, LongRecords};
 use crate::error::Error;
 use crate::kind::FileKind;
 use crate::overlay::Laid;
@@ -276,6 +276,8 @@ pub(super) fn made_through<O: Output>(
         end: extent.end,
         desk: &desk,
         alone: &Mutex::new(()),
+        long: &LongRecords::default(),
+        is_one_thread: threads.get() == 1,
     };
     match to {
         To::File { path, overwrite } => into_file(

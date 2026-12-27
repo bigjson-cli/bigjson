@@ -3,7 +3,7 @@
 use std::sync::{Arc, PoisonError};
 
 use super::state::{Cursor, Here, Wish};
-use super::{CONTAINER_CHECK_INTERVAL, Filtered, Passes, leave};
+use super::{CONTAINER_CHECK_INTERVAL, Filtered, Passes, guarded, leave};
 use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Direction, End, Found, Record};
 use crate::error::Error;
@@ -163,6 +163,11 @@ impl Search {
             return Err(error);
         }
         pass.refresh(&*self.container);
+        if let Some(error) = pass.failure() {
+            // The container has just panicked. A thread tells those who hold the pass.
+            self.passes.work.notify_all();
+            return Err(error);
+        }
         let wish = pass.wishes.get(&self.wish).ok_or(Error::Fault)?;
         let at = at.or(wish.cursor);
         Ok((pass.look(wish, at, most), at))
@@ -177,7 +182,7 @@ impl Search {
 
     /// Finds the place of the search in its first chunk.
     fn place(&self, chunk: u64, records: u32, cancel: &Cancel) -> Result<u32, Error> {
-        let span = self.container.chunk(chunk).ok_or(Error::Changed)?.span;
+        let span = self.chunk(chunk)?.span;
         // Whether a record that starts at `from` itself comes before the place:
         // going forward it is left out then, going backward it is found.
         let with_from = (self.direction == Direction::Backward) == self.inclusive;
@@ -207,9 +212,16 @@ impl Search {
         Ok(low)
     }
 
+    /// A panic of the container is an error of this search, and the pass goes on.
+    fn chunk(&self, index: u64) -> Result<Chunk, Error> {
+        let chunk = guarded(|| self.container.chunk(index));
+        chunk.ok_or(Error::Fault)?.ok_or(Error::Changed)
+    }
+
     fn pick(&self, chunk: u64, positions: &[u32], cancel: &Cancel) -> Result<Vec<Record>, Error> {
-        let chunk: Chunk = self.container.chunk(chunk).ok_or(Error::Changed)?;
-        let records = self.container.pick(&chunk, positions, cancel)?;
+        let chunk = self.chunk(chunk)?;
+        let records = guarded(|| self.container.pick(&chunk, positions, cancel));
+        let records = records.unwrap_or(Err(Error::Fault))?;
         if records.len() == positions.len() {
             Ok(records)
         } else {
