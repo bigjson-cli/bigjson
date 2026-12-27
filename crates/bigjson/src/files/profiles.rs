@@ -505,35 +505,36 @@ mod tests {
     #[test]
     fn the_profile_shares_the_room_of_the_filters() {
         let runtime = runtime().expect("a runtime");
-        runtime.block_on(async {
-            let folder = tempfile::tempdir().expect("a temporary folder");
-            let path = folder.path().join("a.jsonl");
-            let bytes = usize::try_from(TESTED_ALONE_ABOVE_BYTES).expect("small");
-            std::fs::write(&path, format!("\"{}\"\n", "x".repeat(bytes))).expect("it is written");
-            let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
-            let hooks = Hooks {
-                no_watcher: true,
-                ..Hooks::default()
-            };
-            let files = Files::new(folders, access, false, Work::new(), hooks);
-            let cancel = Cancel::new();
-            let room = files.passes().walk(&cancel);
-            let alone = room.alone.lock().expect("no panic");
-            let file = files.open(&path, None).expect("it opens");
-            let mut waits = Box::pin(files.final_profile(&file.root));
-            let until = std::time::Instant::now() + PATIENCE;
-            // Only its text tells from here how many places are held.
-            while !format!("{:?}", room.long).contains("held: 1,") {
-                assert!((&mut waits).now_or_never().is_none(), "it did not wait");
-                assert!(std::time::Instant::now() < until, "{:?}", room.long);
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-            drop(alone);
-            let profile = timeout(PATIENCE, waits).await.expect("in time");
-            assert!(profile.expect("a profile").whole);
-            files.stop();
-        });
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        let bytes = usize::try_from(TESTED_ALONE_ABOVE_BYTES).expect("small");
+        std::fs::write(&path, format!("\"{}\"\n", "x".repeat(bytes))).expect("it is written");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files =
+            runtime.block_on(async { Files::new(folders, access, false, Work::new(), hooks) });
+        let cancel = Cancel::new();
+        let room = files.passes().walk(&cancel);
+        let alone = room.alone.lock().expect("no panic");
+        let file = runtime.block_on(async { files.open(&path, None).expect("it opens") });
+        let all = files.clone();
+        let waits = runtime.spawn(async move { all.final_profile(&file.root).await });
+        let until = std::time::Instant::now() + PATIENCE;
+        // Only its text tells from here how many places are held.
+        while !format!("{:?}", room.long).contains("held: 1,") {
+            assert!(!waits.is_finished(), "it did not wait");
+            assert!(std::time::Instant::now() < until, "{:?}", room.long);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(alone);
+        let profile = runtime.block_on(async { timeout(PATIENCE, waits).await });
+        let profile = profile.expect("in time").expect("no panic");
+        assert!(profile.expect("a profile").whole);
+        runtime.block_on(async { files.stop() });
     }
 
     /// Every record of a file can be read although it has hundreds of megabytes.
