@@ -49,7 +49,7 @@ Files: core `src/profile.rs`, `src/profile/{fields,sample,members}.rs`, `benches
 
 - [x] `the_profile_counts_among_the_long_ones`: a profile at a gate with a record of 20 MiB, a pass with 3 threads over records of 5 and 20 MiB: 4 in all, one above 16 MiB; opened, both end
 - [x] `a_profile_can_be_stopped_while_it_waits`: `cancel` while all places are taken: `Cancelled`, and no place is lost
-- [x] added: `a_place_is_given_back_before_the_next_record`, `a_record_that_ends_early_is_not_read_as_an_old_one`, `a_profile_can_be_stopped_while_it_reads`, `a_long_number_of_a_member_has_a_place`, `the_memory_of_a_profile_is_that_of_the_room`, `a_profile_does_not_keep_the_memory_of_others`
+- [x] added: `a_place_is_given_back_before_the_next_record`, `a_record_that_ends_early_is_not_read_as_an_old_one`, `a_profile_can_be_stopped_while_it_reads`, `a_long_number_of_a_member_has_a_place`, `a_number_of_a_member_that_ends_early_has_no_type`, `the_memory_of_a_profile_is_that_of_the_room`, `a_profile_does_not_keep_the_memory_of_others`
 - [x] added, in the server: `the_profile_shares_the_room_of_the_filters`
 - [x] Commit `perf: give a profile its place among the long records`
 
@@ -100,6 +100,8 @@ More runs with 15 threads, static: `b` 219 to 224 (6 runs), `bn` 225 to 234 (6),
 **`benches/pass.rs`**, "2 fields, all match", 512 MiB: no difference beyond that between two runs; whichever build ran second was the slower one with 4 threads.
 
 **Old and new code side by side:** 45,551 random records in 153 files (lines, lists, objects, broken ones, up to more than 10,000 fields), and generated files of `events`, `users`, `clickstream` of 300 MB and 6 MB: equal profiles.
+
+**The fourth data set, `orders`, differs, as decision 10 of the phase plan says.** It is one document, and the generated one of 6 MB has a member `orders` with 12,820 items, which is one record with more than 100,000 values. Its profile was `whole` and is now `partly` and not `whole`, with the same 25 fields listed. So a document of a few megabytes whose records lie one level deeper is touched by the limit; the profile of the list inside is not.
 
 ## End
 
