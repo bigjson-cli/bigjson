@@ -42,6 +42,10 @@ const IN_A_CHUNK: usize = 8;
 
 // ------------------------------------------------------------------ the tools
 
+/// How long a thread stands before a shut gate. Clearly longer than a test waits for what
+/// the thread keeps from happening: a gate that gives up first would let it happen.
+const GATE_PATIENCE: Duration = Duration::from_secs(3 * PATIENCE.as_secs());
+
 /// Finds the texts with an `x`, and writes down each text that it gets.
 #[derive(Default)]
 struct Notes {
@@ -90,7 +94,7 @@ impl RecordTest for Notes {
         let text = record.text.expect("it is small");
         let is_shut = lock(&self.is_shut);
         self.waiting.fetch_add(1, Ordering::SeqCst);
-        let waited = (self.opened).wait_timeout_while(is_shut, PATIENCE, |is_shut| {
+        let waited = (self.opened).wait_timeout_while(is_shut, GATE_PATIENCE, |is_shut| {
             let one_less = |left: usize| left.checked_sub(1);
             let order = Ordering::SeqCst;
             *is_shut
