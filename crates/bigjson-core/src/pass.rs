@@ -10,10 +10,29 @@
 //! [`News`], which says no more than that asking is worth it.
 //!
 //! What a record is tested for is not known here: see [`RecordTest`].
+//!
+//! A pass is about the records as they look at one moment, with the pending changes in a
+//! [`Laid`]. After a change [`Filtered::after_change`] gives the view of the next moment. It
+//! takes over what is known and tests only what differs. The modules:
+//!
+//! | Module | Does |
+//! |---|---|
+//! | `state` | All that the threads share, behind one lock, and which work comes next |
+//! | `chunk` | The work of a thread: a chunk, or what differs in chunks that were counted |
+//! | `board` | What was found in a chunk, while it is made and as it is kept |
+//! | `new` | The records that are not in the file |
+//! | `past` | What a pass still needs of earlier moments |
+//! | `matches`, `density` | Which records of a chunk match, and where they lie |
+//! | `search` | Finds the matches around a place, and all of them |
 
+mod board;
+#[cfg(test)]
+mod changes_tests;
 mod chunk;
 mod density;
 mod matches;
+mod new;
+mod past;
 #[cfg(test)]
 pub(crate) mod property_tests;
 mod search;
@@ -29,7 +48,8 @@ use std::time::Duration;
 
 use self::chunk::Job;
 use self::density::{Density, draw};
-use self::state::{Asked, Next, Pass, State, again};
+use self::new::New;
+use self::state::{Asked, Change, Next, Pass, State, again};
 use crate::cancel::Cancel;
 use crate::container::{Awake, Chunk, Container, Direction, LongRecords, Progress, Walk};
 use crate::error::Error;
@@ -312,10 +332,10 @@ impl Passes {
                 .map_err(|error| again(&error))
         });
         let result = result.unwrap_or(Err(Error::Fault));
-        let (news, gone) = {
+        let (news, gone, shed) = {
             let mut state = self.state();
             let news = state.commit(&job, result);
-            (news, state.clean(self.max_bytes))
+            (news, state.clean(self.max_bytes), state.take_shed())
         };
         // This only saves time. This thread itself takes the next chunk, also one
         // that is to be tested again, and the others that wait for the number of a
@@ -326,6 +346,7 @@ impl Passes {
         tell(news);
         // This thread can be the last one to hold them.
         guarded(|| drop(gone));
+        guarded(|| drop(shed));
         guarded(|| drop(job));
     }
 
@@ -378,6 +399,10 @@ impl Passes {
     /// [`whole_chunk`](RecordTest::whole_chunk) say. One that is marked deleted never counts;
     /// when it matches it is shown. The records that are not in the file are tested as a
     /// chunk of their own.
+    ///
+    /// A view that has got the same filter for this `rev` by
+    /// [`after_change`](Filtered::after_change) has found out all that is needed here, and
+    /// it is used. But what is only kept there is not listed here.
     pub fn open_over(
         self: &Arc<Self>,
         container: &Arc<dyn Container>,
@@ -391,23 +416,26 @@ impl Passes {
             rev,
             focus,
         } = question;
-        drop(laid);
+        let is_untouched = laid.is_empty();
         let needs_number = test.needs_number();
         let is_kept = test.is_kept();
         let test = Asked {
             test,
             needs_number,
             is_kept,
+            laid: Arc::clone(&laid),
+            is_untouched,
         };
         let mut state = self.state();
         let (pass, hold, spare) = state.open(container, name, test, rev, focus, news);
-        let gone = state.clean(self.max_bytes);
+        let gone = (state.clean(self.max_bytes), state.take_shed());
         drop(state);
         self.work.notify_all();
         drop((spare, gone));
         Filtered {
             passes: Arc::clone(self),
             container: Arc::clone(container),
+            laid,
             pass,
             hold,
         }
@@ -493,6 +521,7 @@ pub(crate) fn guarded<T>(action: impl FnOnce() -> T) -> Option<T> {
 pub struct Filtered {
     passes: Arc<Passes>,
     container: Arc<dyn Container>,
+    laid: Arc<dyn Laid>,
     pass: u64,
     hold: u64,
 }
@@ -509,35 +538,55 @@ impl Filtered {
         self.with(|pass| pass.stop_counting(self.hold));
     }
 
-    /// What is known so far.
+    /// What is known so far, of the records as they look now: `total`, `checked` and
+    /// `matched` count the new ones too, and not those that are marked deleted.
     pub fn count(&self) -> Count {
-        let asked = guarded(|| (self.container.extent().span, self.container.progress()));
+        let asked = guarded(|| {
+            let extent = self.container.extent().span;
+            let (new, deleted) = (self.laid.inserted().len() as u64, self.laid.deleted());
+            (extent, self.container.progress(), new, deleted)
+        });
         self.with(|pass| {
-            let (extent, progress) = asked.unwrap_or_else(|| {
+            let (extent, progress, inserted, deleted) = asked.unwrap_or_else(|| {
                 pass.fault();
-                (Span::new(0, 0), Progress::default())
+                (Span::new(0, 0), Progress::default(), 0, 0)
             });
             pass.refresh(&*self.container);
             let tally = pass.tally;
             let done = pass.is_done();
+            let new = pass.new_records().map(|new| &**new);
+            let of_new = |number: fn(&New) -> u64| new.map_or(0, number);
+            let checked = tally.checked + of_new(New::count);
             let total = if progress.done {
-                Some(progress.records)
+                Some(progress.records.saturating_sub(deleted) + inserted)
             } else {
-                done.then_some(tally.checked)
+                done.then_some(checked)
             };
             // File sizes are below 2^53, so this is exact.
             let part = |bytes: u64| (bytes as f64 / extent.len().max(1) as f64).min(1.0);
-            let share = if done { 1.0 } else { part(tally.covered) };
+            let share = if done {
+                1.0
+            } else {
+                part(tally.covered - pass.late_bytes())
+            };
+            let places = pass.densities().flat_map(Density::places);
             Count {
-                matched: tally.matched,
-                checked: tally.checked,
+                matched: tally.matched + of_new(|new| new.matched),
+                // Until a change is looked at, these are the records from before it.
+                checked: match total {
+                    Some(total) if !done => checked.min(total),
+                    _ => checked,
+                },
                 total,
                 share,
                 done,
-                too_large: tally.too_large,
-                broken: tally.broken,
+                too_large: tally.too_large + of_new(|new| new.too_large),
+                broken: tally.broken + of_new(|new| new.broken),
                 elapsed: pass.worked(),
-                density: draw(pass.densities().flat_map(Density::spots), extent),
+                density: draw(
+                    places.chain(new.into_iter().flat_map(|new| new.density.places())),
+                    extent,
+                ),
                 from_index: part(tally.answered),
             }
         })
@@ -550,42 +599,99 @@ impl Filtered {
     ///
     /// A record that this view listed, and that does not match any more, stays listed in the
     /// new one ([`Row::is_kept`](crate::rows::Row::is_kept)). With `is_settled` none does,
-    /// also none that was kept before: all changes were discarded.
+    /// also none that was kept before: all changes were discarded. A state that no pass has
+    /// come to, because the next change was quicker, has listed nothing.
+    ///
+    /// It reads nothing itself. The numbers from before stay in the count of the new one, which
+    /// is not `done` until a thread has looked at what differs. Then there is news. After a
+    /// change of a few records it is the first news, and the count is done with it if it was
+    /// before.
+    ///
+    /// When the count was stopped, it stays so, and only what was counted already is put
+    /// right. A pass that has failed gives one that has failed.
     pub fn after_change(
         &self,
-        _laid: Arc<dyn Laid>,
-        _differs: Arc<dyn Differs>,
-        _rev: u64,
-        _is_settled: bool,
+        laid: Arc<dyn Laid>,
+        differs: Arc<dyn Differs>,
+        rev: u64,
+        is_settled: bool,
         news: News,
     ) -> Self {
-        let _ = &news;
-        let state = self.passes.state();
+        let change = Change {
+            laid: Arc::clone(&laid),
+            differs,
+            rev,
+            is_settled,
+            news,
+        };
+        let mut state = self.passes.state();
+        let (pass, hold, spare) = state.change(&self.container, (self.pass, self.hold), change);
+        let gone = (state.clean(self.passes.max_bytes), state.take_shed());
         drop(state);
+        self.passes.work.notify_all();
+        drop((spare, gone));
         Self {
             passes: Arc::clone(&self.passes),
             container: Arc::clone(&self.container),
-            pass: self.pass,
-            hold: self.hold,
+            laid,
+            pass,
+            hold,
         }
     }
 
     /// The records that are not in the file and that this view lists, in their order on the
     /// screen, each with whether it is only kept. They are few, so they are tested here when
-    /// the pass has not come to them.
+    /// the pass has not come to them: on this thread, which needs the stack of the test then.
     ///
     /// # Errors
     ///
-    /// [`Error::Cancelled`].
-    pub(crate) fn new_rows(&self, _cancel: &Cancel) -> Result<Vec<(RecordId, bool)>, Error> {
-        Ok(Vec::new())
+    /// [`Error::Cancelled`], and why the pass ended.
+    pub(crate) fn new_rows(&self, cancel: &Cancel) -> Result<Vec<(RecordId, bool)>, Error> {
+        let known = self.with(|pass| match pass.failure() {
+            Some(error) => Err(error),
+            None => Ok(pass.new_or_job(&self.container)),
+        })?;
+        match known {
+            Ok(new) => Ok(new.listed()),
+            Err(open) => {
+                let (mut job, past) = *open;
+                job.cancel = cancel.clone();
+                let new = guarded(|| job.test_new(&past));
+                Ok(new.unwrap_or(Err(Error::Fault))?.listed())
+            }
+        }
     }
 
     /// The records that match now, for a bulk change: exactly those that the count counts.
     /// `None` as long as the count is not done.
     #[must_use]
     pub fn freeze(&self) -> Option<Frozen> {
-        None
+        let (chunks, new) = self.with(|pass| {
+            pass.refresh(&*self.container);
+            pass.finished()
+        })?;
+        // There can be very many, so the lock is free again.
+        let chunks = guarded(|| {
+            let with_matches = chunks
+                .iter()
+                .zip(0..)
+                .filter(|(checked, _)| checked.matched > 0);
+            let set = with_matches.map(|(checked, index)| {
+                let chunk = self.container.chunk(index);
+                // The file can have grown a moment ago.
+                let chunk = chunk.filter(|_| !checked.is_stale(index, &*self.container));
+                chunk.map(|chunk| (chunk, checked.matches.clone()))
+            });
+            set.collect::<Option<Vec<(Chunk, Matches)>>>()
+        });
+        let chunks = chunks.flatten()?;
+        let inserted: Vec<RecordId> = new.matches().collect();
+        let in_file = chunks.iter().map(|(_, matches)| matches.count() as u64);
+        Some(Frozen {
+            count: in_file.sum::<u64>() + inserted.len() as u64,
+            chunks: chunks.into(),
+            inserted,
+        })
     }
 
     /// Why the pass ended early. The same answer each time. Of an error of the
@@ -596,7 +702,8 @@ impl Filtered {
 
     /// What the pass has found out about a chunk. `None` when it has not tested it, when
     /// the chunk has other records by now, and when a record in it was too large to test:
-    /// nobody knows then which one. Also `None` when the pass has failed.
+    /// nobody knows then which one. Also `None` when the pass has failed, and when a change
+    /// is not looked at yet. The matches are the records that count, as they look now.
     #[must_use]
     pub fn tested(&self, chunk: &Chunk) -> Option<TestedChunk> {
         let (records, matches) = self.with(|pass| pass.tested(chunk, &*self.container))?;
@@ -607,15 +714,16 @@ impl Filtered {
         })
     }
 
-    /// Looks for matching records from the record on that starts at or after
+    /// Looks for the records that are listed: those that match, also when they are marked
+    /// deleted, and those that are only kept. New ones are not among them. It goes from the record on that starts at or after
     /// `from` ([`Direction::Forward`]), or at or before it
     /// ([`Direction::Backward`]). `inclusive: false` leaves out a record that
     /// starts exactly there.
     pub fn search(&self, from: u64, direction: Direction, inclusive: bool) -> Search {
-        Search::new(self, from, direction, inclusive, 1)
+        Search::new(self, from, direction, inclusive, 1, false)
     }
 
-    /// All matches from the start of the container.
+    /// All records of the file that count, from the start of the container.
     pub fn in_order(&self) -> InOrder {
         InOrder::new(self)
     }

@@ -1,10 +1,11 @@
 // The records on screen: joins the window cache, the folds and the scroller, and
 // handles the keys and clicks of the rows.
 
+import type { Editor } from './changes.ts';
 import { h } from './dom.ts';
 import type { LineRef, Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
-import { buildLines, errorLine, type Line } from './lines.ts';
+import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
 import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { numberText, renderLine } from './render.ts';
@@ -28,12 +29,16 @@ const LABEL_SHOWN = 60;
 /** How far a container is indexed. */
 type Reached = Pick<IndexProgress, 'bytes' | 'records'>;
 
+/** The JSON editor stands in place of a record, or as a new one above or below it. */
+type Beside = 'instead' | 'above' | 'below';
+
 /** The lines of a record, and what they were made from. */
 interface Entry {
   lines: Line[];
   record: ViewRecord | null;
   error: Windows['syntaxError'];
   children: number | null;
+  editor: Beside | null;
   opened: { path: LineRef['path']; opened: Opened }[];
   /** The change after which this was last found to be right. */
   checked: number;
@@ -99,7 +104,8 @@ class Rows implements Source {
   }
 
   has(id: RecordId): boolean {
-    return id === NO_RECORD ? this.windows.syntaxError !== null : this.windows.record(id) !== null;
+    if (id !== NO_RECORD) return this.windows.record(id) !== null;
+    return this.windows.syntaxError !== null || this.#editorAt(id) !== null;
   }
 
   record(id: RecordId): ViewRecord | null {
@@ -113,6 +119,7 @@ class Rows implements Source {
       record: this.windows.record(id),
       error: this.#errorAfter(id),
       children: this.#children(id),
+      editor: this.#editorAt(id),
     };
     if (known && isRight(known, facts, (path) => this.windows.opened(id, path))) {
       known.checked = this.#changes;
@@ -124,11 +131,12 @@ class Rows implements Source {
     return entry.lines;
   }
 
-  #build(id: RecordId, { record, error, children, opened }: Entry): Line[] {
+  #build(id: RecordId, { record, error, children, opened, editor }: Entry): Line[] {
     const { windows } = this;
     const { folds, file } = this.#place;
     const last = error ? [errorLine(id, error, file.info.kind === 'json')] : [];
-    if (id === NO_RECORD) return last;
+    const edited = editor ? [editorLine(id, editor !== 'instead')] : [];
+    if (id === NO_RECORD || editor === 'instead') return [...edited, ...last];
     const lines = buildLines({
       ...{ id, record, folds, children },
       isMember: windows.view.kind === 'object',
@@ -143,7 +151,35 @@ class Rows implements Source {
     const [first] = lines;
     // Closed again: nobody waits for its text any more.
     if (first && !first.isOpen && (first.kind === 'compact' || first.kind === 'raw')) windows.stopOpening(id);
-    return [...lines, ...last];
+    return editor === 'above' ? [...edited, ...lines, ...last] : [...lines, ...edited, ...last];
+  }
+
+  #editorAt(id: RecordId): Beside | null {
+    const { editor } = this.#place;
+    if (!editor) return null;
+    if (editor.id !== null) {
+      if (editor.id !== id) return null;
+      return editor.isNew ? 'below' : 'instead';
+    }
+    const isFirst =
+      id === NO_RECORD
+        ? this.windows.isEmpty
+        : this.windows.record(id) !== null && this.windows.next(id, -1) === 'end';
+    return isFirst ? 'above' : null;
+  }
+
+  /** The line of the editor, when its record is here. `near`: a record on the screen. */
+  editorLine(near: RecordId): Line | null {
+    const { editor } = this.#place;
+    let id = editor?.id ?? near;
+    if (editor?.id === null) {
+      for (let above = this.windows.next(id, -1); typeof above === 'object'; ) {
+        id = above.id;
+        above = this.windows.next(id, -1);
+      }
+    }
+    if (!editor || !this.has(id)) return null;
+    return this.lines(id).find(({ kind }) => kind === 'editor') ?? null;
   }
 
   /** The error row belongs to the last record. */
@@ -166,6 +202,7 @@ class Rows implements Source {
   }
 
   draw(line: Line): HTMLElement {
+    if (line.kind === 'editor') return editorRow(this.#session.editors?.editor.element() ?? null);
     return renderLine(line, this.windows.record(line.id), this.#session.look.wrap, this.#marks);
   }
 
@@ -190,13 +227,14 @@ class Rows implements Source {
   }
 
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
+    const none = () => (this.has(NO_RECORD) ? NO_RECORD : null);
     if (this.hasNoMatch) {
-      found(null);
+      found(none());
       return;
     }
     this.windows.seek(from, dir, (record) => {
       this.changed(); // the cache is new, and `found` reads it before `onChange` comes
-      found(record?.id ?? (this.windows.syntaxError ? NO_RECORD : null));
+      found(record?.id ?? none());
     });
   }
 
@@ -208,14 +246,25 @@ class Rows implements Source {
     return this.windows.seeking;
   }
 
+  /** `view.records` counts those of the file. A new one, or a changed one, can be here all the same. */
   get isEmpty(): boolean {
+    if (this.has(NO_RECORD) || !this.windows.isEmpty) return false;
     return !this.windows.view.records || this.hasNoMatch;
   }
 
   /** Every record was counted, and none matches. */
-  get hasNoMatch(): boolean {
+  get isCountedEmpty(): boolean {
     const { count } = this.#place;
     return count?.done === true && count.matched === 0;
+  }
+
+  /**
+   * Nothing is listed, so nobody has to look. After a change only the server knows that: a record
+   * that is deleted, or was changed, stays listed and is not counted, also when it is changed back.
+   */
+  get hasNoMatch(): boolean {
+    const { count, rev } = this.#place.file.pending;
+    return this.isCountedEmpty && count === 0 && rev === 0;
   }
 
   look(top: RecordId, bottom: RecordId, dir: Direction): void {
@@ -260,15 +309,28 @@ class Rows implements Source {
 
 function isRight(
   entry: Entry,
-  now: Pick<Entry, 'record' | 'error' | 'children'>,
+  now: Pick<Entry, 'record' | 'error' | 'children' | 'editor'>,
   openedNow: (path: LineRef['path']) => Opened,
 ): boolean {
   return (
     entry.record === now.record &&
     entry.error === now.error &&
     entry.children === now.children &&
+    entry.editor === now.editor &&
     entry.opened.every(({ path, opened }) => openedNow(path) === opened)
   );
+}
+
+/** The rows around the elements of the JSON editor. */
+const editorRows = new WeakMap<HTMLElement, HTMLElement>();
+
+/** Always the same one for an element: one that is moved in the page loses the focus. */
+function editorRow(element: HTMLElement | null): HTMLElement {
+  const known = element && editorRows.get(element);
+  if (known?.contains(element)) return known;
+  const row = h('div.row.k-editor', { role: 'listitem' }, element);
+  if (element) editorRows.set(element, row);
+  return row;
 }
 
 const refOf = ({ id, key, path, kind }: LineRef): LineRef => ({ id, key, path, kind });
@@ -283,6 +345,11 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   const reached = new WeakMap<Place, Reached>();
   /** The thumb is being dragged, and this is the last indexed record to which it has led. It is not asked for with every move. */
   let drag: { to: number | null } | null = null;
+
+  /** The JSON editor for which the rows were made. */
+  let edited: Editor | null = null;
+  /** It was opened, and nobody has seen it yet. */
+  let isHidden = false;
 
   const scroller = new Scroller(host, {
     frame() {
@@ -325,7 +392,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** The container has records, but none of them matches. That it has none at all, `banner.ts` says. */
   const hasNoMatch = () =>
-    scroller.nothing === 'empty' && Boolean(place?.filter) && rows?.windows.view.records !== 0;
+    scroller.nothing === 'empty' &&
+    Boolean(place?.filter) &&
+    // All of them can be new ones.
+    (rows?.windows.view.records !== 0 || Boolean(place?.count?.total));
 
   /** Below the records that were found, when the user has stopped the search. */
   const stoppedText = h('span');
@@ -400,7 +470,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       // With an empty bar it is the stage that has nothing, not a filter.
       if (place?.stage === null || place?.filter?.text !== '') {
         tellInstead('No record matches the filter', 'Clear the filter', () => session.setFilter(''));
-      } else if (rows?.windows === place.windows && rows?.hasNoMatch) {
+      } else if (rows?.windows === place.windows && rows?.isCountedEmpty) {
         tellEmptyStage(place);
       } else {
         hideMessage(); // its records are not counted yet
@@ -443,6 +513,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     stopListening();
     place = next;
     drag = null;
+    edited = next.editor;
+    isHidden = false;
     const { windows } = next;
     rows?.stop();
     const shown = windows && new Rows(session, next, windows);
@@ -451,6 +523,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       windows?.onChange(() => {
         shown?.changed();
         scroller.changed();
+        reveal();
       }) ?? (() => {});
     applyLook();
     scroller.show(rows, next, isSame);
@@ -498,6 +571,25 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     rows?.changed();
     scroller.changed();
   });
+
+  session.on('changes', () => {
+    if (!place || place !== session.place || edited === place.editor) return;
+    edited = place.editor;
+    // Without a view there are no rows. They come with the next one.
+    if (!rows) return;
+    rows.changed();
+    scroller.changed();
+    isHidden = edited !== null;
+    reveal();
+  });
+
+  /** Brings the JSON editor into sight that was just opened, as soon as its record is here. */
+  function reveal(): void {
+    const line = isHidden && rows?.editorLine(scroller.anchor?.id ?? NO_RECORD);
+    if (!line) return;
+    isHidden = false;
+    scroller.select(line);
+  }
 
   function update(change: () => void, pin?: LineRef): void {
     scroller.update(() => {
@@ -588,7 +680,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   host.addEventListener('click', (event) => {
     const target = event.target as Element;
     const line = isOff() ? null : scroller.lineAt(target);
-    if (!line) return;
+    if (!line || line.kind === 'editor') return;
     const action = target.closest<HTMLElement>('[data-act]')?.dataset.act;
     if (action) {
       // The row is drawn anew, and a button in it would take the focus along.
@@ -597,6 +689,15 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     } else if (getSelection()?.isCollapsed ?? true) {
       scroller.select(line);
     }
+  });
+
+  host.addEventListener('dblclick', (event) => {
+    const value = (event.target as Element).closest<HTMLElement>('[data-path]');
+    const line = value && !isOff() ? scroller.lineAt(value) : null;
+    // A bracket is no value.
+    if (!line || !value || value.classList.contains('p') || session.readOnly) return;
+    getSelection()?.removeAllRanges();
+    session.editors?.editing.edit(refOf(line), JSON.parse(value.dataset.path ?? '[]'));
   });
 
   // --------------------------------------------------------------- the keys
@@ -613,13 +714,25 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** As a click with `Alt` on the arrow of the record, from each of its lines. It never folds. */
   function unfoldFully(line: Line): void {
-    if (!rows || line.kind === 'syntax-error') return;
+    if (!rows || line.kind === 'syntax-error' || line.kind === 'editor') return;
     const [first] = rows.lines(line.id);
     if (!first) return;
     rows.forgetFailure(first);
     if (first.kind === 'lazy')
       right(first); // which zooms in
     else update(() => place?.folds.openFully(line.id), line);
+  }
+
+  /** Edits the value of a line; of a closed record the one that was picked, if there is one. */
+  function enter(line: Line): void {
+    const row = scroller.elementOf(line);
+    if (line.kind === 'editor') {
+      row?.querySelector('textarea')?.focus();
+      return;
+    }
+    const picked = line.kind === 'compact' ? row?.querySelector<HTMLElement>('.picked') : null;
+    const path = picked ? JSON.parse(picked.dataset.path ?? '[]') : line.path;
+    session.editors?.editing.edit(refOf(line), path);
   }
 
   /** Folds an open line; from any other it goes to the line that holds it. */
@@ -647,6 +760,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       shiftKey ? unfoldFully(line) : right(line, repeat),
     ),
     ArrowLeft: ofCurrent(left),
+    // Nothing is said: the field, or the editor, gets the focus and tells itself.
+    Enter: ({ repeat }) => {
+      if (scroller.current && !isOff() && !repeat) enter(scroller.current);
+    },
     PageDown: () => scroller.page(1),
     PageUp: () => scroller.page(-1),
     ' ': ({ shiftKey }) => scroller.page(shiftKey ? -1 : 1),
@@ -701,5 +818,12 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
       scroller.flash(id, isCalm ? 'found' : 'flash');
     },
+    showLine: (line) => scroller.showLine(line),
+    select(line) {
+      if (!rows?.has(line.id)) return;
+      const lines = rows.lines(line.id);
+      scroller.select(lines[findLine(lines, line)] as Line);
+    },
+    sayCurrent: () => scroller.sayAfterKey(),
   };
 }

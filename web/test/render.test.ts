@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { FoldState } from '../src/folds.ts';
 import { buildLines, errorLine, type Line } from '../src/lines.ts';
 import { Marks } from '../src/marks.ts';
-import type { ViewRecord } from '../src/protocol/index.ts';
+import type { ValuePath, ViewRecord } from '../src/protocol/index.ts';
 import { renderLine } from '../src/render.ts';
 import source from '../src/render.ts?raw';
 import type { Opened } from '../src/windows.ts';
@@ -195,4 +195,81 @@ it('marks are text', () => {
   // A text that is cut keeps its sign, also when marks come later.
   const [cut] = markedRows(recordOf('{"a', { valid: false, cut: true }), false, 'a');
   expect(codeOf(cut)).toBe('{"a…');
+});
+
+/** The colour and the label of the bar of each row, and its number. */
+const barsOf = (rows: readonly HTMLElement[]) =>
+  rows.map((row) => {
+    const bar = row.querySelector('.gut > .bar');
+    return bar ? [bar.className.replace('bar ', ''), bar.getAttribute('aria-label')] : null;
+  });
+const all = () => Object.assign(new FoldState(), { depth: 9 });
+
+it('the bars of an edited record', () => {
+  const text = '{"a":{"b":[1,2]},"d":3}';
+  const edited = (changed: ValuePath[]) => recordOf(text, { state: 'edited', changed });
+  const bar = ['edited', 'Changed'];
+  // Lines: { a b 0 1 ] } d }
+  const open = (changed: ValuePath[]) => barsOf(rowsOf(edited(changed), true, undefined, all()));
+  expect(open([['a', 'b', 1]])).toEqual([bar, null, null, null, bar, null, null, null, null]);
+  expect(open([['a', 'b']])).toEqual([bar, null, bar, bar, bar, bar, null, null, null]);
+  expect(open([[]])).toEqual(Array(9).fill(bar));
+  expect(barsOf(rowsOf(edited([['a', 'b', 1]]), false))).toEqual([bar]);
+  const row = rowsOf(edited([['a']]), false)[0];
+  expect(row?.querySelector('.bar')?.getAttribute('role')).toBe('img');
+  expect([numberOf(row), row?.className]).toEqual(['1,204,331', 'row k-compact']);
+  // A record that nobody has touched has none.
+  expect(barsOf(rowsOf(recordOf(text), true))).not.toContainEqual(bar);
+});
+
+it('new and deleted records', () => {
+  const text = '{"a":1,"b":2}';
+  const inserted = recordOf(text, { state: 'inserted', number: null, changed: [] });
+  const added = rowsOf(inserted, true);
+  expect(barsOf(added)).toEqual(Array(4).fill(['inserted', 'New record']));
+  expect(added.map(numberOf)).toEqual(['new', '', '', '']);
+  const deleted = rowsOf(recordOf(text, { state: 'deleted' }), true);
+  expect(barsOf(deleted)).toEqual(Array(4).fill(['deleted', 'Deleted']));
+  expect(deleted.map((row) => row.classList.contains('deleted'))).toEqual(Array(4).fill(true));
+  expect(numberOf(deleted[0])).toBe('1,204,331');
+  expect(added.some((row) => row.classList.contains('deleted'))).toBe(false);
+  // The row of a syntax error stands behind it, and is no line of it.
+  const error = rowOf(
+    errorLine('7', { offset: 1, reason: 'x', context: 'y' }, true),
+    recordOf(text, { state: 'deleted' }),
+  );
+  expect([error.classList.contains('deleted'), error.querySelector('.bar')]).toEqual([false, null]);
+  // A new record that a bulk change has deleted has no number either; one that is not indexed waits for it.
+  const both = recordOf(text, { state: 'deleted', number: null });
+  expect(numberOf(rowsOf(both, false)[0])).toBe('new');
+  expect(numberOf(rowsOf(recordOf(text, { state: 'edited', number: null, estimate: 7 }), false)[0])).toBe(
+    '≈7',
+  );
+  expect(numberOf(rowsOf(recordOf(text, { number: null }), false)[0])).toBe('');
+});
+
+it('no longer matches', () => {
+  const kept = rowsOf(recordOf('{"a":1}', { state: 'edited', changed: [['a']], kept: true }), true);
+  const notes = kept.map((row) => row.querySelector<HTMLElement>('.stray'));
+  expect(notes.map((note) => note?.textContent)).toEqual(['no longer matches', undefined, undefined]);
+  expect(notes[0]?.title).toBe('Stays listed until the filter is applied again');
+  // It stands beside the fault of a broken record.
+  const broken = rowsOf(recordOf('{', { valid: false, reason: 'cut', kept: true }), false)[0];
+  expect([...(broken?.children ?? [])].slice(2).map(({ className }) => className)).toEqual(['why', 'stray']);
+});
+
+it('states are text', () => {
+  const evil = '<img src=x onerror=alert(1)>\u202e\u2066';
+  const text = JSON.stringify({ [evil]: evil });
+  for (const state of ['edited', 'inserted', 'deleted'] as const) {
+    const record = recordOf(text, { state, changed: [[evil]], kept: true, key: evil });
+    for (const row of [...rowsOf(record, true), ...rowsOf(record, false)]) {
+      for (const element of [row, ...row.querySelectorAll('*')]) {
+        expect(OURS).toContain(element.tagName);
+        const names = element.getAttributeNames();
+        expect(names.filter((name) => name.startsWith('on') || name === 'src')).toEqual([]);
+      }
+      expect(row.querySelector('.bar')?.getAttribute('aria-label') ?? '').not.toContain('img');
+    }
+  }
 });

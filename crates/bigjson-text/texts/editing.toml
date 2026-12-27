@@ -113,3 +113,122 @@ text = "Still counting"
 kind = "question"
 where = "before another session is opened, while a save runs"
 text = "{file} is being saved. Stop the save, discard the changes and switch?"
+
+[new_number]
+kind = "part"
+where = "in place of the number of a record that is not saved yet"
+text = "new"
+
+[bar_new]
+kind = "reader"
+where = "the green bar beside a new record, and the name of its first line"
+text = "New record"
+
+[bar_deleted]
+kind = "reader"
+where = "the red bar beside a deleted record"
+text = "Deleted"
+
+[bar_changed]
+kind = "reader"
+where = "the yellow bar beside a changed value or record"
+text = "Changed"
+
+[said_new]
+kind = "reader"
+where = "on a line inside a new record"
+text = "{line:text}, new record"
+
+[said_deleted]
+kind = "reader"
+where = "on each line of a deleted record"
+text = "{line:text}, deleted"
+
+[said_changed]
+kind = "reader"
+where = "on a line with the yellow bar"
+text = "{line:text}, changed"
+
+[said_no_match]
+kind = "reader"
+where = "on the first line of a record that stays listed"
+text = "{line:text}, no longer matches"
+
+[no_longer_matches]
+kind = "part"
+where = "beside a record that was changed since the filter was applied"
+text = "no longer matches"
+
+[stays_listed]
+kind = "hint"
+where = "tooltip of `no longer matches`"
+text = "Stays listed until the filter is applied again"
+
+[new_value]
+kind = "reader"
+where = "the field in which a value is edited"
+text = "New value as JSON"
+
+[no_value]
+kind = "error"
+where = "below that field"
+text = 'Not valid JSON. Text needs double quotes, as in "warn".'
+
+[value_gone]
+kind = "notification"
+where = "another tab has changed the record around a value that is being edited"
+text = "The value that you were editing is gone. Your text for it is lost."
+
+[zoom_to_edit]
+kind = "error"
+where = "`Edit` on a list that is too large to be shown in its record"
+text = "Zoom in to edit this list"
+
+[edit]
+kind = "action"
+where = "button beside a line"
+text = "Edit"
+
+[restore]
+kind = "action"
+where = "button beside a line of a deleted record"
+text = "Restore"
+
+[edit_record]
+kind = "action"
+where = "menu `More` of a record"
+text = "Edit record as JSON"
+
+[rename_key]
+kind = "action"
+where = "menu `More` of a record"
+text = "Rename key…"
+
+[insert_above]
+kind = "action"
+where = "menu `More` of the first record"
+text = "Insert record above"
+
+[insert_below]
+kind = "action"
+where = "menu `More` of a record"
+text = "Insert record below"
+
+[duplicate_record]
+kind = "action"
+where = "menu `More` of a record"
+text = "Duplicate record"
+
+[delete_record]
+kind = "action"
+where = "menu `More` of a record"
+text = "Delete record"
+
+[restore_record]
+kind = "action"
+where = "menu `More` of a deleted record"
+text = "Restore record"
+
+[duplicated]
+kind = "notification"
+text = "Duplicated below"
