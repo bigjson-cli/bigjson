@@ -47,6 +47,12 @@ kind = "error"
 code = "change_refused"
 text = "There is no room for more pending changes. Save, or discard some."
 
+[too_many_places]
+kind = "error"
+code = "too_large"
+where = "a change of a key that an object has more than so many times"
+text = "This changes too many places at once. The limit is {limit:number}."
+
 [wait_for_save]
 kind = "error"
 code = "saving"
