@@ -5,7 +5,7 @@ import type { Editor } from './changes.ts';
 import { h } from './dom.ts';
 import type { LineRef, Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
-import { buildLines, editorLine, errorLine, type Line } from './lines.ts';
+import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
 import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { numberText, renderLine } from './render.ts';
@@ -819,6 +819,11 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       scroller.flash(id, isCalm ? 'found' : 'flash');
     },
     showLine: (line) => scroller.showLine(line),
+    select(line) {
+      if (!rows?.has(line.id)) return;
+      const lines = rows.lines(line.id);
+      scroller.select(lines[findLine(lines, line)] as Line);
+    },
     sayCurrent: () => scroller.sayAfterKey(),
   };
 }

@@ -146,7 +146,6 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     input.addEventListener('keydown', (event) => {
       if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
       event.preventDefault();
-      event.stopPropagation();
       if (event.key === 'Enter' && !event.repeat) void send(own);
       // What is on its way cannot be called back.
       if (event.key === 'Escape' && !own.sending) close(own);
@@ -458,6 +457,21 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     }
   }
 
+  /** When a new record goes that was the current one, the record beside it is current. */
+  function moveOnFrom(id: RecordId, place: Place): void {
+    const { windows } = place;
+    const beside =
+      windows && [windows.next(id, 1), windows.next(id, -1)].find((one) => typeof one === 'object');
+    if (!beside) return;
+    const stop = windows.onChange(() => {
+      if (windows.record(id)) return;
+      stop();
+      if (session.place !== place || place.current?.id !== id) return;
+      session.view.select?.({ id: beside.id, key: keyOf([]), path: [], kind: 'compact' });
+      session.view.sayCurrent?.();
+    });
+  }
+
   async function remove(line: LineRef): Promise<void> {
     const { active: file, place } = session;
     if (!file || !place || !changes.mayEdit(line.id)) return;
@@ -465,11 +479,15 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       // It was never in the file, so it is taken back, with all that was changed in it.
       const seq = await insertOf(file, line.id);
       if (session.active !== file) return;
-      if (seq === null) session.tell(editing.noSuchChange);
-      else await changes.revert(seq);
-    } else {
-      await changes.add({ kind: 'delete', container: place.path, id: line.id }, line);
+      if (seq === null) {
+        session.tell(editing.noSuchChange);
+        return;
+      }
+      moveOnFrom(line.id, place);
+      await changes.revert(seq);
+      return;
     }
+    await changes.add({ kind: 'delete', container: place.path, id: line.id }, line);
     session.view.sayCurrent?.();
   }
 

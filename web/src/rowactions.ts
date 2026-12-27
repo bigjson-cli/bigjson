@@ -326,7 +326,8 @@ export function mountRowActions(session: Session): void {
   function setTarget(line: LineRef | null): void {
     target = line && !NO_VALUE.has(line.kind) ? line : null;
     // Asks what stands above it, if nobody knows: the menu tells by that whether it is the first.
-    if (target && !session.readOnly) windows()?.next(target.id, -1);
+    // Not under a filter: that would search through the file.
+    if (target && !session.readOnly && !session.place?.filter) windows()?.next(target.id, -1);
     place();
   }
 
@@ -418,9 +419,10 @@ export function mountRowActions(session: Session): void {
 
   /** Nothing stands above it, also not hidden by a filter. */
   function isAtStart(id: RecordId): boolean {
+    const isFirst = windows()?.record(id)?.number === 1;
+    if (session.place?.filter && !isFirst) return false;
     const above = windows()?.next(id, -1);
-    if (typeof above === 'object') return false;
-    return windows()?.record(id)?.number === 1 || (above === 'end' && !session.place?.filter);
+    return above === 'end' || (above === 'pending' && isFirst);
   }
 
   /** Whether "Zoom in" leads somewhere from this value. */

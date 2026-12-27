@@ -1089,6 +1089,64 @@ it('another file is on the screen before the changes are listed', async () => {
   expect(notices).toEqual([]);
 });
 
+it('a duplicate that is refused is not told as made', async () => {
+  const page = await withMenu(numbered(50));
+  page.backend.reply = ({ op }) => (op === 'change.add' ? failure('change_refused') : undefined);
+  await page.choose(1, editing.duplicateRecord);
+  expect(page.notices).toEqual(['The server says change_refused.']);
+});
+
+it('a new record that is taken back leaves the one beside it current', async () => {
+  const page = await withMenu(numbered(5));
+  const { session, change, choose, rows } = page;
+  const status = () => $('viewport').querySelector('.said')?.textContent ?? '';
+  const current = () =>
+    rows()
+      .find((row) => row.classList.contains('current'))
+      ?.querySelector('.num');
+  const press = (key: string) =>
+    $('viewport').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  await change({ kind: 'duplicate', container: [], id: page.id(1) });
+  press('Shift'); // a key was used last
+  await choose(2, editing.deleteRecord);
+  expect(current()?.textContent).toBe('3');
+  await until(() => status() !== '', 'a sentence');
+  expect(status()).toBe('Record 3, folded, 2 keys');
+  press('ArrowDown');
+  await settle();
+  expect(current()?.textContent).toBe('4');
+  // The last one leads to the one above it.
+  await change({ kind: 'duplicate', container: [], id: page.id(4) });
+  await choose(5, editing.deleteRecord);
+  expect(current()?.textContent).toBe('5');
+  // Another line that is current stays so.
+  await change({ kind: 'duplicate', container: [], id: page.id(1) });
+  await page.pick(0);
+  session.editors?.editing.remove(session.view.lineAt(rows()[2] as Element) as LineRef);
+  await settle();
+  expect([rows().length, current()?.textContent]).toEqual([5, '1']);
+});
+
+it('pointing at a row starts no search', async () => {
+  const step = new Stepper();
+  const page = await withMenu(numbered(5_000), { filtering: { records: 100, step } });
+  const { session, backend, rows } = page;
+  const setting = session.setFilter('n == 2500 or n == 2600');
+  await settle();
+  await setting;
+  for (let i = 0; i < 27; i++) step.next();
+  session.goTo({ fraction: 0.5 });
+  await until(() => rows()[0]?.textContent?.includes('2500') === true, 'the match');
+  await settle();
+  const back = () => backend.requests('view.window').filter(({ dir }) => dir === -1).length;
+  const before = back();
+  rows()[0]?.dispatchEvent(new Event('pointermove', { bubbles: true }));
+  await settle();
+  expect(back()).toBe(before);
+  await page.offers(0);
+  expect(back()).toBe(before);
+});
+
 it('zoom into a changed record asks first', async () => {
   const page = await withMenu(fileOf(['{"a":[1,2],"b":[3]}', '{"a":[4]}']));
   const { backend, session, change, choose, notices } = page;
@@ -1159,6 +1217,22 @@ describe('everything has a key', () => {
     backend.release();
     await until(() => items().length > 0, 'the menu');
     expect(rows().find((row) => row.classList.contains('current'))?.textContent).toContain('"a":0');
+  });
+
+  it('a menu that was asked for goes with its list', async () => {
+    const texts = Array.from({ length: 5_000 }, (_, n) => `{"a":${n}}`);
+    const { key, items, session, backend } = await withKeys(texts);
+    session.goTo({ fraction: 0.8 });
+    await settle();
+    backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    await key('ContextMenu');
+    backend.release();
+    await session.setFilter('a > 7');
+    session.emit('place');
+    const line = session.view.lineAt(document.querySelector('.flow .row') as Element) as LineRef;
+    session.view.showLine?.(line);
+    await settle();
+    expect(items()).toEqual([]);
   });
 
   it('the line comes back for it, and without one there is no menu', async () => {
