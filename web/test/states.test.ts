@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, Stepper } from '../src/demo/server.ts';
 import type { Change, ViewCount } from '../src/protocol/index.ts';
-import { wouldBeLost } from '../src/texts/editing.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -780,14 +779,11 @@ it('reading the file as JSONL loses no pending change', async () => {
   await session.changes.add({ kind: 'rename', container: [], id, path: [], to: 'other' });
   await until(() => session.active?.pending.count === 1, 'the change');
   await settle();
-  const message = wouldBeLost(1, 'orders.json');
-  backend.reply = ({ op }) => (op === 'file.reload' ? failure('busy', message) : undefined);
   host.querySelector<HTMLElement>('[data-act=reopen]')?.click();
-  await until(() => backend.count('file.reload') === 1, 'the question');
+  await until(() => document.querySelector('dialog') !== null, 'the question');
   await settle();
-  // The server refuses as long as nobody has asked the user, and says what would be lost.
-  expect(backend.requests('file.reload')[0]).not.toHaveProperty('drop');
-  expect(session.notice).toBe(message);
+  // Nothing is sent before the user has said yes.
+  expect(backend.count('file.reload')).toBe(0);
   expect(session.active?.pending.count).toBe(1);
   expect(session.active?.info.kind).toBe('json');
 });
