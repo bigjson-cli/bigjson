@@ -407,6 +407,47 @@ describe('the fields say what is wrong', () => {
   });
 });
 
+it('an error is tied to the field that it is about', async () => {
+  const of = await page();
+  await of.open(bulkEdit.setField);
+  const marked = () =>
+    (['path', 'value'] as const).map((name) => [
+      of.input(name).getAttribute('aria-invalid'),
+      of.input(name).getAttribute('aria-describedby'),
+    ]);
+  const [none, wrong] = [
+    [null, null],
+    ['true', 'bulk-problem'],
+  ];
+  expect(marked()).toEqual([none, none]);
+  of.type('path', 'n');
+  of.type('value', 'x');
+  expect(of.one('#bulk-problem').textContent).toBe(bulkEdit.notJsonValue);
+  expect(marked()).toEqual([none, wrong]);
+  of.type('value', '1');
+  of.type('path', 'a..b');
+  await until(() => of.problem() !== null, 'the refusal of the path');
+  expect(marked()).toEqual([wrong, none]);
+  of.type('path', 'n');
+  expect(marked()).toEqual([none, none]);
+  closePages();
+
+  const renaming = await page();
+  await renaming.open(bulkEdit.renameField);
+  renaming.type('path', 'n');
+  renaming.type('to', 'a.b');
+  expect(renaming.input('to').getAttribute('aria-invalid')).toBe('true');
+  expect(renaming.input('path').hasAttribute('aria-invalid')).toBe(false);
+  // What is about no field marks none.
+  renaming.type('to', 'm');
+  await ready(renaming);
+  const { file } = renaming.session.place as { file: { pending: object } };
+  file.pending = { ...file.pending, saving: 0.2 };
+  renaming.session.emit('changes');
+  expect(renaming.problem()).toBe(editing.waitForSave);
+  expect(renaming.dialog().querySelector('[aria-invalid]')).toBeNull();
+});
+
 it('the preview follows the typing', async () => {
   const of = await page();
   await of.open(bulkEdit.setField);

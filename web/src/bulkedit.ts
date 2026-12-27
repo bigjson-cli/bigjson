@@ -136,7 +136,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   const label = (text: Text, input: HTMLInputElement | null) =>
     input ? h('label', {}, h('span', {}, text), input) : null;
 
-  const problem = h('p.dialog-error', { role: 'alert', hidden: true });
+  const problem = h('p.dialog-error', { id: 'bulk-problem', role: 'alert', hidden: true });
   const amount = h('p.affected.count-line');
   const broken = h('p.form-note.broken-stay', { hidden: true });
   const heading = h('h3', { hidden: true });
@@ -144,20 +144,20 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   const preview = h('div.bulk-preview', {}, heading, samples);
 
   /** What the fields say, and what is wrong with them. `null` while one is empty or wrong. */
-  function read(): { action: BulkAction | null; fault: Text | null } {
+  function read(): { action: BulkAction | null; fault: Text | null; at?: HTMLInputElement | null } {
     if (kind === 'delete') return { action: { op: 'delete' }, fault: null };
     const typed = [path, value, to].flatMap((input) => (input ? [input.value.trim()] : []));
     const [at = '', second = ''] = typed;
     if (typed.some((text) => text === '')) return { action: null, fault: null };
     if (kind === 'remove') return { action: { op: kind, path: at }, fault: null };
     if (kind === 'rename') {
-      if (!NAME.test(second)) return { action: null, fault: texts.oneWord };
+      if (!NAME.test(second)) return { action: null, fault: texts.oneWord, at: to };
       return { action: { op: kind, path: at, to: second }, fault: null };
     }
     try {
       JSON.parse(second);
     } catch {
-      return { action: null, fault: texts.notJsonValue };
+      return { action: null, fault: texts.notJsonValue, at: value };
     }
     return { action: { op: kind, path: at, text: second }, fault: null };
   }
@@ -177,7 +177,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   let answered = '';
   /** The state of the file for which what is shown was asked. */
   let shownRev = -1;
-  let failure: { key: string; message: Text } | null = null;
+  let failure: { key: string; message: Text; isOfPath: boolean } | null = null;
 
   const state = () => ({
     rev: place.file.pending.rev,
@@ -204,7 +204,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
       if (mine !== questions) return;
       const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
       if (refused.code === 'cancelled' || refused.code === 'not_open') return;
-      failure = { key, message: told(refused.message) };
+      // The page has checked the other fields, so a change that cannot be made has a wrong path.
+      failure = { key, message: told(refused.message), isOfPath: refused.code === 'change_refused' };
       answered = '';
       render();
       return;
@@ -250,7 +251,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   }
 
   function render(): void {
-    const { action, fault } = read();
+    const { action, fault, at } = read();
     const { count } = place;
     const stopped = isStopped();
     amount.hidden = stopped || !count;
@@ -260,7 +261,18 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     const stays = kind !== 'delete' && !stopped ? (count?.broken ?? 0) : 0;
     broken.hidden = stays === 0;
     if (stays > 0) say(broken, texts.brokenStay(stays));
-    const refused = action && failure?.key === keyOf(action) ? failure.message : null;
+    const refusal = action && failure?.key === keyOf(action) ? failure : null;
+    const refused = refusal?.message ?? null;
+    const wrong = at ?? (refusal?.isOfPath ? path : null);
+    for (const input of [path, value, to]) {
+      if (input && input === wrong) {
+        input.setAttribute('aria-invalid', 'true');
+        input.setAttribute('aria-describedby', problem.id);
+      } else {
+        input?.removeAttribute('aria-invalid');
+        input?.removeAttribute('aria-describedby');
+      }
+    }
     const saving = place.file.pending.saving !== null ? editing.waitForSave : null;
     const message = fault ?? refused ?? (stopped ? texts.countStopped : null) ?? saving ?? addFailure;
     problem.hidden = message === null;

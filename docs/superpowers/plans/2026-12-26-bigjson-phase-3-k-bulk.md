@@ -50,3 +50,11 @@ Added while taking the guards out: late refusals, a preview that fails after one
 
 - **A name with a control character or a direction mark** is not offered in the list of field names: the browser would show it as it is. It can be typed.
 - **Narrow windows:** up to 640 px the filter has a line of its own while `Bulk edit` is shown; beside two buttons and the new one its input had 16 px at 380 px.
+
+## After the review of pull request 170
+
+- The focus of a delete stays on `Cancel`, and a held `Enter` presses nothing in a bulk dialog. This replaces the test "a delete gives the focus to the button".
+- A removal or rename that changes nothing (an item of an array, the path `.`) shows the value before and after.
+- "Add to pending changes" is on only for a preview asked for the state of the file as it is now.
+- Tests for the value as typed, the toast after the answer, and what a preview shows.
+- A field with an error has `aria-invalid` and `aria-describedby`.
