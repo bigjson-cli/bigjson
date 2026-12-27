@@ -138,6 +138,7 @@ dialog
 did
 differ
 dir
+discards
 disconnected
 do
 done

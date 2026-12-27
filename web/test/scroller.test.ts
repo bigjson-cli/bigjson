@@ -9,6 +9,7 @@ import type { Editing } from '../src/editing.ts';
 import type { LineRef } from '../src/files.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import { Scroller, type Source } from '../src/scroller.ts';
+import * as pending from '../src/texts/pending.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -1680,7 +1681,40 @@ describe('clicks', () => {
     await settle();
     expect(shown.line(3)).toMatchObject({ kind: 'syntax-error', id: shown.line(2).id });
     shown.click(act(shown, 3, 'reopen'));
-    expect(reload.mock.calls).toEqual([[shown.session.active, 'jsonl']]);
+    expect(reload.mock.calls.map((call) => call.slice(0, 2))).toEqual([[shown.session.active, 'jsonl']]);
+  });
+
+  it('the button of the error row asks before changes are lost', async () => {
+    const syntaxError = { offset: 9, reason: 'unexpected character', context: '}}' };
+    const shown = await show({ samples: [orders] });
+    const { backend, session } = shown;
+    const { windows } = shown.place();
+    vi.spyOn(windows as NonNullable<typeof windows>, 'syntaxError', 'get').mockReturnValue(syntaxError);
+    session.foldAll(false);
+    await settle();
+    const facts = { count: 2, rev: 7, undoable: true, redoable: false, touched: [] };
+    backend.push({ ev: 'changes.updated', file: session.active?.info.id, ...facts });
+    await settle();
+    const question = () => document.querySelector('dialog');
+    const ask = () => shown.click(act(shown, 3, 'reopen'));
+    ask();
+    expect(question()?.querySelector('h2')?.textContent).toBe(pending.readAgain('orders.json'));
+    expect(question()?.querySelector('.dialog-body')?.textContent).toBe(pending.willBeLost(2));
+    const [cancel] = question()?.querySelectorAll('footer button') ?? [];
+    shown.click(cancel);
+    await settle();
+    expect([question(), backend.count('file.reload')]).toEqual([null, 0]);
+    ask();
+    shown.click(question()?.querySelector('footer .primary'));
+    await until(() => backend.count('file.reload') === 1, 'the request');
+    expect(backend.requests('file.reload')[0]).toMatchObject({ as: 'jsonl', drop: 7 });
+    // Without changes it is sent at once.
+    backend.push({ ev: 'changes.updated', file: session.active?.info.id, ...facts, count: 0, rev: 8 });
+    await settle();
+    ask();
+    expect(question()).toBeNull();
+    await until(() => backend.count('file.reload') === 2, 'the request');
+    expect(backend.requests('file.reload')[1]).not.toHaveProperty('drop');
   });
 });
 

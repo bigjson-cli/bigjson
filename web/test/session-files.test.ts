@@ -566,7 +566,7 @@ describe.each([
     ]);
     expect(primary().textContent).toBe('Take out');
     primary().click();
-    expect(close).toHaveBeenLastCalledWith(session.files.slice(1));
+    expect(close.mock.lastCall?.[0]).toEqual(session.files.slice(1));
     // `Close N files` with all of them: two have indexes.
     const search = $('file-search') as HTMLInputElement;
     search.value = 'o';
@@ -635,7 +635,7 @@ describe.each([
     closeTwo();
     expect(title()).toBe('Close 2 files that were piped in and 1 other file?');
     primary().click();
-    expect(close).toHaveBeenCalledExactlyOnceWith(session.files.slice(1));
+    expect(close.mock.calls.map(([files]) => files)).toEqual([session.files.slice(1)]);
   });
 
   it('a stopped bigjson names the session', async () => {
