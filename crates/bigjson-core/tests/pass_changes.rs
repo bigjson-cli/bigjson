@@ -397,6 +397,29 @@ fn an_index_answers_for_the_rest() {
     assert_eq!(reads.take(), [read]);
 }
 
+/// The filter is applied over an edit that matches, and the edit is taken back before a
+/// thread works. An index knows the record as it is in the file, and not that it is kept.
+#[test]
+fn an_index_does_not_hide_what_is_kept() {
+    let matches = |number: usize| number.is_multiple_of(10);
+    let (cut, _) = file(80, matches);
+    let mut world = world(&cut);
+    let start = world.state.clone();
+    world.act([set(33, true)]);
+    let test = Arc::new(FromAnIndex {
+        test: Arc::default(),
+        starts: Arc::clone(&world.starts),
+        matches,
+    });
+    let passes = Passes::new();
+    let first = open_over(&passes, &world, &test);
+    let second = follow(&first, &world.go_to(start));
+    let _workers = workers(&passes, 2);
+    assert_eq!(wait_until_done(&second).matched, 8);
+    let expected = [0, 10, 20, 30, 33, 40, 50, 60, 70].map(|number| (number, number == 33));
+    assert_eq!(listed(&second, &world), expected);
+}
+
 #[test]
 fn every_record_is_asked_in_one_place() {
     let (cut, _) = file(16, |_| true);

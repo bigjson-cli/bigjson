@@ -11,10 +11,12 @@ use super::test_support::*;
 use super::{Filtered, Passes, Question, RecordTest};
 use crate as base;
 use crate::cancel::Cancel;
-use crate::container::{Container, Direction, End};
+use crate::container::{Chunk, Container, Direction, End};
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
+use crate::error::Error;
 use crate::jsonl::Lines;
+use crate::overlay::Differs;
 use crate::record::RecordId;
 use crate::save::Matching;
 
@@ -224,7 +226,7 @@ fn what_was_stopped_goes_on_later() {
         Asks::new(move |record, cancel| {
             gate.pass();
             if cancel.is_cancelled() {
-                return Err(crate::error::Error::Cancelled);
+                return Err(Error::Cancelled);
             }
             verdict(record.text.is_some_and(|text| text.first() == Some(&b'x')))
         })
@@ -298,6 +300,97 @@ fn new_records_are_kept_from_when_the_filter_was_applied() {
         wait_until_done(view);
         assert_eq!(kept(view), expected);
     }
+}
+
+/// Does something once, when it is asked about the first chunk.
+struct Meanwhile<F> {
+    inner: Arc<dyn Differs>,
+    act: F,
+    is_done: AtomicBool,
+}
+
+impl<F: Fn() + Send + Sync> Differs for Meanwhile<F> {
+    fn in_chunk(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Vec<u64>>>, Error> {
+        if !self.is_done.swap(true, Ordering::SeqCst) {
+            (self.act)();
+        }
+        self.inner.in_chunk(chunk, cancel)
+    }
+}
+
+/// So many lines in one chunk that is not full. Every fifth one matches.
+fn part_of_a_chunk(lines: u64) -> Vec<u8> {
+    numbered(lines / 8, |number| number % 5 == 0)
+}
+
+fn one_chunk_of(lines: u64) -> (Arc<Lines>, World) {
+    let file = Lines::with_chunks(Arc::new(part_of_a_chunk(lines)), 0, 100_000, 50);
+    let file = Arc::new(file);
+    file.index(&Cancel::new()).expect("it reads");
+    let world = World::new(&dynamic(&file));
+    (file, world)
+}
+
+/// Threads can work for the passes again after others were stopped.
+fn workers_again(passes: &Arc<Passes>, count: usize) -> Workers {
+    passes.state().is_stopped = false;
+    workers(passes, count)
+}
+
+/// Nothing differs in the chunk, and while a thread finds that out, the file grows into it.
+#[test]
+fn growth_while_nothing_differs() {
+    let (file, mut world) = one_chunk_of(80);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = starts_with_x();
+    let first = open_over(&passes, &world, &test);
+    assert_eq!(wait_until_done(&first).matched, 16);
+    let mut change = world.act([]);
+    let (passes_too, container) = (Arc::clone(&passes), Arc::clone(&world.container));
+    change.differs = Arc::new(Meanwhile {
+        inner: change.differs,
+        act: move || {
+            grow(&file, part_of_a_chunk(160));
+            passes_too.grown(&container);
+        },
+        is_done: AtomicBool::new(false),
+    });
+    let second = follow(&first, &change);
+    let count = wait_until_done(&second);
+    assert_eq!((count.matched, count.checked), (32, 160));
+    assert_sound(&passes);
+}
+
+/// All changes are dropped, and the file grows before a thread has looked. The chunk is
+/// tested as a whole then, and what was kept in it is forgotten all the same.
+#[test]
+fn growth_after_a_discard_keeps_nothing() {
+    let (file, mut world) = one_chunk_of(80);
+    let start = world.state.clone();
+    let passes = Passes::new();
+    let test = starts_with_x();
+    let second = {
+        let _workers = workers(&passes, 1);
+        let first = open_over(&passes, &world, &test);
+        wait_until_done(&first);
+        // It has matched for a while, and does not in the file.
+        let second = follow(&first, &world.act([set(1, true)]));
+        wait_until_done(&second);
+        let second = follow(&second, &world.act([set(1, false)]));
+        wait_until_done(&second);
+        let kept = listed(&second, Direction::Forward, 100);
+        assert!(kept.contains(&(world.starts[1], true)));
+        second
+    };
+    let settled = follow_with(&second, &world.go_to(start), true, no_news());
+    grow(&file, part_of_a_chunk(160));
+    passes.grown(&world.container);
+    world.look_again();
+    let _workers = workers_again(&passes, 1);
+    assert_eq!(wait_until_done(&settled).matched, 32);
+    let shown = world.shown(&*test, &mut Once::default());
+    assert_eq!(listed(&settled, Direction::Forward, 100), shown.listed);
 }
 
 /// The file grows while a thread walks to the records that differ.
