@@ -702,7 +702,8 @@ impl Filtered {
 
     /// What the pass has found out about a chunk. `None` when it has not tested it, when
     /// the chunk has other records by now, and when a record in it was too large to test:
-    /// nobody knows then which one. Also `None` when the pass has failed.
+    /// nobody knows then which one. Also `None` when the pass has failed, and when a change
+    /// is not looked at yet. The matches are the records that count, as they look now.
     #[must_use]
     pub fn tested(&self, chunk: &Chunk) -> Option<TestedChunk> {
         let (records, matches) = self.with(|pass| pass.tested(chunk, &*self.container))?;

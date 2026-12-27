@@ -27,28 +27,36 @@
 
 ### 1. A pass over changes (`pass_changes.rs`)
 
-- [ ] `touched_records_are_tested_as_they_look`, `skipping_never_hides_an_edit`, `an_index_answers_for_the_rest`, `every_record_is_asked_in_one_place`, `the_old_text_is_the_one_that_was_counted`, `a_deleted_match_is_listed_and_not_counted`: inputs and results as in the plan
-- [ ] added: `the_number_of_a_changed_line_is_known`, `a_renamed_member_has_its_new_name`, `a_record_with_too_many_changes_is_too_large`, `long_changed_records_have_a_place`, `a_change_that_cannot_be_read_ends_the_pass`
-- [ ] Commit `feat: test records with their changes`
+- [x] `touched_records_are_tested_as_they_look`, `skipping_never_hides_an_edit`, `an_index_answers_for_the_rest`, `every_record_is_asked_in_one_place`, `the_old_text_is_the_one_that_was_counted`, `a_deleted_match_is_listed_and_not_counted`: inputs and results as in the plan
+- [x] added: `the_number_of_a_changed_line_is_known`, `a_renamed_member_has_its_new_name`, `a_record_with_too_many_changes_is_too_large`, `long_changed_records_have_a_place`, `long_changed_members_have_a_place`, `a_chunk_with_many_changes_is_walked`, `a_member_with_a_long_name_is_not_read`, `a_new_record_above_the_limit_is_too_large`, `a_change_that_cannot_be_read_ends_the_pass`
 
 ### 2. After a change
 
-- [ ] `one_edit_reads_one_record`, `one_edit_after_a_large_one`, `an_edit_while_counting`, `a_bulk_change_reads_its_set`, `what_was_listed_stays`, `kept_ends`, `a_deleted_record_is_never_kept`, `an_export_goes_on_over_the_old_state`, `growth_and_an_edit`, `a_hundred_steps_in_a_row`
-- [ ] added: `two_views_share_a_pass`, `what_is_kept_belongs_to_the_view`, `a_stopped_count_stays_stopped`, `a_failed_pass_stays_failed`, `the_moments_go`, `new_records_are_not_tested_twice`
-- [ ] Commits `feat: take over what a pass has found after a change`, `feat: keep listing what has stopped matching`
+- [x] `one_edit_reads_one_record`, `one_edit_after_a_large_one`, `an_edit_while_counting`, `a_bulk_change_reads_its_set`, `what_was_listed_stays`, `kept_ends`, `a_deleted_record_is_never_kept`, `an_export_goes_on_over_the_old_state`, `growth_and_an_edit`, `a_hundred_steps_in_a_row`
+- [x] added: `two_views_share_a_pass`, `what_is_kept_belongs_to_the_view`, `a_stopped_count_stays_stopped`, `the_moments_go`, `new_records_are_not_tested_twice`, `what_is_kept_begins_with_the_discard`, `no_more_is_checked_than_there_is`, `growth_while_an_edit_is_looked_at`, `an_edit_does_not_wait_for_an_export`, `a_bulk_change_is_work_for_all_threads`, `the_list_of_changes_leads_a_view` (with the list of b1)
+- [x] added in `src/pass/changes_tests.rs`: `a_chunk_that_is_found_later_knows_what_is_kept`, `what_was_stopped_goes_on_later`, `new_records_are_kept_from_when_the_filter_was_applied`, `growth_during_a_walk_to_the_changes`, `marks_get_coarser_in_one_pass_alone`, `a_panic_after_a_change_ends_one_pass`. `a_hundred_steps_in_a_row`, `the_moments_go` and `a_set_is_what_is_counted` are there too, because they look inside
+- [x] Commit `feat: test records with their changes, and take over what a pass has found`: the state of a chunk is one form for all of tasks 1 to 3, and none of them compiles without it
 
 ### 3. Frozen sets
 
-- [ ] `a_set_is_what_is_counted`, `a_set_of_any_test`, `a_set_waits_for_the_count`, `a_set_is_small`
-- [ ] Commit `feat: freeze the matches of a pass`
+- [x] `a_set_is_what_is_counted`, `a_set_of_any_test`, `a_set_waits_for_the_count`, `a_set_is_small`
+- [x] added: `a_set_is_of_the_file_that_was_counted`
 
 ### 4. Properties
 
-- [ ] `pass_property.rs`: `adjusted_counts_equal_counts_from_scratch`: random files, filters and steps, with and without an index, 1 and 4 threads; after each step the count, the marks, the listed records in both directions, `new_rows` and `kept`. The same over small chunks in `src/pass`
-- [ ] Commit `test: compare adjusted counts with new ones`
+- [x] `pass_property.rs`: `adjusted_counts_equal_counts_from_scratch`: random files, filters and steps, with and without an index, 1 and 4 threads; after each step the count, the marks, the listed records in both directions and `kept`. `adjusted_counts_equal_a_loop` in `src/pass` does the same with chunks of a few bytes, growth, two views, `new_rows` and steps that nobody waits for
+- [x] Commit `test: compare adjusted counts with new ones`
 
 ## End
 
-- [ ] `benches/pass.rs` before and after
-- [ ] Take each guard out once and see a test fail
-- [ ] All checks, the merge of `origin/main`, all checks again, one push, the report
+- [x] `benches/pass.rs` before and after
+- [x] Take each guard out once and see a test fail
+- [x] All checks, the merge of `origin/main`, all checks again, one push, the report
+
+## Measured
+
+Linux, 4 virtual cores, 15 GiB, optimized builds before (`e178eff`) and after in turns, files in memory.
+
+- **Views without changes** (`benches/pass.rs`, 256 MiB, 8 conditions, 1 to 4 threads, with and without an index, 7 rounds): 0.3 in 100 faster in the mean of all 64 numbers. Single ones differ by up to 10 in 100 both ways. The worst one was measured again and was 2.6 in 100 faster.
+- **From a change to a count that is done** (1 GiB, 1,104,486 lines, 3 threads, new in the bench): one edit 0.65 ms; one in 1,000 lines 26 ms; one in 10 lines 108 ms.
+- **Peak with 15 threads**, 20 lines of 15 to 60 MiB, 10 filters in a row, 7 runs each: 213 to 281 MB before and 213 to 277 MB after. Then all lines marked deleted, by a pass that goes on and by a new one: not more. 200 lines of 3.6 MiB: 112 to 128 MB before, 105 to 111 MB after.
