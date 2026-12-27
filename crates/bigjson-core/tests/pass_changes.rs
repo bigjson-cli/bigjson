@@ -18,7 +18,9 @@ use bigjson_core::container::{Chunk, Container, Direction, End, Place, Record, W
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::FileKind;
-use bigjson_core::limits::{LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE, MIB};
+use bigjson_core::limits::{
+    LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE, MIB, TESTED_RECORD_MAX_BYTES,
+};
 use bigjson_core::overlay::changes::{self, Changes, NewChange, Step};
 use bigjson_core::overlay::{Inserted, Laid, Look, Marks, Now};
 use bigjson_core::pass::{
@@ -30,7 +32,7 @@ use bigjson_core::rows::{RowOf, RowPlace, RowSearch};
 use bigjson_core::save::Matching;
 use bigjson_core::source::{Identity, ReadAt};
 use bigjson_core::truth::Truth;
-use ordered_support::{Cut, document, lines, lock};
+use ordered_support::{Cut, Whole, document, lines, lock, mixed};
 use pass_support::changes::{
     Act, Change, Once, World, all_records, assert_counts, follow, follow_with,
 };
@@ -590,6 +592,55 @@ fn a_chunk_with_many_changes_is_walked() {
     }
 }
 
+/// A member whose name is above 16 MiB is not read, whatever its value is by now.
+#[test]
+fn a_member_with_a_long_name_is_not_read() {
+    let name = "n".repeat((16 * MIB) as usize + 1);
+    let container = document(format!("{{\"{name}\":1,\"b\":2}}"));
+    let mut world = World::new(&container);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(ByCondition(
+        bigjson_core::cond::compile(". == 5").expect("it compiles"),
+    ));
+    let first = open_over(&passes, &world, &test);
+    let count = wait_until_done(&first);
+    assert_eq!((count.matched, count.too_large), (0, 1));
+    let second = follow(&first, &world.act([Act::Set(0, b"5".to_vec())]));
+    let new = Passes::new();
+    let _more = workers(&new, 1);
+    for view in [&second, &open_over(&new, &world, &test)] {
+        let count = wait_until_done(view);
+        assert_eq!((count.matched, count.too_large), (0, 1));
+    }
+    // With a short one it is read like any other.
+    let third = follow(&second, &world.act([Act::Rename(0, "a".to_owned())]));
+    let count = wait_until_done(&third);
+    assert_eq!((count.matched, count.too_large), (1, 0));
+}
+
+/// Edits can make a new record so large, although it was inserted small.
+#[test]
+fn a_new_record_above_the_limit_is_too_large() {
+    let (cut, _) = file(4, |_| false);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(ByCondition(
+        bigjson_core::cond::compile(". is string").expect("it compiles"),
+    ));
+    let mut view = open_over(&passes, &world, &test);
+    let text = |bytes: u64| format!("\"{}\"", "n".repeat(bytes as usize - 2)).into_bytes();
+    for (act, expected) in [
+        (Act::Insert(None, text(TESTED_RECORD_MAX_BYTES)), (5, 0)),
+        (Act::SetNew(0, text(TESTED_RECORD_MAX_BYTES + 1)), (4, 1)),
+    ] {
+        view = follow(&view, &world.act([act]));
+        let count = wait_until_done(&view);
+        assert_eq!((count.matched, count.too_large), expected);
+    }
+}
+
 /// Pending changes with one fault.
 struct Faulty {
     inner: Arc<dyn Laid>,
@@ -706,7 +757,7 @@ impl RecordTest for LongOnes {
             self.inside.fetch_sub(1, Ordering::SeqCst);
         }
         Ok(Verdict {
-            truth: (text[1] == b'x').into(),
+            truth: (text.get(1) == Some(&b'x')).into(),
             valid: Some(true),
         })
     }
@@ -755,6 +806,41 @@ fn long_changed_records_have_a_place() {
         let most = test.most.load(Ordering::SeqCst);
         assert!((1..=LONG_RECORDS_AT_ONCE).contains(&most), "{most} at once");
     }
+}
+
+/// An index answers for the chunks, and the changed members in them are walked to.
+#[test]
+fn long_changed_members_have_a_place() {
+    let text = |letter: &str| {
+        let length = LONG_RECORD_ABOVE_BYTES as usize + 10;
+        format!("\"{}\"", letter.repeat(length))
+    };
+    // So few members are one chunk, so there are as many files as threads.
+    let seed = (0..).find(|&seed| !mixed(seed, 0).is_multiple_of(4));
+    let seed = seed.expect("one that answers the only chunk");
+    let test = Arc::new(LongOnes::default());
+    let passes = Passes::new();
+    let views: Vec<Filtered> = (0..8)
+        .map(|_| {
+            let container = document(format!("{{\"a\":{},\"b\":1}}", text("a")));
+            assert_eq!(container.chunks().known, 1);
+            let mut world = World::new(&container);
+            world.act([Act::Set(0, text("x").into_bytes())]);
+            let index = Arc::new(Whole {
+                test: Arc::clone(&test) as Arc<dyn RecordTest>,
+                seed,
+            });
+            open_over(&passes, &world, &index)
+        })
+        .collect();
+    let _workers = workers(&passes, 8);
+    for view in &views {
+        let count = wait_until_done(view);
+        assert_eq!(count.matched, 1);
+        assert!((count.from_index - 1.0).abs() < 1e-9);
+    }
+    let most = test.most.load(Ordering::SeqCst);
+    assert!((1..=LONG_RECORDS_AT_ONCE).contains(&most), "{most} at once");
 }
 
 // ---------------------------------------------------------- 2. after a change
@@ -1472,6 +1558,24 @@ fn a_set_of_any_test() {
         assert_eq!(set.count(), count.matched, "{name}");
         assert_model(&view, &world, &*test);
     }
+}
+
+/// The file has grown, and nobody has told the passes yet.
+#[test]
+fn a_set_is_of_the_file_that_was_counted() {
+    let lines = Arc::new(Lines::new(Arc::new(b"\"x\"\n".to_vec()), 0, None));
+    let container = Arc::clone(&lines) as Arc<dyn Container>;
+    let world = World::new(&container);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let view = open_over(&passes, &world, &Arc::new(Notes::default()));
+    wait_until_done(&view);
+    assert!(view.freeze().is_some());
+    grow(&lines, b"\"x\"\n\"x\"\n".to_vec());
+    assert!(view.freeze().is_none());
+    passes.grown(&container);
+    wait_until_done(&view);
+    assert_eq!(view.freeze().expect("it is done").count(), 2);
 }
 
 #[test]

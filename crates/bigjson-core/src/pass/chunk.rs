@@ -114,7 +114,7 @@ impl Job {
         match &self.task {
             Task::Chunk(chunk, past) => {
                 let outcome = if past.is_counted {
-                    self.again_or_left(chunk, past, None, how)?
+                    self.again(chunk, past, None, how)?
                 } else {
                     Outcome::Checked(Box::new(self.whole(chunk, past, how)?))
                 };
@@ -153,7 +153,7 @@ impl Job {
             }
             let outcome = match self.container.chunk(*index) {
                 Some(chunk) if !is_much => {
-                    self.again_or_left(&chunk, past, Some((&mut left, &mut is_much)), how)?
+                    self.again(&chunk, past, Some((&mut left, &mut is_much)), how)?
                 }
                 _ => Outcome::Left,
             };
@@ -163,35 +163,16 @@ impl Job {
     }
 
     /// Tests again what differs in a chunk. `limit` is how many records may be tested, and
-    /// is told when that is not enough.
-    fn again_or_left(
-        &self,
-        chunk: &Chunk,
-        past: &Past,
-        limit: Option<(&mut u32, &mut bool)>,
-        how: Walk<'_>,
-    ) -> Result<Outcome, Error> {
-        let Some(old) = past.checked.as_deref() else {
-            return Err(Error::Fault);
-        };
-        let result = self.again(chunk, past, old, limit, how);
-        match result {
-            // The file has grown meanwhile.
-            Err(Error::Changed) | Ok(_) if old.is_stale(chunk.index, &*self.container) => {
-                Ok(Outcome::Left)
-            }
-            result => result,
-        }
-    }
-
+    /// is told when that is not enough. When the file has grown meanwhile, that is noticed
+    /// when the answer is taken in.
     fn again(
         &self,
         chunk: &Chunk,
         past: &Past,
-        old: &Checked,
         limit: Option<(&mut u32, &mut bool)>,
         how: Walk<'_>,
     ) -> Result<Outcome, Error> {
+        let old = past.checked.as_deref().ok_or(Error::Fault)?;
         let mut differ = self.history.since(past.at, chunk, &self.cancel)?;
         let all = Collector::all(old.records);
         differ.keep_only(&all);

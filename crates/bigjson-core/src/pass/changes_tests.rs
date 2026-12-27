@@ -2,6 +2,7 @@
 //! tells. `tests/pass_changes.rs` has the rest.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use proptest::prelude::*;
 
@@ -299,6 +300,42 @@ fn new_records_are_kept_from_when_the_filter_was_applied() {
     }
 }
 
+/// The file grows while a thread walks to the records that differ.
+#[test]
+fn growth_during_a_walk_to_the_changes() {
+    let bytes = |lines: u64| numbered(lines / 8, |number| number % 5 == 0);
+    let file = Arc::new(Lines::with_chunks(Arc::new(bytes(200)), 0, 100_000, 50));
+    file.index(&Cancel::new()).expect("it reads");
+    let is_now = Arc::new(AtomicBool::new(false));
+    let mut spy = Spy::with("e", Arc::clone(&file), Gate::open());
+    let (grows, is_time) = (Arc::clone(&file), Arc::clone(&is_now));
+    spy.before = Box::new(move || {
+        if is_time.swap(false, Ordering::SeqCst) {
+            grow(&grows, bytes(400));
+        }
+    });
+    let container = dynamic(&Arc::new(spy));
+    let mut world = World::new(&container);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = starts_with_x();
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    is_now.store(true, Ordering::SeqCst);
+    let second = follow(
+        &first,
+        &world.act((20..120).map(|number| set(number, true))),
+    );
+    wait_for("the walk", || !is_now.load(Ordering::SeqCst));
+    passes.grown(&container);
+    container.index(&Cancel::new()).expect("it reads");
+    world.look_again();
+    let count = wait_until_done(&second);
+    let shown = counted_as_valid(world.shown(&*test, &mut Once::default()));
+    assert_counts(&count, &shown, container.extent().span);
+    assert_sound(&passes);
+}
+
 /// Two passes have the same chunks, and the cells of the marks grow in one of them.
 #[test]
 fn marks_get_coarser_in_one_pass_alone() {
@@ -336,11 +373,11 @@ fn marks_get_coarser_in_one_pass_alone() {
 fn a_panic_after_a_change_ends_one_pass() {
     let (file, mut world) = hundred_chunks();
     let mut spy = Spy::with("e", file, Gate::open());
-    let panics = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let panics = Arc::new(AtomicBool::new(false));
     let is_on = Arc::clone(&panics);
     // It is asked for the records that differ.
     spy.before = Box::new(move || {
-        assert!(!is_on.load(std::sync::atomic::Ordering::SeqCst), "a fault");
+        assert!(!is_on.load(Ordering::SeqCst), "a fault");
     });
     world.container = dynamic(&Arc::new(spy));
     let passes = Passes::new();
@@ -348,10 +385,10 @@ fn a_panic_after_a_change_ends_one_pass() {
     let test = starts_with_x();
     let first = open_over(&passes, &world, &test);
     let before = wait_until_done(&first).matched;
-    panics.store(true, std::sync::atomic::Ordering::SeqCst);
+    panics.store(true, Ordering::SeqCst);
     let second = follow(&first, &world.act([set(1, true)]));
     wait_for("the failure", || second.failure().is_some());
-    panics.store(false, std::sync::atomic::Ordering::SeqCst);
+    panics.store(false, Ordering::SeqCst);
     assert!(new_rows_fail(&second));
     assert_sound(&passes);
     assert!(first.failure().is_none());
