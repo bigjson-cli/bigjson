@@ -1190,6 +1190,25 @@ mod tests {
         assert!(!tree.by_name.contains_key(&(RECORD, "z".to_owned())));
     }
 
+    /// A name is first compared as it is written.
+    #[test]
+    fn a_name_with_an_escape_is_another_one() {
+        let mut tree = Tree::new();
+        // `a\n` with a backslash, then `a` and a line break, twice each and in this order.
+        for _ in 0..2 {
+            add(&mut tree, r#"{"a\\n":1,"a\n":"x","b":true}"#);
+            add(&mut tree, r#"{"a\n":"x","b":true}"#);
+        }
+        let types = |name: &str| {
+            tree.nodes[tree.by_name[&(RECORD, name.to_owned())]]
+                .types
+                .clone()
+        };
+        assert_eq!(types("a\\n"), [(SeenType::Integer, 2)]);
+        assert_eq!(types("a\n"), [(SeenType::String, 4)]);
+        assert_eq!(types("b"), [(SeenType::Boolean, 4)]);
+    }
+
     #[test]
     fn a_long_text_with_blanks_is_not_decoded() {
         // What is behind the first piece is looked at only when there was no blank in it.
