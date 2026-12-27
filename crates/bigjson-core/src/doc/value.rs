@@ -952,6 +952,7 @@ impl Container for List {
 mod tests {
     use super::*;
     use crate::doc::Containers;
+    use crate::limits::NESTED_INDEX_ABOVE_BYTES;
     use crate::scan::children;
 
     /// The index and all records of a document.
@@ -1002,6 +1003,31 @@ mod tests {
             let (records, error) = indexed(&text);
             assert_eq!(places(&records), expected[..broken]);
             assert_eq!(error.map(|error| error.error.offset), Some(at));
+        }
+    }
+
+    /// The pieces end at 64, 192, 448 and 960 KiB, and then after each further MiB: the
+    /// last of these ends lies 32 KiB before the items.
+    #[test]
+    fn a_large_container_with_blanks_behind_its_bracket_has_its_records() {
+        let blanks = NESTED_INDEX_ABOVE_BYTES + (960 + 32) * KIB;
+        let blanks = " ".repeat(usize::try_from(blanks).expect("it fits"));
+        for (open, items) in [("[", "1,2,3]"), ("{", r#""a":1,"b":2,"c":3}"#)] {
+            let text = format!("[7,{open}{blanks}{items},8]").into_bytes();
+            let containers = Containers::new();
+            let root = containers.document(Arc::new(text), 0).expect("it opens");
+            root.index(&Cancel::new()).expect("it reads");
+            assert_eq!(root.progress().records, 3);
+            let path = ContainerPath::Inside {
+                record: 3,
+                steps: Vec::new(),
+            };
+            let inner = containers
+                .open(&*root, &path, &Cancel::new())
+                .expect("it opens");
+            // The pass over the root has indexed it.
+            let progress = inner.progress();
+            assert_eq!((progress.done, progress.records), (true, 3));
         }
     }
 }

@@ -14,11 +14,11 @@ const FIRST_PIECE_BYTES: u64 = 64 * KIB;
 const LARGEST_PIECE_BYTES: u64 = MIB;
 const _: () = assert!(FIRST_PIECE_BYTES >= PIECE_MIN_BYTES as u64);
 
-/// How far [`Stream::step`] looks for the end of a container that it could leave
-/// out.
+/// How far [`Stream::step`] looks, from directly behind the bracket of a container on,
+/// for its end.
 const LOOK_BYTES: usize = 64 * KIB as usize;
-// So what is left out is too small for an index of its own.
-const _: () = assert!(LOOK_BYTES as u64 <= NESTED_INDEX_ABOVE_BYTES);
+// So what is left out is, with its bracket, too small for an index of its own.
+const _: () = assert!((LOOK_BYTES as u64) < NESTED_INDEX_ABOVE_BYTES);
 
 /// Reads on until `buffer` is full or the source ends. A source may give less
 /// than was asked for, although [`ReadAt`] does not ask for this care.
@@ -56,6 +56,8 @@ pub(super) struct Stream<'a> {
     next_piece: u64,
     /// Before this no container is left out: see [`step`](Self::step).
     look_from: u64,
+    /// Directly behind the last start of a value that [`step`](Self::step) has told.
+    inside: u64,
 }
 
 impl<'a> Stream<'a> {
@@ -69,6 +71,7 @@ impl<'a> Stream<'a> {
         Self {
             base: machine.at(),
             look_from: 0,
+            inside: 0,
             bytes,
             machine,
             cancel,
@@ -87,10 +90,12 @@ impl<'a> Stream<'a> {
     /// [`Step::More`], call [`fill`](Self::fill).
     ///
     /// Of a container inside of the outermost one the end can follow the start at
-    /// once. Then it is correct, and too small for an index of its own.
+    /// once. Then it is correct, and too small for an index of its own: it is looked
+    /// for only from directly behind the bracket on. Behind blanks that go on over the
+    /// border of a piece, the rest is short in a container of any size.
     pub(super) fn step(&mut self) -> Step {
         let at = self.machine.at();
-        if self.machine.starts_container(1) && at >= self.look_from {
+        if self.machine.starts_container(1) && at == self.inside && at >= self.look_from {
             let from = usize::try_from(at - self.base).expect("the piece is in memory");
             let look = self.buffer.len().min(from + LOOK_BYTES);
             if let Some(end) = self.machine.skip_container(&self.buffer[..look], self.base) {
@@ -99,7 +104,11 @@ impl<'a> Stream<'a> {
             // So at most as much is read in vain as is read.
             self.look_from = self.base + look as u64;
         }
-        self.token()
+        let step = self.token();
+        if let Step::Start { at, .. } = step {
+            self.inside = at + 1;
+        }
+        step
     }
 
     /// The next token from the bytes that are in memory.
@@ -340,6 +349,18 @@ mod tests {
         assert!(!starts.contains(&(start as u64)));
         let behind = (start + LOOK_BYTES + 2 * RECORD.len()) as u64;
         assert!(starts.iter().any(|at| *at < behind));
+    }
+
+    /// A container of any size can end in the piece in which its first item starts.
+    #[test]
+    fn nothing_is_left_out_behind_blanks_that_cross_the_border_of_a_piece() {
+        let border = usize::try_from(FIRST_PIECE_BYTES).expect("it fits");
+        let (start, space) = (border - 10, " ".repeat(20));
+        for inner in ["[_1,2]", "{_\"a\":1}"] {
+            let inner = inner.replace('_', &space);
+            let starts = left_out(&list(start, &format!("{inner},[3]")));
+            assert_eq!(starts, [(start + inner.len() + 1) as u64]);
+        }
     }
 
     #[test]
