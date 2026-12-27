@@ -7,6 +7,7 @@ import type { FileTab, Place } from './files.ts';
 import { formatBytes } from './format.ts';
 import { closePopover, type Dialog, type MenuItem, openDialog, openMenu, type Popover } from './layers.ts';
 import type { ContainerIndexes, FieldIndexInfo, IndexInfo, IndexRefused } from './protocol/index.ts';
+import { dropChanges } from './saveas.ts';
 import type { Session } from './session.ts';
 import { conditionsOf } from './stages.ts';
 import { title } from './texts/index_panel.ts';
@@ -368,25 +369,35 @@ export function mountIndexes(
     const { active } = session;
     if (!active) return;
     const at = key;
-    question = openDialog({
-      title: `Rebuild the indexes of ${active.info.name}?`,
-      body: h(
-        'p',
-        {},
-        'bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.',
-      ),
-      actions: [
-        { label: 'Cancel' },
-        {
-          label: 'Rebuild',
-          primary: true,
-          run: () => {
-            if (at === key) session.rebuildIndexes().catch(tell);
+    void dropChanges(session, [active], {
+      loss: 'rebuild',
+      // One question: with pending changes it says also what becomes of them.
+      ask(lost, _, yes) {
+        if (at !== key) return;
+        question = openDialog({
+          title: lost?.title ?? `Rebuild the indexes of ${active.info.name}?`,
+          body: h(
+            'div.form',
+            {},
+            h(
+              'p',
+              {},
+              'bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.',
+            ),
+            ...(lost?.texts ?? []),
+          ),
+          actions: [{ label: 'Cancel' }, { label: lost?.label ?? 'Rebuild', primary: true, run: yes }],
+          onClose: () => {
+            question = null;
           },
-        },
-      ],
-      onClose: () => {
-        question = null;
+        });
+      },
+      run(_, { revs, busy }) {
+        if (at !== key) return;
+        session.rebuildIndexes(revs?.get(active.info.id)).catch((error) => {
+          if (busy && error instanceof RequestError && error.code === 'busy') busy([active]);
+          else tell(error);
+        });
       },
     });
   }

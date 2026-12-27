@@ -166,6 +166,12 @@ export const stopAndSwitch: Text = /* @__PURE__ */ made(`Stop the save and switc
 /** action: Stop */
 export const stopSaving: Text = /* @__PURE__ */ made(`Stop`);
 
+/** action: Switch anyway */
+export const switchAnyway: Text = /* @__PURE__ */ made(`Switch anyway`);
+
+/** question: Switch anyway? */
+export const switchAnywayTitle: Text = /* @__PURE__ */ made(`Switch anyway?`);
+
 /** title: A file is being saved */
 export const switchWhileSaving: Text = /* @__PURE__ */ made(`A file is being saved`);
 

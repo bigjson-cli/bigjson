@@ -10,6 +10,7 @@ import type { Change, ErrorCode } from '../src/protocol/index.ts';
 import type { DataView as RowsView } from '../src/session.ts';
 import { ofFile } from '../src/texts/banners.ts';
 import * as common from '../src/texts/common.ts';
+import { waitForSave } from '../src/texts/editing.ts';
 import * as pending from '../src/texts/pending.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
@@ -384,7 +385,8 @@ describe('the drawer', () => {
     const [, second] = drawer().querySelectorAll<HTMLElement>('.change');
     const body = drawer().querySelector('.drawer-body') as HTMLElement;
     // Each entry is 50 high: happy-dom does not lay out the page.
-    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    const offsetTop = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get');
+    offsetTop.mockImplementation(function (this: HTMLElement) {
       return [...(this.parentElement?.children ?? [])].indexOf(this) * 50;
     });
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(50);
@@ -395,6 +397,10 @@ describe('the drawer', () => {
     await until(() => titles().length === 4, 'the new one');
     expect(titles()[0]).toBe('Record 4 · n');
     expect([body.scrollTop, document.activeElement]).toEqual([110, focused]);
+    // The progress of a save is told many times: nothing is measured for it.
+    offsetTop.mockClear();
+    one.session.emit('changes');
+    expect(offsetTop).not.toHaveBeenCalled();
     // At the top the newest one is seen.
     body.scrollTop = 0;
     await other.ask('change.add', { file: 1, change: set(id(0), '7') });
@@ -469,6 +475,27 @@ describe('the drawer', () => {
     expect(drawer().hidden).toBe(true);
   });
 
+  it('a list that cannot be read is asked for once', async () => {
+    const one = await page({}, (backend) => {
+      backend.reply = ({ op }) => (op === 'change.list' ? failure('internal', 'It broke') : undefined);
+    });
+    const { backend, session } = one;
+    pushed(backend, 2);
+    await openDrawer();
+    expect([backend.count('change.list'), session.notice]).toEqual([1, 'It broke']);
+    session.emit('changes');
+    session.emit('files');
+    await settle();
+    expect(backend.count('change.list')).toBe(1);
+    // Another change, or the drawer opened anew, is a new reason to ask.
+    pushed(backend, 3);
+    await settle();
+    expect(backend.count('change.list')).toBe(2);
+    $('pending-review').click();
+    await openDrawer();
+    expect(backend.count('change.list')).toBe(3);
+  });
+
   it('the drawer has the buttons of the bar', async () => {
     const stepper = new Stepper();
     const one = await page({ saving: { steps: 4, step: stepper } });
@@ -534,6 +561,26 @@ describe('Save', () => {
     expect([session.notice, toast()]).toEqual([pending.saved, pending.saved]);
     expect(pending.saved).toBe('Saved');
     expect(backend.count('save')).toBe(2);
+  });
+
+  it('another tab was faster', async () => {
+    const stepper = new Stepper();
+    const one = await page({ saving: { steps: 1, step: stepper } });
+    const { session, backend, other, id, file } = one;
+    await change(one, set(id(0)));
+    backend.reply = ({ op }) => (op === 'save' ? 'hold' : undefined);
+    save();
+    await until(() => backend.count('save') === 1, 'the request');
+    const theirs = other.ask('save', { file: 1 });
+    await until(() => other.events.some(({ ev }) => ev === 'save.progress'), 'their save');
+    await settle();
+    expect(isShown('pending-stop')).toBe(true);
+    backend.release();
+    await until(() => session.notice === waitForSave, 'the refusal');
+    // Theirs goes on, and cannot be stopped here.
+    expect([file.pending.saving, isShown('pending-stop')]).toEqual([0, false]);
+    await stepUntil(stepper, () => file.pending.saving === null, 'the end');
+    await theirs;
   });
 
   it('a save of a file that is not on the screen any more names it', async () => {

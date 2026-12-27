@@ -125,7 +125,7 @@ const suggestedPath = ({ path, name }: OpenFile): string => (nameOf(path) === na
 
 export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: string): void } {
   function open(file: FileTab | null = session.active, reason?: string): void {
-    if (!file || session.readOnly) return;
+    if (!file) return;
     let isRunning = false;
     let isStopped = false;
     let isClosed = false;
@@ -375,5 +375,5 @@ export function reloadFile(session: Session, file: FileTab, as?: OpenFile['kind'
 }
 
 /** Whether the browser has to ask before the page is left. Once bigjson has stopped they are lost. */
-export const wouldLoseChanges = ({ client, files, readOnly }: Session): boolean =>
-  !readOnly && client.state !== 'stopped' && files.some(({ pending: { count } }) => count > 0);
+export const wouldLoseChanges = ({ client, files }: Session): boolean =>
+  client.state !== 'stopped' && files.some(({ pending: { count } }) => count > 0);

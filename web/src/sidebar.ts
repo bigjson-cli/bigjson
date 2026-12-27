@@ -8,12 +8,14 @@ import type { FileTab, Place } from './files.ts';
 import { applyFilter, insertPath } from './filterbar.ts';
 import { formatBytes, formatCount, formatNumber, formatPercent, formatShare, plural } from './format.ts';
 import { buildingText, indexEntry } from './indexpanel.ts';
-import { arrowKeys, type MenuItem, openDialog, openMenu } from './layers.ts';
+import { arrowKeys, type Dialog, type MenuItem, openDialog, openMenu } from './layers.ts';
 import { pickFile } from './openfiles.ts';
 import type { Field, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
+import { askToDrop, dropChanges, reloadFile } from './saveas.ts';
 import type { Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
 import { shareWriter, totalOf } from './suggestbar.ts';
+import { hasChanges } from './texts/pending.ts';
 
 const CARD_DELAY = 350; // ms of rest on a field before its card opens
 const CARD_DELAY_AGAIN = 80; // the same, when a card is open already
@@ -54,6 +56,8 @@ interface FileRow {
   open: HTMLButtonElement;
   name: HTMLElement;
   info: HTMLElement;
+  /** The dot that says that changes are pending. */
+  changed: HTMLElement;
   bar: HTMLElement;
   close: HTMLButtonElement;
 }
@@ -71,23 +75,56 @@ function indexSentence(files: readonly FileTab[], indexed: readonly FileTab[]): 
   return `The indexes of ${formatCount(indexed.length)} of them (${size}) are deleted.`;
 }
 
+/** What is lost with the files besides pending changes, and how that is asked. */
+interface Question {
+  title: string;
+  texts: HTMLElement[];
+  label: string;
+  /** Once the dialog is there. */
+  opened?(dialog: Dialog): void;
+}
+
 /**
- * One question before files are closed that lose something: what was piped in cannot
- * be opened again, and indexes on fields are deleted. Others are only closed.
+ * One question before files are closed that lose something: pending changes, what was piped in
+ * and cannot be opened again, and indexes on fields. Others are only closed.
  */
 function closeFiles(session: Session, files: readonly FileTab[]): void {
+  void dropChanges(session, files, {
+    loss: 'close',
+    ask(lost, open, yes) {
+      const question = questionOf(session, open);
+      if (!question) {
+        askToDrop(lost, yes);
+        return;
+      }
+      const { title, texts, label, opened } = question;
+      const dialog = openDialog({
+        title,
+        body: h('div.form', {}, ...(lost?.texts ?? []), ...texts),
+        actions: [{ label: 'Cancel' }, { label, primary: true, run: yes }],
+      });
+      opened?.(dialog);
+    },
+    run(open, asked) {
+      const before = session.active;
+      // For several files the session shows another one before it knows whether they can go.
+      const next = session.files.find((file) => !open.includes(file));
+      const busy = (refused: readonly FileTab[]) => {
+        const hasMoved = session.active !== before && session.active !== next;
+        if (before && !hasMoved) session.activate(before);
+        asked.busy?.(refused);
+      };
+      void session.closeAll(open, { ...asked, ...(asked.busy && { busy }) });
+    },
+  });
+}
+
+/** `null`: nothing is lost with these files but their pending changes. */
+function questionOf(session: Session, files: readonly FileTab[]): Question | null {
   const piped = files.filter(({ info }) => info.input !== undefined);
   const indexed = session.saved ? files.filter(({ info }) => info.indexes !== undefined) : [];
-  if (piped.length === 0 && indexed.length === 0) {
-    void session.closeAll(files);
-    return;
-  }
-  const ask = (title: string, texts: HTMLElement[], label: string) =>
-    openDialog({
-      title,
-      body: h('div.form', {}, ...texts),
-      actions: [{ label: 'Cancel' }, { label, primary: true, run: () => void session.closeAll(files) }],
-    });
+  if (piped.length === 0 && indexed.length === 0) return null;
+  const ask = (title: string, texts: HTMLElement[], label: string): Question => ({ title, texts, label });
   const say = (text: string) => h('p', {}, text);
   const only = files.length === 1 ? files[0] : undefined;
 
@@ -101,25 +138,25 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
       first.textContent = `${what} (${formatBytes(only?.info.indexes ?? 0)}) ${what.endsWith('indexes') ? 'are' : 'is'} deleted. ${after}`;
     };
     if (!only) {
-      ask(
+      return ask(
         `Take ${plural(files.length, 'file')} out of the session?`,
         [say(`${indexSentence(files, indexed)} The files stay as they are.`)],
         'Take out',
       );
-      return;
     }
     write('Its indexes');
-    const dialog = ask(`Take ${only.info.name} out of the session?`, [first], 'Take out');
-    // The list of files has their size only. Of a list of lines, the server tells the number.
-    if (only.info.kind !== 'jsonl') return;
-    session.client.request('index.list', { file: only.info.id, container: [] }).then(
-      ({ fields }) => {
-        if (!dialog.el.isConnected || fields.length === 0) return;
-        write(fields.length === 1 ? 'Its index' : `Its ${indexesOf(fields.length)}`);
-      },
-      () => {},
-    );
-    return;
+    const opened = (dialog: Dialog) => {
+      // The list of files has their size only. Of a list of lines, the server tells the number.
+      if (only.info.kind !== 'jsonl') return;
+      session.client.request('index.list', { file: only.info.id, container: [] }).then(
+        ({ fields }) => {
+          if (!dialog.el.isConnected || fields.length === 0) return;
+          write(fields.length === 1 ? 'Its index' : `Its ${indexesOf(fields.length)}`);
+        },
+        () => {},
+      );
+    };
+    return { ...ask(`Take ${only.info.name} out of the session?`, [first], 'Take out'), opened };
   }
 
   const stops = piped.some(({ info }) => info.input === 'arriving');
@@ -132,7 +169,7 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
   if (piped.length === 1) {
     const { name } = (piped[0] as FileTab).info;
     const stopped = stops ? 'bigjson stops reading standard input. ' : '';
-    ask(
+    return ask(
       others === 0 ? `Close ${name}?` : `Close ${name} and ${plural(others, 'other file')}?`,
       [
         say(`${stopped}The copy of ${name} is deleted. What was piped in cannot be opened again.`),
@@ -141,10 +178,9 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
       ],
       'Close and delete',
     );
-    return;
   }
   const piped_ = `Close ${formatCount(piped.length)} files that were piped in`;
-  ask(
+  return ask(
     others === 0 ? `${piped_}?` : `${piped_} and ${plural(others, 'other file')}?`,
     [
       ...(stops ? [say('bigjson stops reading standard input.')] : []),
@@ -225,10 +261,16 @@ function mountFiles(session: Session, to: SidebarActions): void {
   function makeRow(file: FileTab): FileRow {
     const name = h('span');
     const info = h('span.info');
+    const changed = h('i.changed', {
+      role: 'img',
+      'aria-label': hasChanges,
+      title: hasChanges,
+      hidden: true,
+    });
     const open = h(
       'button.open',
       { type: 'button', onclick: () => session.activate(file) },
-      h('span.name', {}, name),
+      h('span.name', {}, name, changed),
       info,
     );
     const bar = h('i.progress');
@@ -242,7 +284,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
       const items: (MenuItem | '-')[] = [
         {
           label: isLines ? 'Reopen as JSON' : 'Reopen as JSONL',
-          run: () => session.reload(file, isLines ? 'json' : 'jsonl'),
+          run: () => reloadFile(session, file, isLines ? 'json' : 'jsonl'),
         },
       ];
       const others = session.files.filter((other) => other !== file);
@@ -267,7 +309,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
       { type: 'button', title: 'Close', onclick: () => closeFiles(session, [file]) },
       icon('close'),
     );
-    return { item: h('li.file', {}, open, bar, more, close), open, name, info, bar, close };
+    return { item: h('li.file', {}, open, bar, more, close), open, name, info, changed, bar, close };
   }
 
   function showFiles(): void {
@@ -370,6 +412,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
       row.open.setAttribute('aria-current', String(isActive));
       row.open.title = info.path;
       row.name.textContent = info.name;
+      row.changed.hidden = session.readOnly || file.pending.count === 0;
       row.close.setAttribute('aria-label', `Close ${info.name}`);
       // The index of the records comes first; then those of the fields.
       const building = indexed < 1 ? null : buildingText(session, file);
@@ -387,7 +430,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
   search.oninput = showListed;
   closeListed.onclick = () => closeFiles(session, matching());
   session.on('files session', showFiles);
-  session.on('index indexes', showStates);
+  session.on('index indexes changes', showStates);
 }
 
 // ------------------------------------------------------------------ fields

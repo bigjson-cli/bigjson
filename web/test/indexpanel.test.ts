@@ -7,6 +7,7 @@ import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry, indexPanel, mentions } from '../src/indexpanel.ts';
 import type { FieldIndexInfo, IndexInfo, IndexState } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
+import * as pending from '../src/texts/pending.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -322,7 +323,7 @@ describe.each([
   });
 
   it('rebuilding asks first', async () => {
-    const { panel, backend, session } = await page();
+    const { panel, backend, session, notices } = await page();
     panel.open();
     const rebuild = button('Rebuild all…', drawer());
     expect(isShown(rebuild)).toBe(true);
@@ -338,6 +339,52 @@ describe.each([
     button('Rebuild', dialog() as HTMLDialogElement).click();
     await until(() => backend.count('index.rebuild') === 1, 'the request');
     expect(backend.requests('index.rebuild')[0]).toMatchObject({ file: session.active?.info.id });
+
+    // With changes it is one question, too, and a change that comes meanwhile is asked about.
+    const { active } = session;
+    const pushed = (count: number, rev: number) => {
+      const facts = { count, rev, undoable: true, redoable: false, touched: [] };
+      backend.push({ ev: 'changes.updated', file: active?.info.id, ...facts });
+    };
+    await until(() => session.place?.windows != null, 'the view');
+    await settle();
+    pushed(2, 40);
+    rebuild.click();
+    expect(dialog()?.querySelector('h2')?.textContent).toBe(pending.readAgain('log.jsonl'));
+    const said = () => [...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].at(-1)?.textContent;
+    expect(said()).toBe('It has 2 pending changes. They will be lost.');
+    backend.reply = ({ op }) => {
+      if (op === 'index.rebuild') return failure('busy', 'More was changed.');
+      const answer = { changes: [{}, {}, {}], rev: 41, undoable: true, redoable: false };
+      return op === 'change.list' ? answer : undefined;
+    };
+    button('Discard changes and reload', dialog() as HTMLDialogElement).click();
+    await until(() => said() === 'It has 3 pending changes. They will be lost.', 'the next question');
+    expect(notices).toEqual([]);
+    backend.reply = ({ op }) => (op === 'index.rebuild' ? {} : undefined);
+    button('Discard changes and reload', dialog() as HTMLDialogElement).click();
+    await until(() => active?.pending.count === 0, 'the end');
+    expect(backend.requests('index.rebuild').map(({ drop }) => drop)).toEqual([undefined, 40, 41]);
+
+    // The question goes when something else is on the screen, and its answer with it.
+    await settle();
+    pushed(1, 50);
+    rebuild.click();
+    session.activate(session.files[1] as never);
+    expect(dialog()).toBeNull();
+    // Also one that would come only now, because the server has to be asked first.
+    session.activate(active as never);
+    await until(() => session.place?.windows != null, 'the view');
+    rebuild.click();
+    backend.reply = ({ op }) =>
+      op === 'index.rebuild' ? failure('busy') : op === 'change.list' ? 'hold' : undefined;
+    const lists = backend.count('change.list');
+    button('Discard changes and reload', dialog() as HTMLDialogElement).click();
+    await until(() => backend.count('change.list') > lists, 'the list');
+    session.activate(session.files[1] as never);
+    backend.release();
+    await settle();
+    expect(dialog()).toBeNull();
 
     closePages();
     const without = await page({ sessions: [EMPTY] });

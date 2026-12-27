@@ -80,10 +80,10 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 | `a file that is gone` | the banner | `Save as…` |
 | `a file with changes has a dot` (added) | a change, undo | there; gone |
 
-- [ ] Commit `feat: ask before pending changes are lost`
+- [x] Commit `feat: ask before pending changes are lost`
 
 ## At the end
 
-- [ ] Take each guard out once, see its test fail, put it back
-- [ ] By hand in Chromium on `demo.html`: bar, drawer, Save as, the questions; both themes, a narrow window
+- [x] Take each guard out once, see its test fail, put it back
+- [x] By hand in Chromium on `demo.html`: bar, drawer, Save as, the questions; both themes, a narrow window
 - [ ] Merge `origin/main`, all checks, one push, the report

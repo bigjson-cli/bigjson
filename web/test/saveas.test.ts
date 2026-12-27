@@ -1,15 +1,18 @@
 // @vitest-environment happy-dom
 // The dialog `Save as`, and the questions before pending changes are lost.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
-import { type DemoOptions, Stepper } from '../src/demo/server.ts';
+import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
 import type { Change } from '../src/protocol/index.ts';
+import { dropChanges } from '../src/saveas.ts';
+import { Session } from '../src/session.ts';
 import { waitForSave } from '../src/texts/editing.ts';
 import * as pending from '../src/texts/pending.ts';
 import { ownName } from '../src/texts/saving.ts';
-import { failure, until } from './backend.ts';
+import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -164,6 +167,19 @@ describe('Save as', () => {
     expect([title(), paragraphs()]).toEqual(['Save as', ['Another program has this file open']]);
   });
 
+  it('the bar has the progress also without a change', async () => {
+    const stepper = new Stepper();
+    const { session, file } = await dialogOf({ saving: { steps: 1, step: stepper } });
+    expect($('pending').hidden).toBe(true);
+    type('/c.jsonl');
+    choose('Save');
+    await until(() => file.pending.saving === 0, 'the start');
+    button('Close', dialog()).click();
+    expect([$('pending').hidden, $('pending-stop').hidden]).toEqual([false, false]);
+    await stepUntil(stepper, () => session.notice !== null, 'the end');
+    expect([session.notice, $('pending').hidden]).toEqual([pending.savedAs('c.jsonl'), true]);
+  });
+
   it('a file that was changed cannot be saved elsewhere either', async () => {
     const { backend, change } = await dialogOf();
     await change(0, 9);
@@ -198,5 +214,195 @@ describe('Save as', () => {
     choose('Cancel');
     expect($('pending-stop').hidden).toBe(false);
     await stepUntil(stepper, () => session.notice === pending.saved, 'the end');
+  });
+});
+
+describe('before changes are lost', () => {
+  const LOST = 'It has 2 pending changes. They will be lost.';
+  const menuItem = (name: string) => button(name, document.querySelector('.menu') as HTMLElement);
+  const moreOf = (row: number) => button('More', $('files').querySelectorAll('li')[row]);
+
+  it('reload, reopen and rebuild ask', async () => {
+    const session: DemoSession = { name: 'work', files: ['/a.jsonl', '/b.jsonl'], state: 'open' };
+    const { backend, change, file } = await page({ sessions: [session] });
+    const isGone = () => until(() => file.pending.count === 0 && dialog() === undefined, 'the reload');
+    const ways: [string, () => void, 'file.reload' | 'index.rebuild', string[]][] = [
+      [
+        'reload',
+        () => {
+          backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
+          button('Reload', document.querySelector('.banner.disk') as HTMLElement).click();
+        },
+        'file.reload',
+        [LOST],
+      ],
+      [
+        'rebuild',
+        () => {
+          moreOf(0).click();
+          menuItem('Indexes…').click();
+          button('Rebuild all…', $('drawer')).click();
+        },
+        'index.rebuild',
+        [expect.stringMatching(/^bigjson reads the whole file again\./), LOST],
+      ],
+    ];
+    for (const [name, ask, op, texts] of ways) {
+      await change(0, 7);
+      await change(1, 8);
+      expect(file.pending.count, name).toBe(2);
+      ask();
+      await until(() => dialog() !== undefined, name);
+      expect([title(), paragraphs()], name).toEqual([pending.readAgain('a.jsonl'), texts]);
+      expect(title()?.replace(/[\u2068\u2069]/g, '')).toBe('Read a.jsonl again?');
+      expect(choices()).toEqual(['Cancel', 'Discard changes and reload']);
+      choose('Cancel');
+      await settle();
+      expect([backend.count(op), file.pending.count], name).toEqual([0, 2]);
+      ask();
+      await until(() => dialog() !== undefined, name);
+      const { rev } = file.pending;
+      choose('Discard changes and reload');
+      await isGone();
+      expect(backend.requests(op), name).toMatchObject([{ file: 1, drop: rev }]);
+    }
+    // As another kind: the demo server reads a file as one kind only.
+    await change(0, 7);
+    moreOf(0).click();
+    menuItem('Reopen as JSON').click();
+    expect([title(), paragraphs()]).toEqual([
+      pending.readAgain('a.jsonl'),
+      ['It has 1 pending change. It will be lost.'],
+    ]);
+    choose('Discard changes and reload');
+    await until(() => backend.count('file.reload') === 2, 'the request');
+    expect(backend.requests('file.reload')[1]).toMatchObject({ as: 'json', drop: file.pending.rev });
+  });
+
+  it('a change of another tab in between', async () => {
+    const { session, backend, change, file } = await page();
+    const close = () => button('Close a.jsonl', $('files')).click();
+    await change(0, 7);
+    close();
+    expect(paragraphs()[0]).toBe('It has 1 pending change. It will be lost.');
+    await change(1, 8);
+    // The question stays as it was asked, and its yes is for that alone.
+    expect(paragraphs()[0]).toBe('It has 1 pending change. It will be lost.');
+    choose('Close without saving');
+    await until(() => dialog() !== undefined, 'the next question');
+    expect([title(), paragraphs()[0]]).toEqual([pending.closeFile('a.jsonl'), LOST]);
+    expect([session.files.length, file.pending.count]).toEqual([2, 2]);
+    // The same once more.
+    await change(2, 9);
+    choose('Close without saving');
+    await until(() => dialog() !== undefined, 'one more');
+    expect(paragraphs()[0]).toBe('It has 3 pending changes. They will be lost.');
+    const { rev } = file.pending;
+    choose('Close without saving');
+    await until(() => session.files.length === 1, 'the end');
+    const drops = backend.requests('file.close').map(({ drop }) => drop);
+    expect(drops).toEqual([rev - 2, rev - 1, rev]);
+    expect(session.notice).toBeNull();
+  });
+
+  it('a change that this tab has not heard of', async () => {
+    const { session, backend, other, file } = await page();
+    // The events of the other tab are on their way.
+    backend.keepsBack = (message) => 'ev' in message && message.ev !== 'error';
+    const id = backend.server.file(1).root.record(0).id;
+    const change: Change = { kind: 'set', container: [], id, path: ['n'], text: '7' };
+    await other.ask('change.add', { file: 1, change });
+    button('Close a.jsonl', $('files')).click();
+    expect(dialog()).toBeUndefined();
+    await until(() => dialog() !== undefined, 'the question');
+    expect(backend.requests('file.close').map((sent) => 'drop' in sent)).toEqual([false]);
+    expect(paragraphs()[0]).toBe('It has 1 pending change. It will be lost.');
+    // The user is asked, and is not told the refusal as well.
+    expect(session.notice).toBeNull();
+    choose('Cancel');
+    backend.letIn();
+    expect([session.files.includes(file), file.pending.count]).toEqual([true, 1]);
+    // It was undone meanwhile: then nobody has to be asked.
+    backend.reply = ({ op }) => (op === 'change.list' ? 'hold' : undefined);
+    backend.keepsBack = (message) => 'ev' in message && message.ev !== 'error';
+    await other.ask('change.undo', { file: 1 });
+    button('Close a.jsonl', $('files')).click();
+    choose('Close without saving');
+    await until(() => session.files.length === 1, 'the end');
+    expect(dialog()).toBeUndefined();
+  });
+
+  it('a file of which only the number of changes is known', async () => {
+    // The other tab has changed it before this one was opened.
+    const first = await page();
+    await first.change(0, 7);
+    const { server } = first.backend;
+    const backend = new TestBackend(server);
+    const session = new Session(testClient(backend));
+    await session.start();
+    const files = session.files;
+    expect(files[0]?.pending).toMatchObject({ count: 1, rev: 0 });
+    const run = vi.fn();
+    const ask = vi.fn((_lost, _files, yes: () => void) => yes());
+    await dropChanges(session, files.slice(0, 1), { loss: 'close', ask, run });
+    expect(run.mock.calls[0]?.[1]).toMatchObject({ revs: new Map([[1, 1]]) });
+    // One that another tab has closed is not asked about.
+    ask.mockClear();
+    await first.other.ask('file.close', { file: 2 });
+    const gone = files[1] as FileTab;
+    await until(() => session.files.length === 1, 'the end of the file');
+    await dropChanges(session, [gone], { loss: 'close', ask, run });
+    expect(ask).not.toHaveBeenCalled();
+    session.client.close();
+  });
+
+  it('a server that never says why comes to an end', async () => {
+    const { session, backend } = await page();
+    backend.reply = ({ op }) => (op === 'file.close' ? failure('busy', 'It is busy') : undefined);
+    button('Close a.jsonl', $('files')).click();
+    await until(() => session.notice === 'It is busy', 'the sentence');
+    expect([dialog(), session.files.length]).toEqual([undefined, 2]);
+    expect(backend.count('file.close')).toBeLessThan(10);
+  });
+
+  it('while a save runs nobody is asked', async () => {
+    const stepper = new Stepper();
+    const { session, change, file } = await page({ saving: { steps: 1, step: stepper } });
+    await change(0, 7);
+    $('pending-save').click();
+    await until(() => file.pending.saving === 0, 'the save');
+    button('Close a.jsonl', $('files')).click();
+    await until(() => session.notice === waitForSave, 'the sentence');
+    expect([dialog(), session.files.length]).toEqual([undefined, 2]);
+    await stepUntil(stepper, () => file.pending.saving === null, 'the end');
+  });
+
+  it('leaving the page', async () => {
+    const server = new DemoServer({ samples: [lines()] });
+    const backend = new TestBackend(server);
+    const session = startApp(document.body, backend);
+    await until(() => session.place?.windows != null, 'the records');
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leave()).toBe(false);
+    const pushed = (count: number, rev: number) =>
+      backend.push({
+        ...{ ev: 'changes.updated', file: 1, count, rev, undoable: true, redoable: false, touched: [] },
+      });
+    pushed(1, 1);
+    expect(leave()).toBe(true);
+    pushed(0, 2);
+    expect(leave()).toBe(false);
+    pushed(1, 3);
+    // Nothing can be saved any more, so there is nothing to ask.
+    const state = vi.spyOn(session.client, 'state', 'get').mockReturnValue('stopped');
+    expect(leave()).toBe(false);
+    state.mockRestore();
+    expect(leave()).toBe(true);
+    pushed(0, 4);
+    session.client.close();
   });
 });

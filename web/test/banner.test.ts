@@ -70,8 +70,11 @@ it('a changed file with changes', async () => {
   button(pending.discardAndReload, dialog()).click();
   await until(() => banner('disk') === null, 'the end of the reload');
   expect(backend.requests('file.reload')).toMatchObject([{ file: 1, drop: 6 }]);
-  // Without them it is the banner of before.
+  // Without them it is the banner of before, and with `--read-only` too.
   backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
+  expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
+  Object.assign(session.client.hello as object, { readOnly: true });
+  pushed(backend, 1, 60);
   expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
 });
 

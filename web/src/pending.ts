@@ -28,6 +28,8 @@ export interface PendingActions {
   commit(): Promise<boolean>;
 }
 
+const NONE: readonly ChangeEntry[] = [];
+
 const shown = (text: string): Text => data(shownText(text, SHOWN));
 
 /** The record of a change. Of a new one, its number is that of the record which it follows. */
@@ -196,6 +198,8 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   const rows = new Map<number, Row>();
   /** The file whose changes the rows are. */
   let of: FileTab | null = null;
+  /** The entries that the rows show. A save tells its progress many times, and changes none. */
+  let listed: readonly ChangeEntry[] | null = null;
   /** The state of the changes that was asked for last. */
   let asked = '';
   /** The newest click on a title. */
@@ -287,6 +291,8 @@ export function mountPending(session: Session, actions: PendingActions): { save(
 
   /** Brings the rows in line. Those that stay keep their element, so the focus and the place stay. */
   function showRows(entries: readonly ChangeEntry[]): void {
+    if (entries === listed) return;
+    listed = entries;
     const wanted = new Set(entries.map(({ seq }) => seq));
     const before = [...rows].filter(([seq]) => wanted.has(seq)).map(([, { el }]) => el);
     const { scrollTop } = body;
@@ -325,11 +331,12 @@ export function mountPending(session: Session, actions: PendingActions): { save(
     if (of !== file) {
       of = file;
       asked = '';
+      listed = null;
       rows.clear();
       list.replaceChildren();
     }
     const { entries, rev } = file.pending;
-    if (count === 0) showRows([]);
+    if (count === 0) showRows(NONE);
     else if (entries) showRows(entries);
     else {
       // Until they are there, what was there before stays.

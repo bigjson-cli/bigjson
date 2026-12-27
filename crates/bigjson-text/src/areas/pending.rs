@@ -170,6 +170,12 @@ pub static STOP_AND_SWITCH: Text = Text::fixed("Stop the save and switch");
 /// action: Stop
 pub static STOP_SAVING: Text = Text::fixed("Stop");
 
+/// action: Switch anyway
+pub static SWITCH_ANYWAY: Text = Text::fixed("Switch anyway");
+
+/// question: Switch anyway?
+pub static SWITCH_ANYWAY_TITLE: Text = Text::fixed("Switch anyway?");
+
 /// title: A file is being saved
 pub static SWITCH_WHILE_SAVING: Text = Text::fixed("A file is being saved");
 

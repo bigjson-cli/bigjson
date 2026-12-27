@@ -4,14 +4,15 @@
 // the demo sends them, and each in a turn of its own, as over a WebSocket.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
-import type { DemoOptions } from '../src/demo/server.ts';
+import { type DemoOptions, Stepper } from '../src/demo/server.ts';
 import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import { resetLayers } from '../src/layers.ts';
 import type { SessionInfo } from '../src/protocol/index.ts';
 import { lastUsed, switchTo } from '../src/sessionspanel.ts';
+import * as editing from '../src/texts/editing.ts';
 import { failure, type TestBackend, until } from './backend.ts';
-import { settle } from './connect.ts';
+import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
 
 const [events, orders, users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
@@ -475,6 +476,183 @@ describe.each([
     enter();
     await until(() => shownName() === 'fresh', 'the new session');
     expect(backend.requests('session.create').at(-1)).toMatchObject({ files: 'current', force: true });
+  });
+
+  describe('switching asks once', () => {
+    const said = () => [...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent);
+    const asked = () => [title(), said(), primary()?.textContent];
+    /** Another tab changes a record of an open file. */
+    const changeIn = async ({ server }: TestBackend, at = 0, text = '{"a":1}') => {
+      const other = connect(server);
+      const { id } = server.files[at] as { id: number };
+      const record = server.file(id).root.record(0).id;
+      await other.ask('change.add', {
+        file: id,
+        change: { kind: 'replace', container: [], id: record, text },
+      });
+      await settle();
+      other.transport.close();
+    };
+    const [DISCARD, STOP] = ['Discard changes and switch', 'Stop the save and switch'];
+    const ways: [string, () => Promise<void>, () => string | null | undefined][] = [
+      ['open', () => pick('march import'), () => 'march import'],
+      ['leave', () => pick('Leave the session'), () => 'No session'],
+      [
+        'make',
+        async () => {
+          await pick('New session…');
+          dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]?.click();
+          type(input(), 'fresh');
+          enter();
+        },
+        () => 'fresh',
+      ],
+    ];
+
+    it.each(ways)('%s, with the sentence of the server', async (_way, ask, name) => {
+      const { backend, session } = await open(three());
+      await changeIn(backend);
+      const file = session.files[0]?.info.name ?? '';
+      const sentence = editing.discardAndSwitch(file);
+      await ask();
+      await until(() => title() === 'There are pending changes', 'the question');
+      expect(asked()).toEqual(['There are pending changes', [sentence], DISCARD]);
+      expect(document.querySelectorAll('dialog')).toHaveLength(1);
+      button('Cancel', dialog() as HTMLElement).click();
+      await settle();
+      expect([shownName(), session.files[0]?.pending.count]).toEqual(['api errors', 1]);
+
+      // A change that comes while the dialog is open was not asked about.
+      await ask();
+      await until(() => title() === 'There are pending changes', 'the question');
+      await changeIn(backend, 0, '{"a":2}');
+      enter();
+      await until(() => title() === 'Switch anyway?', 'the question again');
+      expect(asked()).toEqual(['Switch anyway?', [sentence], 'Switch anyway']);
+      expect([shownName(), session.files[0]?.pending.count]).toEqual(['api errors', 2]);
+      enter();
+      await until(() => shownName() === name(), 'the other session');
+      expect(dialog()).toBeUndefined();
+    });
+
+    it('changes and an export that runs', async () => {
+      const { backend, session } = await open({ ...three(), exporting: true });
+      await changeIn(backend);
+      const { count } = { count: () => session.files[0]?.pending.count };
+      await pick('march import');
+      await until(() => title() === 'There are pending changes', 'the first question');
+      expect(said()).toEqual([editing.discardAndSwitch(session.files[0]?.info.name ?? '')]);
+      enter();
+      // The server names the next reason, and nothing is lost before the last yes.
+      await until(() => title() === 'Switch anyway?', 'the second question');
+      expect(asked()).toEqual(['Switch anyway?', ['An export is running.'], 'Switch anyway']);
+      expect([shownName(), count()]).toEqual(['api errors', 1]);
+      button('Cancel', dialog() as HTMLElement).click();
+      await settle();
+      expect([shownName(), count(), backend.server.sessions.isExporting]).toEqual(['api errors', 1, true]);
+      await pick('march import');
+      await until(() => title() === 'There are pending changes', 'the first question');
+      enter();
+      await until(() => title() === 'Switch anyway?', 'the second question');
+      enter();
+      await until(() => shownName() === 'march import', 'the other session');
+    });
+
+    it('a change that this tab has not heard of is no export', async () => {
+      const { backend, session } = await open(three());
+      backend.keepsBack = (message) => 'ev' in message && message.ev !== 'error';
+      await changeIn(backend);
+      expect(session.files[0]?.pending.count).toBe(0);
+      await pick('march import');
+      await until(() => dialog() !== undefined, 'the question');
+      expect(title()).toBe('There are pending changes');
+      backend.letIn();
+    });
+
+    it('two presses are one question', async () => {
+      const { backend, session } = await open(three());
+      const [{ id = '' } = {}] = backend.server.sessions.list().filter(({ name }) => name === 'march import');
+      await changeIn(backend);
+      backend.keepsBack = (message) => 'ev' in message && message.ev === 'changes.updated';
+      for (let press = 0; press < 2; press++) void switchTo(session, { id, name: 'march import' });
+      // While the page looks for changes, too.
+      await until(() => backend.count('session.open') === 1, 'the request');
+      void switchTo(session, { id, name: 'march import' });
+      await until(() => dialog() !== undefined, 'the question');
+      await settle();
+      expect([document.querySelectorAll('dialog').length, backend.count('session.open')]).toEqual([1, 1]);
+    });
+
+    it('a save that runs', async () => {
+      const stepper = new Stepper();
+      const { backend, session } = await open({ ...three(), saving: { steps: 1, step: stepper } });
+      await changeIn(backend);
+      const file = session.files[0]?.info.name ?? '';
+      $('pending-save').click();
+      await until(() => backend.server.file(session.files[0]?.info.id ?? 0).saving !== null, 'the save');
+      await pick('march import');
+      await until(() => title() === 'A file is being saved', 'the question');
+      expect(asked()).toEqual(['A file is being saved', [editing.stopSaveAndSwitch(file)], STOP]);
+      enter();
+      await until(() => shownName() === 'march import', 'the other session');
+      closePages();
+
+      // Save as writes a file without changes, too.
+      const as = await open({ ...three(), saving: { steps: 1, step: stepper } });
+      const other = connect(as.backend.server);
+      const { id, path } = as.session.files[0]?.info ?? { id: 0, path: '' };
+      other.ask('save.as', { file: id, path: `${path}.2` }).catch(() => {});
+      await until(() => as.session.files[0]?.pending.saving === 0, 'the save');
+      await pick('march import');
+      await until(() => title() === 'A file is being saved', 'the question');
+      other.transport.close();
+    });
+
+    it('piped data and changes', async () => {
+      const { backend, session } = await open();
+      await changeIn(backend);
+      const files = session.files.map(({ info }, n) =>
+        n === 0 ? { ...info, name: 'stdin', input: 'arriving' } : info,
+      );
+      backend.push({ ev: 'files.updated', files });
+      await pick('march import');
+      await until(() => title() === 'There are pending changes', 'the question');
+      expect(said().slice(1)).toEqual([
+        'Opening another session ends the reading.',
+        'What was piped in is deleted. It cannot be opened again.',
+      ]);
+    });
+
+    it('a session that cannot be written has a code of its own', async () => {
+      const sentence = 'a.jsonl has pending changes, and the session cannot be written: No space.';
+      for (const [, ask, name] of ways) {
+        closePages();
+        const { backend } = await open(three());
+        backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
+          (op === 'session.open' || op === 'session.create') && !force
+            ? failure('unsaved', sentence)
+            : undefined;
+        await ask();
+        await until(() => title() === 'The session cannot be saved', 'the question');
+        expect(asked()).toEqual(['The session cannot be saved', [sentence], 'Switch anyway']);
+        enter();
+        await until(() => shownName() === name(), 'the other session');
+      }
+      // Also when the open files are kept, and after another question.
+      closePages();
+      const { backend, session } = await open();
+      let refusals = [failure('busy'), failure('unsaved', sentence)];
+      backend.reply = ({ op }) => (op === 'session.create' ? refusals.shift() : undefined);
+      await pick('Save as session…');
+      type(input(), 'fresh');
+      enter();
+      await until(() => primary().textContent === 'Save without it', 'the first question');
+      enter();
+      await until(() => title() === 'The session cannot be saved', 'the second question');
+      enter();
+      await until(() => session.saved?.name === 'fresh', 'the session');
+      refusals = [];
+    });
   });
 
   it('the new name shows at once, with what is being opened', async () => {

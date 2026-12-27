@@ -219,6 +219,15 @@ text = "A file is being saved"
 kind = "action"
 text = "Stop the save and switch"
 
+[switch_anyway_title]
+kind = "question"
+where = "after a yes, when there is another reason to ask; the server says which"
+text = "Switch anyway?"
+
+[switch_anyway]
+kind = "action"
+text = "Switch anyway"
+
 [not_saved]
 kind = "title"
 text = "{file:apart} was not saved"
