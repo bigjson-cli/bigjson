@@ -1125,6 +1125,12 @@ it('a new record that is taken back leaves the one beside it current', async () 
   session.editors?.editing.remove(session.view.lineAt(rows()[2] as Element) as LineRef);
   await settle();
   expect([rows().length, current()?.textContent]).toEqual([5, '1']);
+  // It is refused, and something else changes: the line stays.
+  await change({ kind: 'duplicate', container: [], id: page.id(1) });
+  page.backend.reply = ({ op }) => (op === 'change.revert' ? failure('change_refused') : undefined);
+  await choose(2, editing.deleteRecord);
+  await change({ kind: 'set', container: [], id: page.id(0), path: ['n'], text: '9' });
+  expect(current()?.textContent).toBe('new');
 });
 
 it('pointing at a row starts no search', async () => {

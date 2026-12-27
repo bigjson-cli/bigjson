@@ -531,6 +531,20 @@ describe('a record that is shown', () => {
   });
 });
 
+it('showing a line ends the search that runs', async () => {
+  const shown = await showSmall();
+  const line = shown.line(5);
+  shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+  shown.session.goTo({ number: 900 });
+  await settle();
+  shown.view.showLine?.(line);
+  expect(shown.place().windows?.seeking).toBe(false);
+  shown.backend.release();
+  await settle();
+  expect(shown.place().current?.id).toBe(line.id);
+  expect(shown.numbers()).toContain('6');
+});
+
 describe('the row of the JSON editor', () => {
   /** The page with an editor of its own, 8 lines high. */
   async function withEditor(sample: SampleFile = small) {
@@ -598,9 +612,13 @@ describe('the row of the JSON editor', () => {
     await settle();
     const editor = () => shown.place().current as LineRef;
     expect(shown.y(editor())).toBe(12 * LINE);
+    shown.resize({}); // from now on the view knows its width
+    await settle();
+    const before = shown.rows().length;
     height.of = 10 * LINE;
     shown.resize({});
     await settle();
+    expect(shown.rows()).toHaveLength(before - 2); // there is no room for them any more
     const next = shown.line(shown.rows().findIndex((row) => row.classList.contains('k-editor')) + 1);
     expect(shown.y(next) - shown.y(editor())).toBe(10 * LINE);
   });

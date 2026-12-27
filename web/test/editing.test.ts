@@ -707,6 +707,33 @@ describe('a long value', () => {
   });
 });
 
+it('of two values that were left, a save waits for the newer one', async () => {
+  const page = await show();
+  const answers: ((id: string | null) => void)[] = [];
+  vi.spyOn(page.session.changes, 'add').mockImplementation(
+    () => new Promise((resolve) => answers.push(resolve)),
+  );
+  for (const text of ['13', '14']) {
+    await page.edit(['n']);
+    page.type(text);
+    $('query').focus();
+  }
+  answers[0]?.('');
+  await settle();
+  const saved = page.editing.commit();
+  answers[1]?.(null);
+  expect(await saved).toBe(false);
+});
+
+it('a text that is not all of the value is not edited', async () => {
+  const page = await show([`{"s":"${'x'.repeat(10_000)}"}`]);
+  page.backend.reply = ({ op }) =>
+    op === 'record.get' ? { rev: 0, bytes: 10_002, valid: true, text: '"xx', cut: true } : undefined;
+  page.editing.edit(page.line(0), ['s']);
+  await settle();
+  expect([page.backend.count('record.get'), page.input()]).toEqual([1, null]);
+});
+
 it('a deleted record is not edited', async () => {
   const page = await show();
   await page.fromOther({ kind: 'delete', container: [], id: page.id(0) });
