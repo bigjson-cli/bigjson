@@ -4,7 +4,7 @@
 //! top of what lies in it already and in the order of the numbers, into a state that holds
 //! only this record. Whoever reads that state needs to know nothing of bulk changes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use crate::cancel::Cancel;
@@ -380,6 +380,7 @@ impl<'a> Settling<'a> {
             return Ok(local);
         }
         let mut all = Swaps::default();
+        let mut texts = SharedTexts::default();
         let mut count = 0;
         let within = Span::new(of.text.start, of.text.end.min(limit));
         self.each(&run, within, &mut |record, raw| {
@@ -387,13 +388,14 @@ impl<'a> Settling<'a> {
             if on.is_empty() {
                 return Ok(());
             }
-            let before_len = all.len();
+            let (before_len, first_put) = (all.len(), all.puts_put.len());
             if !self.set_or_delete(&local, record, &on, raw, &mut all)? {
                 let before = local.cut(record.span());
                 let after = self.acts(before.clone(), record, &on, (raw, true))?;
                 all.add(difference(&before, &after));
             }
             count += all.len() - before_len;
+            texts.share(&mut all.puts_put[first_put..]);
             // The writer is not kept waiting for a record that nobody can open.
             if matches!(self.purpose, Purpose::Write { .. }) {
                 return Ok(());
@@ -1199,6 +1201,35 @@ pub(super) fn without_same<T: Placed>(
     Swap {
         out: goes.into(),
         put: comes.into(),
+    }
+}
+
+/// The long texts that bulk changes have put into the records of a container. Each of these
+/// brings a text of its own, up to 1 MiB, and nearly all are the same.
+#[derive(Default)]
+struct SharedTexts {
+    known: VecDeque<Arc<[u8]>>,
+}
+
+impl SharedTexts {
+    /// Shorter ones take less than what stands beside them.
+    const LONG_BYTES: usize = 64;
+    /// They differ in the white space of the objects that get a member.
+    const MOST: usize = 16;
+
+    fn share(&mut self, puts: &mut [Arc<Put>]) {
+        let long = |put: &&mut Arc<Put>| put.text.len() >= Self::LONG_BYTES;
+        for put in puts.iter_mut().filter(long) {
+            let Some(put) = Arc::get_mut(put) else {
+                continue;
+            };
+            if let Some(known) = self.known.iter().find(|known| **known == put.text) {
+                put.text = Arc::clone(known);
+                continue;
+            }
+            self.known.push_front(Arc::clone(&put.text));
+            self.known.truncate(Self::MOST);
+        }
     }
 }
 

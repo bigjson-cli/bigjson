@@ -793,10 +793,10 @@ mod tests {
     #[test]
     fn a_record_above_the_limit_is_left_alone() {
         let path = || FieldPath(vec![FieldStep::Key("a".to_owned())]);
-        let acts = |size: usize, text: &str| {
-            let around = r#"{"a":1,"p":""}"#;
-            let long = "p".repeat(size - around.len());
-            let record = format!(r#"{{"a":1,"p":"{long}"}}"#);
+        let acts = |size: usize, old: &str, text: &str| {
+            let around = r#"{"a":,"p":""}"#;
+            let long = "p".repeat(size - old.len() - around.len());
+            let record = format!(r#"{{"a":{old},"p":"{long}"}}"#);
             assert_eq!(record.len(), size);
             let action = Action::Set {
                 path: path(),
@@ -806,10 +806,12 @@ mod tests {
             splices.expect("nothing stops it").is_some()
         };
         let most = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits in memory");
-        assert!(acts(most, "2"));
-        assert!(!acts(most + 1, "2"));
-        assert!(acts(most - 1, "22"));
-        assert!(!acts(most, "22"));
+        assert!(acts(most, "1", "2"));
+        assert!(!acts(most + 1, "1", "2"));
+        assert!(acts(most - 1, "1", "22"));
+        assert!(!acts(most, "1", "22"));
+        // Also when it would be small enough afterwards.
+        assert!(!acts(most + 1, "11", "2"));
     }
 
     /// The forms of a set give the same answers.

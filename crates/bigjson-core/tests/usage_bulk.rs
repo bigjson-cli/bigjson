@@ -594,6 +594,13 @@ fn held(what: &str) -> u64 {
     kib * 1024
 }
 
+/// What this process holds. What was the most so far is forgotten.
+#[cfg(target_os = "linux")]
+fn held_from_now() -> u64 {
+    std::fs::write("/proc/self/clear_refs", "5").expect("Linux takes it");
+    held("VmRSS:")
+}
+
 /// Runs only its own test, in a process of its own: other tests take memory, too.
 #[cfg(target_os = "linux")]
 fn alone(test: &str) -> bool {
@@ -816,7 +823,41 @@ fn a_million_items_in_a_changed_record() {
         } else {
             assert_eq!(code(made), ErrorCode::TooLarge);
         }
+        if more == 0 {
+            continue;
+        }
+
+        // What came later does not count: without the first one there is room for the second.
+        assert!(open.undo());
+        let half = every(&inner, 2);
+        let first = open.try_bulk(&inner, every(&inner, 1), set_all("a", "2"));
+        open.bulk(&root, &[0], set_all("[0].b", "4"));
+        let third = open.try_bulk(&inner, half, set_all("c", "5"));
+        third.expect("the one before it does nothing");
+        assert!(open.saved().starts_with("[[{\"a\":2,\"c\":5},{\"a\":2},"));
+        open.revert(first.expect("made").seq.expect("it is one"));
+        assert!(
+            open.saved()
+                .starts_with("[[{\"a\":1,\"b\":4,\"c\":5},{\"a\":1},")
+        );
     }
+}
+
+/// A change can come to rest behind a bulk change that was made before it. It is there again
+/// when that one goes.
+#[test]
+fn a_change_behind_an_earlier_bulk_change_comes_back() {
+    let text = "{\"x\":{\"z\":1}}\n";
+    let mut open = lines(text);
+    let root = open.root();
+    let renamed = open.bulk(&root, &[0], rename_all("x", "y"));
+    let hides = open.bulk(&root, &[0], set_all("x", "9"));
+    open.change(&root, 0, set(&[key("y"), key("z")], "7"));
+    assert_eq!(open.saved(), "{\"y\":{\"z\":7},\"x\":9}\n");
+    open.revert(renamed);
+    assert_eq!(open.saved(), "{\"x\":9}\n");
+    open.revert(hides);
+    assert_eq!(open.saved(), "{\"x\":{\"z\":7}}\n");
 }
 
 /// What is too much for one look is not collected first: it ends where the limit is.
@@ -1141,9 +1182,7 @@ fn most_held(line: &str, action: &Action, count: usize) -> u64 {
         .expect("made");
     let threads = NonZeroUsize::new(4).expect("some");
     let mut edits = open.changes.overlay().edits(threads);
-    // What was the most so far is forgotten.
-    std::fs::write("/proc/self/clear_refs", "5").expect("Linux takes it");
-    let before = held("VmRSS:");
+    let before = held_from_now();
     let (mut number, mut out) = (0, 0);
     while let Some(edit) = edits.next(&Cancel::new()).expect("the file can be read") {
         number += 1;
@@ -1190,6 +1229,63 @@ fn edits_of_short_lines_need_little_memory() {
     assert!(most <= EDITS_MOST, "{most}");
     let most = most_held("[1]\n", &Action::Delete, 2 * MILLION);
     assert!(most <= EDITS_MOST, "{most}");
+}
+
+/// The same for the items of a list, when another bulk change is over the record around them.
+#[cfg(target_os = "linux")]
+#[test]
+fn edits_of_many_items_need_little_memory() {
+    if !alone("edits_of_many_items_need_little_memory") {
+        return;
+    }
+    let mut open = document(&many_items(3 * MILLION));
+    let (root, inner) = (open.root(), open.inside(1, &[]));
+    open.try_bulk(&inner, every(&inner, 1), set_all("a", "2"))
+        .expect("made");
+    open.bulk(&root, &[0], set_all("[0].b", "4"));
+    let overlay = open.changes.overlay();
+    let mut edits = overlay.edits(NonZeroUsize::new(2).expect("some"));
+    let before = held_from_now();
+    let mut count = 0;
+    while edits.next(&Cancel::new()).expect("a file").is_some() {
+        count += 1;
+    }
+    assert_eq!(count, 3 * MILLION);
+    let most = held("VmHWM:").saturating_sub(before);
+    println!("{most}");
+    assert!(most <= 2 * EDITS_MOST, "{most}");
+}
+
+/// A list grows when many of its items get a long text. That stands in memory once. A bulk
+/// change over the record around it does not read all of them to find out that the record is
+/// too large for it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_record_that_grows_is_not_read() {
+    if !alone("a_record_that_grows_is_not_read") {
+        return;
+    }
+    let long = format!("\"{}\"", "p".repeat(1_000_000));
+    // The value of a member, and a member more.
+    for (name, start) in [("a", "[{\"a\":\"pp"), ("b", "[{\"a\":1,\"b\":\"pp")] {
+        let mut open = document(&many_items(400));
+        let (root, inner) = (open.root(), open.inside(1, &[]));
+        open.try_bulk(&inner, every(&inner, 1), set_all(name, &long))
+            .expect("made");
+        open.bulk(&root, &[0], set_all("[0].a", "4"));
+        let before = held_from_now();
+        let overlay = open.changes.overlay();
+        let row = overlay
+            .over(&root)
+            .now(&records(&root)[0], Look::Beginning, &Cancel::new());
+        let row = row.expect("it can be drawn").expect("it is edited").text;
+        assert!(row.size() > 400_000_000);
+        let beginning = row.read_span(Span::new(0, start.len() as u64));
+        assert_eq!(beginning.expect("a text"), start.as_bytes());
+        let most = held("VmHWM:").saturating_sub(before);
+        println!("{most}");
+        assert!(most <= EDITS_MOST, "{most}");
+    }
 }
 
 /// Opens the text that is written, follows the ways there, and finds what the overlay has
