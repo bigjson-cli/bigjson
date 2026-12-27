@@ -10,11 +10,11 @@ export const add: Text = /* @__PURE__ */ made(`Add to pending changes`);
 /** notification: Added to pending changes */
 export const added: Text = /* @__PURE__ */ made(`Added to pending changes`);
 
-/** status: {count:record} affected | {count:record} affected */
-export const affected = (count: number): Text => count === 1 ? made(`${plural(count, 'record', 'records')} affected`) : made(`${plural(count, 'record', 'records')} affected`);
+/** status: {count:record} affected */
+export const affected = (count: number): Text => made(`${plural(count, 'record', 'records')} affected`);
 
-/** status: {count:record} affected, still counting | {count:record} affected, still counting */
-export const affectedSoFar = (count: number): Text => count === 1 ? made(`${plural(count, 'record', 'records')} affected, still counting`) : made(`${plural(count, 'record', 'records')} affected, still counting`);
+/** status: {count:record} affected, still counting */
+export const affectedSoFar = (count: number): Text => made(`${plural(count, 'record', 'records')} affected, still counting`);
 
 /** hint: Apply a filter first */
 export const applyFirst: Text = /* @__PURE__ */ made(`Apply a filter first`);
@@ -40,8 +40,8 @@ export const exportMatches: Text = /* @__PURE__ */ made(`Export matching records
 /** label: Field */
 export const field: Text = /* @__PURE__ */ made(`Field`);
 
-/** title: First {count:record} | First {count:record} */
-export const firstSamples = (count: number): Text => count === 1 ? made(`First ${plural(count, 'record', 'records')}`) : made(`First ${plural(count, 'record', 'records')}`);
+/** title: First {count:record} */
+export const firstSamples = (count: number): Text => made(`First ${plural(count, 'record', 'records')}`);
 
 /** part: (missing) */
 export const missing: Text = /* @__PURE__ */ made(`(missing)`);

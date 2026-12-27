@@ -75,14 +75,12 @@ text = "The value must be JSON: text needs double quotes"
 [affected]
 kind = "status"
 where = "the number of records that the change would apply to"
-one = "{count:record} affected"
-other = "{count:record} affected"
+text = "{count:record} affected"
 
 [affected_so_far]
 kind = "status"
 where = "the same while the count runs"
-one = "{count:record} affected, still counting"
-other = "{count:record} affected, still counting"
+text = "{count:record} affected, still counting"
 
 [count_stopped]
 kind = "error"
@@ -102,8 +100,7 @@ text = "The record"
 [first_samples]
 kind = "title"
 where = "above the preview"
-one = "First {count:record}"
-other = "First {count:record}"
+text = "First {count:record}"
 
 [sample_number]
 kind = "label"

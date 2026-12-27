@@ -14,11 +14,11 @@ pub static ADD: Text = Text::fixed("Add to pending changes");
 /// notification: Added to pending changes
 pub static ADDED: Text = Text::fixed("Added to pending changes");
 
-/// status: {count:record} affected | {count:record} affected
-pub fn affected(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "record", "records"); if is_one { Text::made(format!("{count} affected")) } else { Text::made(format!("{count} affected")) } }
+/// status: {count:record} affected
+pub fn affected(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("{count} affected")) }
 
-/// status: {count:record} affected, still counting | {count:record} affected, still counting
-pub fn affected_so_far(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "record", "records"); if is_one { Text::made(format!("{count} affected, still counting")) } else { Text::made(format!("{count} affected, still counting")) } }
+/// status: {count:record} affected, still counting
+pub fn affected_so_far(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("{count} affected, still counting")) }
 
 /// hint: Apply a filter first
 pub static APPLY_FIRST: Text = Text::fixed("Apply a filter first");
@@ -44,8 +44,8 @@ pub static EXPORT_MATCHES: Text = Text::fixed("Export matching records…");
 /// label: Field
 pub static FIELD: Text = Text::fixed("Field");
 
-/// title: First {count:record} | First {count:record}
-pub fn first_samples(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "record", "records"); if is_one { Text::made(format!("First {count}")) } else { Text::made(format!("First {count}")) } }
+/// title: First {count:record}
+pub fn first_samples(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("First {count}")) }
 
 /// part: (missing)
 pub static MISSING: Text = Text::fixed("(missing)");

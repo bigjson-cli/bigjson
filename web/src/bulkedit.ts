@@ -123,9 +123,12 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
 
   const field = (className: string, placeholder: Text) =>
     h(`input.text-input.mono.${className}`, { autocomplete: 'off', spellcheck: false, placeholder });
+  // not a text: a path, as an example
   const path = kind === 'delete' ? null : field('bulk-path', data('user.plan'));
   path?.setAttribute('list', 'bulk-fields');
+  // not a text: JSON values, as examples
   const value = kind === 'set' ? field('bulk-value', data('"pro", 12, true, null')) : null;
+  // not a text: a key, as an example
   const to = kind === 'rename' ? field('bulk-to', data('tier')) : null;
   const names = h('datalist', { id: 'bulk-fields' });
   const label = (text: Text, input: HTMLInputElement | null) =>

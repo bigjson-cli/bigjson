@@ -49,3 +49,4 @@ Files: `web/src/bulkedit.ts`, `web/src/styles/bulkedit.css`, `web/test/bulkedit.
 Added while taking the guards out: late refusals, a preview that fails after one that was shown, a count that must not hold back typing, the same settings asked twice, a message that is not written again, a refusal that goes with the next keystroke, a closed dialog that asks for nothing, another file, quoted names.
 
 - **A name with a control character or a direction mark** is not offered in the list of field names: the browser would show it as it is. It can be typed.
+- **Narrow windows:** up to 640 px the filter has a line of its own while `Bulk edit` is shown; beside two buttons and the new one its input had 16 px at 380 px.

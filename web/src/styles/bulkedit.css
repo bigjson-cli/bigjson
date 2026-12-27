@@ -45,3 +45,14 @@
   color: var(--text-muted);
   border-left-style: dashed;
 }
+
+/* Narrow: with `Bulk edit` beside `Export…` the filter has a line of its own. */
+@media (max-width: 640px) {
+  .filter-row:has(#bulk-menu:not([hidden])) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .filter-row:has(#bulk-menu:not([hidden])) .query {
+    flex-basis: 100%;
+  }
+}
