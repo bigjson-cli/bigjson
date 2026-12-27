@@ -5,6 +5,7 @@ import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import type {
   ContainerPath,
+  Limits,
   RecordId,
   RequestMessage,
   ViewRecord,
@@ -984,5 +985,508 @@ describe('under a filter', () => {
       push([longer(last)], 'end');
       expect(windows.record(last.id)?.text).toBe('{"n":999,"more":1}');
     });
+  });
+});
+
+describe('records of another change state', () => {
+  /** A list of a hundred records of 10 bytes, and its change state. */
+  class Edited {
+    rev = 0;
+    rows: ViewRecord[] = Array.from({ length: 100 }, (_, index) => ({
+      ...{
+        id: `${index * 10}`,
+        at: index * 10,
+        number: index + 1,
+        bytes: 9,
+        valid: true,
+        text: `{"n": ${index}}`,
+      },
+    }));
+
+    /** One step: another text for a record, or none any more. */
+    step(id: RecordId, text: string | null): void {
+      this.rev += 1;
+      this.rows = this.rows.flatMap((row) => {
+        if (row.id !== id) return [row];
+        return text === null ? [] : [{ ...row, text, state: row.state ?? 'edited' }];
+      });
+    }
+    insert(after: RecordId | null, id: RecordId): void {
+      this.rev += 1;
+      const at = this.rows.findIndex((row) => row.id === after);
+      const row = { id, at: this.rows[at]?.at ?? 0, number: null, bytes: 2, valid: true, text: '{}' };
+      this.rows = this.rows.toSpliced(at + 1, 0, { ...row, state: 'inserted' });
+    }
+    answer({ from, dir, count, inclusive }: Extract<RequestMessage, { op: 'view.window' }>): object {
+      const { rows, rev } = this;
+      let at = 'fraction' in from ? rows.findIndex((row) => row.at >= Math.floor(from.fraction * 1_000)) : -1;
+      if ('id' in from) {
+        at = rows.findIndex(({ id }) => id === from.id);
+        if (at < 0) return failure('bad_id');
+      } else if (at < 0) {
+        at = rows.length - 1;
+      }
+      if (!inclusive) at += dir;
+      const [start, stop] = dir === 1 ? [at, at + count] : [Math.max(0, at + 1 - count), at + 1];
+      const isEnd = dir === 1 ? stop >= rows.length : at + 1 - count <= 0;
+      return {
+        records: structuredClone(rows.slice(start, stop)),
+        end: isEnd ? 'end' : null,
+        checked: 0,
+        rev,
+      };
+    }
+  }
+
+  /** A view of that list, with the records 0 to 19 on the screen. `count` is that of a window. */
+  async function show({ count = 200, isFiltered = false, top = 0, rev = 0 } = {}) {
+    const list = new Edited();
+    list.rev = rev;
+    const backend = new TestBackend(new DemoServer());
+    backend.reply = (message) => (message.op === 'view.window' ? list.answer(message) : undefined);
+    const client = testClient(backend);
+    clients.push(client);
+    const { view: known } = await client.request('view.open', { file: 1, container: [], spec: null });
+    const view = { ...known, records: 100, start: 0, end: 1_000 };
+    const limits = { ...client.hello?.limits, windowRecords: count } as Limits;
+    const windows = new Windows(client, 1, [], view, limits, undefined, isFiltered);
+    const failed = vi.fn();
+    windows.onFailure(failed);
+    /** As the data view does it after each change. */
+    const screen = { top: `${top}`, bottom: `${top + 190}`, isShown: true };
+    const look = () => screen.isShown && windows.look(screen.top, screen.bottom, 1);
+    windows.onChange(() => queueMicrotask(look));
+    windows.seek({ id: screen.top }, 1, nothing);
+    await until(() => !windows.seeking, 'the first records');
+    await until(() => windows.next(screen.top, -1) !== 'pending', 'what is above');
+    await settle();
+    const atStart = backend.count('view.window');
+    backend.sent.length = 0;
+    const asked = () => backend.requests('view.window');
+    const text = (id: RecordId) => windows.record(id)?.text;
+    /** The last record in the cache. */
+    const last = () => list.rows.findLast(({ id }) => windows.record(id))?.id ?? '';
+    return { list, backend, windows, failed, screen, look, asked, text, last, atStart };
+  }
+
+  it('a touched record is asked for again', async () => {
+    const { list, windows, asked, text } = await show();
+    const other = windows.record('10');
+    list.step('0', 'new');
+    windows.refresh(1, ['0']);
+    expect(text('0')).toBe('{"n": 0}');
+    await until(() => text('0') === 'new', 'the new text');
+    await settle();
+    expect(asked()).toMatchObject([{ from: { id: '0' }, dir: 1, inclusive: true }]);
+    // What has not changed is the same object, so its row is not drawn again.
+    expect(windows.record('10')).toBe(other);
+    expect(windows.next('990', 1)).toBe('end');
+    // The same state once more is no news.
+    windows.refresh(1, ['0']);
+    await settle();
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('what lies above a touched record stays', async () => {
+    const { list, windows, asked, text, screen, look } = await show();
+    Object.assign(screen, { top: '300', bottom: '490' });
+    look();
+    list.step('400', 'new');
+    windows.refresh(1, ['400']);
+    await until(() => text('400') === 'new', 'the new text');
+    expect(asked()).toMatchObject([{ from: { id: '300' } }]);
+    expect(text('0')).toBe('{"n": 0}');
+    // One above the screen is read, too, when it is near.
+    list.step('200', 'newer');
+    windows.refresh(2, ['200']);
+    await until(() => text('200') === 'newer', 'the newer text');
+    expect(asked()[1]).toMatchObject({ from: { id: '200' } });
+    expect(text('0')).toBe('{"n": 0}');
+  });
+
+  it('a touched record far above the screen does not move the place', async () => {
+    const { list, windows, asked, text, screen, look } = await show({ count: 40 });
+    Object.assign(screen, { top: '300', bottom: '490' });
+    await until(() => windows.next('390', 1) !== 'pending');
+    look();
+    await settle();
+    expect(text('490')).toBeDefined();
+    const before = asked().length;
+    list.step('0', 'new');
+    windows.refresh(1, ['0']);
+    await until(() => windows.record('0') === null, 'the new part');
+    expect(asked()[before]).toMatchObject({ from: { id: '300' } });
+    expect(text('300')).toBeDefined();
+    await until(() => windows.next('300', -1) !== 'pending', 'the part above');
+    expect(text('0')).toBe('new');
+  });
+
+  it('any record', async () => {
+    const { list, windows, asked, text, screen, look } = await show();
+    screen.isShown = false;
+    list.step('10', 'new');
+    windows.refresh(1, null);
+    await settle();
+    // Nobody looks at it.
+    expect(asked()).toEqual([]);
+    expect(text('10')).toBe('{"n": 1}');
+    screen.isShown = true;
+    look();
+    await until(() => text('10') === 'new', 'the new text');
+    await settle();
+    // The part on the screen, and whether there is something above it now.
+    expect(asked().map(({ from, dir }) => [from, dir])).toEqual([
+      [{ id: '0' }, 1],
+      [{ id: '0' }, -1],
+    ]);
+  });
+
+  it('a view that nobody looks at does not gather what has changed', async () => {
+    const { windows, screen } = await show();
+    screen.isShown = false;
+    const every = vi.spyOn(Set.prototype, 'add');
+    const costOf = (rev: number) => {
+      every.mockClear();
+      windows.refresh(rev, ['0', `far${rev}`]);
+      return every.mock.calls.length;
+    };
+    const first = costOf(1);
+    for (let rev = 2; rev < 500; rev++) windows.refresh(rev, ['0', `far${rev}`]);
+    expect(costOf(500)).toBeLessThanOrEqual(first);
+    const sizes = every.mock.contexts.map((set) => (set as Set<unknown>).size);
+    expect(Math.max(0, ...sizes)).toBeLessThanOrEqual(100); // as many as there are records
+    every.mockRestore();
+    // The same for records that are here.
+    windows.refresh(501, null);
+    expect(windows.isOutdated).toBe(true);
+  });
+
+  it('a new record is found where nobody knew of it', async () => {
+    const { list, windows, text } = await show();
+    list.insert('30', '30+1');
+    windows.refresh(1, ['30+1']);
+    await until(() => text('30+1') === '{}', 'the new record');
+    expect([windows.next('30', 1), windows.next('30+1', 1)]).toMatchObject([{ id: '30+1' }, { id: '40' }]);
+    list.insert(null, 'start+2');
+    windows.refresh(2, ['start+2']);
+    // The end above that was known is told until another one is.
+    expect(windows.next('0', -1)).toBe('end');
+    await until(() => text('start+2') === '{}', 'the one above the first');
+    expect(windows.next('0', -1)).toMatchObject({ id: 'start+2' });
+  });
+
+  it('an answer of an older state is dropped', async () => {
+    const { list, windows, asked, text, last } = await show({ count: 20 });
+    list.rev = 4;
+    const end = last();
+    expect(windows.next(end, 1)).toBe('pending'); // answered with 4, on its way
+    list.step('0', 'new');
+    windows.refresh(5, ['0']);
+    await until(() => text('0') === 'new', 'the new text');
+    await settle();
+    expect(last()).toBe(end); // the older records behind it are not here
+    expect(asked().filter(({ from }) => 'id' in from && from.id === '0')).toHaveLength(1);
+    expect(windows.rev).toBe(5);
+    // A search is asked again as it was, and once.
+    const before = asked().length;
+    const found = vi.fn();
+    windows.seek({ id: '500' }, 1, found);
+    list.step('500', 'five');
+    windows.refresh(6, null);
+    await until(() => found.mock.calls.length > 0, 'the record');
+    expect(found.mock.calls).toMatchObject([[{ id: '500', text: 'five' }]]);
+    const searches = asked().slice(before);
+    expect(searches.filter(({ from }) => 'id' in from && from.id === '500').length).toBe(2);
+  });
+
+  it('an answer of a newer state', async () => {
+    const { list, windows, asked, text, look, last } = await show({ count: 30 });
+    list.step('0', 'new');
+    const end = last();
+    expect(windows.next(end, 1)).toBe('pending');
+    await until(() => windows.next(end, 1) !== 'pending', 'the next records');
+    expect(windows.rev).toBe(1);
+    await until(() => text('0') === 'new', 'the part on the screen');
+    look();
+    await settle();
+    const before = asked().length;
+    windows.refresh(1, ['0']);
+    look();
+    await settle();
+    expect(asked()).toHaveLength(before);
+  });
+
+  it('a view of a file with changes asks no more than another one', async () => {
+    const [before, after] = [await show({ count: 30 }), await show({ count: 30, rev: 3 })];
+    expect(after.windows.rev).toBe(3);
+    expect(after.atStart).toBe(before.atStart);
+  });
+
+  it('a pending window of an older state', async () => {
+    const { list, backend, windows, asked, last } = await show({ count: 20, isFiltered: true });
+    const real = backend.reply;
+    const end = last();
+    const next = list.rows[list.rows.findIndex(({ id }) => id === end) + 1] as ViewRecord;
+    let re = 0;
+    backend.reply = (message) => {
+      if (message.op !== 'view.window') return undefined;
+      re = message.id;
+      return { records: [], end: 'pending', checked: 0, rev: 0 };
+    };
+    windows.next(end, 1);
+    await until(() => windows.searching, 'the search');
+    backend.reply = real;
+    windows.refresh(3, []); // nothing here is touched
+    list.rev = 3;
+    const late = { ...next, text: 'late' };
+    const before = asked().length;
+    backend.push({ ev: 'view.records', view: 1, re, records: [late], end: null, checked: 1, rev: 2 });
+    expect(windows.record(next.id)).toBeNull();
+    await until(() => windows.record(next.id) !== null, 'the records');
+    expect(windows.record(next.id)).toEqual(next);
+    expect(asked()).toHaveLength(before + 1);
+  });
+
+  it('what is open stays open', async () => {
+    const { list, backend, windows, asked } = await show();
+    list.rows = list.rows.map((row) => ({ ...row, cut: true }));
+    list.rev = 1;
+    windows.refresh(1, null);
+    await until(() => windows.record('0')?.cut === true, 'cut records');
+    const texts = new Map([
+      ['0', 'zero'],
+      ['10', 'one'],
+    ]);
+    const answer = backend.reply;
+    const failing = new Set<string>();
+    backend.reply = (message) => {
+      if (message.op !== 'record.get') return answer(message);
+      if (failing.has(message.record)) return failure('disconnected' as never);
+      return { rev: list.rev, text: texts.get(message.record), bytes: 4, valid: null };
+    };
+    const open = (id: RecordId) => windows.opened(id) as { text?: string };
+    for (const id of ['0', '10']) open(id);
+    await until(() => open('0').text === 'zero' && open('10').text === 'one', 'the texts');
+    const kept = windows.opened('10');
+    const before = backend.count('record.get');
+    texts.set('0', 'ZERO');
+    list.step('0', 'x');
+    windows.refresh(2, ['0']);
+    // The old text stays until the new one is there.
+    expect(open('0').text).toBe('zero');
+    await until(() => open('0').text === 'ZERO', 'the new text');
+    await settle();
+    expect(windows.opened('10')).toBe(kept);
+    expect(backend.count('record.get')).toBe(before + 1);
+    expect(asked().length).toBeGreaterThan(1);
+    // An older text that was on its way is not taken.
+    texts.set('0', 'old');
+    windows.refresh(3, ['0']);
+    open('0');
+    windows.refresh(4, ['0']);
+    await settle(); // it comes while nobody looks
+    list.rev = 4;
+    texts.set('0', 'newest');
+    await until(() => open('0').text !== 'ZERO', 'the newest text');
+    expect(open('0').text).toBe('newest');
+  });
+
+  it('a text that was faster than its event is asked for once', async () => {
+    const { list, backend, windows } = await show();
+    list.rows = list.rows.map((row) => ({ ...row, cut: true }));
+    list.rev = 1;
+    windows.refresh(1, null);
+    await until(() => windows.record('0')?.cut === true, 'cut records');
+    const answer = backend.reply;
+    backend.reply = (message) =>
+      message.op === 'record.get' ? { rev: 2, text: 'of now', bytes: 6, valid: null } : answer(message);
+    windows.opened('0');
+    await until(() => windows.opened('0').state === 'text', 'the text');
+    windows.refresh(2, ['0']);
+    windows.opened('0');
+    await settle();
+    expect(backend.count('record.get')).toBe(1);
+  });
+
+  it('nothing is certain of the way that was tried before a change', async () => {
+    const { list, backend, windows } = await show({ isFiltered: true });
+    const { rows } = list;
+    list.rows = [];
+    list.rev = 1;
+    windows.refresh(1, null);
+    await until(() => windows.record('0') === null, 'no records');
+    await settle();
+    list.rev = 2;
+    windows.refresh(2, null);
+    const answer = backend.reply;
+    const found = vi.fn();
+    backend.reply = (message) => {
+      // Below there was nothing. The change comes while it looks above, and that answer knows it.
+      if (message.op === 'view.window' && message.dir === -1) {
+        list.rev = 3;
+        windows.refresh(3, ['500']);
+      }
+      return answer(message);
+    };
+    windows.seek({ fraction: 0.5 }, 1, found);
+    await until(() => found.mock.calls.length > 0, 'the end of the search');
+    expect(found).toHaveBeenLastCalledWith(null);
+    backend.reply = answer;
+    list.rows = rows;
+    windows.seek({ fraction: 0.5 }, 1, found);
+    await until(() => found.mock.calls.length > 1, 'the record');
+    expect(found.mock.lastCall).toMatchObject([{ id: '500' }]);
+  });
+
+  it('an answer that a second jump drops has brought nothing', async () => {
+    const { list, windows, text } = await show();
+    list.step('0', 'new');
+    const found = vi.fn();
+    // Both come before the event. The first answer knows the change, but nobody waits for it.
+    windows.seek({ fraction: 0 }, 1, nothing);
+    windows.seek({ id: '500' }, 1, found);
+    await until(() => found.mock.calls.length > 0, 'the second place');
+    windows.refresh(1, ['0']);
+    await settle();
+    expect(text('500')).toBeDefined();
+    // It is asked for when somebody looks there. The old one would stay.
+    expect(text('0')).toBeUndefined();
+  });
+
+  it('a server that stays behind', async () => {
+    const { list, windows, asked, text, look } = await show();
+    list.rows = list.rows.map((row) => ({ ...row, text: 'behind' }));
+    windows.refresh(9, null); // the answers say 0
+    await until(() => text('0') === 'behind', 'an answer');
+    for (let i = 0; i < 5; i++) {
+      look();
+      await settle();
+    }
+    expect(asked().length).toBeLessThanOrEqual(2);
+  });
+
+  it('a new record that is gone', async () => {
+    const { list, windows, asked, text, screen, look, failed } = await show();
+    list.insert(null, 'start+1');
+    windows.refresh(1, ['start+1']);
+    await until(() => text('start+1') !== undefined, 'the new record');
+    screen.top = 'start+1';
+    look();
+    await settle();
+    list.step('start+1', null);
+    list.step('10', null);
+    windows.refresh(3, null);
+    await until(() => text('start+1') === undefined, 'the end of it');
+    expect(text('0')).toBeDefined();
+    expect(text('10')).toBeUndefined();
+    expect(failed).not.toHaveBeenCalled();
+    // One that stands behind a record of the file is read from there.
+    screen.top = '0';
+    list.insert('300', '300+2');
+    windows.refresh(4, ['300+2']);
+    await until(() => text('300+2') !== undefined, 'the second one');
+    screen.top = '300+2';
+    look();
+    await settle();
+    list.step('300+2', null);
+    windows.refresh(5, ['300+2']);
+    await until(() => text('300+2') === undefined, 'the end of the second one');
+    expect(asked().at(-1)).toMatchObject({ from: { id: '300' } });
+    expect(text('0')).toBeDefined();
+  });
+
+  it('nothing matched, and now something does', async () => {
+    const { list, windows } = await show({ isFiltered: true });
+    const { rows } = list;
+    list.rows = [];
+    windows.refresh(1, null);
+    await until(() => windows.record('0') === null, 'no records');
+    const found = vi.fn();
+    windows.seek({ fraction: 0 }, 1, found);
+    await until(() => found.mock.calls.length > 0, 'the end of the search');
+    windows.seek({ fraction: 0 }, 1, found); // known by now
+    expect(found.mock.calls).toEqual([[null], [null]]);
+    expect(windows.isEmpty).toBe(true);
+    list.rows = rows;
+    list.rev = 2;
+    windows.refresh(2, ['0']);
+    windows.seek({ fraction: 0 }, 1, found);
+    await until(() => found.mock.calls.length > 2, 'the record');
+    expect(found.mock.lastCall).toMatchObject([{ id: '0' }]);
+    expect(windows.isEmpty).toBe(false);
+  });
+
+  it('a stopped search stays stopped', async () => {
+    const { list, backend, windows, asked, text, look, last, screen } = await show({
+      count: 70,
+      isFiltered: true,
+    });
+    const end = last();
+    Object.assign(screen, { top: '100', bottom: '290' });
+    const here = list.rows.findIndex(({ id }) => id === end) + 1;
+    const real = backend.reply;
+    const waiting = { records: [], end: 'pending', checked: 7, rev: 0 };
+    backend.reply = (message) => (message.op === 'view.window' ? waiting : undefined);
+    windows.next(end, 1);
+    await until(() => windows.searching, 'the search');
+    windows.stopSearching();
+    backend.reply = real;
+    list.step('100', 'new');
+    windows.refresh(1, ['100']);
+    await until(() => text('100') === 'new', 'the new text');
+    await settle();
+    expect(windows.stopped).toBe(7);
+    expect(asked().at(-1)).toMatchObject({ from: { id: '100' }, count: here - 10 });
+    // When nothing is found at once, the rows stay as they are, and nobody asks again.
+    backend.reply = (message) => (message.op === 'view.window' ? { ...waiting, rev: 2 } : undefined);
+    windows.refresh(2, ['100']);
+    await settle();
+    const before = asked().length;
+    look();
+    await settle();
+    expect(asked()).toHaveLength(before);
+    expect([windows.searching, text('100')]).toEqual([false, 'new']);
+    // Moving on takes it up.
+    backend.reply = real;
+    list.step('100', 'newest');
+    windows.moved();
+    look();
+    await until(() => text('100') === 'newest', 'the newest text');
+  });
+
+  it('a file that grows meanwhile', async () => {
+    const { list, backend, windows, text } = await show();
+    list.step('0', 'new');
+    windows.refresh(1, ['0']);
+    const added = { id: '1000', at: 1_000, number: 101, bytes: 9, valid: true, text: 'added' };
+    list.rows = [...list.rows, added];
+    await Promise.resolve(); // the part on the screen is asked for
+    backend.push({ ev: 'index.progress', file: 1, container: [], bytes: 1_010, records: 101, done: true });
+    await until(() => text('0') === 'new', 'the new text');
+    await until(() => windows.next('990', 1) !== 'pending', 'the new record');
+    expect(text('1000')).toBe('added');
+    expect(windows.isOutdated).toBe(false);
+  });
+
+  it('an index that ends meanwhile', async () => {
+    const { list, backend, windows, asked, text } = await show();
+    list.rows = list.rows.map((row) => ({ ...row, number: null, estimate: 7 }));
+    list.rev = 1;
+    windows.refresh(1, null);
+    await until(() => windows.record('0')?.number === null, 'estimates');
+    await settle();
+    list.rows = new Edited().rows;
+    list.step('0', 'new');
+    windows.refresh(2, ['0']);
+    const before = asked().length;
+    backend.push({ ev: 'index.progress', file: 1, container: [], bytes: 1_010, records: 101, done: true });
+    await until(() => text('0') === 'new' && windows.record('100')?.number === 11, 'all of it');
+    await settle();
+    // One window brings the change and the numbers.
+    expect(
+      asked()
+        .slice(before)
+        .filter(({ dir }) => dir === 1),
+    ).toHaveLength(1);
   });
 });
