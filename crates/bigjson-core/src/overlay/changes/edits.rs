@@ -697,7 +697,7 @@ impl Shared {
                 self.moved.notify_all();
                 return Ok(());
             }
-            queue = self.wait(queue);
+            queue = self.long.rest(|| self.wait(queue));
         }
     }
 
@@ -706,7 +706,8 @@ impl Shared {
         self.moved.notify_all();
     }
 
-    /// Takes one task after the other.
+    /// Takes one task after the other. Whoever waits for the writer needs no memory for long
+    /// records meanwhile.
     fn work(&self, work: &Work) {
         let _awake = self.long.stay_awake();
         loop {
@@ -718,7 +719,7 @@ impl Shared {
                 if queue.next < queue.current + self.most_ahead {
                     break queue.next;
                 }
-                queue = self.wait(queue);
+                queue = self.long.rest(|| self.wait(queue));
             };
             queue.next += 1;
             drop(queue);
@@ -1236,5 +1237,53 @@ mod tests {
         drop(end);
         watch.join().expect("it only waits");
         assert!(matches!(next, Err(Error::Fault)));
+    }
+
+    /// Threads that only wait for the writer do not keep the memory of long records.
+    #[test]
+    fn threads_that_wait_are_not_awake() {
+        let text = "{\"a\":1}\n".repeat(200);
+        let mut side = Side::new(&text, FileKind::Jsonl, 40, true);
+        let starts = records(&*side.places[0].container);
+        let starts: Vec<u64> = starts.iter().map(|one| one.start).collect();
+        let step = Step::Bulk {
+            at: side.places[0].clone(),
+            set: side.set(0, &starts),
+            action: Action::Set {
+                path: FieldPath::default(),
+                text: "1".to_owned(),
+            },
+            label: "".into(),
+        };
+        side.step(step).expect("it can be made");
+        let overlay = side.changes.overlay();
+        let work = Work {
+            state: overlay.state.clone(),
+            file: Arc::clone(&overlay.file),
+            kind: overlay.kind,
+        };
+        let mut all = All::new(work, NonZeroUsize::new(2).expect("some"));
+        let first = all.next(&Cancel::new()).expect("the file can be read");
+        assert!(first.is_some());
+        let shared = Arc::clone(&all.ahead.as_ref().expect("it has begun").shared);
+        // They have worked ahead as far as they may, and there is more to do.
+        let started = std::time::Instant::now();
+        let is_waiting = || {
+            let queue = shared.queue();
+            queue.next == queue.current + shared.most_ahead && shared.long.awake() == 0
+        };
+        // Each looks again from time to time, so this is not so at every moment.
+        let mut have_waited = false;
+        while !have_waited && started.elapsed() < Duration::from_secs(20) {
+            thread::yield_now();
+            have_waited = is_waiting();
+        }
+        assert!(have_waited);
+        assert!(shared.queue().next < shared.tasks.len());
+        let mut count = 1;
+        while all.next(&Cancel::new()).expect("it goes on").is_some() {
+            count += 1;
+        }
+        assert_eq!(count, 200);
     }
 }
