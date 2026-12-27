@@ -539,6 +539,29 @@ it('another tab changes the file', async () => {
   await until(() => of.shown() === '11 records affected', 'the count of now');
 });
 
+it('the button is off while the preview is from before a change', async () => {
+  const of = await page({ filter: 'user.plan == "free"' });
+  await of.open(bulkEdit.deleteMatches);
+  await ready(of);
+  of.backend.reply = ({ op }) => (op === 'bulk.preview' ? 'hold' : undefined);
+  const other = connect(of.backend.server);
+  const { view } = await other.ask('view.open', { file: 1, container: [], spec: null });
+  const window = { view: view.id, from: { fraction: 0 }, dir: 1 as const, count: 3, inclusive: true };
+  const { records } = await other.ask('view.window', window);
+  for (const { id } of records) {
+    const set = { kind: 'set' as const, container: [], id, path: ['user', 'plan'], text: '"pro"' };
+    await other.ask('change.add', { file: 1, change: set });
+  }
+  other.transport.close();
+  await until(() => of.shown() === '9 records affected', 'the count of now');
+  // Still the records of before.
+  expect(of.samples()[0]?.[0]?.[1]).toBe(RECORDS[0]);
+  expect(of.add().disabled).toBe(true);
+  of.backend.release();
+  await ready(of);
+  expect(of.samples()[0]?.[0]?.[1]).toBe(RECORDS[3]);
+});
+
 it('records that stay as they are', async () => {
   const file = lines();
   const make = (index: number): SampleRecord =>

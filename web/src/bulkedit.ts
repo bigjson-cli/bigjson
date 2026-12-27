@@ -175,6 +175,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   let questions = 0;
   /** The preview shows this, and the server has not refused it. */
   let answered = '';
+  /** The state of the file for which what is shown was asked. */
+  let shownRev = -1;
   let failure: { key: string; message: Text } | null = null;
 
   const state = () => ({
@@ -194,6 +196,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     const key = keyOf(action);
     const mine = ++questions;
     last = { key, ...state(), at: Date.now() };
+    const { rev } = last;
     let answer: BulkPreviewAnswer;
     try {
       answer = await session.changes.preview(place, action);
@@ -209,6 +212,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     if (mine !== questions) return;
     failure = null;
     answered = key;
+    shownRev = rev;
     const { length } = answer.samples;
     heading.hidden = length === 0;
     say(heading, length === 1 ? texts.oneSample : texts.firstSamples(length));
@@ -238,6 +242,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
       action !== null &&
       !isAdding &&
       answered === keyOf(action) &&
+      shownRev === file.pending.rev &&
       !isStopped() &&
       Boolean(count?.done && count.matched > 0) &&
       file.pending.saving === null
