@@ -62,6 +62,9 @@ pub fn stop_save_and_switch(file: impl Display) -> Text { Text::made(format!("{f
 /// error: There are too many bulk changes. Save, or discard some.
 pub static TOO_MANY_BULK: Text = Text::fixed("There are too many bulk changes. Save, or discard some.");
 
+/// error: This changes too many places at once. The limit is {limit:number}.
+pub fn too_many_places(limit: u64) -> Text { let limit = format::number(limit); Text::made(format!("This changes too many places at once. The limit is {limit}.")) }
+
 /// error: Wait until the save is done
 pub static WAIT_FOR_SAVE: Text = Text::fixed("Wait until the save is done");
 
