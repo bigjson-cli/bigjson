@@ -88,13 +88,18 @@ impl<T: Placed> Sorted<T> {
     /// Whether one of the entries before `key` ends behind `offset`. Entries can lie in one
     /// another, so the last one before `key` does not tell it.
     pub fn is_over(&self, key: T::Key, offset: u64) -> bool {
+        self.has_before(key, offset, |_| true)
+    }
+
+    /// The same for one of a kind.
+    pub fn has_before(&self, key: T::Key, offset: u64, is_it: impl Fn(&T) -> bool) -> bool {
         self.blocks
             .iter()
             .take_while(|block| block.entries[0].key() < key)
             .filter(|block| block.end > offset)
             .flat_map(|block| &block.entries)
             .take_while(|entry| entry.key() < key)
-            .any(|entry| entry.end() > offset)
+            .any(|entry| entry.end() > offset && is_it(entry))
     }
 
     /// The set without the entries with the keys of `out`, and with those of `put`. Both are

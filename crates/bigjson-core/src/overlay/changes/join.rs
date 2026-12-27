@@ -9,47 +9,136 @@
 //! the records that go or come in a list [`State::pieces`] works out which commas go or come
 //! with them, from what lay beside each in the file. So it does not matter in which order
 //! neighbours are deleted.
+//!
+//! Bulk changes stand beside the sets. What they make of a record is worked out when it is
+//! looked at (`settle`), into a state of its own that holds only the record. When a single
+//! change comes on top, that becomes a part of the sets, and [`Fixed`] says so.
 
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
+use crate::overlay::changes::bulk::Bulk;
 use crate::overlay::changes::sorted::{Placed, Sorted};
 use crate::overlay::{Seen, Splice};
+use crate::scan::text::is_space;
 use crate::span::Span;
 
 /// The container that a record lies in: where its value starts. `None` is the file itself.
 pub(super) type List = Option<u64>;
 
 /// Which value it is, whatever the way to it is by now: where its first byte came from. A
-/// value that takes the place of another one goes on being that one.
+/// value that takes the place of another one goes on being that one: see [`Names`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Which {
     /// It starts there in the file.
     File(u64),
-    /// It starts there in the text that the change with this number has brought.
-    Text { seq: u64, at: u64 },
+    /// It starts there in the text that the change with this number has brought. A bulk
+    /// change brings its text to many places, and `anchor` tells them apart: see
+    /// [`Which::anchor`]. For a single change it is 0.
+    Text { seq: u64, at: u64, anchor: u64 },
 }
 
-/// A run of bytes in a new text that came with one change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl Which {
+    /// A number that stands for this value, and for no other one.
+    pub fn anchor(self) -> u64 {
+        let (kind, seq, at, anchor) = match self {
+            Self::File(at) => (0_u8, 0, at, 0),
+            Self::Text { seq, at, anchor } => (1, seq, at, anchor),
+        };
+        // A bulk change can ask for a million of them.
+        let mut hash = DefaultHasher::new();
+        (kind, seq, at, anchor).hash(&mut hash);
+        hash.finish()
+    }
+}
+
+/// All that a value is called, the newest first. The last one is that of its own beginning. Each
+/// change that puts its text there gives it one more. When an earlier change is taken back, that
+/// text can be somewhere else, or be a new member and take the place of nothing. It is still that
+/// value: so a later change belongs to it by the newest name that is left.
+pub(super) type Names = Arc<[Which]>;
+
+/// A value can be changed very often, but it keeps not more names: the newest ones, and that of
+/// its beginning. The one before is among them, and leads to those before that. In the text of a
+/// bulk change each value has one name for each of those of the object around that text.
+const NAMES_MAX: usize = 32;
+
+/// So many of them: the newest ones, and the last.
+fn some_of<T>(mut all: impl ExactSizeIterator<Item = T>, most: usize) -> Vec<T> {
+    if all.len() <= most {
+        return all.collect();
+    }
+    let mut some: Vec<T> = all.by_ref().take(most - 1).collect();
+    some.extend(all.last());
+    some
+}
+
+/// To what a change has brought its text.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Brought {
+    /// See [`Which::Text`]: one for each name of the object that got the text as a member, or
+    /// else of the value whose place it took. None for a single change.
+    pub anchors: Box<[u64]>,
+    /// The names of the value whose place it took.
+    pub replaced: Option<Names>,
+}
+
+/// A run of bytes in a new text that came with one change. A text with many edits has very
+/// many of them, so they are small.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Part {
     /// Where it starts in the new text. It ends where the next one starts.
     pub start: u64,
     pub seq: u64,
     /// Where it starts in the text of that change.
     pub from: u64,
-    /// The value that the text of the change took the place of, if this is its beginning.
-    pub replaced: Option<Which>,
+    /// One for all parts of a text.
+    pub brought: Option<Arc<Brought>>,
 }
 
 impl Part {
     /// The text of a change as it brought it.
-    pub fn whole(seq: u64, replaced: Option<Which>) -> Self {
+    pub fn whole(seq: u64, replaced: Option<Names>) -> Self {
+        let brought = replaced.map(|names| Brought {
+            anchors: Box::default(),
+            replaced: Some(names),
+        });
         Self {
             start: 0,
             seq,
             from: 0,
-            replaced,
+            brought: brought.map(Arc::new),
         }
+    }
+
+    /// The same for a bulk change. `around` are the names of the object, or of the value.
+    pub fn of_bulk(seq: u64, around: &Names, replaced: Option<Names>) -> Self {
+        let anchors = some_of(around.iter(), NAMES_MAX);
+        let brought = Brought {
+            anchors: anchors.into_iter().map(|which| which.anchor()).collect(),
+            replaced,
+        };
+        Self {
+            brought: Some(Arc::new(brought)),
+            ..Self::whole(seq, None)
+        }
+    }
+
+    fn anchors(&self) -> &[u64] {
+        match &self.brought {
+            Some(brought) if !brought.anchors.is_empty() => &brought.anchors,
+            _ => &[0],
+        }
+    }
+
+    /// The names of the value whose place it took, if this is its beginning.
+    fn replaced(&self) -> Option<&Names> {
+        self.brought
+            .as_ref()?
+            .replaced
+            .as_ref()
+            .filter(|_| self.from == 0)
     }
 }
 
@@ -57,34 +146,54 @@ impl Part {
 pub(super) type Sourced = (Arc<[u8]>, Box<[Part]>);
 
 /// The value that starts at `at` in a text of these parts.
-pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Which> {
+pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Names> {
     let index = parts
         .partition_point(|part| part.start <= at)
         .checked_sub(1)?;
-    let part = parts[index];
+    let part = &parts[index];
     let inside = at - part.start;
-    Some(match part.replaced {
-        Some(which) if inside == 0 => which,
-        _ => Which::Text {
-            seq: part.seq,
-            at: part.from + inside,
-        },
-    })
+    let replaced = part.replaced().filter(|_| inside == 0);
+    let own = part.anchors().iter().map(|anchor| Which::Text {
+        seq: part.seq,
+        at: part.from + inside,
+        anchor: *anchor,
+    });
+    let older = replaced.into_iter().flat_map(|names| names.iter().copied());
+    let all: Vec<Which> = own.chain(older).collect();
+    Some(some_of(all.into_iter(), NAMES_MAX).into())
 }
 
-/// Where a value starts in a text of these parts, which has so many bytes.
+/// Where the value with this name starts in a text of these parts, which has so many bytes.
 pub(super) fn place_of(parts: &[Part], size: u64, which: Which) -> Option<u64> {
     let ends = parts.iter().skip(1).map(|next| next.start).chain([size]);
     parts.iter().zip(ends).find_map(|(part, end)| {
-        if part.replaced == Some(which) {
+        if part.replaced().is_some_and(|names| names.contains(&which)) {
             return Some(part.start);
         }
-        let Which::Text { seq, at } = which else {
+        let Which::Text { seq, at, anchor } = which else {
             return None;
         };
         let inside = at.checked_sub(part.from)?;
-        (part.seq == seq && inside < end - part.start).then_some(part.start + inside)
+        let is_it = part.seq == seq && part.anchors().contains(&anchor);
+        (is_it && inside < end - part.start).then_some(part.start + inside)
     })
+}
+
+/// An edit that is about to be joined, with what it brings from where.
+#[derive(Clone, Debug)]
+pub(super) struct Fresh {
+    pub splice: Splice,
+    pub parts: Box<[Part]>,
+}
+
+impl Fresh {
+    /// The text of one change.
+    pub fn whole(splice: Splice, part: Part) -> Self {
+        Self {
+            splice,
+            parts: [part].into(),
+        }
+    }
 }
 
 /// A text that is put together of others, with what came from where.
@@ -111,23 +220,26 @@ impl Pieced {
                 start: start + (part.start + cut - span.start),
                 seq: part.seq,
                 from: part.from + cut,
-                replaced: part.replaced.filter(|_| cut == 0),
+                brought: part.brought.clone(),
             });
         }
         self.text.extend_from_slice(&text[span.range()]);
     }
 }
 
-/// A new text in the place of a value or of a name.
-#[derive(Debug)]
+/// A new text in the place of a value or of a name, or members that a bulk change has added.
+#[derive(Clone, Debug)]
 pub(super) struct Put {
-    /// The bytes of the file that go. It is empty only for a line without a byte.
+    /// The bytes of the file that go. It is empty for a line without a byte, and for members
+    /// that were added: these stand behind the last one of the object, each with the comma
+    /// before it.
     pub span: Span,
     pub text: Arc<[u8]>,
     pub parts: Box<[Part]>,
     /// The last change that made it.
     pub seq: u64,
-    pub seen: Seen,
+    /// `None` for what a bulk change makes of the bytes that are there.
+    pub seen: Option<Seen>,
     /// The size of the file, when this lies in its last line and that has no line end.
     pub tail: Option<u64>,
 }
@@ -153,12 +265,25 @@ pub(super) struct Gone {
     pub before: Side,
     pub after: Side,
     pub seq: u64,
-    pub seen: Seen,
+    pub seen: Option<Seen>,
     pub tail: Option<u64>,
 }
 
-/// The place of the new records that follow one record, or that stand at the start.
+/// A record in which single changes stand on top of bulk changes. What those had made of it
+/// is in the sets.
 #[derive(Debug)]
+pub(super) struct Fixed {
+    /// With its name.
+    pub span: Span,
+    /// So it was with all bulk changes that have a lower number.
+    pub seq: u64,
+    /// Also with those over the containers in it. Otherwise only with those over the
+    /// container of the record, which leave it alone because it is too large.
+    pub is_deep: bool,
+}
+
+/// The place of the new records that follow one record, or that stand at the start.
+#[derive(Clone, Debug)]
 pub(super) struct Gap {
     /// The end of that record, or the start of the inside of the list.
     pub at: u64,
@@ -221,6 +346,11 @@ impl GapKey {
 }
 
 impl Gap {
+    /// Whether new lines of a file stand there, and no values.
+    fn is_line(&self) -> bool {
+        self.list.is_none() && self.lead.is_none()
+    }
+
     pub fn key(&self) -> GapKey {
         GapKey {
             at: self.at,
@@ -242,6 +372,18 @@ impl Placed for Put {
 }
 
 impl Placed for Gone {
+    type Key = u64;
+
+    fn key(&self) -> u64 {
+        self.span.start
+    }
+
+    fn end(&self) -> u64 {
+        self.span.end
+    }
+}
+
+impl Placed for Fixed {
     type Key = u64;
 
     fn key(&self) -> u64 {
@@ -311,6 +453,8 @@ pub(super) enum Difference {
         puts: Swap<Put>,
         gone: Swap<Gone>,
         slots: Vec<SlotSwap>,
+        fixed: Swap<Fixed>,
+        bulks: Swap<Bulk>,
     },
     /// All goes.
     Everything(State),
@@ -322,6 +466,8 @@ impl Default for Difference {
             puts: Swap::default(),
             gone: Swap::default(),
             slots: Vec::new(),
+            fixed: Swap::default(),
+            bulks: Swap::default(),
         }
     }
 }
@@ -332,20 +478,47 @@ impl Difference {
             puts: Swap::default(),
             gone: Swap::default(),
             slots: vec![slots],
+            fixed: Swap::default(),
+            bulks: Swap::default(),
+        }
+    }
+
+    /// The bulk changes that come or go.
+    pub fn bulks(&self) -> Vec<Arc<Bulk>> {
+        match self {
+            Self::Parts { bulks, .. } => bulks.out.iter().chain(&bulks.put).cloned().collect(),
+            Self::Everything(state) => state.bulks.to_vec(),
         }
     }
 }
 
 /// All that is pending.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct State {
     pub puts: Sorted<Put>,
     pub gone: Sorted<Gone>,
     pub groups: Sorted<Group>,
+    pub fixed: Sorted<Fixed>,
+    /// In the order of their numbers.
+    pub bulks: Arc<[Arc<Bulk>]>,
     /// How many slots all groups have.
     slots: usize,
     /// How many entries lie in a last line without a line end.
     tails: usize,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            puts: Sorted::default(),
+            gone: Sorted::default(),
+            groups: Sorted::default(),
+            fixed: Sorted::default(),
+            bulks: Arc::new([]),
+            slots: 0,
+            tails: 0,
+        }
+    }
 }
 
 impl std::fmt::Debug for State {
@@ -354,6 +527,8 @@ impl std::fmt::Debug for State {
             .field("puts", &self.puts.iter().collect::<Vec<_>>())
             .field("gone", &self.gone.iter().collect::<Vec<_>>())
             .field("groups", &self.groups.iter().collect::<Vec<_>>())
+            .field("fixed", &self.fixed.iter().collect::<Vec<_>>())
+            .field("bulks", &self.bulks)
             .finish_non_exhaustive()
     }
 }
@@ -366,12 +541,20 @@ pub(super) struct Piece {
     pub news: Vec<NewPart>,
     /// `None`: records go or come in it.
     pub put: Option<Arc<Put>>,
+    /// So many bytes at the start of the text of `put` are left out: the comma of a member
+    /// that was added to an object whose other ones are gone.
+    pub lead: usize,
+    /// What was seen around the records that go or come.
+    pub seen: Vec<Seen>,
 }
 
 /// A new record in the text of a [`Piece`].
 #[derive(Clone, Debug)]
 pub(super) struct NewPart {
     pub gap: GapKey,
+    pub list: List,
+    /// The record of the file that it follows.
+    pub after: Option<u64>,
     pub sequence: u64,
     pub new: Arc<New>,
     /// Counts from the start of the text.
@@ -393,6 +576,8 @@ impl State {
         self.puts.bytes()
             + self.gone.bytes()
             + self.groups.bytes()
+            + self.fixed.bytes()
+            + size_of_val(&*self.bulks) as u64
             + (self.slots * size_of::<Slot>()) as u64
     }
 
@@ -419,6 +604,90 @@ impl State {
         self.gone.get(record).is_some()
     }
 
+    /// Whether a bulk change over a container does nothing: the container is not there when
+    /// it is the turn of the change.
+    pub fn rests(&self, list: List, seq: u64) -> bool {
+        let Some(start) = list else {
+            return false;
+        };
+        let is_gone = |gone: &Gone| gone.seq < seq && gone.span.end > start;
+        self.gone.has_before(start + 1, start, is_gone)
+            || self.puts.is_over((start, u64::MAX), start)
+    }
+
+    /// Whether what a bulk change makes of a record is in the sets already.
+    pub fn is_fixed(&self, record: u64, seq: u64) -> bool {
+        let holds = |fixed: &Fixed| {
+            let is_in = fixed.span.start == record || fixed.is_deep && record < fixed.span.end;
+            fixed.seq > seq && is_in
+        };
+        !self.fixed.is_empty()
+            && (self.fixed.get(record).is_some_and(|fixed| holds(fixed))
+                || self.fixed.has_before(record, record, holds))
+    }
+
+    /// The size of a part of the file as it looks with all but the bulk changes.
+    pub fn size_of(&self, span: Span) -> u64 {
+        let pieces = self.pieces(span, u64::MAX);
+        let (out, put) = pieces.iter().fold((0, 0), |(out, put), piece| {
+            let Splice { span, text } = &piece.splice;
+            (out + span.len(), put + text.len() as u64)
+        });
+        span.len() - out + put
+    }
+
+    /// A state that has only what lies in `span`, and the same bulk changes. Of a record that
+    /// starts there, also that it is deleted.
+    pub fn cut(&self, span: Span) -> Self {
+        let empty = Self {
+            bulks: Arc::clone(&self.bulks),
+            ..Self::default()
+        };
+        let Difference::Parts {
+            puts, gone, fixed, ..
+        } = self.inside(span)
+        else {
+            return empty;
+        };
+        let groups: Vec<Arc<Group>> = self
+            .groups
+            .from(GapKey::from(span.start + 1))
+            .take_while(|group| group.gap.at < span.end)
+            .cloned()
+            .collect();
+        let tails = tails_in(&puts.out, |put| put.tail)
+            + tails_in(&gone.out, |gone| gone.tail)
+            + tails_in(&groups, |group| group.gap.tail);
+        Self {
+            puts: empty.puts.with(&[], &puts.out),
+            gone: empty.gone.with(&[], &gone.out),
+            fixed: empty.fixed.with(&[], &fixed.out),
+            slots: groups.iter().map(|group| group.slots.len()).sum(),
+            groups: empty.groups.with(&[], &groups),
+            bulks: empty.bulks,
+            tails,
+        }
+    }
+
+    /// Everything in this state, in the order of the file.
+    pub fn events(&self) -> impl Iterator<Item = Event> {
+        let mut puts = self.puts.iter().cloned().map(Event::Put).peekable();
+        let mut gone = self.gone.iter().cloned().map(Event::Gone).peekable();
+        let mut groups = self.groups.iter().cloned().map(Event::Group).peekable();
+        std::iter::from_fn(move || {
+            let at = |event: Option<&Event>| event.map_or((u64::MAX, 3), Event::place);
+            let (of_put, of_gone) = (at(puts.peek()), at(gone.peek()));
+            let of_group = at(groups.peek());
+            if of_group < of_gone.min(of_put) {
+                groups.next()
+            } else if of_gone <= of_put {
+                gone.next()
+            } else {
+                puts.next()
+            }
+        })
+    }
+
     /// Everything that lies in `span`, as splices in the order of the file. Something that
     /// begins at `limit` or behind it is left out.
     ///
@@ -441,57 +710,28 @@ impl State {
             .groups
             .from(GapKey::from(span.start + 1))
             .take_while(|group| is_before(group.gap.at))
-            .filter(|group| group.is_shown())
             .peekable();
         let mut pieces = Vec::new();
-        let mut run: Option<Run<'_>> = None;
-        // What lies in a deleted record goes with it.
-        let mut deleted_to = 0;
+        let mut runs = Runs::default();
         loop {
             let at = |offset: Option<u64>| offset.unwrap_or(u64::MAX);
             let of_group = at(groups.peek().map(|group| group.gap.at));
             let of_gone = at(gone.peek().map(|gone| gone.span.start));
             let of_put = at(puts.peek().map(|put| put.span.start));
             // At one place the new records come first: they stand at the start of the list.
-            if of_group <= of_gone.min(of_put)
-                && let Some(group) = groups.next()
-            {
-                if group.gap.at < deleted_to {
-                    continue;
-                }
-                match &mut run {
-                    Some(run) if run.holds(group) => run.news.push(group),
-                    _ => pieces.extend(run.replace(Run::new(group)).map(Run::piece)),
-                }
-            } else if of_gone <= of_put
-                && let Some(gone) = gone.next()
-            {
-                if gone.span.start < deleted_to {
-                    continue;
-                }
-                deleted_to = gone.span.end;
-                match &mut run {
-                    Some(run) if run.after == Side::Record(gone.span.start) => run.go_on(gone),
-                    _ => pieces.extend(run.replace(Run::of_gone(gone)).map(Run::piece)),
-                }
-            } else if let Some(put) = puts.next() {
-                if put.span.start < deleted_to {
-                    continue;
-                }
-                pieces.extend(run.take().map(Run::piece));
-                pieces.push(Piece {
-                    splice: Splice {
-                        span: put.span,
-                        text: Arc::clone(&put.text),
-                    },
-                    news: Vec::new(),
-                    put: Some(Arc::clone(put)),
-                });
+            let next = if of_group <= of_gone.min(of_put) {
+                groups.next().map(|group| Event::Group(Arc::clone(group)))
+            } else if of_gone <= of_put {
+                gone.next().map(|gone| Event::Gone(Arc::clone(gone)))
             } else {
+                puts.next().map(|put| Event::Put(Arc::clone(put)))
+            };
+            let Some(next) = next else {
                 break;
-            }
+            };
+            runs.push(next, &mut pieces);
         }
-        pieces.extend(run.map(Run::piece));
+        runs.finish(&mut pieces);
         pieces
     }
 
@@ -517,31 +757,62 @@ impl State {
 
     /// The other state of a step. `is_back` undoes it.
     pub fn with(&self, difference: &Difference, is_back: bool) -> Self {
-        let (puts, gone, slots) = match difference {
-            Difference::Parts { puts, gone, slots } => (puts, gone, slots),
+        let (puts, gone, slots, fixed, bulks) = match difference {
+            Difference::Parts {
+                puts,
+                gone,
+                slots,
+                fixed,
+                bulks,
+            } => (puts, gone, slots, fixed, bulks),
             Difference::Everything(state) if is_back => return state.clone(),
             Difference::Everything(_) => return Self::default(),
         };
         let mut tails = self.tails;
-        let mut groups = self.groups.clone();
         let mut slot_count = self.slots;
+        // Each group is taken out and put in once, however many of its slots change.
+        let mut groups: BTreeMap<GapKey, (Arc<Gap>, Vec<Slot>)> = BTreeMap::new();
         for swap in slots {
-            let key = swap.gap.key();
-            let old = groups.get(key).cloned();
+            let (_, slots) = groups.entry(swap.gap.key()).or_insert_with_key(|key| {
+                let old = self.groups.get(*key);
+                (
+                    Arc::clone(old.map_or(&swap.gap, |old| &old.gap)),
+                    old.map_or(Vec::new(), |old| old.slots.to_vec()),
+                )
+            });
             let (out, put) = turned(&swap.out, &swap.put, is_back);
-            let mut slots = old.as_ref().map_or(Vec::new(), |old| old.slots.to_vec());
             slots.splice(swap.at..swap.at + out.len(), put.iter().cloned());
             slot_count = slot_count + put.len() - out.len();
-            let new = (!slots.is_empty()).then(|| {
+        }
+        let old_groups: Vec<_> = groups
+            .keys()
+            .filter_map(|key| self.groups.get(*key).cloned())
+            .collect();
+        let new_groups: Vec<_> = groups
+            .into_values()
+            .filter(|(_, slots)| !slots.is_empty())
+            .map(|(gap, slots)| {
                 Arc::new(Group {
-                    gap: Arc::clone(old.as_ref().map_or(&swap.gap, |old| &old.gap)),
+                    gap,
                     slots: slots.into(),
                 })
-            });
-            tails += tails_in(new.as_slice(), |group| group.gap.tail);
-            tails -= tails_in(old.as_slice(), |group| group.gap.tail);
-            groups = groups.with(old.as_slice(), new.as_slice());
-        }
+            })
+            .collect();
+        tails += tails_in(&new_groups, |group| group.gap.tail);
+        tails -= tails_in(&old_groups, |group| group.gap.tail);
+        let (fixed_out, fixed_put) = turned(&fixed.out, &fixed.put, is_back);
+        let (bulks_out, bulks_put) = turned(&bulks.out, &bulks.put, is_back);
+        tails += tails_in(bulks_put, |bulk| bulk.tail);
+        tails -= tails_in(bulks_out, |bulk| bulk.tail);
+        let bulks = if bulks_out.is_empty() && bulks_put.is_empty() {
+            Arc::clone(&self.bulks)
+        } else {
+            let stays = |bulk: &&Arc<Bulk>| bulks_out.iter().all(|out| out.seq != bulk.seq);
+            let mut bulks: Vec<_> = self.bulks.iter().filter(stays).cloned().collect();
+            bulks.extend_from_slice(bulks_put);
+            bulks.sort_by_key(|bulk| bulk.seq);
+            bulks.into()
+        };
         let (puts_out, puts_put) = turned(&puts.out, &puts.put, is_back);
         let (gone_out, gone_put) = turned(&gone.out, &gone.put, is_back);
         tails += tails_in(puts_put, |put| put.tail) + tails_in(gone_put, |gone| gone.tail);
@@ -549,7 +820,9 @@ impl State {
         Self {
             puts: self.puts.with(puts_out, puts_put),
             gone: self.gone.with(gone_out, gone_put),
-            groups,
+            groups: self.groups.with(&old_groups, &new_groups),
+            fixed: self.fixed.with(fixed_out, fixed_put),
+            bulks,
             slots: slot_count,
             tails,
         }
@@ -558,30 +831,45 @@ impl State {
     /// Everything inside of `span`, to be taken out. The slots of the new records stay. So do
     /// texts that are put in at one of its ends: they are beside it.
     pub fn inside(&self, span: Span) -> Difference {
-        self.taken_by(&Hull {
+        let mut all = self.taken_by(&Hull {
             span,
             takes_start: false,
             takes_end: false,
-        })
+        });
+        if let Difference::Parts { fixed, .. } = &mut all {
+            fixed.out = self.fixed_in(span).cloned().collect();
+        }
+        all
     }
 
-    /// Everything that a new text swallows.
+    fn fixed_in(&self, span: Span) -> impl Iterator<Item = &Arc<Fixed>> {
+        self.fixed
+            .from(span.start)
+            .take_while(move |fixed| fixed.span.start <= span.end)
+            .filter(move |fixed| fixed.span.end <= span.end)
+    }
+
+    /// Everything that a new text swallows. When it takes the place of a whole record, what
+    /// was fixed for the record stays so.
     pub fn taken_by(&self, hull: &Hull) -> Difference {
         let span = hull.span;
-        let is_taken = |put: Span| {
-            span_holds(span, put)
-                || put.is_empty()
-                    && (hull.takes_start && put.start == span.start
-                        || hull.takes_end && put.start == span.end)
-        };
         let puts = self.puts.from((span.start, span.start));
         let gone = self.gone.from(span.start);
         let groups = self.groups.from(GapKey::from(span.start + 1));
         Difference::Parts {
+            fixed: Swap {
+                out: self
+                    .fixed_in(span)
+                    .filter(|fixed| fixed.span != span)
+                    .cloned()
+                    .collect(),
+                put: Box::default(),
+            },
+            bulks: Swap::default(),
             puts: Swap {
                 out: puts
                     .take_while(|put| put.span.start <= span.end)
-                    .filter(|put| is_taken(put.span))
+                    .filter(|put| hull.takes(put.span))
                     .cloned()
                     .collect(),
                 put: Box::default(),
@@ -637,25 +925,165 @@ pub(super) fn span_holds(value: Span, put: Span) -> bool {
     }
 }
 
+/// Something that is pending, at its place in the file.
+#[derive(Clone, Debug)]
+pub(super) enum Event {
+    Put(Arc<Put>),
+    /// What a bulk change puts there.
+    Text(Splice),
+    Gone(Arc<Gone>),
+    Group(Arc<Group>),
+}
+
+impl Event {
+    /// Where it comes among the others. New records at the start of a list come before its
+    /// first record, and those behind a record without a byte after it.
+    pub fn place(&self) -> (u64, u8) {
+        match self {
+            Self::Put(put) => (put.span.start, 1),
+            Self::Text(splice) => (splice.span.start, 1),
+            Self::Gone(gone) => (gone.span.start, 1),
+            Self::Group(group) => (group.gap.at, if group.gap.after.is_some() { 2 } else { 0 }),
+        }
+    }
+}
+
+/// Makes splices of what is pending, in the order of the file: which commas go and come with
+/// records is known only when their neighbours are.
+#[derive(Default)]
+pub(super) struct Runs {
+    run: Option<Run>,
+    /// The last record that is deleted. What lies in it goes with it.
+    deleted: Option<Span>,
+}
+
+impl Runs {
+    /// Whether something that starts there lies in a deleted record.
+    fn is_deleted(&self, at: u64) -> bool {
+        self.deleted.is_some_and(|deleted| at < deleted.end)
+    }
+
+    /// The same for a new text. It can stand in a line without a byte.
+    fn is_put_deleted(&self, put: Span) -> bool {
+        self.is_deleted(put.start) || self.deleted == Some(put)
+    }
+
+    /// Takes in the next one, and gives what is settled by it.
+    pub fn push(&mut self, event: Event, pieces: &mut Vec<Piece>) {
+        match event {
+            Event::Group(group) => {
+                if self.is_deleted(group.gap.at) || !group.is_shown() {
+                    return;
+                }
+                match &mut self.run {
+                    Some(run) if run.holds(&group) => run.news.push(group),
+                    _ => pieces.extend(self.run.replace(Run::new(group)).map(Run::piece)),
+                }
+            }
+            Event::Gone(gone) => {
+                if self.is_deleted(gone.span.start) {
+                    return;
+                }
+                self.deleted = Some(gone.span);
+                match &mut self.run {
+                    Some(run) if run.after == Side::Record(gone.span.start) => run.go_on(&gone),
+                    _ => pieces.extend(self.run.replace(Run::of_gone(&gone)).map(Run::piece)),
+                }
+            }
+            Event::Put(put) => {
+                if self.is_put_deleted(put.span) {
+                    return;
+                }
+                let lead = self.end_run(put.span, pieces, &put.text).unwrap_or(0);
+                let text = match lead {
+                    0 => Arc::clone(&put.text),
+                    lead => put.text[lead..].into(),
+                };
+                pieces.push(Piece {
+                    splice: Splice {
+                        span: put.span,
+                        text,
+                    },
+                    news: Vec::new(),
+                    put: Some(put),
+                    lead,
+                    seen: Vec::new(),
+                });
+            }
+            Event::Text(mut splice) => {
+                if self.is_put_deleted(splice.span) {
+                    return;
+                }
+                if let Some(lead) = self.end_run(splice.span, pieces, &splice.text) {
+                    splice.text = splice.text[lead..].into();
+                }
+                pieces.push(Piece {
+                    splice,
+                    news: Vec::new(),
+                    put: None,
+                    lead: 0,
+                    seen: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// Ends the run before a new text at `span`. When all members of an object are gone and
+    /// the text adds one, the comma before it goes with them: the answer is its length.
+    fn end_run(&mut self, span: Span, pieces: &mut Vec<Piece>, text: &[u8]) -> Option<usize> {
+        let mut run = self.run.take()?;
+        let lead = match (run.gone, run.before, run.after) {
+            (Some(gone), Side::Bracket(_), Side::Bracket(end))
+                if span.is_empty() && (gone.end..=end).contains(&span.start) =>
+            {
+                comma_before(text)
+            }
+            _ => None,
+        };
+        if lead.is_some() {
+            // The white space at both brackets stays.
+            run.after = Side::Record(span.start);
+        }
+        pieces.push(run.piece());
+        lead
+    }
+
+    pub fn finish(self, pieces: &mut Vec<Piece>) {
+        pieces.extend(self.run.map(Run::piece));
+    }
+}
+
+/// The size of the comma that a text begins with, and of the white space around it.
+fn comma_before(text: &[u8]) -> Option<usize> {
+    let spaces = |from: usize| {
+        let rest = text[from..].iter();
+        from + rest.take_while(|byte| is_space(**byte)).count()
+    };
+    let comma = spaces(0);
+    (text.get(comma) == Some(&b',')).then(|| spaces(comma + 1))
+}
+
 /// Records side by side that go, and the new ones between and beside them.
-struct Run<'s> {
+struct Run {
     /// The first and the last one that go.
     gone: Option<Span>,
-    news: Vec<&'s Arc<Group>>,
+    news: Vec<Arc<Group>>,
     /// The place, when none goes.
     at: u64,
     before: Side,
     after: Side,
+    seen: Vec<Seen>,
 }
 
-impl<'s> Run<'s> {
-    fn new(group: &'s Arc<Group>) -> Self {
+impl Run {
+    fn new(group: Arc<Group>) -> Self {
         Self {
             gone: None,
-            news: vec![group],
             at: group.gap.at,
             before: group.gap.before,
             after: group.gap.behind,
+            seen: Vec::new(),
+            news: vec![group],
         }
     }
 
@@ -666,6 +1094,7 @@ impl<'s> Run<'s> {
             at: gone.span.start,
             before: gone.before,
             after: gone.after,
+            seen: gone.seen.iter().cloned().collect(),
         }
     }
 
@@ -679,11 +1108,24 @@ impl<'s> Run<'s> {
         let start = self.gone.map_or(gone.span.start, |first| first.start);
         self.gone = Some(Span::new(start, gone.span.end));
         self.after = gone.after;
+        self.seen.extend(gone.seen.clone());
     }
 
-    fn piece(self) -> Piece {
+    fn piece(mut self) -> Piece {
+        let of_news = self.news.iter().map(|group| group.gap.seen.clone());
+        self.seen.extend(of_news);
         let mut news = NewText::default();
+        let is_lines = self.news.first().is_some_and(|group| group.gap.is_line());
         let span = match (self.gone, self.before, self.after) {
+            // Each new line brings its own line end, and those that go take theirs along.
+            (Some(gone), _, Side::Record(next)) if is_lines => {
+                news.add(&self.news, Commas::Behind);
+                Span::new(gone.start, next)
+            }
+            (Some(gone), ..) if is_lines => {
+                news.add(&self.news, Commas::BehindButLast);
+                gone
+            }
             (Some(gone), ..) if !self.news.is_empty() => {
                 news.add(&self.news, Commas::Between);
                 gone
@@ -720,6 +1162,8 @@ impl<'s> Run<'s> {
             },
             news: news.parts,
             put: None,
+            lead: 0,
+            seen: self.seen,
         }
     }
 }
@@ -730,6 +1174,7 @@ enum Commas {
     Before,
     Between,
     Behind,
+    BehindButLast,
 }
 
 /// New records as one text.
@@ -740,10 +1185,12 @@ struct NewText {
 }
 
 impl NewText {
-    fn add(&mut self, groups: &[&Arc<Group>], commas: Commas) {
+    fn add(&mut self, groups: &[Arc<Group>], commas: Commas) {
+        let mut behind: &[u8] = &[];
         for group in groups {
             for (sequence, new) in group.shown() {
                 let is_first = self.parts.is_empty();
+                self.text.extend_from_slice(std::mem::take(&mut behind));
                 if commas == Commas::Before || commas == Commas::Between && !is_first {
                     self.text.extend_from_slice(&group.gap.comma);
                 }
@@ -751,12 +1198,16 @@ impl NewText {
                 self.text.extend_from_slice(&new.text);
                 self.parts.push(NewPart {
                     gap: group.gap.key(),
+                    list: group.gap.list,
+                    after: group.gap.after,
                     sequence,
                     new: Arc::clone(new),
                     span: Span::new(start, self.text.len() as u64),
                 });
-                if commas == Commas::Behind {
-                    self.text.extend_from_slice(&group.gap.comma);
+                match commas {
+                    Commas::Behind => self.text.extend_from_slice(&group.gap.comma),
+                    Commas::BehindButLast => behind = &group.gap.comma,
+                    Commas::Before | Commas::Between => {}
                 }
             }
         }
@@ -773,13 +1224,31 @@ pub(super) struct Hull {
     pub takes_end: bool,
 }
 
+impl Hull {
+    /// Whether a new text that was there goes.
+    pub fn takes(&self, put: Span) -> bool {
+        span_holds(self.span, put)
+            || put.is_empty()
+                && (self.takes_start && put.start == self.span.start
+                    || self.takes_end && put.start == self.span.end)
+    }
+}
+
 /// Edits of a text with its pieces, as they are in the file.
 #[derive(Debug, Default)]
 pub(super) struct Joined {
     /// In order. Each takes the place of everything inside of its span.
-    pub puts: Vec<(Hull, Sourced)>,
+    pub puts: Vec<Swallowing>,
     /// Edits of new records, in the bytes of their own texts.
-    pub news: Vec<(NewPart, Vec<Splice>)>,
+    pub news: Vec<(NewPart, Vec<Fresh>)>,
+}
+
+/// A new text, and what it takes the place of.
+#[derive(Debug)]
+pub(super) struct Swallowing {
+    pub hull: Hull,
+    pub text: Arc<[u8]>,
+    pub parts: Box<[Part]>,
 }
 
 /// A piece, and where its text lies in the text as it looks now.
@@ -811,24 +1280,15 @@ impl Shown<'_> {
 
 /// Joins edits with what is there. `pieces` are those of the part of the file at `base`,
 /// and the edits count in the text that these make of it. They are in order and do not
-/// overlap. All of them put in the text of one change, which is `brought`.
-pub(super) fn joined(base: Span, pieces: &[Piece], edits: &[Splice], brought: Part) -> Joined {
-    let mut size = 0;
-    let mut at = base.start;
-    let shown: Vec<Shown<'_>> = pieces
-        .iter()
-        .map(|piece| {
-            let Splice { span, text } = &piece.splice;
-            let start = size + span.start - at;
-            size = start + text.len() as u64;
-            at = span.end;
-            let text = Span::new(start, size);
-            Shown { piece, text }
-        })
+/// overlap.
+pub(super) fn joined(base: Span, pieces: &[Piece], edits: &[Fresh]) -> Joined {
+    let shown: Vec<Shown<'_>> = shown_in(base, pieces)
+        .map(|(piece, text)| Shown { piece, text })
         .collect();
     let mut all = Joined::default();
     let mut edits = edits;
     while let Some(first) = edits.first() {
+        let first = &first.splice;
         // Edits that meet the same piece belong together, and so do pieces that meet the
         // same edit.
         let from = shown.partition_point(|one| {
@@ -838,16 +1298,19 @@ pub(super) fn joined(base: Span, pieces: &[Piece], edits: &[Splice], brought: Pa
         let mut to = from;
         let mut count = 0;
         while let Some(edit) = edits.get(count)
-            && (count == 0 || to > from && shown[to - 1].is_met_by(edit.span))
+            && (count == 0 || to > from && shown[to - 1].is_met_by(edit.splice.span))
         {
-            while shown.get(to).is_some_and(|one| one.is_met_by(edit.span)) {
+            while shown
+                .get(to)
+                .is_some_and(|one| one.is_met_by(edit.splice.span))
+            {
                 to += 1;
             }
             count += 1;
         }
         let (together, rest) = edits.split_at(count);
         edits = rest;
-        join_some(base, &shown, from..to, (together, brought), &mut all);
+        join_some(base, &shown, from..to, together, &mut all);
     }
     all
 }
@@ -856,12 +1319,14 @@ fn join_some(
     base: Span,
     shown: &[Shown<'_>],
     met: std::ops::Range<usize>,
-    (edits, brought): (&[Splice], Part),
+    edits: &[Fresh],
     all: &mut Joined,
 ) {
     let (Some(first), Some(last)) = (edits.first(), edits.last()) else {
         return;
     };
+    let parts_of_first = &first.parts;
+    let (first, last) = (&first.splice, &last.splice);
     // Where a place between the pieces lies in the file.
     let in_file = |at: u64, before: usize| match before.checked_sub(1) {
         None => base.start + at,
@@ -878,20 +1343,22 @@ fn join_some(
             takes_start: false,
             takes_end: false,
         };
-        all.puts
-            .push((hull, (Arc::clone(&first.text), [brought].into())));
+        all.puts.push(Swallowing {
+            hull,
+            text: Arc::clone(&first.text),
+            parts: parts_of_first.clone(),
+        });
         return;
     };
     if let [one] = pieces {
-        let new_of = |edit: &Splice| one.new_around(edit.span);
+        let new_of = |edit: &Fresh| one.new_around(edit.splice.span);
         if edits.iter().all(|edit| new_of(edit).is_some()) {
             for edit in edits {
                 let Some(new) = new_of(edit) else { return };
                 let start = one.text.start + new.span.start;
-                let inside = Splice {
-                    span: Span::new(edit.span.start - start, edit.span.end - start),
-                    text: Arc::clone(&edit.text),
-                };
+                let mut inside = edit.clone();
+                let span = &mut inside.splice.span;
+                *span = Span::new(span.start - start, span.end - start);
                 match all.news.last_mut() {
                     Some((last, edits)) if last.sequence == new.sequence => edits.push(inside),
                     _ => all.news.push((new.clone(), vec![inside])),
@@ -916,7 +1383,7 @@ fn join_some(
         },
     );
     let (text, parts) = if first.span == Span::new(start, end) {
-        (Arc::clone(&first.text), [brought].into())
+        (Arc::clone(&first.text), parts_of_first.clone())
     } else {
         let mut all = Pieced::default();
         let stays = |part: Span, all: &mut Pieced| {
@@ -927,16 +1394,25 @@ fn join_some(
                     let inside = Span::new(start - one.text.start, end - one.text.start);
                     // Commas come with no change, and no number of one is 0.
                     let of_run = [Part::whole(0, None)];
-                    let parts = one.piece.put.as_ref().map_or(&of_run[..], |put| &put.parts);
-                    all.add(&one.piece.splice.text, parts, inside);
+                    let Some(put) = &one.piece.put else {
+                        all.add(&one.piece.splice.text, &of_run, inside);
+                        continue;
+                    };
+                    let lead = one.piece.lead as u64;
+                    all.add(&put.text, &put.parts, inside.moved(lead));
                 }
             }
         };
+        // A comma that is left out as long as the others are gone goes on being there.
+        let lead = first_met.piece.lead;
+        if let Some(put) = &first_met.piece.put {
+            all.add(&put.text, &put.parts, Span::new(0, lead as u64));
+        }
         let mut at = start;
-        for edit in edits {
-            stays(Span::new(at, edit.span.start), &mut all);
-            all.add(&edit.text, &[brought], Span::new(0, edit.text.len() as u64));
-            at = edit.span.end;
+        for Fresh { splice, parts } in edits {
+            stays(Span::new(at, splice.span.start), &mut all);
+            all.add(&splice.text, parts, whole_of(&splice.text));
+            at = splice.span.end;
         }
         stays(Span::new(at, end), &mut all);
         (all.text.into(), all.parts.into())
@@ -946,17 +1422,81 @@ fn join_some(
         takes_start: first_met.piece.splice.span == Span::new(span.start, span.start),
         takes_end: last_met.piece.splice.span == Span::new(span.end, span.end),
     };
-    all.puts.push((hull, (text, parts)));
+    all.puts.push(Swallowing { hull, text, parts });
+}
+
+fn whole_of(text: &[u8]) -> Span {
+    Span::new(0, text.len() as u64)
+}
+
+/// The text that pieces make of a part of the file, for many questions about it.
+pub(super) struct Mapped<'p> {
+    base: Span,
+    all: Vec<(&'p Piece, Span)>,
+}
+
+impl<'p> Mapped<'p> {
+    pub fn new(base: Span, pieces: &'p [Piece]) -> Self {
+        Self {
+            base,
+            all: shown_in(base, pieces).collect(),
+        }
+    }
+
+    /// Where a place of the text is in the file, or the piece that has it, with the place of
+    /// its text.
+    pub fn place(&self, at: u64) -> Result<u64, (&'p Piece, Span)> {
+        let after = self.all.partition_point(|(_, text)| text.start <= at);
+        match after.checked_sub(1).map(|index| self.all[index]) {
+            Some((piece, text)) if text.contains(at) => Err((piece, text)),
+            Some((piece, text)) => Ok(piece.splice.span.end + (at - text.end)),
+            None => Ok(self.base.start + at),
+        }
+    }
+
+    /// Where a value of the file ends whose last byte stands before `end`.
+    pub fn end(&self, end: u64) -> u64 {
+        let after = self.all.partition_point(|(_, text)| text.start < end);
+        match after.checked_sub(1).map(|index| self.all[index]) {
+            Some((piece, text)) => piece.splice.span.end + end.saturating_sub(text.end),
+            None => self.base.start + end,
+        }
+    }
+
+    /// The value that starts at `at`.
+    pub fn which(&self, at: u64) -> Option<Names> {
+        let (piece, text) = match self.place(at) {
+            Ok(place) => return Some([Which::File(place)].into()),
+            Err(found) => found,
+        };
+        let inside = at - text.start;
+        if let Some(put) = &piece.put {
+            return which_at(&put.parts, inside + piece.lead as u64);
+        }
+        let new = piece.news.iter().find(|new| new.span.contains(inside))?;
+        which_at(&new.new.parts, inside - new.span.start)
+    }
+}
+
+/// The pieces with their places in the text that they make of the part of the file at `base`.
+pub(super) fn shown_in(base: Span, pieces: &[Piece]) -> impl Iterator<Item = (&Piece, Span)> {
+    let (mut now, mut file) = (0, base.start);
+    pieces.iter().map(move |piece| {
+        let start = now + piece.splice.span.start - file;
+        now = start + piece.splice.text.len() as u64;
+        file = piece.splice.span.end;
+        (piece, Span::new(start, now))
+    })
 }
 
 /// The text of a new record after edits that count in it. See [`joined`].
-pub(super) fn edited(new: &New, edits: &[Splice], brought: Part) -> Sourced {
+pub(super) fn edited(new: &New, edits: &[Fresh]) -> Sourced {
     let mut all = Pieced::default();
     let mut at = 0;
-    for edit in edits {
-        all.add(&new.text, &new.parts, Span::new(at, edit.span.start));
-        all.add(&edit.text, &[brought], Span::new(0, edit.text.len() as u64));
-        at = edit.span.end;
+    for Fresh { splice, parts } in edits {
+        all.add(&new.text, &new.parts, Span::new(at, splice.span.start));
+        all.add(&splice.text, parts, whole_of(&splice.text));
+        at = splice.span.end;
     }
     all.add(&new.text, &new.parts, Span::new(at, new.text.len() as u64));
     (all.text.into(), all.parts.into())
@@ -966,20 +1506,13 @@ pub(super) fn edited(new: &New, edits: &[Splice], brought: Part) -> Sourced {
 mod tests {
     use super::*;
 
-    fn seen() -> Seen {
-        Seen {
-            span: Span::default(),
-            hash: [0; 32],
-        }
-    }
-
-    fn put(span: Span, text: &Arc<[u8]>, parts: &[Part]) -> Arc<Put> {
+    fn put(one: &Swallowing) -> Arc<Put> {
         Arc::new(Put {
-            span,
-            text: Arc::clone(text),
-            parts: parts.into(),
+            span: one.hull.span,
+            text: Arc::clone(&one.text),
+            parts: one.parts.clone(),
             seq: 1,
-            seen: seen(),
+            seen: None,
             tail: None,
         })
     }
@@ -1011,8 +1544,8 @@ mod tests {
             let start = next(file.len() as u64 + 1);
             let base = Span::new(start, start + next(file.len() as u64 - start + 1));
             // Each byte with its origin.
-            let of_file: Vec<(u8, Which)> = (base.start..base.end)
-                .map(|at| (file[at as usize], Which::File(at)))
+            let of_file: Vec<(u8, Vec<Which>)> = (base.start..base.end)
+                .map(|at| (file[at as usize], vec![Which::File(at)]))
                 .collect();
             let mut plain = of_file.clone();
             let mut state = State::default();
@@ -1040,22 +1573,38 @@ mod tests {
                 let first = Which::Text {
                     seq: 100 + step,
                     at: 0,
+                    anchor: 7,
                 };
-                let brought = Part::whole(step + 1, Some(first));
-                let joined = joined(base, &pieces, &edits, brought);
+                // As a bulk change does it, whose texts are told apart by their anchors.
+                let brought = |edit: &Splice| Part {
+                    brought: Some(Arc::new(Brought {
+                        anchors: [edit.span.start].into(),
+                        replaced: Some([first].into()),
+                    })),
+                    ..Part::whole(step + 1, None)
+                };
+                let fresh = edits
+                    .iter()
+                    .map(|edit| Fresh::whole(edit.clone(), brought(edit)));
+                let fresh: Vec<Fresh> = fresh.collect();
+                let joined = joined(base, &pieces, &fresh);
                 assert!(joined.news.is_empty());
                 met += usize::from(!pieces.is_empty() && joined.puts.len() < edits.len());
-                for (hull, (text, parts)) in &joined.puts {
-                    let Difference::Parts { puts, .. } = state.taken_by(hull) else {
+                for one in &joined.puts {
+                    let Difference::Parts { puts, .. } = state.taken_by(&one.hull) else {
                         panic!("a part of it goes");
                     };
-                    state.puts = state.puts.with(&puts.out, &[put(hull.span, text, parts)]);
+                    state.puts = state.puts.with(&puts.out, &[put(one)]);
                 }
                 let brought_by = |splice: &Splice| {
                     let bytes = (0..).zip(&*splice.text);
                     let bytes = bytes.map(|(at, byte)| {
-                        let own = Which::Text { seq: step + 1, at };
-                        (*byte, if at == 0 { first } else { own })
+                        let own = Which::Text {
+                            seq: step + 1,
+                            at,
+                            anchor: splice.span.start,
+                        };
+                        (*byte, if at == 0 { vec![own, first] } else { vec![own] })
                     });
                     (splice.span, bytes.collect())
                 };
@@ -1072,11 +1621,11 @@ mod tests {
                     let parts = &piece.put.as_ref().expect("no record goes or comes").parts;
                     let size = text.len() as u64;
                     let bytes = (0..size).map(|at| {
-                        let which = which_at(parts, at).expect("a part holds it");
+                        let names = which_at(parts, at).expect("a part holds it");
                         // The same text can be there more than once, and then it is the first.
-                        let place = place_of(parts, size, which).expect("it is there");
-                        assert_eq!(which_at(parts, place), Some(which));
-                        (text[at as usize], which)
+                        let place = place_of(parts, size, names[0]).expect("it is there");
+                        assert_eq!(which_at(parts, place).as_ref(), Some(&names));
+                        (text[at as usize], names.to_vec())
                     });
                     let span = Span::new(span.start - start, span.end - start);
                     (span, bytes.collect())
@@ -1086,5 +1635,31 @@ mod tests {
             }
         }
         assert!(met > 400, "edits meet each other too seldom: {met}");
+    }
+
+    /// However many bulk changes have put a text in place of one value, it has so many names:
+    /// the newest, and that of its own beginning.
+    #[test]
+    fn a_value_has_so_many_names() {
+        let own: Names = [Which::File(7)].into();
+        let mut names = Arc::clone(&own);
+        for seq in 1..=1_000 {
+            let part = Part::of_bulk(seq, &own, Some(Arc::clone(&names)));
+            names = which_at(&[part], 0).expect("a value");
+            let count = usize::try_from(seq).expect("it is small") + 1;
+            assert_eq!(names.len(), count.min(NAMES_MAX));
+            assert_eq!(names.last(), Some(&Which::File(7)));
+            assert!(matches!(names[0], Which::Text { seq: newest, .. } if newest == seq));
+        }
+        // What is brought into it has a name for each of these, up to its own limit.
+        let part = Part::of_bulk(2_000, &names, None);
+        let inside = which_at(&[part], 3).expect("a value");
+        assert_eq!(inside.len(), NAMES_MAX);
+        let last = Which::Text {
+            seq: 2_000,
+            at: 3,
+            anchor: Which::File(7).anchor(),
+        };
+        assert_eq!(inside.last(), Some(&last));
     }
 }

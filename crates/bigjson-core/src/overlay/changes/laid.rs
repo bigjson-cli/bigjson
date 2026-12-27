@@ -3,8 +3,12 @@
 //! What is pending is kept by its place in the file, and nobody writes down to which record
 //! it belongs: the same change belongs to a record in each container around it. So a chunk is
 //! asked which of its records hold one of those places.
+//!
+//! What a bulk change makes of a record is worked out here, each time that somebody asks. Only
+//! when a record around the container is in the set of one, all that lies in that record is
+//! worked out once and kept: see [`Over::unit`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::cancel::Cancel;
@@ -13,10 +17,12 @@ use crate::container::{
 };
 use crate::error::Error;
 use crate::limits::{CURRENT_SPLICES_MAX, DRAW_CHECK_MAX_BYTES, TESTED_RECORD_MAX_BYTES};
-use crate::overlay::changes::Place;
+use crate::overlay::changes::bulk::{Bulk, Stands, positions, record_around};
 use crate::overlay::changes::join::{Difference, Group, List, Slot, State, span_holds};
 use crate::overlay::changes::read::{end_of, paths_to};
+use crate::overlay::changes::settle::{Of, Outcome, Settling};
 use crate::overlay::changes::single::list_of;
+use crate::overlay::changes::{Overlay, Place, steps};
 use crate::overlay::{Current, Differs, Inserted, Laid, Look, Mark, Marks, Now, Splice};
 use crate::record::RecordId;
 use crate::scan::decode_string;
@@ -69,6 +75,9 @@ impl Touch {
 fn span_of(record: &Record) -> Option<Span> {
     record.text_end.map(|end| Span::new(record.start, end))
 }
+
+/// Gets a record, its place in the chunk, and its text in the file if that was read.
+type EachOf<'e> = dyn FnMut(&Of, u64, Option<&[u8]>) -> Result<(), Error> + 'e;
 
 /// The records of a container that hold a place, for one chunk after the other.
 struct Holders {
@@ -208,6 +217,36 @@ impl Holders {
         Ok(Some(bits))
     }
 
+    /// Calls `each` for every record of the chunk with its text in the file.
+    fn records_of(
+        &self,
+        chunk: &Chunk,
+        cancel: &Cancel,
+        each: &mut EachOf<'_>,
+    ) -> Result<(), Error> {
+        let alone = Mutex::new(());
+        let how = Walk {
+            cancel,
+            alone: &alone,
+            long: &LongRecords::default(),
+        };
+        self.container.walk(chunk, how, &mut |walked| {
+            let stands = Stands::InChunk(chunk.span.start, walked.position);
+            let of = Of::record(self.list, &walked.record);
+            // The end of a record that is still being indexed is that of the file.
+            let size = self.container.bytes().size();
+            let of = of.unwrap_or(Of {
+                list: self.list,
+                start: walked.record.start,
+                text: Span::new(walked.record.text_start, size),
+                stands,
+            });
+            let position = u64::from(walked.position);
+            each(&Of { stands, ..of }, position, walked.text)
+        })?;
+        Ok(())
+    }
+
     /// All records of the chunk.
     fn all(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Bits>, Error> {
         let mut bits = Bits::default();
@@ -248,6 +287,32 @@ impl Bits {
         }
         self.0[word] |= 1 << (at % 64);
     }
+
+    fn clear(&mut self, at: u64) {
+        let word = usize::try_from(at / 64).unwrap_or(usize::MAX);
+        if let Some(word) = self.0.get_mut(word) {
+            *word &= !(1 << (at % 64));
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.iter().all(|word| *word == 0)
+    }
+
+    fn add(&mut self, other: &Self) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (word, other) in self.0.iter_mut().zip(&other.0) {
+            *word |= other;
+        }
+    }
+}
+
+/// The bits of a chunk.
+struct Marked {
+    touched: Bits,
+    deleted: Bits,
 }
 
 /// The changes at one moment over one container.
@@ -257,8 +322,21 @@ pub(super) struct Over {
     /// The container lies in a record that is marked deleted, or in a value that is another
     /// one now. So none of its records is there any more.
     is_gone: bool,
+    /// See [`Unit`]. Not there yet, or it could not be read.
+    unit: OnceLock<Option<Unit>>,
+    /// For the containers in which bulk changes were made, by their starts: whether one of
+    /// their records is another one now.
+    inside: Mutex<HashMap<u64, bool>>,
     inserted: OnceLock<Vec<Inserted>>,
     deleted: OnceLock<u64>,
+}
+
+/// The record around the container that bulk changes have in their sets, as they leave it. It
+/// has at most [`TESTED_RECORD_MAX_BYTES`], and there is one for each [`Over`].
+struct Unit {
+    /// What lies in it. `None`: nothing was worked out, because the record is only deleted.
+    state: Option<State>,
+    is_gone: bool,
 }
 
 impl Over {
@@ -268,20 +346,235 @@ impl Over {
             is_gone: state.fate_of_list(holders.list).is_some(),
             state,
             holders,
+            unit: OnceLock::new(),
+            inside: Mutex::default(),
             inserted: OnceLock::new(),
             deleted: OnceLock::new(),
         }
     }
 
+    /// Bulk changes whose sets can have a record around the container.
+    fn has_bulks_around(&self) -> bool {
+        let start = self.holders.list;
+        start.is_some_and(|start| {
+            let is_around = |bulk: &Arc<Bulk>| {
+                let extent = bulk.extent();
+                bulk.list.is_none_or(|list| list < start) && start < extent.end
+            };
+            self.state.bulks.iter().any(is_around)
+        })
+    }
+
+    /// `None`: no bulk change has a record around the container in its set.
+    fn unit(&self, cancel: &Cancel) -> Result<Option<&Unit>, Error> {
+        if let Some(unit) = self.unit.get() {
+            return Ok(unit.as_ref());
+        }
+        let list = self.holders.list;
+        let unit = match list.filter(|_| self.has_bulks_around()) {
+            None => None,
+            Some(start) => {
+                let settling = Settling::to_look(cancel);
+                let around = settling.around(&self.state, Span::new(start, start), None)?;
+                let settled = match &around.unit {
+                    None => None,
+                    Some(of) => settling.record(&self.state, of, None, u64::MAX)?,
+                };
+                let is_replaced = settled
+                    .as_ref()
+                    .is_some_and(|state| state.fate_of_list(list).is_some());
+                // Also of one that is gone the records look as they did last.
+                let is_gone = self.is_gone || is_replaced || around.is_deleted;
+                (is_gone || settled.is_some()).then_some(Unit {
+                    state: settled,
+                    is_gone,
+                })
+            }
+        };
+        Ok(self.unit.get_or_init(|| unit).as_ref())
+    }
+
+    /// Whether the container is gone, and the state to look at.
+    fn seen(&self, cancel: &Cancel) -> Result<(bool, &State, bool), Error> {
+        Ok(match self.unit(cancel)? {
+            Some(Unit { state, is_gone }) => match state {
+                Some(state) => (*is_gone, state, true),
+                None => (*is_gone, &self.state, false),
+            },
+            None => (self.is_gone, &self.state, false),
+        })
+    }
+
+    /// Bits of the records of a chunk that bulk changes have in their sets, or that have a
+    /// container with such records in them: those that are other ones now, and the deleted.
+    fn bulk_marks(&self, chunk: &Chunk, marks: &mut Marked, cancel: &Cancel) -> Result<(), Error> {
+        let list = self.holders.list;
+        let own: Vec<&Arc<Bulk>> = self.state.bulks.iter().filter(|b| b.list == list).collect();
+        let own_here = own.iter().filter(|bulk| bulk.is_in(chunk.span));
+        let own_here: Vec<_> = own_here.copied().collect();
+        let holders = self.holders_in(chunk, cancel)?;
+        if own_here.is_empty() && holders.is_empty() {
+            return Ok(());
+        }
+        // A delete tells its records without reading them.
+        if holders.is_empty()
+            && own_here.iter().all(|bulk| bulk.is_delete())
+            && self.state.fixed.is_empty()
+            && own_here.iter().all(|bulk| bulk.matches(chunk).is_some())
+        {
+            for bulk in own_here {
+                for position in bulk.matches(chunk).into_iter().flat_map(positions) {
+                    marks.touched.set(u64::from(position));
+                    marks.deleted.set(u64::from(position));
+                }
+            }
+            return Ok(());
+        }
+        let settling = Settling::to_look(cancel);
+        self.holders
+            .records_of(chunk, cancel, &mut |of, position, raw| {
+                let is_holder = holders.contains(&of.start);
+                let is_own = if is_holder {
+                    // One that is too large is only looked through.
+                    !settling.on_record(&self.state, &own_here, of)?.is_empty()
+                } else {
+                    let mut own = own_here.iter();
+                    own.try_fold(false, |is_own, bulk| {
+                        Ok::<bool, Error>(is_own || bulk.holds(of.start, of.stands, cancel)?)
+                    })?
+                };
+                if !is_own && !is_holder {
+                    return Ok(());
+                }
+                // There can be very many records in it, and one is enough.
+                let is_touched = self.state.is_touched(of.span());
+                if !is_own && is_touched && of.text.len() > TESTED_RECORD_MAX_BYTES {
+                    return Ok(());
+                }
+                if !is_own && !is_touched {
+                    if self.is_touched_inside(of, cancel)? {
+                        marks.touched.set(position);
+                    }
+                    return Ok(());
+                }
+                let state = match settling.outcome(&self.state, of, raw)? {
+                    Outcome::Nothing => return Ok(()),
+                    Outcome::Splices(_) => {
+                        marks.touched.set(position);
+                        return Ok(());
+                    }
+                    Outcome::State(state) => state,
+                };
+                let is_deleted = state.is_deleted(of.start);
+                if is_deleted {
+                    marks.deleted.set(position);
+                }
+                if is_deleted || state.is_touched(of.span()) {
+                    marks.touched.set(position);
+                } else {
+                    marks.touched.clear(position);
+                }
+                Ok(())
+            })
+    }
+
+    /// The records that start in a chunk and have a container in them in which bulk changes
+    /// were made.
+    fn holders_in(&self, chunk: &Chunk, cancel: &Cancel) -> Result<HashSet<u64>, Error> {
+        let mut holders = HashSet::new();
+        let extent = self.holders.container.extent().span;
+        let mut known = HashSet::new();
+        for bulk in &*self.state.bulks {
+            let Some(start) = bulk.list.filter(|_| bulk.list != self.holders.list) else {
+                continue;
+            };
+            let is_inside = extent.contains(start) && start >= chunk.span.start;
+            if !is_inside || !known.insert(start) {
+                continue;
+            }
+            let place = Span::new(start, start);
+            if let Some(record) = record_around(&*self.holders.container, place, cancel)?
+                && chunk.span.contains(record.start)
+            {
+                holders.insert(record.start);
+            }
+        }
+        Ok(holders)
+    }
+
+    /// Whether bulk changes over the containers in a record make other ones of the records
+    /// there.
+    fn is_touched_inside(&self, of: &Of, cancel: &Cancel) -> Result<bool, Error> {
+        let mut lists: Vec<u64> = Vec::new();
+        for bulk in &*self.state.bulks {
+            if let Some(start) = bulk.list.filter(|start| of.text.contains(*start))
+                && bulk.list != of.list
+                && !lists.contains(&start)
+            {
+                lists.push(start);
+            }
+        }
+        for start in lists {
+            let lock = || self.inside.lock().unwrap_or_else(PoisonError::into_inner);
+            let known = lock().get(&start).copied();
+            let is_touched = match known {
+                Some(is_touched) => is_touched,
+                None => {
+                    // In a record that bulk changes over a list further out have in their set, it
+                    // counts what these leave of it. That list is one of these here, too.
+                    let place = Span::new(start, start);
+                    let around = Settling::to_look(cancel).around(&self.state, place, None)?;
+                    let is_touched =
+                        around.unit.is_none() && self.has_touched_record(start, cancel)?;
+                    lock().insert(start, is_touched);
+                    is_touched
+                }
+            };
+            if is_touched {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether bulk changes over one container make another one of one of its records.
+    fn has_touched_record(&self, start: u64, cancel: &Cancel) -> Result<bool, Error> {
+        let list = Some(start);
+        let bulks = self.state.bulks.iter();
+        let run = bulks.filter(|bulk| bulk.list == list && !self.state.rests(list, bulk.seq));
+        let run: Vec<&Arc<Bulk>> = run.collect();
+        let settling = Settling::to_look(cancel);
+        let mut is_touched = false;
+        let everywhere = Span::new(start, u64::MAX);
+        let walked = settling.each(&run, everywhere, &mut |record, raw| {
+            is_touched = match settling.outcome(&self.state, record, raw)? {
+                Outcome::Nothing => false,
+                Outcome::Splices(_) => true,
+                Outcome::State(state) => {
+                    state.is_deleted(record.start) || state.is_touched(record.span())
+                }
+            };
+            if is_touched {
+                // Nothing else has to be read.
+                return Err(Error::Cancelled);
+            }
+            Ok(())
+        });
+        match walked {
+            Err(Error::Cancelled) if is_touched => Ok(true),
+            walked => walked.map(|()| false),
+        }
+    }
+
     /// The places that start in the chunk, and the first one behind it.
-    fn touches(&self, chunk: &Chunk) -> Vec<Touch> {
+    fn touches(&self, state: &State, chunk: &Chunk) -> Vec<Touch> {
         let Span { start, end } = chunk.span;
         let list = self.holders.list;
-        let puts = self.state.puts.from((start, start)).map(|put| Touch {
+        let puts = state.puts.from((start, start)).map(|put| Touch {
             span: put.span,
             what: What::Text,
         });
-        let gone = self.state.gone.from(start).filter(|gone| {
+        let gone = state.gone.from(start).filter(|gone| {
             // One of these behind the chunk starts a record itself.
             gone.list != list || gone.span.start < end
         });
@@ -289,8 +582,7 @@ impl Over {
             span: gone.span,
             what: What::Record,
         });
-        let groups = self
-            .state
+        let groups = state
             .groups
             .from(super::join::GapKey {
                 at: start,
@@ -338,6 +630,16 @@ impl Laid for Over {
         if self.is_gone {
             return false;
         }
+        let extent = self.holders.container.extent().span;
+        // Whether a bulk change does something here is not asked: that takes reading.
+        let is_here = |bulk: &Arc<Bulk>| match (self.holders.list, bulk.list) {
+            (Some(_), Some(start)) => extent.contains(start),
+            (Some(_), None) => false,
+            (None, _) => true,
+        };
+        if self.state.bulks.iter().any(is_here) || self.has_bulks_around() {
+            return false;
+        }
         match self.holders.list {
             None => {
                 let mut groups = self.state.groups.iter();
@@ -345,13 +647,14 @@ impl Laid for Over {
                     && self.state.gone.is_empty()
                     && !groups.any(|group| group.is_shown())
             }
-            Some(_) => !self.state.is_touched(self.holders.container.extent().span),
+            Some(_) => !self.state.is_touched(extent),
         }
     }
 
     fn marks(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
         self.holders.check(chunk)?;
-        if self.is_gone {
+        let (is_gone, state, is_settled) = self.seen(cancel)?;
+        if is_gone {
             let all = self.holders.all(chunk, cancel)?;
             return Ok(all.map(|bits| {
                 Arc::new(Marks {
@@ -360,12 +663,9 @@ impl Laid for Over {
                 })
             }));
         }
-        let touches = self.touches(chunk);
-        let Some(touched) = self.holders.bits(chunk, &touches, cancel)? else {
-            return Ok(None);
-        };
-        let deleted: Vec<Touch> = self
-            .state
+        let touches = self.touches(state, chunk);
+        let touched = self.holders.bits(chunk, &touches, cancel)?;
+        let deleted: Vec<Touch> = state
             .gone
             .from(chunk.span.start)
             .take_while(|gone| gone.span.start < chunk.span.end)
@@ -376,13 +676,24 @@ impl Laid for Over {
             })
             .collect();
         let deleted = self.holders.bits(chunk, &deleted, cancel)?;
-        Ok(Some(Arc::new(Marks {
-            touched: touched.0,
-            deleted: deleted.unwrap_or_default().0,
-        })))
+        let mut marks = Marked {
+            touched: touched.unwrap_or_default(),
+            deleted: deleted.unwrap_or_default(),
+        };
+        marks.touched.add(&marks.deleted);
+        if !is_settled {
+            self.bulk_marks(chunk, &mut marks, cancel)?;
+        }
+        Ok((!marks.touched.is_empty()).then(|| {
+            Arc::new(Marks {
+                touched: marks.touched.0,
+                deleted: marks.deleted.0,
+            })
+        }))
     }
 
     fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error> {
+        let (is_gone, state, is_settled) = self.seen(cancel)?;
         let bytes = self.holders.container.bytes();
         let size = record.text_end.map(|end| end - record.text_start);
         let is_part =
@@ -392,22 +703,50 @@ impl Laid for Over {
         } else {
             u64::MAX
         };
-        let is_deleted = self.is_gone || self.state.is_deleted(record.start);
+        let most = Span::new(record.text_start, record.text_end.unwrap_or(bytes.size()));
+        let settled = if is_settled || state.bulks.is_empty() {
+            None
+        } else {
+            // Bulk changes look at the whole record, or leave one alone that is too large.
+            let largest = record
+                .text_start
+                .saturating_add(TESTED_RECORD_MAX_BYTES + 1);
+            let end = match record.text_end {
+                Some(end) => Some(end),
+                None => end_of(&*bytes, record.text_start, largest, cancel)?,
+            };
+            let of = Of {
+                list: self.holders.list,
+                start: record.start,
+                text: end.map_or(most, |end| Span::new(record.text_start, end)),
+                stands: Stands::Number(record.number.exact()),
+            };
+            let settling = Settling::to_look(cancel);
+            match settling.record(state, &of, None, limit) {
+                // For a row its beginning is enough.
+                Err(Error::TooLarge { .. }) if look == Look::Beginning => {
+                    let limit = most.start.saturating_add(DRAW_CHECK_MAX_BYTES);
+                    settling.record(state, &of, None, limit)?
+                }
+                settled => settled?,
+            }
+        };
+        let state = settled.as_ref().unwrap_or(state);
+        let is_deleted = is_gone || state.is_deleted(record.start);
         let key = record
             .key
-            .and_then(|key| self.state.puts.get((key.start, key.end)))
-            .filter(|_| !self.is_gone);
+            .and_then(|key| state.puts.get((key.start, key.end)))
+            .filter(|_| !is_gone);
         // Most records are not touched. They are not read here.
-        let most = Span::new(record.text_start, record.text_end.unwrap_or(bytes.size()));
-        if !is_deleted && key.is_none() && !self.state.is_touched(most) {
+        if !is_deleted && key.is_none() && !state.is_touched(most) {
             return Ok(None);
         }
         let text = self.text_of(record, limit, cancel)?;
-        let mut pieces = self.state.pieces(text, limit);
+        let mut pieces = state.pieces(text, limit);
         if pieces.len() > CURRENT_SPLICES_MAX && look == Look::Beginning {
             // For a row this much is enough, and it holds fewer.
             let limit = text.start.saturating_add(DRAW_CHECK_MAX_BYTES);
-            pieces = self.state.pieces(text, limit);
+            pieces = state.pieces(text, limit);
         }
         if !is_deleted && key.is_none() && pieces.is_empty() {
             return Ok(None);
@@ -443,11 +782,18 @@ impl Laid for Over {
     }
 
     fn inserted(&self) -> &[Inserted] {
+        if let Some(inserted) = self.inserted.get() {
+            return inserted;
+        }
+        // Whoever goes on to ask for the records gets the same error.
+        let Ok((is_gone, state, _)) = self.seen(&Cancel::new()) else {
+            return &[];
+        };
         self.inserted.get_or_init(|| {
-            if self.is_gone {
+            if is_gone {
                 return Vec::new();
             }
-            let groups = self.state.groups.iter();
+            let groups = state.groups.iter();
             groups
                 .filter(|group| group.gap.list == self.holders.list)
                 .flat_map(|group| {
@@ -463,13 +809,43 @@ impl Laid for Over {
     }
 
     fn deleted(&self) -> u64 {
-        if self.is_gone {
+        if let Some(deleted) = self.deleted.get() {
+            return *deleted;
+        }
+        let list = self.holders.list;
+        let cancel = Cancel::new();
+        let Ok((is_gone, state, is_settled)) = self.seen(&cancel) else {
+            return 0;
+        };
+        if is_gone {
             return self.holders.container.progress().records;
         }
-        *self.deleted.get_or_init(|| {
-            let gone = self.state.gone.iter();
-            gone.filter(|gone| gone.list == self.holders.list).count() as u64
-        })
+        let is_fixed = |seq| list.is_some_and(|start| state.is_fixed(start, seq));
+        let deletes: Vec<&Arc<Bulk>> = state
+            .bulks
+            .iter()
+            .filter(|bulk| !is_settled && bulk.list == list && bulk.is_delete())
+            .filter(|bulk| !is_fixed(bulk.seq))
+            .collect();
+        let mut deleted: u64 = deletes.iter().map(|bulk| bulk.count_in_file()).sum();
+        // Two of them never have the same record, and no single change deletes one of theirs.
+        // But an earlier bulk change can take a member out that is in a set, when the one that
+        // stood between them was taken back.
+        let of_bulk = |seq| state.bulks.binary_search_by_key(&seq, |bulk| bulk.seq);
+        for gone in state.gone.iter().filter(|gone| gone.list == list) {
+            let mut is_counted = false;
+            if !deletes.is_empty() && of_bulk(gone.seq).is_ok() {
+                let stands = Stands::Number(None);
+                for bulk in &deletes {
+                    let Ok(is_in) = bulk.holds(gone.span.start, stands, &cancel) else {
+                        return 0;
+                    };
+                    is_counted |= is_in;
+                }
+            }
+            deleted += u64::from(!is_counted);
+        }
+        *self.deleted.get_or_init(|| deleted)
     }
 }
 
@@ -482,15 +858,34 @@ pub(super) struct Between {
     is_all: bool,
     /// The new records of the container that came, went or got another text.
     new: Vec<RecordId>,
+    /// Where new records of the container came, went or got another text.
+    new_places: Vec<u64>,
+    /// The bulk changes that came or went.
+    changed: Vec<Arc<Bulk>>,
+    /// All that there are at one of the moments.
+    bulks: Vec<Arc<Bulk>>,
+    /// Whether what was done around the container can make others of all of its records.
+    is_all_around: OnceLock<bool>,
 }
 
 impl Between {
+    /// Between two moments of one file.
+    pub fn of(place: &Place, one: &Overlay, other: &Overlay) -> Self {
+        let mut bulks = one.state.bulks.to_vec();
+        bulks.extend(other.state.bulks.iter().cloned());
+        bulks.sort_by_key(|bulk| bulk.seq);
+        bulks.dedup_by_key(|bulk| bulk.seq);
+        Self::new(place, &steps::between(one, other), bulks)
+    }
+
     /// `differences` are those of the steps between the moments, in any order.
-    pub fn new(place: &Place, differences: &[Arc<Difference>]) -> Self {
+    fn new(place: &Place, differences: &[Arc<Difference>], bulks: Vec<Arc<Bulk>>) -> Self {
         let holders = Holders::new(place);
         let list = holders.list;
         let mut touches = Vec::new();
         let mut new = Vec::new();
+        let mut new_places = Vec::new();
+        let mut changed: Vec<Arc<Bulk>> = Vec::new();
         let mut seen = HashSet::new();
         let mut take_slot = |after: Option<u64>, sequence: u64| {
             if seen.insert(sequence) {
@@ -498,8 +893,25 @@ impl Between {
             }
         };
         for difference in differences {
+            changed.extend(difference.bulks());
             match &**difference {
-                Difference::Parts { puts, gone, slots } => {
+                Difference::Parts {
+                    puts,
+                    gone,
+                    slots,
+                    fixed,
+                    ..
+                } => {
+                    // What bulk changes make of a record can be another thing without any
+                    // entry that says so: they are worked out once more.
+                    for fixed in fixed.out.iter().chain(&fixed.put) {
+                        if fixed.is_deep {
+                            touches.push(Touch {
+                                span: fixed.span,
+                                what: What::Record,
+                            });
+                        }
+                    }
                     for put in puts.out.iter().chain(&puts.put) {
                         touches.push(Touch {
                             span: put.span,
@@ -520,6 +932,7 @@ impl Between {
                             });
                             continue;
                         }
+                        new_places.push(swap.gap.at);
                         let shown = |slot: &&Slot| slot.new.is_some();
                         for slot in swap.out.iter().chain(&swap.put).filter(shown) {
                             take_slot(swap.gap.after, slot.sequence);
@@ -538,6 +951,7 @@ impl Between {
                     for group in state.groups.iter() {
                         touches.extend(Touch::of_group(group, list));
                         if group.gap.list == list {
+                            new_places.push(group.gap.at);
                             for (sequence, _) in group.shown() {
                                 take_slot(group.gap.after, sequence);
                             }
@@ -548,17 +962,110 @@ impl Between {
         }
         touches.sort_by_key(|touch| (touch.span.start, touch.span.end));
         touches.dedup();
+        changed.sort_by_key(|bulk| bulk.seq);
+        changed.dedup_by_key(|bulk| bulk.seq);
         Self {
             is_all: touches.iter().any(|touch| touch.is_over(list)),
             holders,
             touches,
             new,
+            new_places,
+            changed,
+            bulks,
+            is_all_around: OnceLock::new(),
         }
+    }
+
+    /// Whether all records of the container count as other ones. So it is when a bulk change
+    /// has a record around the container in its set, and came or went itself, or something
+    /// in that record did: what it makes of one part of a record depends on the others.
+    fn is_all(&self, cancel: &Cancel) -> Result<bool, Error> {
+        if self.is_all {
+            return Ok(true);
+        }
+        if let Some(is_all) = self.is_all_around.get() {
+            return Ok(*is_all);
+        }
+        let is_all = self.is_changed_around(cancel)?;
+        Ok(*self.is_all_around.get_or_init(|| is_all))
+    }
+
+    fn is_changed_around(&self, cancel: &Cancel) -> Result<bool, Error> {
+        let Some(start) = self.holders.list else {
+            return Ok(false);
+        };
+        let mut around: HashMap<List, Option<Of>> = HashMap::new();
+        for bulk in &self.bulks {
+            let holds = bulk.list.is_none_or(|list| list < start) && start < bulk.extent().end;
+            if !holds {
+                continue;
+            }
+            let of = match around.get(&bulk.list) {
+                Some(of) => *of,
+                None => {
+                    let place = Span::new(start, start);
+                    let record = record_around(&*bulk.at.container, place, cancel)?;
+                    let of = record.and_then(|record| Of::record(bulk.list, &record));
+                    around.insert(bulk.list, of);
+                    of
+                }
+            };
+            let Some(of) = of else {
+                continue;
+            };
+            if !bulk.holds(of.start, of.stands, cancel)? {
+                continue;
+            }
+            let span = of.span();
+            let is_in = |at: u64| span.start <= at && at <= span.end;
+            let is_changed = self.changed.iter().any(|one| {
+                one.seq == bulk.seq || one.list.is_some_and(|list| of.text.contains(list))
+            });
+            let touches = self.touches.iter();
+            if is_changed
+                || touches
+                    .clone()
+                    .any(|touch| is_in(touch.span.start) || is_in(touch.span.end))
+                || self.new_places.iter().any(|at| is_in(*at))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The records of the container with bulk changes that came or went over the containers
+    /// in them.
+    fn holders_of_changed(&self, cancel: &Cancel) -> Result<Vec<Record>, Error> {
+        let extent = self.holders.container.extent().span;
+        let mut all = Vec::new();
+        let mut known = HashSet::new();
+        for bulk in &self.changed {
+            let Some(start) = bulk.list.filter(|_| bulk.list != self.holders.list) else {
+                continue;
+            };
+            if !extent.contains(start) || !known.insert(start) {
+                continue;
+            }
+            let place = Span::new(start, start);
+            all.extend(record_around(&*self.holders.container, place, cancel)?);
+        }
+        Ok(all)
+    }
+
+    /// Those that came or went over the container itself.
+    fn own(&self) -> impl Iterator<Item = &Arc<Bulk>> {
+        let list = self.holders.list;
+        self.changed.iter().filter(move |bulk| bulk.list == list)
     }
 
     /// The ids of all records. `None` when there are more than `most`.
     pub fn records(&self, most: usize, cancel: &Cancel) -> Result<Option<Vec<RecordId>>, Error> {
-        if self.is_all || self.new.len() > most {
+        if self.new.len() > most || self.is_all(cancel)? {
+            return Ok(None);
+        }
+        let of_own = self.own().map(|bulk| bulk.count_in_file());
+        if of_own.max().is_some_and(|count| count > most as u64) {
             return Ok(None);
         }
         let mut ids = Vec::new();
@@ -581,6 +1088,29 @@ impl Between {
                 return Ok(None);
             }
         }
+        if !self.changed.is_empty() {
+            let mut known: HashSet<RecordId> = ids.iter().copied().collect();
+            let mut take = |id: RecordId| {
+                if known.insert(id) {
+                    ids.push(id);
+                }
+            };
+            for record in self.holders_of_changed(cancel)? {
+                take(record.id());
+            }
+            for bulk in self.own() {
+                let extent = bulk.extent();
+                Settling::to_look(cancel).each(&[bulk], extent, &mut |record, _| {
+                    if bulk.holds(record.start, record.stands, cancel)? {
+                        take(RecordId::File(record.start));
+                    }
+                    Ok(())
+                })?;
+            }
+            if ids.len() + self.new.len() > most {
+                return Ok(None);
+            }
+        }
         ids.extend(&self.new);
         Ok(Some(ids))
     }
@@ -589,8 +1119,11 @@ impl Between {
 impl Differs for Between {
     fn in_chunk(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Vec<u64>>>, Error> {
         self.holders.check(chunk)?;
-        let bits = if self.is_all {
-            self.holders.all(chunk, cancel)?
+        let mut bits = if self.is_all(cancel)? {
+            return Ok(self
+                .holders
+                .all(chunk, cancel)?
+                .map(|bits| Arc::new(bits.0)));
         } else {
             let from = |offset| {
                 self.touches
@@ -602,6 +1135,30 @@ impl Differs for Between {
             self.holders
                 .bits(chunk, &self.touches[first..end], cancel)?
         };
+        let holders = self.holders_of_changed(cancel)?;
+        let mut holders: Vec<u64> = holders.iter().map(|record| record.start).collect();
+        holders.retain(|start| chunk.span.contains(*start));
+        let own: Vec<_> = self.own().filter(|bulk| bulk.is_in(chunk.span)).collect();
+        if holders.is_empty() && own.iter().all(|bulk| bulk.matches(chunk).is_some()) {
+            // They are known without reading a record.
+            for matches in own.iter().filter_map(|bulk| bulk.matches(chunk)) {
+                let bits = bits.get_or_insert_default();
+                positions(matches).for_each(|position| bits.set(u64::from(position)));
+            }
+        } else {
+            self.holders
+                .records_of(chunk, cancel, &mut |of, position, _| {
+                    let mut is_it = holders.contains(&of.start);
+                    for bulk in &own {
+                        is_it = is_it || bulk.holds(of.start, of.stands, cancel)?;
+                    }
+                    if is_it {
+                        bits.get_or_insert_default().set(position);
+                    }
+                    Ok(())
+                })?;
+        }
+        let bits = bits.filter(|bits| !bits.is_empty());
         Ok(bits.map(|bits| Arc::new(bits.0)))
     }
 }
@@ -613,7 +1170,6 @@ mod tests {
     use crate::doc::value::Sizes;
     use crate::jsonl::Lines;
     use crate::kind::FileKind;
-    use crate::overlay::Seen;
     use crate::overlay::changes::join::{Put, Swap};
     use crate::overlay::changes::{Changes, NewChange, Step};
     use crate::path::{ContainerPath, PathStep};
@@ -838,10 +1394,7 @@ mod tests {
                     text: Arc::clone(&text),
                     parts: Box::default(),
                     seq: 1,
-                    seen: Seen {
-                        span: Span::default(),
-                        hash: [0; 32],
-                    },
+                    seen: None,
                     tail: None,
                 })
             })
@@ -867,6 +1420,8 @@ mod tests {
                 },
                 gone: Swap::default(),
                 slots: Vec::new(),
+                fixed: Swap::default(),
+                bulks: Swap::default(),
             };
             let state = State::default().with(&difference, false);
             Over::new(state, &place).now(&record, look, &Cancel::new())

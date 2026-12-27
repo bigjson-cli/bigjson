@@ -969,7 +969,6 @@ fn a_value_that_is_not_in_the_file_has_no_way() {
 }
 
 #[test]
-#[ignore = "package b2 writes `Overlay::path_in_file`: take this line out when it is on `main`"]
 fn find_gives_the_path_in_the_file() {
     let server = Server::new();
     let mut page = Page::new(&server, "a.jsonl", "1\n{\"lines\":[0,[7]]}\n");

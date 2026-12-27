@@ -68,6 +68,14 @@ impl<'t> Tokens<'t> {
         }
     }
 
+    /// The same, but bytes in a text that are not UTF-8 are none.
+    fn lenient(text: &'t dyn ReadAt, start: u64, cancel: &'t Cancel) -> Self {
+        Self {
+            machine: Machine::lenient(start),
+            ..Self::new(text, start, cancel)
+        }
+    }
+
     /// The next token. Never [`Step::More`].
     fn next(&mut self) -> Result<Step, Error> {
         loop {
@@ -260,11 +268,12 @@ pub(super) struct Names {
     pub is_taken: bool,
     /// Where the object ends, or where its fault is.
     pub end: u64,
-    /// Whether it has none.
+    /// Whether it has neither a fault nor bytes that are not UTF-8.
     pub is_whole: bool,
 }
 
-/// Reads the names of the object that starts at `start`. Behind a fault it has none.
+/// Reads the names of the object that starts at `start`. Behind a fault it has none, but bytes
+/// in a text that are not UTF-8 stand in the way of nothing.
 ///
 /// # Errors
 ///
@@ -277,7 +286,7 @@ pub(super) fn names(
     new: &str,
     cancel: &Cancel,
 ) -> Result<Names, Error> {
-    let mut tokens = Tokens::new(text, start, cancel);
+    let mut tokens = Tokens::lenient(text, start, cancel);
     let mut names = Names::default();
     let mut count = 0;
     loop {
@@ -293,7 +302,7 @@ pub(super) fn names(
             }
             Step::End { at, depth: 0 } => {
                 names.end = at;
-                names.is_whole = true;
+                names.is_whole = tokens.machine.bad_text().is_none();
                 break;
             }
             Step::Fault(error) => {
@@ -314,14 +323,15 @@ pub(super) fn names(
 }
 
 /// The name of the member of an object whose value starts at `value`. `None` when there is
-/// none, or when a fault stands before it.
+/// none, or when a fault stands before it. Bytes that are not UTF-8 are no such fault: when
+/// they come back into a line, the changes beside them stay.
 pub(super) fn name_before(
     text: &dyn ReadAt,
     object: u64,
     value: u64,
     cancel: &Cancel,
 ) -> Result<Option<Span>, Error> {
-    let mut tokens = Tokens::new(text, object, cancel);
+    let mut tokens = Tokens::lenient(text, object, cancel);
     let mut name = None;
     loop {
         match tokens.next()? {
@@ -335,6 +345,77 @@ pub(super) fn name_before(
     }
 }
 
+/// A step on the way down to a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Level {
+    /// Where the list or object starts.
+    pub list: u64,
+    /// Where the record of it starts in which the way goes on: at its name, if it has one.
+    pub child: u64,
+    /// The name with its quotes.
+    pub key: Option<Span>,
+    /// Which one it is, from 0.
+    pub index: u64,
+}
+
+/// The way from the value at `start` down to the one that starts at `value`. `None`: none
+/// starts there.
+pub(super) fn way_to(
+    text: &dyn ReadAt,
+    start: u64,
+    value: u64,
+    cancel: &Cancel,
+) -> Result<Option<Vec<Level>>, Error> {
+    let mut tokens = Tokens::lenient(text, start, cancel);
+    let mut around: Vec<Around> = Vec::new();
+    let mut name = None;
+    loop {
+        match tokens.next()? {
+            Step::Key { span, .. } => name = Some(span),
+            Step::Start { at, .. } => {
+                let step = match (name.take(), around.last_mut()) {
+                    (Some(name), _) => Raw::Name(name),
+                    (None, Some(list)) => {
+                        list.children += 1;
+                        Raw::Position(list.children - 1)
+                    }
+                    (None, None) => Raw::Position(0),
+                };
+                around.push(Around {
+                    start: at,
+                    step,
+                    children: 0,
+                });
+                if at == value {
+                    let level = |two: &[Around]| Level {
+                        list: two[0].start,
+                        child: match two[1].step {
+                            Raw::Name(name) => name.start,
+                            Raw::Position(_) => two[1].start,
+                        },
+                        key: match two[1].step {
+                            Raw::Name(name) => Some(name),
+                            Raw::Position(_) => None,
+                        },
+                        index: match two[1].step {
+                            Raw::Name(_) => 0,
+                            Raw::Position(position) => position,
+                        },
+                    };
+                    return Ok(Some(around.windows(2).map(level).collect()));
+                }
+                if at > value {
+                    return Ok(None);
+                }
+            }
+            Step::End { .. } => {
+                around.pop();
+            }
+            Step::Fault(_) | Step::Done | Step::More => return Ok(None),
+        }
+    }
+}
+
 /// The end of the value that starts at `start` or behind white space. A broken one ends at
 /// its fault. Nothing behind `limit` is read: `None` when it goes on there.
 pub(super) fn end_of(
@@ -343,10 +424,7 @@ pub(super) fn end_of(
     limit: u64,
     cancel: &Cancel,
 ) -> Result<Option<u64>, Error> {
-    let mut tokens = Tokens {
-        machine: Machine::lenient(start),
-        ..Tokens::new(text, start, cancel)
-    };
+    let mut tokens = Tokens::lenient(text, start, cancel);
     tokens.end = tokens.end.min(limit);
     let end = loop {
         match tokens.next()? {
