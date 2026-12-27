@@ -472,6 +472,16 @@ impl<'a> Maker<'a> {
         }
     }
 
+    /// The record around a container that bulk changes have in their sets.
+    pub fn unit_around(&self, list: List) -> Result<Option<Of>, Error> {
+        let Some(start) = list.filter(|_| self.has_bulks()) else {
+            return Ok(None);
+        };
+        let settling = self.settling(Purpose::View);
+        let around = settling.around(self.base, Span::new(start, start), None)?;
+        Ok(around.unit)
+    }
+
     /// The same around a change at `place`. `inside`: a container whose own records do not
     /// count, because the change stands between them or takes one of them as a whole.
     fn fixed(&self, place: Span, inside: Option<List>) -> Result<Option<FixedAround>, Error> {

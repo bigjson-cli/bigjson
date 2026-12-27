@@ -4,7 +4,7 @@
 
 **Goal:** bulk changes in the list, all changes in the order of the file for the writer, the ways to containers before and after a save, and a model that proves the overlay as a whole.
 
-**Files:** `CORE/src/overlay/changes.rs` and its folder: `bulk.rs` (what a bulk change is, and the step that adds one), `edits.rs` (the file for the writer), `paths.rs` (ways before and after a save), and a new one, `settle.rs` (bulk changes worked out for a part of the file). Changes in `join.rs`, `single.rs`, `steps.rs`, `laid.rs`, `sorted.rs`. Tests: `CORE/tests/{usage_bulk,overlay_property}.rs`. `CORE/benches/overlay.rs`.
+**Files:** `CORE/src/overlay/changes.rs` and its folder: `bulk.rs` (what a bulk change is, and the step that adds one), `edits.rs` (the file for the writer), `paths.rs` (ways before and after a save), and a new one, `settle.rs` (bulk changes worked out for a part of the file). Changes in `join.rs`, `single.rs`, `steps.rs`, `laid.rs`, `sorted.rs`. Tests: `CORE/tests/{usage_bulk,overlay_property}.rs`, with what both share in `CORE/tests/overlay_support/`; the model of b1, `CORE/tests/usage_overlay/model.rs`, learns bulk changes. `CORE/benches/overlay.rs`.
 
 ## The design
 
@@ -13,7 +13,7 @@
 - **Fixing.** A single change inside of a record that a bulk change has in its set comes on top of it. Then the settled entries of this record become entries of the list's state, and a mark (`Fixed`) says up to which `seq` that was done. A bulk change with a lower `seq` is not worked out there again.
 - **Who brought which bytes.** A bulk change brings one text to many places, so the number of the change and the offset in its text do not name a value. The part also carries the *anchor*: a hash of the identity of the object that got the member, or of the value that was replaced. So a later change finds its value after a revert, wherever it is by then.
 - **Revert** works out anew the parts of the file in which the reverted change can be noticed: records of the set that later single changes lie in, and what they overlap with. Each part is made anew on its own, so the cost is that of these parts.
-- **A member that is taken out** by a bulk change is a deleted record for the container it lies in.
+- **A member that is taken out** by a bulk change is a deleted record for the container it lies in, whoever looks: so one rule says which comma goes with it. A member that is added is only text behind the last one, with its comma, and no record of the container before Save.
 - **`edits`** goes through the file in its order. Chunks in which a bulk change has records are settled ahead by the threads; the rest comes from the sets. Which commas or line ends go is decided in one place, in order, so it does not matter where a chunk ends.
 
 ## Decisions left to the package
@@ -47,8 +47,14 @@ The tests of the plan by their names: `a_bulk_change_applies_to_its_set`, `the_t
 | `a_bulk_change_takes_little_memory` | 1,000,000 records | below 1 MiB, measured; `bytes` says it |
 | `many_changes_on_a_bulk_change_are_reverted` | 20,000 single changes on top of a bulk change, then its revert | right, and the work grows with their number and not with its square (counted reads) |
 | `new_records_cannot_take_all_memory` | a set of 1 MiB over new records, at the limit and above | taken; `NoRoom` |
+| `a_text_is_put_in_as_it_was_typed` | spaces, line ends | as typed; on one line |
+| `a_record_around_a_list_is_read_once` | 2,000 items, four threads | one reading |
+| `a_record_with_a_million_places`, `a_list_with_a_million_changed_items`, `a_member_among_a_million_deleted_ones_is_renamed`, `a_look_ends_at_the_limit` | 1,000,000 places in one record, and one more | changed; left alone, or `TooLarge` for the record around |
+| `a_list_in_a_large_record_is_changed`, `a_large_record_costs_little` | bulk changes over a record above 64 MiB and over a list in it | only the list; little is read and kept |
+| `a_record_whose_end_is_not_known_shows_bulk_changes` | the index is still in the record | the change shows |
+| the limit of the list (in `the_list_has_a_limit` of b1) | a bulk change as number 100,001 | `NoRoom` |
 
-- [ ] Commit `feat: apply bulk changes when a record is read`
+- [x] Commit `feat: apply bulk changes when a record is read`
 
 ## Task 2: the writer's side (`usage_bulk.rs`)
 
@@ -60,21 +66,25 @@ The tests of the plan by their names: `a_bulk_change_applies_to_its_set`, `the_t
 | `edits_can_be_stopped` | cancel, and a drop, while threads work | `Cancelled`; no thread is left |
 | `the_size_after_a_save` | single changes; bulk changes | exact; about right |
 | `the_only_value_can_be_deleted` | `7`; one line | white space; nothing |
+| `edits_of_short_lines_need_little_memory` | 3,000,000 lines `{}` | at most 64 MiB, measured |
+| `a_fault_stays_in_the_saved_file` | a document with a syntax error | what stands behind its last good record is copied |
+| `changes_do_not_depend_on_the_chunks` (`edits.rs`) | random files with chunks of 1 to 60 bytes, sets with and without the numbers of their chunks | as with one chunk |
+| `a_thread_that_fails_ends_the_edits` (`edits.rs`) | a thread panics | `Fault`, and nobody waits |
 
-- [ ] Commit `feat: hand all changes to the writer in order`
+- [x] Commit `feat: hand all changes to the writer in order`
 
 ## Task 3: the model (`overlay_property.rs`)
 
-- [ ] `random_steps_with_bulk_changes_do_what_a_model_does`: random lines and documents, 1 to 40 steps of all kinds, bulk changes over every container among them. The model keeps a tree of texts in which each value has an identity, and plays the list from its start. A bulk change goes by its records and its path, a single one by the identity of its value. Compared after each step: every record of every container, `marks`, `inserted`, `deleted`, `touched_since`, the text through `edits`, `path_after`; `differs_from` between any two moments
-- [ ] Commit `test: compare the overlay with a model`
+- [x] `random_steps_with_bulk_changes_do_what_a_model_does`: random lines and documents, 1 to 40 steps of all kinds, bulk changes over every container among them. The model keeps a tree of texts in which each value has an identity, and plays the list from its start. A bulk change goes by its records and its path, a single one by the identity of its value. Compared after each step: every record of every container, `marks`, `inserted`, `deleted`, `touched_since`, the text through `edits`, `path_after`; `differs_from` between any two moments
+- [x] Commit `test: compare the overlay with a model`
 
 ## Two points of the review of b1
 
-- [ ] `parts_are_counted` (`steps.rs`): the memory of `parts` in `difference_bytes`
-- [ ] A rename in a line that breaks again: `name_before` looks past a fault behind the member, so the sentence of b1 holds. Test beside `a_change_stays_in_a_line_that_breaks_again`, in `usage_bulk.rs`
+- [x] `parts_are_counted` (`steps.rs`): the memory of `parts` in `difference_bytes`
+- [x] A rename in a line that breaks again: `name_before` looks past a fault behind the member, so the sentence of b1 holds. Test beside `a_change_stays_in_a_line_that_breaks_again`, in `usage_bulk.rs`
 
 ## End
 
-- [ ] `benches/overlay.rs`: `marks` and `now` on a chunk without touched records; a set of 1,000,000; `edits` over 1 GB; the known costs of b1
-- [ ] Each guard taken out once, and its test fails
-- [ ] All checks, the merge of `origin/main`, all checks again, one push, the report
+- [x] `benches/overlay.rs`: `marks` and `now` on a chunk without touched records; a set of 1,000,000; `edits` over 1 GB; the known costs of b1
+- [x] Each guard taken out once, and its test fails
+- [x] All checks, the merge of `origin/main`, all checks again, one push, the report

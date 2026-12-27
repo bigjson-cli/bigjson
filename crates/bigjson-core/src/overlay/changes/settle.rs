@@ -4,6 +4,7 @@
 //! top of what lies in it already and in the order of the numbers, into a state that holds
 //! only this record. Whoever reads that state needs to know nothing of bulk changes.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use crate::cancel::Cancel;
@@ -138,6 +139,28 @@ impl<'a> Settling<'a> {
         runs
     }
 
+    /// Those of `bulks`, which are over the container of a record, that do something with it. A
+    /// record that is too large for them, or in which bulk changes over a list have too many
+    /// records, is only deleted.
+    pub fn on_record<'b>(
+        &self,
+        state: &State,
+        bulks: &[&'b Arc<Bulk>],
+        of: &Of,
+    ) -> Result<Vec<&'b Arc<Bulk>>, Error> {
+        let mut on = self.on(state, bulks, of.start, of.stands)?;
+        if on.iter().all(|bulk| bulk.is_delete()) {
+            return Ok(on);
+        }
+        let is_plain = of.text.len() <= TESTED_RECORD_MAX_BYTES && !state.is_touched(of.text);
+        if !is_plain && state.size_of(of.text) > TESTED_RECORD_MAX_BYTES {
+            on.retain(|bulk| bulk.is_delete());
+        } else {
+            on.retain(|bulk| bulk.is_delete() || !is_crowded(state, of.text, bulk.seq, None));
+        }
+        Ok(on)
+    }
+
     /// Those of `bulks` that have a record in their set and were not worked out there yet.
     fn on<'b>(
         &self,
@@ -189,13 +212,13 @@ impl<'a> Settling<'a> {
                     one.list == bulk.list && one.seq < self.below && !state.rests(one.list, one.seq)
                 })
                 .collect();
-            let on = self.on(state, &same, record.start, record.stands)?;
+            let all = self.on(state, &same, record.start, record.stands)?;
+            let on = self.on_record(state, &same, &record)?;
             around.is_deleted |= on.iter().any(|bulk| bulk.is_delete());
             if on.iter().all(|bulk| bulk.is_delete()) {
-                continue;
-            }
-            if state.size_of(record.text) > TESTED_RECORD_MAX_BYTES {
-                around.too_large.push(record);
+                if on.len() < all.len() {
+                    around.too_large.push(record);
+                }
             } else if around.unit.is_none_or(|unit| record.start < unit.start) {
                 around.unit = Some(record);
             }
@@ -224,7 +247,7 @@ impl<'a> Settling<'a> {
         let mut local: Option<State> = None;
         for run in self.runs(state, is_wanted) {
             if run[0].list == of.list {
-                let on = self.on(state, &run, of.start, of.stands)?;
+                let on = self.on_record(state, &run, of)?;
                 if !on.is_empty() {
                     let before = local.take().unwrap_or_else(|| state.cut(of.span()));
                     local = Some(self.acts(before, of, &on, (raw, false))?);
@@ -255,6 +278,7 @@ impl<'a> Settling<'a> {
                 on.push(bulk);
             }
         }
+        is_plain &= of.text.len() <= TESTED_RECORD_MAX_BYTES;
         if is_plain && on.is_empty() {
             return Ok(Outcome::Nothing);
         }
@@ -370,6 +394,10 @@ impl<'a> Settling<'a> {
                 all.add(difference(&before, &after));
             }
             count += all.len() - before_len;
+            // The writer is not kept waiting for a record that nobody can open.
+            if matches!(self.purpose, Purpose::Write { .. }) {
+                return Ok(());
+            }
             check_count(count)
         })?;
         Ok(local.with(&all.difference(), false))
@@ -882,6 +910,26 @@ fn members_of(text: &[u8], depth: u64, each: &mut EachObject<'_>) -> Result<(), 
             _ => {}
         }
     }
+}
+
+/// Whether bulk changes over the containers in a part of the file have so many records there
+/// that it is not worked out together with what is around it. `more`: one that is about to
+/// come, with the number of its records.
+pub(super) fn is_crowded(state: &State, within: Span, below: u64, more: Option<&Bulk>) -> bool {
+    let is_in = |bulk: &&Bulk| {
+        let start = bulk.list.filter(|start| within.contains(*start));
+        start.is_some() && bulk.seq < below
+    };
+    // Of one container each record counts once.
+    let mut lists: BTreeMap<List, u64> = BTreeMap::new();
+    let all = state.bulks.iter().map(|bulk| &**bulk).chain(more);
+    for bulk in all.filter(is_in) {
+        let progress = bulk.at.container.progress();
+        let count = lists.entry(bulk.list).or_default();
+        *count = (*count + bulk.count_in_file()).min(progress.records);
+    }
+    let sum = lists.values().sum::<u64>();
+    sum > CURRENT_SPLICES_MAX as u64
 }
 
 /// So much is worked out for one look at the most: it stands in memory.

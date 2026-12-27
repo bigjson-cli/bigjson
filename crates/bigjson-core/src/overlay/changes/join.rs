@@ -1354,9 +1354,6 @@ fn join_some(
             at = splice.span.end;
         }
         stays(Span::new(at, end), &mut all);
-        if all.text.len() == lead {
-            all = Pieced::default();
-        }
         (all.text.into(), all.parts.into())
     };
     let hull = Hull {

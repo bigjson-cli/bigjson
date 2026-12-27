@@ -430,10 +430,15 @@ impl Over {
         self.holders
             .records_of(chunk, cancel, &mut |of, position, raw| {
                 let is_holder = holders.contains(&of.start);
-                let mut is_own = false;
-                for bulk in &own_here {
-                    is_own = is_own || bulk.holds(of.start, of.stands, cancel)?;
-                }
+                let is_own = if is_holder {
+                    // One that is too large is only looked through.
+                    !settling.on_record(&self.state, &own_here, of)?.is_empty()
+                } else {
+                    let mut own = own_here.iter();
+                    own.try_fold(false, |is_own, bulk| {
+                        Ok::<bool, Error>(is_own || bulk.holds(of.start, of.stands, cancel)?)
+                    })?
+                };
                 if !is_own && !is_holder {
                     return Ok(());
                 }
@@ -708,7 +713,14 @@ impl Laid for Over {
                 stands: Stands::Number(record.number.exact()),
             };
             let settling = Settling::to_look(cancel);
-            settling.record(state, &of, None, limit)?
+            match settling.record(state, &of, None, limit) {
+                // For a row its beginning is enough.
+                Err(Error::TooLarge { .. }) if look == Look::Beginning => {
+                    let limit = most.start.saturating_add(DRAW_CHECK_MAX_BYTES);
+                    settling.record(state, &of, None, limit)?
+                }
+                settled => settled?,
+            }
         };
         let state = settled.as_ref().unwrap_or(state);
         let is_deleted = is_gone || state.is_deleted(record.start);

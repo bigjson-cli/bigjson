@@ -16,7 +16,7 @@ use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Walk};
 use crate::error::Error;
 use crate::kind::FileKind;
-use crate::limits::{MIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{MIB, TESTED_ALONE_ABOVE_BYTES};
 use crate::overlay::changes::bulk::{Bulk, Stands, positions, record_around, size_with};
 use crate::overlay::changes::join::{
     Event, Gap, Gone, Group, List, Piece, Runs, Side, State, span_holds,
@@ -272,8 +272,8 @@ impl All {
         Ok(())
     }
 
-    /// A change for the writer. `None`: it would do nothing.
-    fn edit(&self, piece: Piece, cancel: &Cancel) -> Result<Option<Edit>, Error> {
+    /// A change for the writer.
+    fn edit(&self, piece: Piece, cancel: &Cancel) -> Result<Edit, Error> {
         let Piece {
             splice,
             news,
@@ -281,9 +281,6 @@ impl All {
             seen,
             ..
         } = piece;
-        if splice.span.is_empty() && splice.text.is_empty() {
-            return Ok(None);
-        }
         let mut seen = seen;
         seen.extend(put.and_then(|put| put.seen.clone()));
         let seen = if seen.len() > 1 {
@@ -304,11 +301,11 @@ impl All {
             };
             (id, new.span.start)
         });
-        Ok(Some(Edit {
+        Ok(Edit {
             records: records.collect(),
             splice,
             seen,
-        }))
+        })
     }
 }
 
@@ -319,9 +316,7 @@ impl Edits for All {
                 return Err(Error::Cancelled);
             }
             if let Some(piece) = self.ready.pop_front() {
-                if let Some(edit) = self.edit(piece, cancel)? {
-                    return Ok(Some(edit));
-                }
+                return self.edit(piece, cancel).map(Some);
             } else if self.is_done {
                 return Ok(None);
             } else {
@@ -438,22 +433,20 @@ impl Work {
                 chunk,
                 starts,
             };
+            let bytes = self.file.bytes();
+            let settling = self.settling(&*bytes, cancel);
+            let run_here: Vec<&Arc<Bulk>> = run.iter().collect();
             for (start, of) in holders {
-                if self.state.size_of(of.text) <= TESTED_RECORD_MAX_BYTES {
+                let on = settling.on_record(&self.state, &run_here, of)?;
+                if on.iter().any(|bulk| !bulk.is_delete()) {
                     small.push(*start);
                     continue;
                 }
+                // Nothing is done with its text as a whole, so what lies in it is work of its
+                // own.
                 tasks.push(task(Span::new(from, *start), std::mem::take(&mut small)));
                 from = start + 1;
-                let mut delete = None;
-                for bulk in run.iter().filter(|bulk| bulk.is_delete()) {
-                    if bulk.holds(*start, of.stands, cancel)?
-                        && !self.state.is_fixed(*start, bulk.seq)
-                    {
-                        delete.get_or_insert(bulk);
-                    }
-                }
-                match delete {
+                match on.first() {
                     Some(bulk) => tasks.push(Task::Deleted(Arc::clone(bulk), *of)),
                     None => self.plan_in(Some(of.text), tasks, cancel)?,
                 }
@@ -1207,6 +1200,16 @@ mod tests {
             .changes
             .overlay()
             .edits(NonZeroUsize::new(2).expect("some"));
-        assert!(matches!(edits.next(&Cancel::new()), Err(Error::Fault)));
+        // If nobody told it, this would wait for ever. So somebody stops it.
+        let (cancel, (end, ended)) = (Cancel::new(), std::sync::mpsc::channel::<()>());
+        let signal = cancel.clone();
+        let watch = thread::spawn(move || {
+            let _ = ended.recv_timeout(std::time::Duration::from_secs(20));
+            signal.cancel();
+        });
+        let next = edits.next(&cancel);
+        drop(end);
+        watch.join().expect("it only waits");
+        assert!(matches!(next, Err(Error::Fault)));
     }
 }

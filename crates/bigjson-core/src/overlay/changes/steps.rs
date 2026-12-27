@@ -698,6 +698,8 @@ struct Regions {
     spans: Vec<Span>,
     /// With the places of their groups.
     news: BTreeMap<u64, u64>,
+    /// These places, in order.
+    places: Vec<u64>,
     /// Those that were not put in their order yet.
     added: Vec<Span>,
 }
@@ -740,6 +742,9 @@ impl Regions {
             })
             .is_none()
         });
+        self.places = news.values().copied().collect();
+        self.places.sort_unstable();
+        self.places.dedup();
         self.news = news;
     }
 
@@ -763,14 +768,14 @@ impl Regions {
     /// Whether a part or a new record lies in a change.
     fn is_met_by(&self, reach: Reach) -> bool {
         let inside = |span: Span| Reach { span, new: None };
+        // New records stand between those of the file, so not at the ends of the change.
+        let first = self.places.partition_point(|at| *at <= reach.span.start);
         self.meeting(reach.span)
             .any(|(_, span)| reach.meets(inside(span)))
-            || self.news.iter().any(|(new, at)| {
-                reach.meets(Reach {
-                    span: Span::new(*at, *at),
-                    new: Some(*new),
-                })
-            })
+            || self
+                .places
+                .get(first)
+                .is_some_and(|at| *at < reach.span.end)
     }
 
     /// The parts that overlap with a span.

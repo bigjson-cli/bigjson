@@ -697,6 +697,11 @@ fn random_steps(seed: u64, tally: &mut Tally) {
     case.check(overlay, looks, 2);
 }
 
+/// Cases beyond the first ones that have found a fault, among 150,000.
+const FOUND: [u64; 9] = [
+    8_117, 17_706, 21_990, 24_364, 33_466, 52_183, 54_634, 57_448, 69_014,
+];
+
 /// Each change stays with what it has changed, whatever goes and comes: a single one with its
 /// value, a bulk one with its records.
 #[test]
@@ -711,7 +716,8 @@ fn random_steps_with_bulk_changes_do_what_a_model_does() {
     };
     let first: u64 = first.map_or(1, |seed| seed.parse().expect("a number"));
     let mut tally = Tally::default();
-    for seed in first..first + count {
+    let found = FOUND.iter().copied().filter(|_| count == CASES);
+    for seed in found.chain(first..first + count) {
         let one = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             random_steps(seed, &mut tally);
         }));

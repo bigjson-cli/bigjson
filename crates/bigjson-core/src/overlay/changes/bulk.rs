@@ -11,11 +11,13 @@ use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Direction, Place as At, Query, Record, Walk};
 use crate::error::Error;
 use crate::limits::{
-    BULK_CHANGES_MAX, CHANGE_TEXT_MAX_BYTES, PENDING_MAX_BYTES, TESTED_RECORD_MAX_BYTES,
+    BULK_CHANGES_MAX, CHANGE_TEXT_MAX_BYTES, CURRENT_SPLICES_MAX, PENDING_MAX_BYTES,
+    TESTED_RECORD_MAX_BYTES,
 };
 use crate::overlay::changes::join::{
     Difference, Fresh, List, New, Part, Slot, SlotSwap, State, Swap, Which, edited, which_at,
 };
+use crate::overlay::changes::settle::is_crowded;
 use crate::overlay::changes::single::Maker;
 use crate::overlay::changes::{Action, Place, Refused};
 use crate::overlay::text::{Act, Style, act, respaced};
@@ -551,6 +553,15 @@ pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, 
         text,
         label,
     };
+    // All that lies in a record of an earlier set is worked out together.
+    if let Some(unit) = maker.unit_around(list)?
+        && is_crowded(maker.base, unit.text, u64::MAX, Some(&bulk))
+    {
+        return Err(Refused::File(Error::TooLarge {
+            bytes: bulk.count_in_file(),
+            limit: CURRENT_SPLICES_MAX as u64,
+        }));
+    }
     let bulk = Arc::new(bulk);
     let mut difference = on_new_records(maker, &bulk, None)?;
     if let Difference::Parts { bulks, .. } = &mut difference {
@@ -771,4 +782,57 @@ pub(super) fn record_around(
         };
         record.text_start <= place.start && record.text_end.is_none_or(holds)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At the limit a record is changed, one byte above it is not looked at. What comes out
+    /// has the same limit.
+    #[test]
+    fn a_record_above_the_limit_is_left_alone() {
+        let path = || FieldPath(vec![FieldStep::Key("a".to_owned())]);
+        let acts = |size: usize, text: &str| {
+            let around = r#"{"a":1,"p":""}"#;
+            let long = "p".repeat(size - around.len());
+            let record = format!(r#"{{"a":1,"p":"{long}"}}"#);
+            assert_eq!(record.len(), size);
+            let action = Action::Set {
+                path: path(),
+                text: text.to_owned(),
+            };
+            let splices = acted(record.as_bytes(), &action, text.as_bytes(), &Cancel::new());
+            splices.expect("nothing stops it").is_some()
+        };
+        let most = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits in memory");
+        assert!(acts(most, "2"));
+        assert!(!acts(most + 1, "2"));
+        assert!(acts(most - 1, "22"));
+        assert!(!acts(most, "22"));
+    }
+
+    /// The forms of a set give the same answers.
+    #[test]
+    fn a_set_has_its_positions() {
+        for records in [1, 7, 8, 9, 200] {
+            for step in [1, 2, 9, 100] {
+                let chosen: Vec<u32> = (0..records).step_by(step).collect();
+                let matches = matches_of(chosen.clone(), records);
+                assert_eq!(positions(&matches).collect::<Vec<_>>(), chosen);
+                for at in 0..records + 9 {
+                    assert_eq!(has(&matches, at), chosen.contains(&at), "{at} of {records}");
+                    let before = chosen.iter().filter(|one| **one < at).count() as u64;
+                    assert_eq!(count_before(&matches, at), before);
+                }
+            }
+        }
+        assert_eq!(matches_of(Vec::new(), 5), Matches::None);
+        assert_eq!(matches_of(vec![0, 1], 2), Matches::All(2));
+        assert!(matches!(matches_of(vec![3], 500), Matches::List(_)));
+        assert!(matches!(
+            matches_of((0..90).collect(), 100),
+            Matches::Bits(_)
+        ));
+    }
 }

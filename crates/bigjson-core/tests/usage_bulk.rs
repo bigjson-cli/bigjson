@@ -769,10 +769,74 @@ fn a_list_with_a_million_changed_items() {
             let refused = places.map_err(|error| error.code());
             assert_eq!(refused, Err(ErrorCode::TooLarge));
         }
-        // That it is touched is known all the same.
+        // That it is touched is known all the same, and a row can be drawn.
         let marks = overlay.over(&root).marks(&chunks(&root)[0], &Cancel::new());
         assert_eq!(marks.expect("marks").expect("it is touched").touched, [1]);
+        let row = overlay
+            .over(&root)
+            .now(&record, Look::Beginning, &Cancel::new());
+        let row = row.expect("it can be drawn").expect("it is edited").text;
+        let start = row.read_span(Span::new(0, 9)).expect("a text");
+        assert_eq!(start, b"[{\"a\":2},");
     }
+}
+
+/// A bulk change over the record around such a list has to be worked out together with those
+/// over the list. So it leaves the record alone when these have too many records, and when it
+/// was there before, the list takes only so many.
+#[test]
+fn a_million_items_in_a_changed_record() {
+    for more in [0, 1] {
+        let count = CURRENT_SPLICES_MAX + more;
+        let text = many_items(count);
+        let mut open = document(&text);
+        let (root, inner) = (open.root(), open.inside(1, &[]));
+        let all = every(&inner, 1);
+        open.try_bulk(&inner, all.clone(), Action::Delete)
+            .expect("made");
+        open.bulk(&root, &[0], set_all("", "3"));
+        assert_eq!(open.saved(), ["[3]", "[[]]"][more]);
+        let overlay = open.changes.overlay();
+        let row = overlay
+            .over(&root)
+            .now(&records(&root)[0], Look::Beginning, &Cancel::new());
+        let row = row.expect("it can be drawn").expect("it is edited").text;
+        let start = row.read_span(Span::new(0, 1)).expect("a text");
+        assert_eq!(start, [b"3", b"["][more]);
+        let applied = open.try_bulk(&root, set_of(&root, &[0], &[]), Action::Delete);
+        assert_eq!(applied.expect("made").seq, Some(3));
+        assert_eq!(open.saved(), "[]");
+
+        assert!(open.undo() && open.undo() && open.undo());
+        open.bulk(&root, &[0], set_all("[0].b", "4"));
+        let made = open.try_bulk(&inner, all, Action::Delete);
+        if more == 0 {
+            made.expect("made");
+            assert_eq!(open.saved(), "[[]]");
+        } else {
+            assert_eq!(code(made), ErrorCode::TooLarge);
+        }
+    }
+}
+
+/// What is too much for one look is not collected first: it ends where the limit is.
+#[test]
+fn a_look_ends_at_the_limit() {
+    let bytes = Counting::new(many_items(5 * CURRENT_SPLICES_MAX / 2).into_bytes());
+    let mut open = document_of(Arc::clone(&bytes) as _);
+    let (root, inner) = (open.root(), open.inside(1, &[]));
+    open.try_bulk(&inner, every(&inner, 1), set_all("a", "2"))
+        .expect("made");
+    let overlay = open.changes.overlay();
+    let record = records(&root)[0];
+    let before = bytes.read_bytes.load(Ordering::Relaxed);
+    let whole = overlay
+        .over(&root)
+        .now(&record, Look::Whole, &Cancel::new());
+    let refused = whole.map(|_| ()).map_err(|error| error.code());
+    assert_eq!(refused, Err(ErrorCode::TooLarge));
+    let read = bytes.read_bytes.load(Ordering::Relaxed) - before;
+    assert!(read < bytes.size() * 7 / 10, "{read} of {}", bytes.size());
 }
 
 /// To rename a member on the screen, all names around it are looked at that are still there.
@@ -1403,6 +1467,102 @@ fn edits_can_be_stopped() {
     assert_eq!(threads(), 0);
 }
 
+/// So many chunks are worked out ahead of the writer, and no more, however slow it is.
+#[test]
+fn threads_do_not_run_ahead() {
+    const CHUNK: u64 = bigjson_core::limits::CHUNK_BYTES;
+    let line = "{\"a\":1234567}\n";
+    let count = 12 * CHUNK as usize / line.len();
+    let bytes = Counting::new(line.repeat(count).into_bytes());
+    let mut open = lines_of(Arc::clone(&bytes) as _);
+    let root = open.root();
+    // Hardly anything is found, so there is always room for it.
+    let some = every(&root, 100_000);
+    open.try_bulk(&root, some, set_all("a", "2")).expect("made");
+    let overlay = open.changes.overlay();
+    let before = bytes.read_bytes.load(Ordering::Relaxed);
+    let mut edits = overlay.edits(NonZeroUsize::new(2).expect("some"));
+    let mut taken = 0;
+    while let Some(edit) = edits.next(&Cancel::new()).expect("a file") {
+        // Whenever the threads come this far, the test looks a while later, too.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        taken += 1;
+        let read = bytes.read_bytes.load(Ordering::Relaxed) - before;
+        // The chunk of this edit, four ahead of it, and a little for the borders.
+        let most = edit.splice.span.end.next_multiple_of(CHUNK) + 4 * CHUNK + CHUNK / 2;
+        assert!(read <= most, "{read} at edit {taken}, and not {most}");
+    }
+    assert!(taken >= 12, "{taken}");
+}
+
+/// The writer waits for a thread that waits for the disk. When it is stopped, it does not wait
+/// any longer.
+#[test]
+fn a_writer_that_waits_can_be_stopped() {
+    struct Gate {
+        bytes: Vec<u8>,
+        /// Threads of the edits wait as long as it is closed, and this many do.
+        is_closed: Mutex<bool>,
+        opens: std::sync::Condvar,
+        waiting: AtomicU64,
+    }
+    impl ReadAt for Gate {
+        fn size(&self) -> u64 {
+            self.bytes.len() as u64
+        }
+
+        fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+            if std::thread::current().name() == Some("edits") {
+                self.waiting.fetch_add(1, Ordering::SeqCst);
+                let closed = self.is_closed.lock().expect("no thread has failed");
+                let opened = self.opens.wait_while(closed, |is_closed| *is_closed);
+                drop(opened.expect("no thread has failed"));
+            }
+            self.bytes.read_at(offset, buffer)
+        }
+    }
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+    let bytes = Arc::new(Gate {
+        bytes: "{\"a\":1}\n".repeat(2 * MILLION).into_bytes(),
+        is_closed: Mutex::new(true),
+        opens: std::sync::Condvar::new(),
+        waiting: AtomicU64::new(0),
+    });
+    let mut open = lines_of(Arc::clone(&bytes) as _);
+    let root = open.root();
+    open.try_bulk(&root, every(&root, 1), set_all("a", "2"))
+        .expect("made");
+    let overlay = open.changes.overlay();
+    let cancel = Cancel::new();
+    let (tell, told) = std::sync::mpsc::channel();
+    let answer = std::thread::scope(|scope| {
+        let signal = cancel.clone();
+        scope.spawn(move || {
+            let mut edits = overlay.edits(NonZeroUsize::new(2).expect("some"));
+            let next = edits.next(&signal);
+            let _ = tell.send(next.map(|_| ()).map_err(|error| error.code()));
+        });
+        let started = Instant::now();
+        while bytes.waiting.load(Ordering::SeqCst) == 0 && started.elapsed() < PATIENCE {
+            std::thread::yield_now();
+        }
+        cancel.cancel();
+        let answer = told.recv_timeout(PATIENCE);
+        // Also when the test has failed, so that it ends.
+        *bytes.is_closed.lock().expect("no thread has failed") = false;
+        bytes.opens.notify_all();
+        answer
+    });
+    assert!(
+        bytes.waiting.load(Ordering::SeqCst) > 0,
+        "no thread has read"
+    );
+    assert_eq!(
+        answer.expect("an answer in time"),
+        Err(ErrorCode::Cancelled)
+    );
+}
+
 #[test]
 fn the_size_after_a_save() {
     let text = "{\"a\":1,\"b\":[1,2]}\r\n{\"a\":2}\r\n3";
@@ -1503,6 +1663,38 @@ fn a_list_in_a_large_record_is_changed() {
     open.bulk(&list, &[0, 1], Action::Delete);
     open.bulk(&root, &[0], Action::Delete);
     assert_eq!(open.saved(), "[{\"a\":2}]");
+}
+
+/// What a bulk change leaves alone because it is too large is not read for it, and what lies in
+/// it is not worked out together.
+#[test]
+fn a_large_record_costs_little() {
+    const ITEMS: usize = 20_000;
+    let long = "p".repeat(TESTED_RECORD_MAX_BYTES as usize);
+    let items = vec!["{\"b\":1}"; ITEMS].join(",");
+    let text = format!("[{{\"a\":1,\"l\":[{items}],\"p\":\"{long}\"}}]");
+    let bytes = Counting::new(text.into_bytes());
+    let mut open = document_of(Arc::clone(&bytes) as _);
+    let (root, list) = (open.root(), open.inside(1, &[key("l")]));
+    let record = records(&root)[0];
+    open.bulk(&root, &[0], set_all("a", "2"));
+    let look = |open: &Opened, look| {
+        let overlay = open.changes.overlay();
+        let now = overlay.over(&root).now(&record, look, &Cancel::new());
+        now.expect("it can be read").is_some()
+    };
+    let before = bytes.read_bytes.load(Ordering::Relaxed);
+    assert!(!look(&open, Look::Beginning));
+    let read = bytes.read_bytes.load(Ordering::Relaxed) - before;
+    assert!(read < 1 << 20, "{read}");
+    let applied = open.try_bulk(&list, every(&list, 1), set_all("b", "3"));
+    let before = applied.expect("made").bytes;
+    // One item gets a change on top. The others go on being the work of the bulk change.
+    let first = records(&list)[0].start;
+    let applied = open.add(&list, Some(RecordId::File(first)), set_one("b", "4"));
+    let more = applied.expect("made").bytes - before;
+    assert!(more < 10_000, "{more}");
+    assert!(look(&open, Look::Beginning));
 }
 
 #[test]
