@@ -4,3 +4,123 @@
 kind = "action"
 where = "the button beside `Export…`, which opens a menu"
 text = "Bulk edit"
+
+[set_field]
+kind = "action"
+where = "the menu `Bulk edit`"
+text = "Set a field…"
+
+[remove_field]
+kind = "action"
+where = "the menu `Bulk edit`"
+text = "Remove a field…"
+
+[rename_field]
+kind = "action"
+where = "the menu `Bulk edit`"
+text = "Rename a field…"
+
+[delete_matches]
+kind = "action"
+where = "the menu `Bulk edit`"
+text = "Delete matching records…"
+
+[export_matches]
+kind = "action"
+where = "the menu `Bulk edit`"
+text = "Export matching records…"
+
+[apply_first]
+kind = "hint"
+where = "the button `Bulk edit` when it is off without a filter"
+text = "Apply a filter first"
+
+[set_title]
+kind = "title"
+text = "Set a field"
+
+[remove_title]
+kind = "title"
+text = "Remove a field"
+
+[rename_title]
+kind = "title"
+text = "Rename a field"
+
+[delete_title]
+kind = "title"
+text = "Delete matching records"
+
+[field]
+kind = "label"
+where = "the input for a path, such as `user.plan`"
+text = "Field"
+
+[value_as_json]
+kind = "label"
+text = "Value as JSON"
+
+[new_name]
+kind = "label"
+text = "New name"
+
+[one_word]
+kind = "error"
+text = "The new name is one word, without dots or brackets"
+
+[not_json_value]
+kind = "error"
+text = "The value must be JSON: text needs double quotes"
+
+[affected]
+kind = "status"
+where = "the number of records that the change would apply to"
+text = "{count:record} affected"
+
+[affected_so_far]
+kind = "status"
+where = "the same while the count runs"
+text = "{count:record} affected, still counting"
+
+[count_stopped]
+kind = "error"
+text = "The count was stopped. Apply the filter again."
+
+[broken_stay]
+kind = "status"
+where = "set, remove and rename leave broken records as they are"
+one = "{count:number} broken record stays as it is"
+other = "{count:number} broken records stay as they are"
+
+[one_sample]
+kind = "title"
+where = "above the preview of one record"
+text = "The record"
+
+[first_samples]
+kind = "title"
+where = "above the preview"
+text = "First {count:record}"
+
+[sample_number]
+kind = "label"
+where = "above one record of the preview"
+text = "Record {number:number}"
+
+[sample_new]
+kind = "label"
+where = "above a record of the preview that is not in the file"
+text = "New record"
+
+[missing]
+kind = "part"
+where = "in the preview, where a record has no such value"
+text = "(missing)"
+
+[add]
+kind = "action"
+text = "Add to pending changes"
+
+[added]
+kind = "notification"
+text = "Added to pending changes"

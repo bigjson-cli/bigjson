@@ -231,6 +231,7 @@ it('the indexes share the drawer', async () => {
   expect($('drawer').contains(document.activeElement)).toBe(true);
   // Chosen in a menu, which has given the focus back to its button: it stays open.
   $('bulk-menu').hidden = false;
+  ($('bulk-menu') as HTMLButtonElement).disabled = false; // without a filter it is off
   $('bulk-menu').focus();
   indexes.open();
   expect(shown()?.[0]).toBe(title);

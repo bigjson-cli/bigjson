@@ -400,6 +400,12 @@ impl Hub {
             .collect()
     }
 
+    /// The views of all tabs on this state of a file.
+    pub fn views_of<'a>(&'a self, file: &'a File) -> impl Iterator<Item = &'a Arc<View>> {
+        let views = self.views.values();
+        views.filter(move |view| std::ptr::eq(&*view.file, file))
+    }
+
     /// Whether the view is still open. Events about others are not told.
     pub fn has_view(&self, id: ViewId) -> bool {
         self.views.contains_key(&id)

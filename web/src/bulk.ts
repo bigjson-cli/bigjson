@@ -1,5 +1,7 @@
 // "Export…": the button beside the filter, and its dialog. What is written, and where to,
 // only the server decides.
+
+import { startDownload } from './changes.ts';
 import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
 import { $, h, icon } from './dom.ts';
@@ -35,9 +37,9 @@ function suggestedPath({ path, name }: OpenFile, format: ExportFormat, isFiltere
 const ENDING = /\.(jsonl|ndjson|json|csv|tsv)$/i;
 
 /** So long after the last change a preview is asked for. */
-const PREVIEW_PAUSE = 300;
+export const PREVIEW_PAUSE = 300;
 /** A preview that is still looking is asked for again at most this often. */
-const PREVIEW_AGAIN = 2_000;
+export const PREVIEW_AGAIN = 2_000;
 /** A longer query is not checked while it is typed (see `queryfield.ts`), so none waits for it. */
 const CHECKED_LENGTH = 20_000;
 
@@ -86,14 +88,6 @@ function reasonOf({ code, message }: RequestError, isDownload: boolean): string 
   if (code === 'write_failed' && !/[\\/]/.test(message)) return message;
   const isAboutPath = ['write_failed', 'exists', 'outside_root', 'not_found', 'no_permission', 'read_only'];
   return isAboutPath.includes(code) ? 'The download cannot be written.' : message;
-}
-
-/** The browser saves it: the server says so with the file. */
-function startDownload(id: string): void {
-  const link = h('a', { href: `/download/${encodeURIComponent(id)}`, download: '', hidden: true });
-  document.body.append(link);
-  link.click();
-  link.remove();
 }
 
 function resultOf(answer: ExportAnswer): string {
@@ -210,6 +204,26 @@ async function openQueries(
 /** So much of the label of a stage, and of the filter of the bar, stands at the top, as in the chain. */
 const LABEL_SHOWN = 200;
 
+/**
+ * The lines at the top of a dialog that say which records it is about: the stage, the filter of
+ * the bar, or all records.
+ */
+export function viewLines(place: Place): (HTMLElement | null)[] {
+  const filter = place.filter?.text ?? '';
+  /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
+  const way = [
+    'All records',
+    ...wayTo(place.stages, place.stage).map((one) => shownLabel(place.stages, one, LABEL_SHOWN)),
+  ].flatMap((label, at) => [...(at > 0 ? [' › '] : []), h('bdi', {}, label)]);
+  return [
+    place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, ...way)) : null,
+    filter
+      ? h('p.where-line', {}, 'Where ', h('code', {}, h('bdi', {}, shownText(filter, LABEL_SHOWN))))
+      : null,
+    place.filter === null ? h('p.where-line', {}, 'All records') : null,
+  ];
+}
+
 /** What a preview of these settings is about. The mark for Excel is no part of it. */
 const previewOf = ({ excel: _, ...of }: ExportSettings): string => JSON.stringify(of);
 
@@ -233,12 +247,6 @@ export function mountExport(session: Session): { open(): void } {
 }
 
 function openExport(session: Session, place: Place): void {
-  const filter = place.filter?.text ?? '';
-  /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
-  const way = [
-    'All records',
-    ...wayTo(place.stages, place.stage).map((one) => shownLabel(place.stages, one, LABEL_SHOWN)),
-  ].flatMap((label, at) => [...(at > 0 ? [' › '] : []), h('bdi', {}, label)]);
   const { windows } = place;
   const isFiltered = place.filter !== null;
   const path = h('input.text-input.mono.write-to', {
@@ -600,11 +608,7 @@ function openExport(session: Session, place: Place): void {
   const body = h(
     'div.form',
     {},
-    place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, ...way)) : null,
-    filter
-      ? h('p.where-line', {}, 'Where ', h('code', {}, h('bdi', {}, shownText(filter, LABEL_SHOWN))))
-      : null,
-    isFiltered ? null : h('p.where-line', {}, 'All records'),
+    ...viewLines(place),
     query.el,
     h('div.export-row', {}, field('Format', format)),
     ...[missingRow, switches, notes],
