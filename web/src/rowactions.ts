@@ -567,7 +567,7 @@ export function mountRowActions(session: Session): void {
     isMenuKey = event.target === viewport && (key === 'ContextMenu' || (shiftKey && key === 'F10'));
     if (!isMenuKey || ctrlKey || altKey || metaKey) return;
     event.preventDefault();
-    if (current() && !session.view.waiting) openMore();
+    if (!session.view.waiting) openMore();
   });
   viewport.addEventListener('contextmenu', (event) => {
     if (isMenuKey) event.preventDefault();

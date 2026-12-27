@@ -1185,7 +1185,9 @@ describe('everything has a key', () => {
     // The key of a field is its own, and so are rows that are out of date.
     expect(await press($('viewport').appendChild(h('input')))).toBe(0);
     const waiting = vi.spyOn(page.session.view, 'waiting', 'get').mockReturnValue(true);
+    const back = vi.spyOn(page.session.view, 'showLine');
     expect(await press($('viewport'))).toBe(0);
+    expect(back).not.toHaveBeenCalled();
     waiting.mockRestore();
     expect(await press($('viewport'))).toBeGreaterThan(0);
   });
