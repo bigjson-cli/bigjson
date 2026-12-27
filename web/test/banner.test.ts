@@ -6,6 +6,7 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
+import * as pending from '../src/texts/pending.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 
@@ -18,20 +19,125 @@ const banner = (of: 'disk' | 'connection' | 'since') =>
 
 it('the banner of a changed file', async () => {
   const { backend, session } = await openPage({ samples: [events] });
-  const reload = vi.spyOn(session, 'reload').mockResolvedValue();
   const changed = (what: string, more: object = {}) =>
     backend.push({ ev: 'file.changed', file: 1, what, canSaveAs: true, ...more });
   expect(banner('disk')).toBeNull();
   changed('changed');
   expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
   button('Reload', banner('disk') as HTMLElement).click();
-  expect(reload).toHaveBeenCalledExactlyOnceWith(session.files[0]);
+  // Without changes nobody is asked.
+  await until(() => banner('disk') === null, 'the end of the reload');
+  const [sent, ...others] = backend.requests('file.reload');
+  expect([others.length, sent?.file, sent && 'drop' in sent]).toEqual([0, 1, false]);
   changed('gone');
-  expect(banner('disk')?.textContent).toBe('This file was deleted. bigjson still shows what it had open.');
+  expect(banner('disk')?.textContent).toBe(
+    'This file was deleted. bigjson still shows what it had open.Save as…',
+  );
   changed('grown', { added: 5 });
   expect(banner('disk')).toBeNull();
   expect(session.notice).toBe('5 records were added.');
   expect(document.querySelector('.toast')?.textContent).toBe('5 records were added.');
+});
+
+/** So many changes are pending, as an event says it. */
+const pushed = (backend: TestBackend, count: number, rev = 5) =>
+  backend.push({
+    ...{ ev: 'changes.updated', file: 1, count, rev, undoable: true, redoable: false, touched: [] },
+  });
+const dialog = () => [...document.querySelectorAll('dialog')].at(-1) as HTMLDialogElement;
+const title = () => dialog()?.querySelector('h2')?.textContent;
+
+it('a changed file with changes', async () => {
+  const { backend, session } = await openPage({ samples: [events] });
+  pushed(backend, 2);
+  backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
+  const shown = banner('disk') as HTMLElement;
+  expect(shown.textContent).toBe(`${pending.cannotBeApplied}Export pending changesReload`);
+  const exported = vi.spyOn(session.changes, 'exportChanges').mockResolvedValue();
+  button('Export pending changes', shown).click();
+  expect(exported).toHaveBeenCalledExactlyOnceWith(session.active);
+  // Another change does not take the focus away.
+  const reload = button('Reload', shown);
+  reload.focus();
+  pushed(backend, 3, 6);
+  expect(document.activeElement).toBe(reload);
+  reload.click();
+  expect(title()).toBe(pending.readAgain('events-2026-12.jsonl'));
+  expect(dialog().querySelector('.dialog-body')?.textContent).toBe(
+    'It has 3 pending changes. They will be lost.',
+  );
+  expect(backend.count('file.reload')).toBe(0);
+  button(pending.discardAndReload, dialog()).click();
+  await until(() => banner('disk') === null, 'the end of the reload');
+  expect(backend.requests('file.reload')).toMatchObject([{ file: 1, drop: 6 }]);
+  // Without them it is the banner of before.
+  backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
+  expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
+});
+
+it('a file that is gone', async () => {
+  const { backend, session } = await openPage({ samples: [events, users] });
+  const [first, second] = session.files as [FileTab, FileTab];
+  const gone = (canSaveAs: boolean) => backend.push({ ev: 'file.changed', file: 1, what: 'gone', canSaveAs });
+  gone(true);
+  button('Save as…', banner('disk') as HTMLElement).click();
+  expect(title()).toBe(pending.saveAsTitle);
+  expect(dialog().querySelector('input')?.value).toBe(first.info.path);
+  button('Cancel', dialog()).click();
+  // It is that of the file on the screen.
+  session.activate(second);
+  expect(banner('disk')).toBeNull();
+  session.activate(first);
+  // What cannot be read any more cannot be saved, and with `--read-only` nothing can.
+  gone(false);
+  expect(banner('disk')?.querySelector('button')).toBeNull();
+  Object.assign(session.client.hello as object, { readOnly: true });
+  gone(true);
+  expect(banner('disk')?.querySelector('button')).toBeNull();
+});
+
+it('another program still writes', async () => {
+  const bad = '<img src=x>\u202e.jsonl';
+  const { backend, session, view } = await openPage({
+    samples: [
+      { ...events, name: bad },
+      { ...users, name: 'b.jsonl' },
+    ],
+  });
+  const [first, second] = session.files as [FileTab, FileTab];
+  const late = () => document.querySelector('.banner.late:not([hidden])') as HTMLElement | null;
+  const said = () => late()?.querySelector('span')?.textContent;
+  const tell = (file: number) => backend.push({ ev: 'save.late', file });
+  expect(late()).toBeNull();
+  tell(1);
+  expect(said()).toBe(pending.lateChanges('<img src=x>\ufffd.jsonl'));
+  expect(said()).toMatch(
+    /^Another program still writes to the old .+\. What it writes is not in the saved file\.$/,
+  );
+  expect(late()?.querySelector('img')).toBeNull();
+  // Each file has its own.
+  session.activate(second);
+  expect(late()).toBeNull();
+  tell(2);
+  expect(said()).toBe(pending.lateChanges('b.jsonl'));
+  session.activate(first);
+  expect(said()).toBe(pending.lateChanges('<img src=x>\ufffd.jsonl'));
+  // Closed, it stays closed until the next save brings another one.
+  const focus = vi.spyOn(view, 'focus');
+  button('Close', late() as HTMLElement).click();
+  expect([late(), focus.mock.calls.length]).toEqual([null, 1]);
+  session.activate(second);
+  session.activate(first);
+  expect(late()).toBeNull();
+  await session.reload(first);
+  tell(1);
+  expect(late()).not.toBeNull();
+  // It is gone after a reload, and after a save.
+  await session.reload(first);
+  expect(late()).toBeNull();
+  tell(1);
+  backend.push({ ev: 'save.progress', file: 1, written: 1, total: 1, done: true, anchors: [] });
+  expect(late()).toBeNull();
 });
 
 // UI reference 15, "Restoring". What the server says of it is in `saved.changed`.

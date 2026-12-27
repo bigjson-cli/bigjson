@@ -4,12 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
+import type { Editing } from '../src/editing.ts';
 import type { FileTab, Place } from '../src/files.ts';
-import type { Change } from '../src/protocol/index.ts';
+import type { Change, ErrorCode } from '../src/protocol/index.ts';
 import type { DataView as RowsView } from '../src/session.ts';
+import { ofFile } from '../src/texts/banners.ts';
 import * as common from '../src/texts/common.ts';
 import * as pending from '../src/texts/pending.ts';
-import { type TestBackend, until } from './backend.ts';
+import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { button, closePages, openPage, text } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -49,6 +51,13 @@ async function change({ session }: Page, ...changes: Change[]): Promise<void> {
   for (const one of changes) await session.changes.add(one);
   await settle();
 }
+
+/** Lets a save go on step by step, and looks before each one. */
+const stepUntil = (stepper: Stepper, isTrue: () => boolean, what: string) =>
+  until(() => {
+    if (!isTrue()) stepper.next();
+    return isTrue();
+  }, what);
 
 const bar = () => $('pending');
 const isShown = (id: string) => !$(id).hidden && !$(id).closest('[hidden]');
@@ -489,6 +498,213 @@ describe('the drawer', () => {
     const states = ['Discard all', 'Save'].map((name) => button(name, footer).disabled);
     expect(states).toEqual([true, true]);
     expect(backend.count('change.discard')).toBe(0);
+  });
+});
+
+describe('Save', () => {
+  /** `Ctrl S`, from wherever the focus is. */
+  const save = () =>
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  const toast = () => document.querySelector('.toast')?.textContent;
+
+  it('a save shows its progress', async () => {
+    const stepper = new Stepper();
+    const one = await page({ samples: [lines(), lines('b.jsonl')], saving: { steps: 2, step: stepper } });
+    const { session, backend, id } = one;
+    await change(one, set(id(0)));
+    save();
+    await until(() => text('pending-text') === 'Writing a new copy… 0%', 'the start');
+    const line = $('pending-progress');
+    expect([line.hidden, line.style.width]).toEqual([false, '0%']);
+    await stepUntil(stepper, () => !text('pending-text').endsWith(' 0%'), 'the half');
+    expect(text('pending-text')).toMatch(/^Writing a new copy… (49|50)%$/);
+    expect(line.style.width).toMatch(/^(49|50)[.%]/);
+    $('pending-stop').click();
+    await until(() => text('pending-text') === '1 pending change', 'the end');
+    // The user has stopped it: nobody has to say so.
+    expect([session.notice, dialog()]).toEqual([null, undefined]);
+    expect(line.hidden).toBe(true);
+
+    save();
+    // A second press is no second save.
+    save();
+    await stepUntil(stepper, () => !isShown('pending'), 'the end');
+    expect([session.notice, toast()]).toEqual([pending.saved, pending.saved]);
+    expect(pending.saved).toBe('Saved');
+    expect(backend.count('save')).toBe(2);
+  });
+
+  it('a save of a file that is not on the screen any more names it', async () => {
+    const stepper = new Stepper();
+    const one = await page({ samples: [lines(), lines('b.jsonl')], saving: { steps: 1, step: stepper } });
+    const { session, id, file } = one;
+    await change(one, set(id(0)));
+    save();
+    await until(() => file.pending.saving === 0, 'the start');
+    session.activate(session.files[1] as FileTab);
+    expect(isShown('pending')).toBe(false);
+    await stepUntil(stepper, () => session.notice !== null, 'the message');
+    expect(session.notice).toBe(ofFile('a.jsonl', pending.saved));
+  });
+
+  it('each failure has its dialog', async () => {
+    const one = await page();
+    const { session, backend, id, file } = one;
+    const answer = (code: ErrorCode, message: string) => {
+      backend.reply = ({ op }) => (op === 'save' ? failure(code, message) : undefined);
+    };
+    await change(one, set(id(0)));
+
+    // Why Save cannot do it leads to Save as.
+    for (const code of ['no_space', 'cannot_replace', 'locked'] as const) {
+      answer(code, `Because of ${code}.\u202e`);
+      save();
+      await until(() => title() === pending.saveAsTitle, code);
+      expect(paragraphs()[0]).toBe(`Because of ${code}.\ufffd`);
+      choose('Cancel');
+    }
+
+    answer('write_failed', 'The disk is broken');
+    save();
+    await until(() => title() === pending.notSaved('a.jsonl'), 'the reason');
+    expect(title()?.replace(/[\u2068\u2069]/g, '')).toBe('a.jsonl was not saved');
+    expect(paragraphs()).toEqual([
+      'The disk is broken',
+      'Your file is unchanged and your changes are still pending',
+    ]);
+    expect(choices()).toEqual(['Close']);
+    choose('Close');
+    // Of no other failure is it known that the file is as it was.
+    answer('internal', 'Something is wrong');
+    save();
+    await until(() => title() === pending.notSaved('a.jsonl'), 'the reason');
+    expect(paragraphs()).toEqual(['Something is wrong']);
+    choose('Close');
+
+    answer('changed', 'The file changed since it was opened');
+    save();
+    await until(() => title() === pending.notSaved('a.jsonl'), 'the reason');
+    expect(paragraphs()).toEqual(['The file changed since it was opened']);
+    expect(choices()).toEqual(['Cancel', 'Export pending changes', 'Reload']);
+    const exported = vi.spyOn(session.changes, 'exportChanges').mockResolvedValue();
+    choose('Export pending changes');
+    expect(exported).toHaveBeenCalledExactlyOnceWith(file);
+    // Reload loses the changes, so it asks.
+    save();
+    await until(() => title() === pending.notSaved('a.jsonl'), 'the reason');
+    choose('Reload');
+    expect(title()).toBe(pending.readAgain('a.jsonl'));
+    choose('Cancel');
+    expect(backend.count('file.reload')).toBe(0);
+    // The bytes of before can be read when another file has taken the place of this one.
+    backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: true });
+    save();
+    await until(() => title() === pending.notSaved('a.jsonl'), 'the reason');
+    expect(choices()).toEqual(['Cancel', 'Save as…', 'Export pending changes', 'Reload']);
+    choose('Save as…');
+    expect(title()).toBe(pending.saveAsTitle);
+    choose('Cancel');
+
+    // What needs no dialog.
+    for (const [code, told] of [
+      ['saving', true],
+      ['disconnected', true],
+      ['cancelled', false],
+      ['not_open', false],
+      ['bad_request', false],
+    ] as const) {
+      session.tell('before');
+      answer(code as ErrorCode, `It was ${code}`);
+      const before = backend.count('save');
+      save();
+      await until(() => backend.count('save') > before && file.pending.saving === null, code);
+      await settle();
+      expect([session.notice, dialog()]).toEqual([told ? `It was ${code}` : 'before', undefined]);
+    }
+    expect(file.pending.count).toBe(1);
+  });
+
+  it('a file that grows', async () => {
+    const one = await page();
+    const { backend, id, file } = one;
+    await change(one, set(id(0)));
+    backend.server.changeOnDisk(1, 'grown');
+    save();
+    await until(() => title() === pending.saveAnywayTitle('a.jsonl'), 'the question');
+    expect(paragraphs()).toEqual([
+      'a.jsonl is still being written to. What is added after the save is lost if that program keeps the file open.',
+    ]);
+    expect(choices()).toEqual(['Cancel', 'Save anyway']);
+    choose('Cancel');
+    expect([backend.count('save'), file.pending.count]).toEqual([1, 1]);
+    save();
+    await until(() => title() === pending.saveAnywayTitle('a.jsonl'), 'the question');
+    choose('Save anyway');
+    await until(() => toast() === pending.saved, 'the save');
+    expect(backend.requests('save').map(({ force }) => force)).toEqual([undefined, undefined, true]);
+    expect(file.pending.count).toBe(0);
+  });
+
+  it('piped data and copies', async () => {
+    for (const [more, path] of [
+      [{ name: 'stdin', input: 'ended', path: '/tmp/bigjson/copy-1' }, 'stdin'],
+      [{ name: 'dropped.jsonl', path: '/tmp/bigjson/copy-2' }, 'dropped.jsonl'],
+    ] as const) {
+      const one = await page();
+      const { session, backend, id } = one;
+      await change(one, set(id(0)));
+      backend.push({
+        ev: 'files.updated',
+        files: session.files.map(({ info }) => ({ ...info, ...more })),
+      });
+      const reason = 'bigjson deletes this copy. Use Save as.';
+      backend.reply = ({ op }) => (op === 'save' ? failure('cannot_replace', reason) : undefined);
+      save();
+      await until(() => title() === pending.saveAsTitle, 'the dialog');
+      expect(paragraphs()[0]).toBe(reason);
+      // Its folder is one of the program: nobody wants a file there.
+      expect(dialog().querySelector('input')?.value).toBe(path);
+      closePages();
+    }
+  });
+
+  it('a save while a value is typed', async () => {
+    const one = await page();
+    const { session, backend, id, file } = one;
+    await change(one, set(id(0)));
+    let answer = (_isCommitted: boolean): void => {};
+    const editing = session.editors?.editing as Editing;
+    const commit = vi
+      .spyOn(editing, 'commit')
+      .mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    save();
+    save();
+    await settle();
+    expect([commit.mock.calls.length, backend.count('save')]).toEqual([1, 0]);
+    answer(false);
+    await settle();
+    expect([backend.count('save'), session.notice]).toEqual([0, null]);
+
+    $('pending-save').click();
+    expect(commit).toHaveBeenCalledTimes(2);
+    answer(true);
+    await until(() => session.notice === pending.saved, 'the save');
+    expect([backend.count('save'), file.pending.count]).toEqual([1, 0]);
+  });
+
+  it('nothing to save', async () => {
+    const one = await page();
+    const { session, backend, id } = one;
+    save();
+    await settle();
+    expect([backend.count('save'), session.notice, dialog()]).toEqual([0, null, undefined]);
+    await change(one, set(id(0)));
+    Object.assign(session.client.hello as object, { readOnly: true });
+    save();
+    await settle();
+    expect([backend.count('save'), session.notice]).toEqual([0, null]);
   });
 });
 

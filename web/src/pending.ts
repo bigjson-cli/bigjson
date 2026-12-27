@@ -5,7 +5,7 @@ import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab } from './files.ts';
 import { pathText } from './paths.ts';
 import type { ChangeEntry } from './protocol/index.ts';
-import { ownSaves, shownName } from './saveas.ts';
+import { ownSaves, runSave, saveFailed, shownName, tellOf, writing } from './saveas.ts';
 import type { Session } from './session.ts';
 import { shownText } from './stagebar.ts';
 import { data, type Text } from './text.ts';
@@ -29,9 +29,6 @@ export interface PendingActions {
 }
 
 const shown = (text: string): Text => data(shownText(text, SHOWN));
-
-/** "Writing a new copy… 42%": whole percents, so that it is not said again for each part of one. */
-const writing = (share: number): Text => pending.writing(Math.floor(share * 100) / 100);
 
 /** The record of a change. Of a new one, its number is that of the record which it follows. */
 function recordOf({ id, number }: { id: string; number: number | null }): Text {
@@ -91,12 +88,27 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   const own = ownSaves(session);
   let question: Dialog | null = null;
 
-  function save(): void {
+  /** A value that is being typed is committed. Until that is done, another press does nothing. */
+  let isCommitting = false;
+
+  async function save(): Promise<void> {
     const file = session.active;
-    if (!file) return;
-    own.add(file);
-    const isOver = session.changes.save(file).catch(() => {});
-    void isOver.finally(() => own.delete(file));
+    if (!file || session.readOnly || isCommitting) return;
+    isCommitting = true;
+    const isCommitted = await actions.commit().finally(() => {
+      isCommitting = false;
+    });
+    if (isCommitted) await write(file);
+  }
+
+  async function write(file: FileTab, force = false): Promise<void> {
+    try {
+      const isWritten = await runSave(session, file, () => session.changes.save(file, force));
+      if (isWritten) tellOf(session, file, pending.saved);
+    } catch (error) {
+      const { saveAs } = actions;
+      saveFailed(session, file, error, { saveAs, saveAnyway: () => void write(file, true) });
+    }
   }
 
   function discard(): void {
@@ -146,7 +158,7 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   redo.onclick = () => void session.changes.redo();
   discardAll.onclick = discard;
   stopButton.onclick = stop;
-  saveButton.onclick = save;
+  saveButton.onclick = () => void save();
 
   /** What a file has that can be shown. With `--read-only` there is nothing. */
   function state() {
@@ -207,7 +219,7 @@ export function mountPending(session: Session, actions: PendingActions): { save(
     text: h('span.form-note'),
     discard: h('button.btn', { type: 'button', onclick: discard }, pending.discardAll),
     stop: h('button.btn', { type: 'button', onclick: stop, hidden: true }, pending.stopSaving),
-    save: h('button.btn.primary', { type: 'button', onclick: () => save() }, pending.save),
+    save: h('button.btn.primary', { type: 'button', onclick: () => void save() }, pending.save),
   };
   const content = [
     h('header', {}, h('h2', {}, pending.changes), h('span.grow'), closeButton),
@@ -377,5 +389,5 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   };
   session.on('changes place files connection', show);
   show();
-  return { save };
+  return { save: () => void save() };
 }

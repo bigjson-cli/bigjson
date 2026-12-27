@@ -63,7 +63,7 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 | `save as that runs` (added) | progress, `Stop`, closing the dialog, a failure after that | in the dialog; stopped; it goes on; told |
 | `nothing to save` (added) | `⌘S` without a change, with `--read-only` | no request, no notification |
 
-- [ ] Commit `feat: save and save as`
+- [x] Commit `feat: save and save as`
 
 ## Task 3: questions before a loss (`saveas.test.ts`, `banner.test.ts`, `sidebar.test.ts`, `indexpanel.test.ts`, `sessionspanel.test.ts`)
 
