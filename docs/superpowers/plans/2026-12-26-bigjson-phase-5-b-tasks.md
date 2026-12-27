@@ -22,7 +22,8 @@ Files: `xtask/src/measure.rs`, `xtask/src/large.rs`, `xtask/src/generate.rs`, `x
 - **The time of an answer** is `came(&answer)` less the moment of sending, both from the start of the program.
 - **No filter is answered from memory:** each run has another constant.
 - **Memory:** after `forget_peak` the peak must be near `VmRSS`; otherwise the row is left out.
-- **A row that fails** does not end `measure`: the others go on, the row is named, and the exit code is 1, because the command could not do all of its work. A target that is missed changes nothing about the code.
+- **A row that fails** does not end `measure`: the others go on, the row is named, and the exit code is 1, because the command could not do all of its work. One that cannot be taken here at all (a file that is too small, a system that does not tell) is left out and named, with code 0. A target that is missed changes nothing about the code.
+- **Every group begins with room in memory:** the files of the others are taken out of it first. In the first run of 10 GB the row of `ts` was refused, because 2.3 GB of its file had left the memory.
 - **`--runs`** is the number of runs of the long rows, 3 without it. Starts are always 10, windows 200.
 - **`--only`** takes a part of the name of a group of rows, such as `filter`.
 - **The shipped program** is looked for below `CARGO_TARGET_DIR`, or `target` of the current folder.
@@ -33,31 +34,31 @@ Files: `xtask/src/measure.rs`, `xtask/src/large.rs`, `xtask/src/generate.rs`, `x
 
 ## Task 1: `generate.rs`
 
-- [ ] `gen_writes_what_it_wrote` (`xtask/tests/measure.rs`): the bytes and the counts of each data set, as `gen` wrote them before the change
-- [ ] `generate::write(dataset, amount, seed, path)`, `Tally` that can be read, `events::record` for the long records and the last record
-- [ ] with the first use, in task 2
+- [x] `gen_writes_what_it_wrote` (`xtask/tests/measure.rs`): the bytes and the counts of each data set, as `gen` wrote them before the change
+- [x] `generate::write(dataset, amount, seed, path)`, `Tally` that can be read, `events::record` for the long records and the last record
+- [x] with the first use, in task 2
 
 ## Task 2: `measure`
 
-- [ ] `the_normal_build_is_not_taken_in_silence`: an empty `target`, both commands: code 1 and how it is built
-- [ ] added, unit tests: the places are the same each time; a window is counted only when its state held; a size of a file that is reused; the rows of `--only`
-- [ ] added: `measure_writes_its_rows`: one group on a small file: code 0 and its rows in the file of `--write`
-- [ ] added: `a_row_that_cannot_be_taken_is_named`: code 1
-- [ ] Commit `feat: measure the targets of the spec`
+- [x] `the_normal_build_is_not_taken_in_silence`: an empty `target`, both commands: code 1 and how it is built
+- [x] added, unit tests: the places are the same each time; a window is counted only when its state held; a size of a file that is reused; the rows of `--only`
+- [x] added: `measure_writes_its_rows`: one group on a small file: code 0 and its rows in the file of `--write`
+- [x] added: `a_row_that_cannot_be_taken_is_named`: code 1
+- [x] Commit `feat: measure the targets of the spec`
 
 ## Task 3: `large`
 
-- [ ] `the_large_job_passes_on_a_small_file`, `a_wrong_count_fails_the_job`, `a_passed_limit_of_memory_fails_the_job`
-- [ ] added: the folder of the job is gone afterwards, and what lay beside it is not
-- [ ] Commit `feat: work through a file of 10 GB`
+- [x] `the_large_job_passes_on_a_small_file`, `a_wrong_count_fails_the_job`, `a_passed_limit_of_memory_fails_the_job`
+- [x] added: the folder of the job is gone afterwards, and what lay beside it is not
+- [x] Commit `feat: work through a file of 10 GB`
 
 ## Task 4: run both
 
-- [ ] the shipped program, 10 GB, nothing beside it; `targets.md`, `large-file.md`
-- [ ] the points of c1: ten filters in a row over lines of 4 to 8 MiB; an export with outputs of 2.5 MiB, both builds; the peak over long lines
-- [ ] Commit `docs: write down where the targets stand`
+- [x] the shipped program, 10 GB, nothing beside it; `targets.md`, `large-file.md`
+- [x] the points of c1: ten filters in a row over lines of 4 to 8 MiB; an export with outputs of 2.5 MiB, both builds; the peak over long lines
+- [x] Commit `docs: write down where the targets stand`
 
 ## End
 
-- [ ] Take each guard out once and see a test fail
-- [ ] All checks, contract and end to end in Chromium; push once; report
+- [x] Take each guard out once and see a test fail
+- [x] All checks, contract and end to end in Chromium; push once; report

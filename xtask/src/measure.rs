@@ -1005,7 +1005,9 @@ impl Bench {
              - A filter pass has {threads} threads here, all cores but one. Each run has a \
              constant of its own, so none is answered from memory. Every record was tested.\n\
              - Peak memory is `VmHWM`, set back before each run. It holds the parts of the \
-             program file that are in use, not the files that it reads.\n"
+             program file that are in use, not the files that it reads.\n\
+             - The shipped Linux program has the allocator mimalloc; the normal build has that \
+             of the system, here the C library.\n"
         )
     }
 }
