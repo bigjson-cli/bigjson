@@ -57,6 +57,7 @@ The tests of the plan by their names: `a_bulk_change_applies_to_its_set`, `the_t
 | `a_record_that_grows_is_not_read` | 400 items get 1 MB each | the text is held once, measured |
 | `so_many_records_are_named` | `touched_since` at its limit, and one below | named; `None`, without a read |
 | `a_change_behind_an_earlier_bulk_change_comes_back` | a change that rests, and the revert of what hides it | it is there again |
+| `a_doubled_name_that_comes_back_is_renamed`, `deleted_records_count_once`, `a_rename_stays_with_its_member`, `what_comes_and_goes_is_not_marked`, `a_bulk_change_in_a_deleted_list_rests`, `a_bulk_change_in_a_list_that_goes_earlier_rests` | what the random model has found, mostly after a revert | as if the list of changes was played from its start |
 | `a_record_whose_end_is_not_known_shows_bulk_changes` | the index is still in the record | the change shows |
 | the limit of the list (in `the_list_has_a_limit` of b1) | a bulk change as number 100,001 | `NoRoom` |
 
