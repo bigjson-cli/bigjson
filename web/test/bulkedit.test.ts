@@ -87,7 +87,8 @@ async function page(options: Options = {}) {
   const problem = () => one('.dialog-error[role="alert"]:not([hidden])')?.textContent ?? null;
   const previews = () => backend.requests('bulk.preview').map(({ action }) => action);
   const adds = () => backend.requests('change.add').map(({ change }) => change);
-  const toast = () => document.querySelector('body > .toast')?.textContent ?? null;
+  // Also one that is in an open dialog.
+  const toast = () => document.querySelector('.toast')?.textContent ?? null;
   return {
     ...made,
     ...{ count, menu, items, dialog, one, open, input, type, add, samples, shown, problem },
@@ -192,6 +193,21 @@ describe('each dialog sends its action', () => {
     expect(of.adds()).toEqual([{ kind: 'bulk', view: of.session.place?.windows?.view.id, action }]);
     expect(of.toast()).toBe(bulkEdit.added);
   });
+});
+
+it('the value goes out as it was typed', async () => {
+  for (const text of ['12345678901234567890', '1.0', '-0']) {
+    const of = await page();
+    await of.open(bulkEdit.setField);
+    of.type('path', 'n');
+    of.type('value', text);
+    await ready(of);
+    expect(of.previews().at(-1)).toEqual({ op: 'set', path: 'n', text });
+    of.add().click();
+    await until(() => of.dialog() === null, 'the dialog has closed');
+    expect(of.adds()).toMatchObject([{ action: { text } }]);
+    closePages();
+  }
 });
 
 it('the toast waits for the answer', async () => {
