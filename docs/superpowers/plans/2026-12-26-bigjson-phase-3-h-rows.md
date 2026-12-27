@@ -17,12 +17,12 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 - **`commit()`** of a value that was left a moment ago waits for that answer, too.
 - **Unchanged** is the same text, without the space around it. What differs in spacing only, the server knows.
 - **After a save or a reload** the field closes: its id can lead to another record. After a lost connection it stays, unless the file turns out to be another one.
-- **A value that a line shows more than once** (a name that occurs twice in an object): a path names the last one. For an earlier one the whole record opens as JSON.
+- **A value that a line shows more than once** (a name that occurs twice in an object): a path names the last one. For an earlier one, on the one line of a closed record, and where a name on the way occurs twice, the whole record opens as JSON.
 - **`Enter` on a closed record** edits the value that `.` or `,` has picked, else opens the JSON editor.
 - **What has a bar says its state**, on each line: `new record`, `deleted`, `changed`. The first line of a new record is called "New record".
 - **A deleted record** is struck through in `--text-muted`, not at 55%: that would have too little contrast (spec 15, WCAG AA). The rows under a refused filter do the same.
 - **While a save runs** all entries that change something are off, and `Edit` and `Enter` say why.
-- **`No record matches the filter`** counts for certain only when nothing is pending in the file. Otherwise the server is asked for the records, because changed and deleted ones stay listed without being counted.
+- **`No record matches the filter`** is known without asking only as long as nobody has changed the file. After the first change the server is asked for the records: deleted and changed ones, also those that were changed back, stay listed without being counted.
 - **The JSON editor** gets a row that the data view keeps as long as the editor is open, so that it is not drawn again. When it leaves the screen the records take the focus, and it gets it back when it returns.
 
 ## Texts
@@ -42,11 +42,11 @@ Files: `web/src/{render,lines,scroller}.ts`, `web/src/styles/editing.css`, `web/
 | `a line is under a path` (`lines`, added) | | |
 | `the state of a line is said` (`scroller`, added) | new, deleted, changed, kept; the first line and one inside | the words behind the sentence |
 
-- [ ] Commit `feat: show what has been changed`
+- [x] Commit `feat: show what has been changed`
 
 ## Task 2: what stays listed, and room for the editor
 
-Files: `web/src/{dataview,scroller,rowactions}.ts`, two lines in `web/src/session.ts` (w), two lines in `web/test/changes.test.ts` (w), `web/test/{states,scroller}.test.ts`.
+Files: `web/src/{dataview,scroller,rowactions,lines}.ts`, `web/test/{states,scroller}.test.ts`. In files of w: `web/src/session.ts` (`showLine` and `sayCurrent` of `DataView`, and the call in `goToRecord`), `web/test/changes.test.ts` (the record is in sight, no longer at the top), `web/test/changes-random.test.ts` (the editor is closed before two tabs are compared). `web/test/contrast.test.ts` lists the field that is off the screen.
 
 | Test (all added) | Input | Result |
 |---|---|---|
@@ -58,7 +58,7 @@ Files: `web/src/{dataview,scroller,rowactions}.ts`, two lines in `web/src/sessio
 | `the editor has a row` (`scroller`) | in place of a record, below one, above the first, in an empty list | one line, as high as its element, the same element after a change |
 | `the editor off the screen` (`scroller`) | scrolled away and back | the focus goes to the records and comes back |
 
-- [ ] Commits `fix: keep changed records in sight when nothing matches`, `feat: give the JSON editor a row`
+- [x] Commit `feat: keep changed records in sight, and give the JSON editor a row`: the two share the way in which the records are looked for
 
 ## Task 3: a value in place
 
@@ -73,7 +73,7 @@ The table of the plan, as it stands, and:
 | `the window loses the focus` (added) | | nothing is sent |
 | `read-only` (added) | double-click, `Enter` | nothing |
 
-- [ ] Commit `feat: edit a value in place`
+- [x] Commit `feat: edit a value in place`
 
 ## Task 4: whole records
 
@@ -81,10 +81,10 @@ Files: `web/src/{rowactions,editing}.ts`, `web/test/{rowactions,editing}.test.ts
 
 The table of the plan, as it stands, and `Duplicated below` (added).
 
-- [ ] Commit `feat: duplicate, delete and restore records`
+- [x] Commit `feat: duplicate, delete and restore records`
 
 ## At the end
 
-- [ ] Take each guard out once, see its test fail, put it back
-- [ ] By hand in `demo.html` in Chromium: edit, scroll away and back, with a second tab
+- [x] Take each guard out once, see its test fail, put it back
+- [x] By hand in `demo.html` in Chromium: edit, scroll away and back, with a second tab
 - [ ] Merge `origin/main`, all checks, one push, the report
