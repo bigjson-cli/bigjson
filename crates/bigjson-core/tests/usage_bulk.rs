@@ -870,6 +870,28 @@ fn so_many_records_are_named() {
     assert_eq!(named(&open, 100_000), Some(100_000));
 }
 
+/// A new name is for all members with the old one. Which there are depends on the bulk changes
+/// before it, also in the outermost object.
+#[test]
+fn a_doubled_name_that_comes_back_is_renamed() {
+    for (text, saved) in [
+        ("{\"a\":1,\"a\":2}", "{\"b\":1,\"b\":2}"),
+        ("[{\"a\":1,\"a\":2}]", "[{\"b\":1,\"b\":2}]"),
+    ] {
+        let mut open = document(text);
+        let object = if text.starts_with('[') {
+            open.inside(1, &[])
+        } else {
+            open.root()
+        };
+        let deleted = open.bulk(&object, &[0], Action::Delete);
+        let second = records(&object)[1].start;
+        open.change(&object, second, rename(&[], "b"));
+        open.revert(deleted);
+        assert_eq!(open.saved(), saved);
+    }
+}
+
 /// Nothing in a list that is gone has a way to it, whatever took the list away.
 #[test]
 fn a_list_that_is_gone_has_no_ways() {

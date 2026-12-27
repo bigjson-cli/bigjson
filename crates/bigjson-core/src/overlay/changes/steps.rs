@@ -537,11 +537,11 @@ impl Steps {
     /// set. Whether these changes do something now does not count: without the bulk change
     /// they can find again what they change.
     fn reaches_on(&self, bulk: &Bulk, cancel: &Cancel) -> Result<Vec<Reach>, Error> {
-        let extent = bulk.extent();
+        let (extent, outermost) = (bulk.extent(), bulk.at.container.extent().span);
         let holds = |span: Span| match bulk.list {
             // Nothing but the container itself or what is around it holds its start.
             Some(start) => span.start <= start && start < span.end,
-            None => false,
+            None => span == outermost,
         };
         let mut all = Vec::new();
         for change in &self.list {
