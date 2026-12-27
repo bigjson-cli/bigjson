@@ -701,7 +701,7 @@ function viewOf({ windows }: Place): number {
 }
 
 /** The browser saves it: the server says so with the file. */
-function startDownload(id: string): void {
+export function startDownload(id: string): void {
   const link = h('a', { href: `/download/${encodeURIComponent(id)}`, download: '', hidden: true });
   document.body.append(link);
   link.click();
