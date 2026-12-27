@@ -596,11 +596,24 @@ it('by keyboard', async () => {
   expect(of.adds()).toHaveLength(1);
 });
 
-it('a delete gives the focus to the button when it can be pressed', async () => {
+it('a delete leaves the focus on Cancel when the button can be pressed', async () => {
+  const of = await page();
+  await of.open(bulkEdit.deleteMatches);
+  const cancel = button(common.cancel, of.dialog());
+  expect(document.activeElement).toBe(cancel);
+  await ready(of);
+  expect(document.activeElement).toBe(cancel);
+});
+
+it('a held key presses nothing in a dialog', async () => {
   const of = await page();
   await of.open(bulkEdit.deleteMatches);
   await ready(of);
-  expect(document.activeElement).toBe(of.add());
+  const enter = (repeat: boolean) =>
+    new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+  for (const target of [button(common.cancel, of.dialog()), of.add()]) {
+    expect([target.dispatchEvent(enter(true)), target.dispatchEvent(enter(false))]).toEqual([false, true]);
+  }
 });
 
 it('a refused add keeps the dialog', async () => {

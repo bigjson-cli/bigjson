@@ -7,7 +7,7 @@ import type { Place } from './files.ts';
 import { togglePopover } from './layers.ts';
 import type { BulkAction, BulkPreviewAnswer, BulkSample } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import { shownText } from './stagebar.ts';
+import { noRepeats, shownText } from './stagebar.ts';
 import { data, type Text, told } from './text.ts';
 import * as texts from './texts/bulk_edit.ts';
 import * as common from './texts/common.ts';
@@ -262,10 +262,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     preview.classList.toggle('stale', refused !== null);
     if (add) {
       say(add, isCounting() ? editing.stillCounting : texts.add);
-      const wasOff = add.disabled;
+      // The focus is not moved here: an `Enter` meant for `Cancel` would add the change.
       add.disabled = !canAdd();
-      // A delete has no field, so the button gets the focus as soon as it can be pressed.
-      if (wasOff && !add.disabled && kind === 'delete' && document.activeElement === cancel) add.focus();
     }
   }
 
@@ -341,6 +339,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     },
   });
   const [cancel, add] = dialog.buttons;
+  // The key that chose the item of the menu may still be held.
+  noRepeats(dialog.el, ['Enter']);
   for (const input of [path, value, to]) input?.addEventListener('input', typed);
 
   const stops = [
