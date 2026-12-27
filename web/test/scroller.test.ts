@@ -5,6 +5,7 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile, type SampleList, type SampleRecord } from '../src/demo/data.ts';
+import type { Editing } from '../src/editing.ts';
 import type { LineRef } from '../src/files.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import { Scroller, type Source } from '../src/scroller.ts';
@@ -505,6 +506,181 @@ describe('searches', () => {
     shown.backend.release();
     await drawn(shown);
     expect(shown.numbers()[0]).toBe('7,000');
+  });
+});
+
+describe('a record that is shown', () => {
+  it('stands a third of the way down', async () => {
+    const shown = await showSmall();
+    const { session } = shown;
+    const idAt = (number: number) =>
+      shown.backend.server.file(session.active?.info.id ?? 0).root.record(number - 1).id;
+    const placeOf = async (number: number) => {
+      expect(await session.goToRecord([], idAt(number))).toBe(true);
+      await settle();
+      const { current } = shown.place();
+      expect(current).toMatchObject({ id: idAt(number), key: '[]', kind: 'compact' });
+      return Math.round(shown.y(current as LineRef));
+    };
+    const third = Math.round((20 * LINE) / 3);
+    expect(await placeOf(500)).toBe(third); // far away
+    expect(await placeOf(501)).toBe(third); // on the screen
+    // Where there is not so much above it, or below it, the list begins or ends.
+    expect(await placeOf(3)).toBe(2 * LINE);
+    expect(await placeOf(999)).toBe(18 * LINE);
+  });
+});
+
+describe('the row of the JSON editor', () => {
+  /** The page with an editor of its own, 8 lines high. */
+  async function withEditor(sample: SampleFile = small) {
+    const element = document.createElement('div');
+    element.append(document.createElement('textarea'));
+    const height = { of: 8 * LINE };
+    const heightOf = (row: HTMLElement) => (row.contains(element) ? height.of : LINE);
+    const shown = await showView({ samples: [sample] }, { heightOf });
+    open.push(shown);
+    await until(() => shown.rows().length > 0 || shown.view.nothing === 'empty', 'the view');
+    await settle();
+    const { session, host, rows } = shown;
+    const editor = { open: () => {}, insert: () => {}, element: () => element, rename: () => {} };
+    session.attachEditors({ editor, editing: {} as Editing });
+    const area = element.querySelector('textarea') as HTMLTextAreaElement;
+    const row = () => host.querySelector<HTMLElement>('.k-editor');
+    const kinds = () => rows().map((_, index) => shown.line(index).kind);
+    return { ...shown, element, area, row, kinds, height };
+  }
+
+  it('it stands in place of its record, below it, or above the first', async () => {
+    const shown = await withEditor();
+    const { session, element, row, rows, texts, kinds, numbers } = shown;
+    session.changes.openEditor(shown.line(2).id, '{}', false);
+    await settle();
+    expect(kinds().slice(0, 5)).toEqual(['compact', 'compact', 'editor', 'compact', 'compact']);
+    expect(numbers().slice(0, 5)).toEqual(['1', '2', '', '4', '5']);
+    expect(row()?.contains(element)).toBe(true);
+    expect(row()?.getAttribute('role')).toBe('listitem');
+    // It is as high as it is: the rows below know it.
+    expect(shown.y(shown.line(3)) - shown.y(shown.line(2))).toBe(8 * LINE);
+    expect(shown.place().current).toMatchObject({ id: shown.line(2).id, kind: 'editor' });
+
+    session.changes.openEditor(shown.line(1).id, '{}', true);
+    await settle();
+    expect(kinds().slice(0, 5)).toEqual(['compact', 'compact', 'editor', 'compact', 'compact']);
+    expect(shown.line(2).id).toBe(shown.line(1).id);
+    expect(numbers()[3]).toBe('3');
+
+    session.changes.openEditor(null, '{}', true);
+    await settle();
+    expect(kinds().slice(0, 3)).toEqual(['editor', 'compact', 'compact']);
+    expect(shown.y(shown.line(0))).toBe(0);
+    const before = row();
+    // Another tab changes the record beside it: the element stays where it is.
+    const move = vi.spyOn(rows()[0]?.parentElement as HTMLElement, 'insertBefore');
+    const id = shown.line(1).id;
+    await session.changes.add({ kind: 'set', container: [], id, path: ['n'], text: '77' });
+    await until(() => texts()[1]?.includes('77') === true, 'the change');
+    expect(row()).toBe(before);
+    expect(move.mock.calls.map(([node]) => node)).not.toContain(before);
+
+    session.changes.closeEditor();
+    await settle();
+    expect(row()).toBeNull();
+    expect(numbers().slice(0, 2)).toEqual(['1', '2']);
+    expect(shown.place().current).toMatchObject({ kind: 'compact' });
+  });
+
+  it('it is brought into sight, and its height can change', async () => {
+    const shown = await withEditor();
+    const { session, height } = shown;
+    const id = shown.line(19).id;
+    session.changes.openEditor(id, '{}', false);
+    await settle();
+    const editor = () => shown.place().current as LineRef;
+    expect(shown.y(editor())).toBe(12 * LINE);
+    height.of = 10 * LINE;
+    shown.resize({});
+    await settle();
+    const next = shown.line(shown.rows().findIndex((row) => row.classList.contains('k-editor')) + 1);
+    expect(shown.y(next) - shown.y(editor())).toBe(10 * LINE);
+  });
+
+  it('it stands in a list without records', async () => {
+    const make = (): SampleRecord => ({ text: '', valid: true });
+    const empty: SampleFile = { ...small, content: { count: 0, recordBytes: 10, make } };
+    const shown = await withEditor(empty);
+    const { session, view, row } = shown;
+    expect(view.nothing).toBe('empty');
+    session.changes.openEditor(null, '{}', true);
+    await until(() => shown.rows().length > 0, 'the editor');
+    expect([view.nothing, shown.rows()]).toEqual([null, [row()]]);
+    session.changes.closeEditor();
+    await until(() => view.nothing === 'empty', 'the empty list');
+    await settle();
+    expect(shown.rows()).toEqual([]);
+    // What it writes stands in its place.
+    session.changes.openEditor(null, '{}', true);
+    await until(() => row() !== null, 'the editor');
+    session.changes.closeEditor();
+    await session.changes.add({ kind: 'insert', container: [], after: null, text: '{"a":1}' });
+    await until(() => shown.texts()[0] === '{"a":1}', 'the record');
+    expect(view.nothing).toBeNull();
+  });
+
+  it('off the screen it gives the focus to the records, and gets it back', async () => {
+    const shown = await withEditor();
+    const { session, area, host, row } = shown;
+    session.changes.openEditor(shown.line(2).id, '{}', false);
+    await settle();
+    area.value = 'half';
+    area.focus();
+    area.setSelectionRange(1, 3);
+    shown.wheel(3_000);
+    await settle();
+    expect(row()).toBeNull();
+    expect(document.activeElement).toBe(host);
+    shown.wheel(-3_000);
+    await settle();
+    expect(row()).not.toBeNull();
+    expect(document.activeElement).toBe(area);
+    expect([area.value, area.selectionStart, area.selectionEnd]).toEqual(['half', 1, 3]);
+    // Whoever has it keeps it.
+    shown.wheel(3_000);
+    await settle();
+    const other = document.body.appendChild(document.createElement('input'));
+    other.focus();
+    shown.wheel(-3_000);
+    await settle();
+    expect(row()).not.toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('a click in it is its own, and a key says nothing of it', async () => {
+    const shown = await withEditor();
+    const { session, area, host } = shown;
+    session.changes.openEditor(shown.line(2).id, '{}', false);
+    await settle();
+    await select(shown, 0);
+    shown.key('ArrowDown');
+    await settle();
+    area.focus();
+    shown.click(area);
+    await settle();
+    expect(shown.place().current?.id).toBe(shown.line(1).id);
+    expect(document.activeElement).toBe(area);
+    host.focus();
+    shown.key('ArrowDown');
+    await settle();
+    expect(shown.place().current?.kind).toBe('editor');
+    for (const key of ['ArrowRight', 'ArrowLeft']) shown.key(key);
+    shown.key('ArrowRight', { shiftKey: true });
+    await settle();
+    expect(shown.place().current?.kind).toBe('editor');
+    // `Enter` leads into it.
+    shown.key('Enter');
+    expect(document.activeElement).toBe(area);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(host.querySelector('.said')?.textContent).toBe('');
   });
 });
 

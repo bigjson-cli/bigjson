@@ -261,6 +261,10 @@ export class Scroller {
   #toSay: ReturnType<typeof setTimeout> | undefined;
   /** The user has pressed a key last, and not the pointer. */
   #isByKey = false;
+  /** What had the focus in a row that has left the screen. It gets it back with its row. */
+  #away: HTMLElement | null = null;
+  /** The row of the JSON editor alone has a height of its own, and it can get another one. */
+  #editorLine: { line: Line; element: HTMLElement } | null = null;
 
   constructor(host: HTMLElement, on: ScrollerEvents) {
     this.#host = host;
@@ -289,6 +293,15 @@ export class Scroller {
       if (host.clientWidth !== this.#width) this.#forgetHeights();
       this.schedule();
     }).observe(host);
+  }
+
+  #editorResized(): void {
+    if (!this.#editorLine) return;
+    const { line, element } = this.#editorLine;
+    // Off the screen it has no height at all.
+    if (!element.isConnected || element.getBoundingClientRect().height === this.#heights.get(line)) return;
+    this.#heights.delete(line);
+    this.schedule();
   }
 
   #noteUse(isByKey: boolean): void {
@@ -619,6 +632,34 @@ export class Scroller {
     this.schedule();
   }
 
+  /** Makes a line current, a third of the way down. It is looked for when it is not here. */
+  showLine(line: LineRef): void {
+    const source = this.#source;
+    if (!source) return;
+    if (!source.has(line.id)) {
+      this.#seek({ id: line.id }, 1, (id) => {
+        if (id === line.id) this.showLine(line);
+        else this.#place(id, 0, 0); // it is gone
+      });
+      return;
+    }
+    if (this.#search && this.#anchor) {
+      this.#search = null;
+      source.stopSeek();
+    }
+    this.#again = null;
+    source.moved();
+    this.#isPlaceWaiting = false;
+    this.#toEnd = false;
+    this.#wheel = 0;
+    this.#dir = 1;
+    const lines = source.lines(line.id);
+    const index = findLine(lines, line);
+    this.#setCurrent(lines[index] as Line);
+    this.#place(line.id, index, Math.round(this.#height / 3));
+    this.schedule();
+  }
+
   /** Puts a line so many pixels below the top of the view. */
   #place(id: RecordId, line: number, y: number): void {
     this.#anchor = { id, line, px: 0 };
@@ -800,15 +841,24 @@ export class Scroller {
 
   /** Wrapped lines are measured once, in a hidden copy of the rows. */
   #heightOf(line: Line): number {
-    if (!this.#wrap) return LINE;
+    const isEditor = line.kind === 'editor';
+    if (!this.#wrap && !isEditor) return LINE;
     let height = this.#heights.get(line);
     if (height === undefined) {
       const element = this.#elementFor(line);
+      if (isEditor) this.#watchEditor(line, element);
       if (!element.isConnected) this.#measureEl.append(element);
       height = element.getBoundingClientRect().height || LINE;
       this.#heights.set(line, height);
     }
     return height;
+  }
+
+  #watchEditor(line: Line, element: HTMLElement): void {
+    if (this.#editorLine?.element !== element) {
+      new ResizeObserver(() => this.#editorResized()).observe(element);
+    }
+    this.#editorLine = { line, element };
   }
 
   #forgetHeights(): void {
@@ -821,7 +871,7 @@ export class Scroller {
     const shown = rows.map(({ line }) => this.#elementFor(line));
     const kept = new Set<Element>(shown);
     // The rows that left go first, so the ones that stay are never moved.
-    for (const element of [...this.#rowsEl.children]) if (!kept.has(element)) element.remove();
+    for (const element of [...this.#rowsEl.children]) if (!kept.has(element)) this.#takeAway(element);
     let cursor = this.#rowsEl.firstChild;
     shown.forEach((element, index) => {
       const isCurrent = rows[index]?.line === this.#current;
@@ -837,6 +887,7 @@ export class Scroller {
       if (element === cursor) cursor = cursor.nextSibling;
       else this.#rowsEl.insertBefore(element, cursor);
     });
+    this.#giveFocusBack();
     this.#measureEl.replaceChildren();
     if (this.#pool.size > POOL) {
       for (const [key, { element }] of this.#pool) if (!kept.has(element)) this.#pool.delete(key);
@@ -851,6 +902,21 @@ export class Scroller {
     this.#updateBar();
     this.#lookAround();
     this.#on.frame();
+  }
+
+  #takeAway(row: Element): void {
+    const focused = document.activeElement;
+    const hadFocus = row.contains(focused);
+    row.remove();
+    if (!hadFocus) return;
+    this.#away = focused as HTMLElement;
+    this.#host.focus({ preventScroll: true }); // so that the keys go on
+  }
+
+  #giveFocusBack(): void {
+    if (!this.#away?.isConnected) return;
+    if (document.activeElement === this.#host) this.#away.focus({ preventScroll: true });
+    this.#away = null;
   }
 
   #lookAround(): void {

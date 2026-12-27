@@ -124,6 +124,10 @@ export function errorLine(id: RecordId, error: DocumentError, canReopen: boolean
   return line;
 }
 
+/** The JSON editor in place of a record, or as a new one beside it. */
+export const editorLine = (id: RecordId, isNew: boolean): Line =>
+  new Line(id, ROOT, 'editor', isNew ? 'n' : '');
+
 /**
  * Index of the line with this key, or of the nearest line around it that is there.
  * Keys are long in a deep record, so only those of lines on the path are built.
@@ -163,14 +167,14 @@ function isUnder(at: At, path: ValuePath): boolean {
 
 /** The line that has the number of its record. */
 export const isFirstLine = ({ at, kind }: Line): boolean =>
-  at === ROOT && !['close', 'more', 'waiting', 'syntax-error'].includes(kind);
+  at === ROOT && !['close', 'more', 'waiting', 'syntax-error', 'editor'].includes(kind);
 
 /**
  * What a line shows of the pending changes of its record: all lines of a new or a deleted one,
  * and of an edited one the first and those at or in a value that was changed.
  */
 export function stateOf(line: Line, record: ViewRecord | null): RecordState | null {
-  if (!record?.state || line.kind === 'syntax-error') return null;
+  if (!record?.state || line.kind === 'syntax-error' || line.kind === 'editor') return null;
   if (record.state !== 'edited' || isFirstLine(line)) return record.state;
   return record.changed?.some((path) => isUnder(line.at, path)) ? 'edited' : null;
 }

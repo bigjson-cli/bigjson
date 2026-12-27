@@ -20,7 +20,9 @@ const COVERED = 100;
 const SETTLE = 140;
 
 /** Lines that stand for no value. */
-const NO_VALUE: ReadonlySet<LineKind> = new Set(['waiting', 'more', 'gone', 'syntax-error']);
+const NO_VALUE: ReadonlySet<LineKind> = new Set([
+  ...['waiting', 'more', 'gone', 'syntax-error', 'editor'],
+] as LineKind[]);
 /** Lines that only an array or object with something in it has. */
 const FILLED: ReadonlySet<LineKind> = new Set(['open', 'close', 'folded', 'lazy']);
 

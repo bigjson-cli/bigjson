@@ -6,6 +6,8 @@
   position: absolute;
   inset: 0 auto 0 0;
   width: 3px;
+  /* Where the system sets the colors, it would be gone. */
+  forced-color-adjust: none;
 }
 .bar.edited {
   background: var(--modified);
@@ -33,8 +35,12 @@
   user-select: none;
   -webkit-user-select: none;
 }
-@media (forced-colors: active) {
-  .bar {
-    background: CanvasText;
-  }
+
+/* ----------------------------------------------------- the JSON editor's row */
+.row.k-editor {
+  display: block;
+  height: auto;
+}
+.row.k-editor:hover {
+  background: none;
 }

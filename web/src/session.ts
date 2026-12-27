@@ -133,6 +133,10 @@ export interface DataView {
   elementOf(line: LineRef): HTMLElement | null;
   /** Marks a record for a moment (900 ms; without movement when the system asks for that). */
   flash(id: RecordId): void;
+  /** Makes a line current, and shows it a third of the way down, also when it is far away. */
+  showLine?(line: LineRef): void;
+  /** Says the current line to a screen reader, after a key. */
+  sayCurrent?(): void;
 }
 
 /** So many files are closed at once. The server takes 256 requests of a tab at a time. */
@@ -1160,7 +1164,7 @@ export class Session {
   }
 
   /**
-   * Shows a list of the active file with this record at the top, and makes it the current one.
+   * Shows a list of the active file with this record in sight, and makes it the current one.
    * `false`: it is not there, the filter hides it, or the user has gone elsewhere.
    */
   async goToRecord(container: ContainerPath, id: RecordId): Promise<boolean> {
@@ -1175,11 +1179,13 @@ export class Session {
     const { windows } = place;
     this.stopGoing();
     place.anchor = { id, line: 0, px: 0 };
-    place.current = { id, key: keyOf([]), path: [], kind: 'compact' };
+    const line: LineRef = { id, key: keyOf([]), path: [], kind: 'compact' };
+    place.current = line;
     this.#view.show(place);
     const isThere = await isFound(this.client, windows, id);
     if (!isThere && place.current?.id === id) place.current = null;
     if (!isThere || !isWanted()) return false;
+    this.#view.showLine?.(line);
     this.#view.flash(id);
     return true;
   }
