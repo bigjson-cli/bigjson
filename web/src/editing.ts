@@ -76,8 +76,11 @@ interface Field {
   value: HTMLElement | null;
   /** The record as it was looked at last. */
   record: ViewRecord | null;
-  /** The change state for which the server was asked whether the record is there. */
+  /** The change state for which it is known, or is being asked, whether the value is there. */
   asked: number;
+  asking: Promise<void> | null;
+  /** The record or the value is gone, which was told. */
+  isGone: boolean;
   isAway: boolean;
   /** Its value is on its way to the server. */
   sending: Promise<boolean> | null;
@@ -109,6 +112,15 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
 
   // ---------------------------------------------------------- the field itself
 
+  /**
+   * The change state that the row of a record shows. A row that is out of date tells nothing, nor
+   * does one of a record that is cut: its text can have come before the last change.
+   */
+  function knownFor({ windows }: Place, id: RecordId): number {
+    const record = windows?.record(id);
+    return !windows || !record || record.cut || windows.isOutdated ? UNKNOWN : windows.rev;
+  }
+
   function open(line: LineRef, path: ValuePath, before: string): void {
     const { place } = session;
     if (!place) return;
@@ -122,9 +134,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     const own: Field = {
       ...{ line, path, place, folds: place.folds, windows: place.windows, isCut: false },
       ...{ before, input, note, value: null, record: null },
-      // A row that is out of date says nothing of its record.
-      asked: place.windows && !place.windows.isOutdated ? place.windows.rev : UNKNOWN,
-      ...{ isAway: false, sending: null },
+      ...{ asked: knownFor(place, line.id), asking: null, isGone: false, isAway: false, sending: null },
     };
     field = own;
     input.addEventListener('input', () => {
@@ -206,7 +216,22 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     return own.sending;
   }
 
-  async function add({ line, path, place }: Field, text: string): Promise<boolean> {
+  /**
+   * To a name that is not there the server would add a new value. So nothing is sent before it is
+   * known that the value is still there; most often that is so already, and it is sent at once.
+   */
+  async function add(own: Field, text: string): Promise<boolean> {
+    const { line, path, place } = own;
+    const isOpen = () => !own.isGone && !isMoved(own);
+    for (let rev = place.windows?.rev; isOpen() && rev !== undefined; rev = place.windows?.rev) {
+      if (!own.asking && own.asked === rev) break;
+      own.asking ??= askFor(own, rev);
+      await own.asking;
+    }
+    if (!isOpen()) {
+      lose(own, editing.draftLost);
+      return false;
+    }
     const change = { kind: 'set' as const, container: place.path, id: line.id, path, text };
     return (await changes.add(change, line)) !== null;
   }
@@ -285,59 +310,68 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
 
   // -------------------------------------------------- when its record goes away
 
+  /** Also of a field that was left, and whose value waits. */
   function lose(own: Field, reason: Text): void {
     close(own);
+    if (own.isGone) return;
+    own.isGone = true;
     session.tell(reason);
   }
+
+  /**
+   * The file was saved or read again, also by another tab: the ids of now can lead to other
+   * records. Another place, or none, has other folds, too.
+   */
+  const isMoved = ({ place, folds, windows, isCut }: Field): boolean =>
+    session.place?.folds !== folds || (place.windows !== windows && !isCut);
 
   function check(): void {
     const own = field;
     if (!own) return;
-    // Another place, or none, has other folds, too.
-    if (session.place?.folds !== own.folds) {
+    if (isMoved(own)) {
       lose(own, editing.draftLost);
       return;
     }
     const { windows } = own.place;
-    if (windows !== own.windows) {
-      // The file was saved or read again, also by another tab: its ids can lead to other records.
-      if (!own.isCut) {
-        lose(own, editing.draftLost);
-        return;
-      }
-      if (!windows) return;
-      own.windows = windows;
-      own.isCut = false;
-    }
     if (!windows) return;
+    if (windows !== own.windows) Object.assign(own, { windows, isCut: false, asked: UNKNOWN });
     const record = windows.record(own.line.id);
     if (record?.state === 'deleted') {
       lose(own, editing.draftLost);
-    } else if (!record) {
-      if (own.asked !== windows.rev) void askFor(own, windows.rev);
-    } else if (record !== own.record) {
+    } else if (!record || record.cut) {
+      // It can be scrolled far away, or be a new one that was taken back; or it is not here whole.
+      if (own.asked !== windows.rev) own.asking = askFor(own, windows.rev);
+    } else if (!windows.isOutdated) {
+      own.asked = windows.rev;
+      if (record !== own.record && !isThere(own, record)) lose(own, editing.valueGone);
       own.record = record;
-      if (!windows.isOutdated) own.asked = windows.rev;
-      if (!isThere(own, record)) lose(own, editing.valueGone);
     }
   }
 
-  /** Whether the record still has a value at the path. When it is cut nobody knows. */
+  /** Whether a record that is here whole still has a value at the path. */
   function isThere({ line, path }: Field, record: ViewRecord): boolean {
-    if (path.length === 0 || record.cut || record.valid === false) return record.valid !== false;
+    if (path.length === 0 || record.valid === false) return record.valid !== false;
     return findValue(session, { ...line, kind: 'compact', path: [] }, path).value !== null;
   }
 
-  /** It can be scrolled far away, or be a new record that was taken back. */
-  async function askFor(own: Field, rev: number): Promise<void> {
+  /** Asks whether the value is there, and when it is not, whether its record is. */
+  function askFor(own: Field, rev: number): Promise<void> {
     own.asked = rev;
     const { file, path: container } = own.place;
     const fields = { file: file.info.id, container, record: own.line.id };
-    const code = await client.request('record.get', fields).then(
-      () => null,
-      (error) => error.code,
-    );
-    if (code === 'bad_id' && field === own) lose(own, editing.draftLost);
+    const isKnown = (more: { path?: ValuePath }) =>
+      client.request('record.get', { ...fields, ...more }).then(
+        () => true,
+        (error) => error.code !== 'bad_id',
+      );
+    const asking = isKnown(own.path.length > 0 ? { path: own.path } : {}).then(async (isStill) => {
+      if (!isStill && !own.isGone) {
+        const hasRecord = own.path.length > 0 && (await isKnown({}));
+        lose(own, hasRecord ? editing.valueGone : editing.draftLost);
+      }
+      if (own.asking === asking) own.asking = null;
+    });
+    return asking;
   }
 
   client.onState((state) => {

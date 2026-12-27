@@ -717,6 +717,144 @@ it('a deleted record is not edited', async () => {
   expect(page.notices).toEqual([editing.isDeleted, editing.isDeleted]);
 });
 
+describe('a value that is gone is not added as a new one', () => {
+  const LONG = 'x'.repeat(6_000);
+  /** What another tab does to the value `n` of the first record, and what is told. */
+  const WAYS: [string, (page: Page) => Change | 'undo', string][] = [
+    [
+      'renamed',
+      (page) => ({ ...setOf(page, ['n'], ''), kind: 'rename', to: 'zz' }) as Change,
+      editing.valueGone,
+    ],
+    [
+      'replaced',
+      (page) => ({ kind: 'replace', container: [], id: page.id(0), text: `{"s":"${LONG}","m":1}` }),
+      editing.valueGone,
+    ],
+    ['undone', () => 'undo', editing.valueGone],
+  ];
+
+  /** The field is open on `n`, which the other tab has added when it is to be undone. */
+  async function typed(isCut: boolean, how: Change | 'undo' | null) {
+    const start = isCut ? `"s":"${LONG}",` : '';
+    const isAdded = how === 'undo';
+    const texts = [`{${start}"m":1${isAdded ? '' : ',"n":2'}}`];
+    const page = await show([...texts, ...Array.from({ length: 5_000 }, (_, n) => `{"k":${n}}`)]);
+    if (isAdded) await page.fromOther(setOf(page, ['n'], '2'));
+    if (isCut) page.session.toggleFold(page.line(0));
+    await settle();
+    expect(page.session.place?.windows?.record(page.id(0))?.cut ?? false).toBe(isCut);
+    await until(() => page.viewport.querySelector(`[data-path='["n"]']`) !== null, 'the value');
+    await page.twice(page.viewport.querySelector(`[data-path='["n"]']`) as Element);
+    page.type('777');
+    return page;
+  }
+  const doOther = (page: Page, change: Change | 'undo') =>
+    change === 'undo'
+      ? page.other.ask('change.undo', { file: page.file })
+      : page.other.ask('change.add', { file: page.file, change });
+
+  describe.each([
+    ['far away', false],
+    ['on the screen, in a record that is cut', true],
+  ])('%s', (_, isCut) => {
+    it.each(WAYS)('%s', async (_name, change, reason) => {
+      const isUndo = _name === 'undone';
+      for (const how of ['Enter', 'a click', 'nothing']) {
+        const page = await typed(isCut, isUndo ? 'undo' : null);
+        const made = change(page);
+        if (!isCut) {
+          page.session.goTo({ fraction: 0.9 });
+          await settle();
+          page.field().focus();
+        }
+        // The question that follows is answered late.
+        page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+        await doOther(page, made);
+        await settle();
+        if (how === 'Enter') await page.key('Enter', {}, page.field());
+        if (how === 'a click') $('query').focus();
+        await settle();
+        expect(page.changes()).toEqual([]);
+        page.backend.release();
+        await settle();
+        expect([page.input(), page.changes(), page.notices]).toEqual([null, [], [reason]]);
+      }
+    });
+  });
+
+  it('the lines of a record that is cut are those of before', async () => {
+    const page = await typed(true, null);
+    await page.key('Escape', {}, page.field());
+    page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await page.fromOther({ ...setOf(page, ['n'], ''), kind: 'rename', to: 'zz' } as Change);
+    await page.twice(page.viewport.querySelector(`[data-path='["n"]']`) as Element);
+    page.type('777');
+    page.backend.release();
+    await settle();
+    expect([page.input(), page.changes(), page.notices]).toEqual([null, [], [editing.valueGone]]);
+  });
+
+  it('it goes while the connection is lost', async () => {
+    const page = await typed(false, null);
+    page.session.goTo({ fraction: 0.9 });
+    await settle();
+    page.field().focus();
+    const windows = page.session.place?.windows;
+    page.backend.lose();
+    await doOther(page, { ...setOf(page, ['n'], ''), id: '0', kind: 'rename', to: 'zz' } as Change);
+    // The new view knows no change state before its first records are there.
+    page.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    await until(() => Boolean(page.session.place?.windows) && page.session.place?.windows !== windows);
+    if (page.input()) await page.key('Enter', {}, page.field());
+    await until(() => page.input() === null, 'the end of the field');
+    expect([page.changes(), page.notices.includes(editing.valueGone)]).toEqual([[], true]);
+  });
+
+  it('another tab saves while the value waits for the answer', async () => {
+    const page = await typed(false, null);
+    page.session.goTo({ fraction: 0.9 });
+    await settle();
+    page.field().focus();
+    page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await doOther(page, { kind: 'set', container: [], id: '0', path: ['m'], text: '5' });
+    await settle();
+    $('query').focus();
+    await settle();
+    expect(page.input()).toBeNull();
+    await page.other.ask('save', { file: page.file });
+    await settle();
+    page.backend.release();
+    await settle();
+    expect([page.changes(), page.notices]).toEqual([[], [editing.draftLost]]);
+  });
+
+  it('an answer that says nothing of it keeps the field, and the value is sent', async () => {
+    const page = await typed(false, null);
+    page.session.goTo({ fraction: 0.9 });
+    await settle();
+    page.field().focus();
+    page.backend.reply = ({ op }) =>
+      op === 'record.get' ? { ev: 'error', code: 'internal', message: 'no' } : undefined;
+    await doOther(page, { kind: 'set', container: [], id: '0', path: ['m'], text: '5' });
+    await settle();
+    expect([page.field().value, page.notices]).toEqual(['777', []]);
+    await page.key('Enter', {}, page.field());
+    expect(page.changes()).toMatchObject([{ id: '0', path: ['n'], text: '777' }]);
+  });
+
+  it('before the rows of now are there', async () => {
+    const page = await show(['{"n":2}', '{"k":1}']);
+    await page.edit(['n']);
+    page.type('777');
+    page.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    await page.fromOther({ ...setOf(page, ['n'], ''), kind: 'rename', to: 'zz' } as Change);
+    await page.key('Enter', {}, page.field());
+    expect([page.input(), page.changes(), page.notices]).toEqual([null, [], [editing.valueGone]]);
+    page.backend.release();
+  });
+});
+
 it('the row of a new record goes after its field was opened on it', async () => {
   const page = await show();
   await page.fromOther({ kind: 'duplicate', container: [], id: page.id(0) });
