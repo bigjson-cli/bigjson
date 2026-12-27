@@ -47,7 +47,7 @@ pub(crate) fn conditions() -> Vec<String> {
 }
 
 /// Records of the cases file, so that its conditions find something.
-fn records_of_cases() -> Vec<String> {
+pub(crate) fn records_of_cases() -> Vec<String> {
     let cases = include_str!("../../tests/conditions/cases.json");
     let cases: Vec<Value> = serde_json::from_str(cases).expect("it is a JSON array");
     let records = cases.iter().filter_map(|case| case["record"].as_str());

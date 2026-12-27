@@ -12,14 +12,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use super::chunk::{Checked, Job};
+use super::board::Checked;
+use super::chunk::{Done, Job, Outcome, Task};
 use super::density::{Density, SPOTS_MAX};
 use super::matches::Matches;
+use super::new::New;
+use super::past::{History, Nothing, Past, PastNew, Shed};
 use super::{News, RecordTest, guarded};
 use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Direction};
 use crate::error::Error;
 use crate::limits::{CHUNK_BYTES, KEPT_EARLIER_RESULTS};
+use crate::overlay::{Differs, Laid};
 
 /// The state of all passes of the program.
 #[derive(Default)]
@@ -33,6 +37,8 @@ pub(super) struct State {
     /// How far the line of the searches has come: where the one that got the last
     /// chunk stands since then. It never goes down, also when nobody waits.
     floor: u64,
+    /// Pending changes of earlier moments that nobody needs any more.
+    shed: Shed,
     /// The threads that wait until something is to be tested.
     #[cfg(test)]
     pub(super) sleeping: usize,
@@ -57,13 +63,35 @@ pub(super) struct Pass {
     container: Weak<dyn Container>,
     name: String,
     rev: u64,
+    /// The `rev` at which the filter was applied. What has matched since then stays listed,
+    /// so a view that has applied it later has a pass of its own.
+    since_rev: u64,
     test: Arc<dyn RecordTest>,
     needs_number: bool,
     is_kept: bool,
     focus: u64,
+    /// The pending changes, at the moment that this pass is about.
+    laid: Arc<dyn Laid>,
+    /// The number of this moment.
+    now: u32,
+    /// The moment at which the filter was applied. A chunk that the index comes to later was
+    /// there then, too.
+    applied: u32,
+    /// Whether the history has that moment for such chunks.
+    awaits_chunks: bool,
+    /// The moments before, as far as a chunk needs them.
+    history: History,
     slots: Vec<Slot>,
+    /// How many of them are done.
+    done: usize,
     /// The chunks that nobody has tested or works on.
     open: BTreeSet<u64>,
+    /// Those of them that were counted at an earlier moment. They are looked at first.
+    late: BTreeSet<u64>,
+    /// So much differs that each late chunk is a job of its own.
+    is_much: bool,
+    /// The records that are not in the file.
+    new: NewSlot,
     /// Whether all chunks are in `slots`.
     is_complete: bool,
     /// Whether the holds were told that.
@@ -89,15 +117,42 @@ pub(super) struct Pass {
     worked: Duration,
 }
 
-/// A chunk of a pass. A number is that of the records which an earlier test of the
-/// chunk has counted, before the file grew.
+/// A chunk of a pass.
 enum Slot {
-    Open(u32),
-    Running(u32),
-    Done(Box<Checked>),
+    Open(Past),
+    Running(Past),
+    Done(Arc<Checked>),
 }
 
-/// The sums over all chunks that are done.
+impl Slot {
+    /// What is in the sums of the pass.
+    fn counted(&self) -> Option<&Arc<Checked>> {
+        match self {
+            Self::Done(checked) => Some(checked),
+            Self::Open(past) | Self::Running(past) => {
+                past.checked.as_ref().filter(|_| past.is_counted)
+            }
+        }
+    }
+
+    fn counted_mut(&mut self) -> Option<&mut Arc<Checked>> {
+        match self {
+            Self::Done(checked) => Some(checked),
+            Self::Open(past) | Self::Running(past) => {
+                past.checked.as_mut().filter(|_| past.is_counted)
+            }
+        }
+    }
+}
+
+/// The records that are not in the file.
+enum NewSlot {
+    Open(PastNew),
+    Running(PastNew),
+    Done(Arc<New>),
+}
+
+/// The sums over all chunks that are done, or were at an earlier moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Tally {
     pub(super) matched: u64,
@@ -109,7 +164,7 @@ pub(super) struct Tally {
     /// The bytes of those that the test did as a whole.
     pub(super) answered: u64,
     /// The chunks.
-    done: usize,
+    chunks: usize,
     /// The memory that they take.
     bytes: u64,
 }
@@ -120,10 +175,22 @@ pub(super) struct Asked {
     pub(super) test: Arc<dyn RecordTest>,
     pub(super) needs_number: bool,
     pub(super) is_kept: bool,
+    pub(super) laid: Arc<dyn Laid>,
+    /// Whether that has no pending changes.
+    pub(super) is_untouched: bool,
 }
 
 /// What is to be dropped without the lock.
 pub(super) type Gone = (Option<Hold>, Vec<Pass>);
+
+/// What a view is told of a change.
+pub(super) struct Change {
+    pub(super) laid: Arc<dyn Laid>,
+    pub(super) differs: Arc<dyn Differs>,
+    pub(super) rev: u64,
+    pub(super) is_settled: bool,
+    pub(super) news: News,
+}
 
 pub(super) struct Hold {
     news: News,
@@ -134,6 +201,8 @@ pub(super) struct Hold {
 pub(super) struct Wish {
     pub(super) direction: Direction,
     pub(super) from: u64,
+    /// Whether it leaves out what is listed and does not count.
+    only_counted: bool,
     /// The chunk that holds `from`, when the container knows it.
     origin: Option<u64>,
     /// `None` as long as `origin` is.
@@ -176,30 +245,30 @@ pub(super) enum Here {
     /// It has so many records. The place in it must be found.
     Unplaced(u32),
     /// The next matches, going away from the start of the search, and whether
-    /// the chunk has no more.
-    Matches(Vec<u32>, bool),
+    /// the chunk has no more. And those of them that are only kept.
+    Matches(Vec<u32>, bool, Vec<u32>),
 }
 
 impl Tally {
     fn add(&mut self, checked: &Checked) {
         self.matched += u64::from(checked.matched);
-        self.checked += u64::from(checked.records);
-        self.too_large += u64::from(checked.too_large);
-        self.broken += u64::from(checked.broken);
+        self.checked += u64::from(checked.left());
+        self.too_large += checked.too_large.len() as u64;
+        self.broken += u64::from(checked.broken.count());
         self.covered += checked.span.len();
         self.answered += checked.answered_bytes();
-        self.done += 1;
+        self.chunks += 1;
         self.bytes += checked.bytes();
     }
 
     fn remove(&mut self, checked: &Checked) {
         self.matched -= u64::from(checked.matched);
-        self.checked -= u64::from(checked.records);
-        self.too_large -= u64::from(checked.too_large);
-        self.broken -= u64::from(checked.broken);
+        self.checked -= u64::from(checked.left());
+        self.too_large -= checked.too_large.len() as u64;
+        self.broken -= u64::from(checked.broken.count());
         self.covered -= checked.span.len();
         self.answered -= checked.answered_bytes();
-        self.done -= 1;
+        self.chunks -= 1;
         self.bytes -= checked.bytes();
     }
 }
@@ -257,35 +326,84 @@ impl State {
         focus: u64,
         news: News,
     ) -> (u64, u64, Option<Asked>) {
-        let hold = self.tick();
-        let known = self.passes.iter().find(|(_, pass)| {
-            pass.is_for(container)
-                && pass.name == name
-                && pass.rev == rev
-                // To open again after a fault is to try again.
-                && pass.failure.is_none()
+        // To open again after a fault is to try again.
+        let known = self.passes.iter().filter(|(_, pass)| {
+            pass.is_for(container) && pass.name == name && pass.rev == rev && pass.failure.is_none()
         });
-        let mut spare = None;
-        let id = match known {
-            Some((&id, _)) => {
-                spare = Some(test);
-                id
+        // One that a view with the same filter had before the last change knows all, too.
+        let known = known
+            .max_by_key(|(_, pass)| (pass.since_rev == rev, pass.done))
+            .map(|(&id, pass)| (id, pass.since_rev == rev));
+        let (id, spare) = match known {
+            Some((id, true)) => (id, Some(test)),
+            Some((id, false)) => {
+                let step = Arc::new(Nothing);
+                let pass = &self.passes[&id];
+                let (pass, shed) = pass.after(Arc::clone(&pass.laid), step, rev, rev);
+                self.shed.join(shed);
+                (self.insert(pass), Some(test))
             }
             None => {
-                let id = self.tick();
                 let pass = Pass::new(container, name.to_owned(), test, rev);
-                self.passes.insert(id, pass);
-                id
+                (self.insert(pass), None)
             }
         };
+        let hold = Hold { news, counts: true };
+        let hold = self.hold(id, hold, focus, container);
+        (id, hold, spare)
+    }
+
+    fn insert(&mut self, pass: Pass) -> u64 {
+        let id = self.tick();
+        self.passes.insert(id, pass);
+        id
+    }
+
+    fn hold(&mut self, id: u64, hold: Hold, focus: u64, container: &Arc<dyn Container>) -> u64 {
+        let number = self.tick();
         if let Some(pass) = self.passes.get_mut(&id) {
             if !pass.is_used() {
                 pass.cancel = Cancel::new();
             }
-            pass.holds.insert(hold, Hold { news, counts: true });
+            pass.holds.insert(number, hold);
             pass.focus = focus;
             pass.refresh(&**container);
         }
+        number
+    }
+
+    /// The pass that goes on from another one after a change, with a hold like the one that
+    /// is named. What is not needed comes back.
+    pub(super) fn change(
+        &mut self,
+        container: &Arc<dyn Container>,
+        (id, hold): (u64, u64),
+        change: Change,
+    ) -> (u64, u64, Option<Change>) {
+        let Change {
+            rev, is_settled, ..
+        } = change;
+        let pass = self.passes.get(&id);
+        let pass = pass.expect("a pass stays as long as it is held");
+        let counts = pass.holds.get(&hold).is_some_and(|hold| hold.counts);
+        let focus = pass.focus;
+        let since_rev = if is_settled { rev } else { pass.since_rev };
+        let known = self.passes.iter().find(|(_, other)| {
+            other.address() == pass.address()
+                && other.name == pass.name
+                && (other.rev, other.since_rev) == (rev, since_rev)
+                && other.failure.is_none()
+        });
+        let news = Arc::clone(&change.news);
+        let (id, spare) = match known {
+            Some((&known, _)) if pass.failure.is_none() => (known, Some(change)),
+            _ => {
+                let (pass, shed) = pass.after(change.laid, change.differs, rev, since_rev);
+                self.shed.join(shed);
+                (self.insert(pass), None)
+            }
+        };
+        let hold = self.hold(id, Hold { news, counts }, focus, container);
         (id, hold, spare)
     }
 
@@ -320,7 +438,7 @@ impl State {
             }
             let is_useless = pass.failure.is_some()
                 || !pass.is_kept
-                || pass.tally.done == 0
+                || pass.tally.chunks == 0
                 || pass.container.strong_count() == 0
                 || pass.rev < newest[&pass.address()];
             if is_useless {
@@ -393,6 +511,11 @@ impl State {
         (gone, news)
     }
 
+    /// What nobody needs any more, to be dropped when the lock is free.
+    pub(super) fn take_shed(&mut self) -> Shed {
+        std::mem::take(&mut self.shed)
+    }
+
     pub(super) fn stop(&mut self) {
         self.is_stopped = true;
         self.version += 1;
@@ -416,6 +539,8 @@ impl State {
         let mut wished: Option<((u64, u64), u64, u64)> = None;
         let floor = self.floor;
         let mut counted: Option<(u64, u64, u64)> = None;
+        // One that has to catch up with a change, which is quick.
+        let mut behind: Option<(u64, u64)> = None;
         for (&id, pass) in &mut self.passes {
             if !pass.is_used() || pass.failure.is_some() {
                 continue;
@@ -428,6 +553,9 @@ impl State {
                 pass.told_complete = pass.is_complete;
                 self.version += 1;
                 news.extend(pass.news());
+            }
+            if pass.is_behind() && behind.is_none_or(|(turn, _)| pass.turn < turn) {
+                behind = Some((pass.turn, id));
             }
             let ready = pass.ready(&*container);
             let mut wishes = std::mem::take(&mut pass.wishes);
@@ -447,9 +575,10 @@ impl State {
             }
             pass.wishes = wishes;
             let counts = pass.holds.values().any(|hold| hold.counts);
-            if counts
+            // What was counted is put right also when nobody counts on.
+            if (counts || !pass.late.is_empty())
                 && counted.is_none_or(|(turn, ..)| pass.turn < turn)
-                && let Some(chunk) = pass.nearest(&*container, ready)
+                && let Some(chunk) = pass.nearest(&*container, ready, counts)
             {
                 counted = Some((pass.turn, id, chunk));
             }
@@ -457,6 +586,7 @@ impl State {
             asks_again |= is_waited_for && (!pass.is_complete || ready < pass.slots.len() as u64);
         }
         let job = match (wished, counted) {
+            _ if behind.is_some() => behind.and_then(|(_, id)| self.catch_up(id)),
             (Some(((served, number), id, chunk)), _) => {
                 // Nobody in the line stands before the floor, so it never goes down.
                 self.floor = served + 1;
@@ -494,26 +624,30 @@ impl State {
         let pass = self.passes.get_mut(&id)?;
         let container = pass.container.upgrade()?;
         let chunk = pass.ask(|_| container.chunk(index)).flatten()?;
-        let slot = pass.slots.get_mut(in_memory(index))?;
-        let Slot::Open(before) = *slot else {
-            return None;
-        };
-        *slot = Slot::Running(before);
-        pass.open.remove(&index);
-        pass.running += 1;
-        pass.since.get_or_insert_with(Instant::now);
-        Some(Job {
-            pass: id,
-            chunk,
-            container,
-            test: Arc::clone(&pass.test),
-            cancel: pass.cancel.clone(),
-            cell: pass.cell,
-        })
+        let past = pass.take(index)?;
+        Some(pass.job(id, Task::Chunk(chunk, past), container))
     }
 
-    /// Takes in what became of a chunk. An error is one that [`again`] made.
-    pub(super) fn commit(&mut self, job: &Job, result: Result<Checked, Error>) -> Vec<News> {
+    /// Everything that was found at an earlier moment, in one job.
+    fn catch_up(&mut self, id: u64) -> Option<Job> {
+        let pass = self.passes.get_mut(&id)?;
+        let container = pass.container.upgrade()?;
+        let late = std::mem::take(&mut pass.late).into_iter();
+        let late = late
+            .filter_map(|index| Some((index, pass.take(index)?)))
+            .collect();
+        let new = match &pass.new {
+            NewSlot::Open(past) => Some(past.clone()),
+            NewSlot::Running(_) | NewSlot::Done(_) => None,
+        };
+        if let Some(past) = &new {
+            pass.new = NewSlot::Running(past.clone());
+        }
+        Some(pass.job(id, Task::CatchUp { late, new }, container))
+    }
+
+    /// Takes in what became of a job. An error is one that [`again`] made.
+    pub(super) fn commit(&mut self, job: &Job, result: Result<Done, Error>) -> Vec<News> {
         self.version += 1;
         // A kept result can be dropped while its last chunks end.
         let Some(pass) = self.passes.get_mut(&job.pass) else {
@@ -525,36 +659,73 @@ impl State {
         {
             pass.worked += since.elapsed();
         }
-        let index = job.chunk.index;
-        let place = in_memory(index);
-        let before = match pass.slots[place] {
-            Slot::Running(before) => before,
-            // Nothing else changes the slot of a chunk in work.
-            Slot::Open(_) | Slot::Done(_) => return Vec::new(),
+        let (done, error) = match result {
+            Ok(done) => (done, None),
+            Err(error) => (job.nothing_done(), Some(error)),
         };
-        match result {
-            Ok(checked) => {
-                let is_good = pass.failure.is_none()
-                    && pass.ask(|_| checked.is_stale(index, &*job.container)) == Some(false);
-                if is_good {
-                    pass.keep(index, before, checked);
-                } else {
-                    // The file has grown meanwhile, or the pass has ended.
-                    pass.reopen(index, before);
+        // Whether the container has other records by now. Of a chunk with a new answer that
+        // is asked about the answer, and otherwise about what was known.
+        let stale = pass.ask(|pass| {
+            let is_stale = |(index, outcome): &(u64, Outcome)| {
+                let known = match outcome {
+                    Outcome::Checked(checked) => Some(&**checked),
+                    Outcome::Same | Outcome::Left => pass.slots[in_memory(*index)]
+                        .counted()
+                        .map(|checked| &**checked),
+                };
+                known.is_some_and(|checked| checked.is_stale(*index, &*job.container))
+            };
+            done.chunks.iter().map(is_stale).collect::<Vec<bool>>()
+        });
+        let is_good = pass.failure.is_none();
+        pass.is_much |= done.is_much;
+        for (at, (index, outcome)) in done.chunks.into_iter().enumerate() {
+            let is_stale = stale.as_ref().is_some_and(|stale| stale[at]);
+            // When the file has grown meanwhile, or the pass has ended, it is done again.
+            let outcome = if is_stale || !is_good {
+                Outcome::Left
+            } else {
+                outcome
+            };
+            let shed = pass.settle(index, outcome, is_stale);
+            self.shed.join(shed);
+        }
+        if let NewSlot::Running(past) = &pass.new
+            && matches!(&job.task, Task::CatchUp { new: Some(_), .. })
+        {
+            match done.new.filter(|_| is_good) {
+                Some(new) => {
+                    self.shed.join(pass.history.let_go_of_moment(past.since));
+                    pass.new = NewSlot::Done(Arc::new(new));
                 }
+                None => pass.new = NewSlot::Open(past.clone()),
             }
-            Err(error) => {
-                pass.reopen(index, before);
-                let was_stopped = job.cancel.is_cancelled();
-                match error {
-                    Error::Cancelled if was_stopped => {}
-                    // Nobody stopped it, so it would only do it again.
-                    Error::Cancelled => pass.fail(Error::Fault),
-                    error => pass.fail(error),
-                }
+        }
+        if let Some(error) = error {
+            let was_stopped = job.cancel.is_cancelled();
+            match error {
+                Error::Cancelled if was_stopped => {}
+                // Nobody stopped it, so it would only do it again.
+                Error::Cancelled => pass.fail(Error::Fault),
+                error => pass.fail(error),
             }
         }
         pass.news()
+    }
+}
+
+impl Job {
+    /// What becomes of a job that has failed.
+    fn nothing_done(&self) -> Done {
+        let left = |index: u64| (index, Outcome::Left);
+        Done {
+            chunks: match &self.task {
+                Task::Chunk(chunk, _) => vec![left(chunk.index)],
+                Task::CatchUp { late, .. } => late.iter().map(|late| left(late.0)).collect(),
+            },
+            new: None,
+            is_much: false,
+        }
     }
 }
 
@@ -567,9 +738,24 @@ impl Pass {
             needs_number: test.needs_number,
             is_kept: test.is_kept,
             test: test.test,
+            since_rev: rev,
+            // Without changes there is nothing to look at.
+            new: if test.is_untouched {
+                NewSlot::Done(Arc::default())
+            } else {
+                NewSlot::Open(PastNew::default())
+            },
+            laid: test.laid,
+            now: 0,
+            applied: 0,
+            awaits_chunks: false,
+            history: History::default(),
             focus: 0,
             slots: Vec::new(),
+            done: 0,
             open: BTreeSet::new(),
+            late: BTreeSet::new(),
+            is_much: false,
             is_complete: false,
             told_complete: false,
             tally: Tally::default(),
@@ -586,6 +772,198 @@ impl Pass {
             since: None,
             worked: Duration::ZERO,
         }
+    }
+
+    /// The pass of the next moment, which nobody holds yet. What this one has found is taken
+    /// over, and is late there: a thread looks at what differs. `since_rev` is that of this
+    /// pass, or `rev`: then nothing is kept from before.
+    fn after(
+        &self,
+        laid: Arc<dyn Laid>,
+        differs: Arc<dyn Differs>,
+        rev: u64,
+        since_rev: u64,
+    ) -> (Self, Shed) {
+        let now = self.now + 1;
+        // The same moment with another start of what is kept. Then only a chunk that has
+        // something kept is another one.
+        let is_same = Arc::ptr_eq(&laid, &self.laid) && rev == self.rev;
+        let goes_on = since_rev == self.since_rev;
+        let since = |since: u32| if goes_on { since } else { now };
+        let mut history = self
+            .history
+            .after(self.now, Arc::clone(&self.laid), differs);
+        let applied = since(self.applied);
+        if !self.is_complete {
+            history.need_moment(applied);
+        }
+        let slots = self.slots.iter().map(|slot| match slot {
+            Slot::Done(checked) if is_same && !checked.has_kept() => {
+                Slot::Done(Arc::clone(checked))
+            }
+            Slot::Done(checked) => Slot::Open(Past {
+                checked: Some(Arc::clone(checked)),
+                is_counted: true,
+                at: self.now,
+                since: since(self.now),
+            }),
+            Slot::Open(past) | Slot::Running(past) => Slot::Open(Past {
+                since: since(past.since),
+                ..past.clone()
+            }),
+        });
+        let slots: Vec<Slot> = slots.collect();
+        let (mut open, mut late) = (Vec::new(), Vec::new());
+        for (slot, index) in slots.iter().zip(0..) {
+            if let Slot::Open(past) = slot {
+                history.need(past);
+                open.push(index);
+                if past.is_counted {
+                    late.push(index);
+                }
+            }
+        }
+        let new = match &self.new {
+            NewSlot::Done(new) if is_same && !new.has_kept => NewSlot::Done(Arc::clone(new)),
+            NewSlot::Done(new) => NewSlot::Open(PastNew {
+                known: Some(Arc::clone(new)),
+                goes_on,
+                since: since(self.now),
+            }),
+            NewSlot::Open(past) | NewSlot::Running(past) => NewSlot::Open(PastNew {
+                known: past.known.clone(),
+                goes_on: past.goes_on && goes_on,
+                since: since(past.since),
+            }),
+        };
+        if let NewSlot::Open(past) = &new {
+            history.need_moment(past.since);
+        }
+        let shed = history.clean();
+        let next = Self {
+            container: Weak::clone(&self.container),
+            name: self.name.clone(),
+            rev,
+            since_rev,
+            test: Arc::clone(&self.test),
+            needs_number: self.needs_number,
+            is_kept: self.is_kept,
+            focus: self.focus,
+            laid,
+            now,
+            applied,
+            awaits_chunks: !self.is_complete,
+            history,
+            done: slots.len() - open.len(),
+            slots,
+            open: open.into_iter().collect(),
+            late: late.into_iter().collect(),
+            is_much: false,
+            new,
+            is_complete: self.is_complete,
+            // Nothing has happened that a view must hear of before the first job is done.
+            told_complete: self.told_complete,
+            tally: self.tally,
+            cell: self.cell,
+            spots: self.spots,
+            holds: BTreeMap::new(),
+            wishes: BTreeMap::new(),
+            cancel: Cancel::new(),
+            failure: self.failure(),
+            is_failure_new: false,
+            turn: self.turn,
+            last_use: self.last_use,
+            running: 0,
+            since: None,
+            worked: self.worked(),
+        };
+        (next, shed)
+    }
+
+    /// Whether something was counted at an earlier moment, or not at all, that one job can
+    /// put right.
+    fn is_behind(&self) -> bool {
+        (!self.is_much && !self.late.is_empty()) || matches!(self.new, NewSlot::Open(_))
+    }
+
+    /// A chunk goes to a thread.
+    fn take(&mut self, index: u64) -> Option<Past> {
+        let slot = self.slots.get_mut(in_memory(index))?;
+        let Slot::Open(past) = slot else {
+            return None;
+        };
+        let past = past.clone();
+        *slot = Slot::Running(past.clone());
+        self.open.remove(&index);
+        self.late.remove(&index);
+        Some(past)
+    }
+
+    fn job(&mut self, id: u64, task: Task, container: Arc<dyn Container>) -> Job {
+        self.running += 1;
+        self.since.get_or_insert_with(Instant::now);
+        self.job_for(id, task, container)
+    }
+
+    fn job_for(&self, id: u64, task: Task, container: Arc<dyn Container>) -> Job {
+        Job {
+            pass: id,
+            task,
+            container,
+            test: Arc::clone(&self.test),
+            laid: Arc::clone(&self.laid),
+            history: self.history.clone(),
+            cancel: self.cancel.clone(),
+            cell: self.cell,
+        }
+    }
+
+    /// What the sums say of the records that are not in the file.
+    pub(super) fn new_records(&self) -> Option<&Arc<New>> {
+        match &self.new {
+            NewSlot::Done(new) => Some(new),
+            NewSlot::Open(past) | NewSlot::Running(past) => past.known.as_ref(),
+        }
+    }
+
+    /// The new records, when they were tested at this moment, and otherwise a job that
+    /// tests them.
+    pub(super) fn new_or_job(
+        &self,
+        container: &Arc<dyn Container>,
+    ) -> Result<Arc<New>, Box<(Job, PastNew)>> {
+        match &self.new {
+            NewSlot::Done(new) => Ok(Arc::clone(new)),
+            NewSlot::Open(past) | NewSlot::Running(past) => {
+                let task = Task::CatchUp {
+                    late: Vec::new(),
+                    new: None,
+                };
+                let job = self.job_for(0, task, Arc::clone(container));
+                Err(Box::new((job, past.clone())))
+            }
+        }
+    }
+
+    /// The bytes of the chunks that were counted at an earlier moment.
+    pub(super) fn late_bytes(&self) -> u64 {
+        let late = self.slots.iter().filter_map(|slot| match slot {
+            Slot::Done(_) => None,
+            Slot::Open(_) | Slot::Running(_) => slot.counted(),
+        });
+        late.map(|checked| checked.span.len()).sum()
+    }
+
+    /// All chunks, when each is done. They must still be those of the container.
+    pub(super) fn finished(&self) -> Option<(Vec<Arc<Checked>>, Arc<New>)> {
+        let NewSlot::Done(new) = &self.new else {
+            return None;
+        };
+        if !self.is_done() {
+            return None;
+        }
+        let chunks = self.slots.iter().filter_map(Slot::counted);
+        Some((chunks.cloned().collect(), Arc::clone(new)))
     }
 
     fn address(&self) -> *const () {
@@ -607,7 +985,7 @@ impl Pass {
 
     fn bytes(&self) -> u64 {
         let own = size_of::<Slot>() * self.slots.len() + self.name.len();
-        own as u64 + self.tally.bytes
+        own as u64 + self.tally.bytes + self.new_records().map_or(0, |new| new.bytes())
     }
 
     pub(super) fn failure(&self) -> Option<Error> {
@@ -662,7 +1040,7 @@ impl Pass {
         match self.slots.get(in_memory(chunk.index))? {
             Slot::Done(checked)
                 if self.failure.is_none()
-                    && checked.too_large == 0
+                    && checked.too_large.is_empty()
                     && checked.span == chunk.span
                     && !checked.is_stale(chunk.index, container) =>
             {
@@ -674,7 +1052,10 @@ impl Pass {
 
     /// Whether every record of the container was tested.
     pub(super) fn is_done(&self) -> bool {
-        self.failure.is_none() && self.is_complete && self.tally.done == self.slots.len()
+        self.failure.is_none()
+            && self.is_complete
+            && self.done == self.slots.len()
+            && matches!(self.new, NewSlot::Done(_))
     }
 
     pub(super) fn worked(&self) -> Duration {
@@ -682,26 +1063,32 @@ impl Pass {
     }
 
     pub(super) fn densities(&self) -> impl Iterator<Item = &Density> {
-        self.slots.iter().filter_map(|slot| match slot {
-            Slot::Done(checked) => Some(&checked.density),
-            Slot::Open(_) | Slot::Running(_) => None,
-        })
+        let counted = self.slots.iter().filter_map(Slot::counted);
+        counted.map(|checked| &checked.density)
+    }
+
+    /// How many earlier moments and steps it still has.
+    #[cfg(test)]
+    pub(super) fn earlier(&self) -> (usize, usize) {
+        self.history.len()
     }
 
     /// Whether the sums are those of the chunks.
     #[cfg(test)]
     pub(super) fn is_sound(&self) -> bool {
-        let done = self.slots.iter().filter_map(|slot| match slot {
-            Slot::Done(checked) => Some(checked),
-            Slot::Open(_) | Slot::Running(_) => None,
-        });
         let mut tally = Tally::default();
-        done.for_each(|checked| tally.add(checked));
+        let counted = self.slots.iter().filter_map(Slot::counted);
+        counted.for_each(|checked| tally.add(checked));
         let spots: usize = self.densities().map(|density| density.spots().len()).sum();
         let is_open = |index: &u64| matches!(self.slots[in_memory(*index)], Slot::Open(_));
+        let is_late = |slot: &Slot| matches!(slot, Slot::Open(past) if past.is_counted);
+        let of = |is: &dyn Fn(&Slot) -> bool| self.slots.iter().filter(|slot| is(slot)).count();
         (tally, spots) == (self.tally, self.spots)
             && self.open.iter().all(is_open)
-            && self.open.len() + self.running as usize + tally.done == self.slots.len()
+            && self.late.is_subset(&self.open)
+            && self.late.len() == of(&is_late)
+            && self.open.len() == of(&|slot| matches!(slot, Slot::Open(_)))
+            && self.done == of(&|slot| matches!(slot, Slot::Done(_)))
     }
 
     /// The records and the matches of each chunk that is done.
@@ -727,7 +1114,19 @@ impl Pass {
         }
         let new = self.slots.len()..known.max(self.slots.len());
         self.open.extend(new.clone().map(|chunk| chunk as u64));
-        self.slots.extend(new.map(|_| Slot::Open(0)));
+        let since = if self.is_complete {
+            // The file has grown, and nothing of them is known at an earlier moment.
+            self.now
+        } else {
+            self.applied
+        };
+        let past = Past {
+            at: since,
+            since,
+            ..Past::default()
+        };
+        (new.clone()).for_each(|_| self.history.need(&past));
+        self.slots.extend(new.map(|_| Slot::Open(past.clone())));
         self.is_complete = chunks.complete;
         for wish in self.wishes.values_mut() {
             wish.find_origin(container);
@@ -737,38 +1136,95 @@ impl Pass {
     /// Gives up the results of chunks that have other records now.
     fn revise(&mut self, container: &dyn Container) {
         for (place, index) in (0..self.slots.len()).zip(0..) {
-            if let Slot::Done(checked) = &self.slots[place]
-                && checked.is_stale(index, container)
-            {
-                self.tally.remove(checked);
-                self.spots -= checked.density.spots().len();
-                let records = checked.records;
-                self.reopen(index, records);
-            }
+            // One in work is looked at when it comes back.
+            let past = match &self.slots[place] {
+                Slot::Done(checked) if checked.is_stale(index, container) => {
+                    self.done -= 1;
+                    Past {
+                        checked: Some(Arc::clone(checked)),
+                        is_counted: true,
+                        at: self.now,
+                        since: self.now,
+                    }
+                }
+                Slot::Open(past)
+                    if (self.slots[place].counted())
+                        .is_some_and(|checked| checked.is_stale(index, container)) =>
+                {
+                    past.clone()
+                }
+                _ => continue,
+            };
+            self.reopen(index, past, true);
         }
     }
 
-    fn reopen(&mut self, index: u64, before: u32) {
-        self.slots[in_memory(index)] = Slot::Open(before);
+    /// Nobody works on a chunk any more. When it `is_stale`, what is known of it does not
+    /// count.
+    fn reopen(&mut self, index: u64, mut past: Past, is_stale: bool) {
+        self.late.remove(&index);
+        if let Some(checked) = past.checked.as_deref()
+            && past.is_counted
+        {
+            if is_stale {
+                self.tally.remove(checked);
+                self.spots -= checked.density.spots().len();
+                past.is_counted = false;
+            } else {
+                self.late.insert(index);
+            }
+        }
+        self.slots[in_memory(index)] = Slot::Open(past);
         self.open.insert(index);
     }
 
-    fn keep(&mut self, index: u64, before: u32, mut checked: Checked) {
+    /// Takes in what came of a chunk that was in work.
+    fn settle(&mut self, index: u64, outcome: Outcome, is_stale: bool) -> Shed {
+        // Nothing else changes the slot of a chunk in work.
+        let Slot::Running(past) = &self.slots[in_memory(index)] else {
+            return Shed::default();
+        };
+        let past = past.clone();
+        match (outcome, &past.checked) {
+            (Outcome::Checked(checked), _) => self.keep(index, &past, *checked),
+            (Outcome::Same, Some(checked)) => {
+                self.slots[in_memory(index)] = Slot::Done(Arc::clone(checked));
+            }
+            (Outcome::Same | Outcome::Left, _) => {
+                self.reopen(index, past, is_stale);
+                return Shed::default();
+            }
+        }
+        self.done += 1;
+        let mut shed = self.history.let_go(&past);
+        if self.is_complete && std::mem::take(&mut self.awaits_chunks) {
+            shed.join(self.history.let_go_of_moment(self.applied));
+        }
+        shed
+    }
+
+    fn keep(&mut self, index: u64, past: &Past, mut checked: Checked) {
         checked.density.coarsen(self.cell);
-        for wish in self.wishes.values_mut() {
-            wish.count(index, checked.records.saturating_sub(before));
+        if let Some(old) = past.checked.as_deref().filter(|_| past.is_counted) {
+            self.tally.remove(old);
+            self.spots -= old.density.spots().len();
+        } else {
+            for wish in self.wishes.values_mut() {
+                wish.count(index, checked.records.saturating_sub(past.records()));
+            }
         }
         self.tally.add(&checked);
         self.spots += checked.density.spots().len();
-        self.slots[in_memory(index)] = Slot::Done(Box::new(checked));
+        self.slots[in_memory(index)] = Slot::Done(Arc::new(checked));
         // With more chunks than spots, one for each has to do.
         while self.spots > SPOTS_MAX && self.cell < CHUNK_BYTES {
             self.cell *= 2;
             self.spots = 0;
             for slot in &mut self.slots {
-                if let Slot::Done(checked) = slot {
+                if let Some(checked) = slot.counted_mut() {
                     self.tally.bytes -= checked.bytes();
-                    checked.density.coarsen(self.cell);
+                    // Another pass can have it, too.
+                    Arc::make_mut(checked).density.coarsen(self.cell);
                     self.tally.bytes += checked.bytes();
                     self.spots += checked.density.spots().len();
                 }
@@ -804,13 +1260,21 @@ impl Pass {
         low
     }
 
-    /// The open chunk that is nearest to the focus.
-    fn nearest(&mut self, container: &dyn Container, ready: u64) -> Option<u64> {
+    /// The open chunk that is nearest to the focus, a late one if there is one. When nobody
+    /// `counts`, only a late one.
+    fn nearest(&mut self, container: &dyn Container, ready: u64, counts: bool) -> Option<u64> {
         let focus = self.ask(|pass| container.chunk_at(pass.focus))?;
         // Not known yet: it lies behind all that are.
         let focus = focus.unwrap_or(ready).min(ready);
-        let after = self.open.range(focus..ready).next().copied();
-        let before = self.open.range(..focus).next_back().copied();
+        let open = if self.late.range(..ready).next().is_some() {
+            &self.late
+        } else if counts {
+            &self.open
+        } else {
+            return None;
+        };
+        let after = open.range(focus..ready).next().copied();
+        let before = open.range(..focus).next_back().copied();
         match (before, after) {
             (Some(before), Some(after)) if focus - before < after - focus => Some(before),
             (before, after) => after.or(before),
@@ -836,9 +1300,9 @@ impl Pass {
             if let Some(Slot::Done(checked)) = self.slots.get(in_memory(index)) {
                 found += match cursor.bound {
                     Some(bound) if index == cursor.chunk => {
-                        wish.count_matches(&checked.matches, bound)
+                        wish.count_matches(checked.shown(wish.only_counted), bound)
                     }
-                    _ => in_memory(u64::from(checked.matched)),
+                    _ => in_memory(u64::from(checked.shown_count(wish.only_counted))),
                 };
             }
             index = wish.after(index)?;
@@ -871,12 +1335,16 @@ impl Pass {
         let Some(bound) = cursor.bound else {
             return Here::Unplaced(checked.records);
         };
-        let left = wish.count_matches(&checked.matches, bound);
+        let shown = checked.shown(wish.only_counted);
+        let left = wish.count_matches(shown, bound);
         let matches = match wish.direction {
-            Direction::Forward => checked.matches.from(bound),
-            Direction::Backward => checked.matches.before(bound),
+            Direction::Forward => shown.from(bound),
+            Direction::Backward => shown.before(bound),
         };
-        Here::Matches(matches.take(most).collect(), left <= most)
+        let matches: Vec<u32> = matches.take(most).collect();
+        let kept = matches.iter().copied().filter(|&at| checked.is_kept(at));
+        let kept = kept.collect();
+        Here::Matches(matches, left <= most, kept)
     }
 
     /// The place from which a search goes on behind a chunk. `None` at the end.
@@ -894,10 +1362,11 @@ impl Pass {
 }
 
 impl Wish {
-    pub(super) fn new(from: u64, direction: Direction, wanted: usize) -> Self {
+    pub(super) fn new(from: u64, direction: Direction, wanted: usize, only_counted: bool) -> Self {
         Self {
             direction,
             from,
+            only_counted,
             origin: None,
             cursor: None,
             wanted,

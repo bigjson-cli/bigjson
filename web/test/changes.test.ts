@@ -875,9 +875,9 @@ describe('a record is found by its id', () => {
     const page = await show();
     const { session, numbers, host } = page;
     expect(await session.goToRecord([], idOf(page, 200))).toBe(true);
-    await until(() => numbers()[0] === '200', 'the record at the top');
+    await until(() => numbers().includes('200'), 'the record');
     expect(session.place?.current).toMatchObject({ id: idOf(page, 200) });
-    expect(host.querySelector('.row')?.className).toContain('flash');
+    expect(host.querySelector('.row.current')?.className).toContain('flash');
   });
   it('in another one', async () => {
     const page = await show();
@@ -906,7 +906,7 @@ describe('a record is found by its id', () => {
     const first = session.goToRecord([], idOf(page, 100));
     const second = session.goToRecord([], idOf(page, 200));
     expect(await Promise.all([first, second])).toEqual([false, true]);
-    await until(() => numbers()[0] === '200', 'the newer one');
+    await until(() => numbers().includes('200'), 'the newer one');
     // Also when the older one has begun to look, and its record comes with the newer one.
     Object.assign(session.client.hello?.limits as object, { windowRecords: 20 });
     await session.reload(page.one);

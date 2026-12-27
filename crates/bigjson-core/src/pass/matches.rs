@@ -16,27 +16,123 @@ pub(crate) enum Matches {
     Bits(Box<[u8]>),
 }
 
-/// Takes the matches of a chunk one after the other.
-#[derive(Default)]
+/// A set of records of a chunk while it is made or changed.
+#[derive(Clone, Default)]
 pub(super) struct Collector {
+    /// As in [`Matches::Bits`]. What is behind the last byte is not in it.
     bits: Vec<u8>,
     count: u32,
 }
 
 impl Collector {
-    /// The record at `position` matches. The positions go up.
+    /// What a result holds.
+    pub(super) fn of(matches: &Matches) -> Self {
+        let mut all = Self::default();
+        match matches {
+            Matches::None => {}
+            Matches::All(records) => return Self::all(*records),
+            Matches::List(positions) => positions.iter().for_each(|&at| all.add(at)),
+            Matches::Bits(bits) => {
+                all.bits = bits.to_vec();
+                all.recount();
+            }
+        }
+        all
+    }
+
+    /// All of so many records.
+    pub(super) fn all(records: u32) -> Self {
+        let mut bits = vec![u8::MAX; in_memory(records.div_ceil(8))];
+        if !records.is_multiple_of(8)
+            && let Some(last) = bits.last_mut()
+        {
+            *last = (1 << (records % 8)) - 1;
+        }
+        Self {
+            bits,
+            count: records,
+        }
+    }
+
+    /// The records in it, in the order of the file.
+    pub(super) fn places(&self) -> impl Iterator<Item = u32> {
+        ones(&self.bits, 0)
+    }
+
+    /// The records whose bits are set in these words.
+    pub(super) fn of_words(words: &[u64]) -> Self {
+        let mut all = Self {
+            bits: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+            count: 0,
+        };
+        all.recount();
+        all
+    }
+
+    /// Takes in the record at `position`.
+    #[inline]
     pub(super) fn add(&mut self, position: u32) {
         let (byte, bit) = place_of(position);
-        self.bits.resize(byte + 1, 0);
+        if self.bits.len() <= byte {
+            self.bits.resize(byte + 1, 0);
+        }
+        self.count += u32::from(self.bits[byte] & bit == 0);
         self.bits[byte] |= bit;
-        self.count += 1;
+    }
+
+    /// Takes out a record, and says whether it was in.
+    pub(super) fn remove(&mut self, position: u32) -> bool {
+        let (byte, bit) = place_of(position);
+        let was_in = self.has(position);
+        if was_in {
+            self.bits[byte] &= !bit;
+            self.count -= 1;
+        }
+        was_in
+    }
+
+    pub(super) fn has(&self, position: u32) -> bool {
+        let (byte, bit) = place_of(position);
+        self.bits.get(byte).is_some_and(|byte| byte & bit != 0)
     }
 
     pub(super) fn count(&self) -> u32 {
         self.count
     }
 
-    /// The matches among so many records.
+    /// Takes in all of another set.
+    pub(super) fn join(&mut self, other: &Self) {
+        if self.bits.len() < other.bits.len() {
+            self.bits.resize(other.bits.len(), 0);
+        }
+        for (own, other) in self.bits.iter_mut().zip(&other.bits) {
+            *own |= other;
+        }
+        self.recount();
+    }
+
+    /// Takes out all of another set.
+    pub(super) fn leave_out(&mut self, other: &Self) {
+        for (own, other) in self.bits.iter_mut().zip(&other.bits) {
+            *own &= !other;
+        }
+        self.recount();
+    }
+
+    /// Keeps only what is in another set too.
+    pub(super) fn keep_only(&mut self, other: &Self) {
+        self.bits.truncate(other.bits.len());
+        for (own, other) in self.bits.iter_mut().zip(&other.bits) {
+            *own &= other;
+        }
+        self.recount();
+    }
+
+    fn recount(&mut self) {
+        self.count = self.bits.iter().map(|byte| byte.count_ones()).sum();
+    }
+
+    /// The set among so many records.
     pub(super) fn finish(mut self, records: u32) -> Matches {
         if self.count == 0 {
             return Matches::None;
@@ -64,6 +160,24 @@ impl Matches {
             Self::Bits(bits) => bits.len(),
         };
         bytes as u64
+    }
+
+    /// Whether the record at a position is one of them.
+    pub(super) fn has(&self, position: u32) -> bool {
+        match self {
+            Self::None => false,
+            Self::All(records) => position < *records,
+            Self::List(positions) => positions.binary_search(&position).is_ok(),
+            Self::Bits(bits) => {
+                let (byte, bit) = place_of(position);
+                bits.get(byte).is_some_and(|byte| byte & bit != 0)
+            }
+        }
+    }
+
+    /// How many there are.
+    pub(super) fn count(&self) -> usize {
+        self.count_before(u32::MAX)
     }
 
     /// The matches from a position on, in the order of the file.
@@ -104,7 +218,7 @@ impl Matches {
 
     /// How many there are from a position on.
     pub(super) fn count_from(&self, position: u32) -> usize {
-        self.count_before(u32::MAX) - self.count_before(position)
+        self.count() - self.count_before(position)
     }
 
     /// How many there are before a position.
@@ -203,6 +317,51 @@ mod tests {
                 prop_assert_eq!(matches.count_before(at), before.len());
                 prop_assert_eq!(matches.before(at).take(20).collect::<Vec<_>>(), &before[..before.len().min(20)]);
             }
+        }
+
+        /// The sets are those of the library.
+        #[test]
+        fn sets_can_be_changed(
+            (records, one) in chosen(),
+            seed in any::<u32>(),
+            at in 0..100_010_u32,
+        ) {
+            let other: BTreeSet<u32> = (0..records).filter(|at| (at ^ seed) % 3 == 0).collect();
+            let in_order = |set: &Collector| -> Vec<u32> {
+                let all: Vec<u32> = set.places().collect();
+                assert_eq!(all.len(), set.count() as usize);
+                all
+            };
+            let same = |set: &Collector, plain: BTreeSet<u32>| {
+                in_order(set).into_iter().eq(plain)
+            };
+            let matches = collected(records, &one);
+            let mine = Collector::of(&matches);
+            prop_assert!(same(&mine, one.clone()));
+            prop_assert_eq!(&mine.clone().finish(records), &matches);
+            let theirs = Collector::of(&collected(records, &other));
+            let mut joined = mine.clone();
+            joined.join(&theirs);
+            prop_assert!(same(&joined, &one | &other));
+            let mut less = mine.clone();
+            less.leave_out(&theirs);
+            prop_assert!(same(&less, &one - &other));
+            let mut both = mine.clone();
+            both.keep_only(&theirs);
+            prop_assert!(same(&both, &one & &other));
+            for at in [at, at % (records + 1)] {
+                prop_assert_eq!(matches.has(at), one.contains(&at));
+                let mut changed = mine.clone();
+                prop_assert_eq!(changed.remove(at), one.contains(&at));
+                prop_assert!(!changed.has(at));
+                changed.add(at);
+                changed.add(at);
+                prop_assert!(changed.has(at));
+                prop_assert_eq!(changed.count() as usize, one.len() + usize::from(!one.contains(&at)));
+            }
+            let mut words = vec![0_u64; records.div_ceil(64) as usize];
+            one.iter().for_each(|&at| words[at as usize / 64] |= 1 << (at % 64));
+            prop_assert!(same(&Collector::of_words(&words), one));
         }
     }
 }

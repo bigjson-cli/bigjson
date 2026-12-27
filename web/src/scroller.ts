@@ -17,12 +17,13 @@ import { h } from './dom.ts';
 import { say } from './doors.ts';
 import type { Anchor, LineRef } from './files.ts';
 import { ROOT, tokensOf } from './jsontext.ts';
-import { findLine, type Line } from './lines.ts';
+import { findLine, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, RecordId, ValuePath, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { Scrollbar } from './scrollbar.ts';
 import { shownText } from './stagebar.ts';
 import { data, type Text, told } from './text.ts';
+import * as editing from './texts/editing.ts';
 import * as reader from './texts/reader.ts';
 
 /** The height of a line that is not wrapped, as `--line` in tokens.css. */
@@ -118,7 +119,9 @@ const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === u
 /** A key as it is heard. It can be an empty text. */
 const keyText = (key: string): string => shownText(key || '""', SAID);
 
-const recordText = ({ number, estimate, key }: ViewRecord): Text => {
+const recordText = (facts: ViewRecord): Text => {
+  if (isNewRecord(facts)) return editing.barNew;
+  const { number, estimate, key } = facts;
   let record = reader.recordWithoutNumber;
   if (number !== null) record = reader.record(number);
   else if (estimate !== undefined) record = reader.aboutRecord(estimate);
@@ -159,8 +162,24 @@ function foldText(line: Line, lines: readonly Line[], name: Text): Text {
   return isList ? reader.foldedItems(size, name) : reader.foldedKeys(size, name);
 }
 
+/** The same sentence, and what the bar of the line and the words behind it show. */
+function withState(said: Text, line: Line, record: ViewRecord): Text {
+  let text = said;
+  const state = stateOf(line, record);
+  const isNamed = line.at === ROOT; // "New record" begins it
+  if (state === 'edited') text = editing.saidChanged(text);
+  else if (state === 'deleted') text = editing.saidDeleted(text);
+  else if (state === 'inserted' && !isNamed) text = editing.saidNew(text);
+  return record.kept && isFirstLine(line) ? editing.saidNoMatch(text) : text;
+}
+
 /** One sentence for a reader. Of the file, only data is in it: on one line, and cut. */
 function lineText(line: Line, lines: readonly Line[], record: ViewRecord | null): Text | null {
+  const text = plainText(line, lines, record);
+  return text && record ? withState(text, line, record) : text;
+}
+
+function plainText(line: Line, lines: readonly Line[], record: ViewRecord | null): Text | null {
   const { kind, text, reason, bytes } = line;
   // They show a sentence of their own.
   if (kind === 'waiting' || kind === 'more' || kind === 'syntax-error') {
@@ -242,6 +261,10 @@ export class Scroller {
   #toSay: ReturnType<typeof setTimeout> | undefined;
   /** The user has pressed a key last, and not the pointer. */
   #isByKey = false;
+  /** What had the focus in a row that has left the screen. It gets it back with its row. */
+  #away: HTMLElement | null = null;
+  /** The row of the JSON editor alone has a height of its own, and it can get another one. */
+  #editorLine: { line: Line; element: HTMLElement } | null = null;
 
   constructor(host: HTMLElement, on: ScrollerEvents) {
     this.#host = host;
@@ -270,6 +293,14 @@ export class Scroller {
       if (host.clientWidth !== this.#width) this.#forgetHeights();
       this.schedule();
     }).observe(host);
+  }
+
+  #editorResized(): void {
+    if (!this.#editorLine) return;
+    const { line, element } = this.#editorLine;
+    if (element.getBoundingClientRect().height === this.#heights.get(line)) return;
+    this.#heights.delete(line);
+    this.schedule();
   }
 
   #noteUse(isByKey: boolean): void {
@@ -600,6 +631,34 @@ export class Scroller {
     this.schedule();
   }
 
+  /** Makes a line current, a third of the way down. It is looked for when it is not here. */
+  showLine(line: LineRef): void {
+    const source = this.#source;
+    if (!source) return;
+    if (!source.has(line.id)) {
+      this.#seek({ id: line.id }, 1, (id) => {
+        if (id === line.id) this.showLine(line);
+        else this.#place(id, 0, 0); // it is gone
+      });
+      return;
+    }
+    if (this.#search && this.#anchor) {
+      this.#search = null;
+      source.stopSeek();
+    }
+    this.#again = null;
+    source.moved();
+    this.#isPlaceWaiting = false;
+    this.#toEnd = false;
+    this.#wheel = 0;
+    this.#dir = 1;
+    const lines = source.lines(line.id);
+    const index = findLine(lines, line);
+    this.#setCurrent(lines[index] as Line);
+    this.#place(line.id, index, Math.round(this.#height / 3));
+    this.schedule();
+  }
+
   /** Puts a line so many pixels below the top of the view. */
   #place(id: RecordId, line: number, y: number): void {
     this.#anchor = { id, line, px: 0 };
@@ -781,15 +840,24 @@ export class Scroller {
 
   /** Wrapped lines are measured once, in a hidden copy of the rows. */
   #heightOf(line: Line): number {
-    if (!this.#wrap) return LINE;
+    const isEditor = line.kind === 'editor';
+    if (!this.#wrap && !isEditor) return LINE;
     let height = this.#heights.get(line);
     if (height === undefined) {
       const element = this.#elementFor(line);
+      if (isEditor) this.#watchEditor(line, element);
       if (!element.isConnected) this.#measureEl.append(element);
       height = element.getBoundingClientRect().height || LINE;
       this.#heights.set(line, height);
     }
     return height;
+  }
+
+  #watchEditor(line: Line, element: HTMLElement): void {
+    if (this.#editorLine?.element !== element) {
+      new ResizeObserver(() => this.#editorResized()).observe(element);
+    }
+    this.#editorLine = { line, element };
   }
 
   #forgetHeights(): void {
@@ -802,7 +870,7 @@ export class Scroller {
     const shown = rows.map(({ line }) => this.#elementFor(line));
     const kept = new Set<Element>(shown);
     // The rows that left go first, so the ones that stay are never moved.
-    for (const element of [...this.#rowsEl.children]) if (!kept.has(element)) element.remove();
+    for (const element of [...this.#rowsEl.children]) if (!kept.has(element)) this.#takeAway(element);
     let cursor = this.#rowsEl.firstChild;
     shown.forEach((element, index) => {
       const isCurrent = rows[index]?.line === this.#current;
@@ -818,6 +886,7 @@ export class Scroller {
       if (element === cursor) cursor = cursor.nextSibling;
       else this.#rowsEl.insertBefore(element, cursor);
     });
+    this.#giveFocusBack();
     this.#measureEl.replaceChildren();
     if (this.#pool.size > POOL) {
       for (const [key, { element }] of this.#pool) if (!kept.has(element)) this.#pool.delete(key);
@@ -832,6 +901,21 @@ export class Scroller {
     this.#updateBar();
     this.#lookAround();
     this.#on.frame();
+  }
+
+  #takeAway(row: Element): void {
+    const focused = document.activeElement;
+    const hadFocus = row.contains(focused);
+    row.remove();
+    if (!hadFocus) return;
+    this.#away = focused as HTMLElement;
+    this.#host.focus({ preventScroll: true }); // so that the keys go on
+  }
+
+  #giveFocusBack(): void {
+    if (!this.#away?.isConnected) return;
+    if (document.activeElement === this.#host) this.#away.focus({ preventScroll: true });
+    this.#away = null;
   }
 
   #lookAround(): void {
@@ -998,6 +1082,11 @@ export class Scroller {
       if (!line || !source) return null;
       return lineText(line, source.lines(line.id), source.record(line.id));
     });
+  }
+
+  /** The same for what a menu or a field has done: they do not know what has pressed them. */
+  sayAfterKey(): void {
+    if (this.#isByKey) this.sayCurrent();
   }
 
   /** Says a value in the current line that a key has picked. */

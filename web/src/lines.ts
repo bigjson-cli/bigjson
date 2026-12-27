@@ -6,7 +6,15 @@ import { type FoldState, keyOf } from './folds.ts';
 import { formatCount } from './format.ts';
 import { type At, pathOf, ROOT, type Token, tokensOf } from './jsontext.ts';
 import { UI_ONE_LINE_CHARS, UI_ONE_LINE_CHARS_WRAPPED } from './limits.ts';
-import type { DocumentError, OutlinePart, RecordId, Stub, ValuePath, ViewRecord } from './protocol/index.ts';
+import type {
+  DocumentError,
+  OutlinePart,
+  RecordId,
+  RecordState,
+  Stub,
+  ValuePath,
+  ViewRecord,
+} from './protocol/index.ts';
 import type { Opened } from './windows.ts';
 
 /** Characters of a text that are shown before "Show more". */
@@ -116,6 +124,10 @@ export function errorLine(id: RecordId, error: DocumentError, canReopen: boolean
   return line;
 }
 
+/** The JSON editor in place of a record, or as a new one beside it. */
+export const editorLine = (id: RecordId, isNew: boolean): Line =>
+  new Line(id, ROOT, 'editor', isNew ? 'n' : '');
+
 /**
  * Index of the line with this key, or of the nearest line around it that is there.
  * Keys are long in a deep record, so only those of lines on the path are built.
@@ -144,6 +156,32 @@ export function isOnPath(at: At, path: ValuePath): boolean {
   }
   return true;
 }
+
+/** The place is that of the path, or in the value there. */
+function isUnder(at: At, path: ValuePath): boolean {
+  if (at.depth < path.length) return false;
+  let place = at;
+  while (place.depth > path.length && place.parent) place = place.parent;
+  return isOnPath(place, path);
+}
+
+/** The line that has the number of its record. */
+export const isFirstLine = ({ at, kind }: Line): boolean =>
+  at === ROOT && !['close', 'more', 'waiting', 'syntax-error', 'editor'].includes(kind);
+
+/**
+ * What a line shows of the pending changes of its record: all lines of a new or a deleted one,
+ * and of an edited one the first and those at or in a value that was changed.
+ */
+export function stateOf(line: Line, record: ViewRecord | null): RecordState | null {
+  if (!record?.state || line.kind === 'syntax-error' || line.kind === 'editor') return null;
+  if (record.state !== 'edited' || isFirstLine(line)) return record.state;
+  return record.changed?.some((path) => isUnder(line.at, path)) ? 'edited' : null;
+}
+
+/** A record that is not in the file. It never has a number, also when it was marked deleted. */
+export const isNewRecord = ({ state, number, estimate }: ViewRecord): boolean =>
+  state === 'inserted' || (state === 'deleted' && number === null && estimate === undefined);
 
 /**
  * A closed record: its tokens without the blanks between them, up to a number of
