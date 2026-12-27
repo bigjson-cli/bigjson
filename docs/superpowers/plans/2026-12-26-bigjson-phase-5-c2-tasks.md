@@ -68,7 +68,7 @@ Files: core `src/profile.rs`, `src/profile/{fields,sample,members}.rs`, `benches
 
 ## Measured
 
-2026-12-26, Linux, 4 virtual cores of an Intel Xeon, 15 GiB, files in memory, old (`e178eff`) and new in turns. `a`: 64 lines of 15.5 MiB. `b`: 30 lines of 15 to 60 MiB. Both hold many small items in one list. `bn`: as `b`, one list of numbers. `be`: as `b`, one text with escapes. Filter `level == "error"`, with another word in each run.
+2026-12-26, Linux, 4 virtual cores of an Intel Xeon at 2.1 GHz, 15 GiB, files in memory, old (`e178eff`) and new in turns. `a`: 64 lines of 15.5 MiB. `b`: 30 lines of 15 to 60 MiB. Both hold many small items in one list. `bn`: as `b`, one list of numbers. `be`: as `b`, one text with escapes. Filter `level == "error"`, with another word in each run.
 
 **The profile of fault 2** (1.45 GB, 70 lines of 15 to 25.5 MiB, small items), from the request to the answer, new: shipped 4.85, 4.64, 4.76 s, normal 4.44, 4.45, 4.47. In the core alone the old code took 53.1 s (static) and 38.6 (normal). It is measured on long records of many small items: about 0.4 s for each GB to find and read them, 2 s for each GB to check them, and 20 ms for the 100,000 values of one.
 
@@ -103,6 +103,6 @@ More runs with 15 threads, static: `b` 219 to 224 (6 runs), `bn` 225 to 234 (6),
 
 ## End
 
-- [x] The property tests of the pass and of the field indexes once with 100,000 cases
+- [x] The property tests of the pass and of the field indexes once with 100,000 cases: those of the library. `tests/pass_property.rs`, whose files are large, would take 6 hours for so many; it ran with 400
 - [x] Take each guard out once and see a test fail
 - [x] All checks, with contract and end to end in Chromium; push once; report
