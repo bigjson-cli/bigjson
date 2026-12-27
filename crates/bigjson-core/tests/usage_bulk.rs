@@ -843,6 +843,31 @@ fn a_million_items_in_a_changed_record() {
     }
 }
 
+/// The records that differ are named one by one up to a number that the caller gives. When a
+/// single bulk change has more, nothing is read to find that out.
+#[test]
+fn so_many_records_are_named() {
+    let bytes = Counting::new("{\"a\":1}\n".repeat(100_000).into_bytes());
+    let mut open = lines_of(Arc::clone(&bytes) as _);
+    let root = open.root();
+    let before = open.changes.overlay();
+    let named = |open: &Opened, most| {
+        let overlay = open.changes.overlay();
+        let ids = overlay.touched_since(&before, &root, most, &Cancel::new());
+        ids.expect("the file can be read").map(|ids| ids.len())
+    };
+    open.bulk(&root, &[0, 1], set_all("a", "2"));
+    open.bulk(&root, &[1, 2, 3], set_all("a", "3"));
+    assert_eq!(named(&open, 4), Some(4));
+    assert_eq!(named(&open, 3), None);
+    open.try_bulk(&root, every(&root, 1), set_all("a", "4"))
+        .expect("made");
+    let read = bytes.read_bytes.load(Ordering::Relaxed);
+    assert_eq!(named(&open, 99_999), None);
+    assert_eq!(bytes.read_bytes.load(Ordering::Relaxed), read);
+    assert_eq!(named(&open, 100_000), Some(100_000));
+}
+
 /// A change can come to rest behind a bulk change that was made before it. It is there again
 /// when that one goes.
 #[test]
