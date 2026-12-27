@@ -87,4 +87,4 @@ The table of the plan, as it stands, and `Duplicated below` (added).
 
 - [x] Take each guard out once, see its test fail, put it back
 - [x] By hand in `demo.html` in Chromium: edit, scroll away and back, with a second tab
-- [ ] Merge `origin/main`, all checks, one push, the report
+- [x] Merge `origin/main`, all checks, one push, the report

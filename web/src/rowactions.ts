@@ -2,7 +2,7 @@
 // the current line. The data view handles everything else in a row.
 import { conditionsFor, type Picked } from './conditions.ts';
 import { $, h, icon } from './dom.ts';
-import { type StrictItem, h as say } from './doors.ts';
+import { type StrictItem, h as shown } from './doors.ts';
 import type { LineKind, LineRef } from './files.ts';
 import { keyOf } from './folds.ts';
 import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
@@ -255,12 +255,12 @@ export function mountRowActions(session: Session): void {
     { type: 'button', 'aria-label': 'Copy value', title: 'Copy value' },
     icon('copy'),
   );
-  const edit = say(
+  const edit = shown(
     'button.icon-btn',
     { type: 'button', 'aria-label': editing.edit, title: editing.edit, hidden: true },
     icon('edit'),
   );
-  const restore = say('button.btn.restore', { type: 'button', hidden: true }, editing.restore);
+  const restore = shown('button.btn.restore', { type: 'button', hidden: true }, editing.restore);
   const more = h(
     'button.icon-btn',
     { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
@@ -302,6 +302,7 @@ export function mountRowActions(session: Session): void {
     restore.hidden = !isDeleted || session.readOnly;
     // Beside the reason and the words `no longer matches`, which stay readable.
     let notes = 0;
+    // not a text: the classes of what stands beside a line
     for (const note of element.querySelectorAll<HTMLElement>('.why, .stray')) notes += note.offsetWidth;
     group.style.right = `${BESIDE + notes}px`;
     const view = viewport.getBoundingClientRect();
