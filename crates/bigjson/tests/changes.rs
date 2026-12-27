@@ -1390,6 +1390,59 @@ fn a_long_step_holds_up_no_reader() {
     }
 }
 
+/// A tab whose steps wait for those of another one still reads records.
+#[test]
+fn steps_that_wait_leave_room_for_records() {
+    let (hooks, is_held, gate) = held_steps();
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let (mut holder, mut tab) = (server.tab(), server.tab());
+    // As many as one tab has at work of each kind.
+    let files: Vec<Value> = (0..8)
+        .map(|n| {
+            let file = holder.open(&server.write(&format!("{n}.jsonl"), "1\n2\n"));
+            holder.view(&file);
+            tab.view(&file);
+            file
+        })
+        .collect();
+    for (op, of) in [
+        ("change.add", json!({ "change": delete("0") })),
+        ("change.undo", json!({})),
+        ("change.revert", json!({ "seq": 99 })),
+        ("change.list", json!({})),
+    ] {
+        let fields = |file: &Value| {
+            let mut fields = of.clone();
+            fields["file"] = file["id"].clone();
+            fields
+        };
+        gate.close();
+        is_held.store(true, Ordering::SeqCst);
+        let undo = |file: &Value| json!({ "file": file["id"] });
+        let holding: Vec<u64> = files
+            .iter()
+            .map(|file| holder.send("change.redo", undo(file)))
+            .collect();
+        wait_until("the steps", || gate.waiting() == 8);
+        is_held.store(false, Ordering::SeqCst);
+        let waiting: Vec<u64> = files
+            .iter()
+            .map(|file| tab.send(op, fields(file)))
+            .collect();
+        wait_until("the requests", || load(server.running()).working == 16);
+        let get = json!({ "file": files[0]["id"], "container": [], "record": "2" });
+        assert_eq!(tab.ask("record.get", get)["bytes"], 1, "{op}");
+        gate.open();
+        for id in holding {
+            holder.answer(id);
+        }
+        for id in waiting {
+            tab.answer(id);
+        }
+    }
+}
+
 /// Always the same numbers.
 struct Chance(u64);
 
