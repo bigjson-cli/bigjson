@@ -111,6 +111,9 @@ describe('the bar', () => {
     expect(off()).toEqual(['pending-undo']);
     expect([isShown('pending-discard'), isShown('pending-stop')]).toEqual([true, false]);
 
+    // Both could be done, but not while a save runs.
+    pushed(backend, 1, { rev: 51, undoable: true, redoable: true });
+    expect(off()).toEqual([]);
     const all = ['pending-review', 'pending-undo', 'pending-redo'];
     // Of this tab: it can be stopped.
     $('pending-save').click();
@@ -146,7 +149,8 @@ describe('the bar', () => {
       /^This discards 2 pending changes to .a\.jsonl.\. The file on disk stays/,
     );
     expect(choices()).toEqual(['Cancel', 'Discard all']);
-    expect(dialog().querySelector('.primary')?.classList.contains('destructive')).toBe(true);
+    // Not as a primary button too: its red cannot be read on the accent.
+    expect(button('Discard all', dialog()).className).toBe('btn destructive');
     choose('Cancel');
     await settle();
     expect(backend.count('change.discard')).toBe(0);
@@ -165,6 +169,34 @@ describe('the bar', () => {
     await session.changes.undo();
     await until(() => isShown('pending'), 'the changes');
     expect(file.pending.count).toBe(2);
+  });
+
+  it('a yes to discard is for the changes that were asked about', async () => {
+    const one = await page();
+    const { backend, id, other, file } = one;
+    await change(one, set(id(0)));
+    $('pending-discard').click();
+    expect(paragraphs()).toEqual([pending.discardText(1, 'a.jsonl')]);
+    await other.ask('change.add', { file: 1, change: set(id(1)) });
+    await until(() => file.pending.count === 2, 'their change');
+    choose('Discard all');
+    // It asks again, once, with the number of now.
+    expect(document.querySelectorAll('dialog')).toHaveLength(1);
+    expect(paragraphs()).toEqual([pending.discardText(2, 'a.jsonl')]);
+    await settle();
+    expect([backend.count('change.discard'), file.pending.count]).toEqual([0, 2]);
+    choose('Discard all');
+    await until(() => file.pending.count === 0, 'no change');
+    expect([backend.count('change.discard'), dialog()]).toEqual([1, undefined]);
+
+    // When they are gone meanwhile, there is nothing left to ask.
+    await change(one, set(id(0)));
+    $('pending-discard').click();
+    await other.ask('change.undo', { file: 1 });
+    await until(() => file.pending.count === 0, 'their undo');
+    choose('Discard all');
+    await settle();
+    expect([backend.count('change.discard'), dialog()]).toEqual([1, undefined]);
   });
 
   it('the focus stays when a button goes', async () => {
@@ -346,6 +378,13 @@ describe('the drawer', () => {
     answer(false);
     await settle();
     expect(session.notice).toBe('before');
+    // Nor without a connection: the banner speaks of that.
+    const state = vi.spyOn(session.client, 'state', 'get').mockReturnValue('reconnecting');
+    goTo.mockResolvedValueOnce(false);
+    first?.click();
+    await settle();
+    expect(session.notice).toBe('before');
+    state.mockRestore();
     // Nor when another list came instead: the session has told why.
     session.zoomTo([id(0), 'items']);
     await settle();

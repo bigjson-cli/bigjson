@@ -116,20 +116,27 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   function discard(): void {
     const file = session.active;
     if (!file || file.pending.count === 0) return;
+    const { count, rev } = file.pending;
+    let isOutdated = false;
     question = openDialog({
       title: pending.discardTitle,
-      body: h('p', {}, pending.discardText(file.pending.count, shownName(file.info.name))),
+      body: h('p', {}, pending.discardText(count, shownName(file.info.name))),
       actions: [
         { label: common.cancel },
         {
           label: pending.discardAll,
-          primary: true,
-          // Another file can have come to the screen: its changes were not asked about.
-          run: () => void (session.active === file && session.changes.discard()),
+          run: () => {
+            // Another file can have come to the screen: its changes were not asked about.
+            if (session.active !== file) return;
+            isOutdated = file.pending.rev !== rev;
+            if (!isOutdated) void session.changes.discard();
+          },
         },
       ],
       onClose: () => {
         question = null;
+        // Nor were those that came while the dialog was open.
+        if (isOutdated) discard();
       },
     });
     question.buttons[1]?.classList.add('destructive');
