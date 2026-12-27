@@ -84,6 +84,7 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 | `a change that this tab has not heard of` (added) | the event is on its way | sent without `drop`, then asked |
 | `closing several files brings the one of before back` (added) | `busy` for the file that was on the screen, `Cancel` | it is on the screen |
 | `switching asks once` | the server's sentence; a second `busy` after yes; `unsaved`; changes and an export that runs | the dialog that exists; the question again with the new sentence; its own title; one question after the other, and nothing is lost before the last yes |
+| `a file that is being saved is not dropped with the others` (added) | several files, a save that fails while the dialog is open | its changes stay, and are asked about |
 | `leaving the page` | with and without changes, after bigjson has stopped | the browser is asked to ask, or not |
 | `a changed file with changes` | the banner | that they cannot be applied, `Export pending changes`, `Reload`, which asks |
 | `a file that is gone` | the banner | `Save as…` |
@@ -95,4 +96,4 @@ Before each commit, in `web/`: `npm run check`, `npm run typecheck`, `npm test`,
 
 - [x] Take each guard out once, see its test fail, put it back
 - [x] By hand in Chromium on `demo.html`: bar, drawer, Save as, the questions; both themes, a narrow window
-- [ ] Merge `origin/main`, all checks, one push, the report
+- [x] Merge `origin/main` (it had not moved), all checks, one push, the report
