@@ -7,10 +7,10 @@
 // follows it with each frame.
 import { $ } from './dom.ts';
 import { h, say } from './doors.ts';
-import type { LineRef, Place } from './files.ts';
+import type { FileTab, LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
-import type { ValuePath, ViewRecord } from './protocol/index.ts';
+import type { RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
 import type { RecordEditor } from './recordeditor.ts';
 import { findValue } from './rowactions.ts';
 import type { Session } from './session.ts';
@@ -391,7 +391,58 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     if (changes.mayEdit(line.id)) open(line, path, text);
   }
 
-  const nothing = () => {};
+  // -------------------------------------------------------------- whole records
+
+  function mayChange(): boolean {
+    if (session.readOnly || !session.active) return false;
+    if (session.active.pending.saving === null) return true;
+    session.tell(editing.waitForSave);
+    return false;
+  }
+
+  /** The change that has made a new record. `null`: it is not pending any more. */
+  async function insertOf(file: FileTab, id: RecordId): Promise<number | null> {
+    for (let known = -1; ; ) {
+      // The newest ones first: it is most often among them.
+      await changes.list(file, known >= 0);
+      const { entries, older } = file.pending;
+      const own = entries?.find(
+        (entry) => (entry.kind === 'insert' || entry.kind === 'duplicate') && entry.id === id,
+      );
+      if (own) return own.seq;
+      // When they cannot be read, that was told, and there are no more than before.
+      if (!entries || older === 0 || entries.length <= known) return null;
+      known = entries.length;
+    }
+  }
+
+  async function remove(line: LineRef): Promise<void> {
+    const { active: file, place } = session;
+    if (!file || !place || !changes.mayEdit(line.id)) return;
+    if (place.windows?.record(line.id)?.state === 'inserted') {
+      // It was never in the file, so it is taken back, with all that was changed in it.
+      const seq = await insertOf(file, line.id);
+      if (session.active !== file) return;
+      if (seq === null) session.tell(editing.noSuchChange);
+      else await changes.revert(seq);
+    } else {
+      await changes.add({ kind: 'delete', container: place.path, id: line.id }, line);
+    }
+    session.view.sayCurrent?.();
+  }
+
+  async function duplicate(line: LineRef): Promise<void> {
+    const { place } = session;
+    if (!place || !changes.mayEdit(line.id)) return;
+    const id = await changes.add({ kind: 'duplicate', container: place.path, id: line.id }, line);
+    if (id !== null) session.tell(editing.duplicated);
+  }
+
+  async function restore(line: LineRef): Promise<void> {
+    await changes.restore(line.id);
+    session.view.sayCurrent?.();
+  }
+
   return {
     commit() {
       wanted = null; // no field opens while the file is saved
@@ -402,7 +453,20 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (line.kind === 'lazy') session.tell(editing.zoomToEdit);
       else void editValue(line, path);
     },
-    ...{ editRecord: nothing, insertBelow: nothing, insertAbove: nothing },
-    ...{ duplicate: nothing, rename: nothing, remove: nothing, restore: nothing },
+    editRecord(line) {
+      if (changes.mayEdit(line.id)) editor.open(line);
+    },
+    insertBelow(line) {
+      if (mayChange()) editor.insert(line, false);
+    },
+    insertAbove(line) {
+      if (mayChange()) editor.insert(line, true);
+    },
+    rename(line, path) {
+      if (changes.mayEdit(line.id)) editor.rename(line, path);
+    },
+    duplicate: (line) => void duplicate(line),
+    remove: (line) => void remove(line),
+    restore: (line) => void restore(line),
   };
 }

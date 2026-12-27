@@ -2,21 +2,24 @@
 // The row actions. The rows are those of a stand-in for the data view, built as
 // "Clicks inside a row" of the plan says.
 import { readFile } from 'node:fs/promises';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mountDataView } from '../src/dataview.ts';
 import type { SampleFile } from '../src/demo/data.ts';
-import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
+import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import { $, h } from '../src/dom.ts';
-import type { LineKind, LineRef } from '../src/files.ts';
+import type { Editors } from '../src/editing.ts';
+import type { FileTab, LineKind, LineRef } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
 import { buildLayout } from '../src/layout.ts';
 import { UI_ONE_LINE_CHARS } from '../src/limits.ts';
 import { mountPanels } from '../src/panels.ts';
-import type { ValuePath } from '../src/protocol/index.ts';
+import type { Change, ValuePath } from '../src/protocol/index.ts';
+import type { RecordEditor } from '../src/recordeditor.ts';
 import { isFilled } from '../src/rowactions.ts';
 import { Session } from '../src/session.ts';
+import * as editing from '../src/texts/editing.ts';
 import * as records from '../src/texts/records.ts';
-import { TestBackend, testClient, until } from './backend.ts';
+import { failure, TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
 import { fileOf, giveSizes, LINE } from './view.ts';
@@ -320,7 +323,8 @@ it('filter by a value', async () => {
 it('the actions stand as in the preview', async () => {
   const { group, hover } = await withRow();
   hover();
-  const names = [...(group()?.children ?? [])].map((action) => action.getAttribute('aria-label'));
+  const shown = [...(group()?.children ?? [])].filter((action) => !(action as HTMLElement).hidden);
+  const names = shown.map((action) => action.getAttribute('aria-label'));
   expect(names).toEqual(['Filter by this', 'Copy value', 'Edit', 'More']);
 });
 
@@ -809,4 +813,358 @@ it('. and , leave other keys, fields and lines alone', async () => {
   await key('ArrowRight');
   await key('.');
   expect(picked()).toEqual([]);
+});
+
+// -------------------------------------------------------- what changes a record
+
+/** The entries of the menu `More` that change something, and whether each is on. */
+async function withMenu(file: SampleFile, options: DemoOptions = {}) {
+  const shown = await withRecords(file, options);
+  const { session, pick, rows, items, backend } = shown;
+  const changing = new Set<string>([
+    ...[editing.editRecord, editing.renameKey, editing.insertAbove, editing.insertBelow],
+    ...[editing.duplicateRecord, editing.deleteRecord, editing.restoreRecord],
+  ]);
+  const openMenu = async (row: number, path?: ValuePath) => {
+    await pick(row, path);
+    button('More', $('viewport')).click();
+  };
+  const offers = async (row: number, path?: ValuePath) => {
+    await openMenu(row, path);
+    const all = items().filter(({ textContent }) => changing.has(textContent ?? ''));
+    button('More', $('viewport')).click(); // closes it
+    return Object.fromEntries(all.map(({ textContent, disabled }) => [textContent, !disabled]));
+  };
+  const choose = async (row: number, label: string, path?: ValuePath) => {
+    await openMenu(row, path);
+    items()
+      .find(({ textContent }) => textContent === label)
+      ?.click();
+    await settle();
+  };
+  const container = () => session.place?.path ?? [];
+  const id = (row: number) => session.view.lineAt(rows()[row] as Element)?.id ?? '';
+  const change = async (made: Change) => {
+    await session.changes.add(made);
+    await settle();
+  };
+  const sent = () => backend.sent.filter(({ op }) => op.startsWith('change.') && op !== 'change.list');
+  const notices: (string | null)[] = [];
+  session.on('notice', () => notices.push(session.notice));
+  const buttons = () =>
+    [...$('viewport').querySelectorAll<HTMLElement>('.row-actions > *')]
+      .filter(({ hidden }) => !hidden)
+      .map((one) => one.getAttribute('aria-label') ?? one.textContent);
+  return { ...shown, offers, choose, openMenu, container, id, change, sent, notices, buttons };
+}
+
+describe('the menu knows what is possible', () => {
+  const ON = {
+    [editing.editRecord]: true,
+    [editing.renameKey]: false,
+    [editing.insertBelow]: true,
+    [editing.duplicateRecord]: true,
+    [editing.deleteRecord]: true,
+  };
+  const FIRST = { ...ON, [editing.insertAbove]: true };
+
+  it('in a list', async () => {
+    const page = await withMenu(numbered(50));
+    expect(await page.offers(0)).toEqual(FIRST);
+    expect(await page.offers(1)).toEqual(ON);
+    expect(await page.offers(1, ['n'])).toEqual({ ...ON, [editing.renameKey]: true });
+    expect(Object.keys(await page.offers(0))).toEqual([
+      ...[editing.editRecord, editing.renameKey, editing.insertAbove, editing.insertBelow],
+      ...[editing.duplicateRecord, editing.deleteRecord],
+    ]);
+    await page.openMenu(1);
+    const danger = page.items().filter(({ classList }) => classList.contains('danger'));
+    expect(danger.map(({ textContent }) => textContent)).toEqual([editing.deleteRecord]);
+    // An item of a list inside has no key.
+    const nested = await withMenu(fileOf(['{"a":[1]}']));
+    expect((await nested.offers(0, ['a', 0]))[editing.renameKey]).toBe(false);
+    expect((await nested.offers(0, ['a']))[editing.renameKey]).toBe(true);
+  });
+
+  it('above the first record only', async () => {
+    const page = await withMenu(numbered(50));
+    await page.change({ kind: 'insert', container: [], after: null, text: '{"new":1}' });
+    expect(await page.offers(0)).toEqual(FIRST); // the new one
+    expect(await page.offers(1)).toEqual(ON); // record 1
+    // What a filter hides above it, nobody sees.
+    await page.session.setFilter('n > 3');
+    await settle();
+    expect(await page.offers(0)).toEqual(ON);
+    await page.session.setFilter('n < 3');
+    await settle();
+    expect(await page.offers(0)).toEqual(FIRST);
+  });
+
+  it('in an object', async () => {
+    const list = Array(700_000).fill(1);
+    const content = [
+      { key: 'meta', value: '{"v":2}' },
+      { key: 'many', value: JSON.stringify(list) },
+    ];
+    const page = await withMenu({ ...sample, kind: 'json', content });
+    const inObject = {
+      ...ON,
+      ...{ [editing.renameKey]: true, [editing.insertBelow]: false, [editing.duplicateRecord]: false },
+    };
+    expect(await page.offers(0)).toEqual({ ...inObject, [editing.insertAbove]: false });
+    // A list that is too large to be shown in its record.
+    expect(page.session.place?.current?.kind).toBe('compact');
+    expect(await page.offers(1)).toEqual({ ...inObject, [editing.editRecord]: false });
+    expect(page.session.place?.current?.kind).toBe('lazy');
+    button('Edit').click();
+    expect(page.notices).toEqual([editing.zoomToEdit]);
+  });
+
+  it('of a broken line, a deleted and a new record', async () => {
+    const broken = await withMenu(fileOf(['{"a":', '{"b":'], false));
+    expect(await broken.offers(1)).toEqual({ ...ON, [editing.duplicateRecord]: false });
+
+    const page = await withMenu(numbered(50));
+    await page.change({ kind: 'delete', container: [], id: page.id(1) });
+    const { [editing.deleteRecord]: _, ...others } = ON;
+    expect(await page.offers(1)).toEqual({
+      ...others,
+      ...{ [editing.editRecord]: false, [editing.duplicateRecord]: false, [editing.restoreRecord]: true },
+    });
+    expect((await page.offers(1, ['n']))[editing.renameKey]).toBe(false);
+    expect(page.buttons()).toEqual(['Copy value', 'Restore', 'More']);
+    await page.pick(2);
+    expect(page.buttons()).toEqual(['Filter by this', 'Copy value', 'Edit', 'More']);
+
+    await page.change({ kind: 'duplicate', container: [], id: page.id(2) });
+    expect(await page.offers(3)).toEqual(ON);
+  });
+
+  it('while a save runs, and with --read-only', async () => {
+    const step = new Stepper();
+    const page = await withMenu(numbered(50), { saving: { steps: 3, step } });
+    await page.change({ kind: 'delete', container: [], id: page.id(1) });
+    page.session.changes.save(page.session.active as FileTab).catch(() => {}); // it never ends
+    await until(() => page.session.active?.pending.saving !== null, 'the save');
+    const off = Object.keys(FIRST).map((label) => [label, false]);
+    expect(await page.offers(0)).toEqual(Object.fromEntries(off));
+    expect((await page.offers(1))[editing.restoreRecord]).toBe(false);
+    // Nor by any other way.
+    const line = page.session.view.lineAt(page.rows()[0] as Element) as LineRef;
+    const { editing: rows, editor } = page.session.editors as Editors;
+    const opened = [vi.spyOn(editor, 'open'), vi.spyOn(editor, 'insert'), vi.spyOn(editor, 'rename')];
+    const before = page.sent().length;
+    rows.editRecord(line);
+    rows.insertAbove(line);
+    rows.insertBelow(line);
+    rows.rename(line, []);
+    rows.duplicate(line);
+    rows.remove(line);
+    rows.restore(line);
+    await settle();
+    expect(page.notices).toEqual(Array(7).fill(editing.waitForSave));
+    for (const spy of opened) expect(spy).not.toHaveBeenCalled();
+    expect(page.sent()).toHaveLength(before);
+
+    const reader = await withMenu(numbered(50));
+    vi.spyOn(reader.session, 'readOnly', 'get').mockReturnValue(true);
+    expect(await reader.offers(0)).toEqual({});
+    expect(reader.buttons()).toEqual(['Filter by this', 'Copy value', 'More']);
+  });
+});
+
+it('each entry does what it says', async () => {
+  const page = await withMenu(numbered(50));
+  const { session, choose, id, notices, rows, sent } = page;
+  const editor = session.editors?.editor as RecordEditor;
+  const open = vi.spyOn(editor, 'open');
+  const insert = vi.spyOn(editor, 'insert');
+  const rename = vi.spyOn(editor, 'rename');
+  const line = expect.objectContaining({ id: id(0), path: [] });
+  await choose(0, editing.editRecord);
+  expect(open.mock.calls).toEqual([[line]]);
+  await choose(0, editing.insertAbove);
+  await choose(0, editing.insertBelow);
+  expect(insert.mock.calls).toEqual([
+    [line, true],
+    [line, false],
+  ]);
+  await choose(0, editing.renameKey, ['n']);
+  expect(rename.mock.calls).toEqual([[line, ['n']]]);
+  expect(sent()).toEqual([]);
+
+  const target = id(1);
+  await choose(1, editing.duplicateRecord);
+  expect(sent()).toMatchObject([{ change: { kind: 'duplicate', container: [], id: target } }]);
+  expect(notices).toEqual(['Duplicated below']);
+  expect(rows()[2]?.querySelector('.num')?.textContent).toBe('new');
+  expect(document.activeElement).toBe($('viewport'));
+
+  await choose(1, editing.deleteRecord);
+  expect(sent().at(-1)).toMatchObject({ change: { kind: 'delete', container: [], id: target } });
+  expect(rows()[1]?.className).toContain('deleted');
+  button('Restore').click();
+  await settle();
+  expect(sent().at(-1)).toMatchObject({ op: 'change.revert' });
+  expect(rows()[1]?.className).not.toContain('deleted');
+  await choose(1, editing.deleteRecord);
+  await choose(1, editing.restoreRecord);
+  expect(rows()[1]?.className).not.toContain('deleted');
+  expect(notices).toEqual(['Duplicated below']);
+});
+
+it('delete of a new record takes it back', async () => {
+  const page = await withMenu(numbered(50));
+  const { session, change, choose, sent, notices, rows, backend } = page;
+  await change({ kind: 'duplicate', container: [], id: page.id(1) });
+  const made = page.id(2);
+  await change({ kind: 'set', container: [], id: made, path: ['n'], text: '7' });
+  await change({ kind: 'insert', container: [], after: made, text: '{"last":1}' });
+  const [first] = session.active?.pending.entries ?? [];
+  expect(first).toBeUndefined(); // nobody has asked for them
+  await choose(2, editing.deleteRecord);
+  expect(sent().at(-1)).toMatchObject({ op: 'change.revert', seq: 1 });
+  expect(rows()[2]?.textContent).toContain('"last"');
+  expect(session.active?.pending.count).toBe(1);
+  await choose(2, editing.deleteRecord);
+  expect(session.active?.pending.count).toBe(0);
+  expect(rows()[2]?.querySelector('.num')?.textContent).toBe('3');
+  expect(notices).toEqual([]);
+
+  // It is among older ones that were not asked for at first.
+  await change({ kind: 'insert', container: [], after: page.id(0), text: '{"old":1}' });
+  const seq = 4;
+  const listed: (number | undefined)[] = [];
+  backend.reply = (message) => {
+    if (message.op !== 'change.list') return undefined;
+    listed.push(message.before);
+    const facts = { rev: session.active?.pending.rev, undoable: true, redoable: false };
+    const entry = { seq: 9, kind: 'delete', container: [], id: '0', number: 1 };
+    if (message.before === undefined) return { ...facts, changes: [entry], older: 1 };
+    return { ...facts, changes: [{ ...entry, seq, kind: 'insert', id: page.id(1), after: '' }] };
+  };
+  await choose(1, editing.deleteRecord);
+  await until(() => sent().at(-1)?.op === 'change.revert' && sent().length === 7, 'the revert');
+  expect(sent().at(-1)).toMatchObject({ seq });
+  expect(listed.slice(0, 2)).toEqual([undefined, 9]);
+
+  // It is not among them at all, or they cannot be read.
+  await change({ kind: 'insert', container: [], after: page.id(0), text: '{"old":1}' });
+  const before = sent().length;
+  backend.reply = ({ op }) => (op === 'change.list' ? failure('internal') : undefined);
+  await choose(1, editing.deleteRecord);
+  expect(sent()).toHaveLength(before);
+  expect(notices).toEqual(['The server says internal.', editing.noSuchChange]);
+});
+
+it('zoom into a changed record asks first', async () => {
+  const page = await withMenu(fileOf(['{"a":[1,2],"b":[3]}', '{"a":[4]}']));
+  const { backend, session, change, choose, notices } = page;
+  const asked = () => backend.requests('container.find');
+  await change({ kind: 'rename', container: [], id: page.id(0), path: ['a'], to: 'c' });
+  await choose(0, 'Zoom in', ['c']);
+  await until(() => session.place?.path.length === 2, 'the list');
+  expect(asked()).toMatchObject([{ record: '0', path: ['c'] }]);
+  expect(session.place?.path).toEqual(['0', 'a']); // as it is called in the file
+  session.zoomTo([]);
+  await settle();
+
+  await change({ kind: 'set', container: [], id: page.id(0), path: ['b'], text: '[5,6]' });
+  await choose(0, 'Zoom in', ['b']);
+  expect([asked().length, session.place?.path, notices]).toEqual([2, [], [editing.notInTheFile]]);
+  // One that nobody has changed is not asked about.
+  await choose(1, 'Zoom in', ['a']);
+  await until(() => session.place?.path.length === 2, 'the other list');
+  expect(asked()).toHaveLength(2);
+});
+
+describe('everything has a key', () => {
+  it('the menu key opens the menu', async () => {
+    const { key, items, session, viewport } = await withKeys(['{"a":1}', '{"a":2}']);
+    const isOpen = () => items().length > 0;
+    expect(await key('ContextMenu')).toBe(true);
+    expect(isOpen()).toBe(true);
+    expect(items()).toContain(document.activeElement);
+    // The browser opens none of its own.
+    const native = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    viewport.dispatchEvent(native);
+    expect(native.defaultPrevented).toBe(true);
+    await key('Escape', {}, document.activeElement as Element);
+    expect(isOpen()).toBe(false);
+    viewport.focus();
+    expect(await key('F10')).toBe(false);
+    expect(isOpen()).toBe(false);
+    expect(await key('F10', { shiftKey: true })).toBe(true);
+    expect(isOpen()).toBe(true);
+    await key('Escape', {}, document.activeElement as Element);
+    // That of the pointer is left to the browser.
+    viewport.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    const byPointer = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    viewport.dispatchEvent(byPointer);
+    expect(byPointer.defaultPrevented).toBe(false);
+
+    // A picked value: the menu is about that.
+    viewport.focus();
+    await key('.');
+    await key('ContextMenu');
+    expect(items()[0]?.querySelector('.hint')?.textContent).toBe('a');
+    const rename = vi.spyOn(session.editors?.editor as RecordEditor, 'rename');
+    items()
+      .find(({ textContent }) => textContent === editing.renameKey)
+      ?.click();
+    expect(rename).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: '0' }), ['a']);
+  });
+
+  it('the line comes back for it, and without one there is no menu', async () => {
+    const texts = Array.from({ length: 200 }, (_, n) => `{"a":${n}}`);
+    const { key, items, rows, viewport, session } = await withKeys(texts);
+    const event = new WheelEvent('wheel', { deltaY: 2_000, bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'ctrlKey', { value: false });
+    viewport.dispatchEvent(event);
+    await settle();
+    expect(rows()[0]?.textContent).not.toContain('"a":0');
+    await key('ContextMenu');
+    await until(() => items().length > 0, 'the menu');
+    expect(rows().some((row) => row.classList.contains('current'))).toBe(true);
+    expect(session.place?.current?.id).toBe('0');
+
+    const page = await withRecords(numbered(5));
+    $('viewport').dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
+    await settle();
+    expect(page.items()).toEqual([]);
+  });
+
+  it('what a key has done from the menu is said', async () => {
+    const { key, items } = await withKeys(['{"a":{"b":1}}', '{"a":2}']);
+    const status = () => $('viewport').querySelector('.said')?.textContent ?? '';
+    const choose = async (label: string, isByPointer = false) => {
+      await key('ContextMenu');
+      if (isByPointer) document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      items()
+        .find(({ textContent }) => textContent === label)
+        ?.click();
+      await settle();
+    };
+    await choose(records.unfoldFully);
+    await until(() => status() !== '', 'a sentence');
+    expect(status()).toBe('Record 1, unfolded, 1 key');
+    await choose(editing.deleteRecord);
+    await until(() => status() !== '', 'a sentence');
+    expect(status()).toBe('Record 1, unfolded, 1 key, deleted');
+    await choose(editing.restoreRecord, true);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(status()).toBe('');
+  });
+});
+
+it('the actions leave room for the words beside a line', async () => {
+  const page = await withMenu(numbered(50));
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(110);
+  const group = () => $('viewport').querySelector<HTMLElement>('.row-actions');
+  await page.session.setFilter('n < 3');
+  await settle();
+  await page.pick(0);
+  expect(group()?.style.right).toBe('18px');
+  await page.change({ kind: 'set', container: [], id: page.id(0), path: ['n'], text: '9' });
+  expect(group()?.style.right).toBe('128px');
 });

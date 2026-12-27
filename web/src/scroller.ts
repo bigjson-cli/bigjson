@@ -1085,6 +1085,11 @@ export class Scroller {
     });
   }
 
+  /** The same for what a menu or a field has done: they do not know what has pressed them. */
+  sayAfterKey(): void {
+    if (this.#isByKey) this.sayCurrent();
+  }
+
   /** Says a value in the current line that a key has picked. */
   sayValue(path: ValuePath, value: string): void {
     const name = data(shownText(pathText(path), SAID));

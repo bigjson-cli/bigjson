@@ -9,14 +9,17 @@ import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
-import type { Direction, OutlinePart, Stub, ValuePath } from './protocol/index.ts';
+import type { Direction, OutlinePart, RecordId, Stub, ValuePath } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import type { Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as records from './texts/records.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** So many pixels at the end of a line are under the actions. It fades out there, too. */
 const COVERED = 126;
+/** So many pixels beside the actions belong to the scrollbar. */
+const BESIDE = 18;
 /** So long without scrolling before the actions come back. */
 const SETTLE = 140;
 
@@ -257,6 +260,7 @@ export function mountRowActions(session: Session): void {
     { type: 'button', 'aria-label': editing.edit, title: editing.edit, hidden: true },
     icon('edit'),
   );
+  const restore = say('button.btn.restore', { type: 'button', hidden: true }, editing.restore);
   const more = h(
     'button.icon-btn',
     { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
@@ -268,6 +272,7 @@ export function mountRowActions(session: Session): void {
     filter,
     copy,
     edit,
+    restore,
     more,
   );
 
@@ -282,13 +287,23 @@ export function mountRowActions(session: Session): void {
   const pathOf = (line: LineRef): ValuePath =>
     line.kind === 'compact' && picked?.line.id === line.id ? picked.path : line.path;
 
+  const isMarkedDeleted = (line: LineRef | null): boolean =>
+    line !== null && windows()?.record(line.id)?.state === 'deleted';
+
   function place(): void {
     const element = target && !settling && !session.view.waiting ? session.view.elementOf(target) : null;
     group.hidden = !element;
     if (!element) return;
     // Put in when first needed, and again when the data view has replaced the content.
     if (!group.isConnected) viewport.append(group);
-    edit.hidden = session.readOnly;
+    const isDeleted = isMarkedDeleted(target);
+    filter.hidden = isDeleted;
+    edit.hidden = isDeleted || session.readOnly;
+    restore.hidden = !isDeleted || session.readOnly;
+    // Beside the reason and the words `no longer matches`, which stay readable.
+    let notes = 0;
+    for (const note of element.querySelectorAll<HTMLElement>('.why, .stray')) notes += note.offsetWidth;
+    group.style.right = `${BESIDE + notes}px`;
     const view = viewport.getBoundingClientRect();
     const top = Math.max(0, element.getBoundingClientRect().top - view.top) - 2;
     group.style.top = `${top}px`;
@@ -360,6 +375,51 @@ export function mountRowActions(session: Session): void {
     if (target) session.editors?.editing.edit(target, pathOf(target));
   };
 
+  restore.onclick = () => {
+    if (!target) return;
+    session.view.focus(); // the button goes away
+    session.editors?.editing.restore(target);
+  };
+
+  /** What changes a record. Off is what the server would refuse, and all of it while a save runs. */
+  function changesOf(line: LineRef, path: ValuePath): StrictItem[] {
+    const view = windows()?.view;
+    const record = windows()?.record(line.id);
+    const rows = session.editors?.editing;
+    if (!view || !record || !rows || session.readOnly) return [];
+    const isSaving = session.active?.pending.saving !== null;
+    const isDeleted = record.state === 'deleted';
+    const isBroken = record.valid === false;
+    const isInObject = view.kind === 'object';
+    const isLazy = line.kind === 'lazy' && line.path.length === 0;
+    const hasKey = path.length === 0 ? isInObject : typeof path.at(-1) === 'string';
+    const item = (label: Text, isPossible: boolean, run: (line: LineRef) => void): StrictItem => ({
+      label,
+      disabled: isSaving || !isPossible,
+      run() {
+        session.view.focus(); // the button goes away with its line
+        run(line);
+      },
+    });
+    return [
+      item(editing.editRecord, !isDeleted && !isLazy, rows.editRecord),
+      item(editing.renameKey, !isDeleted && hasKey, () => rows.rename(line, path)),
+      ...(isAtStart(line.id) ? [item(editing.insertAbove, !isInObject, rows.insertAbove)] : []),
+      item(editing.insertBelow, !isInObject, rows.insertBelow),
+      item(editing.duplicateRecord, !isInObject && !isBroken && !isDeleted, rows.duplicate),
+      isDeleted
+        ? item(editing.restoreRecord, true, rows.restore)
+        : item(editing.deleteRecord, true, rows.remove),
+    ];
+  }
+
+  /** Nothing stands above it, also not hidden by a filter. */
+  function isAtStart(id: RecordId): boolean {
+    const above = windows()?.next(id, -1);
+    if (typeof above === 'object') return false;
+    return windows()?.record(id)?.number === 1 || (above === 'end' && !session.place?.filter);
+  }
+
   /** Whether "Zoom in" leads somewhere from this value. */
   function canZoom(line: LineRef, path: ValuePath): boolean {
     if (FILLED.has(line.kind)) return true;
@@ -396,11 +456,14 @@ export function mountRowActions(session: Session): void {
         run: () => session.copyValue(line.id, [], 'json'),
       },
     ];
+    const ofRecord = changesOf(line, path);
+    if (ofRecord.length > 0) items.push('-', ...ofRecord);
     const views: MenuItem[] = [];
     if (path.length === 0 && UNFOLDS.has(line.kind)) {
       const unfold = () => {
         session.view.focus();
         session.toggleFold(line, true);
+        session.view.sayCurrent?.();
       };
       const item: StrictItem = { label: records.unfoldFully, run: unfold };
       views.push(item);
@@ -424,7 +487,11 @@ export function mountRowActions(session: Session): void {
       views.push({ label: 'Show in context', hint, run: show });
     }
     if (views.length > 0) items.push('-', ...views);
-    openMenu(more, items, { align: 'right', label: 'More' });
+    const menu = openMenu(more, items, { align: 'right', label: 'More' });
+    const labels = [...menu.el.querySelectorAll('.text')];
+    labels
+      .find(({ textContent }) => textContent === editing.deleteRecord)
+      ?.parentElement?.classList.add('danger');
   };
 
   function pick(line: LineRef, element: HTMLElement | null, isByKey = false): void {
@@ -479,6 +546,35 @@ export function mountRowActions(session: Session): void {
     if ((key === '.' || key === ',') && pickNeighbour(key === '.' ? 1 : -1)) event.preventDefault();
   });
 
+  /** The menu was asked for by a key, and its line is not on the screen yet. */
+  let isMenuWanted = false;
+  /** The browser tells of the same key once more, to open a menu of its own. */
+  let isMenuKey = false;
+
+  function openMore(): void {
+    clearTimeout(settling);
+    settling = undefined;
+    setTarget(current());
+    isMenuWanted = target !== null && Boolean(group.hidden);
+    if (isMenuWanted && target) session.view.showLine?.(target);
+    else if (target) more.click();
+  }
+
+  viewport.addEventListener('keydown', (event) => {
+    const { key, shiftKey, ctrlKey, altKey, metaKey } = event;
+    isMenuKey = event.target === viewport && (key === 'ContextMenu' || (shiftKey && key === 'F10'));
+    if (!isMenuKey || ctrlKey || altKey || metaKey) return;
+    event.preventDefault();
+    if (current() && !session.view.waiting) openMore();
+  });
+  viewport.addEventListener('contextmenu', (event) => {
+    if (isMenuKey) event.preventDefault();
+    isMenuKey = false;
+  });
+  viewport.addEventListener('pointerdown', () => {
+    isMenuKey = false;
+  });
+
   viewport.addEventListener('pointermove', (event) => {
     const element = event.target as Element;
     if (element.closest('.row-actions') || (event as PointerEvent).buttons) return;
@@ -524,8 +620,12 @@ export function mountRowActions(session: Session): void {
       if (picked?.isRevealed) reveal(picked.element);
     }
     place(); // rows move and are drawn after the target is set
+    if (!isMenuWanted || group.hidden) return;
+    isMenuWanted = false;
+    more.click();
   });
   session.on('place', () => {
+    isMenuWanted = false;
     picked = null;
     setTarget(null);
   });

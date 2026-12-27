@@ -135,7 +135,7 @@ export interface DataView {
   flash(id: RecordId): void;
   /** Makes a line current, and shows it a third of the way down, also when it is far away. */
   showLine?(line: LineRef): void;
-  /** Says the current line to a screen reader, after a key. */
+  /** Says the current line to a screen reader, when the user has pressed a key last. */
   sayCurrent?(): void;
 }
 

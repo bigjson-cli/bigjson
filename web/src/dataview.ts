@@ -822,6 +822,6 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       scroller.flash(id, isCalm ? 'found' : 'flash');
     },
     showLine: (line) => scroller.showLine(line),
-    sayCurrent: () => scroller.sayCurrent(),
+    sayCurrent: () => scroller.sayAfterKey(),
   };
 }

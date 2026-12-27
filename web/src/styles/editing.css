@@ -18,12 +18,13 @@
 .bar.deleted {
   background: var(--deleted);
 }
-/* One color for all of it: with less than full strength it could not be read well enough. */
+/* One color for all of it: with less than full strength it could not be read well enough.
+   Marked text keeps its own, as under a filter that was refused. */
 .row.deleted .code {
   text-decoration: line-through;
 }
 .row.deleted .code,
-.row.deleted .code * {
+.row.deleted .code :not(mark) {
   color: var(--text-muted);
 }
 .stray {
@@ -92,4 +93,9 @@
 }
 .viewport:has(> .value-input:not(.away)) .row-actions {
   display: none;
+}
+.row-actions .restore {
+  height: 22px;
+  margin: 1px;
+  border: 0;
 }
