@@ -1254,6 +1254,23 @@ mod tests {
     }
 
     #[test]
+    fn a_record_can_be_cancelled() {
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let stops = |record: &str| {
+            let mut tree = Tree::new();
+            let added = tree.add(record.as_bytes(), &cancel);
+            assert_eq!((tree.broken, tree.cut), (0, false));
+            matches!(added, Err(Error::Cancelled))
+        };
+        // While it is checked. It is broken, so nothing reads it after that.
+        let blanks = " ".repeat(usize::try_from(5 * MIB).expect("small"));
+        assert!(stops(&format!("[{blanks}x")));
+        // While its fields are looked for: too short for the check to ask.
+        assert!(stops(&with_numbers(5_000, "]}")));
+    }
+
+    #[test]
     fn the_conditions_can_be_cancelled() {
         let mut tree = Tree::new();
         add(&mut tree, r#"{"a":1}"#);
