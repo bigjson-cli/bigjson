@@ -233,8 +233,8 @@ pub(super) fn path_in_file(
     }
 }
 
-/// Where the list or object starts in the file to which a way leads in a record as it looks
-/// now. `None`: it is not in the file, or it is none.
+/// Where the value starts in the file to which a way leads in a record as it looks now.
+/// `None`: it is not in the file.
 fn place_in_file(
     state: &State,
     at: &Place,
@@ -245,7 +245,7 @@ fn place_in_file(
     let pieces = state.pieces(of.text, u64::MAX);
     let splices = pieces.iter().map(|piece| piece.splice.clone()).collect();
     let bytes: Arc<dyn ReadAt> = at.container.bytes();
-    let now = Current::new(Arc::clone(&bytes), of.text, splices);
+    let now = Current::new(bytes, of.text, splices);
     let start = if steps.is_empty() {
         next_byte(&now, 0, cancel)?.map(|(start, _)| start)
     } else {
@@ -257,9 +257,5 @@ fn place_in_file(
     let Some(start) = start else {
         return Ok(None);
     };
-    let Ok(place) = Mapped::new(of.text, &pieces).place(start) else {
-        return Ok(None);
-    };
-    let is_list = matches!(next_byte(&*bytes, place, cancel)?, Some((_, b'[' | b'{')));
-    Ok(is_list.then_some(place))
+    Ok(Mapped::new(of.text, &pieces).place(start).ok())
 }
