@@ -843,6 +843,87 @@ fn long_changed_members_have_a_place() {
     assert!((1..=LONG_RECORDS_AT_ONCE).contains(&most), "{most} at once");
 }
 
+/// Those who look at a long record wait for each other, up to a limit.
+struct Meeting {
+    inner: Arc<dyn Laid>,
+    long: Vec<u64>,
+    there: Arc<(Mutex<usize>, Condvar)>,
+}
+
+impl Laid for Meeting {
+    fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    fn marks(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+        self.inner.marks(chunk, cancel)
+    }
+
+    fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error> {
+        if self.long.contains(&record.start) {
+            let (there, changed) = &*self.there;
+            let mut there = lock(there);
+            *there += 1;
+            changed.notify_all();
+            // When fewer come, the test still ends.
+            let limit = Duration::from_secs(5);
+            let is_alone = |there: &mut usize| *there < LONG_RECORDS_AT_ONCE;
+            drop(changed.wait_timeout_while(there, limit, is_alone));
+        }
+        self.inner.now(record, look, cancel)
+    }
+
+    fn inserted(&self) -> &[Inserted] {
+        self.inner.inserted()
+    }
+
+    fn deleted(&self) -> u64 {
+        self.inner.deleted()
+    }
+}
+
+/// So much differs in each chunk that it is walked, and the walk has a place while it shows
+/// the long line. As many threads as there are places come to such a line at one time: if
+/// they asked for another place then, all of them would wait for ever.
+#[test]
+fn a_walk_to_long_changes_asks_for_no_second_place() {
+    const SHORT: usize = 100;
+    let long = |letter: &str| {
+        let length = LONG_RECORD_ABOVE_BYTES as usize + MIB as usize;
+        format!("\"{}\"", letter.repeat(length))
+    };
+    let group = format!("{}{}\n", "\"a\"\n".repeat(SHORT), long("a"));
+    let container = lines(group.repeat(8));
+    let mut world = World::new(&container);
+    let is_long = |number: usize| number % (SHORT + 1) == SHORT;
+    let records = world.starts.len();
+    let all = |letter: &str| {
+        let (short, long) = (format!("\"{letter}\""), long(letter));
+        let text = move |number| if is_long(number) { &long } else { &short }.clone();
+        (0..records)
+            .map(|number| Act::Set(number, text(number).into_bytes()))
+            .collect::<Vec<_>>()
+    };
+    let passes = Passes::new();
+    let _workers = workers(&passes, 8);
+    let test = Arc::new(LongOnes::default());
+    let mut view = open_over(&passes, &world, &test);
+    assert_eq!(wait_until_done(&view).matched, 0);
+    for (letter, matched) in [("b", 0), ("x", records as u64)] {
+        let mut change = world.act(all(letter));
+        change.laid = Arc::new(Meeting {
+            inner: change.laid,
+            long: (0..records)
+                .filter(|&number| is_long(number))
+                .map(|number| world.starts[number])
+                .collect(),
+            there: Arc::default(),
+        });
+        view = follow(&view, &change);
+        assert_eq!(wait_until_done(&view).matched, matched);
+    }
+}
+
 // ---------------------------------------------------------- 2. after a change
 
 #[test]
