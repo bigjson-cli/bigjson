@@ -331,3 +331,36 @@ impl Board {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The limit for all results counts what changes have made of them, too.
+    #[test]
+    fn the_bytes_of_changes_count() {
+        const RECORDS: u32 = 8_000;
+        let said = |position: u32| match position % 4 {
+            0 => Said::No,
+            _ => Said::Match { is_broken: false },
+        };
+        let mut board = Board::new(1);
+        for position in 0..RECORDS {
+            let seen = Seen {
+                said: said(position),
+                // Of the deleted ones half do not match, and would be kept.
+                is_deleted: position % 2 == 0,
+            };
+            board.put(position, u64::from(position), seen);
+            board.once.add(position);
+        }
+        let with = board.finish(Span::new(0, 100_000), RECORDS);
+        let mut without = with.clone();
+        let changed = without.changed.take().expect("there are some");
+        // One bit for each record says what is listed, what is deleted and what is hidden.
+        let sets = [&changed.listed, &changed.deleted, &changed.hidden];
+        assert_eq!(sets.map(Matches::bytes), [u64::from(RECORDS) / 8; 3]);
+        let more = 3 * u64::from(RECORDS) / 8 + size_of::<Changed>() as u64;
+        assert_eq!(with.bytes(), without.bytes() + more);
+    }
+}
