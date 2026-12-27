@@ -2,20 +2,21 @@
 // the current line. The data view handles everything else in a row.
 import { conditionsFor, type Picked } from './conditions.ts';
 import { $, h, icon } from './dom.ts';
-import type { StrictItem } from './doors.ts';
+import { type StrictItem, h as say } from './doors.ts';
 import type { LineKind, LineRef } from './files.ts';
 import { keyOf } from './folds.ts';
-import { type Token, tokensOf } from './jsontext.ts';
+import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, OutlinePart, Stub, ValuePath } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import * as editing from './texts/editing.ts';
 import * as records from './texts/records.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** So many pixels at the end of a line are under the actions. It fades out there, too. */
-const COVERED = 100;
+const COVERED = 126;
 /** So long without scrolling before the actions come back. */
 const SETTLE = 140;
 
@@ -128,34 +129,64 @@ function valueIn(
   return found;
 }
 
-/** What "Filter by this" is about. Nothing is asked of the server for it: only what is here counts. */
-function pickedValue(session: Session, line: LineRef, path: ValuePath): Picked | null {
+/** A value as it is known here, and how it is found by its path. */
+export interface Found {
+  /** `null`: it is behind the end of what is here. */
+  readonly value: Picked | null;
+  /** So many values stand at this path, because a name occurs more than once. A path names the last. */
+  readonly times: number;
+  /** A name on the way to it occurs more than once. */
+  readonly isUnclear: boolean;
+}
+
+const VALUES: ReadonlySet<TokenKind> = new Set(['open', 'string', 'number', 'bool', 'null', 'stub']);
+
+/** How many values stand at each step of a path. */
+function countSteps(parts: string | readonly OutlinePart[], isCut: boolean, path: ValuePath): number[] {
+  const counts: number[] = Array(path.length + 1).fill(0);
+  for (const { kind, at } of tokensOf(parts, isCut)) {
+    if (VALUES.has(kind) && isOnPath(at, path)) counts[at.depth] = (counts[at.depth] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** What is known here of a value. Nothing is asked of the server for it. */
+export function findValue(session: Session, line: LineRef, path: ValuePath): Found {
+  let times = 1;
+  let isUnclear = false;
+  const found = (value: Picked | null): Found => ({ value, times, isUnclear });
   const windows = session.place?.windows;
   const record = windows?.record(line.id);
-  if (!windows || !record) return null;
-  if (record.valid === false) return { is: 'broken' };
+  if (!windows || !record) return found(null);
+  if (record.valid === false) return found({ is: 'broken' });
   if (line.kind === 'lazy' && line.path.length === 0) {
     const member = session.place?.profile?.members?.find(({ id }) => id === line.id);
-    return partOf({ kind: 'array', children: member?.children ?? null });
+    return found(partOf({ kind: 'array', children: member?.children ?? null }));
   }
+  const readText = (parts: string | readonly OutlinePart[], isCut: boolean, steps: ValuePath) => {
+    const counts = countSteps(parts, isCut, steps);
+    times = Math.max(1, counts.at(-1) ?? 1);
+    if (counts.slice(0, -1).some((count) => count > 1)) isUnclear = true;
+    return valueIn(parts, isCut, steps);
+  };
   const read = (opened: Opened, steps: ValuePath) => {
-    if (opened.state === 'text') return valueIn(opened.text, opened.cut, steps);
-    if (opened.state === 'outline') return valueIn(opened.outline.parts, opened.outline.cut, steps);
+    if (opened.state === 'text') return readText(opened.text, opened.cut, steps);
+    if (opened.state === 'outline') return readText(opened.outline.parts, opened.outline.cut, steps);
     return null;
   };
   // The lines of an open record were made from its opened text, so that is here.
   const isOpen = line.path.length > 0 || line.kind === 'open' || line.kind === 'close';
-  let found = isOpen ? read(windows.opened(line.id), path) : valueIn(record.text, record.cut ?? false, path);
+  let value = isOpen ? read(windows.opened(line.id), path) : readText(record.text, record.cut ?? false, path);
   let steps = path;
-  while (found && 'stub' in found) {
-    const { stub } = found;
-    if (steps.length === found.steps && line.kind === 'stub') return partOf(stub);
-    steps = steps.slice(found.steps);
+  while (value && 'stub' in value) {
+    const { stub } = value;
+    if (steps.length === value.steps && line.kind === 'stub') return found(partOf(stub));
+    steps = steps.slice(value.steps);
     const inside = read(windows.opened(line.id, path.slice(0, path.length - steps.length)), steps);
-    if (!inside) return partOf(stub);
-    found = inside;
+    if (!inside) return found(partOf(stub));
+    value = inside;
   }
-  return found;
+  return found(value);
 }
 
 /** Every part of a closed record with a path, in the order of the line. */
@@ -221,6 +252,11 @@ export function mountRowActions(session: Session): void {
     { type: 'button', 'aria-label': 'Copy value', title: 'Copy value' },
     icon('copy'),
   );
+  const edit = say(
+    'button.icon-btn',
+    { type: 'button', 'aria-label': editing.edit, title: editing.edit, hidden: true },
+    icon('edit'),
+  );
   const more = h(
     'button.icon-btn',
     { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
@@ -231,6 +267,7 @@ export function mountRowActions(session: Session): void {
     { role: 'group', 'aria-label': 'Actions for this line', hidden: true },
     filter,
     copy,
+    edit,
     more,
   );
 
@@ -251,6 +288,7 @@ export function mountRowActions(session: Session): void {
     if (!element) return;
     // Put in when first needed, and again when the data view has replaced the content.
     if (!group.isConnected) viewport.append(group);
+    edit.hidden = session.readOnly;
     const view = viewport.getBoundingClientRect();
     const top = Math.max(0, element.getBoundingClientRect().top - view.top) - 2;
     group.style.top = `${top}px`;
@@ -281,7 +319,8 @@ export function mountRowActions(session: Session): void {
   function openConditions(): void {
     if (!target) return;
     const path = pathOf(target);
-    const picked = pickedValue(session, target, path);
+    // What "Filter by this" is about: only what is here counts.
+    const { value: picked } = findValue(session, target, path);
     const use = (text: string) => (event: MouseEvent) => {
       closePopover(false);
       session.view.focus(); // the button goes away with its line
@@ -315,6 +354,10 @@ export function mountRowActions(session: Session): void {
     if (target.kind === 'lazy') session.tell('Zoom in to copy from this list');
     // Inside the click: the write to the clipboard has to start here.
     else session.copyValue(target.id, pathOf(target), 'value');
+  };
+
+  edit.onclick = () => {
+    if (target) session.editors?.editing.edit(target, pathOf(target));
   };
 
   /** Whether "Zoom in" leads somewhere from this value. */

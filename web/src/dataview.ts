@@ -694,6 +694,15 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     }
   });
 
+  host.addEventListener('dblclick', (event) => {
+    const value = (event.target as Element).closest<HTMLElement>('[data-path]');
+    const line = value && !isOff() ? scroller.lineAt(value) : null;
+    // A bracket is no value.
+    if (!line || !value || value.classList.contains('p') || session.readOnly) return;
+    getSelection()?.removeAllRanges();
+    session.editors?.editing.edit(refOf(line), JSON.parse(value.dataset.path ?? '[]'));
+  });
+
   // --------------------------------------------------------------- the keys
 
   function right(line: Line, isHeld = false): void {
@@ -717,8 +726,16 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     else update(() => place?.folds.openFully(line.id), line);
   }
 
+  /** Edits the value of a line; of a closed record the one that was picked, if there is one. */
   function enter(line: Line): void {
-    if (line.kind === 'editor') scroller.elementOf(line)?.querySelector('textarea')?.focus();
+    const row = scroller.elementOf(line);
+    if (line.kind === 'editor') {
+      row?.querySelector('textarea')?.focus();
+      return;
+    }
+    const picked = line.kind === 'compact' ? row?.querySelector<HTMLElement>('.picked') : null;
+    const path = picked ? JSON.parse(picked.dataset.path ?? '[]') : line.path;
+    session.editors?.editing.edit(refOf(line), path);
   }
 
   /** Folds an open line; from any other it goes to the line that holds it. */
@@ -746,8 +763,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       shiftKey ? unfoldFully(line) : right(line, repeat),
     ),
     ArrowLeft: ofCurrent(left),
-    Enter: () => {
-      if (scroller.current && !isOff()) enter(scroller.current);
+    // Nothing is said: the field, or the editor, gets the focus and tells itself.
+    Enter: ({ repeat }) => {
+      if (scroller.current && !isOff() && !repeat) enter(scroller.current);
     },
     PageDown: () => scroller.page(1),
     PageUp: () => scroller.page(-1),

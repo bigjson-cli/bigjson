@@ -44,3 +44,52 @@
 .row.k-editor:hover {
   background: none;
 }
+
+/* ---------------------------------------------------------- a value in place */
+/* It stands over the row, and is no part of it: see editing.ts. */
+.value-input {
+  position: absolute;
+  z-index: 5;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--focus);
+  border-radius: 3px;
+  outline: 1px solid var(--focus);
+  background: var(--bg-input);
+  color: var(--text);
+  font: 13px / 18px var(--font-data);
+}
+.value-input.invalid {
+  border-color: var(--danger);
+  outline-color: var(--danger);
+}
+.edit-note {
+  position: absolute;
+  z-index: 5;
+  max-width: calc(100% - 28px);
+  padding: 3px 8px;
+  border: 1px solid var(--danger);
+  border-radius: 5px;
+  background: var(--bg-float);
+  color: var(--danger);
+  font: 12px / 18px var(--font-ui);
+}
+/* Its row is off the screen. It keeps the focus, so it must not be hidden. */
+.value-input.away,
+.edit-note.away {
+  opacity: 0;
+  pointer-events: none;
+}
+/* The value under the field. Without Wrap what follows it moves aside. */
+.covered {
+  visibility: hidden;
+}
+.viewport:not(.wrap) .covered {
+  display: inline-block;
+  height: var(--line);
+  overflow: hidden;
+  vertical-align: top;
+}
+.viewport:has(> .value-input:not(.away)) .row-actions {
+  display: none;
+}

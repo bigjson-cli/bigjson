@@ -321,7 +321,7 @@ it('the actions stand as in the preview', async () => {
   const { group, hover } = await withRow();
   hover();
   const names = [...(group()?.children ?? [])].map((action) => action.getAttribute('aria-label'));
-  expect(names).toEqual(['Filter by this', 'Copy value', 'More']);
+  expect(names).toEqual(['Filter by this', 'Copy value', 'Edit', 'More']);
 });
 
 it('filter by a broken line', async () => {
