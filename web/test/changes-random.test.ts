@@ -626,6 +626,7 @@ class Run {
       expect(made.pending.count).toBe(old.pending.count);
       const texts = ({ host }: Tab) => [...host.querySelectorAll('.flow .row')].map((row) => row.textContent);
       old.place.folds.setAll(false);
+      tab.session.changes.closeEditor(); // it has a row of its own, and the new tab has none
       tab.session.foldAll(false);
       await this.quiet();
       expect(texts(tab)).toEqual(texts(other));

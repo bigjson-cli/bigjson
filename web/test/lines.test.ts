@@ -6,7 +6,15 @@ import { SAMPLE_FILES, type SampleFile, type SampleList } from '../src/demo/data
 import { DemoServer } from '../src/demo/server.ts';
 import { utf8Length } from '../src/demo/text.ts';
 import { FoldState } from '../src/folds.ts';
-import { buildLines, closedTokens, errorLine, findLine, type Line, type LinesOf } from '../src/lines.ts';
+import {
+  buildLines,
+  closedTokens,
+  errorLine,
+  findLine,
+  type Line,
+  type LinesOf,
+  stateOf,
+} from '../src/lines.ts';
 import type { Outline, ValuePath, ViewRecord } from '../src/protocol/index.ts';
 import type { Opened } from '../src/windows.ts';
 import { connect } from './connect.ts';
@@ -378,3 +386,36 @@ it('a line is found fast in a large and deep record', () => {
   expect(findLine(lines, refTo([1, 2, 3]))).toBe(0);
   expect(performance.now() - start).toBeLessThan(500);
 }, 60_000);
+
+describe('what a line says of the changes of its record', () => {
+  const record = recordOf('{"a":{"b":[1,{"c":2}]},"d":3}');
+  const statesOf = (facts: Partial<ViewRecord>) =>
+    linesOf(record, {
+      folds: Object.assign(new FoldState(), { expanded: true, depth: 9 }),
+    }).map((line) => [line.key, stateOf(line, { ...record, ...facts })]);
+  const marked = (changed: ValuePath[]) =>
+    statesOf({ state: 'edited', changed })
+      .filter(([, state]) => state === 'edited')
+      .map(([key]) => key);
+
+  it('a line is under a path', () => {
+    expect(marked([])).toEqual(['[]']);
+    expect(marked([['d']])).toEqual(['[]', '["d"]']);
+    expect(marked([['a', 'b', 1]])).toEqual(['[]', '["a","b",1]', '["a","b",1,"c"]', '["a","b",1]/']);
+    expect(marked([['a', 'b', 0], ['d']])).toEqual(['[]', '["a","b",0]', '["d"]']);
+    expect(marked([['a', 'c'], ['b'], ['a', 'b', '1']])).toEqual(['[]']);
+    expect(marked([[]])).toHaveLength(11);
+  });
+
+  it('all lines of a new or deleted record', () => {
+    for (const state of ['inserted', 'deleted'] as const) {
+      expect(statesOf({ state, changed: [['d']] }).map(([, own]) => own)).toEqual(Array(11).fill(state));
+    }
+    expect(statesOf({}).map(([, own]) => own)).toEqual(Array(11).fill(null));
+  });
+
+  it('the row of a syntax error is none of its lines', () => {
+    const line = errorLine('7', { offset: 1, reason: 'x', context: 'y' }, true);
+    expect(stateOf(line, { ...record, state: 'deleted' })).toBeNull();
+  });
+});

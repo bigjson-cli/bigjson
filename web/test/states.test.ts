@@ -5,9 +5,10 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, Stepper } from '../src/demo/server.ts';
-import type { ViewCount } from '../src/protocol/index.ts';
+import type { Change, ViewCount } from '../src/protocol/index.ts';
+import { wouldBeLost } from '../src/texts/editing.ts';
 import { failure, type TestBackend, until } from './backend.ts';
-import { settle } from './connect.ts';
+import { connect, settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
 
 const open: Shown[] = [];
@@ -214,6 +215,191 @@ describe('when nothing is there', () => {
     await until(() => numbers()[0] === '1,000', 'the new match');
     expect(said()).toBeNull();
   });
+});
+
+const EMPTY: SampleFile = {
+  ...numbered(1),
+  content: { count: 0, recordBytes: 10, make: () => ({ text: '', valid: true }) },
+};
+
+describe('records that were changed under a filter', () => {
+  /** What the server lists in this view now. */
+  async function listed({ client, session }: Awaited<ReturnType<typeof show>>): Promise<string[]> {
+    const view = session.place?.windows?.view.id ?? 0;
+    const fields = { view, from: { fraction: 0 }, dir: 1 as const, count: 20, inclusive: true };
+    const { records } = await client.request('view.window', fields);
+    return records.map(({ text }) => text);
+  }
+  const at = ({ session, backend }: Awaited<ReturnType<typeof show>>, index: number) =>
+    backend.server.file(session.active?.info.id ?? 0).root.record(index).id;
+
+  it('the last match stays listed', async () => {
+    const shown = await show();
+    const { session, said, texts, host } = shown;
+    const { changes } = session;
+    await session.setFilter('n == 7');
+    await settle();
+    const id = at(shown, 7);
+    await changes.add({ kind: 'set', container: [], id, path: ['n'], text: '-1' });
+    await until(() => session.place?.count?.matched === 0, 'the count');
+    await settle();
+    expect([said(), texts()]).toEqual([null, ['{"n":-1,"even":false}']]);
+    expect(host.querySelector('.stray')).not.toBeNull();
+    expect(session.view.nothing).toBeNull();
+
+    await changes.undo();
+    await until(() => session.place?.count?.matched === 1, 'the match');
+    await settle();
+    await changes.add({ kind: 'delete', container: [], id });
+    await until(() => session.place?.count?.matched === 0, 'the count');
+    await settle();
+    expect([said(), texts()]).toEqual([null, ['{"n":7,"even":false}']]);
+    expect(host.querySelector('.row.deleted')).not.toBeNull();
+    // Also in a new view: the deleted one is no match, and still listed.
+    await session.setFilter('n == 7 and even == false');
+    await settle();
+    expect([said(), texts()]).toEqual([null, ['{"n":7,"even":false}']]);
+
+    // In a stage, too.
+    await changes.undo();
+    await session.stages.next();
+    await until(() => session.place?.count?.matched === 1, 'the stage');
+    await changes.add({ kind: 'delete', container: [], id });
+    await until(() => session.place?.count?.matched === 0, 'the count');
+    await settle();
+    expect([said(), texts()]).toEqual([null, ['{"n":7,"even":false}']]);
+  });
+
+  it('they leave when the same filter is applied again', async () => {
+    const shown = await show(numbered(50));
+    const { session, texts, backend, host } = shown;
+    await session.setFilter('n < 3');
+    await settle();
+    // Nothing was changed: nothing is counted again.
+    const opened = backend.count('view.open');
+    await session.setFilter(' n < 3 ');
+    expect(backend.count('view.open')).toBe(opened);
+    await session.changes.add({ kind: 'set', container: [], id: at(shown, 1), path: ['n'], text: '9' });
+    await until(() => host.querySelector('.stray') !== null, 'the words');
+    expect(await session.setFilter('n < 3')).toBe(true);
+    await settle();
+    expect(host.querySelector('.stray')).toBeNull();
+    expect(texts().map((text) => JSON.parse(text).n)).toEqual([0, 2]);
+    await session.setFilter('n < 3');
+    expect(backend.count('view.open')).toBe(opened + 1);
+    // Without a filter nothing is left out.
+    await session.setFilter('');
+    await settle();
+    const all = backend.count('view.open');
+    await session.changes.undo();
+    await session.setFilter('');
+    expect(backend.count('view.open')).toBe(all);
+  });
+
+  it('a list without a match gets one', async () => {
+    const shown = await show(numbered(50));
+    const { session, said, texts, backend } = shown;
+    const other = connect(backend.server);
+    await session.setFilter('n == 99');
+    await settle();
+    expect(said()).toBe('No record matches the filter');
+    const file = session.active?.info.id ?? 0;
+    const change = { kind: 'set', container: [], id: at(shown, 3), path: ['n'], text: '99' } satisfies Change;
+    const one = () => until(() => texts()[0]?.startsWith('{"n":99,') === true && said() === null, 'the row');
+    const ways = [
+      ['n > 98', () => session.changes.add(change)],
+      ['n > 97', () => other.ask('change.add', { file, change })],
+    ] as const;
+    for (const [next, add] of ways) {
+      await add();
+      await one();
+      await session.changes.undo();
+      // It was listed since the filter was applied, so it stays although nothing is pending.
+      await until(() => texts()[0]?.startsWith('{"n":3,') === true, 'the record of before');
+      await settle();
+      expect([said(), texts().length, session.active?.pending.count]).toEqual([null, 1, 0]);
+      await session.setFilter(next);
+      await settle();
+      expect([said(), texts()]).toEqual(['No record matches the filter', []]);
+    }
+    // Another change of the file brings nothing to this list.
+    await session.changes.add({ ...change, text: '5' });
+    await settle();
+    expect(said()).toBe('No record matches the filter');
+    // Nor does the server hear the same question again and again.
+    const asked = backend.count('view.window');
+    await settle();
+    expect(backend.count('view.window')).toBe(asked);
+    other.transport.close();
+  });
+
+  it('a file without records gets one', async () => {
+    const page = await showView({ samples: [EMPTY] });
+    open.push(page);
+    const { session, view, texts, host } = page;
+    await until(() => view.nothing === 'empty', 'the empty list');
+    await session.changes.add({ kind: 'insert', container: [], after: null, text: '{"n":1}' });
+    await until(() => texts().length === 1, 'the new record');
+    await settle();
+    expect([view.nothing, texts()]).toEqual([null, ['{"n":1}']]);
+    await session.changes.undo();
+    await until(() => view.nothing === 'empty', 'the empty list');
+    expect(texts()).toEqual([]);
+    // Whoever has found it: the view hears of it.
+    const show = vi.spyOn(view, 'show').mockImplementation(() => {});
+    await session.changes.redo();
+    await settle();
+    show.mockRestore();
+    session.place?.windows?.seek({ fraction: 0 }, 1, () => {});
+    await until(() => texts().length === 1, 'the new record');
+    // It has a record, so it is the filter that finds none.
+    await session.setFilter('n == 2');
+    await settle();
+    expect(host.querySelector('.nothing:not([hidden]) span')?.textContent).toBe(
+      'No record matches the filter',
+    );
+    expect(view.nothing).toBeNull();
+  });
+
+  it('random changes under a filter', async () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      let state = seed * 48_271;
+      const random = (below: number) => {
+        state = (state * 48_271) % 2_147_483_647;
+        return state % below;
+      };
+      const shown = await show(numbered(8));
+      const { session, backend, texts, said } = shown;
+      const file = session.active?.info.id ?? 0;
+      const other = connect(backend.server);
+      backend.inTurns = seed % 2 === 0;
+      await session.setFilter('n == 3');
+      const steps: string[] = [];
+      for (let step = 0; step < 12; step++) {
+        const id = at(shown, random(8));
+        const made: Change[] = [
+          { kind: 'set', container: [], id, path: ['n'], text: String(random(2) * 3) },
+          { kind: 'delete', container: [], id },
+          { kind: 'insert', container: [], after: id, text: `{"n":${2 + random(2)}}` },
+        ];
+        const change = made[random(3)] as Change;
+        const op = (['change.undo', 'change.redo', 'change.discard'] as const)[random(9)];
+        steps.push(op ?? JSON.stringify(change));
+        const tab = random(2) === 0 ? other : { ask: session.client.request.bind(session.client) };
+        if (op) await tab.ask(op, { file });
+        else await tab.ask('change.add', { file, change }).catch(() => {}); // of a deleted one
+        if (random(3) === 0) continue; // the next one comes before the answers
+        await settle();
+        await settle();
+        const rows = await listed(shown);
+        expect(texts(), `seed ${seed}: ${steps.join('; ')}`).toEqual(rows);
+        expect(said(), `seed ${seed}: ${steps.join('; ')}`).toBe(
+          rows.length > 0 ? null : 'No record matches the filter',
+        );
+      }
+      other.transport.close();
+    }
+  }, 30_000);
 });
 
 it('a fault offers to try again', async () => {
@@ -581,6 +767,29 @@ describe('the keys of the current line', () => {
     await settle();
     expect(backend.requests('file.reload')).toMatchObject([{ file: session.active?.info.id, as: 'jsonl' }]);
   });
+});
+
+it('reading the file as JSONL loses no pending change', async () => {
+  const shown = await show(ORDERS);
+  const { session, backend, host } = shown;
+  const { windows } = shown.place();
+  const syntaxError = { offset: 9, reason: 'unexpected character', context: '}}' };
+  vi.spyOn(windows as NonNullable<typeof windows>, 'syntaxError', 'get').mockReturnValue(syntaxError);
+  session.foldAll(false);
+  const id = shown.line(0).id;
+  await session.changes.add({ kind: 'rename', container: [], id, path: [], to: 'other' });
+  await until(() => session.active?.pending.count === 1, 'the change');
+  await settle();
+  const message = wouldBeLost(1, 'orders.json');
+  backend.reply = ({ op }) => (op === 'file.reload' ? failure('busy', message) : undefined);
+  host.querySelector<HTMLElement>('[data-act=reopen]')?.click();
+  await until(() => backend.count('file.reload') === 1, 'the question');
+  await settle();
+  // The server refuses as long as nobody has asked the user, and says what would be lost.
+  expect(backend.requests('file.reload')[0]).not.toHaveProperty('drop');
+  expect(session.notice).toBe(message);
+  expect(session.active?.pending.count).toBe(1);
+  expect(session.active?.info.kind).toBe('json');
 });
 
 describe('when the last file has gone and another one comes', () => {

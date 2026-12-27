@@ -23,8 +23,9 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::jsonl::Lines;
 use bigjson_core::limits::{MIB, PASS_SPARE_CORES};
-use bigjson_core::pass::{Count, Passes};
+use bigjson_core::pass::{Count, Filtered, Passes};
 use bigjson_core::source::{ReadAt, SourceFile};
+use pass_support::changes::{Act, State, World, follow};
 use pass_support::{open, workers};
 
 const FIELDS: usize = 40;
@@ -71,6 +72,46 @@ fn peak_memory() -> Option<f64> {
     let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
     let kib: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kib * 1_024.0 / 1e6)
+}
+
+/// How long a view needs after a change: from the change to the count that is done. For one
+/// edit, and for one in each of `share` records.
+fn after_a_change(source: &Arc<SourceFile>, records: u64, threads: usize) {
+    let lines: Arc<dyn Container> =
+        Arc::new(Lines::new(Arc::clone(source) as Arc<dyn ReadAt>, 0, None));
+    lines.index(&Cancel::new()).expect("it reads");
+    let passes = Passes::new();
+    let _workers = workers(&passes, threads);
+    let mut view = open(&passes, &lines, "hundredth == 7");
+    let wait = |view: &Filtered| {
+        let started = Instant::now();
+        while !view.count().done {
+            assert!(view.failure().is_none(), "the pass has failed");
+            thread::sleep(Duration::from_micros(20));
+        }
+        started.elapsed()
+    };
+    wait(&view);
+    let mut world = World::new(&lines);
+    let edit = |number: u64| Act::Set(number as usize, b"{\"hundredth\":7}".to_vec());
+    for (name, share) in [
+        ("one edit", records),
+        ("1 in 1,000", 1_000),
+        ("1 in 10", 10),
+    ] {
+        let mut times = Vec::new();
+        for run in 0..RUNS as u64 {
+            let numbers = (0..records).skip(run as usize).step_by(share as usize);
+            let change = world.act(numbers.map(edit));
+            view = follow(&view, &change);
+            times.push(wait(&view));
+            view = follow(&view, &world.go_to(State::default()));
+            wait(&view);
+        }
+        times.sort_unstable();
+        let time = times[times.len() / 2].as_secs_f64() * 1e3;
+        println!("{name:<25}| {threads:>7} | {time:>8.2} ms");
+    }
 }
 
 /// Runs a pass over a new container for the file. The time is that of the whole
@@ -191,6 +232,11 @@ fn main() {
             let core = without / threads.min(cores) as f64;
             println!("{name:<25}| {threads:>7} | {without:>8.0} | {with:>8.0} | {core:>6.0}");
         }
+    }
+    let name = "after a change";
+    if picked.is_none_or(|picked| name.contains(picked.as_str())) {
+        println!("{name}");
+        after_a_change(&source, records, spared);
     }
     println!(
         "after: {:.0} MB of memory",

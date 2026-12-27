@@ -1,67 +1,66 @@
-//! Tests the records of one chunk.
+//! Tests the records of a chunk, and the ones of it again that a change has touched.
 
 use std::sync::Arc;
 
-use super::density::Density;
-use super::matches::{Collector, Matches};
+use super::board::{Board, Checked, Said, Seen};
+use super::matches::Collector;
+use super::new::New;
+use super::past::{History, Past, PastNew};
 use super::{Answered, Candidate, RecordTest};
 use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Record, Walk};
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::TESTED_RECORD_MAX_BYTES;
-use crate::scan::validate_within;
+use crate::limits::{
+    LONG_RECORD_ABOVE_BYTES, MIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
+};
+use crate::overlay::{Laid, Look, Mark};
+use crate::scan::{decode_string, validate_within};
 use crate::source::ReadAt;
 use crate::span::Span;
 use crate::truth::Truth;
 
-/// A chunk that a thread has to test.
+/// Something that a thread has to test.
 pub(super) struct Job {
     /// The number of its pass.
     pub(super) pass: u64,
-    pub(super) chunk: Chunk,
+    pub(super) task: Task,
     pub(super) container: Arc<dyn Container>,
     pub(super) test: Arc<dyn RecordTest>,
+    /// The pending changes.
+    pub(super) laid: Arc<dyn Laid>,
+    /// Those of earlier moments, as far as somebody needs them.
+    pub(super) history: History,
     pub(super) cancel: Cancel,
     /// The cells of the density.
     pub(super) cell: u64,
 }
 
-/// What is kept of a chunk that was tested.
-pub(super) struct Checked {
-    pub(super) span: Span,
-    pub(super) records: u32,
-    pub(super) matches: Matches,
-    pub(super) matched: u32,
-    pub(super) too_large: u32,
-    pub(super) broken: u32,
-    pub(super) density: Density,
-    /// Where the file ended, when the last record ended with it and not with a
-    /// line end. When the file grows, that record can go on, although it may start
-    /// many chunks before the end.
-    pub(super) open_end: Option<u64>,
-    /// Whether the test did the chunk as a whole.
-    pub(super) is_answered: bool,
+pub(super) enum Task {
+    /// One chunk.
+    Chunk(Chunk, Past),
+    /// What was found before the last change.
+    CatchUp {
+        /// The numbers of the chunks.
+        late: Vec<(u64, Past)>,
+        new: Option<PastNew>,
+    },
 }
 
-impl Checked {
-    /// The bytes that it takes.
-    pub(super) fn bytes(&self) -> u64 {
-        size_of::<Self>() as u64 + self.matches.bytes() + self.density.bytes()
-    }
+/// What came of a job.
+pub(super) struct Done {
+    pub(super) chunks: Vec<(u64, Outcome)>,
+    pub(super) new: Option<New>,
+    /// So many records differ that each chunk has to be a job of its own.
+    pub(super) is_much: bool,
+}
 
-    /// The bytes of the chunk, if the test did it as a whole.
-    pub(super) fn answered_bytes(&self) -> u64 {
-        if self.is_answered { self.span.len() } else { 0 }
-    }
-
-    /// Whether the container has other records in this chunk now.
-    pub(super) fn is_stale(&self, index: u64, container: &dyn Container) -> bool {
-        container.chunk(index).map(|chunk| chunk.span) != Some(self.span)
-            || self
-                .open_end
-                .is_some_and(|end| end != container.extent().span.end)
-    }
+pub(super) enum Outcome {
+    Checked(Box<Checked>),
+    /// What was found before is still so.
+    Same,
+    /// Nobody has looked at it, or it has other records by now.
+    Left,
 }
 
 /// Up to so many open records of a chunk are found and read one by one. With more of
@@ -72,71 +71,460 @@ pub(crate) const PICKED_MAX: u32 = 64;
 /// How much of a record is read before the signal is asked again.
 const PIECE_BYTES: usize = 1 << 20;
 
-/// What a test says about one record.
-enum Said {
-    No,
-    /// It matches. `is_broken`: it is not one valid JSON value.
-    Match {
-        is_broken: bool,
+/// A thread reads the text of a changed record up to this size into memory of its own, and
+/// a longer one into that of a place among the long records. So the memory does not grow
+/// with the threads.
+const OWN_MEMORY_BYTES: u64 = MIB;
+
+/// A changed record above this size is tested when its walk is over. The walk can have a
+/// place among the long records as long as it shows this one, and whoever has a place must
+/// not ask for another.
+const LATER_ABOVE_BYTES: u64 = LONG_RECORD_ABOVE_BYTES / 2;
+
+/// How a record comes to be tested.
+#[derive(Clone, Copy)]
+enum Given<'a> {
+    /// A walk shows it, as it is in the file.
+    Shown {
+        key: Option<&'a str>,
+        text: Option<&'a [u8]>,
     },
-    /// It was too large to be read, and the result is unknown.
-    TooLarge,
+    /// Only its place is known.
+    Picked,
 }
 
-/// What was found in a chunk so far.
-struct Findings {
-    collector: Collector,
-    density: Density,
-    too_large: u32,
-    broken: u32,
+/// The records of a chunk that are looked at one by one.
+#[derive(Default)]
+struct Apart {
+    /// They have pending changes.
+    touched: Collector,
+    /// They may not be as they were at the moment from which on records are kept.
+    differ: Collector,
 }
 
-impl Findings {
-    fn new(cell: u64) -> Self {
-        Self {
-            collector: Collector::default(),
-            density: Density::new(cell),
-            too_large: 0,
-            broken: 0,
-        }
-    }
-
-    /// The record at `position` matches. The positions go up.
-    #[inline]
-    fn add_match(&mut self, position: u32, start: u64, is_broken: bool) {
-        self.collector.add(position);
-        self.density.add(start);
-        self.broken += u32::from(is_broken);
+impl Apart {
+    fn has(&self, position: u32) -> bool {
+        self.touched.has(position) || self.differ.has(position)
     }
 }
 
 impl Job {
-    /// Finds out about all records of the chunk. The signal of `how` is that of the job.
-    pub(super) fn run(&self, how: Walk<'_>) -> Result<Checked, Error> {
+    /// Does all of it. The signal of `how` is that of the job.
+    pub(super) fn run(&self, how: Walk<'_>) -> Result<Done, Error> {
+        match &self.task {
+            Task::Chunk(chunk, past) => {
+                let outcome = if past.is_counted {
+                    self.again(chunk, past, None, how)?
+                } else {
+                    Outcome::Checked(Box::new(self.whole(chunk, past, how)?))
+                };
+                Ok(Done {
+                    chunks: vec![(chunk.index, outcome)],
+                    new: None,
+                    is_much: false,
+                })
+            }
+            Task::CatchUp { late, new } => {
+                let new = new.as_ref().map(|past| self.test_new(past)).transpose()?;
+                let (chunks, is_much) = self.catch_up(late, how)?;
+                Ok(Done {
+                    chunks,
+                    new,
+                    is_much,
+                })
+            }
+        }
+    }
+
+    /// Tests again what differs in chunks that were counted at an earlier moment, up to
+    /// [`PICKED_MAX`] records in all. When there are more, the chunks from there on are
+    /// left.
+    fn catch_up(
+        &self,
+        late: &[(u64, Past)],
+        how: Walk<'_>,
+    ) -> Result<(Vec<(u64, Outcome)>, bool), Error> {
+        let mut chunks = Vec::with_capacity(late.len());
+        let mut left = PICKED_MAX;
+        let mut is_much = false;
+        for (index, past) in late {
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let outcome = match self.container.chunk(*index) {
+                Some(chunk) if !is_much => {
+                    self.again(&chunk, past, Some((&mut left, &mut is_much)), how)?
+                }
+                _ => Outcome::Left,
+            };
+            chunks.push((*index, outcome));
+        }
+        Ok((chunks, is_much))
+    }
+
+    /// Tests again what differs in a chunk. `limit` is how many records may be tested, and
+    /// is told when that is not enough. When the file has grown meanwhile, that is noticed
+    /// when the answer is taken in.
+    fn again(
+        &self,
+        chunk: &Chunk,
+        past: &Past,
+        limit: Option<(&mut u32, &mut bool)>,
+        how: Walk<'_>,
+    ) -> Result<Outcome, Error> {
+        let old = past.checked.as_deref().ok_or(Error::Fault)?;
+        // It has more records by now, so all of it is tested.
+        if chunk.span != old.span {
+            return Ok(Outcome::Left);
+        }
+        let mut differ = self.history.since(past.at, chunk, &self.cancel)?;
+        let all = Collector::all(old.records);
+        differ.keep_only(&all);
+        if let Some((left, is_much)) = limit {
+            let Some(rest) = left.checked_sub(differ.count()) else {
+                *is_much = true;
+                return Ok(Outcome::Left);
+            };
+            *left = rest;
+        }
+        let goes_on = past.since == past.at;
+        if differ.count() == 0 && (goes_on || !old.has_kept()) {
+            return Ok(Outcome::Same);
+        }
+        let mut board = Board::of(old);
+        // Of these it is not known yet whether they matched.
+        let mut asked = Collector::default();
+        if !goes_on {
+            board.once = Collector::default();
+            asked = self.history.since(past.since, chunk, &self.cancel)?;
+            asked.keep_only(&all);
+        }
+        let mut buffer = Vec::new();
+        let mut one = |record: &Record, position: u32, given: Given<'_>| {
+            if goes_on && board.has_matched(position) {
+                board.once.add(position);
+            }
+            let was_broken = board.asks_if_broken(position)
+                && self.was_broken(past.at, record, given, how, &mut buffer)?;
+            board.take_out(position, record.start, was_broken);
+            let seen = self.look(&*self.laid, record, given, how, &mut buffer)?;
+            board.put(position, record.start, seen);
+            if asked.has(position)
+                && !seen.matches()
+                && self.matched_at(past.since, record, given, how, &mut buffer)?
+            {
+                board.once.add(position);
+            }
+            Ok(())
+        };
+        let records = self.each(chunk, &differ, how, &mut one)?;
+        if records.is_some_and(|records| records != old.records) {
+            return Err(Error::Changed);
+        }
+        Ok(Outcome::Checked(Box::new(Checked {
+            open_end: old.open_end,
+            is_answered: old.is_answered,
+            ..board.finish(old.span, old.records)
+        })))
+    }
+
+    /// Shows some records of a chunk. The number of its records, when it was walked.
+    fn each(
+        &self,
+        chunk: &Chunk,
+        wanted: &Collector,
+        how: Walk<'_>,
+        one: &mut dyn FnMut(&Record, u32, Given<'_>) -> Result<(), Error>,
+    ) -> Result<Option<u32>, Error> {
+        if wanted.count() <= PICKED_MAX {
+            let positions: Vec<u32> = wanted.places().collect();
+            let records = self.container.pick(chunk, &positions, &self.cancel)?;
+            if records.len() != positions.len() {
+                return Err(Error::Changed);
+            }
+            for (record, position) in records.iter().zip(positions) {
+                one(record, position, Given::Picked)?;
+            }
+            return Ok(None);
+        }
+        let mut later = Vec::new();
+        let records = self.container.walk(chunk, how, &mut |walked| {
+            if self.cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if !wanted.has(walked.position) {
+                return Ok(());
+            }
+            if is_for_later(&walked.record) {
+                later.push((walked.record, walked.position));
+                return Ok(());
+            }
+            let given = Given::Shown {
+                key: walked.key.as_deref(),
+                text: walked.text,
+            };
+            one(&walked.record, walked.position, given)
+        })?;
+        for (record, position) in later {
+            one(&record, position, Given::Picked)?;
+        }
+        Ok(Some(records))
+    }
+
+    /// Finds out about all records of a chunk.
+    fn whole(&self, chunk: &Chunk, past: &Past, how: Walk<'_>) -> Result<Checked, Error> {
         // Asked before: when the file grows during the walk, this is at most the
         // end that the walk sees, and the chunk is tested once too often.
         let end = self.container.extent().span.end;
-        if let Some(answered) = self.test.whole_chunk(&*self.container, &self.chunk, how)? {
-            return self.take_over(&answered, how, end);
+        let mut board = Board::new(self.cell);
+        let mut apart = Apart::default();
+        if let Some(marks) = self.laid.marks(chunk, &self.cancel)? {
+            apart.touched = Collector::of_words(&marks.touched);
         }
-        let mut findings = Findings::new(self.cell);
+        self.look_back(chunk, past, &mut board, &mut apart)?;
+        if let Some(answered) = self.test.whole_chunk(&*self.container, chunk, how)? {
+            return self.take_over(chunk, past, &answered, (board, apart), how, end);
+        }
         let mut last_end = None;
-        let records = self.container.walk(&self.chunk, how, &mut |walked| {
+        // Most chunks have none, and this is asked for each record.
+        let has_apart = apart.touched.count() > 0 || apart.differ.count() > 0;
+        let mut buffer = Vec::new();
+        let mut later = Vec::new();
+        let records = self.container.walk(chunk, how, &mut |walked| {
             last_end = walked.record.text_end;
+            if has_apart && apart.has(walked.position) {
+                if self.cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                if is_for_later(&walked.record) {
+                    later.push((walked.record, walked.position));
+                    return Ok(());
+                }
+                let given = Given::Shown {
+                    key: walked.key.as_deref(),
+                    text: walked.text,
+                };
+                let record = (&walked.record, walked.position, given);
+                return self.look_apart(record, past, &apart, &mut board, how, &mut buffer);
+            }
             if self.is_passed_over(walked.text)? {
                 return Ok(());
             }
-            match self.ask(&walked.record, walked.key.as_deref(), walked.text)? {
-                Said::No => {}
-                Said::Match { is_broken } => {
-                    findings.add_match(walked.position, walked.record.start, is_broken);
-                }
-                Said::TooLarge => findings.too_large += 1,
-            }
+            let said = self.ask(&candidate(
+                &walked.record,
+                walked.key.as_deref(),
+                walked.text,
+            ))?;
+            board.add(walked.position, walked.record.start, said);
             Ok(())
         })?;
+        for (record, position) in later {
+            let record = (&record, position, Given::Picked);
+            self.look_apart(record, past, &apart, &mut board, how, &mut buffer)?;
+        }
         let is_open_ended = last_end.is_some_and(|last| last >= end);
-        Ok(self.checked(records, findings, is_open_ended.then_some(end), false))
+        Ok(Checked {
+            open_end: is_open_ended.then_some(end),
+            ..board.finish(chunk.span, records)
+        })
+    }
+
+    /// What is known of the records that stay listed although they do not match any more,
+    /// and those of which that must be found out.
+    fn look_back(
+        &self,
+        chunk: &Chunk,
+        past: &Past,
+        board: &mut Board,
+        apart: &mut Apart,
+    ) -> Result<(), Error> {
+        apart.differ = self.history.since(past.since, chunk, &self.cancel)?;
+        let Some(old) = past.checked.as_deref().filter(|_| past.since == past.at) else {
+            return Ok(());
+        };
+        if !old.has_kept() && apart.differ.count() == 0 {
+            return Ok(());
+        }
+        // The file has grown since the chunk was counted. Positions stay.
+        let known = Board::of(old);
+        for position in apart.differ.places() {
+            if known.has_matched(position) {
+                board.once.add(position);
+            }
+        }
+        board.once.join(&known.once);
+        apart.differ.leave_out(&Collector::all(old.records));
+        Ok(())
+    }
+
+    /// Tests a record that has pending changes or may have been another one before. When it
+    /// does not match, it is tested as it was at the moment from which on records are kept.
+    fn look_apart(
+        &self,
+        (record, position, given): (&Record, u32, Given<'_>),
+        past: &Past,
+        apart: &Apart,
+        board: &mut Board,
+        how: Walk<'_>,
+        buffer: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        let seen = if apart.touched.has(position) {
+            self.look(&*self.laid, record, given, how, buffer)?
+        } else {
+            self.look_at_file(record, given, how, buffer)?
+        };
+        board.put(position, record.start, seen);
+        if !seen.matches()
+            && apart.differ.has(position)
+            && self.matched_at(past.since, record, given, how, buffer)?
+        {
+            board.once.add(position);
+        }
+        Ok(())
+    }
+
+    /// Whether a record matched at an earlier moment.
+    fn matched_at(
+        &self,
+        moment: u32,
+        record: &Record,
+        given: Given<'_>,
+        how: Walk<'_>,
+        buffer: &mut Vec<u8>,
+    ) -> Result<bool, Error> {
+        // Without an entry it is the moment of the pass, and nothing differs then.
+        let Some(laid) = self.history.laid(moment) else {
+            return Err(Error::Fault);
+        };
+        Ok(self.look(&**laid, record, given, how, buffer)?.matches())
+    }
+
+    /// Whether the text that was counted is no valid JSON.
+    fn was_broken(
+        &self,
+        moment: u32,
+        record: &Record,
+        given: Given<'_>,
+        how: Walk<'_>,
+        buffer: &mut Vec<u8>,
+    ) -> Result<bool, Error> {
+        let laid = self.history.laid(moment).ok_or(Error::Fault)?;
+        self.read(&**laid, record, given, how, buffer, |candidate, _| {
+            // One that was not read does not count as broken.
+            let Some(text) = candidate.text else {
+                return Ok(false);
+            };
+            let valid = validate_within(text, Some(&self.cancel));
+            Ok(valid.ok_or(Error::Cancelled)?.is_err())
+        })
+    }
+
+    /// Tests a record as it looks with some pending changes.
+    fn look(
+        &self,
+        laid: &dyn Laid,
+        record: &Record,
+        given: Given<'_>,
+        how: Walk<'_>,
+        buffer: &mut Vec<u8>,
+    ) -> Result<Seen, Error> {
+        self.read(laid, record, given, how, buffer, |candidate, mark| {
+            // A text that a change has brought is never passed over.
+            let said = if mark.is_none() && self.is_passed_over(candidate.text)? {
+                Said::No
+            } else {
+                self.ask(candidate)?
+            };
+            Ok(Seen {
+                said,
+                is_deleted: mark == Some(Mark::Deleted),
+            })
+        })
+    }
+
+    /// The same for one without changes.
+    fn look_at_file(
+        &self,
+        record: &Record,
+        given: Given<'_>,
+        how: Walk<'_>,
+        buffer: &mut Vec<u8>,
+    ) -> Result<Seen, Error> {
+        self.look(&crate::overlay::Untouched, record, given, how, buffer)
+    }
+
+    /// Reads a record as it looks with some pending changes, and hands it on with its mark.
+    fn read<T>(
+        &self,
+        laid: &dyn Laid,
+        record: &Record,
+        given: Given<'_>,
+        how: Walk<'_>,
+        buffer: &mut Vec<u8>,
+        then: impl FnOnce(&Candidate<'_>, Option<Mark>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let (now, has_text) = match laid.now(record, Look::Whole, &self.cancel) {
+            // It holds too many changes, so it is like one that is too large.
+            Err(Error::TooLarge { .. }) => {
+                (laid.now(record, Look::Beginning, &self.cancel)?, false)
+            }
+            now => (now?, true),
+        };
+        let bytes = self.container.bytes();
+        let span = record.text().ok_or(Error::Changed)?;
+        // Where the text is, and where it starts there.
+        let (source, start, size): (&dyn ReadAt, u64, u64) = match &now {
+            Some(now) => (&now.text, 0, now.text.size()),
+            None => (&*bytes, span.start, span.len()),
+        };
+        let mark = now.as_ref().map(|now| now.mark);
+        if mark.is_none()
+            && let Given::Shown { key, text } = given
+        {
+            return then(&candidate(record, key, text), None);
+        }
+        let new_key = now.as_ref().and_then(|now| now.key.as_deref());
+        let name = match given {
+            Given::Picked if new_key.is_none() => record.key,
+            _ => None,
+        };
+        // As in a walk: a member with such a name is not read.
+        let is_named = name.is_none_or(|name| name.len() <= TESTED_ALONE_ABOVE_BYTES);
+        let name = name.filter(|_| is_named);
+        let has_text = has_text && is_named && size <= TESTED_RECORD_MAX_BYTES;
+        let needed = name.map_or(0, Span::len) + if has_text { size } else { 0 };
+        let is_own = mark.is_none() || needed <= OWN_MEMORY_BYTES;
+        let mut held = how.hold_for(if is_own {
+            needed
+        } else {
+            needed.max(LONG_RECORD_ABOVE_BYTES + 1)
+        })?;
+        let mut name_text = Vec::new();
+        if let Some(name) = name {
+            read_record(&*bytes, name, &mut name_text, &self.cancel)?;
+        }
+        let name = name.map(|_| decode_string(&name_text));
+        let key = match given {
+            Given::Shown { key, .. } => new_key.or(key),
+            Given::Picked => new_key.or(name.as_deref()),
+        };
+        let text = if has_text {
+            let text = held.memory(buffer, Span::new(0, size).range().len());
+            read_into(source, start, text, &self.cancel)?;
+            Some(&*text)
+        } else {
+            None
+        };
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let candidate = Candidate {
+            text,
+            bytes: size,
+            number: record.number.exact(),
+            key,
+        };
+        then(&candidate, mark)
     }
 
     /// Whether a record need not be tested, because its text shows that it does not
@@ -152,18 +540,13 @@ impl Job {
         Ok(text.is_some_and(|text| self.test.cannot_match(text)))
     }
 
-    /// Tests one record that is not passed over. Inlined, because a call for each
-    /// record costs a pass with many matches about 3 in 100.
+    /// Tests one record that is not passed over. All go through here: those of a chunk,
+    /// those with changes, and those that are not in the file. Inlined, because a call for
+    /// each record costs a pass with many matches about 3 in 100.
     #[inline(always)]
-    fn ask(&self, record: &Record, key: Option<&str>, text: Option<&[u8]>) -> Result<Said, Error> {
-        let candidate = Candidate {
-            text,
-            bytes: record.text().map_or(0, Span::len),
-            number: record.number.exact(),
-            key,
-        };
-        let verdict = self.test.test(&candidate, &self.cancel)?;
-        Ok(match (verdict.truth, text) {
+    pub(super) fn ask(&self, candidate: &Candidate<'_>) -> Result<Said, Error> {
+        let verdict = self.test.test(candidate, &self.cancel)?;
+        Ok(match (verdict.truth, candidate.text) {
             (Truth::True, text) => {
                 let is_valid = match (verdict.valid, text) {
                     (Some(valid), _) => valid,
@@ -182,89 +565,88 @@ impl Job {
         })
     }
 
-    fn checked(
-        &self,
-        records: u32,
-        findings: Findings,
-        open_end: Option<u64>,
-        is_answered: bool,
-    ) -> Checked {
-        let Findings {
-            collector,
-            mut density,
-            too_large,
-            broken,
-        } = findings;
-        density.shrink();
-        Checked {
-            span: self.chunk.span,
-            records,
-            matched: collector.count(),
-            matches: collector.finish(records),
-            too_large,
-            broken,
-            density,
-            open_end,
-            is_answered,
-        }
-    }
-
     /// Takes what the test knows of the whole chunk, and tests the records about
-    /// which it cannot say. `end` is where the container ended before it was asked.
-    fn take_over(&self, answered: &Answered, how: Walk<'_>, end: u64) -> Result<Checked, Error> {
+    /// which it cannot say, and those with changes. `end` is where the container ended
+    /// before it was asked.
+    fn take_over(
+        &self,
+        chunk: &Chunk,
+        past: &Past,
+        answered: &Answered,
+        (mut board, mut apart): (Board, Apart),
+        how: Walk<'_>,
+        end: u64,
+    ) -> Result<Checked, Error> {
         // A test can ignore the signal and answer all the same.
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        if !answered.is_sound(self.chunk.span) {
+        if !answered.is_sound(chunk.span) {
             return Err(Error::Fault);
         }
-        let mut findings = Findings::new(self.cell);
-        // The open ones that match: position, start, and whether it is broken.
-        let mut more: Vec<(u32, u64, bool)> = Vec::new();
-        self.test_open(answered, how, &mut |position, start, said| match said {
-            Said::No => {}
-            Said::Match { is_broken } => more.push((position, start, is_broken)),
-            Said::TooLarge => findings.too_large += 1,
-        })?;
-        let mut more = more.into_iter().peekable();
-        for position in ones(&answered.matches) {
-            while let Some((at, start, is_broken)) = more.next_if(|open| open.0 < position) {
-                findings.add_match(at, start, is_broken);
-            }
+        // The file can have grown between the two questions.
+        let all = Collector::all(answered.records);
+        apart.touched.keep_only(&all);
+        apart.differ.keep_only(&all);
+        let mut read = Collector::of_words(&answered.open);
+        read.join(&apart.touched);
+        read.join(&apart.differ);
+        let mut matches = Collector::of_words(&answered.matches);
+        matches.leave_out(&read);
+        let mut known = matches.places().peekable();
+        let add = |board: &mut Board, position: u32| {
             let start = answered.starts[in_memory(position)];
-            findings.add_match(position, start, !has_bit(&answered.valid, position));
+            board.add_match(position, start, !has_bit(&answered.valid, position));
+        };
+        let mut buffer = Vec::new();
+        self.test_open(
+            chunk,
+            answered,
+            (&read, &apart),
+            how,
+            &mut |record, position, given| {
+                // In the order of the file, as far as they come so.
+                while let Some(position) = known.next_if(|&known| known < position) {
+                    add(&mut board, position);
+                }
+                let record = (record, position, given);
+                self.look_apart(record, past, &apart, &mut board, how, &mut buffer)
+            },
+        )?;
+        for position in known {
+            add(&mut board, position);
         }
-        for (at, start, is_broken) in more {
-            findings.add_match(at, start, is_broken);
-        }
-        let open_end = answered.is_open_ended.then_some(end);
-        Ok(self.checked(answered.records, findings, open_end, true))
+        Ok(Checked {
+            open_end: answered.is_open_ended.then_some(end),
+            is_answered: true,
+            ..board.finish(chunk.span, answered.records)
+        })
     }
 
-    /// Reads and tests the open records, in the order of the file. `each` gets the
-    /// position of each, where it starts, and what the test says.
+    /// Shows the records that must be read. `each` gets each one with its position.
     fn test_open(
         &self,
+        chunk: &Chunk,
         answered: &Answered,
+        (read, apart): (&Collector, &Apart),
         how: Walk<'_>,
-        each: &mut dyn FnMut(u32, u64, Said),
+        each: &mut dyn FnMut(&Record, u32, Given<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let count: u32 = answered.open.iter().map(|word| word.count_ones()).sum();
+        let count = read.count();
         if count == 0 {
             return Ok(());
         }
         // The name of a member lies outside of its text, so an object is walked.
         let positions: Vec<u32> =
             if count <= PICKED_MAX && self.container.kind() == ContainerKind::List {
-                ones(&answered.open).collect()
+                read.places().collect()
             } else {
                 Vec::new()
             };
         let picked = if positions.is_empty() {
             None
         } else {
-            match self.container.pick(&self.chunk, &positions, &self.cancel) {
+            match self.container.pick(chunk, &positions, &self.cancel) {
                 Ok(records) if records.len() == positions.len() => Some(records),
                 // Either the file was changed, or the answer names a record that is
                 // not there. A walk tells the two apart.
@@ -273,57 +655,53 @@ impl Job {
             }
         };
         if let Some(records) = picked {
-            let bytes = self.container.bytes();
-            let mut buffer = Vec::new();
             for (position, record) in positions.into_iter().zip(records) {
                 answered.check_start(position, record.start)?;
-                let said = self.read_and_ask(&*bytes, &record, &mut buffer, how)?;
-                each(position, record.start, said);
+                each(&record, position, Given::Picked)?;
             }
             return Ok(());
         }
-        let records = self.container.walk(&self.chunk, how, &mut |walked| {
-            if !has_bit(&answered.open, walked.position) {
+        let mut later = Vec::new();
+        let records = self.container.walk(chunk, how, &mut |walked| {
+            if !read.has(walked.position) {
                 return Ok(());
             }
             answered.check_start(walked.position, walked.record.start)?;
-            if !self.is_passed_over(walked.text)? {
-                let said = self.ask(&walked.record, walked.key.as_deref(), walked.text)?;
-                each(walked.position, walked.record.start, said);
+            if apart.has(walked.position) && is_for_later(&walked.record) {
+                later.push((walked.record, walked.position));
+                return Ok(());
             }
-            Ok(())
+            let given = Given::Shown {
+                key: walked.key.as_deref(),
+                text: walked.text,
+            };
+            each(&walked.record, walked.position, given)
         })?;
-        if records == answered.records {
-            Ok(())
-        } else {
+        if records != answered.records {
             // The answer is about other records.
-            Err(Error::Fault)
+            return Err(Error::Fault);
         }
+        for (record, position) in later {
+            each(&record, position, Given::Picked)?;
+        }
+        Ok(())
     }
+}
 
-    /// Reads one record as a walk does, and tests it.
-    fn read_and_ask(
-        &self,
-        bytes: &dyn ReadAt,
-        record: &Record,
-        buffer: &mut Vec<u8>,
-        how: Walk<'_>,
-    ) -> Result<Said, Error> {
-        let span = record.text().ok_or(Error::Changed)?;
-        if span.len() > TESTED_RECORD_MAX_BYTES {
-            if self.is_passed_over(None)? {
-                return Ok(Said::No);
-            }
-            return self.ask(record, None, None);
-        }
-        let mut held = how.hold_for(span.len())?;
-        let text = held.memory(buffer, span.range().len());
-        read_into(bytes, span.start, text, &self.cancel)?;
-        if self.is_passed_over(Some(text))? {
-            Ok(Said::No)
-        } else {
-            self.ask(record, None, Some(text))
-        }
+fn is_for_later(record: &Record) -> bool {
+    record
+        .text_end
+        .is_none_or(|end| end - record.start > LATER_ABOVE_BYTES)
+}
+
+/// A record as it is in the file.
+#[inline(always)]
+fn candidate<'a>(record: &Record, key: Option<&'a str>, text: Option<&'a [u8]>) -> Candidate<'a> {
+    Candidate {
+        text,
+        bytes: record.text().map_or(0, Span::len),
+        number: record.number.exact(),
+        key,
     }
 }
 
