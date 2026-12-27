@@ -338,8 +338,9 @@ export async function dropChanges(
   for (const file of open) if (file.pending.rev === 0 && hasChanges(file)) await session.changes.list(file);
   if (open.length === 0) return;
   const lost = lostOf(open, drop.loss);
-  // Those of the question: what comes while it is open was not asked about.
-  const revs = new Map(open.map(({ info, pending: { rev } }) => [info.id, rev]));
+  // Those of the question: what comes while it is open was not asked about, nor were the changes
+  // of a file whose save runs and can still fail.
+  const revs = new Map(open.filter(hasChanges).map(({ info, pending: { rev } }) => [info.id, rev]));
   const busy = async (refused: readonly FileTab[]) => {
     for (const file of refused) await session.changes.list(file);
     await dropChanges(session, refused, drop, lost ? 0 : tries + 1);

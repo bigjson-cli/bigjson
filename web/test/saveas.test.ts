@@ -377,6 +377,34 @@ describe('before changes are lost', () => {
     await stepUntil(stepper, () => file.pending.saving === null, 'the end');
   });
 
+  it('a file that is being saved is not dropped with the others', async () => {
+    const stepper = new Stepper();
+    const { session, backend, change } = await page({
+      samples: [lines(), lines('b.jsonl'), lines('c.jsonl')],
+      saving: { steps: 1, step: stepper },
+    });
+    const [first, second] = session.files as [FileTab, FileTab];
+    await change(0, 7);
+    await change(0, 8, 2);
+    $('pending-save').click();
+    await until(() => first.pending.saving === 0, 'the save');
+    moreOf(2).click();
+    menuItem('Close the others').click();
+    // The question speaks of the second file alone.
+    expect(paragraphs()[0]).toBe('1 pending change in 1 file will be lost');
+    // Then the save of the first one fails, and its changes are still there.
+    $('pending-stop').click();
+    await until(() => first.pending.saving === null, 'the end of the save');
+    choose('Close without saving');
+    await until(() => dialog() !== undefined, 'the next question');
+    expect([session.files.includes(first), session.files.includes(second)]).toEqual([true, false]);
+    expect([title(), paragraphs()[0]]).toEqual([
+      pending.closeFile('a.jsonl'),
+      'It has 1 pending change. It will be lost.',
+    ]);
+    expect(backend.requests('file.close').map((sent) => 'drop' in sent)).toEqual([false, true]);
+  });
+
   it('leaving the page', async () => {
     const server = new DemoServer({ samples: [lines()] });
     const backend = new TestBackend(server);
