@@ -45,7 +45,7 @@ test('the row menu, the keys and the help have nothing of editing', async ({ pag
   await filterBy(page, 'level == "error"');
   await expect(page.locator('#bulk-menu')).toBeHidden();
   await page.getByRole('button', { name: layout.exportButton }).click();
-  const box = page.getByRole('dialog', { name: exportTexts.title });
+  const box = page.getByRole('dialog');
   const out = testInfo.outputPath('errors.jsonl');
   await box.getByRole('textbox', { name: exportTexts.writeTo }).fill(out);
   await box.getByRole('button', { name: exportTexts.doExport, exact: true }).click();

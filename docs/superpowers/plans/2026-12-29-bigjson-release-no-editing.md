@@ -13,9 +13,9 @@ The first release comes before phase 3 is whole: the server cannot save yet. So 
 
 ## Tasks
 
-- [ ] 1. `hello.editing`: Rust, `cargo protocol-types`, demo server; unit test of the switch.
-- [ ] 2. `Session.canEdit`, with a test of its four cases.
-- [ ] 3. The page asks `canEdit`; a page test through menus, dialogs, keys and help, also with editing on, so that it is known to find what it looks for.
-- [ ] 4. End-to-end test against the program without the variable.
-- [ ] 5. Texts: both READMEs, the descriptions, `--help`.
-- [ ] 6. Take each guard out once, see a test fail. All checks, push once, report.
+- [x] 1. `hello.editing`: Rust, `cargo protocol-types`, demo server; unit test of the switch.
+- [x] 2. `Session.canEdit`, with a test of its four cases.
+- [x] 3. The page asks `canEdit`; a page test through menus, dialogs, keys and help, also with editing on, so that it is known to find what it looks for.
+- [x] 4. End-to-end test against the program without the variable.
+- [x] 5. Texts: both READMEs, the descriptions, `--help`.
+- [x] 6. Take each guard out once, see a test fail. All checks, push once, report.
