@@ -1072,7 +1072,8 @@ describe('the menu knows what is possible', () => {
   });
 
   it('in an object', async () => {
-    const list = Array(700_000).fill(1);
+    // Large by its few long texts: to read 700,000 numbers took most of the time of a test.
+    const list = Array(20).fill('x'.repeat(70_000));
     const content = [
       { key: 'meta', value: '{"v":2}' },
       { key: 'many', value: JSON.stringify(list) },
