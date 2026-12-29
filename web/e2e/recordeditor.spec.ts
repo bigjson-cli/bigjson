@@ -33,7 +33,7 @@ const sample = (name, texts) => ({
   content: { count: texts.length, recordBytes: 200, make: (index) => ({ text: texts[index], valid: true }) },
 });
 const texts = ['{"level":"error","n":12}', ...Array.from({ length: 99 }, (_, n) => '{"n":' + n + '}')];
-const server = new DemoServer({ samples: [sample('a.jsonl', texts), sample('b.jsonl', ['{"other":1}'])], sessions: [] });
+const server = new DemoServer({ samples: [sample('a.jsonl', texts), sample('b.jsonl', ['{"other":1}']), sample('c.jsonl', ['{"a":1,"b":2,"a":3}'])], sessions: [] });
 const backend = demoBackend(server);
 let transport;
 const connect = backend.connect.bind(backend);
@@ -154,6 +154,32 @@ test('a key gets a new name', async ({ page }) => {
   await expect(field).toHaveCount(0);
   await expect(rows(page).nth(2).locator('.code')).toContainText('"count": 12');
   await expect(page.locator('#viewport')).toBeFocused();
+});
+
+test('of two keys with one name the one of the line gets the new name', async ({ page }) => {
+  await openDemo(page);
+  await page
+    .getByRole('button', { name: /c\.jsonl/ })
+    .first()
+    .click();
+  await expect(first(page)).toContainText('"a":1');
+  // The whole name counts, on one line, too: the second one is picked there.
+  await first(page).locator(`[data-path='["a"]']`).nth(1).click();
+  await more(page).click();
+  await page.getByRole('menuitem', { name: 'Rename key…' }).click();
+  await page.getByRole('textbox', { name: 'New key' }).fill('c');
+  await page.keyboard.press('Enter');
+  await expect(first(page)).toContainText('{"a":1,"b":2,"c":3}');
+  // And the first one on a line of its own, now that `a` is there once.
+  await first(page).click({ position: { x: 2, y: 8 } });
+  await page.keyboard.press('ArrowRight');
+  await rows(page).nth(1).hover();
+  await more(page).click();
+  await page.getByRole('menuitem', { name: 'Rename key…' }).click();
+  await page.getByRole('textbox', { name: 'New key' }).fill('d');
+  await page.keyboard.press('Enter');
+  await expect(rows(page).nth(1).locator('.code')).toContainText('"d": 1');
+  await expect(rows(page).nth(3).locator('.code')).toContainText('"c": 3');
 });
 
 test('in a low window `Apply` and the cursor can be seen', async ({ page }) => {

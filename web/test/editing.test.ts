@@ -17,7 +17,7 @@ import type { RecordEditor } from '../src/recordeditor.ts';
 import { Session } from '../src/session.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as files from '../src/texts/files.ts';
-import { TestBackend, testClient, until } from './backend.ts';
+import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { closePages } from './panels-page.ts';
 import { fileOf, giveSizes } from './view.ts';
@@ -437,7 +437,7 @@ describe('a row that is drawn again keeps the field', () => {
     await page.other.ask('file.reload', { file: page.file });
     await until(() => page.session.place?.windows !== reloaded, 'the next view');
     await settle();
-    expect(page.input()).toBeNull();
+    expect([page.input(), page.notices.at(-1)]).toEqual([null, editing.draftLost]);
   });
 });
 
@@ -457,7 +457,7 @@ describe('a record that goes away', () => {
     const page = await show();
     await typed(page);
     await page.fromOther({ kind: 'delete', container: [], id: page.id(0) });
-    isGone(page);
+    isGone(page, editing.draftGone);
   });
 
   it('it was a new one, and all is discarded', async () => {
@@ -466,7 +466,7 @@ describe('a record that goes away', () => {
     await typed(page, 1);
     await page.other.ask('change.discard', { file: page.file });
     await settle();
-    isGone(page);
+    isGone(page, editing.draftGone);
   });
 
   it('it was a new one far away from the screen', async () => {
@@ -476,7 +476,7 @@ describe('a record that goes away', () => {
     await page.wheel(1_500);
     await page.other.ask('change.undo', { file: page.file });
     await settle();
-    isGone(page);
+    isGone(page, editing.draftGone);
   });
 
   it('a record of the file outlives a discard', async () => {
@@ -518,7 +518,42 @@ describe('a record that goes away', () => {
     await typed(page);
     await page.other.ask('file.close', { file: page.file });
     await settle();
-    expect([page.input(), page.notices]).toEqual([null, [editing.draftLost]]);
+    expect([page.input(), page.notices]).toEqual([null, [editing.draftGone]]);
+  });
+
+  it.each(['', 'the screen is far away', 'the connection is lost'])(
+    'the user opens another list %s',
+    async (how) => {
+      const page = await show();
+      await typed(page, 1);
+      if (how.includes('far')) await page.wheel(1_500);
+      if (how.includes('lost')) {
+        page.backend.lose();
+        await until(() => page.session.place?.windows === null, 'the end of the view');
+      }
+      page.session.zoomTo(['0', 'tags']);
+      await until(() => page.input() === null, 'the end of the field');
+      expect(page.notices.filter((notice) => notice?.includes('your text'))).toEqual([editing.draftLeft]);
+      expect(page.changes()).toEqual([]);
+    },
+  );
+
+  it.each(['delete', 'replace'] as const)('in a list whose record another tab does: %s', async (kind) => {
+    const page = await show(['{"items":[{"level":1},{"level":2}]}', '{"n":1}']);
+    const id = page.id(0);
+    page.session.zoomTo([id, 'items']);
+    await until(() => page.textOf(0) === '{"level":1}', 'the list');
+    await settle();
+    await typed(page);
+    await page.fromOther({
+      kind,
+      container: [],
+      id,
+      ...(kind === 'replace' && { text: '{"n":2}' }),
+    } as Change);
+    await until(() => page.input() === null, 'the end of the field');
+    expect(page.session.place?.path).toEqual([]);
+    expect(page.notices.filter((notice) => notice?.includes('your text'))).toEqual([editing.draftGone]);
   });
 
   it('another tab replaces the record, and the value is not there', async () => {
@@ -601,7 +636,8 @@ it('what is not a scalar opens the editor', async () => {
   const { editing: rows } = page;
   const line = page.line(0);
   for (const path of [[], ['user'], ['tags']]) rows.edit(line, path);
-  expect(opened.mock.calls).toEqual([[line], [line], [line]]);
+  const seen = { ...line, rev: 0 };
+  expect(opened.mock.calls).toEqual([[seen], [seen], [seen]]);
   page.viewport.focus();
   await page.key('ArrowDown');
   await page.key('Enter');
@@ -620,6 +656,63 @@ it('what is not a scalar opens the editor', async () => {
   await broken.key('ArrowDown');
   await broken.key('Enter');
   expect(raw).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'raw' }));
+});
+
+describe('of names that occur more than once', () => {
+  const DOUBLED = '{"a":1,"a":{"b":2,"b":3},"c":4,"a":5}';
+
+  it('the one that was clicked is renamed', async () => {
+    const page = await show([DOUBLED, '{"a":6}']);
+    const renamed = vi.spyOn(page.editor, 'rename');
+    page.viewport.focus();
+    await page.key('ArrowDown');
+    await page.key('ArrowRight', { shiftKey: true });
+    // The lines: the bracket, a, a with b, b and its bracket, c, a, the bracket, and the next record.
+    const rename = (row: number) => {
+      const line = page.line(row);
+      page.editing.rename(line, line.path);
+      return renamed.mock.lastCall?.[0].nth;
+    };
+    expect(page.line(2).path).toEqual(['a']);
+    expect([1, 2, 5, 6, 7].map(rename)).toEqual([1, 2, 2, undefined, 3]);
+    expect(renamed.mock.lastCall).toEqual([expect.objectContaining({ id: '0', rev: 0 }), ['a']]);
+    // A path cannot tell in which `a` this one is, so the record is edited.
+    const opened = vi.spyOn(page.editor, 'open');
+    renamed.mockClear();
+    page.editing.rename(page.line(3), ['a', 'b']);
+    expect([renamed.mock.calls.length, opened.mock.calls.length]).toEqual([0, 1]);
+    // One name that is there once.
+    page.editing.rename(page.line(9), ['a']);
+    expect(renamed.mock.lastCall?.[0].nth).toBeUndefined();
+    // The same of a record that is cut: the name can come once more where nobody sees it.
+    const { windows } = page.session.place ?? {};
+    const real = windows?.record.bind(windows);
+    vi.spyOn(windows as NonNullable<typeof windows>, 'record').mockImplementation((id) => {
+      const record = real?.(id) ?? null;
+      return record && { ...record, cut: true };
+    });
+    page.editing.rename(page.line(9), ['a']);
+    expect(renamed.mock.lastCall?.[0].nth).toBe(1);
+  });
+
+  it('and it is the one that has the new name then', async () => {
+    const page = await show([DOUBLED]);
+    page.viewport.focus();
+    await page.key('ArrowDown');
+    await page.key('ArrowRight', { shiftKey: true });
+    // As the field for the new name does it.
+    vi.spyOn(page.editor, 'rename').mockImplementation((line, path) => {
+      void page.session.changes.rename(line, path, 'new');
+    });
+    page.editing.rename(page.line(2), ['a']);
+    await settle();
+    const { text } = (await page.other.ask('record.get', {
+      file: page.file,
+      container: [],
+      record: '0',
+    })) as { text: string };
+    expect(text.trim()).toBe('{"a":1,"new":{"b":2,"b":3},"c":4,"a":5}');
+  });
 });
 
 it('a name that occurs twice', async () => {
@@ -697,6 +790,27 @@ describe('a long value', () => {
     page.backend.release();
     await settle();
     expect([page.input(), page.notices]).toEqual([null, ['no', editing.isDeleted]]);
+  });
+
+  it.each(['reload', 'save'])('another tab does a %s before its text is there', async (how) => {
+    const page = await show([`{"s":${textOf(10_000)},"n":1}`, '{"n":2}']);
+    if (how === 'save') await page.fromOther({ kind: 'delete', container: [], id: page.id(1) });
+    page.viewport.focus();
+    page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    page.editing.edit(page.line(0), ['s']);
+    page.backend.reply = () => undefined;
+    const windows = page.session.place?.windows;
+    if (how === 'save') await page.other.ask('save', { file: page.file });
+    else await page.other.ask('file.reload', { file: page.file });
+    await until(() => page.session.place?.windows !== windows, 'the end of the view');
+    await until(() => page.rows().length > 0 && Boolean(page.session.place?.windows), 'the next rows');
+    await settle();
+    // It is the text of a record of before, whose id can be that of another one now.
+    const asked = page.backend.requests('record.get')[0];
+    page.backend.push({ re: asked?.id, rev: 0, bytes: 10_000, valid: true, text: textOf(10_000) });
+    await settle();
+    expect(document.activeElement).toBe(page.viewport);
+    expect(page.input()).toBeNull();
   });
 
   it('behind the cut there is nothing to edit', async () => {
@@ -856,6 +970,25 @@ describe('a value that is gone is not added as a new one', () => {
     expect([page.changes(), page.notices]).toEqual([[], [editing.draftLost]]);
   });
 
+  it('and the answer is that the record is not there', async () => {
+    const page = await typed(false, null);
+    page.session.goTo({ fraction: 0.9 });
+    await settle();
+    page.field().focus();
+    page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await doOther(page, { kind: 'set', container: [], id: '0', path: ['m'], text: '5' });
+    $('query').focus();
+    await settle();
+    await page.other.ask('save', { file: page.file });
+    await settle();
+    page.backend.reply = ({ op }) => (op === 'record.get' ? failure('bad_id') : undefined);
+    const [asked] = page.backend.requests('record.get').slice(-1);
+    page.backend.push({ re: asked?.id, ...failure('bad_id') });
+    await settle();
+    // Of the file of now that says nothing.
+    expect([page.changes(), page.notices]).toEqual([[], [editing.draftLost]]);
+  });
+
   it('an answer that says nothing of it keeps the field, and the value is sent', async () => {
     const page = await typed(false, null);
     page.session.goTo({ fraction: 0.9 });
@@ -892,7 +1025,7 @@ it('the row of a new record goes after its field was opened on it', async () => 
   await page.twice(page.partOf(1, ['level']));
   page.backend.release();
   await settle();
-  expect([page.input(), page.notices]).toEqual([null, [editing.draftLost]]);
+  expect([page.input(), page.notices]).toEqual([null, [editing.draftGone]]);
   expect(document.activeElement).toBe(page.viewport);
 });
 

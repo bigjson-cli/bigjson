@@ -111,6 +111,9 @@ pub struct Hooks {
     pub step_gate: Option<Gate>,
     /// Called while a step is prepared, with what stops it.
     pub prepare: Option<Arc<Prepare>>,
+    /// The changes of a list are known, and nobody looks which of them rest before this gate is
+    /// open.
+    pub rests_gate: Option<Gate>,
     /// In the place of a request whose handler is not written yet. It goes with the last of
     /// them.
     pub stub: Option<Arc<Stub>>,

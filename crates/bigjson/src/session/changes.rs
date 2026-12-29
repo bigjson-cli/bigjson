@@ -39,13 +39,17 @@ const STOP_LOOK: Duration = Duration::from_millis(50);
 
 /// `change.add`.
 pub(super) async fn add(context: &Context, request: ChangeAdd) -> Result<(), Failure> {
-    let ChangeAdd { file: id, change } = request;
+    let ChangeAdd {
+        file: id,
+        change,
+        rev,
+    } = request;
     let _turn = context.tab.turn(Kind::Step).await;
     let app = Arc::clone(&context.app);
     // Asked now, before anything is read, and again when no other step can be made.
     let file = app.files.get(id)?;
     file.may_step()?;
-    has_seen(&app.files, &context.call, &file)?;
+    has_seen(&app.files, &context.call, &file, rev)?;
     // Held, so that it need not be opened again.
     let _track = match named(&change) {
         Some((container, record)) => {
@@ -59,7 +63,7 @@ pub(super) async fn add(context: &Context, request: ChangeAdd) -> Result<(), Fai
     };
     let (tab, call) = (Arc::clone(&context.tab), Arc::clone(&context.call));
     let make = move |file: &Arc<File>| {
-        has_seen(&app.files, &call, file)?;
+        has_seen(&app.files, &call, file, rev)?;
         match change {
             Change::Bulk { view, action } => {
                 let view = app.files.hub().view(&tab, view)?;
@@ -100,7 +104,7 @@ pub(super) async fn revert(context: &Context, request: ChangeRevert) -> Result<(
     let app = Arc::clone(&context.app);
     let call = Arc::clone(&context.call);
     let make = move |file: &Arc<File>| {
-        has_seen(&app.files, &call, file)?;
+        has_seen(&app.files, &call, file, request.rev)?;
         // One of an older state becomes 0, which no change has.
         let first = file.pending_now().first_rev;
         Ok(Step::Revert(request.seq.saturating_sub(first)))
@@ -163,14 +167,20 @@ pub(super) fn note_seen(files: &Files, tab: &Tab, call: &Call, file: FileId) {
 /// Whether the request is about this state of a file, and the state is still open. All others
 /// name records of an older state, or of none, and the same id can be another record by now.
 ///
+/// A view tells only what the page can know by now: its user may have chosen the record before the
+/// file was read again. So `rev` counts, too, when the page sends it: that of the answer in which it
+/// has seen the record. Each state begins above every number of the one before it, and the steps
+/// that were made since do not matter.
+///
 /// # Errors
 ///
 /// `not_open`.
-fn has_seen(files: &Files, call: &Call, file: &Arc<File>) -> Result<(), Failure> {
+fn has_seen(files: &Files, call: &Call, file: &Arc<File>, rev: Option<u64>) -> Result<(), Failure> {
     let is_open = files
         .get(file.id())
         .is_ok_and(|open| Arc::ptr_eq(&open, file));
-    let has_seen = is_open && call.has_seen(file);
+    let is_of_this = rev.is_none_or(|rev| rev >= file.pending_now().first_rev);
+    let has_seen = is_open && is_of_this && call.has_seen(file);
     has_seen
         .then_some(())
         .ok_or_else(|| not_open(NotOpen::List))
@@ -265,9 +275,10 @@ fn single_step(file: &File, change: Change, cancel: &Cancel) -> Result<Step, Fai
             id,
             path,
             to,
+            nth,
         } => {
             let path = value_path(&path);
-            (container, Some(id), NewChange::Rename { path, to })
+            (container, Some(id), NewChange::Rename { path, to, nth })
         }
         Change::Replace {
             container,
@@ -292,25 +303,36 @@ fn single_step(file: &File, change: Change, cancel: &Cancel) -> Result<Step, Fai
     })
 }
 
-/// `change.list`.
+/// `change.list`. Steps are held up only while the list is copied.
 pub(super) async fn list(context: &Context, request: ChangeList) -> Result<(), Failure> {
     let _turn = context.tab.turn(Kind::Step).await;
     let file = context.app.files.get(request.file)?;
+    let look = file.turn_of_looks().await;
     let own = file.turn_of_steps().await;
     let app = Arc::clone(&context.app);
-    let work = &context.app.work;
+    let (work, cancel) = (&context.app.work, context.call.cancel.clone());
     let answer = work.run(&work.records, move || {
-        let _own = own;
-        app.files.read_changes(request.file, |changes, now| {
-            listed(changes, now, request.before)
-        })
+        let _look = look;
+        let read = |changes: &Changes, now: &PendingNow| (changes.copy(), now.clone());
+        let (changes, now) = app.files.read_changes(request.file, read)?;
+        drop(own);
+        if let Some(gate) = &app.files.hooks().rests_gate {
+            gate.wait(&cancel);
+        }
+        listed(&changes, &now, request.before, &cancel)
     });
     context.answer(&answer.await??);
     Ok(())
 }
 
-/// The newest changes below `before` that fit into an answer.
-fn listed(changes: &Changes, now: &PendingNow, before: Option<u64>) -> ChangeListAnswer {
+/// The newest changes below `before` that fit into an answer. Blocks: which of them rest, the
+/// file can have to tell.
+fn listed(
+    changes: &Changes,
+    now: &PendingNow,
+    before: Option<u64>,
+    cancel: &Cancel,
+) -> Result<ChangeListAnswer, Failure> {
     let first = now.first_rev;
     let is_wanted = |entry: &Entry<'_>| before.is_none_or(|before| first + entry.seq < before);
     let all = changes.list().take_while(is_wanted).count();
@@ -321,13 +343,18 @@ fn listed(changes: &Changes, now: &PendingNow, before: Option<u64>) -> ChangeLis
     let mut entries = first_and_all_that_fit(newest, LIST_MAX_BYTES);
     let older = (all - entries.len()) as u64;
     entries.reverse();
-    ChangeListAnswer {
+    let numbers: Vec<u64> = entries.iter().map(|entry| entry.seq - first).collect();
+    let resting = changes.resting(&numbers, cancel)?;
+    for (entry, number) in entries.iter_mut().zip(numbers) {
+        entry.rests = resting.contains(&number);
+    }
+    Ok(ChangeListAnswer {
         changes: entries,
         older: (older > 0).then_some(older),
         rev: now.rev,
         undoable: now.is_undoable,
         redoable: now.is_redoable,
-    }
+    })
 }
 
 /// The first of these whatever it takes, and those behind it as long as all of them take at
@@ -420,6 +447,7 @@ fn shown(entry: &Entry<'_>, first: u64) -> ChangeEntry {
     };
     ChangeEntry {
         seq: first + entry.seq,
+        rests: false,
         what,
     }
 }
@@ -496,7 +524,7 @@ pub(super) async fn find(context: &Context, request: ContainerFind) -> Result<()
     let record = record_id(&request.record)?;
     let steps = value_path(&request.path);
     let Context { app, tab, call, .. } = context;
-    has_seen(&app.files, call, &app.files.get(request.file)?)?;
+    has_seen(&app.files, call, &app.files.get(request.file)?, request.rev)?;
     let (file, track) = context.track(request.file, request.container).await?;
     let _turn = tab.turn(Kind::Record).await;
     let work = &app.work;
@@ -509,7 +537,7 @@ pub(super) async fn find(context: &Context, request: ContainerFind) -> Result<()
     let found = found.await?.map_err(Failure::from);
     context.note_change(&file, &found);
     // The way leads to another list when the file was read again meanwhile.
-    has_seen(&app.files, call, &file)?;
+    has_seen(&app.files, call, &file, request.rev)?;
     let found = found?.ok_or(Error::ContainerGone)?;
     context.answer(&ContainerFindAnswer {
         container: shown_container(&found),

@@ -18,8 +18,8 @@ use bigjson_core::record::RecordId;
 
 use model::{Act, Chance, Child, Doing, How, Id, List, Model, Node, Not, State, Steps};
 use overlay_support::{
-    Opened, document, insert, item, key, lines, named, new_ones, now, records, rename, replace,
-    saved, seen, set, set_of,
+    Opened, document, insert, item, key, lines, named, new_ones, now, records, rename, rename_nth,
+    replace, saved, seen, set, set_of,
 };
 
 /// How everything looks to the model at one moment: each record of the file by its
@@ -37,6 +37,15 @@ struct Looks {
 /// how it looked in a value that was replaced.
 type Look = (Option<Mark>, Option<String>, Option<String>);
 
+/// What the random steps are most often about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum About {
+    /// Files and steps of every kind.
+    All,
+    /// Objects in which names occur more than once, and renames of one member and of all.
+    Names,
+}
+
 /// A random file, opened and as a model, with all its containers.
 struct Case {
     open: Opened,
@@ -47,8 +56,11 @@ struct Case {
 }
 
 impl Case {
-    fn new(chance: &mut Chance, is_document: bool) -> Self {
-        let text = model::file(chance, is_document);
+    fn new(chance: &mut Chance, is_document: bool, about: About) -> Self {
+        let text = match about {
+            About::All => model::file(chance, is_document),
+            About::Names => model::doubled(chance, is_document),
+        };
         let (open, file) = if is_document {
             (document(&text), Model::document(&text))
         } else {
@@ -447,6 +459,54 @@ fn random_bulk(chance: &mut Chance, now: &Model, list: List) -> Option<(Doing, N
     Some((Doing::Bulk(ids.clone(), act), Next::Bulk(ids, action)))
 }
 
+/// A rename of one of the members of an object with the same name, or of all of them. Now and
+/// then of one that is not there.
+fn random_rename(
+    chance: &mut Chance,
+    now: &Model,
+    list: List,
+) -> Option<(Option<Id>, bool, Doing, Next)> {
+    let (children, _) = now.list(list)?;
+    let of_file = |child: &&Child| child.state == State::There;
+    let all: Vec<&Child> = children.all.iter().filter(of_file).collect();
+    let child = (!all.is_empty()).then(|| *chance.of(&all))?;
+    let id = Id::File(child.start.expect("it is in the file"));
+    let is_record = children.is_object && chance.below(3) == 0;
+    let mut path = Vec::new();
+    if !is_record {
+        path = random_path(chance, &child.node, 3);
+        if !matches!(path.last(), Some(PathStep::Key(_))) {
+            path.push(key(chance.of(&["a", "b"])));
+        }
+    }
+    // How many have the name, for a path that leads somewhere.
+    let owner = path.split_last().and_then(|(last, way)| {
+        let mut way = way.iter();
+        let owner = way.try_fold(&child.node, |node, step| node.child(step))?;
+        Some((owner.children()?, last))
+    });
+    let same = owner.map_or(1, |(children, last)| {
+        let has = |child: &&Child| {
+            child.is_shown() && child.name().map(PathStep::Key).as_ref() == Some(last)
+        };
+        children.all.iter().filter(has).count()
+    });
+    let nth = match chance.below(40) {
+        0 => Some(0),
+        1 => Some(same as u64 + 1),
+        2..9 => None,
+        _ => Some(1 + chance.below(same) as u64),
+    };
+    let nth = nth.filter(|_| !is_record || chance.below(8) == 0);
+    let to = *chance.of(&["a", "b", "c", "d", "e", "f", "g"]);
+    let doing = Doing::Rename(path.clone(), to.to_owned(), nth);
+    let change = match nth {
+        Some(nth) => rename_nth(&path, to, nth),
+        None => rename(&path, to),
+    };
+    Some((Some(id), false, doing, Next::One(change)))
+}
+
 /// A random change of one record, which may not be there.
 fn random_change(
     chance: &mut Chance,
@@ -509,7 +569,7 @@ fn random_change(
             let is_member = list.is_none() || chance.below(2) == 0;
             let path = if is_member { Vec::new() } else { path(chance) };
             let to = *chance.of(&NAMES);
-            let doing = Doing::Rename(path.clone(), to.to_owned());
+            let doing = Doing::Rename(path.clone(), to.to_owned(), None);
             (doing, rename(&path, to))
         }
         6 => (Doing::Replace(compact(text)), replace(text)),
@@ -522,18 +582,30 @@ fn random_change(
 }
 
 /// Makes a random change on both sides and compares what they say.
-fn random_step(chance: &mut Chance, case: &mut Case, known: &mut Known, tally: &mut Tally) {
+fn random_step(
+    chance: &mut Chance,
+    case: &mut Case,
+    known: &mut Known,
+    (tally, about): (&mut Tally, About),
+) {
     let now = known.states[known.at].over(&case.file);
     let (list, place) = case.places[chance.below(case.places.len())].clone();
-    let bulk = if chance.below(5) < 2 {
+    let renamed = if about == About::Names && chance.below(5) < 3 {
+        random_rename(chance, &now, list)
+    } else {
+        None
+    };
+    let bulk = if renamed.is_none() && chance.below(5) < 2 {
         random_bulk(chance, &now, list)
     } else {
         None
     };
-    let (record, is_ghost, doing, next) = match bulk {
-        Some((doing, next)) => (None, false, doing, next),
-        None => random_change(chance, case, &now, list, known),
+    let (record, is_ghost, doing, next) = match (renamed, bulk) {
+        (Some(renamed), _) => renamed,
+        (_, Some((doing, next))) => (None, false, doing, next),
+        _ => random_change(chance, case, &now, list, known),
     };
+    let is_one = matches!(doing, Doing::Rename(_, _, Some(_)));
     let mut change = model::Change {
         which: None,
         seq: known.seq + 1,
@@ -586,6 +658,7 @@ fn random_step(chance: &mut Chance, case: &mut Case, known: &mut Known, tally: &
                 }
             }
             tally.count("made", !is_bulk);
+            tally.count("one renamed", is_one);
             tally.count("bulk", is_bulk);
             tally.count("nested bulk", is_bulk && list.is_some());
             let mut steps = known.states[known.at].clone();
@@ -612,9 +685,24 @@ fn random_step(chance: &mut Chance, case: &mut Case, known: &mut Known, tally: &
     }
 }
 
-fn random_steps(seed: u64, tally: &mut Tally) {
+/// The changes that are said to rest are those whose value or record is gone.
+fn check_resting(case: &Case, steps: &Steps, now: &Model, tally: &mut Tally) {
+    let all: Vec<u64> = steps.changes.iter().map(|change| change.seq).collect();
+    let resting = case.open.changes.resting(&all, &Cancel::new());
+    let mut resting: Vec<u64> = resting.expect("nothing stops it").into_iter().collect();
+    resting.sort_unstable();
+    assert_eq!(resting, steps.resting(now), "{:#?}", steps.changes);
+    for change in &steps.changes {
+        let is_bulk = matches!(change.doing, Doing::Bulk(..));
+        let is_marked = resting.contains(&change.seq);
+        tally.count("marked", is_marked && !is_bulk);
+        tally.count("marked bulk", is_marked && is_bulk);
+    }
+}
+
+fn random_steps(seed: u64, tally: &mut Tally, about: About) {
     let mut chance = Chance(seed);
-    let mut case = Case::new(&mut chance, seed.is_multiple_of(2));
+    let mut case = Case::new(&mut chance, seed.is_multiple_of(2), about);
     let mut known = Known {
         states: vec![Steps::default()],
         at: 0,
@@ -665,7 +753,7 @@ fn random_steps(seed: u64, tally: &mut Tally) {
                     known.push(Steps::default());
                 }
             }
-            _ => random_step(&mut chance, &mut case, &mut known, tally),
+            _ => random_step(&mut chance, &mut case, &mut known, (tally, about)),
         }
         let steps = &known.states[known.at];
         if is_loud {
@@ -674,6 +762,7 @@ fn random_steps(seed: u64, tally: &mut Tally) {
         let numbers: Vec<u64> = case.open.changes.list().map(|entry| entry.seq).collect();
         assert!(steps.changes.iter().map(|change| change.seq).eq(numbers));
         let now = steps.over(&case.file);
+        check_resting(&case, steps, &now, tally);
         let mut rests = case.file.clone();
         for change in &steps.changes {
             tally.count("resting", rests.make(change, How::Again).is_err());
@@ -704,24 +793,22 @@ const FOUND: [u64; 26] = [
     5_026_873, 5_030_422, 5_042_969, 5_046_012, 5_088_008, 5_096_101, 5_113_727,
 ];
 
-/// Each change stays with what it has changed, whatever goes and comes: a single one with its
-/// value, a bulk one with its records.
-#[test]
-fn random_steps_with_bulk_changes_do_what_a_model_does() {
-    const CASES: u64 = 1_000;
+/// Runs so many seeds from the first one on, or what the environment says, and gives what was
+/// done. `None` when there are too few of them to count.
+fn run(found: &[u64], cases: u64, about: About) -> Option<Tally> {
     let first = std::env::var("BIGJSON_TEST_SEED").ok();
     let count = std::env::var("BIGJSON_TEST_CASES").ok();
     let count = match (count, &first) {
         (Some(count), _) => count.parse().expect("a number"),
         (None, Some(_)) => 1,
-        (None, None) => CASES,
+        (None, None) => cases,
     };
     let first: u64 = first.map_or(1, |seed| seed.parse().expect("a number"));
     let mut tally = Tally::default();
-    let found = FOUND.iter().copied().filter(|_| count == CASES);
+    let found = found.iter().copied().filter(|_| count == cases);
     for seed in found.chain(first..first + count) {
         let one = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            random_steps(seed, &mut tally);
+            random_steps(seed, &mut tally, about);
         }));
         if let Err(fault) = one {
             eprintln!("seed {seed}: run it alone with BIGJSON_TEST_SEED={seed}");
@@ -729,21 +816,62 @@ fn random_steps_with_bulk_changes_do_what_a_model_does() {
         }
     }
     println!("{tally:?}");
-    if count < CASES {
-        return;
+    (count >= cases).then_some(tally)
+}
+
+impl Tally {
+    /// Each of these was there often enough.
+    fn has(&self, all: &[&str], least: usize) {
+        for what in all {
+            let count = self.0.get(what).copied().unwrap_or(0);
+            assert!(count > least, "{what}: only {count}");
+        }
     }
-    for what in [
+}
+
+/// Each change stays with what it has changed, whatever goes and comes: a single one with its
+/// value, a bulk one with its records.
+#[test]
+fn random_steps_with_bulk_changes_do_what_a_model_does() {
+    const CASES: u64 = 1_000;
+    let Some(tally) = run(&FOUND, CASES, About::All) else {
+        return;
+    };
+    let all = [
         "made",
         "refused",
         "same",
         "reverted",
         "resting",
+        "marked",
+        "marked bulk",
         "bulk",
         "nested bulk",
         "on top of a bulk change",
         "reverted bulk",
-    ] {
-        let count = tally.0.get(what).copied().unwrap_or(0);
-        assert!(count > CASES as usize / 20, "{what}: only {count}");
-    }
+    ];
+    tally.has(&all, CASES as usize / 20);
+}
+
+/// Of members with one name each is one of its own: a rename of one leaves the others alone, and
+/// stays with it.
+#[test]
+fn random_renames_among_doubled_names_do_what_a_model_does() {
+    const CASES: u64 = 1_000;
+    let Some(tally) = run(&[], CASES, About::Names) else {
+        return;
+    };
+    let all = [
+        "made",
+        "one renamed",
+        "refused",
+        "same",
+        "reverted",
+        "resting",
+        "marked",
+        "bulk",
+        "on top of a bulk change",
+        "reverted bulk",
+    ];
+    tally.has(&all, CASES as usize / 20);
 }

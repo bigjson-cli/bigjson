@@ -94,6 +94,14 @@ impl Bulk {
         self.set.count - self.set.inserted.len() as u64
     }
 
+    /// The numbers of the new records in its set.
+    pub fn new_ones(&self) -> impl Iterator<Item = u64> {
+        self.set.inserted.iter().filter_map(|id| match id {
+            RecordId::Inserted { sequence, .. } => Some(*sequence),
+            RecordId::File(_) => None,
+        })
+    }
+
     /// Whether a new record is in its set.
     pub fn has_new(&self, sequence: u64) -> bool {
         // They were sorted when it was made.
@@ -360,7 +368,7 @@ pub(super) fn text_with(text: &[u8], splices: &[Splice]) -> Vec<u8> {
 
 // -------------------------------------------------------------------------- the set
 
-fn has(matches: &Matches, position: u32) -> bool {
+pub(super) fn has(matches: &Matches, position: u32) -> bool {
     match matches {
         Matches::None => false,
         Matches::All(records) => position < *records,

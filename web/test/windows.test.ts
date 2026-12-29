@@ -1175,6 +1175,42 @@ describe('records of another change state', () => {
     expect(windows.next('0', -1)).toMatchObject({ id: 'start+2' });
   });
 
+  describe('what is above a record', () => {
+    it('at most so many, the nearest first', async () => {
+      const { windows } = await show();
+      expect(windows.above('30', 100)).toEqual({ ids: ['20', '10', '0'], isAll: true });
+      expect(windows.above('30', 3)).toEqual({ ids: ['20', '10', '0'], isAll: true });
+      expect(windows.above('30', 2)).toEqual({ ids: ['20', '10'], isAll: false });
+      expect(windows.above('0+1', 100)).toBeNull();
+      // Nobody has looked yet what else is above.
+      const { windows: far, backend } = await show({ count: 20, top: 500 });
+      backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+      const first = far.above('690', 100)?.ids.at(-1) ?? '';
+      expect(Number(first)).toBeGreaterThan(0);
+      expect(far.above('690', 100)?.isAll).toBe(false);
+    });
+    it('nothing is certain while the records of a new state are read', async () => {
+      const { list, backend, windows, text } = await show();
+      // The index has not come here yet.
+      list.rows = list.rows.map((row) => ({ ...row, number: null }));
+      windows.refresh(1, null);
+      list.rev = 1;
+      await until(() => windows.record('0')?.number === null, 'rows without numbers');
+      await until(() => windows.above('0', 100)?.isAll === true, 'the start');
+      backend.reply = (message) => {
+        if (message.op !== 'view.window') return undefined;
+        return message.dir === -1 ? 'hold' : list.answer(message);
+      };
+      list.insert(null, 'start+2');
+      windows.refresh(2, ['start+2']);
+      await until(() => windows.isOutdated === false, 'the rows of now');
+      expect(text('start+2')).toBeUndefined();
+      expect(windows.above('0', 100)).toEqual({ ids: [], isAll: false });
+      backend.release();
+      await until(() => windows.record('0') !== null && !windows.isOutdated, 'the rest');
+    });
+  });
+
   it('an answer of an older state is dropped', async () => {
     const { list, windows, asked, text, last } = await show({ count: 20 });
     list.rev = 4;
