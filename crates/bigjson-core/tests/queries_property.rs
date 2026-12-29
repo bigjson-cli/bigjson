@@ -62,7 +62,8 @@ fn is_the_same_everywhere(sample: &Sample) -> Result<(), TestCaseError> {
         format!("$.map(it => [it].filter({text})).flatMap(it => it)"),
         format!("$.map(it => [it].some({text}) ? it : [])"),
         format!("$.map(it => [it].every({text}) ? it : [])"),
-        format!("$.map(it => [it].find({text}) ?? [])"),
+        // Not `??`: the record that is found can be `null`.
+        format!("$.map(it => [it].find({text}) == undefined ? [] : it)"),
     ];
     let filter = condition(text).expect("it compiles");
     // A method looks at the compact JSON of the record.
@@ -88,7 +89,12 @@ fn is_the_same_everywhere(sample: &Sample) -> Result<(), TestCaseError> {
 
 #[test]
 fn the_fixed_conditions_say_the_same_everywhere() {
-    for sample in fixed_samples() {
+    let null = Sample {
+        condition: ". not in []".to_owned(),
+        record: "null".to_owned(),
+        expected: Some(true),
+    };
+    for sample in fixed_samples().into_iter().chain([null]) {
         is_the_same_everywhere(&sample).unwrap_or_else(|error| panic!("{error}"));
     }
 }
