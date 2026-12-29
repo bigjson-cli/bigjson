@@ -9,18 +9,26 @@ This folder says where bigjson stands against the targets of the design spec (se
 | `cargo xtask fuzz` | Runs each fuzz target for some minutes. Fails when one finds something | `fuzzing.md` |
 | `cargo bench` | Says why a number has moved. Its numbers are not written here | nothing |
 
-`measure`, `large` and `fuzz` are not built yet: packages b and f of phase 5 bring them, with their tables.
+[`part-one.md`](part-one.md) sums up what the tables say against each target and each acceptance point. It is written by hand.
 
 Their options (`--help` has all of them):
 
 | Option | Meaning |
 |---|---|
 | `--program <PATH>` | `measure`, `large`: the program to measure. Without it: the shipped one, and the command ends if that is not built |
-| `--size <SIZE>` | `measure`, `large`: the size of the test file, 10GB by default. `large --size 300MB` tries the command itself in about a minute |
+| `--size <SIZE>` | `measure`, `large`: the size of the test file, 10GB by default. `large --size 300MB` tries the command itself in about ten seconds |
 | `--only <WORD>` | `measure`, `fuzz`: a part of the rows, or one fuzz target |
+| `--minutes <N>` | `fuzz`: how long each fuzz target runs |
 | `--write <FILE.md>` | Where the table goes. Without it: to the terminal alone |
 
-`large` needs 25 GB of free disk for 10 GB, `measure` the size of its files. They lie below `target/`. Delete them afterwards.
+`large` needs 25 GB of free disk for 10 GB, `measure` the size of its files. They lie below `target/`. `large` deletes its own at the end; those of `measure` stay in `target/gen/measure`, for the next time: delete them afterwards.
+
+`fuzz` needs a toolchain and a tool of its own. It names the two lines that install them when they are not there:
+
+```sh
+rustup toolchain install nightly-2026-12-26 --profile minimal
+cargo install cargo-fuzz --version 0.13.2 --locked
+```
 
 ## The program to measure
 
