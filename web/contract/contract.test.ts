@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
+import type { DemoOptions } from '../src/demo/server.ts';
 import { suggestedName } from '../src/paths.ts';
 import type {
   ContainerIndexes,
@@ -395,9 +396,9 @@ describe('the demo server and the program', () => {
 /** The same on a pair of servers of its own: a session changes what is open for all. */
 async function pair<T>(
   ask: (tab: Tab) => Promise<T>,
-  { events, indexableFrom }: { events?: string; indexableFrom?: number } = {},
+  { events, options = {} }: { events?: string; options?: DemoOptions } = {},
 ): Promise<T> {
-  const own = [demo(indexableFrom === undefined ? {} : { indexableFrom }), await program(events)];
+  const own = [demo(options), await program(events)];
   try {
     // Both have the same files open, and a tab hears of nothing before its `hello`.
     const [ofDemo, ofProgram] = await Promise.all(
@@ -529,7 +530,10 @@ describe('sessions and indexes', () => {
     fields.length > 0 && fields.every(({ state }) => state === 'ready');
 
   /** On the one file here that is large enough for indexes on fields. */
-  async function onLargeEvents<T>(ask: (tab: Tab, file: FileId) => Promise<T>): Promise<T> {
+  async function onLargeEvents<T>(
+    ask: (tab: Tab, file: FileId) => Promise<T>,
+    options: DemoOptions = {},
+  ): Promise<T> {
     const folder = await mkdtemp(join(tmpdir(), 'bigjson-large-'));
     try {
       const events = paddedEvents(folder);
@@ -539,7 +543,7 @@ describe('sessions and indexes', () => {
         await tab.view(file, []);
         return ask(tab, file);
       };
-      return await pair(run, { events, indexableFrom: 1 });
+      return await pair(run, { events, options: { ...options, indexableFrom: 1 } });
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
@@ -676,25 +680,33 @@ describe('sessions and indexes', () => {
   });
 
   it('every refusal of a large file has the same words', async () => {
-    const refused = await onLargeEvents(async (tab, file) => {
-      const { id: view } = await tab.view(file, []);
-      const [first] = (await window(tab, view, { number: 1 }, 1, 1)).records;
-      const create = (fields: string[], container: ContainerPath = []) =>
-        refusalOf(tab.ask('index.create', { file, container, fields }));
-      // The program needs much longer for 300 MiB than for the next message.
-      const stopped = refusalOf(tab.ask('export', { view, format: 'jsonl' }));
-      await tab.ask('cancel', { target: tab.lastId() });
-      const refused = {
-        stopped: await stopped,
-        withoutSession: await create(['level']),
-        inside: await create(['id'], [first?.id ?? '', 'user']),
-      };
-      await tab.ask('session.create', { name: 'work', files: 'current' });
-      const many = Array.from({ length: 17 }, (_, n) => `f${n}`);
-      return { ...refused, noField: await create(['level ==']), tooMany: await create(many) };
-    });
+    const refused = await onLargeEvents(
+      async (tab, file) => {
+        const { id: view } = await tab.view(file, []);
+        const [first] = (await window(tab, view, { number: 1 }, 1, 1)).records;
+        const create = (fields: string[], container: ContainerPath = []) =>
+          refusalOf(tab.ask('index.create', { file, container, fields }));
+        // The program needs much longer for a query on 300 MiB than for the next two messages.
+        const query = '$.map(r => ({ a: r.msg, b: r.items, c: r.user }))';
+        const stopped = refusalOf(tab.ask('export', { view, format: 'jsonl', query }));
+        const target = tab.lastId();
+        const running = await refusalOf(tab.ask('session.create', { name: 'next', files: 'none' }));
+        await tab.ask('cancel', { target });
+        const refused = {
+          running,
+          stopped: await stopped,
+          withoutSession: await create(['level']),
+          inside: await create(['id'], [first?.id ?? '', 'user']),
+        };
+        await tab.ask('session.create', { name: 'work', files: 'current' });
+        const many = Array.from({ length: 17 }, (_, n) => `f${n}`);
+        return { ...refused, noField: await create(['level ==']), tooMany: await create(many) };
+        // The demo does not know that one of its exports runs: an option says it.
+      },
+      { exporting: true },
+    );
     expect(Object.values(refused).map((one) => one?.code)).toEqual([
-      ...['cancelled', 'no_session', 'index_refused', 'index_refused', 'index_refused'],
+      ...['busy', 'cancelled', 'no_session', 'index_refused', 'index_refused', 'index_refused'],
     ]);
   });
 });
