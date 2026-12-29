@@ -47,9 +47,12 @@ const LATER_ABOVE_BYTES: u64 = LONG_RECORD_ABOVE_BYTES / 2;
 /// longer one into that of a place. So the memory does not grow with the threads.
 const OWN_MEMORY_BYTES: u64 = MIB;
 
-/// A chunk whose records take more than this may have one that is long. Most chunks have 4 MiB
-/// and the rest of a record.
+/// A chunk whose records take more than this is taken for one with a long record. Most chunks
+/// have 4 MiB and the rest of a record: up to here the record in the middle is asked.
 const MARKED_ALONE_ABOVE_BYTES: u64 = CHUNK_BYTES + MIB;
+
+/// Of such a chunk a long record takes more than half, so it holds the middle.
+const _: () = assert!(LONG_RECORD_ABOVE_BYTES > MARKED_ALONE_ABOVE_BYTES / 2);
 
 /// How many records are asked for at once behind a walk that was given up.
 const RECORDS_AT_ONCE: usize = 1_024;
@@ -258,12 +261,33 @@ impl Work<'_> {
         };
         // No record of the chunk is longer than this.
         let most = Span::new(chunk.span.start, end.max(chunk.span.end)).len();
-        let _held = self.how().hold_for(if most > MARKED_ALONE_ABOVE_BYTES {
+        let has_long = most > MARKED_ALONE_ABOVE_BYTES
+            || (most > LONG_RECORD_ABOVE_BYTES
+                && self.is_long_around(chunk.span.start + most / 2)?);
+        let _held = self.how().hold_for(if has_long {
             most.min(TESTED_RECORD_MAX_BYTES)
         } else {
             0
         })?;
         changed.in_chunk(chunk, stop)
+    }
+
+    /// Whether the record that holds an offset is long, or the one behind it.
+    fn is_long_around(&self, offset: u64) -> Result<bool, Error> {
+        // The first one that starts there or behind, and the one before it.
+        let query = Query {
+            from: Place::Offset(offset),
+            direction: Direction::Backward,
+            count: 2,
+            inclusive: true,
+        };
+        let found = self.container.records(&query, self.desk.stop())?;
+        // One of them alone is given when it is so long that the answer ends with it.
+        let is_long = |record: &Record| {
+            let bytes = record.bytes();
+            bytes.is_none_or(|bytes| bytes > LONG_RECORD_ABOVE_BYTES)
+        };
+        Ok(found.records.iter().any(is_long))
     }
 
     /// The chunk, as soon as the container knows it, and its number if that is needed.

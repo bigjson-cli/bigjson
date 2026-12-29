@@ -810,6 +810,74 @@ fn the_last_line_of_a_file_can_be_long() {
     assert_eq!(*lock(&asked), [0, 1, 0]);
 }
 
+/// A record slightly above 4 MiB, in a chunk that is not much larger than others. In a document
+/// it need not be the last one.
+#[test]
+fn a_record_slightly_above_a_chunk_has_a_place_for_its_marks() {
+    let short = |count: usize| vec!["1234567"; count].join(",");
+    let slightly = |more: usize| format!("\"{}\"", "x".repeat((4 << 20) - 2 + more));
+    let of_lines = |text: String| -> Arc<dyn Container> {
+        Arc::new(Lines::new(
+            Arc::new(text.replace(',', "\n").into_bytes()),
+            0,
+            None,
+        ))
+    };
+    let of_items = |text: String| -> Arc<dyn Container> {
+        let text = format!("[{text}]").into_bytes();
+        Containers::new()
+            .document(Arc::new(text), 0)
+            .expect("it opens")
+    };
+    let long = slightly(9);
+    let first = [&long, &short(40)[..]].join(",");
+    let middle = [&short(20)[..], &long, &short(20)].join(",");
+    let last = [&short(40)[..], &long].join(",");
+    // Exactly 4 MiB is not long yet.
+    let border = [&short(20)[..], &slightly(0), &short(20)].join(",");
+    let ordinary = vec!["x".repeat(1_000); 4_500].join(",");
+    let quoted = vec![format!("\"{}\"", "x".repeat(1_000)); 4_500].join(",");
+    for (what, container, is_long) in [
+        ("lines, first", of_lines(first.clone()), true),
+        ("lines, middle", of_lines(middle.clone()), true),
+        ("lines, last", of_lines(last.clone()), true),
+        ("lines, border", of_lines(border.clone()), false),
+        ("lines, ordinary", of_lines(ordinary), false),
+        ("items, first", of_items(first), true),
+        ("items, middle", of_items(middle), true),
+        ("items, last", of_items(last), true),
+        ("items, border", of_items(border), false),
+        ("items, ordinary", of_items(quoted), false),
+    ] {
+        container.index(&Cancel::new()).expect("it reads");
+        let room = LongRecords::default();
+        let asked: Mutex<Vec<usize>> = Mutex::default();
+        let laid = Told {
+            laid: World::new(&container).act([Act::Set(0, text(1))]).laid,
+            told: |question| {
+                if question == Question::Marks {
+                    lock(&asked).push(room.taken());
+                }
+            },
+        };
+        let cancel = Cancel::new();
+        let desk = Desk::new(1, &cancel);
+        let work = Work {
+            container: &*container,
+            choice: Choice::Every,
+            maker: &Makes(1),
+            needs_number: false,
+            end: container.extent().span.end,
+            desk: &desk,
+            alone: &Mutex::new(()),
+            long: &room,
+            is_one_thread: true,
+        };
+        write_all(&work, Changed::of(&laid).as_ref());
+        assert_eq!(lock(&asked)[0], usize::from(is_long), "{what}");
+    }
+}
+
 /// Others have all places but one. A record that needs a larger one than in the file gives
 /// the first one back before it asks again.
 #[test]
@@ -935,6 +1003,10 @@ fn threads_that_wait_before_a_changed_record_have_no_place() {
         let maker = Watches {
             told: |_: &Candidate<'_>| {
                 count.fetch_add(1, Ordering::SeqCst);
+                // The first output fills the room of both, so both must have a chunk by then.
+                wait_for("both threads to have a chunk", || {
+                    count.load(Ordering::SeqCst) >= 2
+                });
             },
             output: 10 << 20,
         };
