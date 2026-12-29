@@ -373,6 +373,11 @@ impl Job {
         &*self.container
     }
 
+    /// The container without the [`Track`] around it, for somebody who must not keep that.
+    pub(super) fn shared_container(&self) -> Arc<dyn Container> {
+        Arc::clone(&self.container)
+    }
+
     pub(super) fn signal(&self) -> &Cancel {
         &self.cancel
     }

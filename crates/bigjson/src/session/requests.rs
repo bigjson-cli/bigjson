@@ -577,7 +577,11 @@ impl Context {
         // Everything that is opened here is also dropped here, without the lock
         // of the hub, when the request has ended meanwhile.
         let filter = match condition {
-            Some(condition) => Some(Filter::open(files, &track, condition, file.rev())?),
+            Some(condition) => {
+                // A step that comes before the answer is seen in the turn of the answer.
+                let moment = files.moment(&file, &track);
+                Some(Filter::open_at(files, &track, condition, moment)?)
+            }
             None => None,
         };
         let (view, is_wanted) = {
