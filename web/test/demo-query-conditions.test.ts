@@ -27,31 +27,38 @@ function searches(test: Test): boolean {
   });
 }
 
-it('a random condition says the same in the filter bar, in a step and in a method', () => {
-  const chance = new Chance(41);
-  const records = RECORDS.map((text, at) => ({ text, number: at + 1 }));
-  const kept = (query: string): string => write(records, { format: 'jsonl', query }).text;
-  const answers = new Set<string>();
-  let methods = 0;
-  for (let at = 0; at < 1_500; at++) {
-    const wanted = CONDITION_PARTS[at % CONDITION_PARTS.length] as string;
-    const asker = new Asker(chance, wanted, { place: 'record', names: [], record: RECORD });
-    const asked = asker.condition(RECORD, chance.whole(0, 3));
-    const text = conditionOf(asked);
-    const { test } = compile(text);
-    const matching = records.filter(({ text: raw, number }) =>
-      test({ state: 'valid', value: JSON.parse(raw), line: number, bytes: utf8Length(raw), raw }),
-    );
-    const lines = matching.map(({ number }) => `${number}\n`).join('');
-    answers.add(lines);
-    expect(kept(`$.filter(${text}).map(r => $line)`), text).toBe(lines);
-    if (searches(asked.test)) continue;
-    // No path of a condition begins with the name `zz`.
-    expect(kept(`$.flatMap(zz => [zz].filter(${text}).map(x => $line))`), text).toBe(lines);
-    expect(kept(`$.map(zz => [zz].some(${text}) ? $line : undefined)`), text).toBe(lines);
-    methods += 1;
-  }
-  // Not all of them say the same.
-  expect(answers.size).toBeGreaterThan(200);
-  expect(methods).toBeGreaterThan(1_000);
-}, 60_000);
+/** `BIGJSON_RANDOM=20` makes twenty times as many. */
+const TIMES = Number(process.env.BIGJSON_RANDOM ?? 1);
+
+it(
+  'a random condition says the same in the filter bar, in a step and in a method',
+  () => {
+    const chance = new Chance(41);
+    const records = RECORDS.map((text, at) => ({ text, number: at + 1 }));
+    const kept = (query: string): string => write(records, { format: 'jsonl', query }).text;
+    const answers = new Set<string>();
+    let methods = 0;
+    for (let at = 0; at < 1_500 * TIMES; at++) {
+      const wanted = CONDITION_PARTS[at % CONDITION_PARTS.length] as string;
+      const asker = new Asker(chance, wanted, { place: 'record', names: [], record: RECORD });
+      const asked = asker.condition(RECORD, chance.whole(0, 3));
+      const text = conditionOf(asked);
+      const { test } = compile(text);
+      const matching = records.filter(({ text: raw, number }) =>
+        test({ state: 'valid', value: JSON.parse(raw), line: number, bytes: utf8Length(raw), raw }),
+      );
+      const lines = matching.map(({ number }) => `${number}\n`).join('');
+      answers.add(lines);
+      expect(kept(`$.filter(${text}).map(r => $line)`), text).toBe(lines);
+      if (searches(asked.test)) continue;
+      // No path of a condition begins with the name `zz`.
+      expect(kept(`$.flatMap(zz => [zz].filter(${text}).map(x => $line))`), text).toBe(lines);
+      expect(kept(`$.map(zz => [zz].some(${text}) ? $line : undefined)`), text).toBe(lines);
+      methods += 1;
+    }
+    // Not all of them say the same.
+    expect(answers.size).toBeGreaterThan(200);
+    expect(methods).toBeGreaterThan(1_000);
+  },
+  60_000 * TIMES,
+);
