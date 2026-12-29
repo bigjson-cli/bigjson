@@ -676,7 +676,7 @@ fn open_all(
                 }
                 Err(failure) => not_opened(&path, kind, origin, failure, &mut failures),
             },
-            Step::Data => match open_input(kind, files, browser, pipe) {
+            Step::Data => match open_input(kind, files, browser, pipe, hooks) {
                 Ok(()) => {
                     is_any_open = true;
                     last = files.own_copy_if_open().or(last);
@@ -713,9 +713,19 @@ fn open_input(
     files: &Files,
     browser: &Browser,
     pipe: &PipeLinks,
+    hooks: &Hooks,
 ) -> Result<(), Failure> {
     let (place, notices) = (pipe.place.clone(), pipe.notices.clone());
-    let mut opening = pipe::follow(io::stdin(), kind, files, browser, place, notices)?;
+    // A test gives its own.
+    let given = hooks
+        .piped_input
+        .as_ref()
+        .and_then(testing::PipedInput::take);
+    let input: Box<dyn io::Read + Send> = match given {
+        Some(given) => Box::new(given),
+        None => Box::new(io::stdin()),
+    };
+    let mut opening = pipe::follow(input, kind, files, browser, place, notices)?;
     let wait = async { tokio::time::timeout(PIPE_START_WAIT, &mut opening).await };
     if let Ok(opened) = Handle::current().block_on(wait) {
         return opened.unwrap_or_else(|_| Err(work::internal()));

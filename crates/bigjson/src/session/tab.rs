@@ -17,7 +17,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::failure::Failure;
-use crate::files::{File, NotOpen, lock, not_open};
+use crate::files::{Asked, File, NotOpen, lock, not_open};
 use crate::protocol::{
     AnswerMessage, ChangesUpdated, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged,
     FileId, IndexState, RecordId, ServerEvent, ViewId,
@@ -61,6 +61,8 @@ pub(crate) struct Tab {
     load: watch::Sender<Load>,
     calls: Mutex<Calls>,
     asked: Mutex<Vec<(FileId, u64)>>,
+    /// Before the open files were to be closed for another session.
+    pub switch_asked: Asked,
     /// One for each [`Kind`].
     turns: [Arc<Semaphore>; 6],
 }
@@ -197,6 +199,7 @@ impl Tab {
             load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
             asked: Mutex::default(),
+            switch_asked: Asked::default(),
             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
         }
     }

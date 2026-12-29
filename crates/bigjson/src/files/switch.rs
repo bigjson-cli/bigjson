@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
@@ -44,6 +44,91 @@ const KEEPERS: usize = 8;
 pub(crate) struct Histories {
     pub filters: Vec<HistoryEntry>,
     pub queries: Vec<HistoryEntry>,
+}
+
+/// A set of the reasons to ask before the open files are closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Reasons(u8);
+
+impl Reasons {
+    const NONE: Self = Self(0);
+    const CHANGES: Self = Self(1);
+    const PIPED: Self = Self(2);
+    const UNSAVED: Self = Self(4);
+    const EXPORT: Self = Self(8);
+    const READING: Self = Self(16);
+    const ALL: Self = Self(31);
+    /// With these something is lost.
+    const LOSING: Self = Self(1 | 2);
+
+    fn has(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+/// What a tab was asked last before the open files were to be closed. `force` says yes to
+/// that.
+#[derive(Debug, Default)]
+pub(crate) struct Asked(Mutex<Option<Reasons>>);
+
+impl Asked {
+    /// What a request says yes to. One of a tab that was not asked says it to all.
+    fn yes(&self, force: bool) -> Reasons {
+        if force {
+            lock(&self.0).unwrap_or(Reasons::ALL)
+        } else {
+            Reasons::NONE
+        }
+    }
+
+    /// Asks, unless `yes` covers every reason. The question names all of them, in the order
+    /// of `reasons`, with `unsaved` behind those with which something is lost.
+    fn ask(
+        &self,
+        yes: Reasons,
+        reasons: Vec<(Reasons, Text)>,
+        unsaved: Option<&str>,
+    ) -> Result<(), Failure> {
+        let held = unsaved.map_or(Reasons::NONE, |_| Reasons::UNSAVED);
+        let held = (reasons.iter()).fold(held, |all, (reason, _)| Reasons(all.0 | reason.0));
+        if yes.has(held) {
+            return Ok(());
+        }
+        *lock(&self.0) = Some(held);
+        let mut texts: Vec<Text> = match unsaved {
+            // One sentence about both.
+            Some(unsaved) if reasons.len() == 1 => {
+                let both = reasons.into_iter();
+                both.map(|(_, reason)| and_unsaved(&reason, &sessions::LOSE_BOTH, unsaved))
+                    .collect()
+            }
+            _ => {
+                let losing = reasons.iter();
+                let losing = losing.filter(|(reason, _)| Reasons::LOSING.has(*reason));
+                let losing = losing.count();
+                let mut texts: Vec<Text> = reasons.into_iter().map(|(_, text)| text).collect();
+                if let Some(unsaved) = unsaved {
+                    texts.insert(losing, sessions::unsaved_switch(unsaved));
+                }
+                texts
+            }
+        };
+        let mut question = Failure::said(ErrorCode::Busy, texts.remove(0));
+        // A line for each, and none is changed.
+        for text in texts {
+            question.message.push('\n');
+            question.message.push_str(text.as_str());
+        }
+        Err(question)
+    }
+}
+
+/// The question about `reason` and about a session that cannot be written.
+fn and_unsaved(reason: &Text, question: &Text, unsaved: &str) -> Text {
+    // Without its own question.
+    let first = reason.as_str().split_once(". ");
+    let first = first.map_or(reason.as_str(), |(first, _)| first);
+    sessions::and_unsaved(first, question, unsaved)
 }
 
 /// The files of one session are closed, and those of the next are not open yet. Dropped,
@@ -78,45 +163,53 @@ impl Files {
         steps.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Why the user has to be asked before the open files are closed for another
-    /// session: `busy`. When the open session cannot be written either, it says that, too:
-    /// the user is asked once. Blocks.
-    pub(crate) fn reason_to_ask(&self) -> Option<Failure> {
-        let reason = self.reason_in(&self.hub())?;
-        Some(self.with_unsaved(reason, &sessions::LOSE_BOTH))
+    /// Whether the open files may be closed for another session. `force` says yes to what
+    /// `asked` says the tab was asked, and to nothing that has come up since then. Gives why
+    /// the open session cannot be written, when that was looked at. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `busy`, with every reason to ask, one in a line.
+    pub(crate) fn may_switch(&self, force: bool, asked: &Asked) -> Result<Option<String>, Failure> {
+        let yes = asked.yes(force);
+        if yes == Reasons::ALL {
+            return Ok(None);
+        }
+        // First, because it can wait for the disk.
+        let unsaved = self.unsaved();
+        let reasons = self.reasons_in(&self.hub());
+        asked.ask(yes, reasons, unsaved.as_deref())?;
+        Ok(unsaved)
     }
 
-    /// Asks about both when the open session cannot be written.
-    fn with_unsaved(&self, reason: Failure, question: &Text) -> Failure {
-        let Some(unsaved) = self.unsaved() else {
-            return reason;
-        };
-        // Without its own question.
-        let first = reason.message.split_once(". ");
-        let first = first.map_or(reason.message.as_str(), |(first, _)| first);
-        let both = sessions::and_unsaved(first, question, &unsaved);
-        Failure::said(reason.code, both)
+    /// What would be lost or cut off, apart from what cannot be written. Those with which
+    /// something is lost come first.
+    fn reasons_in(&self, hub: &Hub) -> Vec<(Reasons, Text)> {
+        let changes = super::pending::question_for(hub);
+        let export = hub.has_export().then(|| sessions::EXPORT_RUNNING.clone());
+        let reading = self.is_arriving(hub).then(|| sessions::INPUT_OPEN.clone());
+        let lost = self.is_piped_lost(hub);
+        let lost = lost.then(|| sessions::PIPED_IN_NO_SESSION.clone());
+        [
+            (Reasons::CHANGES, changes),
+            (Reasons::PIPED, lost),
+            (Reasons::EXPORT, export),
+            (Reasons::READING, reading),
+        ]
+        .into_iter()
+        .filter_map(|(reason, text)| Some((reason, text?)))
+        .collect()
     }
 
-    fn reason_in(&self, hub: &Hub) -> Option<Failure> {
-        let busy = |question: &Text| Some(Failure::said(ErrorCode::Busy, question.clone()));
-        if let Some(question) = super::pending::question_for(hub) {
-            return Some(Failure::said(ErrorCode::Busy, question));
-        }
-        if hub.has_export() {
-            return busy(&sessions::EXPORT_RUNNING);
-        }
-        if self.is_arriving(hub) {
-            return busy(&sessions::INPUT_OPEN);
-        }
+    /// Whether the end of the reading deletes what was piped in: no session has it.
+    fn is_piped_lost(&self, hub: &Hub) -> bool {
         let own = &self.shared.own_copy;
-        let path = own.needed()?;
+        let Some(path) = own.needed() else {
+            return false;
+        };
         let is_here = hub.file_at(path).is_some_and(|file| file.key().is_some());
         // It can also lie in the session that was open before.
-        if is_here || own.place.get().is_some_and(Place::is_kept) {
-            return None;
-        }
-        busy(&sessions::PIPED_IN_NO_SESSION)
+        !(is_here || own.place.get().is_some_and(Place::is_kept))
     }
 
     /// Whether standard input still comes, or cannot be shown yet.
@@ -128,33 +221,31 @@ impl Files {
     }
 
     /// Closes all files, lets the open session go, and opens the files of `next`, or
-    /// none. `answer` is called when they are open or missing, before the pages are told.
-    /// Blocks.
+    /// none. `force` and `asked` as in [`may_switch`](Self::may_switch). `answer` is called
+    /// when they are open or missing, before the pages are told. Blocks.
     ///
     /// # Errors
     ///
-    /// `busy`, unless `force` is set: something would be cut off or lost, also because the
-    /// open session cannot be written. Nothing has changed then.
+    /// `busy`: something would be cut off or lost, also because the open session cannot be
+    /// written, and no yes was said to it. Nothing has changed then.
     pub(crate) fn switch_to(
         &self,
         next: Option<&Arc<Current>>,
         force: bool,
+        asked: &Asked,
         answer: impl FnOnce(Option<OpenSession>),
     ) -> Result<(), Failure> {
         let _one = self.one_change();
+        let unsaved = self.may_switch(force, asked)?;
         if !force {
-            // First, because it can wait for the disk.
-            if let Some(reason) = self.reason_to_ask() {
-                return Err(reason);
-            }
-            self.save_to_leave()?;
+            // Once more: it can have become so meanwhile.
+            asked.ask(Reasons::NONE, Vec::new(), self.unsaved().as_deref())?;
         }
+        let yes = asked.yes(force);
         let (left, gone) = {
             let _alone = self.alone();
             let mut hub = self.hub();
-            if !force && let Some(reason) = self.reason_in(&hub) {
-                return Err(reason);
-            }
+            asked.ask(yes, self.reasons_in(&hub), unsaved.as_deref())?;
             let gone = hub.begin_switch()?;
             self.shared.access.open_copies(None);
             (lock(&self.shared.session).take(), gone)
@@ -279,8 +370,12 @@ impl Files {
     ) -> Result<(), Failure> {
         let _one = self.one_change();
         if !force && self.is_arriving(&self.hub()) {
-            let reason = Failure::said(ErrorCode::Busy, sessions::DATA_STILL_COMING.clone());
-            return Err(self.with_unsaved(reason, &sessions::GO_ON_AND_LOSE));
+            let coming = &sessions::DATA_STILL_COMING;
+            let question = self.unsaved().map_or_else(
+                || coming.clone(),
+                |unsaved| and_unsaved(coming, &sessions::GO_ON_AND_LOSE, &unsaved),
+            );
+            return Err(Failure::said(ErrorCode::Busy, question));
         }
         if !force {
             self.save_to_leave()?;
