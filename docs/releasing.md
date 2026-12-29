@@ -82,7 +82,7 @@ If every build ran to its limit of 90 minutes, it would be about $15.
 
 ### 8. Publish the first version by hand (10 minutes, and twice up to 15 of waiting)
 
-**From here on it cannot be taken back.** The files stay on GitHub for 7 days only.
+The files stay on GitHub for 7 days only. **What is published from point 3 on cannot be taken back.**
 
 1. On the page of the run, below **Artifacts**, download `packages`. Unpack it. It holds the folders `main` and `platforms`.
 2. Start the program from these files once, on your Mac, in that folder (with an Intel chip it is `darwin-x64`):

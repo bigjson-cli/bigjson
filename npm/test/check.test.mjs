@@ -673,9 +673,10 @@ test("a package that cannot be read is named", (t) => {
 		const dir = path.join(root, name);
 		mkdirSync(path.join(dir, "package"), { recursive: true });
 		writeFileSync(path.join(dir, "package", text === undefined ? "other" : "package.json"), text ?? "");
-		const packed = spawnSync("tar", ["-czf", `${name}.tgz`, "package"], { cwd: dir, encoding: "utf8" });
+		mkdirSync(path.join(dir, "packed"));
+		const packed = spawnSync("tar", ["-czf", `packed/${name}.tgz`, "package"], { cwd: dir, encoding: "utf8" });
 		assert.equal(packed.status, 0, packed.stderr);
-		const run = spawnSync(process.execPath, [script, "--packages", dir], { encoding: "utf8" });
+		const run = spawnSync(process.execPath, [script, "--packages", path.join(dir, "packed")], { encoding: "utf8" });
 		assert.equal(run.status, 1);
 		assert.match(run.stderr, pattern);
 	}
