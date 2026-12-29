@@ -3,6 +3,8 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator, Page, TestInfo } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
+import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import { expect, query as filter, filterBy, matches, openPage, test, zoomIntoOrders } from './page.ts';
 import { generate, runExport } from './program.ts';
@@ -160,9 +162,9 @@ async function copyAsFilter(page: Page, copies: () => Promise<string[]>): Promis
   return (await copies()).at(-1) ?? '';
 }
 
-const dialog = (page: Page): Locator => page.getByRole('dialog', { name: 'Export matching records' });
+const dialog = (page: Page): Locator => page.getByRole('dialog', { name: exportTexts.titleMatching });
 const field = (page: Page): Locator => dialog(page).getByRole('combobox', { name: 'Query' });
-const format = (page: Page): Locator => dialog(page).getByRole('combobox', { name: 'Format' });
+const format = (page: Page): Locator => dialog(page).getByRole('combobox', { name: exportTexts.formatLabel });
 const below = (page: Page): Locator => dialog(page).locator('.preview-status');
 
 async function openExport(page: Page): Promise<void> {
@@ -172,15 +174,17 @@ async function openExport(page: Page): Promise<void> {
 
 /** Waits until the preview is this text, to the last line break. */
 async function previews(page: Page, text: string): Promise<void> {
-  const preview = dialog(page).getByRole('region', { name: 'Preview' });
+  const preview = dialog(page).getByRole('region', { name: exportTexts.preview });
   await expect.poll(() => preview.textContent()).toBe(text);
 }
 
 /** Ends the dialog with `Export`. Gives what was written, and what the page says of it. */
 async function exportTo(page: Page, path: string): Promise<{ text: string; said: string }> {
-  await dialog(page).getByRole('textbox', { name: 'Write to' }).fill(path);
-  await dialog(page).getByRole('button', { name: 'Export', exact: true }).click();
-  const told = page.getByText(/^Exported \d/).filter({ hasText: path });
+  await dialog(page).getByRole('textbox', { name: exportTexts.writeTo }).fill(path);
+  await dialog(page).getByRole('button', { name: exportTexts.doExport, exact: true }).click();
+  const told = page
+    .getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`))
+    .filter({ hasText: path });
   await expect(told).toBeVisible();
   const said = (await told.textContent()) ?? '';
   return { text: readFileSync(path, 'utf8'), said };
@@ -203,7 +207,7 @@ test('a query starts from the stage', async ({ page, run }, testInfo) => {
   expect(text).toBe('{"service":"pay","level":"error"}\n'.repeat(found));
   expect(text).toBe(textOf(outputs));
   // No broken line is in the stage, so none is left out.
-  expect(said).toBe(`Exported ${grouped(found)} records to ${testInfo.outputPath('stage.jsonl')}`);
+  expect(said).toBe(exportTexts.exported(found) + exportTexts.exportedTo(testInfo.outputPath('stage.jsonl')));
 });
 
 test('the preview is that of the stage', async ({ page, run }, testInfo) => {
@@ -242,13 +246,15 @@ test('a rest has broken records that a query leaves out', async ({ page, run }, 
 
     await openExport(page);
     await field(page).fill(NUMBERED);
-    await expect(dialog(page)).toContainText(`${broken} broken records are left out`);
+    await expect(dialog(page)).toContainText(exportTexts.brokenLeftOut(broken));
     await previews(page, textOf(outputs.slice(0, SHOWN)));
     const path = testInfo.outputPath(`${name}.jsonl`);
     const { text, said } = await exportTo(page, path);
     expect(text).toBe(textOf(outputs));
     expect(said).toBe(
-      `Exported ${grouped(outputs.length)} records to ${path}, ${broken} broken records left out`,
+      exportTexts.exported(outputs.length) +
+        exportTexts.exportedTo(path) +
+        exportTexts.exportedBroken(broken),
     );
     return broken;
   };
@@ -325,7 +331,7 @@ test('every format starts from the stage', async ({ page, run }, testInfo) => {
   await openExport(page);
   await field(page).fill(NUMBERED);
   const download = page.waitForEvent('download');
-  await dialog(page).getByRole('button', { name: 'Download' }).click();
+  await dialog(page).getByRole('button', { name: common.download }).click();
   const path = testInfo.outputPath('download.jsonl');
   await (await download).saveAs(path);
   expect(readFileSync(path, 'utf8')).toBe(textOf(outputs));

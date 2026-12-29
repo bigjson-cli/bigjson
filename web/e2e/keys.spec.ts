@@ -1,7 +1,9 @@
 // Every shortcut of the shortcuts dialog does what the dialog says.
+
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import * as exportTexts from '../src/texts/export_dialog.ts';
 import {
   answered,
   applyTyped,
@@ -75,9 +77,9 @@ const top = (page: Page) => rows(page).first().locator('.num');
 test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   const files = [generate('events.jsonl', { records: 2_000 })];
   await openPage(page, await run({ files }));
-  const box = page.getByRole('dialog', { name: 'Export records' });
+  const box = page.getByRole('dialog', { name: exportTexts.title });
   const field = box.getByRole('combobox', { name: 'Query' });
-  const main = box.getByRole('button', { name: 'Export', exact: true });
+  const main = box.getByRole('button', { name: exportTexts.doExport, exact: true });
   await page.getByRole('button', { name: 'Export…' }).click();
   // Nothing while the button is off.
   await field.fill('$.map(r => x)');
@@ -87,10 +89,12 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   await field.fill('$.map(r => r.level)');
   await expect(main).toBeEnabled();
   const path = testInfo.outputPath('levels.jsonl');
-  await box.getByRole('textbox', { name: 'Write to' }).fill(path);
+  await box.getByRole('textbox', { name: exportTexts.writeTo }).fill(path);
   // From the field, where `Enter` alone is a new line.
   await field.press('ControlOrMeta+Enter');
-  await expect(page.getByText(/^Exported [\d,]+ records/)).toContainText(path);
+  await expect(
+    page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}[\\d,]+ records`)),
+  ).toContainText(path);
   await expect(box).toHaveCount(0);
   expect(readFileSync(path, 'utf8')).toMatch(/^("\w+"\n)+$/);
 

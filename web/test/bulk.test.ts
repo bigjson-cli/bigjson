@@ -15,6 +15,11 @@ import type {
 import { isQuery } from '../src/session.ts';
 import { labelOf } from '../src/stages.ts';
 import * as common from '../src/texts/common.ts';
+import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
+import * as pending from '../src/texts/pending.ts';
+import * as queries from '../src/texts/queries.ts';
+import * as saving from '../src/texts/saving.ts';
 import { failure, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -104,7 +109,7 @@ async function exporting(options: Options = {}) {
     preview: () => one<HTMLElement>('pre.preview'),
     below: () => one<HTMLElement>('.preview-status').textContent,
     fieldSays: () => one<HTMLElement>('.query-error:not([hidden])')?.textContent ?? null,
-    enabled: () => ['Export', 'Download'].map((name) => !button(name, dialog()).disabled),
+    enabled: () => [exportTexts.doExport, common.download].map((name) => !button(name, dialog()).disabled),
     previews: () =>
       backend.requests('export.preview').map(({ id: _, op: __, view: ___, ...fields }) => fields),
     path: () => dialog().querySelector('input.write-to') as HTMLInputElement,
@@ -135,8 +140,8 @@ it('the button waits for a match', async () => {
   const isOff = () => ($('bulk-edit') as HTMLButtonElement).disabled;
   expect($('bulk-edit').textContent).toBe('Export…');
   expect([isOff(), dialogs().length]).toEqual([false, 1]);
-  expect(dialog().getAttribute('aria-label')).toBe('Export matching records');
-  await click('Cancel');
+  expect(dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
+  await click(common.cancel);
   expect(dialogs()).toEqual([]);
   count({ matched: 0 });
   expect(isOff()).toBe(true);
@@ -149,14 +154,14 @@ it('the button waits for a match', async () => {
 
 it('the format changes the extension', async () => {
   const { path, choose, type, says, click, exports, dialog } = await exporting();
-  expect(says()).toContain('Where n >= 0');
+  expect(says()).toContain(`${exportTexts.whereFilter}n >= 0`);
   expect(path().value).toBe('/data/logs/events.filtered.jsonl');
   const formats = dialog().querySelectorAll('select.format option');
   expect([...formats].map(({ textContent }) => textContent)).toEqual([
-    'JSONL, one record per line',
-    'JSON array',
-    'CSV, a table with commas',
-    'TSV, a table with tabs',
+    exportTexts.jsonl,
+    exportTexts.json,
+    exportTexts.csv,
+    exportTexts.tsv,
   ]);
   choose('json');
   expect(path().value).toBe('/data/logs/events.filtered.json');
@@ -173,7 +178,7 @@ it('the format changes the extension', async () => {
   type('/data/matches.JSONL');
   choose('json');
   expect(path().value).toBe('/data/matches.json');
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(exports()).toEqual([{ format: 'json', path: '/data/matches.json' }]);
 });
 
@@ -187,7 +192,7 @@ it('the path starts as the name of the file', async () => {
   expect(await pathFor(lines('a.b.ndjson'))).toBe('/data/logs/a.b.filtered.jsonl');
   expect(await pathFor(lines('plain'))).toBe('/data/logs/plain.filtered.jsonl');
   const { session, click, path } = await exporting();
-  await click('Cancel');
+  await click(common.cancel);
   // A copy lies in a folder of the program, and has another name there. That is no place to write to.
   Object.assign(session.active?.info ?? {}, { name: 'dropped.json', path: '/internal/copies/1f/copy' });
   $('bulk-edit').click();
@@ -196,14 +201,14 @@ it('the path starts as the name of the file', async () => {
 
 it('the number is live', async () => {
   const { count, says } = await exporting({ isCounting: true });
-  expect(says()).toContain('5 records to export so far');
+  expect(says()).toContain(exportTexts.toExport(5) + exportTexts.soFar);
   count({ matched: 1_234 });
-  expect(says()).toContain('1,234 records to export so far');
+  expect(says()).toContain(exportTexts.toExport(1_234) + exportTexts.soFar);
   count({ matched: 1_300, cancelled: true });
-  expect(says()).toContain('1,300 records to export so far');
+  expect(says()).toContain(exportTexts.toExport(1_300) + exportTexts.soFar);
   count({ matched: 1, done: true, share: 1 });
-  expect(says()).toContain('1 record to export');
-  expect(says()).not.toContain('so far');
+  expect(says()).toContain(exportTexts.toExport(1));
+  expect(says()).not.toContain(exportTexts.soFar);
 });
 
 it('broken records are told before', async () => {
@@ -213,9 +218,9 @@ it('broken records are told before', async () => {
   choose('json');
   expect(says()).toMatch(/Broken records are left out/);
   count({ matched: 9, broken: 2, done: true });
-  expect(says()).toContain('2 broken records are left out');
+  expect(says()).toContain(exportTexts.brokenLeftOut(2));
   count({ matched: 9, broken: 1, done: true });
-  expect(says()).toContain('1 broken record is left out');
+  expect(says()).toContain(exportTexts.brokenLeftOut(1));
   count({ matched: 9, done: true });
   expect(says()).not.toContain('left out');
 });
@@ -223,22 +228,22 @@ it('broken records are told before', async () => {
 it('an existing file asks', async () => {
   const { click, type, dialogs, names, exports, toast } = await exporting();
   type('/data/matches.jsonl');
-  await click('Export');
-  expect(toast()).toBe('Exported 20 records to /data/matches.jsonl');
+  await click(exportTexts.doExport);
+  expect(toast()).toBe(exportTexts.exported(20) + exportTexts.exportedTo('/data/matches.jsonl'));
   const again = async () => {
     $('bulk-edit').click();
     type('/data/matches.jsonl');
-    await click('Export');
+    await click(exportTexts.doExport);
     const question = dialogs()[1] as HTMLElement;
-    expect(question.querySelector('.dialog-body')?.textContent).toBe('matches.jsonl exists. Replace it?');
-    expect(names(question)).toEqual(['Cancel', 'Replace']);
+    expect(question.querySelector('.dialog-body')?.textContent).toBe(exportTexts.exists('matches.jsonl'));
+    expect(names(question)).toEqual([common.cancel, pending.replace]);
     return question;
   };
-  await click('Cancel', await again());
+  await click(common.cancel, await again());
   expect(dialogs()).toHaveLength(1); // to choose another name
   expect(exports()).toHaveLength(2);
-  await click('Cancel');
-  await click('Replace', await again());
+  await click(common.cancel);
+  await click(pending.replace, await again());
   await until(() => dialogs().length === 0, 'the end');
   expect(exports().at(-1)).toEqual({ format: 'jsonl', path: '/data/matches.jsonl', overwrite: true });
 });
@@ -246,13 +251,13 @@ it('an existing file asks', async () => {
 it('the open file is never replaced', async () => {
   const { click, type, dialogs, error, backend } = await exporting();
   type(`${DIR}events.jsonl`);
-  await click('Export');
-  expect(error()).toContain('is open here. Choose another name.');
+  await click(exportTexts.doExport);
+  expect(error()).toContain(saving.targetIsOpen(''));
   expect(dialogs()).toHaveLength(1);
   // Also when the server asks.
   backend.reply = ({ op }) => (op === 'export' ? failure('exists', 'events.jsonl exists') : undefined);
-  await click('Export');
-  expect(error()).toBe('events.jsonl is open here. Choose another name.');
+  await click(exportTexts.doExport);
+  expect(error()).toBe(saving.targetIsOpen('events.jsonl'));
   expect(dialogs()).toHaveLength(1);
 });
 
@@ -261,9 +266,11 @@ it('the result is told after the dialog has closed', async () => {
   backend.reply = ({ op }) =>
     op === 'export' ? { records: 1_234, skipped: 3, failed: 0, path: '/real/a.json' } : undefined;
   choose('json');
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(dialogs()).toEqual([]);
-  expect(toast()).toBe('Exported 1,234 records to /real/a.json, 3 broken records left out');
+  expect(toast()).toBe(
+    exportTexts.exported(1_234) + exportTexts.exportedTo('/real/a.json') + exportTexts.exportedBroken(3),
+  );
 });
 
 it('an export can be stopped', async () => {
@@ -272,25 +279,26 @@ it('an export can be stopped', async () => {
   const ends = [
     [cancelled, null],
     // It was done before the server read the `cancel`.
-    [written, 'Exported 20 records to /data/a.jsonl before it was stopped'],
+    [written, exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped],
   ] as const;
-  for (const stop of ['Cancel', 'Close', 'Escape']) {
+  for (const stop of [common.cancel, 'Close', 'Escape']) {
     for (const [end, told] of ends) {
       const { backend, click, dialogs, dialog, says, path, toast } = await exporting();
       backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
-      expect(says()).not.toContain('Exporting…');
-      await click('Export');
-      expect(says()).toContain('Exporting…');
+      expect(says()).not.toContain(exportTexts.exporting);
+      await click(exportTexts.doExport);
+      expect(says()).toContain(exportTexts.exporting);
       expect(path().disabled).toBe(true);
-      for (const name of ['Export', 'Download']) expect(button(name, dialog()).disabled).toBe(true);
+      for (const name of [exportTexts.doExport, common.download])
+        expect(button(name, dialog()).disabled).toBe(true);
       const [request] = backend.requests('export');
       if (stop === 'Escape') press('Escape', dialog());
       else await click(stop);
       await settle();
       expect(backend.requests('cancel').map(({ target }) => target)).toEqual([request?.id]);
       // Until the server says how it ended, "Cancel" leaves the dialog there.
-      expect([stop, dialogs().length, toast()]).toEqual([stop, stop === 'Cancel' ? 1 : 0, null]);
-      if (stop === 'Cancel') expect(says()).toContain('Stopping…');
+      expect([stop, dialogs().length, toast()]).toEqual([stop, stop === common.cancel ? 1 : 0, null]);
+      if (stop === common.cancel) expect(says()).toContain(exportTexts.stopping);
       backend.push({ ...end, re: request?.id });
       await settle();
       expect([stop, dialogs().length, toast()]).toEqual([stop, 0, told]);
@@ -303,30 +311,30 @@ it('an error stays in the dialog', async () => {
   const { backend, click, error, dialogs, path, type, says, query } = await exporting();
   for (const code of ['no_space', 'write_failed', 'outside_root'] satisfies ErrorCode[]) {
     backend.reply = ({ op }) => (op === 'export' ? failure(code, `${code} <b>here</b>`) : undefined);
-    await click('Export');
+    await click(exportTexts.doExport);
     expect(error()).toBe(`${code} <b>here</b>`);
     expect(dialogs()).toHaveLength(1);
     expect(path().disabled).toBe(false);
-    expect(says()).not.toContain('Exporting…');
+    expect(says()).not.toContain(exportTexts.exporting);
   }
   type('/other.jsonl');
   expect(error()).toBeNull();
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(error()).not.toBeNull();
   query('$.map(r => r)'); // what is to be written is another thing now
   expect(error()).toBeNull();
   type('  ');
-  expect(button('Export', dialogs()[0]).disabled).toBe(true);
-  expect(button('Download', dialogs()[0]).disabled).toBe(false);
+  expect(button(exportTexts.doExport, dialogs()[0]).disabled).toBe(true);
+  expect(button(common.download, dialogs()[0]).disabled).toBe(false);
 });
 
 it('a refusal of the program is shown', async () => {
   const { backend, click, error } = await exporting();
   const refusal = 'This version of bigjson cannot do this yet.';
   backend.reply = ({ op }) => (op === 'export' ? failure('internal', refusal) : undefined);
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(error()).toBe(refusal);
-  await click('Download');
+  await click(common.download);
   expect(error()).toBe(refusal);
 });
 
@@ -334,17 +342,17 @@ it('a failed download shows no path', async () => {
   const { backend, click, error } = await exporting();
   const path = '/internal/downloads/6b1f';
   const answers: [ErrorCode, string, string][] = [
-    ['no_space', `There is not enough space for ${path}`, 'There is not enough space for the download.'],
-    ['write_failed', `${path} cannot be written: full`, 'The download cannot be written.'],
-    ['exists', `${path} exists`, 'The download cannot be written.'],
-    ['outside_root', `${path} is outside`, 'The download cannot be written.'],
-    ['write_failed', 'C:\\downloads\\6b1f is gone', 'The download cannot be written.'],
+    ['no_space', `There is not enough space for ${path}`, exportTexts.noSpaceDownload],
+    ['write_failed', `${path} cannot be written: full`, exportTexts.notWritten],
+    ['exists', `${path} exists`, exportTexts.notWritten],
+    ['outside_root', `${path} is outside`, exportTexts.notWritten],
+    ['write_failed', 'C:\\downloads\\6b1f is gone', exportTexts.notWritten],
     // The program names no path, and says what to do.
     ['write_failed', '8 downloads are waiting already.', '8 downloads are waiting already.'],
   ];
   for (const [code, message, shown] of answers) {
     backend.reply = ({ op }) => (op === 'export' ? failure(code, message) : undefined);
-    await click('Download');
+    await click(common.download);
     expect(error()).toBe(shown);
   }
 });
@@ -354,13 +362,13 @@ it('read only offers a download', async () => {
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   expect(session.readOnly).toBe(true);
   expect(dialog().querySelector('input.write-to')).toBeNull();
-  expect(says()).not.toContain('Write to');
-  expect(names(dialog())).toEqual(['Cancel', 'Download']);
-  await click('Download');
+  expect(says()).not.toContain(exportTexts.writeTo);
+  expect(names(dialog())).toEqual([common.cancel, common.download]);
+  await click(common.download);
   expect(exports()).toEqual([{ format: 'jsonl' }]);
   closePages();
   const other = await exporting();
-  expect(other.names(other.dialog())).toEqual(['Cancel', 'Download', 'Export']);
+  expect(other.names(other.dialog())).toEqual([common.cancel, common.download, exportTexts.doExport]);
 });
 
 it('a download is a link', async () => {
@@ -372,18 +380,18 @@ it('a download is a link', async () => {
   backend.reply = ({ op }) =>
     op === 'export' ? { records: 1, skipped: 1, failed: 0, download: 'a/b?c' } : undefined;
   choose('json');
-  await click('Download');
+  await click(common.download);
   expect(exports()).toEqual([{ format: 'json' }]);
   expect(clicked).toEqual([['/download/a%2Fb%3Fc', true]]);
   expect(document.querySelector('a[download]')).toBeNull();
   expect(dialogs()).toEqual([]);
-  expect(toast()).toBe('Exported 1 record, 1 broken record left out');
+  expect(toast()).toBe(exportTexts.exported(1) + exportTexts.exportedBroken(1));
 });
 
 it('the dialog goes with its filter', async () => {
   const { session, dialogs, backend, click } = await exporting();
   backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
-  await click('Export');
+  await click(exportTexts.doExport);
   await session.setFilter('n > 3'); // by another part of the page
   expect(dialogs()).toEqual([]);
   expect(backend.count('cancel')).toBe(1);
@@ -396,13 +404,13 @@ it('the dialog goes with its filter', async () => {
 it('the question goes with its dialog', async () => {
   const { session, click, type, dialogs, exports, backend } = await exporting();
   type('/data/matches.jsonl');
-  await click('Export');
+  await click(exportTexts.doExport);
   const ask = async () => {
     $('bulk-edit').click();
     type('/data/matches.jsonl');
-    await click('Export');
+    await click(exportTexts.doExport);
     expect(dialogs()).toHaveLength(2);
-    return button('Replace', dialogs()[1]);
+    return button(pending.replace, dialogs()[1]);
   };
   // Another filter, and the same one in a view that was opened again.
   for (const change of [() => session.setFilter('n > 3'), () => session.reload(session.files[0] as never)]) {
@@ -438,7 +446,7 @@ it('nothing is written for another view', async () => {
   type('/data/a.jsonl');
   // The view is another one, and nobody has said so yet.
   Object.assign(session.place ?? {}, { windows: null });
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(exports()).toEqual([]);
   expect(dialogs()).toEqual([]);
 });
@@ -448,7 +456,7 @@ it('the focus is where the work begins', async () => {
   expect(document.activeElement).toBe(path());
   closePages();
   const { dialog } = await exporting({ isReadOnly: true });
-  expect(document.activeElement).toBe(button('Download', dialog()));
+  expect(document.activeElement).toBe(button(common.download, dialog()));
 });
 
 describe('the end of a stopped export', () => {
@@ -467,12 +475,12 @@ describe('the end of a stopped export', () => {
       });
     });
     const link = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    await click(isDownload ? 'Download' : 'Export');
+    await click(isDownload ? common.download : exportTexts.doExport);
     expect(signal?.aborted).toBe(false);
-    await click('Cancel');
+    await click(common.cancel);
     expect(signal?.aborted).toBe(true);
     // Nobody knows yet whether the file is there.
-    expect(says()).toContain('Stopping…');
+    expect(says()).toContain(exportTexts.stopping);
     for (const one of dialog().querySelectorAll<HTMLButtonElement>('footer button')) {
       expect(one.disabled).toBe(true);
     }
@@ -496,7 +504,9 @@ describe('the end of a stopped export', () => {
     end({ records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' });
     await settle();
     expect(dialogs()).toEqual([]);
-    expect(toast()).toBe('Exported 20 records to /data/a.jsonl before it was stopped');
+    expect(toast()).toBe(
+      exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
+    );
   });
 
   it('also when the dialog has gone already', async () => {
@@ -505,7 +515,9 @@ describe('the end of a stopped export', () => {
     expect(dialogs()).toEqual([]);
     end({ records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' });
     await settle();
-    expect(toast()).toBe('Exported 20 records to /data/a.jsonl before it was stopped');
+    expect(toast()).toBe(
+      exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
+    );
   });
 
   it('a download that was stopped is not fetched', async () => {
@@ -524,15 +536,19 @@ it('every list can be exported', async () => {
     ...[...dialog.querySelectorAll('p.where-line')].map(({ textContent }) => textContent),
   ];
   const all = await exporting({ filter: '' });
-  expect([isOff(), ...top(all.dialog())]).toEqual([false, 'Export records', 'All records']);
+  expect([isOff(), ...top(all.dialog())]).toEqual([false, exportTexts.title, filterBar.allRecords]);
   expect(all.path().value).toBe('/data/logs/events.export.jsonl');
-  expect(all.says()).toContain('20 records to export');
-  expect(all.says()).not.toContain('so far');
+  expect(all.says()).toContain(exportTexts.toExport(20));
+  expect(all.says()).not.toContain(exportTexts.soFar);
   closePages();
 
   const some = await exporting();
-  expect([isOff(), ...top(some.dialog())]).toEqual([false, 'Export matching records', 'Where n >= 0']);
-  await some.click('Cancel');
+  expect([isOff(), ...top(some.dialog())]).toEqual([
+    false,
+    exportTexts.titleMatching,
+    `${exportTexts.whereFilter}n >= 0`,
+  ]);
+  await some.click(common.cancel);
   await some.session.setFilter('n > 999');
   await until(() => some.session.place?.count?.done === true, 'the count of none');
   expect(isOff()).toBe(true);
@@ -545,14 +561,14 @@ it('every list can be exported', async () => {
 it('a stage is a filtered list', async () => {
   const { session, backend, dialog, click, says, path } = await exporting();
   noteChains(backend);
-  await click('Cancel');
+  await click(common.cancel);
   await putOnStage(session, [{ id: 1, name: 'some', text: 'n > 3' }], 1);
   await session.setFilter('');
   await until(() => session.place?.count?.done === true, 'the count of the stage');
   $('bulk-edit').click();
-  expect(dialog().getAttribute('aria-label')).toBe('Export matching records');
+  expect(dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
   expect(path().value).toBe('/data/logs/events.filtered.jsonl');
-  expect(says()).toContain(`${session.place?.count?.matched} records to export`);
+  expect(says()).toContain(exportTexts.toExport(session.place?.count?.matched ?? 0));
   expect(dialog().querySelectorAll('p.where-line:not(.stage-line)')).toHaveLength(0);
 });
 
@@ -604,14 +620,14 @@ it('a query is sent with its settings', async () => {
   const { query, choose, missing, check, click, exports, says, path } = page;
   query(MAP);
   await settle();
-  expect(says()).toContain('20 records go into the query');
+  expect(says()).toContain(exportTexts.goesIntoQuery(20));
   choose('csv');
   missing('null');
   check('as-they-are');
   check('excel');
   await settle();
   const to = path().value;
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(exports()).toEqual([
     { format: 'csv', query: MAP, missing: { value: 'null' }, guard: false, excel: true, path: to },
   ]);
@@ -624,7 +640,7 @@ it('a query is sent with its settings', async () => {
   choose('jsonl');
   query('  // only a comment');
   await settle();
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(exports().at(-1)).toEqual({ format: 'jsonl', path: '/data/logs/events.filtered.jsonl' });
 });
 
@@ -656,11 +672,9 @@ it('a table shows its switches', async () => {
     query(MAP);
     expect([format, ...state()]).toEqual([format, ...withQuery]);
   }
-  expect(one('.switches').textContent).toContain('Write texts as they are');
-  expect(one('.switches').textContent).toContain(
-    'Texts that begin with = + - @ can run as formulas in a spreadsheet',
-  );
-  expect(one('.switches').textContent).toContain('For Excel');
+  expect(one('.switches').textContent).toContain(exportTexts.asTheyAre);
+  expect(one('.switches').textContent).toContain(exportTexts.guardNote);
+  expect(one('.switches').textContent).toContain(exportTexts.forExcel);
   check('excel');
 });
 
@@ -673,7 +687,7 @@ it('the value must be JSON', async () => {
   missing('value');
   expect(input().hidden).toBe(false);
   const note = () => one<HTMLElement>('.not-json');
-  expect(note().textContent).toBe('The value must be JSON: text needs double quotes');
+  expect(note().textContent).toBe(exportTexts.notJson);
   // Empty: there is nothing to say yet.
   expect([enabled(), note().hidden]).toEqual([[false, false], true]);
   value('abc');
@@ -686,7 +700,7 @@ it('the value must be JSON', async () => {
   expect(isStale()).toBe(true);
   value('"abc"');
   expect(isStale()).toBe(false);
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(exports()[0]?.missing).toEqual({ value: '"abc"' });
 });
 
@@ -699,7 +713,7 @@ it('the preview follows the typing', async () => {
     .split('\n')
     .map((line) => JSON.parse(line).n);
   expect(lineNumbers).toEqual(Array.from({ length: 20 }, (_, n) => n));
-  expect(below()).toBe('The first 20 outputs of 20 records');
+  expect(below()).toBe(exportTexts.previewFirst(20, 20));
   useClock();
   for (const text of ['$', '$.', '$.m', '$.map(r => r', '$.map(r => r.n)']) {
     query(text);
@@ -755,7 +769,7 @@ it('no preview is asked for before the query is known, or while an export runs',
   query('$.map(r => r.n + 1)');
   await pass(1_000);
   const running = backend.requests('export.preview').at(-1)?.id;
-  button('Export', dialogs()[0]).click();
+  button(exportTexts.doExport, dialogs()[0]).click();
   await pass(1_000);
   expect(backend.requests('cancel').map(({ target }) => target)).toEqual([running]);
   expect(previews()).toHaveLength(before + 2);
@@ -803,17 +817,17 @@ it('the preview says what it saw', async () => {
     return below();
   };
   await pass(300);
-  expect(below()).toBe('The first 20 outputs of 34 records');
-  expect(await after(shown({ end: 'all', outputs: 7, looked: 7 }))).toBe('All 7 outputs of 7 records');
-  expect(await after(shown({ outputs: 1, looked: 1 }))).toBe('The first 1 output of 1 record');
-  expect(await after(shown({ outputs: 0, looked: 1_000, text: '' }))).toBe(
-    'None of the first 1,000 records gives an output',
-  );
+  expect(below()).toBe(exportTexts.previewFirst(34, 20));
+  expect(await after(shown({ end: 'all', outputs: 7, looked: 7 }))).toBe(exportTexts.previewAll(7, 7));
+  expect(await after(shown({ outputs: 1, looked: 1 }))).toBe(exportTexts.previewFirst(1, 1));
+  expect(await after(shown({ outputs: 0, looked: 1_000, text: '' }))).toBe(exportTexts.previewNone(1_000));
   expect(await after(shown({ skipped: 3, failed: 1 }))).toBe(
-    'The first 20 outputs of 34 records · 3 broken left out · 1 not finished',
+    [exportTexts.previewFirst(34, 20), exportTexts.previewBroken(3), exportTexts.previewNotFinished(1)].join(
+      '',
+    ),
   );
   const looking = shown({ end: 'time', outputs: 3, looked: 500 });
-  expect(await after(looking)).toBe('3 outputs so far, still looking for matching records');
+  expect(await after(looking)).toBe(exportTexts.previewSoFar(3));
 
   // Asked again when the count has moved, at most once in 2 seconds.
   let before = asked;
@@ -884,7 +898,7 @@ it('what comes from the file is only text', async () => {
   expect(preview().textContent).toBe(text);
   expect([preview().getAttribute('role'), preview().getAttribute('aria-label'), preview().tabIndex]).toEqual([
     'region',
-    'Preview',
+    exportTexts.preview,
     0,
   ]);
 });
@@ -895,7 +909,7 @@ it('a refusal of a query goes to the field', async () => {
   await settle();
   backend.reply = ({ op }) =>
     op === 'export' ? { ...failure('query', 'No such thing'), span: { start: 2, end: 5 } } : undefined;
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(dialogs()).toHaveLength(1);
   expect(fieldSays()).toBe('No such thing (line 1, column 3)');
   expect(error()).toBeNull();
@@ -903,7 +917,7 @@ it('a refusal of a query goes to the field', async () => {
 });
 
 it('starting from the fields', async () => {
-  const START = 'Start from the fields';
+  const START = queries.startFromFields;
   const made = { label: START, kind: 'query' as const, detail: '', insert: MAP, from: 0, to: 0 };
   const other = { label: '$', kind: 'query' as const, detail: '', insert: '$.map(r => ', from: 0, to: 0 };
   let answer: Partial<QueryAnalyzeAnswer> | null = { completions: [other, made] };
@@ -967,10 +981,7 @@ it('starting from the fields', async () => {
   page.query('');
   answer = { completions: [other] };
   await click(START);
-  expect([area().value, fieldSays()]).toEqual([
-    '',
-    'These records have too many fields for this, or too long names. Write a query with those that you want.',
-  ]);
+  expect([area().value, fieldSays()]).toEqual(['', exportTexts.noStart]);
   page.query('');
   answer = null;
   await click(START);
@@ -988,7 +999,7 @@ it('starting from the fields', async () => {
   // An answer that comes while the field is off, or after the dialog, changes nothing.
   await click(START);
   page.backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
-  await click('Export');
+  await click(exportTexts.doExport);
   expect([start().disabled, one<HTMLTextAreaElement>('textarea').disabled]).toEqual([true, true]);
   release();
   await settle();
@@ -997,7 +1008,7 @@ it('starting from the fields', async () => {
   await until(() => dialogs().length === 0, 'the end of the export');
   $('bulk-edit').click();
   await click(START);
-  await click('Cancel');
+  await click(common.cancel);
   release();
   await settle();
   expect(dialogs()).toEqual([]);
@@ -1008,10 +1019,10 @@ it('the draft stays', async () => {
   const page = await exporting({ others: [lines('other.jsonl')] });
   const { session, query, area, click, dialogs } = page;
   query('$.map(r => r.n)');
-  await click('Cancel');
+  await click(common.cancel);
   $('bulk-edit').click();
   expect(area().value).toBe('$.map(r => r.n)');
-  await click('Cancel');
+  await click(common.cancel);
   // Another container has its own.
   const [first, second] = session.files as [(typeof session.files)[number], (typeof session.files)[number]];
   session.activate(second);
@@ -1019,13 +1030,13 @@ it('the draft stays', async () => {
   await settle();
   $('bulk-edit').click();
   expect(area().value).toBe('');
-  await click('Cancel');
+  await click(common.cancel);
   session.activate(first);
   await until(() => session.place?.windows !== null && session.place?.file === first, 'the first file');
   await until(() => session.place?.count?.done === true, 'its count');
   $('bulk-edit').click();
   expect(area().value).toBe('$.map(r => r.n)');
-  await click('Export');
+  await click(exportTexts.doExport);
   await until(() => dialogs().length === 0, 'the end');
   expect(session.place?.query).toBe('$.map(r => r.n)');
   Object.assign(session.place ?? {}, { queryDraft: '' });
@@ -1037,21 +1048,32 @@ it('the sentence at the end', async () => {
   const cases: [object, string][] = [
     [
       { records: 1_204, skipped: 3, failed: 1, firstFailed: 17, path: '/a.csv' },
-      'Exported 1,204 records to /a.csv, 3 broken records left out, 1 not finished: the first is record 17',
+      [
+        exportTexts.exported(1_204),
+        exportTexts.exportedTo('/a.csv'),
+        exportTexts.exportedBroken(3),
+        exportTexts.exportedNotFinished(1),
+        exportTexts.firstNotFinished(17),
+      ].join(''),
     ],
     [
       { records: 1, skipped: 0, failed: 2_000, firstFailed: 1_500, path: '/a.csv' },
-      'Exported 1 record to /a.csv, 2,000 not finished: the first is record 1,500',
+      [
+        exportTexts.exported(1),
+        exportTexts.exportedTo('/a.csv'),
+        exportTexts.exportedNotFinished(2_000),
+        exportTexts.firstNotFinished(1_500),
+      ].join(''),
     ],
     [
       { records: 0, skipped: 1, failed: 0, path: '/a.csv' },
-      'Exported 0 records to /a.csv, 1 broken record left out',
+      exportTexts.exported(0) + exportTexts.exportedTo('/a.csv') + exportTexts.exportedBroken(1),
     ],
   ];
   for (const [answer, sentence] of cases) {
     const { backend, click, toast } = await exporting();
     backend.reply = ({ op }) => (op === 'export' ? answer : undefined);
-    await click('Export');
+    await click(exportTexts.doExport);
     expect(toast()).toBe(sentence);
     closePages();
   }
@@ -1112,7 +1134,7 @@ it('closing takes everything along', async () => {
   await until(() => area().getAttribute('aria-expanded') === 'true', 'the list');
   const running = backend.requests('export.preview').at(-1)?.id;
   const field = area();
-  await click('Cancel');
+  await click(common.cancel);
   expect(dialogs()).toEqual([]);
   expect(backend.requests('cancel').map(({ target }) => target)).toEqual([running]);
   expect(document.querySelector('#query-completion')).toBeNull();
@@ -1132,9 +1154,9 @@ it('closing takes everything along', async () => {
 
 it('the notes', async () => {
   const { query, choose, says, session } = await exporting();
-  const WHOLE = 'This query needs whole records and is slower';
-  const COLUMNS = 'The columns are the fields of the records. Start from the fields to choose them.';
-  const FEW = 'A field that only few records have can be missing.';
+  const WHOLE = exportTexts.wholeNote;
+  const COLUMNS = exportTexts.columnsNote;
+  const FEW = exportTexts.someFieldsNote;
   const noted = () => [WHOLE, COLUMNS, FEW].map((note) => says().includes(note));
   await settle();
   expect(noted()).toEqual([false, false, false]);
@@ -1158,7 +1180,7 @@ it('the notes', async () => {
 it('broken records are left out with a query and in a table', async () => {
   const { count, says, choose, query } = await exporting({ isCounting: true });
   count({ matched: 9, broken: 2, done: true });
-  const is = () => says().includes('2 broken records are left out');
+  const is = () => says().includes(exportTexts.brokenLeftOut(2));
   expect(is()).toBe(false);
   query(MAP);
   expect(is()).toBe(true);
@@ -1169,7 +1191,7 @@ it('broken records are left out with a query and in a table', async () => {
 
 it('the queries that were used', async () => {
   const { session, dialog, area, query, type, click, dialogs } = await exporting();
-  const clock = () => button('Recent queries', dialog());
+  const clock = () => button(exportTexts.recentQueries, dialog());
   const list = () => dialog().querySelector<HTMLElement>('.popover');
   const rows = () => [...(list()?.querySelectorAll('.item-row .text') ?? [])].map((row) => row.textContent);
   const open = async () => {
@@ -1177,8 +1199,8 @@ it('the queries that were used', async () => {
     await until(() => list() !== null, 'the list');
   };
   await open();
-  expect(list()?.getAttribute('aria-label')).toBe('Recent queries');
-  expect(list()?.textContent).toBe('Queries you use appear here.');
+  expect(list()?.getAttribute('aria-label')).toBe(exportTexts.recentQueries);
+  expect(list()?.textContent).toBe(exportTexts.queriesEmpty);
   clock().click(); // pressed again, it closes
   expect(list()).toBeNull();
 
@@ -1186,7 +1208,7 @@ it('the queries that were used', async () => {
     query(text);
     type(`/data/${at}.jsonl`);
     await settle();
-    await click('Export', dialog());
+    await click(exportTexts.doExport, dialog());
     await until(() => dialogs().length === 0, 'the end');
     await settle();
     $('bulk-edit').click();
@@ -1207,13 +1229,13 @@ it('the queries that were used', async () => {
 
   await open();
   const star = () => list()?.querySelectorAll<HTMLButtonElement>('.star')[1] as HTMLButtonElement;
-  expect(star().getAttribute('aria-label')).toBe('Star');
+  expect(star().getAttribute('aria-label')).toBe(filterBar.star);
   star().click();
   await until(() => star()?.getAttribute('aria-pressed') === 'true', 'the star');
-  await click('Clear history', list() as HTMLElement);
+  await click(filterBar.clearHistory, list() as HTMLElement);
   await until(() => rows().length === 2, 'the rest');
   expect(rows()).toEqual(['$.map(r => [r.n])', '$.map(r => r)']); // both have a star: the newer first
-  await click('Remove star', list() as HTMLElement);
+  await click(filterBar.removeStar, list() as HTMLElement);
 });
 
 /** So many fields that no table can be made of them without a query. */
@@ -1265,13 +1287,13 @@ it('a late refusal of an older preview is not shown', async () => {
 
 it('a second start before the query is checked leaves it checked and previewed', async () => {
   const { backend, click, area, one, previews, preview } = await exporting();
-  await until(() => !button('Start from the fields', document).disabled, 'the fields');
+  await until(() => !button(queries.startFromFields, document).disabled, 'the fields');
   await settle();
   backend.reply = (message) => (message.op === 'query.analyze' && message.text !== '' ? 'hold' : undefined);
-  await click('Start from the fields');
+  await click(queries.startFromFields);
   const made = area().value;
   expect(made).toContain('.map(');
-  await click('Start from the fields');
+  await click(queries.startFromFields);
   backend.release();
   await until(() => previews().at(-1)?.query === made, 'the preview of the query');
   await until(() => one('.query-copy .t-func') !== null, 'the colours');
@@ -1309,34 +1331,34 @@ it('nothing changes the query while the question to replace is open', async () =
   const { backend, query, type, click, dialogs, area, exports } = page;
   query('$.map(r => r.n)');
   type('/data/there.jsonl');
-  await click('Export');
+  await click(exportTexts.doExport);
   await until(() => dialogs().length === 0, 'the file');
   $('bulk-edit').click();
   type('/data/there.jsonl');
   await settle();
   // An answer of `Start from the fields`, and one of the history, are on their way.
   holding(backend, 'query.analyze');
-  await click('Start from the fields');
+  await click(queries.startFromFields);
   holding(backend, 'prefs.get');
-  button('Recent queries', page.dialog()).click();
+  button(exportTexts.recentQueries, page.dialog()).click();
   backend.reply = () => undefined;
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(dialogs()).toHaveLength(2);
   backend.release();
   await settle();
   expect(area().value).toBe('$.map(r => r.n)');
   expect(document.querySelector('.popover')).toBeNull();
-  await click('Replace', dialogs()[1]);
+  await click(pending.replace, dialogs()[1]);
   await until(() => dialogs().length === 0, 'the end');
   expect(exports().at(-1)).toMatchObject({ query: '$.map(r => r.n)', overwrite: true });
 });
 
 it('the list of queries closes when an export starts', async () => {
   const { backend, dialog, click } = await exporting();
-  button('Recent queries', dialog()).click();
+  button(exportTexts.recentQueries, dialog()).click();
   await until(() => dialog().querySelector('.popover') !== null, 'the list');
   holding(backend, 'export');
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(dialog().querySelector('.popover')).toBeNull();
 });
 
@@ -1348,7 +1370,7 @@ it('a press on a button leaves the focus in the field', async () => {
     return event.defaultPrevented;
   };
   // Leaving the field can put a line under it, and what is below would move from under the pointer.
-  const buttons = ['Cancel', 'Download', 'Export', 'Close', 'Start from the fields'];
+  const buttons = [common.cancel, common.download, exportTexts.doExport, 'Close', queries.startFromFields];
   for (const name of buttons) expect([name, pressed(button(name, dialog()))]).toEqual([name, true]);
   expect(pressed(one('label.export-switch'))).toBe(true);
   expect([pressed(area()), pressed(one('select.format')), pressed(one('input.write-to'))]).toEqual([
@@ -1363,8 +1385,8 @@ it('a refusal leaves the focus in the dialog', async () => {
   /** Presses `Export`; a browser takes the focus from a button that is turned off. */
   const refused = async (reply: object) => {
     holding(backend, 'export');
-    button('Export', dialog()).focus();
-    button('Export', dialog()).click();
+    button(exportTexts.doExport, dialog()).focus();
+    button(exportTexts.doExport, dialog()).click();
     await settle();
     const turnedOff = document.activeElement as HTMLButtonElement;
     turnedOff.disabled = false; // the DOM of the test blurs nothing that is off
@@ -1380,7 +1402,7 @@ it('a refusal leaves the focus in the dialog', async () => {
   await refused(failure('no_space'));
   expect(document.activeElement).toBe(path());
   await refused(failure('exists'));
-  await click('Cancel', dialogs()[1]);
+  await click(common.cancel, dialogs()[1]);
   expect(document.activeElement).toBe(path());
 });
 
@@ -1399,7 +1421,7 @@ it('a choice that does not show is not sent', async () => {
   missing('null');
   query('');
   await settle();
-  await click('Export');
+  await click(exportTexts.doExport);
   expect(exports()).toEqual([{ format: 'jsonl', path: '/data/logs/events.filtered.jsonl' }]);
 });
 
@@ -1407,14 +1429,14 @@ it('an answer of the history that comes too late opens no list', async () => {
   const { backend, dialog, query, click } = await exporting();
   await settle();
   holding(backend, 'prefs.get');
-  button('Recent queries', dialog()).click();
+  button(exportTexts.recentQueries, dialog()).click();
   query(MAP);
   backend.release();
   await settle();
   expect(document.querySelector('.popover')).toBeNull();
   holding(backend, 'prefs.get');
-  button('Recent queries', dialog()).click();
-  await click('Cancel');
+  button(exportTexts.recentQueries, dialog()).click();
+  await click(common.cancel);
   backend.release();
   await settle();
   expect(document.querySelector('.popover')).toBeNull();
@@ -1445,17 +1467,17 @@ it('a note about the query stays when a refusal is taken away', async () => {
   choose('csv');
   query('$.map(r => ({all: [...Object.keys(r)]}))');
   await pass(1_000);
-  expect([fieldSays(), note()]).toEqual(['Not known yet', 'This query needs whole records and is slower']);
+  expect([fieldSays(), note()]).toEqual(['Not known yet', exportTexts.wholeNote]);
   backend.reply = () => undefined;
   check('as-they-are');
   await pass(1_000);
-  expect([fieldSays(), note()]).toEqual([null, 'This query needs whole records and is slower']);
+  expect([fieldSays(), note()]).toEqual([null, exportTexts.wholeNote]);
 });
 
 it('the note on whole records stays', async () => {
   const { backend, query, missing, fieldSays, one } = await exporting();
   const note = () => one('.export-notes').textContent;
-  const WHOLE = 'This query needs whole records and is slower';
+  const WHOLE = exportTexts.wholeNote;
   useClock();
   await pass(1_000);
   query('$.map(r => ({...r}))');
@@ -1483,14 +1505,14 @@ it.each([
   await pass(1_000);
   // That of an export: a preview that succeeds does not take it away.
   backend.reply = ({ op }) => (op === 'export' ? failure('query', 'Not for an export') : undefined);
-  button('Export', dialog()).click();
+  button(exportTexts.doExport, dialog()).click();
   await pass(1_000);
   expect(fieldSays()).toBe('Not for an export');
   // The field does not know the new query yet when a start that puts nothing in has it ask again.
   holding(backend, 'query.analyze');
   if (text) query(text);
   else choose(format);
-  button('Start from the fields', dialog()).click();
+  button(queries.startFromFields, dialog()).click();
   press('ArrowLeft', area());
   backend.release();
   await pass(1_000);
@@ -1503,7 +1525,7 @@ it('a preview that succeeds leaves the refusal of an export', async () => {
   query(MAP);
   await pass(1_000);
   backend.reply = ({ op }) => (op === 'export' ? failure('query', 'Not for an export') : undefined);
-  button('Export', dialog()).click();
+  button(exportTexts.doExport, dialog()).click();
   await pass(1_000); // and with it the preview that follows
   expect(fieldSays()).toBe('Not for an export');
 });
@@ -1518,7 +1540,7 @@ it('a start that puts nothing in keeps the refusal that is shown', async () => {
   await pass(1_000);
   expect(fieldSays()).toBe('No such step');
   backend.reply = ({ op }) => (op === 'query.analyze' ? 'hold' : undefined);
-  button('Start from the fields', dialog()).click();
+  button(queries.startFromFields, dialog()).click();
   press('ArrowLeft', area());
   backend.release();
   await pass(1_000);
@@ -1546,7 +1568,7 @@ it('a refusal ends with the settings it was for', async () => {
   expect([fieldSays(), below()]).toEqual([said, '']);
   // It is shown again at the same place, after the field has dropped it on the way.
   backend.reply = ({ op }) => (op === 'query.analyze' ? 'hold' : undefined);
-  button('Start from the fields', dialog()).click();
+  button(queries.startFromFields, dialog()).click();
   press('ArrowLeft', area());
   backend.release();
   await pass(1_000);
@@ -1571,7 +1593,7 @@ it('a start that answers after a refusal still has the query checked', async () 
     if (op === 'query.analyze') start = id;
     return undefined;
   };
-  button('Start from the fields', dialog()).click();
+  button(queries.startFromFields, dialog()).click();
   press('ArrowLeft', area()); // the key wins: nothing is put in
   await pass();
   backend.release(); // the question of the field, which the start has overtaken
@@ -1800,7 +1822,7 @@ async function randomSteps(seed: number): Promise<void> {
       isQuery(text) && text.length <= 20_000 ? (analysis?.error as { message: string } | null) : null;
     const pathEmpty = one<HTMLInputElement>('input.write-to').value.trim() === '';
     const exportButton = [...(dialogs()[0]?.querySelectorAll('button') ?? [])].find(
-      (b) => b.textContent === 'Export',
+      (b) => b.textContent === exportTexts.doExport,
     ) as HTMLButtonElement;
     expect([where, exportButton.disabled]).toEqual([where, !settings || Boolean(wrong) || pathEmpty]);
 
@@ -1832,7 +1854,7 @@ async function randomSteps(seed: number): Promise<void> {
     const reasons = [
       ...refusals,
       ...(wrong ? [wrong.message.slice(0, 40)] : []),
-      'These records have too many fields',
+      exportTexts.noStart.slice(0, 34),
     ];
     // While the list of completions is open, the end of a query is not yet called wrong, and
     // the message of before stays.
@@ -1857,7 +1879,7 @@ async function randomSteps(seed: number): Promise<void> {
       const before = backend.requests('export').at(-1);
       const view = viewNow();
       const isReplace = random(2) === 0;
-      press(isReplace ? 'Replace' : 'Cancel', dialogs()[1]);
+      press(isReplace ? pending.replace : common.cancel, dialogs()[1]);
       await pass();
       const after = backend.requests('export').at(-1);
       if (isReplace && after !== before) {
@@ -1891,7 +1913,7 @@ async function randomSteps(seed: number): Promise<void> {
       const box = one<HTMLInputElement>(random(2) === 0 ? 'input.as-they-are' : 'input.excel');
       if (!box.disabled) box.click();
     } else if (action === 6) {
-      press('Start from the fields');
+      press(queries.startFromFields);
       // A key that wins over its answer, or not.
       const key = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
       if (random(2) === 0) area.dispatchEvent(key);
@@ -1904,7 +1926,7 @@ async function randomSteps(seed: number): Promise<void> {
       const expected = onScreen();
       const view = viewNow();
       const before = backend.requests('export').length;
-      press(random(3) === 0 ? 'Download' : 'Export');
+      press(random(3) === 0 ? common.download : exportTexts.doExport);
       const sent = backend.requests('export')[before];
       if (sent) expect([seed, sent.view, fieldsOf(sent)]).toEqual([seed, view, expected]);
     } else if (action === 8) {
@@ -1912,12 +1934,12 @@ async function randomSteps(seed: number): Promise<void> {
     } else if (action === 9) {
       await letGo(1 + random(4));
     } else if (action === 10) {
-      press('Recent queries');
+      press(exportTexts.recentQueries);
       await pass();
       const rows = dialogs()[0]?.querySelectorAll<HTMLButtonElement>('.popover .item-row .item');
       if (rows?.length && random(2) === 0) rows[random(rows.length)]?.click();
     } else if (action === 11 && random(3) === 0) {
-      press('Cancel');
+      press(common.cancel);
     } else if (action === 12 && random(6) === 0) {
       for (const { id } of backend.sent) if (!answers.has(id)) lost.add(id);
       held.length = 0;
@@ -1935,7 +1957,7 @@ async function randomSteps(seed: number): Promise<void> {
   }
 
   await quiet();
-  if (dialogs().length === 2) press('Cancel', dialogs()[1]);
+  if (dialogs().length === 2) press(common.cancel, dialogs()[1]);
   await quiet();
   // What was refused is accepted now, and something besides the query asks for a preview again.
   if (dialogs().length === 1 && random(2) === 0) {
@@ -1948,7 +1970,7 @@ async function randomSteps(seed: number): Promise<void> {
   }
   if (dialogs().length === 1) {
     check();
-    press('Cancel');
+    press(common.cancel);
   }
   await quiet();
   expect([seed, dialogs().length]).toEqual([seed, 0]);
@@ -1977,7 +1999,7 @@ it('the export says in which stage it is', async () => {
     { id: 1, name: 'some', text: 'n > 3' },
     { id: 2, parent: 1, text: 'n > 9', rest: true },
   ];
-  const way = `All records › ${stages.map((one) => labelOf(stages, one)).join(' › ')}`;
+  const way = `${filterBar.allRecords} › ${stages.map((one) => labelOf(stages, one)).join(' › ')}`;
   /** Applies a filter, opens the dialog, and gives its title and the lines at the top. */
   const says = async (filter: string) => {
     await session.setFilter(filter);
@@ -1986,16 +2008,20 @@ it('the export says in which stage it is', async () => {
     const lines = [...dialog().querySelectorAll('p.where-line')];
     const said = lines.map((line) => [line.classList.contains('stage-line'), line.textContent]);
     const title = dialog().getAttribute('aria-label');
-    await click('Cancel');
+    await click(common.cancel);
     return [title, ...said];
   };
-  const TITLE = 'Export matching records';
-  await click('Cancel');
-  expect(await says('n >= 5')).toEqual([TITLE, [false, 'Where n >= 5']]);
+  const TITLE = exportTexts.titleMatching;
+  await click(common.cancel);
+  expect(await says('n >= 5')).toEqual([TITLE, [false, `${exportTexts.whereFilter}n >= 5`]]);
 
   await putOnStage(session, stages, 2);
-  expect(await says('')).toEqual([TITLE, [true, `In ${way}`]]);
-  expect(await says('n >= 5')).toEqual([TITLE, [true, `In ${way}`], [false, 'Where n >= 5']]);
+  expect(await says('')).toEqual([TITLE, [true, `${exportTexts.inStage}${way}`]]);
+  expect(await says('n >= 5')).toEqual([
+    TITLE,
+    [true, `${exportTexts.inStage}${way}`],
+    [false, `${exportTexts.whereFilter}n >= 5`],
+  ]);
 });
 
 it('the line about the stage shows a name that turns text around as harmless, each part alone', async () => {
@@ -2005,14 +2031,16 @@ it('the line about the stage shows a name that turns text around as harmless, ea
     { id: 1, name: '\u202egnp.<b>x</b>', text: 'n > 3' },
     { id: 2, parent: 1, text: 'n > 5' },
   ];
-  await click('Cancel');
+  await click(common.cancel);
   await putOnStage(session, stages, 2);
   await until(() => session.place?.count?.done === true, 'the count');
   $('bulk-edit').click();
   const line = dialog().querySelector('p.stage-line');
-  expect(line?.textContent).toBe('In All records › \ufffdgnp.<b>x</b> › n > 5');
+  expect(line?.textContent).toBe(
+    `${exportTexts.inStage}${filterBar.allRecords} › \ufffdgnp.<b>x</b> › n > 5`,
+  );
   expect([...(line?.querySelectorAll('bdi') ?? [])].map(({ textContent }) => textContent)).toEqual([
-    'All records',
+    filterBar.allRecords,
     '\ufffdgnp.<b>x</b>',
     'n > 5',
   ]);
@@ -2022,7 +2050,7 @@ it('the line about the stage shows a name that turns text around as harmless, ea
 it('the line about the stage cuts a long filter', async () => {
   const { session, backend, dialog, click } = await exporting();
   noteChains(backend);
-  await click('Cancel');
+  await click(common.cancel);
   await putOnStage(session, [{ id: 1, text: `n != ${'9'.repeat(5_000)}` }], 1);
   await until(() => session.place?.count?.done === true, 'the count');
   $('bulk-edit').click();
@@ -2031,18 +2059,18 @@ it('the line about the stage cuts a long filter', async () => {
 
 it('the line about the filter of the bar is harmless, alone and cut', async () => {
   const { session, dialog, click } = await exporting();
-  await click('Cancel');
+  await click(common.cancel);
   const open = async (filter: string) => {
     await session.setFilter(filter);
     await until(() => session.place?.count?.done === true, 'the count');
     $('bulk-edit').click();
     const line = dialog().querySelector('p.where-line') as HTMLElement;
     const said = [line.textContent, line.querySelector('bdi')?.textContent];
-    await click('Cancel');
+    await click(common.cancel);
     return said;
   };
   const turned = await open('n != "\u202egnp.x"');
-  expect(turned).toEqual(['Where n != "\ufffdgnp.x"', 'n != "\ufffdgnp.x"']);
+  expect(turned).toEqual([`${exportTexts.whereFilter}n != "\ufffdgnp.x"`, 'n != "\ufffdgnp.x"']);
   const [line] = await open(`n != "${'9'.repeat(5_000)}"`);
   expect(line?.length).toBeLessThan(220);
 });

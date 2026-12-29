@@ -10,6 +10,7 @@ import { told } from '../src/text.ts';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
+import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filters from '../src/texts/filters.ts';
 import { failure, until } from './backend.ts';
 import { putOnStage } from './chains.ts';
@@ -171,7 +172,7 @@ it('the menu', async () => {
 it('the menu opens the export', async () => {
   const of = await page();
   await of.open(bulkEdit.exportMatches);
-  expect(of.dialog().getAttribute('aria-label')).toBe('Export matching records');
+  expect(of.dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
 });
 
 describe('each dialog sends its action', () => {
@@ -664,7 +665,7 @@ it('the where line', async () => {
   };
   const expected = await lineOfExport();
   expect(await lineOfBulk()).toEqual(expected);
-  expect(expected.join('')).toContain('Where ');
+  expect(expected.join('')).toContain(exportTexts.whereFilter);
   expect(expected.join('')).not.toContain('\u202e');
   expect(expected.join('').length).toBeLessThan(400);
   // A chain of stages.

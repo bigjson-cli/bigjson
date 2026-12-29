@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import {
   answered,
@@ -709,14 +710,16 @@ test('exports the stage', async ({ page, run }, testInfo) => {
   const exported = async (name: string, filter?: string) => {
     if (filter) await filterBy(page, filter);
     await page.getByRole('button', { name: 'Export…' }).click();
-    const own = dialog(page, 'Export matching records');
+    const own = dialog(page, exportTexts.titleMatching);
     await expect(own.locator('.stage-line')).toHaveText(
       `In All records › ${stageTexts.restOf('level == "info"')} › latency_ms > 100 or $valid == false`,
     );
     const path = testInfo.outputPath(name);
-    await own.getByRole('textbox', { name: 'Write to' }).fill(path);
-    await own.getByRole('button', { name: 'Export', exact: true }).click();
-    await expect(page.getByText(/^Exported \d/).last()).toContainText(path);
+    await own.getByRole('textbox', { name: exportTexts.writeTo }).fill(path);
+    await own.getByRole('button', { name: exportTexts.doExport, exact: true }).click();
+    await expect(
+      page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`)).last(),
+    ).toContainText(path);
     return readFileSync(path, 'utf8').split('\n').filter(Boolean);
   };
   const all = await exported('stage.jsonl');
