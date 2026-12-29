@@ -245,8 +245,12 @@ pub trait Laid: Send + Sync {
 
     /// The fields that the pending bulk changes of these records make: for each a record that has
     /// nothing else. Which records have it is not looked up, so it may be that none has any more.
-    fn made_by_bulks(&self) -> Vec<Vec<u8>> {
-        Vec::new()
+    ///
+    /// # Errors
+    ///
+    /// As [`marks`](Self::marks).
+    fn made_by_bulks(&self, _cancel: &Cancel) -> Result<Vec<Vec<u8>>, Error> {
+        Ok(Vec::new())
     }
 
     /// Whether [`inserted`](Self::inserted) and [`deleted`](Self::deleted) answer without

@@ -26,7 +26,7 @@ use crate::overlay::changes::{Action, Place, Refused};
 use crate::overlay::text::{Act, Style, act, respaced};
 use crate::overlay::{Frozen, Splice};
 use crate::pass::Matches;
-use crate::path::{ContainerPath, FieldPath, FieldStep};
+use crate::path::{ContainerPath, FieldPath, FieldStep, PathStep};
 use crate::record::RecordId;
 use crate::scan::machine::{Machine, Step};
 use crate::scan::validate;
@@ -80,29 +80,65 @@ impl Bulk {
         self.action == Action::Delete
     }
 
-    /// A record with the field that it makes in the records themselves, and nothing else. `None`
-    /// when it makes none, and when `is_gone` says so of its name.
+    fn path(&self) -> &[FieldStep] {
+        match &self.action {
+            Action::Set { path, .. } | Action::Remove { path } | Action::Rename { path, .. } => {
+                &path.0
+            }
+            Action::Delete => &[],
+        }
+    }
+
+    /// Whether its path can lead to a member of the records of a container inside its own
+    /// ones, by the last step to that container. The names there are those in the file, and
+    /// `renamed` tells those that a bulk change has given since. What comes before that step
+    /// is not compared.
+    pub fn leads_into(&self, last: Option<&PathStep>, renamed: impl Fn(&str) -> bool) -> bool {
+        let [before @ .., _, FieldStep::Key(_)] = self.path() else {
+            return false;
+        };
+        match (before.last(), last) {
+            (Some(FieldStep::Key(name)), Some(PathStep::Key(own))) => name == own || renamed(name),
+            (Some(FieldStep::Key(_)), _) | (_, Some(PathStep::Key(_))) => false,
+            _ => true,
+        }
+    }
+
+    /// Whether it gives a member this name.
+    pub fn renames_to(&self, name: &str) -> bool {
+        matches!(&self.action, Action::Rename { to, .. } if to == name)
+    }
+
+    /// Whether it can make a field in the records themselves. With more steps it changes a
+    /// value that a record has already.
+    pub fn is_of_records(&self) -> bool {
+        self.path().len() <= 1
+    }
+
+    /// A record with the field to which its path leads, and nothing else. `None` when it makes
+    /// none, and when `is_gone` says so of its name.
     pub fn made(&self, is_gone: impl Fn(&str) -> bool) -> Option<Vec<u8>> {
-        let name = match &self.action {
-            Action::Set { path, .. } if path.0.is_empty() => return Some(self.text.to_vec()),
-            // With more steps it changes a value that a record has already.
-            Action::Set { path, .. } => match &path.0[..] {
-                [FieldStep::Key(name)] => name,
-                _ => return None,
-            },
-            Action::Rename { path, to } if path.0.len() == 1 => to,
-            Action::Rename { .. } | Action::Remove { .. } | Action::Delete => return None,
+        let name = match (&self.action, self.path().last()) {
+            (Action::Set { .. }, None) => return Some(self.text.to_vec()),
+            (Action::Set { .. }, Some(FieldStep::Key(name))) => name,
+            (Action::Rename { to, .. }, _) => to,
+            _ => return None,
         };
         (!is_gone(name)).then(|| format!("{{{}:null}}", quoted(name)).into_bytes())
     }
 
     /// Whether it takes this name out of every record in which `earlier` can have put it. Only
-    /// the same set is known to hold all of them.
+    /// the same path and the same set are known to hold all of them.
     pub fn takes(&self, name: &str, earlier: &Self) -> bool {
         let is_taken = match &self.action {
             Action::Rename { to, .. } if to == name => false,
             Action::Remove { path } | Action::Rename { path, .. } => {
-                matches!(&path.0[..], [FieldStep::Key(own)] if own == name)
+                let around = earlier
+                    .path()
+                    .split_last()
+                    .map_or(&[][..], |(_, around)| around);
+                matches!(path.0.split_last(), Some((FieldStep::Key(own), before))
+                    if own == name && before == around)
             }
             // Another record stands there.
             Action::Set { path, .. } => path.0.is_empty(),
@@ -114,6 +150,7 @@ impl Bulk {
         };
         let (own, before) = (&self.set, &earlier.set);
         is_taken
+            && self.list == earlier.list
             && own.chunks.len() == before.chunks.len()
             && own.inserted == before.inserted
             && own.chunks.iter().zip(&*before.chunks).all(is_same)

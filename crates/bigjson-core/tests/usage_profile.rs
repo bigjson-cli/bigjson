@@ -458,6 +458,12 @@ fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
         rename_all("reviewed", "seen"),
         &["n", ".\"a\\\"b\"", "seen"],
     );
+    // One that keeps the name takes nothing out.
+    then(
+        &some,
+        rename_all("seen", "seen"),
+        &["n", ".\"a\\\"b\"", "seen"],
+    );
     // Whether other ones hold all of them is not looked up, so the name stays.
     then(
         &other,
@@ -501,4 +507,53 @@ fn a_table_keeps_a_field_that_was_taken_out_in_one_chunk() {
     let made = file.try_bulk(&root, set, overlay_support::remove_all("far"));
     assert!(made.expect("it is made").is_changed);
     assert_eq!(paths(&of_table(&file)), ["n", "far"]);
+}
+
+/// The columns of a list, where a bulk change was made of the records around it. Only 20,000
+/// of the items that it has touched are read.
+#[test]
+fn a_table_of_a_list_knows_the_bulk_changes_around_it() {
+    let items = |name: &dyn Fn(usize) -> &'static str| -> String {
+        let all: Vec<String> = (0..60_000)
+            .map(|n| format!("{{\"{}\":{}}}", name(n), n + 10_000))
+            .collect();
+        all.join(",")
+    };
+    // Of each 300 items the first 100 are sampled, and these are far behind the first 20,000.
+    let late = |n: usize| match n {
+        45_200..45_260 => "l",
+        _ => "n",
+    };
+    let text = format!(
+        "[{{\"items\":[{}],\"other\":[1]}},{{\"items\":[]}}]",
+        items(&late)
+    );
+    let mut file = overlay_support::document(&text);
+    let root = file.root();
+    let list = file.inside(1, &[overlay_support::key("items")]);
+    let of_list = |file: &Opened| {
+        let laid = file.changes.overlay().over(&list);
+        let how = Walk {
+            cancel: &Cancel::new(),
+            alone: &Mutex::new(()),
+            long: &LongRecords::default(),
+        };
+        paths(&profile_of_table(&*list.container, &*laid, how).expect("it reads"))
+    };
+    assert_eq!(of_list(&file), ["n"]);
+    file.bulk(&root, &[0], rename_all("items[].l", "LATER"));
+    file.bulk(&root, &[0], set_all("items[].seen", "1"));
+    assert_eq!(of_list(&file), ["n", "seen", "LATER"]);
+    // Neither those of another list, nor of another record, nor deeper ones.
+    file.bulk(&root, &[0], set_all("other[].no", "1"));
+    file.bulk(&root, &[1], set_all("items[].no", "1"));
+    file.bulk(&root, &[0], set_all("items[].n.no", "1"));
+    file.bulk(&root, &[0], set_all("no", "1"));
+    assert_eq!(of_list(&file), ["n", "seen", "LATER"]);
+    file.bulk(&root, &[0], rename_all("items[].LATER", "last"));
+    assert_eq!(of_list(&file), ["n", "seen", "last"]);
+    // The list has another name now, and the path to it is that of the file.
+    file.bulk(&root, &[0], rename_all("items", "things"));
+    file.bulk(&root, &[0], rename_all("things[].last", "end"));
+    assert_eq!(of_list(&file).last().expect("a name"), "end");
 }

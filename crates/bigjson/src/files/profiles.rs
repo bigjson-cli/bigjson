@@ -952,6 +952,65 @@ mod tests {
         }
     }
 
+    /// The index comes to its end while a preview takes its sample: what it has is not all that
+    /// there is any more, and it takes another one.
+    #[test]
+    fn a_sample_during_which_the_index_ends() {
+        let runtime = runtime().expect("a runtime");
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        // Below this size the first profile waits for the index.
+        let bytes = usize::try_from(SAMPLE_AFTER_INDEX_UNDER_BYTES).expect("small");
+        let line = format!("\"{}\"\n", "x".repeat((1 << 20) - 3));
+        std::fs::write(&path, line.repeat(bytes / line.len())).expect("it is written");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let (index, sample) = (Gate::new(), Gate::new());
+        let _opened = (OpenAtEnd(index.clone()), OpenAtEnd(sample.clone()));
+        let (taken, held) = (AtomicUsize::new(0), sample.clone());
+        let hooks = Hooks {
+            no_watcher: true,
+            index_gate: Some(index.clone()),
+            profile: Some(Arc::new(move |container, cancel| {
+                let provisional = !container.progress().done;
+                // The first one is that for everybody.
+                if taken.fetch_add(1, Ordering::SeqCst) > 0 {
+                    held.wait(cancel);
+                }
+                Ok(Profile {
+                    provisional,
+                    ..Profile::default()
+                })
+            })),
+            ..Hooks::default()
+        };
+        let files =
+            runtime.block_on(async { Files::new(folders, access, false, Work::new(), hooks) });
+        let file = runtime.block_on(async { files.open(&path, None).expect("it opens") });
+        let moment = Moment {
+            laid: Arc::new(Changed),
+            ..Moment::of_file(1)
+        };
+        let until = std::time::Instant::now() + PATIENCE;
+        let profile = runtime.block_on(async {
+            let mut asked = Box::pin(files.profile_at(&file.root, &moment, false));
+            while lock(&file.root.job().profile).taking.is_none() || sample.waiting() == 0 {
+                assert!((&mut asked).now_or_never().is_none(), "it has an answer");
+                assert!(std::time::Instant::now() < until, "no sample");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            index.open();
+            while !file.root.progress().done {
+                assert!(std::time::Instant::now() < until, "no index");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            sample.open();
+            timeout(PATIENCE, asked).await.expect("in time")
+        });
+        assert!(!profile.expect("a profile").provisional);
+        runtime.block_on(async { files.stop() });
+    }
+
     /// A preview takes what the sample of a large file can say while its index runs, and the
     /// export of the same state does not.
     #[test]
@@ -960,19 +1019,16 @@ mod tests {
         let gate = Gate::new();
         let folder = tempfile::tempdir().expect("a temporary folder");
         let path = folder.path().join("a.jsonl");
-        // Below this size a preview waits for the index, too.
+        // Below this size the first profile waits for the index.
         let bytes = usize::try_from(SAMPLE_AFTER_INDEX_UNDER_BYTES).expect("small");
         let line = format!("\"{}\"\n", "x".repeat((1 << 20) - 3));
         std::fs::write(&path, line.repeat(bytes / line.len())).expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
         let access = Access::new(&[], &folders).expect("no roots");
-        let taken = Arc::new(AtomicUsize::new(0));
-        let count = Arc::clone(&taken);
         let hooks = Hooks {
             no_watcher: true,
             index_gate: Some(gate.clone()),
             profile: Some(Arc::new(move |container, _| {
-                count.fetch_add(1, Ordering::SeqCst);
                 Ok(Profile {
                     provisional: !container.progress().done,
                     ..Profile::default()

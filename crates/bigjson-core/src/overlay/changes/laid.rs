@@ -24,6 +24,7 @@ use crate::overlay::changes::settle::{Of, Outcome, Settling};
 use crate::overlay::changes::single::list_of;
 use crate::overlay::changes::{Overlay, Place, steps};
 use crate::overlay::{Current, Differs, Inserted, Laid, Look, Mark, Marks, Now, Splice};
+use crate::path::{ContainerPath, PathStep};
 use crate::record::RecordId;
 use crate::scan::decode_string;
 use crate::span::Span;
@@ -99,6 +100,8 @@ type EachOf<'e> = dyn FnMut(&Of, u64, Option<&[u8]>) -> Result<(), Error> + 'e;
 struct Holders {
     container: Arc<dyn Container>,
     list: List,
+    /// The last step to the container, as in the file. `None`: it is a record, or the file.
+    last: Option<PathStep>,
     /// The last answer about a place behind a chunk. Many chunks before it ask the same.
     behind: Mutex<Option<(Touch, Option<u64>)>>,
 }
@@ -108,6 +111,10 @@ impl Holders {
         Self {
             container: Arc::clone(&place.container),
             list: list_of(place),
+            last: match &place.path {
+                ContainerPath::File => None,
+                ContainerPath::Inside { steps, .. } => steps.last().cloned(),
+            },
             behind: Mutex::default(),
         }
     }
@@ -367,6 +374,18 @@ impl Over {
             };
             self.state.bulks.iter().any(is_around)
         })
+    }
+
+    /// Whether the record around the container is in the set of a bulk change.
+    fn is_in_set_of(&self, bulk: &Bulk, cancel: &Cancel) -> Result<bool, Error> {
+        let Some(start) = self.holders.list else {
+            return Ok(false);
+        };
+        let place = Span::new(start, start);
+        match record_around(&*bulk.at.container, place, cancel)? {
+            Some(record) => bulk.holds(record.start, Stands::Number(record.number.exact()), cancel),
+            None => Ok(false),
+        }
     }
 
     /// `None`: no bulk change has a record around the container in its set.
@@ -877,19 +896,24 @@ impl Laid for Over {
         Ok(records)
     }
 
-    fn made_by_bulks(&self) -> Vec<Vec<u8>> {
+    fn made_by_bulks(&self, cancel: &Cancel) -> Result<Vec<Vec<u8>>, Error> {
+        let mut made = Vec::new();
         if self.is_gone {
-            return Vec::new();
+            return Ok(made);
         }
-        let bulks = self.state.bulks.iter();
-        let own: Vec<_> = bulks
-            .filter(|bulk| bulk.list == self.holders.list)
-            .collect();
-        let made = own.iter().enumerate().filter_map(|(at, bulk)| {
-            let is_gone = |name: &str| own[at + 1..].iter().any(|later| later.takes(name, bulk));
-            bulk.made(is_gone)
-        });
-        made.collect()
+        let bulks = &self.state.bulks;
+        for (at, bulk) in bulks.iter().enumerate() {
+            let is_here = if bulk.list == self.holders.list {
+                bulk.is_of_records()
+            } else {
+                let renamed = |name: &str| bulks.iter().any(|other| other.renames_to(name));
+                bulk.leads_into(self.holders.last.as_ref(), renamed)
+                    && self.is_in_set_of(bulk, cancel)?
+            };
+            let is_gone = |name: &str| bulks[at + 1..].iter().any(|later| later.takes(name, bulk));
+            made.extend(is_here.then(|| bulk.made(is_gone)).flatten());
+        }
+        Ok(made)
     }
 
     fn is_known(&self) -> bool {

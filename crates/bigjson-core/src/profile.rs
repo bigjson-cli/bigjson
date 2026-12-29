@@ -486,7 +486,7 @@ fn taken(
             }
         }
         if !sample.whole {
-            for made in laid.made_by_bulks() {
+            for made in laid.made_by_bulks(cancel)? {
                 tree.add(&made, cancel)?;
             }
         }
