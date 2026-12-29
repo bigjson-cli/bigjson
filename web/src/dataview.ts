@@ -435,8 +435,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const isFocusLost = () => document.activeElement === null || document.activeElement === document.body;
 
-  /** The last file has gone, and the records of the next one are not on the screen yet. */
+  /** There is no file, and the records of the next one are not on the screen yet. */
   let isBetweenFiles = false;
+  // A page that begins without one: the button that opens one is hidden with its screen. What
+  // it looks like is told once the server has said what is open.
+  session.on('look', () => {
+    if (session.client.hello && session.files.length === 0) isBetweenFiles = true;
+  });
 
   /**
    * Without a file the records are hidden, and what is hidden cannot have the focus: it is
