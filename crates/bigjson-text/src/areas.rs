@@ -21,6 +21,7 @@ pub mod queries;
 pub mod reader;
 pub mod records;
 pub mod saving;
+pub mod session_dialogs;
 pub mod sessions;
 pub mod stages;
 pub mod status_bar;
