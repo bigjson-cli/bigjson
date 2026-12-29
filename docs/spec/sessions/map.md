@@ -27,7 +27,7 @@ export | one that runs is a reason to ask before all files are closed
 
 ## collections
 data=<data folder of the user>
-sessions=<data>/sessions, or the folder of --session-dir
+sessions=<data>/sessions
 session=<sessions>/<id>
 state=<sessions>/<id>/session.jsonl
 new_state=<sessions>/<id>/session.jsonl.new
@@ -85,6 +85,7 @@ session_damaged | "the name of a copy is not one of bigjson" | text sessions.for
 session_damaged | "the key of a file is not one of bigjson" | text sessions.foreign_key
 session_damaged | "a file has no path, or two" | text sessions.no_path_or_two
 session_damaged | "it does not say where a file came from" | text sessions.no_origin
+session_damaged | "an object" | text sessions.an_object
 no_session | "No session is open. Save the open files as a session first." | text sessions.none_open
 busy | "The session {name} is open" | text sessions.is_open
 busy | "{file} has pending changes. Discard them and switch?" | text editing.discard_and_switch
@@ -95,15 +96,21 @@ busy | "Standard input is still open. Stop reading it and switch?" | text sessio
 busy | "What was piped in is in no session. Delete it and switch?" | text sessions.piped_in_no_session
 busy | "The {unsaved}. Switch and lose what changed?" | text sessions.unsaved_switch
 busy | "{first}, and the {unsaved}. {question:text}" | text sessions.and_unsaved
+busy | "Switch, and lose both?" | text sessions.lose_both
+busy | "Go on without it, and lose what changed?" | text sessions.go_on_and_lose
 busy | "Data is still coming through the pipe. Save without it?" | text sessions.data_still_coming
 bad_name | "A name has 1 to {max:plain} characters, without / and \" | text sessions.name_length
 exists | "There is a session {name} already" | text sessions.name_taken
 too_large | "The session has no room for this name. Remove a file or a starred filter first." | text sessions.no_room_for_name
+too_large | "a session has room for {max:plain} MiB" | text sessions.room_in_mib
+too_large | "a session has room for {max:plain} values" | text sessions.room_in_values
+too_large | "a session has at most {max:plain} files" | text sessions.too_many_files
 too_large | "The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson." | text sessions.no_room_for_stages
 too_large | "The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson." | text sessions.no_room_for_stages
 too_large | "The session does not remember {name}: {reason:text}" | text sessions.not_remembered
 write_failed | "The session does not remember {name}: {reason:text}" | text sessions.not_remembered
 write_failed | "The session cannot be saved: {reason:system}" | text sessions.not_saved
+write_failed | "its path is not valid UTF-8" | text sessions.path_not_utf8
 write_failed | "its filters and queries with a star take too much room" | text sessions.stars_too_large
 write_failed | "its folder for copies is a link or a file" | text sessions.copies_is_no_folder
 write_failed | "The session cannot be saved: it has no folder for copies" | text sessions.no_folder_for_copies
@@ -118,6 +125,7 @@ read_failed | "This session was open here just now, and something still reads it
 read_failed | "The system lets bigjson open no more files" | text files.no_handles
 cancelled | "Another session was opened" | text sessions.another_opened
 cancelled | "Another session was opened meanwhile, so this file was not opened" | text sessions.opened_meanwhile
+cancelled | "This was cancelled" | text files.stopped
 outside_root | "Not opened: somebody else made this session" | text files.made_by_another
 outside_root | "Not opened: a link leads out of the project now" | text files.link_leads_out
 internal | "The folder {path} cannot be used for sessions: {error:system}" | text sessions.folder_unusable
@@ -126,7 +134,12 @@ internal | "it is a link or a file" | text sessions.link_or_file
 internal | "Too many requests of this tab are waiting" | text sessions.too_many_requests
 internal | "The secret for your sessions, {path}, cannot be used: {reason:system}" | text terminal.secret_unusable
 internal | "it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else." | text terminal.secret_damaged
+internal | "The session does not remember {name}: {reason:text}" | text sessions.not_remembered
+internal | "its path is not a full one" | text sessions.path_not_full
+internal | "it is not a copy of bigjson" | text sessions.not_own_copy
+internal | "it has no key of its own" | text sessions.no_own_key
 bad_request | "`path` is there only with `move`, which is for one file" | text sessions.path_only_with_move
+bad_request | "This query is too long" | text queries.too_long
 
 ## transitions
 
@@ -386,7 +399,7 @@ look: the row is gone, when the list is read again
 
 ## actions
 
-### A-1 free,open,elsewhere,damaged "All sessions…"
+### A-1 none "All sessions…"
 actor: person
 api: session.list
 perm: any
@@ -396,7 +409,7 @@ fn: session::switch::list; session::switch::Sessions::list; saved_sessions::Save
 read: session.list [folder, sessions]
 g1 * internal | the folder of sessions is a real folder that can be read; one that is not there counts as empty | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 
-### A-2 free,elsewhere,damaged
+### A-2 none
 actor: command line
 api: --sessions
 perm: any
@@ -453,7 +466,7 @@ actor: system
 when: the page sends session.save: 2 seconds after the last change of what a used tab shows, at the latest 5 seconds after the first one, sooner for a new stage, and before it opens, leaves or makes a session
 fn: session#Session.#planSave; session#Session.#sendView; session::saved::save; session::saved::keep_view; session::saved::Current::show
 g1 * no_session | a session is open | OpenSession.id | text sessions.none_open | fn session::saved::no_session
-g2 * bad_request | no query of a place is too long | SessionPlace.query | text queries.too_long | fn prefs::check_query_length
+g2 * bad_request | no query of a place is too long | SessionPlace.query | text queries.too_long | fn session::saved::keep_view
 w: state.view=<the file on the screen, the places, the stages>, in memory
 
 ### A-6 open
@@ -554,7 +567,7 @@ fn: files::Files::take_out_now; files::restore::Files::forget; session::saved::C
 w: state.files=<without the file and its places>; indexes=<deleted after that>; copies=<the same>
 ev: files.updated
 
-### A-13 free,open "Clear"
+### A-13 none "Clear"
 actor: person
 api: storage.clear
 perm: any
@@ -566,14 +579,14 @@ look: the size in this row
 g1 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 w: indexes=<all of a free session not used for 30 days, else those of files that it does not have any more>
 
-### A-14 free,elsewhere,damaged
+### A-14 none
 actor: system
 when: the program starts, with a session or without one
 fn: saved_sessions::SavedSessions::remove_leftovers
 w: deleted=<deleted>; new=<deleted, when nothing in it has changed for 24 hours>
 
 ## rules
-R-1 | in this map `*` stands for every kind, and `-` in the place of an error code for a refusal of the command line without one | fn server::StartError::exit_code
+R-1 | too many files on the command line end the program with 2, every other refusal of a session at the start with 1; a name that is not allowed is refused before that, with 2 | fn server::StartError::exit_code
 R-2 | the four questions before a switch come after what is wrong with the other session, and before its lock is taken: only then can the secret and the lock of a free session be a reason | fn session::switch::Sessions::look_at
 R-3 | with a session that is damaged or open elsewhere, a secret that cannot be used is told first | fn saved_sessions::SavedSessions::open_as
 R-4 | when an empty session is made and nothing has to be asked, a secret that cannot be used is told before a name that is taken | fn session::switch::create_empty
@@ -590,7 +603,7 @@ R-14 | names are compared in any case of the letters, and without white space ar
 R-15 | the id of a session is the name of its folder: at most 32 characters of the name, and 8 hex digits; it stays when the session is renamed | fn saved_sessions::names::new_folder_name
 R-16 | of several sessions with one name, --session opens the readable one that was used last, and says "{count:plain} sessions have the name {name}. The one that was used last is open." | fn server::open_session
 R-17 | a session is a real folder in the folder of sessions, with a name of this form and a file session.jsonl; everything else there is not listed | fn saved_sessions::is_session
-R-18 | a damaged session is listed under the name of its folder; it has no size, files or last use on the screen | fn saved_sessions::SavedSessions::entry; sessionspanel#openList
+R-18 | a damaged session is listed under the name of its folder, with 0 files; its last use is that of the state when it can be read, else the time at which the state was changed | fn saved_sessions::SavedSessions::entry
 R-19 | a session that is damaged and open elsewhere is shown as damaged, and cannot be deleted | fn saved_sessions::SavedSessions::entry
 R-20 | the session that is open here is taken from memory: a state on the disk that somebody has damaged meanwhile is written over | fn saved_sessions::SavedSessions::look
 R-21 | the lock is one of the system; opening tries it for 200 milliseconds, and at least 20 times | fn saved_sessions::lock::take
@@ -610,6 +623,12 @@ R-34 | sessions are opened, made and mended one after the other | fn session::sw
 R-35 | a failure that comes up later is told on the page and in the terminal; of several, the page tells the first three and their number | fn session::saved::Current::tell; server::in_short
 R-36 | the drawer `Indexes` asks for a session before it indexes a field, and indexes it when the session is made | fn indexpanel#mountIndexes
 R-37 | when the system gives no more file handles, a file that fails to open is missing with "The system lets bigjson open no more files", and those behind it are not tried | fn files::restore::Files::open_wanted
+R-38 | with --session-dir, that folder takes the place of `sessions` in everything that this map says | fn server::open_sessions
+R-39 | the dialog of sessions shows no files, size and last use of a damaged session | fn sessionspanel#openList
+R-40 | the empty screen shows 0 files and the last use of a damaged session | fn topbar#mountGoOn
+R-41 | the list of --sessions shows 0 files, the size and the last use of a damaged session | fn server::line_of
+R-42 | the dialog of the storage shows the size of the indexes and copies of a damaged session, and no last use | fn storagepanel#showStorage
+R-43 | a file that is held, or whose link leads out of the project, reaches the page with `held` as MissingFile.why, and not with the error code | fn session::saved::Current::is_missing
 
 ## effects
 E-1 | an export runs, and the user says yes to a switch | it ends with "Another session was opened" (exports) | fn session::tab::Tab::stop_exports
