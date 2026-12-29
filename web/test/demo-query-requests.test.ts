@@ -1183,7 +1183,8 @@ describe('exports and previews', () => {
   it('records that fail are counted', async () => {
     const endless = '$.map(r => r.n == 1 || r.n == 2 ? r.l.map(a => r.l.map(b => r.l.map(c => 1))) : 1)';
     const lines = numbered(4, (n) => `{"n":${n},"l":[${Array(300).fill(0)}]}`);
-    const tab = open(serverOf(lines));
+    // Its two endless records can take longer than a preview has.
+    const tab = open(serverOf(lines, { previewEnds: () => new Promise(() => {}) }));
     const view = await viewOf(tab);
     const settings = { view, format: 'jsonl', query: endless } as const;
     expect(await tab.ask('export', settings)).toMatchObject({ records: 2, failed: 2, firstFailed: 2 });
