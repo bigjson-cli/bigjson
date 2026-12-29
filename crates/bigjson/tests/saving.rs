@@ -1012,7 +1012,7 @@ impl Chance {
     }
 }
 
-/// A record on the screen. No two have the same number.
+/// A record on the screen. No two have the same number, but for empty lines.
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
     id: String,
@@ -1027,6 +1027,10 @@ enum Shape {
     Lines,
     /// With `\r\n`, a byte-order mark and no end of the last line.
     OddLines,
+    /// With empty lines at the start, in the middle and at the end: each is a record.
+    Gaps,
+    /// With `\r\n`, and an empty line before the last one, which has no end.
+    OddGaps,
     Array,
     Pretty,
     Object,
@@ -1036,9 +1040,11 @@ enum Shape {
     InDocument,
 }
 
-const SHAPES: [Shape; 7] = [
+const SHAPES: [Shape; 9] = [
     Shape::Lines,
     Shape::OddLines,
+    Shape::Gaps,
+    Shape::OddGaps,
     Shape::Array,
     Shape::Pretty,
     Shape::Object,
@@ -1049,7 +1055,7 @@ const SHAPES: [Shape; 7] = [
 impl Shape {
     fn name(self) -> &'static str {
         match self {
-            Self::Lines | Self::OddLines | Self::InLine => "a.jsonl",
+            Self::Lines | Self::OddLines | Self::Gaps | Self::OddGaps | Self::InLine => "a.jsonl",
             _ => "a.json",
         }
     }
@@ -1062,6 +1068,15 @@ impl Shape {
         match self {
             Self::Lines => format!("{}\n", all("\n")),
             Self::OddLines => format!("\u{feff}{}", all("\r\n")),
+            Self::Gaps => format!("\n\n{}\n\n\n", all("\n\n")),
+            Self::OddGaps => {
+                let rows = (1..=count).map(|n| {
+                    // None, one or two of them before each.
+                    let gaps = "\r\n".repeat((n % 3) as usize);
+                    format!("{gaps}{{\"n\":{n}}}")
+                });
+                rows.collect::<Vec<_>>().join("\r\n")
+            }
             Self::Array => format!("[{}]", all(",")),
             Self::Pretty => format!("[\n  {}\n]\n", all(",\n  ")),
             Self::Object => {
@@ -1128,9 +1143,9 @@ struct Model {
 
 impl Model {
     fn new(count: u64, rows: &[Value]) -> Self {
-        let rows = rows.iter().zip(1..=count).map(|(row, n)| Row {
+        let rows = rows.iter().map(|row| Row {
             id: row["id"].as_str().expect("an id").to_owned(),
-            n,
+            n: number_in(row),
             is_deleted: false,
             is_new: false,
         });
@@ -1155,8 +1170,10 @@ impl Model {
         let new = self.last;
         // As long as the old one, or not.
         let text = format!("{{\"n\":{new}}}{}", " ".repeat(chance.next(3)));
+        let is_empty = self.rows[at].n == 0;
         match chance.next(9) {
-            0..=1 => {
+            // Only as a whole can an empty line get a value.
+            0..=1 if !is_empty => {
                 page.add(set_in(
                     container.clone(),
                     &id,
@@ -1165,7 +1182,7 @@ impl Model {
                 ));
                 self.rows[at].n = new;
             }
-            2 => {
+            0..=2 => {
                 page.add(
                     json!({ "kind": "replace", "container": container, "id": id, "text": text }),
                 );
@@ -1196,7 +1213,7 @@ impl Model {
             }
             7 => {
                 // Many side by side, or nearly.
-                let most = self.rows[at].n;
+                let most = self.rows[at].n.max(1);
                 let view =
                     page.tab
                         .filter_in(&page.file, container.clone(), &format!("n <= {most}"));
@@ -1204,7 +1221,7 @@ impl Model {
                 page.add(
                     json!({ "kind": "bulk", "view": view["id"], "action": { "op": "delete" } }),
                 );
-                self.delete(|row| row.n <= most);
+                self.delete(|row| (1..=most).contains(&row.n));
             }
             _ => {
                 let view = page.tab.filter_in(&page.file, container.clone(), "n > 0");
@@ -1223,17 +1240,21 @@ impl Model {
         }
     }
 
-    /// The number of the record to which a tab comes that was at one of these.
-    fn beside(&self, at: usize) -> Option<u64> {
-        let is_left = |row: &&Row| !row.is_deleted;
-        let below = self.rows[at..].iter().find(is_left);
-        let near = below.or_else(|| self.rows[..at].iter().rev().find(is_left));
-        near.map(|row| row.n)
+    /// To which of the records that are left a tab comes that was at one of these.
+    fn beside(&self, at: usize) -> Option<usize> {
+        let is_left = |at: &usize| !self.rows[*at].is_deleted;
+        let below = (at..self.rows.len()).find(is_left);
+        let near = below.or_else(|| (0..at).rev().find(is_left));
+        near.map(|near| (0..near).filter(is_left).count())
     }
 }
 
+/// 0 for an empty line. No other record has that.
 fn number_in(row: &Value) -> u64 {
     let text = row["text"].as_str().expect("a text");
+    if text.is_empty() {
+        return 0;
+    }
     let value: Value = serde_json::from_str(text).expect("JSON");
     value["n"].as_u64().expect("a number")
 }
@@ -1284,6 +1305,7 @@ fn random_places(server: &Server, name: &str, shape: Shape, seed: u64) {
             page.tab.ask("view.hint", hint);
             views.push((view["id"].clone(), at));
         }
+        let has_no_end = !read(&server.path(name)).ends_with('\n');
         let answer = page.save();
         let end = page.end_of_save();
         assert_eq!(end["anchors"], answer["anchors"], "{what}");
@@ -1306,6 +1328,12 @@ fn random_places(server: &Server, name: &str, shape: Shape, seed: u64) {
         assert_eq!(container, shape.container(&new), "{what}");
         let view = page.view(container.clone());
         let rows = page.rows(&view);
+        let last = model.rows.iter_mut().rfind(|row| !row.is_deleted);
+        if let Some(last) = last.filter(|last| last.n == 0 && has_no_end) {
+            // The line end behind the text before it is the last thing in the file now, and
+            // behind that no line begins.
+            last.is_deleted = true;
+        }
         let left: Vec<&Row> = model.rows.iter().filter(|row| !row.is_deleted).collect();
         let numbers: Vec<u64> = rows.iter().map(number_in).collect();
         assert_eq!(
@@ -1322,14 +1350,9 @@ fn random_places(server: &Server, name: &str, shape: Shape, seed: u64) {
             let anchor = of(view);
             assert_eq!(anchor["ids"], Value::Object(ids.clone()), "{what}: {new}");
             let near = at.and_then(|at| model.beside(at));
-            let near = near.map(|n| {
-                rows.iter()
-                    .find(|row| number_in(row) == n)
-                    .expect("it is there")
-            });
             assert_eq!(
                 anchor["anchor"],
-                near.map_or(Value::Null, |row| row["id"].clone()),
+                near.map_or(Value::Null, |near| rows[near]["id"].clone()),
                 "{what}: at {at:?} of {:?}: {new}",
                 model.rows
             );
@@ -1422,6 +1445,235 @@ fn anchors_find_the_same_record() {
         *of(&lists[2]),
         json!({ "view": lists[2]["id"], "container": null, "anchor": null, "ids": {} })
     );
+}
+
+/// An empty line is a record, and its change takes the place of no byte.
+#[test]
+fn empty_lines_keep_their_places() {
+    let replace = |id: &str, text: &str| json!({ "kind": "replace", "container": [], "id": id, "text": text });
+    // The file, the changes, the new file, and where each old record is.
+    type Case<'a> = (&'a str, Vec<Value>, &'a str, &'a [(&'a str, &'a str)]);
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "1\n\n3\n",
+            vec![replace("2", "22")],
+            "1\n22\n3\n",
+            &[("0", "0"), ("2", "2"), ("3", "5")],
+        ),
+        (
+            "1\n\n3\n",
+            vec![insert(Some("2"), "22")],
+            "1\n\n22\n3\n",
+            &[("0", "0"), ("2", "2"), ("3", "6")],
+        ),
+        (
+            "1\n\n3\n",
+            vec![insert(Some("0"), "22")],
+            "1\n22\n\n3\n",
+            &[("0", "0"), ("2", "5"), ("3", "6")],
+        ),
+        // One before it, a new text, and one behind it.
+        (
+            "\n2\n",
+            vec![insert(None, "11")],
+            "11\n\n2\n",
+            &[("0", "3"), ("1", "4")],
+        ),
+        (
+            "\n2\n",
+            vec![insert(None, "11"), replace("0", "5")],
+            "11\n5\n2\n",
+            &[("0", "3"), ("1", "5")],
+        ),
+        (
+            "\n2\n",
+            vec![
+                insert(None, "11"),
+                insert(Some("0"), "6"),
+                replace("0", "5"),
+            ],
+            "11\n5\n6\n2\n",
+            &[("0", "3"), ("1", "7")],
+        ),
+        (
+            "\n2\n",
+            vec![insert(None, "11"), insert(Some("0"), "6")],
+            "11\n\n6\n2\n",
+            &[("0", "3"), ("1", "6")],
+        ),
+        // Several in a row.
+        (
+            "\n\n\n",
+            vec![replace("1", "7")],
+            "\n7\n\n",
+            &[("0", "0"), ("1", "1"), ("2", "3")],
+        ),
+        (
+            "\n\n\n",
+            vec![replace("0", "7"), replace("1", "8"), replace("2", "9")],
+            "7\n8\n9\n",
+            &[("0", "0"), ("1", "2"), ("2", "4")],
+        ),
+        (
+            "\n\n\n",
+            vec![delete("1"), insert(Some("0"), "8")],
+            "\n8\n\n",
+            &[("0", "0"), ("2", "3")],
+        ),
+        // At the very end.
+        (
+            "1\n\n",
+            vec![replace("2", "22")],
+            "1\n22\n",
+            &[("0", "0"), ("2", "2")],
+        ),
+        (
+            "1\n\n",
+            vec![insert(Some("2"), "3")],
+            "1\n\n3\n",
+            &[("0", "0"), ("2", "2")],
+        ),
+        (
+            "1\n\n3",
+            vec![insert(Some("2"), "22"), replace("2", "4")],
+            "1\n4\n22\n3",
+            &[("0", "0"), ("2", "2"), ("3", "7")],
+        ),
+        // Behind the text before it no line begins any more.
+        ("1\n\n3", vec![delete("3")], "1\n", &[("0", "0")]),
+        // Other line ends.
+        (
+            "1\r\n\r\n3\r\n",
+            vec![replace("3", "22")],
+            "1\r\n22\r\n3\r\n",
+            &[("0", "0"), ("3", "3"), ("5", "7")],
+        ),
+        (
+            "1\r\n\r\n3\r\n",
+            vec![insert(Some("3"), "22")],
+            "1\r\n\r\n22\r\n3\r\n",
+            &[("0", "0"), ("3", "3"), ("5", "9")],
+        ),
+    ];
+    let server = server(Hooks::default());
+    for (at, (old, changes, new, places)) in cases.into_iter().enumerate() {
+        let name = format!("{at}.jsonl");
+        let mut page = Page::new(&server, &name, old);
+        let view = page.view(json!([]));
+        let ids: Vec<Value> = page
+            .rows(&view)
+            .iter()
+            .map(|row| row["id"].clone())
+            .collect();
+        for change in &changes {
+            page.add(change.clone());
+        }
+        // Each of them once at the top.
+        let views: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                let view = page.view(json!([]));
+                let hint = json!({ "view": view["id"], "anchor": id, "keep": ids });
+                page.tab.ask("view.hint", hint);
+                view
+            })
+            .collect();
+        let answer = page.save();
+        assert_eq!(read(&server.path(&name)), new, "{old:?} with {changes:?}");
+        let view = page.view(json!([]));
+        let rows = page.rows(&view);
+        let places: serde_json::Map<String, Value> = places
+            .iter()
+            .map(|&(old, new)| (old.to_owned(), new.into()))
+            .collect();
+        for (_, new) in &places {
+            assert!(
+                rows.iter().any(|row| row["id"] == *new),
+                "{old:?}: no record at {new}"
+            );
+        }
+        for (view, id) in views.iter().zip(&ids) {
+            let anchors = answer["anchors"].as_array().expect("a list");
+            let anchor = anchors.iter().find(|anchor| anchor["view"] == view["id"]);
+            let anchor = anchor.expect("one for each view");
+            assert_eq!(
+                anchor["ids"],
+                Value::Object(places.clone()),
+                "{old:?} with {changes:?}"
+            );
+            if let Some(place) = places.get(id.as_str().expect("an id")) {
+                assert_eq!(anchor["anchor"], *place, "{old:?} with {changes:?}");
+            }
+        }
+    }
+}
+
+/// When the last line has no end and goes, the line end before it goes, too. An empty line before
+/// it is none then, though nobody has deleted it.
+#[test]
+fn a_tab_at_the_end_comes_to_what_is_above() {
+    let replace = |id: &str, text: &str| json!({ "kind": "replace", "container": [], "id": id, "text": text });
+    // The file, the changes, the new file, and where a tab is that was at an old record.
+    type Case<'a> = (&'a str, Vec<Value>, &'a str, &'a [(&'a str, &'a str)]);
+    let cases: Vec<Case<'_>> = vec![
+        // Two changes that lie side by side.
+        (
+            "1\r\n2\r\n\r\n4",
+            vec![delete("3"), delete("8")],
+            "1\r\n",
+            &[("0", "0"), ("3", "0"), ("6", "0"), ("8", "0")],
+        ),
+        // A new record between them and the one above.
+        (
+            "1\n\n\n4",
+            vec![insert(Some("2"), "8"), delete("4")],
+            "1\n\n8\n",
+            &[("0", "0"), ("2", "2"), ("3", "3"), ("4", "3")],
+        ),
+        (
+            "\n2",
+            vec![insert(None, "8"), delete("1")],
+            "8\n",
+            &[("0", "0"), ("1", "0")],
+        ),
+        // The empty line has got a text.
+        (
+            "1\n\n3",
+            vec![replace("2", "5"), delete("3")],
+            "1\n5",
+            &[("0", "0"), ("2", "2"), ("3", "2")],
+        ),
+        ("\n2", vec![delete("1")], "", &[("0", ""), ("1", "")]),
+    ];
+    let server = server(Hooks::default());
+    for (at, (old, changes, new, places)) in cases.into_iter().enumerate() {
+        let name = format!("{at}.jsonl");
+        let mut page = Page::new(&server, &name, old);
+        changes.iter().for_each(|change| {
+            page.add(change.clone());
+        });
+        let views: Vec<Value> = places
+            .iter()
+            .map(|(id, _)| {
+                let view = page.view(json!([]));
+                let hint = json!({ "view": view["id"], "anchor": id, "keep": [] });
+                page.tab.ask("view.hint", hint);
+                view
+            })
+            .collect();
+        let answer = page.save();
+        assert_eq!(read(&server.path(&name)), new, "{old:?} with {changes:?}");
+        for (view, (id, place)) in views.iter().zip(places) {
+            let anchors = answer["anchors"].as_array().expect("a list");
+            let anchor = anchors.iter().find(|anchor| anchor["view"] == view["id"]);
+            let place = (!place.is_empty()).then_some(place);
+            assert_eq!(
+                anchor.expect("one for each view")["anchor"],
+                json!(place),
+                "{old:?} with {changes:?}, at {id}"
+            );
+        }
+    }
 }
 
 /// The other tabs say where they are when they hear of the save, and the user goes on.
