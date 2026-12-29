@@ -529,9 +529,8 @@ it('the field with the focus keeps it, and its card stays', async () => {
   // One that is not listed any more.
   ($('field-search') as HTMLInputElement).value = 'a';
   session.emit('profile');
-  expect(document.activeElement).toBe($('field-search'));
+  expect(document.activeElement).toBe($('viewport'));
   // Nobody loses the focus to them.
-  $('viewport').focus();
   session.emit('profile');
   expect(document.activeElement).toBe($('viewport'));
 });

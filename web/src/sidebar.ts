@@ -474,9 +474,11 @@ function mountFields(session: Session): void {
     }
     if (profile?.partly && !isObject) list.append(h('li.side-note', {}, texts.partly));
     if (before === null) return;
-    // The rows are new ones. The field can be gone, too.
+    // The rows are new ones. The field can be gone, too: then the next key is one of the page,
+    // and no letter for a search.
     const fields = [...list.querySelectorAll<HTMLElement>('.field')]; // not a text: a selector
-    (fields.find((field) => field.querySelector('.path')?.textContent === before) ?? search).focus();
+    const same = fields.find((field) => field.querySelector('.path')?.textContent === before);
+    (same ?? $('viewport')).focus();
   }
 
   function row(name: Text, badge: Text, share: Text | null, onclick: () => void): HTMLButtonElement {

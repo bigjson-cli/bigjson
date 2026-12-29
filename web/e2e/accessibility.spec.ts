@@ -854,6 +854,24 @@ const VIEWER: Action[] = [
       await expect(current(page)).toContainText('"orders"');
     },
   ],
+  [
+    '3',
+    'Leave a list with the focus on one of its fields',
+    'Tab, Backspace, G',
+    async ({ page, use, tab, press }) => {
+      await use(page.locator('#chips button.chip').filter({ hasText: 'orders' }));
+      await expect(page.locator('#crumbs button')).toHaveCount(2);
+      await tab(page.locator('#fields .field').filter({ hasText: 'status' }), 'Shift+Tab');
+      await press('Backspace');
+      await expect(page.locator('#crumbs button')).toHaveCount(1);
+      // The field went with its list. The next key is one of the page, and no letter in a search.
+      await expect(page.locator('#viewport')).toBeFocused();
+      await press('g');
+      await expect(page.getByRole('textbox', { name: 'Go to record' })).toBeFocused();
+      await expect(page.getByRole('searchbox', { name: layout.findField })).toHaveValue('');
+      await press('Escape');
+    },
+  ],
 ];
 
 test('everything has a key: the viewer and the filter', async ({ page, run }, testInfo) => {
