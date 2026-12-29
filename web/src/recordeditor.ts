@@ -12,6 +12,7 @@ import { keyOf } from './folds.ts';
 import { tokensOf } from './jsontext.ts';
 import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
 import type { Change, RecordId, ValuePath } from './protocol/index.ts';
+import { findValue } from './rowactions.ts';
 import type { Session } from './session.ts';
 import { shownText } from './stagebar.ts';
 import { data, type Text, told } from './text.ts';
@@ -362,6 +363,9 @@ export function mountRecordEditor(session: Session): RecordEditor {
     readonly id: RecordId;
     /** Of the record when the field was opened. Which of several equal names is meant, only it tells. */
     readonly text: string;
+    /** The line and the value whose name is changed. */
+    readonly line: LineRef;
+    readonly path: ValuePath;
     /** The change state in which it was looked at last. */
     rev: number;
     /** Something has changed the record, or nobody knows, and it was not looked at since. */
@@ -407,7 +411,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     });
     const { windows } = place;
     const own: Naming = {
-      ...{ popover, place, folds: place.folds, windows, id: line.id, text: record.text },
+      ...{ popover, place, folds: place.folds, windows, id: line.id, text: record.text, line, path },
       ...{ rev: windows?.rev ?? 0, isTouched: windows?.isOutdated ?? false, isBack: false },
       ...{ isCut: false, isSending: false, isWanted: false, send: () => void send() },
     };
@@ -486,7 +490,10 @@ export function mountRecordEditor(session: Session): RecordEditor {
     // Of one that is not here whole, nobody sees what has changed.
     const isUnseen = own.isTouched && (!record || record.cut);
     if (isUnseen || (record && record.text !== own.text)) {
-      loseNaming(own, editing.valueGone);
+      // Only a record that is here whole can tell that the member is not there any more.
+      const whole = record && !record.cut ? { ...own.line, kind: 'compact' as const, path: [] } : null;
+      const isGone = whole !== null && findValue(session, whole, own.path).value === null;
+      loseNaming(own, isGone ? editing.valueGone : recordEditor.nameLost);
       return;
     }
     const { isWanted } = own;
