@@ -331,11 +331,11 @@ describe('the two writers of a condition', () => {
 describe('the check', () => {
   // The rows of the table "Where it differs from JavaScript", in its order.
   const differences: [row: string, query: string, record: string][] = [
-    ['only true is a yes', '$.filter(r => r.a)', '{"a":1}'],
-    ['only true is a yes', '$.map(r => r.a.filter(x => x))', '{"a":[1]}'],
-    ['only true is a yes', '$.map(r => r.a.some(x => x))', '{"a":["x"]}'],
-    ['only true is a yes', '$.map(r => r.a.every(x => x))', '{"a":[1]}'],
-    ['only true is a yes', '$.map(r => r.a.find(x => x))', '{"a":[1]}'],
+    ['a function that decides', '$.filter(r => r.a)', '{"a":1}'],
+    ['a function that decides', '$.map(r => r.a.filter(x => x))', '{"a":[1]}'],
+    ['a function that decides', '$.map(r => r.a.some(x => x))', '{"a":["x"]}'],
+    ['a function that decides', '$.map(r => r.a.every(x => x))', '{"a":[1]}'],
+    ['a function that decides', '$.map(r => r.a.find(x => x))', '{"a":[1]}'],
     ['== converts', '$.map(r => r.a == 1)', '{"a":"1"}'],
     ['== converts', '$.map(r => r.a == undefined)', '{"a":null}'],
     ['lists by content', '$.map(r => r.a == r.a)', '{"a":[1]}'],

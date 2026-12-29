@@ -262,10 +262,6 @@ function object(value: unknown, what: string): Record<string, unknown> {
   return isObject(value) ? value : refuse(`${what} gets ${kindOf(value)} in place of an object`);
 }
 
-function yes(value: unknown): boolean {
-  return typeof value === 'boolean' ? value : refuse(`a function that decides gives ${kindOf(value)}`);
-}
-
 function calculated(value: number): number {
   if (!Number.isFinite(value)) refuse('a calculation has no result');
   if (Math.abs(value) >= 2 ** 53) refuse('a number is not below 2^53');
@@ -780,7 +776,7 @@ class Reader {
         this.used.add(`x.${method}`);
         if (calling === 'map') return items.map((item, at) => ask(values, [item, at]));
         if (calling === 'flatMap') return items.flatMap((item, at) => ask(values, [item, at]));
-        return items[asking as 'some']((item, at) => yes(ask(values, [item, at])));
+        return items[asking as 'some']((item, at) => ask(values, [item, at]));
       };
     }
     const known = Object.hasOwn(METHODS, method) ? METHODS[method] : undefined;
@@ -915,7 +911,7 @@ function check(query: string, records: readonly string[]): Checked {
     Object.assign(facts, factsOf(text, at), { record });
     let values = [record];
     for (const { kind, run } of steps) {
-      if (kind === 'filter') values = values.filter((value) => yes(run([], [value])));
+      if (kind === 'filter') values = values.filter((value) => run([], [value]));
       else if (kind === 'map') values = values.map((value) => run([], [value]));
       else values = values.flatMap((value) => run([], [value]));
     }
