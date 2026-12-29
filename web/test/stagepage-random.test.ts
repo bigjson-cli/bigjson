@@ -22,6 +22,7 @@ import { mountPanels } from '../src/panels.ts';
 import type { RequestMessage, Stage, StageChange, StageId } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import { belowOf, chainOf, labelOf, rowsOf, wayTo } from '../src/stages.ts';
+import * as stageTexts from '../src/texts/stages.ts';
 import type { ServerMessage } from '../src/transport.ts';
 import { TestBackend, testClient } from './backend.ts';
 import { connect } from './connect.ts';
@@ -375,7 +376,7 @@ class Run {
         this.press(row.querySelector('.more') as HTMLElement);
         this.noteOpened();
         const items = [...(this.menu('More')?.querySelectorAll<HTMLElement>('.item') ?? [])];
-        const rest = items.find((one) => one.textContent === 'The rest');
+        const rest = items.find((one) => one.textContent === stageTexts.showRest);
         if (rest) this.press(rest);
       } else if (this.random(3) === 0) row.focus();
       else {

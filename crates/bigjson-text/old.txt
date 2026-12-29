@@ -61,6 +61,9 @@ filters.some_element
 filters.unknown_function
 filters.unknown_operator
 filters.unknown_type
+help_dialog.add_condition_with_and
+help_dialog.indexes
+help_dialog.tree_of_stages
 index_panel.go_on
 index_panel.list_is_indexed
 index_panel.not_built
@@ -72,6 +75,10 @@ launcher.install_again
 launcher.no_program
 launcher.report_it
 launcher.supported
+layout.collapse_all
+layout.colours
+layout.expand_all
+layout.or_run
 paths.bad_entry
 paths.not_a_list
 queries.dollar_only_at_start
@@ -94,6 +101,13 @@ records.number_unknown
 records.numbered
 records.only_container
 records.part_gone
+records.reading_file
+records.scroll_tip
+records.search_on
+records.search_stopped
+records.search_stopped_checked
+records.searching
+records.searching_checked
 records.unnumbered
 session_dialogs.copies_maybe_of_pipe
 session_dialogs.copies_of_pipe
@@ -139,8 +153,12 @@ sidebar.take_out
 sidebar.take_out_file
 sidebar.take_out_files
 sidebar.take_out_of_session
+stages.below_many
+stages.below_one
 stages.chain_too_deep
+stages.delete_before
 stages.file_changed
+stages.gone_then_file_stays
 stages.rest_of
 stages.the_rest
 stages.too_long_for_one_filter

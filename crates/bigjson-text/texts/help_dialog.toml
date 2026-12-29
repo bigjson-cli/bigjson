@@ -52,3 +52,146 @@ text = "Unfold a record fully"
 kind = "help"
 where = "Shift Enter on a filter in a list"
 text = "Add a filter with \"and\""
+
+# The keys and what they do, `help.ts`.
+
+[title]
+kind = "title"
+where = "title of the dialog"
+text = "Keyboard shortcuts"
+
+[group_filter]
+kind = "title"
+where = "a group"
+text = "Filter"
+
+[group_move]
+kind = "title"
+where = "a group"
+text = "Move"
+
+[group_fold]
+kind = "title"
+where = "a group"
+text = "Fold"
+
+[group_general]
+kind = "title"
+where = "a group"
+text = "General"
+
+[focus_filter]
+kind = "help"
+text = "Focus the filter"
+
+[apply_filter]
+kind = "help"
+text = "Apply the filter"
+
+[accept_completion]
+kind = "help"
+text = "Accept a completion"
+
+[open_completion]
+kind = "help"
+text = "Open completion"
+
+[move_in_completions]
+kind = "help"
+text = "Move in the completion list, accept"
+
+[back_to_applied]
+kind = "help"
+text = "Back to the applied filter"
+
+[make_stage]
+kind = "help"
+text = "Make the filter a stage"
+
+[apply_and_stage]
+kind = "help"
+text = "Apply and make it a stage"
+
+[previous_next_line]
+kind = "help"
+text = "Previous, next line"
+
+[page_down]
+kind = "help"
+text = "Page down (Shift: up)"
+
+[page_up_down]
+kind = "help"
+text = "Page up, down"
+
+[first_last]
+kind = "help"
+text = "First, last record"
+
+[go_to]
+kind = "help"
+text = "Go to a record or percentage"
+
+[back_to_parent]
+kind = "help"
+text = "Back to the parent list"
+
+[tree_of_stages]
+kind = "help"
+text = "The tree of stages"
+
+[unfold_fold]
+kind = "help"
+text = "Unfold, fold"
+
+[option_click]
+kind = "label"
+where = "in the place of a key, on a Mac"
+text = "⌥ click"
+
+[alt_click]
+kind = "label"
+where = "in the place of a key"
+text = "Alt click"
+
+[shift_click]
+kind = "label"
+where = "in the place of a key"
+text = "Shift click"
+
+[open_files]
+kind = "help"
+text = "Open files"
+
+[export_keys]
+kind = "help"
+text = "Export, in the export dialog"
+
+[all_sessions]
+kind = "help"
+text = "All sessions"
+
+[indexes]
+kind = "help"
+text = "Indexes of the container on screen"
+
+[this_list]
+kind = "help"
+text = "This list"
+
+[add_condition_with_and]
+kind = "help"
+where = "Shift click on a filter in a list"
+text = "Add a condition with \"and\""
+
+[close_menu]
+kind = "help"
+text = "Close a menu, dialog or card"
+
+[move_in_menu]
+kind = "help"
+text = "Move in a menu or the file list"
+
+[into_card]
+kind = "help"
+text = "Into the card of a field and back"

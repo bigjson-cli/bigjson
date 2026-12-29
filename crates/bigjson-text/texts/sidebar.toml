@@ -32,7 +32,7 @@ text = "The copy is deleted too. The file that you dropped stays as it is."
 
 [file_stays]
 kind = "hint"
-where = "the same"
+where = "a question about files that leave a session, and the dialog that deletes a stage"
 text = "The file stays as it is."
 
 [take_out_files]
@@ -156,6 +156,7 @@ text = "Reopen as JSON"
 
 [reopen_jsonl]
 kind = "action"
+where = "menu of a file, and on a syntax error of a JSON file"
 text = "Reopen as JSONL"
 
 [close_others]

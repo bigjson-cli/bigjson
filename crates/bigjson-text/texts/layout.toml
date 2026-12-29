@@ -1,0 +1,198 @@
+# The elements of the page that are always there, `layout.ts`, and the list of completions.
+
+[toggle_sidebar]
+kind = "reader"
+where = "name and tooltip of the button for the sidebar"
+text = "Toggle sidebar"
+
+[open_button]
+kind = "action"
+where = "top bar, with its key beside it"
+text = "Open…"
+
+[keyboard_shortcuts]
+kind = "reader"
+where = "name and tooltip of the button in the top bar"
+text = "Keyboard shortcuts"
+
+[switch_theme]
+kind = "reader"
+text = "Switch theme"
+
+[sidebar]
+kind = "reader"
+where = "name of the sidebar"
+text = "Files and fields"
+
+[files]
+kind = "title"
+where = "heading in the sidebar"
+text = "Files"
+
+[open_files]
+kind = "reader"
+where = "name and tooltip of the button beside the heading `Files`"
+text = "Open files"
+
+[find_file]
+kind = "placeholder"
+text = "Find a file"
+
+[drop_hint]
+kind = "hint"
+where = "below the list of files"
+text = "Drop files anywhere to open"
+
+[stages]
+kind = "title"
+where = "heading in the sidebar, and name of the stages above the filter"
+text = "Stages"
+
+[fields]
+kind = "title"
+text = "Fields"
+
+[find_field]
+kind = "placeholder"
+text = "Find a field"
+
+[filter]
+kind = "reader"
+where = "name of the field of the filter"
+text = "Filter"
+
+[clear_filter]
+kind = "action"
+where = "name of the button in the filter bar, and the button where nothing matches"
+text = "Clear the filter"
+
+[clear]
+kind = "hint"
+where = "tooltip of the button that clears the filter"
+text = "Clear"
+
+[next_stage]
+kind = "action"
+text = "Next stage"
+
+[export_button]
+kind = "action"
+text = "Export…"
+
+[suggested]
+kind = "label"
+where = "before the suggested filters"
+text = "Suggested"
+
+[toggle_suggestions]
+kind = "reader"
+text = "Show or hide suggestions"
+
+[place_in_file]
+kind = "reader"
+where = "name of the breadcrumb"
+text = "Place in the file"
+
+[collapse_all]
+kind = "action"
+text = "Collapse all"
+
+[expand_all]
+kind = "action"
+text = "Expand all"
+
+[depth]
+kind = "reader"
+where = "name of the buttons 1, 2, 3 and All"
+text = "How deep records open"
+
+[all_levels]
+kind = "action"
+where = "the button beside 1, 2 and 3"
+text = "All"
+
+[colours]
+kind = "action"
+text = "Colours"
+
+[wrap]
+kind = "action"
+text = "Wrap"
+
+[records]
+kind = "reader"
+where = "name of the area with the records"
+text = "Records"
+
+[no_open_files]
+kind = "reader"
+text = "No open files"
+
+[drop_here]
+kind = "empty"
+text = "Drop JSON or JSONL files here"
+
+[open_files_button]
+kind = "action"
+where = "on the page without a file"
+text = "Open files…"
+
+[or_run]
+kind = "empty"
+where = "before the command that opens a file"
+text = "or run:"
+
+[go_to_record]
+kind = "hint"
+where = "tooltip of the place in the status bar"
+text = "Go to a record"
+
+[drop_to_open]
+kind = "status"
+where = "over the page while a file is dragged"
+text = "Drop to open"
+
+[drop_formats]
+kind = "status"
+where = "below `Drop to open`"
+text = "JSON, JSONL, NDJSON · any size"
+
+[completions]
+kind = "reader"
+where = "name of the list of completions"
+text = "Completions"
+
+[badge_field]
+kind = "part"
+where = "badge of a completion"
+text = "field"
+
+[badge_function]
+kind = "part"
+where = "badge of a completion"
+text = "fn"
+
+[badge_operator]
+kind = "part"
+where = "badge of a completion"
+text = "op"
+
+[badge_value]
+kind = "part"
+where = "badge of a completion"
+text = "val"
+
+[badge_type]
+kind = "part"
+where = "badge of a completion"
+text = "type"
+
+[badge_method]
+kind = "part"
+where = "badge of a completion"
+text = "method"
+
+[badge_query]
+kind = "part"
+where = "badge of a completion"
+text = "query"
