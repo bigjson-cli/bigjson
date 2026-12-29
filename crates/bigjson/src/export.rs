@@ -13,16 +13,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Chunk, Container, Direction, Place, Query, Record};
+use bigjson_core::container::{Chunk, Container, Direction, End, Place, Query, Record};
 use bigjson_core::error::Error;
 use bigjson_core::kind::{self, ContainerKind};
 use bigjson_core::limits::{CURRENT_SPLICES_MAX, QUERY_MAX_BYTES, TESTED_RECORD_MAX_BYTES};
 use bigjson_core::overlay::{Laid, Look, Mark, Marks};
-use bigjson_core::pass::{Candidate, Filtered, RecordTest};
+use bigjson_core::pass::{Candidate, Filtered, InOrder, RecordTest};
 use bigjson_core::profile::Profile;
 use bigjson_core::query::{self, Outputs};
 use bigjson_core::rows::{Row, RowPlace, RowSearch, RowsInOrder, every_row, matching_rows};
-use bigjson_core::save::{Choice, Counted, Exported, Ordered, To, export_made, export_rows};
+use bigjson_core::save::{
+    Choice, Counted, Exported, Matching, Ordered, To, export_made, export_rows, export_to,
+};
 use bigjson_core::source::ReadAt;
 use bigjson_core::span::Span;
 use bigjson_core::table::{Form, Format, Frame, Missing};
@@ -34,8 +36,8 @@ use crate::files::{Files, Moment, Track, Waiter, threads};
 use crate::protocol::{ErrorCode, ExportFormat, MissingValue};
 use crate::session::filter::{Again, Filter, Held};
 
-/// Most records of a chunk that are asked for at once, to find those that the filter could not
-/// test.
+/// Most records that are asked for at once: in an export without a filter and without a query,
+/// and to find those of a chunk that the filter could not test.
 const RECORDS_AT_ONCE: usize = 1_024;
 
 /// Longest JSON for what is not there, as long as a query may be. It only protects the
@@ -235,19 +237,35 @@ impl Taken {
     ) -> Result<Counted, Error> {
         match plan {
             Plan::AsTheyAre(kind) => {
-                let mut rows = AsTheyAre {
-                    rows: self.rows(cancel)?,
+                self.wait_until_known(cancel)?;
+                let mut end = AtEnd {
                     taken: self,
                     untested: Untested::default(),
                     before_finish: matches!(to, To::File { .. }).then_some(before_finish),
                 };
+                let container: &dyn Container = &*self.track;
                 let laid = &*self.moment.laid;
-                let done = export_rows(&*self.track, laid, &mut rows, *kind, to, progress, cancel)?;
+                let done = if laid.is_empty() {
+                    // Short records take a sixth longer as rows.
+                    let records = &mut self.records();
+                    let mut records = AsTheyAre {
+                        records,
+                        end: &mut end,
+                    };
+                    export_to(container, &mut records, *kind, to, progress, cancel)?
+                } else {
+                    let rows = &mut *self.rows();
+                    let mut rows = AsTheyAre {
+                        records: rows,
+                        end: &mut end,
+                    };
+                    export_rows(container, laid, &mut rows, *kind, to, progress, cancel)?
+                };
                 let Exported {
                     records: outputs,
                     skipped,
                 } = done;
-                let Untested { count, first } = rows.untested;
+                let Untested { count, first } = end.untested;
                 Ok(Counted {
                     outputs,
                     skipped,
@@ -279,19 +297,32 @@ impl Taken {
         }
     }
 
-    /// The records in the order on the screen. On the thread that writes them.
-    fn rows(&self, cancel: &Cancel) -> Result<Box<dyn RowsInOrder>, Error> {
-        if let Some(matches) = &self.matches {
-            return Ok(matching_rows(&matches.held.pass));
-        }
-        while !self.is_all_known() {
+    /// Without a filter: until every record can be asked for.
+    fn wait_until_known(&self, cancel: &Cancel) -> Result<(), Error> {
+        while self.matches.is_none() && !self.is_all_known() {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
             std::thread::sleep(INDEX_LOOK_INTERVAL);
         }
+        Ok(())
+    }
+
+    /// The records in the order of the file, when nothing is touched.
+    fn records(&self) -> Records {
+        match &self.matches {
+            Some(matches) => Records::Matching(matches.held.pass.in_order()),
+            None => Records::Every(EveryRecord::new(&self.track)),
+        }
+    }
+
+    /// The records in the order on the screen. On the thread that writes them.
+    fn rows(&self) -> Box<dyn RowsInOrder> {
+        if let Some(matches) = &self.matches {
+            return matching_rows(&matches.held.pass);
+        }
         let container: Arc<dyn Container> = Arc::<Track>::clone(&self.track);
-        Ok(every_row(container, Arc::clone(&self.moment.laid)))
+        every_row(container, Arc::clone(&self.moment.laid))
     }
 
     /// The records that the filter could not test for their size, when its pass has tested
@@ -620,11 +651,30 @@ struct Untested {
     first: Option<u64>,
 }
 
-/// The records of an export without a query. After the last one it asks which ones the
-/// filter could not test, and whether the export may finish: [`export_rows`] has no other
-/// place for that, and an error still leaves no file there.
-struct AsTheyAre<'a> {
-    rows: Box<dyn RowsInOrder>,
+enum Records {
+    Every(EveryRecord),
+    Matching(InOrder),
+}
+
+impl Matching for Records {
+    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
+        match self {
+            Self::Every(records) => records.next(cancel),
+            Self::Matching(matches) => matches.next(cancel),
+        }
+    }
+}
+
+/// The records of an export without a query, and what is asked after the last one.
+struct AsTheyAre<'a, 'e, R: ?Sized> {
+    records: &'a mut R,
+    end: &'a mut AtEnd<'e>,
+}
+
+/// Asked after the last record: which ones the filter could not test, and whether the export
+/// may finish. [`export_to`] and [`export_rows`] have no other place for that, and an error
+/// still leaves no file there.
+struct AtEnd<'a> {
     taken: &'a Taken,
     /// Known after the last record.
     untested: Untested,
@@ -632,14 +682,31 @@ struct AsTheyAre<'a> {
     before_finish: Option<&'a mut dyn FnMut() -> Result<(), Error>>,
 }
 
-impl RowsInOrder for AsTheyAre<'_> {
-    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Row>>, Error> {
-        let next = self.rows.next(cancel)?;
+impl AtEnd<'_> {
+    fn ask(&mut self, cancel: &Cancel) -> Result<(), Error> {
+        self.untested = self.taken.untested(cancel)?;
+        match self.before_finish.take() {
+            Some(before_finish) => before_finish(),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Matching for AsTheyAre<'_, '_, Records> {
+    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
+        let next = self.records.next(cancel)?;
         if next.is_none() {
-            self.untested = self.taken.untested(cancel)?;
-            if let Some(before_finish) = self.before_finish.take() {
-                before_finish()?;
-            }
+            self.end.ask(cancel)?;
+        }
+        Ok(next)
+    }
+}
+
+impl RowsInOrder for AsTheyAre<'_, '_, dyn RowsInOrder> {
+    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Row>>, Error> {
+        let next = self.records.next(cancel)?;
+        if next.is_none() {
+            self.end.ask(cancel)?;
         }
         Ok(next)
     }
@@ -654,6 +721,45 @@ pub(crate) fn moved(error: Error) -> Error {
     }
 }
 
+/// All records of a container whose records are all known.
+struct EveryRecord {
+    track: Arc<Track>,
+    from: Place,
+    inclusive: bool,
+}
+
+impl EveryRecord {
+    fn new(track: &Arc<Track>) -> Self {
+        Self {
+            track: Arc::clone(track),
+            from: Place::Offset(track.extent().span.start),
+            inclusive: true,
+        }
+    }
+}
+
+impl Matching for EveryRecord {
+    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
+        let query = Query {
+            from: self.from,
+            direction: Direction::Forward,
+            count: RECORDS_AT_ONCE,
+            inclusive: self.inclusive,
+        };
+        let found = self.track.records(&query, cancel).map_err(moved)?;
+        let Some(last) = found.records.last() else {
+            return match found.end {
+                End::End => Ok(None),
+                // Its index was complete, so this is not the same file.
+                End::More | End::Pending => Err(Error::Changed),
+            };
+        };
+        self.from = Place::Record(last.start);
+        self.inclusive = false;
+        Ok(Some(found.records))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -661,6 +767,35 @@ mod tests {
     use crate::folders::Folders;
     use crate::server::testing::{Hooks, runtime};
     use crate::server::work::Work;
+
+    /// The record that it goes on from is gone. Nobody has asked for that one.
+    #[test]
+    fn records_that_have_moved_are_a_change() {
+        runtime().expect("a runtime").block_on(async {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            let content = "1\n".repeat(2 * RECORDS_AT_ONCE);
+            std::fs::write(&path, &content).expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let files = Files::new(folders, access, false, Work::new(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let all = crate::protocol::ContainerPath(Vec::new());
+            let track = file.track(&all, &Cancel::new()).expect("a container");
+            let mut records = EveryRecord::new(&track);
+            let first = records.next(&Cancel::new()).expect("it is as before");
+            assert_eq!(first.expect("records").len(), RECORDS_AT_ONCE);
+            // Of the same size.
+            std::fs::write(&path, "1".repeat(content.len())).expect("it is written");
+            let next = records.next(&Cancel::new());
+            assert!(matches!(next, Err(Error::Changed)), "{next:?}");
+            files.stop();
+        });
+    }
 
     /// Whoever stopped an export before its index failed hears that, and not the other.
     #[test]
