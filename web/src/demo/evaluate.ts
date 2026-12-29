@@ -529,6 +529,8 @@ function toNumber(value: unknown, budget: Spend): unknown {
 function toText(value: unknown, budget: Spend): unknown {
   if (typeof value === 'string') return value;
   if (value === undefined || value instanceof Moment || value instanceof RegExp) return undefined;
+  // One that is too large for a double, such as `1e400`, is missing, as in the program.
+  if (typeof value === 'number' && !Number.isFinite(value)) return undefined;
   const text = typeof value === 'number' ? String(value) : JSON.stringify(value);
   budget.make(text.length);
   return text;
@@ -707,6 +709,11 @@ function buildNode(node: Node, marks: Highlight[]): Run {
       };
     }
     case 'negate': {
+      // A sign before a number is a part of it, also of one that is too large.
+      if (node.item.type === 'literal' && typeof node.item.value === 'number') {
+        const written = -node.item.value;
+        return () => written;
+      }
       const item = operand(node.item);
       return (context) => map(item(context), (one) => (typeof one === 'number' ? finite(-one) : NO_NUMBER));
     }
