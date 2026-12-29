@@ -25,12 +25,12 @@ use super::analyze::until_replaced;
 use super::changes::shown;
 use super::filter::{Held, action_of};
 use super::message::bad_request;
-use super::query::{Gone, LOOK_INTERVAL, Time, known, place_of};
+use super::query::{Gone, LOOK_INTERVAL, Time, known};
 use super::requests::Context;
 use super::tab::Holder;
 use crate::failure::Failure;
 use crate::files::pending::{PendingNow, refused};
-use crate::files::{File, Files, Moment, View, lock};
+use crate::files::{File, Files, Moment, Track, View, lock};
 use crate::protocol::{
     BulkAction, BulkPreview, BulkPreviewAnswer, BulkSample, ChangeEntry, ChangeSummary,
     ChangesExport, ChangesExportAnswer, RecordId,
@@ -186,10 +186,7 @@ impl Look {
                 return Ok(());
             }
             if !is_new {
-                if let Some(failure) = self.files.index_failure(&self.view.track) {
-                    return Err(failure);
-                }
-                std::thread::sleep(LOOK_INTERVAL);
+                wait_for_more(&self.files, &self.view.track)?;
             }
         }
     }
@@ -212,11 +209,7 @@ impl Look {
                         Current::new(track.bytes(), span, Arc::default())
                     }
                 };
-                let number = match record.number.exact() {
-                    Some(number) => Some(number),
-                    None => self.number_of(row)?,
-                };
-                (text, number)
+                (text, number_of((&**track, laid), record, cancel)?)
             }
         };
         let Tried { before, after } = trial.on(&text, cancel)?;
@@ -227,17 +220,34 @@ impl Look {
             after,
         })
     }
+}
 
-    /// The number that the index has come to know since the pass has found the record.
-    fn number_of(&self, row: &Row) -> Result<Option<u64>, Error> {
-        let of = (&*self.view.track as &dyn Container, &*self.moment.laid);
-        let found = known(of, (place_of(row), true), 1, &self.is_gone)?;
-        let row = found.and_then(|found| found.rows.into_iter().next());
-        Ok(row.and_then(|row| match row.of {
-            RowOf::File(record) => record.number.exact(),
-            RowOf::New(_) => None,
-        }))
+/// Before the pass is asked again. It can wait for the index, and in vain when that has ended.
+fn wait_for_more(files: &Files, track: &Track) -> Result<(), Failure> {
+    if let Some(failure) = files.index_failure(track) {
+        return Err(failure);
     }
+    std::thread::sleep(LOOK_INTERVAL);
+    Ok(())
+}
+
+/// The number of a record, also when the index has come to know it only since the pass has
+/// found the record.
+fn number_of(
+    of: (&dyn Container, &dyn Laid),
+    record: &Record,
+    cancel: &Cancel,
+) -> Result<Option<u64>, Error> {
+    if let Some(number) = record.number.exact() {
+        return Ok(Some(number));
+    }
+    let from = RowPlace::File(Place::Record(record.start));
+    let found = known(of, (from, true), 1, cancel)?;
+    let row = found.and_then(|found| found.rows.into_iter().next());
+    Ok(row.and_then(|row| match row.of {
+        RowOf::File(record) => record.number.exact(),
+        RowOf::New(_) => None,
+    }))
 }
 
 /// A record with its pending changes. Of one with more of them than can be looked at only the
@@ -471,13 +481,16 @@ mod tests {
     use bigjson_core::jsonl::Lines;
     use bigjson_core::kind::FileKind;
     use bigjson_core::overlay::changes::{NewChange, Place as At, Step};
-    use bigjson_core::overlay::{Inserted, Marks};
+    use bigjson_core::overlay::{Inserted, Marks, Untouched};
     use bigjson_core::path::ContainerPath;
-    use bigjson_core::record::RecordId as CoreId;
+    use bigjson_core::record::{RecordId as CoreId, RecordNumber};
     use bigjson_core::source::ReadAt as _;
     use serde_json::Value;
 
     use super::*;
+    use crate::browse::Access;
+    use crate::folders::Folders;
+    use crate::server::testing::{Hooks, runtime};
 
     /// Stands in for a million places in one record, which take half a minute to make.
     struct TooMany(Error);
@@ -500,7 +513,7 @@ mod tests {
                 _ => Ok(Some(Now {
                     mark: Mark::Edited,
                     text: Current::new(
-                        Arc::new(b"1\n".to_vec()),
+                        Arc::new(b"1\n2\n3\n".to_vec()),
                         record.text().expect("it has an end"),
                         Arc::default(),
                     ),
@@ -519,18 +532,69 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_record_with_too_many_changes_is_shown_by_its_beginning() {
-        let lines = Lines::new(Arc::new(b"1\n".to_vec()), 0, None);
+    /// The last of three lines.
+    fn last_record() -> (Lines, Record) {
+        let lines = Lines::new(Arc::new(b"1\n2\n3\n".to_vec()), 0, None);
         lines.index(&Cancel::new()).expect("it reads");
         let query = Query {
-            from: Place::Offset(0),
+            from: Place::Offset(4),
             direction: Direction::Forward,
             count: 1,
             inclusive: true,
         };
         let found = lines.records(&query, &Cancel::new()).expect("it reads");
-        let look = |error| as_it_looks(&TooMany(error), &found.records[0], &Cancel::new());
+        (lines, found.records[0])
+    }
+
+    #[test]
+    fn a_number_that_is_known_late() {
+        let (lines, record) = last_record();
+        let early = Record {
+            number: RecordNumber::Unknown,
+            ..record
+        };
+        for one in [record, early] {
+            let number = number_of((&lines, &Untouched), &one, &Cancel::new());
+            assert_eq!(number.expect("it reads"), Some(3));
+        }
+    }
+
+    /// Of most passes that wait for the index each hears of its end. One that is opened at that
+    /// moment does not.
+    #[test]
+    fn nobody_waits_for_an_index_that_has_ended() {
+        let runtime = runtime().expect("a runtime");
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        fs::write(&path, "1\n").expect("it is written");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            index_failure: Some(io::ErrorKind::TimedOut),
+            ..Hooks::default()
+        };
+        let files =
+            runtime.block_on(async { Files::new(folders, access, false, Work::new(), hooks) });
+        let file = runtime.block_on(async { files.open(&path, None).expect("it opens") });
+        let track = file.track(&crate::protocol::ContainerPath(Vec::new()), &Cancel::new());
+        let track = track.expect("a container");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let failure = loop {
+            match wait_for_more(&files, &track) {
+                Err(failure) => break failure,
+                Ok(()) => assert!(std::time::Instant::now() < until, "it waits for ever"),
+            }
+        };
+        let code = serde_json::to_value(failure.code).expect("a code");
+        assert_eq!(code, "read_failed");
+        runtime.block_on(async { files.stop() });
+    }
+
+    #[test]
+    fn a_record_with_too_many_changes_is_shown_by_its_beginning() {
+        let (_, record) = last_record();
+        let look = |error| as_it_looks(&TooMany(error), &record, &Cancel::new());
         let now = look(Error::TooLarge { bytes: 2, limit: 1 });
         assert_eq!(now.expect("it is shown").expect("a look").text.size(), 1);
         assert!(look(Error::Fault).is_err(), "no other error is passed over");

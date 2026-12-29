@@ -8,6 +8,8 @@
 
 - `CORE/src/save/ordered/{work,tests}.rs`: the two points from the review of e. `CORE/src/save/ordered/preview.rs`: a place for long records.
 - `CORE/src/overlay/changes/trial.rs`, new: what a bulk change would do to one record. It uses what is there: `bulk.rs`, `read.rs`, `laid.rs` and `single.rs` open one function each to it. `CORE/src/overlay/changes.rs`: `Entry::text`, the whole text of a change.
+- `CORE/src/overlay.rs` and `overlay/changes/laid.rs`: `Laid::changed_alone`. `CORE/src/profile.rs`: `profile_of_table`. `CORE/src/pass.rs` and `pass/{board,chunk,new,state}.rs`: `Count::large`.
+- `PROG/src/protocol/changes.rs` and `web/src/protocol/index.ts`: `BulkPreviewAnswer::too_large`. `web/src/demo/{passes,pending}.ts`: the same in the demo server.
 - `CORE/src/container.rs`: `room_for`, for the memory of long texts.
 - `PROG/src/files/pending.rs`: `PendingNow::bulk_rev`. `PROG/src/files/track.rs`: one accessor. `PROG/src/session/filter.rs`: `action_of` for this package, and `Filter::again`, which nobody calls any more, is gone. `PROG/src/session/changes.rs`: `shown` for this package. `PROG/tests/requests.rs`: two requests are no stubs any more.
 - `exporting.toml`: two new texts.
@@ -20,14 +22,15 @@
 
 - **One state for all that leaves.** An export and its preview take the `Moment` once, when the request is worked on: with a filter from `Filter::again_at`, without one from `Files::moment`. The choice, the texts, the new records and the numbers of what was left out are of this moment.
 - **`Taken` holds the moment.** The command gives it that of the file on the disk.
-- **A table without a query waits for the profile of now.** Its columns come from there, and after a bulk rename the old one would name a field that is gone.
+- **The columns of a table without a query are of the moment of its rows.** Without a change they come from the profile that everybody has. With changes a profile is taken over the moment of the rows, also for single changes, of which the shared one knows nothing. A sample does not see every record, so the fields of the records that were changed on their own, and of the new ones, are put behind those of the sample: of 20,000 changed records and 200 MiB at most. The last profile is kept with its `rev`, so a preview for each key and the export behind it cost one sample.
 - **What the filter could not test** is counted as the records look now: a record marked deleted is not among them, and one that has grown above the limit is.
 - **An export that ends with `too_large`** says that a record has too many pending changes. No file stays.
 - **The preview of a bulk change shows the first three of the set**, as the spec and decision 18 say, whether or not they have the field. Rows marked deleted or only kept are passed over; it looks at 1,000 rows at most and for 2 seconds, and says then what it has.
 - **It uses the code of the change itself:** the same function works out the splices, and where the value stands is asked of it, too. So names that come twice, positions from the end and broken records mean the same in both.
 - **A record above 64 MiB** has the same text before and after, because the change leaves it as it is.
 - **It shares the place of the export preview** in `Typed`: a tab has one of the two at most, and the page has one dialog at a time.
-- **`changes.export` writes what the program holds.** Of a value that was replaced it holds the first 400 characters, so `before` is cut there as in the list, and ends with `…`. All other texts are whole.
+- **`changes.export` writes what the program holds.** Of a value that was replaced it holds the first 400 characters, so `before` is cut there as in the list, and ends with `…`. The entry has `"beforeIsCut": true` then, because a value can end with `…` itself. All other texts are whole.
+- **`tooLarge` in the answer of `bulk.preview`** says how many records of the set are above 64 MiB as they look now. The pass of the filter counts them while it tests, so nothing is read for it. It is missing while the count is not done, and for `delete`. The entry in the list of changes cannot say how many records have really changed: a bulk change is worked out only when somebody looks at a record.
 - **A view without changes is written as before**, without rows. With rows an export of very short records took 15 to 20 % longer.
 - **A profile is old from the moment in which a step is seen.** The state of the file has the `rev` of the last step with which a bulk change came or went. A page asks for a table as soon as it has its answer, before the thread of the step has come to the profile.
 - **The profile of a list inside the file** is taken again when somebody has asked for it before. The others are taken when they are first asked for, as they look then.
@@ -67,6 +70,13 @@
 - [x] Where the memory of long records with bulk changes comes from; `a_long_text_does_not_stay_with_its_thread`, `a_long_record_of_a_preview_has_a_place`
 - [x] Commits `fix: refuse chunks whose numbers go down in an export`, `perf: hold few long records in previews, and give the memory of changed ones back`
 
+### 6. From the review of p
+
+- [x] `a_table_has_the_fields_of_single_changes`, `a_table_has_the_fields_of_changes_outside_of_the_sample`, `the_columns_and_the_rows_are_of_one_state`, `the_columns_of_a_table_are_of_its_moment`, `a_provisional_profile_is_for_previews`; in the core `a_table_knows_the_single_changes_outside_of_a_sample`, `single_changes_of_a_list_in_a_record`. Seen to fail first
+- [x] `a_text_that_is_cut_is_marked`; `matches_above_the_limit_are_counted` and `a_preview_of_a_large_record` for `tooLarge`
+- [x] For guards that no test noticed: a part of a list is deleted after an error (`a_full_disk_is_told_in_words`), `a_long_filter_leaves_whole`, `a_record_that_has_grown_is_tested_by_its_size_of_now`, `an_index_that_fails_ends_a_preview` and `nobody_waits_for_an_index_that_has_ended`, `a_number_that_is_known_late`, `a_record_with_too_many_changes_is_shown_by_its_beginning`
+- [x] `a_preview_while_it_counts` took the first chunk that came to the gate for the first one of the file; `a_preview_in_a_list_and_an_object` did not wait for the index
+
 ## End
 
 - [x] The previews of the demo server and the program side by side, for j
@@ -97,7 +107,9 @@ On 4 processors, with the release build, by a script that is not kept.
 | one bulk change, JSONL | 51, 1.9 s | 108, 1.1 s |
 | one bulk change, query | 55, 1.0 s | 197 to 207, 0.6 to 0.7 s |
 | two bulk changes, JSONL | 58, 2.5 s | 152 to 157, 1.5 to 1.9 s |
-| two bulk changes, query | 72, 1.7 s | 242 to 251, 0.9 s |
+| two bulk changes, query | 72, 1.7 s | 242 to 316, 0.9 s |
+
+The last number is from two measurements: 242 to 251 MB here, and 254 to 316 MB in the review. It depends on how the threads take turns.
 
 **Where the memory of long records comes from.** With an allocator that gives large pieces back at once, two bulk changes and a query need 158 MB. The rest is not in use: a bulk change reads the record and makes its new text in memory of its own, and the C library of Linux keeps freed pieces up to 32 MiB for each thread. More threads keep more. Such a text now asks for a piece above that size, as the places for long records do. Before, two bulk changes and a query took 284 to 391 MB. What is left are the outputs of the threads.
 

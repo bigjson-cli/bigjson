@@ -869,14 +869,8 @@ impl Laid for Over {
             if is_known || touch.what == What::Record || !extent.contains(touch.span.start) {
                 continue;
             }
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            let Some(record) = self.holders.holder(touch, cancel)? else {
-                continue;
-            };
-            last = span_of(&record);
-            if records.last().map(|known| known.start) != Some(record.start) {
+            if let Some(record) = self.holders.holder(touch, cancel)? {
+                last = span_of(&record);
                 records.push(record);
             }
         }

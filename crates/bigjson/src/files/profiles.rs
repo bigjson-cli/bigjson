@@ -586,9 +586,10 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
+    use bigjson_core::container::{Chunk, Record};
     use bigjson_core::limits::TESTED_ALONE_ABOVE_BYTES;
-    use bigjson_core::overlay::Frozen;
     use bigjson_core::overlay::changes::{Action, Applied, Step};
+    use bigjson_core::overlay::{Frozen, Inserted, Laid, Look, Marks, Now};
     use bigjson_core::path::{FieldPath, FieldStep};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -854,6 +855,83 @@ mod tests {
             }
         }
         assert!(Arc::ptr_eq(&at(&twice, false), &at(&twice, true)));
+        runtime.block_on(async { files.stop() });
+    }
+
+    /// Changes that nobody asks for more: the profiles are made by a hook.
+    struct Changed;
+
+    impl Laid for Changed {
+        fn is_empty(&self) -> bool {
+            false
+        }
+
+        fn marks(&self, _: &Chunk, _: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+            Err(Error::Fault)
+        }
+
+        fn now(&self, _: &Record, _: Look, _: &Cancel) -> Result<Option<Now>, Error> {
+            Err(Error::Fault)
+        }
+
+        fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+            Err(Error::Fault)
+        }
+
+        fn deleted(&self) -> u64 {
+            0
+        }
+    }
+
+    /// A preview takes what the sample of a large file can say while its index runs, and the
+    /// export of the same state does not.
+    #[test]
+    fn a_provisional_profile_is_for_previews() {
+        let runtime = runtime().expect("a runtime");
+        let gate = Gate::new();
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        // Below this size a preview waits for the index, too.
+        let bytes = usize::try_from(SAMPLE_AFTER_INDEX_UNDER_BYTES).expect("small");
+        let line = format!("\"{}\"\n", "x".repeat((1 << 20) - 3));
+        std::fs::write(&path, line.repeat(bytes / line.len())).expect("it is written");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let taken = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&taken);
+        let hooks = Hooks {
+            no_watcher: true,
+            index_gate: Some(gate.clone()),
+            profile: Some(Arc::new(move |container, _| {
+                count.fetch_add(1, Ordering::SeqCst);
+                Ok(Profile {
+                    provisional: !container.progress().done,
+                    ..Profile::default()
+                })
+            })),
+            ..Hooks::default()
+        };
+        let files =
+            runtime.block_on(async { Files::new(folders, access, false, Work::new(), hooks) });
+        let file = runtime.block_on(async { files.open(&path, None).expect("it opens") });
+        let moment = Moment {
+            laid: Arc::new(Changed),
+            ..Moment::of_file(1)
+        };
+        let at = |is_final| {
+            let asked = files.profile_at(&file.root, &moment, is_final);
+            let asked = async { timeout(PATIENCE, asked).await };
+            let profile = runtime.block_on(asked).expect("in time");
+            profile.expect("a profile")
+        };
+        let first = at(false);
+        assert!(first.provisional);
+        // The next key takes the same one.
+        assert!(Arc::ptr_eq(&first, &at(false)));
+        gate.open();
+        let last = at(true);
+        assert!(!last.provisional);
+        assert!(Arc::ptr_eq(&last, &at(false)) && Arc::ptr_eq(&last, &at(true)));
         runtime.block_on(async { files.stop() });
     }
 

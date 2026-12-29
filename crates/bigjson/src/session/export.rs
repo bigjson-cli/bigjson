@@ -293,6 +293,7 @@ mod tests {
     use bigjson_core::container::{Chunk, Container, Record};
     use bigjson_core::limits::{CURRENT_SPLICES_MAX, TESTED_RECORD_MAX_BYTES};
     use bigjson_core::overlay::{Current, Inserted, Laid, Look, Mark, Marks, Now};
+    use bigjson_core::span::Span;
 
     use super::super::chain::Chain;
     use super::super::filter::{CompiledFilter, Filter};
@@ -312,6 +313,8 @@ mod tests {
         deleted: u64,
         /// Where the record with too many changes starts.
         too_many: u64,
+        /// The first record has this text now.
+        first: Option<Arc<Vec<u8>>>,
     }
 
     impl Laid for TooMany {
@@ -335,6 +338,15 @@ mod tests {
                 return Err(Error::TooLarge { bytes, limit });
             }
             let place = record.number.exact().expect("it is indexed") - 1;
+            if let (0, Some(text)) = (place, &self.first) {
+                let span = Span::new(0, text.len() as u64);
+                return Ok(Some(Now {
+                    mark: Mark::Edited,
+                    text: Current::new(Arc::<Vec<u8>>::clone(text), span, Arc::default()),
+                    key: None,
+                    changed: Vec::new(),
+                }));
+            }
             if place > 63 || self.touched >> place & 1 == 0 {
                 return Ok(None);
             }
@@ -405,10 +417,50 @@ mod tests {
                     touched,
                     deleted,
                     too_many,
+                    first: None,
                 }),
                 // Else a pass would take over what one of other changes has found.
                 ..Moment::of_file(1 + deleted)
             }
+        }
+
+        /// The first record has another text, and the second one too many changes.
+        fn grown(&self, text: Vec<u8>) -> Moment {
+            let container: Arc<dyn Container> = Arc::<Track>::clone(&self.track);
+            Moment {
+                laid: Arc::new(TooMany {
+                    container,
+                    touched: 0b11,
+                    deleted: 0,
+                    too_many: 2,
+                    first: Some(Arc::new(text)),
+                }),
+                ..Moment::of_file(100)
+            }
+        }
+
+        /// The records that a filter takes at a moment.
+        fn matching(
+            &self,
+            runtime: &tokio::runtime::Runtime,
+            filter: &str,
+            moment: Moment,
+        ) -> Taken {
+            let taken = runtime.block_on(async {
+                let list = List {
+                    tab: 0,
+                    file: FileId(0),
+                    container: ContainerPath(Vec::new()),
+                };
+                let chain = Chain::of(filter.to_owned(), Vec::new());
+                let chain = chain.expect("it is short").expect("a filter");
+                let compiled = CompiledFilter::new(&self.files, &self.work, chain, &list).await;
+                let compiled = compiled.expect("it compiles");
+                let filter = Filter::open_at(&self.files, &self.track, compiled, moment);
+                let filter = filter.expect("a pass");
+                Taken::matching(&self.files, Arc::clone(&self.track), &filter)
+            });
+            taken.expect("a pass")
         }
     }
 
@@ -478,21 +530,7 @@ mod tests {
         // The second one has too many changes, and the third one is edited.
         for (touched, deleted, failed) in [(0b0110, 0, 2), (0b1110, 0b1000, 1)] {
             let moment = place.moment(touched, deleted, 2);
-            let taken = runtime.block_on(async {
-                let list = List {
-                    tab: 0,
-                    file: FileId(0),
-                    container: ContainerPath(Vec::new()),
-                };
-                let chain = Chain::of(". == 1".to_owned(), Vec::new());
-                let chain = chain.expect("it is short").expect("a filter");
-                let compiled = CompiledFilter::new(&place.files, &place.work, chain, &list).await;
-                let compiled = compiled.expect("it compiles");
-                let filter = Filter::open_at(&place.files, &place.track, compiled, moment);
-                let filter = filter.expect("a pass");
-                Taken::matching(&place.files, Arc::clone(&place.track), &filter)
-            });
-            let mut taken = taken.expect("a pass");
+            let mut taken = place.matching(&runtime, ". == 1", moment);
             let mut out = Vec::new();
             let done = taken.write(
                 &as_they_are(ExportFormat::Jsonl),
@@ -511,6 +549,29 @@ mod tests {
             let before = taken.untested_before(Some(2), &Cancel::new());
             assert_eq!(before.expect("it reads"), 0);
         }
+        runtime.block_on(async { place.files.stop() });
+    }
+    /// The size alone says no to one that was small and has grown, and that is its size of now.
+    /// The pass keeps no places, so it is looked at again beside one that nobody can test.
+    #[test]
+    fn a_record_that_has_grown_is_tested_by_its_size_of_now() {
+        let runtime = runtime().expect("a runtime");
+        let place = runtime.block_on(Place::new("1\n1\n1\n"));
+        let most = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits in memory");
+        let moment = place.grown(vec![b'x'; most + 1]);
+        let filter = format!(". == 1 and $bytes <= {most}");
+        let mut taken = place.matching(&runtime, &filter, moment);
+        let mut out = Vec::new();
+        let done = taken.write(
+            &as_they_are(ExportFormat::Jsonl),
+            To::Stream(&mut out),
+            &mut |_| (),
+            &mut || Ok(()),
+            &Cancel::new(),
+        );
+        let done = done.expect("it is written");
+        assert_eq!((done.failed, done.first_failed), (1, Some(2)));
+        assert_eq!(out, b"1\n");
         runtime.block_on(async { place.files.stop() });
     }
 }

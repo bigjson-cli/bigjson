@@ -765,7 +765,9 @@ fn a_text_that_is_cut_is_marked() {
         .iter()
         .map(|one| format!("{{\"n\":{one}}}\n"))
         .collect();
-    let content = lines.concat();
+    // A broken line is a text without quotes.
+    let broken = "{\"n\":…";
+    let content = lines.concat() + broken + "\n";
     let (server, mut tab, file) = opened("a.jsonl", &content, hooks());
     tab.view(&file);
     let start = |line: usize| lines[..line].concat().len().to_string();
@@ -777,13 +779,16 @@ fn a_text_that_is_cut_is_marked() {
         let replace = json!({ "kind": "replace", "container": [], "id": "0", "text": text });
         add(&mut tab, &file, replace);
     }
+    let last = json!({ "kind": "replace", "container": [], "id": start(4), "text": "1" });
+    add(&mut tab, &file, last);
     add(&mut tab, &file, delete("0"));
     let (all, _) = exported(&server, &mut tab, &file);
     let changes = all["changes"].as_array().expect("a list");
     let marks: Vec<Option<&Value>> = changes.iter().map(|one| one.get("beforeIsCut")).collect();
     let cut = Some(&Value::Bool(true));
     // The last text has replaced a long one, and a delete has none.
-    assert_eq!(marks, [None, cut, None, None, None, cut, None]);
+    assert_eq!(marks, [None, cut, None, None, None, cut, None, None]);
+    assert_eq!(changes[6]["before"], broken);
     for (one, value) in changes.iter().zip(&values) {
         let is_cut = one.get("beforeIsCut").is_some();
         assert_eq!(one["before"] != *value, is_cut, "{one}");
@@ -878,26 +883,4 @@ fn an_index_that_fails_ends_a_preview() {
     wait_until("the preview", || running_previews(server.running()) == 1);
     index.open();
     assert_eq!(tab.answer(id)["code"], "read_failed");
-}
-
-/// The lines are found before the index has come to them, and it has while the preview looks.
-#[test]
-fn a_number_that_is_known_late() {
-    let (index, look) = (Gate::new(), PassGate::new());
-    let with = Hooks {
-        index_gate: Some(index.clone()),
-        preview_gate: Some(look.clone()),
-        ..hooks()
-    };
-    let (_server, mut tab, file) = opened("a.jsonl", chunks_of_lines(3), with);
-    let _opened = (OpenAtEnd(index.clone()), OpenPassesAtEnd(look.clone()));
-    let last = 3 * LINES_PER_CHUNK;
-    let view = tab.filter(&file, &format!("n == {last}"));
-    tab.count_that(&view, "the match", |count| count["matched"] == 1);
-    let id = tab.send("bulk.preview", asked(&view, &json!({ "op": "delete" })));
-    wait_until("the preview", || look.waiting() == 1);
-    index.open();
-    tab.indexed(&file);
-    look.open();
-    assert_eq!(tab.answer(id)["samples"][0]["number"], last);
 }

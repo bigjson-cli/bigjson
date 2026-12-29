@@ -645,7 +645,7 @@ impl Beginning {
 }
 
 /// Where a row stands.
-pub(super) fn place_of(row: &Row) -> RowPlace {
+fn place_of(row: &Row) -> RowPlace {
     match &row.of {
         RowOf::File(record) => RowPlace::File(Place::Record(record.start)),
         RowOf::New(new) => RowPlace::New(new.id),

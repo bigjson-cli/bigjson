@@ -423,7 +423,7 @@ fn single_changes_of_a_list_in_a_record() {
     };
     assert_eq!(alone(&list), [third]);
     assert_eq!(alone(&file.root()), [1]);
-    file.change(&file.root(), 1, replace("5"));
+    file.change(&file.root(), 1, NewChange::Delete);
     let overlay = file.changes.overlay();
     let records = overlay.over(&list).changed_alone(9, &Cancel::new());
     assert!(records.expect("it reads").is_empty(), "the list is gone");
