@@ -505,6 +505,37 @@ it('the field card by keyboard', async () => {
   expect(document.activeElement).toBe(b);
 });
 
+it('the field with the focus keeps it, and its card stays', async () => {
+  const { session } = await withProfile(profile([field('a'), field('b')]));
+  await until(() => rows().length === 2, 'the fields');
+  const b = rows()[1] as HTMLButtonElement;
+  vi.useFakeTimers();
+  b.focus();
+  vi.advanceTimersByTime(350);
+  press('ArrowRight', b);
+  expect(document.activeElement).toBe(card());
+  // As when an index is built, or the file grows: the fields are the same.
+  session.emit('files');
+  vi.advanceTimersByTime(1_000);
+  expect(rows()[1]).toBe(b);
+  expect(document.activeElement).toBe(card());
+  // Other fields: the rows are new, and the card was about the old ones.
+  session.emit('profile');
+  expect(card()).toBeNull();
+  expect(rows()[1]).not.toBe(b);
+  expect(document.activeElement).toBe(rows()[1]);
+  session.emit('profile');
+  expect(document.activeElement).toBe(rows()[1]);
+  // One that is not listed any more.
+  ($('field-search') as HTMLInputElement).value = 'a';
+  session.emit('profile');
+  expect(document.activeElement).toBe($('field-search'));
+  // Nobody loses the focus to them.
+  $('viewport').focus();
+  session.emit('profile');
+  expect(document.activeElement).toBe($('viewport'));
+});
+
 it('large numbers keep their digits', async () => {
   const numbers = { min: '1', median: '1.50', p95: '2e400', max: '9007199254740993' };
   await withProfile(profile([field('id', { types: [{ type: 'integer', share: 1 }], numbers })]));

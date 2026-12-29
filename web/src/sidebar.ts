@@ -437,11 +437,24 @@ function mountFields(session: Session): void {
   const count = $('field-count');
   const search = $('field-search') as HTMLInputElement;
   const card = fieldCard(session);
+  /** The container and its fields that are listed. */
+  let shown: { place: Place | null; profile: Place['profile'] } = { place: null, profile: null };
+
+  /** The path of the field that has the focus, or whose card has it. */
+  function focusedField(): string | null {
+    const focused = document.activeElement;
+    // not a text: a selector
+    return (
+      card.focused ?? (list.contains(focused) ? (focused?.querySelector('.path')?.textContent ?? null) : null)
+    );
+  }
 
   function showFields(): void {
+    const before = focusedField();
     card.close();
     const { place } = session;
     const profile = place?.profile ?? null;
+    shown = { place, profile };
     // Only an object with few members reports them. A larger one is profiled like a list.
     const isObject = Boolean(profile?.members);
     const wanted = search.value.trim().toLowerCase();
@@ -460,6 +473,10 @@ function mountFields(session: Session): void {
       list.append(h('li.side-note', {}, profile ? texts.noField : suggested.readingSample));
     }
     if (profile?.partly && !isObject) list.append(h('li.side-note', {}, texts.partly));
+    if (before === null) return;
+    // The rows are new ones. The field can be gone, too.
+    const fields = [...list.querySelectorAll<HTMLElement>('.field')]; // not a text: a selector
+    (fields.find((field) => field.querySelector('.path')?.textContent === before) ?? search).focus();
   }
 
   function row(name: Text, badge: Text, share: Text | null, onclick: () => void): HTMLButtonElement {
@@ -492,7 +509,12 @@ function mountFields(session: Session): void {
 
   search.oninput = showFields;
   list.addEventListener('scroll', () => card.close());
-  session.on('place profile files', showFields);
+  session.on('place profile', showFields);
+  session.on('files', () => {
+    // Told also for a file that grows, or whose indexes do. The fields are the same then.
+    const { place } = session;
+    if (place !== shown.place || (place?.profile ?? null) !== shown.profile) showFields();
+  });
 }
 
 /** The card beside a field. It opens after a rest, and closes after a moment away. */
@@ -583,7 +605,14 @@ function fieldCard(session: Session) {
     clearTimeout(timer);
   });
 
-  return { close, follow };
+  return {
+    close,
+    follow,
+    /** The field of the card, when the focus is in it. */
+    get focused(): string | null {
+      return shown?.contains(document.activeElement) ? of : null;
+    },
+  };
 }
 
 /** Up to four suggestions of the field, and whether it is there when there are fewer than two. */
