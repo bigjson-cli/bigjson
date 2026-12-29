@@ -558,6 +558,11 @@ impl Taken {
         &self.moment.laid
     }
 
+    /// The state that the records are taken from.
+    pub fn moment(&self) -> &Moment {
+        &self.moment
+    }
+
     pub fn track(&self) -> &Arc<Track> {
         &self.track
     }

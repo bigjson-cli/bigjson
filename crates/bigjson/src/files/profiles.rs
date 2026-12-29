@@ -4,14 +4,18 @@
 //! A profile is of one [`Moment`]. It is taken again after a step with which a bulk change came
 //! or went. The state of the file says which one was the last, in the same turn in which the
 //! step is seen. So whoever waits for a profile behind such a step never gets an older one.
+//!
+//! Single changes do not count for that one. The columns of a table are of the moment of its
+//! rows, with every change: see [`Files::profile_at`].
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::limits::{MIB, SAMPLE_AFTER_INDEX_UNDER_BYTES, SAMPLE_MAX_RECORDS};
-use bigjson_core::profile::{Profile, profile_over_within};
+use bigjson_core::profile::{Profile, profile_of_table, profile_over_within};
 use futures_util::FutureExt;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout_at};
@@ -43,6 +47,8 @@ const GROWN_PART: u64 = 10;
 #[derive(Default)]
 pub(crate) struct ProfileState {
     latest: Option<Latest>,
+    /// The last one of [`Files::profile_at`].
+    of_table: Option<OfTable>,
     is_running: bool,
     /// The `rev` of the last attempt, also of one that has failed: so nobody tries for ever.
     tried: u64,
@@ -83,6 +89,17 @@ struct Latest {
     is_small: bool,
     /// The `rev` of the moment that it is about.
     rev: u64,
+    /// Nothing in the container was changed at that moment.
+    is_untouched: bool,
+}
+
+/// A profile for the columns of a table over the changes of one state. The preview that comes
+/// with each key, and the export behind it, take the same one.
+struct OfTable {
+    profile: Arc<Profile>,
+    rev: u64,
+    /// The size of the container before the sample was taken.
+    bytes: u64,
 }
 
 impl Latest {
@@ -268,6 +285,70 @@ impl Files {
         self.latest_profile(track).ok_or_else(internal)
     }
 
+    /// The profile for the columns of a table whose rows are taken from `moment`: of that
+    /// state, whatever was done since, and with the fields that single changes have brought.
+    /// `is_final` as [`final_profile`](Self::final_profile), and otherwise as
+    /// [`some_profile`](Self::some_profile). It ends when nobody waits for it.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be taken, and `not_open` when the file is closed.
+    pub(crate) async fn profile_at(
+        &self,
+        track: &Track,
+        moment: &Moment,
+        is_final: bool,
+    ) -> Result<Arc<Profile>, Failure> {
+        let job = track.job();
+        if moment.laid.is_empty() {
+            if is_final {
+                self.final_profile(track).await?;
+            } else {
+                self.some_profile(track).await?;
+            }
+            let mut state = lock(&job.profile);
+            if let Some(latest) = state.latest(job.container())
+                && latest.is_untouched
+            {
+                return Ok(Arc::clone(&latest.profile));
+            }
+            // The first change came after the moment.
+        }
+        let bytes = job.container().extent().span.len();
+        if is_final || bytes < SAMPLE_AFTER_INDEX_UNDER_BYTES {
+            Waiter::for_job(job).wait_until_done(self).await?;
+        } else {
+            // It has waited for the first records.
+            self.first_profile(None, job).await?;
+        }
+        let is_done = job.container().progress().done;
+        let bytes = job.container().extent().span.len();
+        if let Some(known) = &lock(&job.profile).of_table
+            && (known.rev, known.bytes) == (moment.rev, bytes)
+            && !(known.profile.provisional && is_done)
+        {
+            return Ok(Arc::clone(&known.profile));
+        }
+        let hook = self.shared.hooks.profile.clone();
+        let (all, shared, laid) = (self.clone(), Arc::clone(job), Arc::clone(&moment.laid));
+        let is_gone = Ended::default();
+        let cancel = is_gone.0.clone();
+        let work = &self.shared.work;
+        let profile = work
+            .run(&work.profiles, move || match hook {
+                Some(make) => make(shared.container(), &cancel),
+                None => profile_of_table(shared.container(), &*laid, all.passes().walk(&cancel)),
+            })
+            .await??;
+        let profile = Arc::new(profile);
+        lock(&job.profile).of_table = Some(OfTable {
+            profile: Arc::clone(&profile),
+            rev: moment.rev,
+            bytes,
+        });
+        Ok(profile)
+    }
+
     /// Returns when the last profile is good enough: `is_enough` gets it, and the least `rev`
     /// that it has to know. If it is not, the next one that is not provisional is waited for.
     async fn wait_for_profile(
@@ -306,6 +387,16 @@ impl Files {
             track.job().keep_indexing(self);
         }
         failure
+    }
+}
+
+/// Tells the thread of a profile, when it is dropped, that nobody waits for it any more.
+#[derive(Default)]
+struct Ended(Cancel);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.cancel();
     }
 }
 
@@ -430,6 +521,7 @@ async fn take(files: &Files, job: &Arc<Job>) -> Result<Latest, Failure> {
                 profile: Arc::new(profile),
                 bytes,
                 rev,
+                is_untouched: laid.is_empty(),
             })
         })
         .await;
@@ -494,7 +586,6 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
-    use bigjson_core::cancel::Cancel;
     use bigjson_core::limits::TESTED_ALONE_ABOVE_BYTES;
     use bigjson_core::overlay::Frozen;
     use bigjson_core::overlay::changes::{Action, Applied, Step};
@@ -717,6 +808,52 @@ mod tests {
             let profile = profile.expect("in time").expect("no panic");
             assert_eq!(names(profile), ["a", to]);
         }
+        runtime.block_on(async { files.stop() });
+    }
+
+    /// Rows are taken at one moment, and steps follow before the fields are known: the columns
+    /// are still those of the rows. The same moment has one profile, whoever asks.
+    #[test]
+    fn the_columns_of_a_table_are_of_its_moment() {
+        let runtime = runtime().expect("a runtime");
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "{\"a\":1}\n{\"b\":1}\n").expect("it is written");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files =
+            runtime.block_on(async { Files::new(folders, access, false, Work::new(), hooks) });
+        let file = runtime.block_on(async { files.open(&path, None).expect("it opens") });
+        let root = &file.root;
+        let at = |moment: &Moment, is_final| {
+            let taken = async { timeout(PATIENCE, files.profile_at(root, moment, is_final)).await };
+            let profile = runtime.block_on(taken).expect("in time");
+            profile.expect("a profile")
+        };
+        let names = |profile: &Profile| {
+            let names = profile.fields.iter().map(|field| field.path.to_string());
+            names.collect::<Vec<_>>()
+        };
+        let untouched = files.moment(&file, root);
+        let first = at(&untouched, true);
+        assert_eq!(names(&first), ["a", "b"]);
+        // It is the one that everybody has.
+        let latest = files.latest_profile(root).expect("it is there");
+        assert!(Arc::ptr_eq(&first, &latest));
+        rename_second(&files, &file, "b", "c", || ());
+        let once = files.moment(&file, root);
+        rename_second(&files, &file, "c", "d", || ());
+        let twice = files.moment(&file, root);
+        for is_final in [true, false] {
+            for (moment, second) in [(&untouched, "b"), (&once, "c"), (&twice, "d")] {
+                assert_eq!(names(&at(moment, is_final)), ["a", second]);
+            }
+        }
+        assert!(Arc::ptr_eq(&at(&twice, false), &at(&twice, true)));
         runtime.block_on(async { files.stop() });
     }
 

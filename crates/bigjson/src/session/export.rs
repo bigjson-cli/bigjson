@@ -77,7 +77,7 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
     let plan = match plan {
         Some(plan) => plan,
         None => {
-            let profile = app.files.final_profile(&track).await;
+            let profile = app.files.profile_at(&track, taken.moment(), true).await;
             context.note_change(&file, &profile);
             read_plan(&app.work, settings, Some(profile?)).await?
         }

@@ -581,9 +581,9 @@ impl Over {
         }
     }
 
-    /// The places that start in the chunk, and the first one behind it.
-    fn touches(&self, state: &State, chunk: &Chunk) -> Vec<Touch> {
-        let Span { start, end } = chunk.span;
+    /// The places that start in a part of the container, and the first one behind it.
+    fn touches(&self, state: &State, part: Span) -> Vec<Touch> {
+        let Span { start, end } = part;
         let list = self.holders.list;
         let puts = state.puts.from((start, start)).map(|put| Touch {
             span: put.span,
@@ -678,7 +678,7 @@ impl Laid for Over {
                 })
             }));
         }
-        let touches = self.touches(state, chunk);
+        let touches = self.touches(state, chunk.span);
         let touched = self.holders.bits(chunk, &touches, cancel)?;
         let deleted: Vec<Touch> = state
             .gone
@@ -851,6 +851,36 @@ impl Laid for Over {
             deleted += u64::from(!is_counted);
         }
         *self.deleted.get_or_init(|| deleted)
+    }
+
+    fn changed_alone(&self, most: usize, cancel: &Cancel) -> Result<Vec<Record>, Error> {
+        let (is_gone, state, _) = self.seen(cancel)?;
+        let mut records: Vec<Record> = Vec::new();
+        if is_gone {
+            return Ok(records);
+        }
+        let extent = self.holders.container.extent().span;
+        let mut last: Option<Span> = None;
+        for touch in self.touches(state, extent) {
+            if records.len() == most {
+                break;
+            }
+            let is_known = last.is_some_and(|last| touch.is_in(last));
+            if is_known || touch.what == What::Record || !extent.contains(touch.span.start) {
+                continue;
+            }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let Some(record) = self.holders.holder(touch, cancel)? else {
+                continue;
+            };
+            last = span_of(&record);
+            if records.last().map(|known| known.start) != Some(record.start) {
+                records.push(record);
+            }
+        }
+        Ok(records)
     }
 
     fn is_known(&self) -> bool {

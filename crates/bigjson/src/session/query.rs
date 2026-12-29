@@ -178,11 +178,16 @@ async fn previewed(
     check_query_length(settings.query.as_deref().unwrap_or_default())?;
 
     let ready = async {
-        let profile = if settings.needs_fields() {
+        // The columns are those of the moment of the rows.
+        let (taken, profile) = if settings.needs_fields() {
             settings.missing()?;
-            Some(files.some_profile(&view.track).await?)
+            let taken = taken_of(app, Arc::clone(&view)).await?;
+            files.start_track(taken.track());
+            let profile = files.profile_at(&view.track, taken.moment(), false);
+            let profile = profile.await?;
+            (Some(taken), Some(profile))
         } else {
-            None
+            (None, None)
         };
         // Before the query is compiled: that can take much memory, and there can be many
         // tabs. The place goes with it, also when nobody waits for the two any more.
@@ -193,7 +198,7 @@ async fn previewed(
         } else {
             (settings.plan(None), place)
         };
-        Ok::<_, Failure>((plan?, typed.turn().await, place))
+        Ok::<_, Failure>((taken, plan?, typed.turn().await, place))
     };
     let ready = tokio::select! {
         biased;
@@ -204,14 +209,17 @@ async fn previewed(
     if time.is_over().now_or_never().is_some() {
         return Ok(nothing_yet());
     }
-    let (plan, turn, place) = ready?;
+    let (taken, plan, turn, place) = ready?;
 
     let file = Arc::clone(&view.file);
     // The view may end. Then this request does too.
-    let taken = tokio::select! {
-        biased;
-        taken = taken_of(app, view) => taken?,
-        () = time.is_over() => return Ok(nothing_yet()),
+    let taken = match taken {
+        Some(taken) => taken,
+        None => tokio::select! {
+            biased;
+            taken = taken_of(app, view) => taken?,
+            () = time.is_over() => return Ok(nothing_yet()),
+        },
     };
     files.start_track(taken.track());
     let is_gone = Gone::default();

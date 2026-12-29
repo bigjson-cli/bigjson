@@ -1297,9 +1297,12 @@ fn the_profile_follows_a_bulk_change() {
         "kind": "replace", "container": [], "id": "0", "text": "{\"n\":1,\"one\":1}",
     });
     add(&mut tab, &file, set.clone());
-    // Nor does whoever needs the fields take another one for it.
+    // A table takes one of its own for it, and nobody is told of that one.
     let table = json!({ "view": view["id"], "format": "csv" });
-    assert_eq!(preview(&mut tab, table)["text"], "n\r\n7\r\n8\r\n9\r\n");
+    assert_eq!(
+        preview(&mut tab, table)["text"],
+        "n,one\r\n7,\r\n8,\r\n9,\r\n"
+    );
     let seq = add(
         &mut tab,
         &file,
@@ -1409,5 +1412,116 @@ fn a_preview_does_not_look_at_deleted_records() {
         let answer = preview(&mut tab, json!({ "view": view["id"], "format": "jsonl" }));
         assert_eq!(facts(&answer), (3, 3, 0, 0, "all"));
         assert_eq!(answer["text"], "{\"n\":1001}\n{\"n\":1002}\n{\"n\":1003}\n");
+    }
+}
+
+// ------------------------------------------- the columns are of the moment of the rows
+
+/// The preview of a table without a query and the file itself, which are the same.
+fn table(server: &Server, tab: &mut Tab, view: &Value) -> String {
+    let fields = json!({ "view": view["id"], "format": "csv" });
+    let shown = preview(tab, fields.clone());
+    let file = exported(server, tab, &fields);
+    let text = shown["text"].as_str().expect("a text");
+    assert!(file.starts_with(text) && !text.is_empty(), "{text}\n{file}");
+    file
+}
+
+/// No bulk change is among them, so nobody has taken the profile again.
+#[test]
+fn a_table_has_the_fields_of_single_changes() {
+    let content: String = (0..5)
+        .map(|n| format!("{{\"a\":{n},\"b\":\"x\"}}\n"))
+        .collect();
+    let (server, mut tab, file) = opened("a.jsonl", &content, sampled());
+    fields_of(&mut tab, &file, &json!([]));
+    let id = |line: usize| (line * content.len() / 5).to_string();
+    let views = [tab.view(&file), tab.filter(&file, "$bytes > 0")];
+    let of = |kind: &str| json!({ "kind": kind, "container": [] });
+    let mut replace = of("replace");
+    (replace["id"], replace["text"]) = (json!(id(0)), json!("{\"a\":1,\"new\":\"VALUE\"}"));
+    let mut rename = of("rename");
+    rename["id"] = json!(id(1));
+    (rename["path"], rename["to"]) = (json!(["a"]), json!("renamed"));
+    let mut insert = of("insert");
+    (insert["after"], insert["text"]) = (Value::Null, json!("{\"fresh\":1}"));
+    for change in [replace, rename, insert] {
+        add(&mut tab, &file, change);
+    }
+    for view in &views {
+        let file = table(&server, &mut tab, view);
+        let (head, rows) = file.split_once("\r\n").expect("a line");
+        let names: std::collections::BTreeSet<&str> = head.split(',').collect();
+        assert_eq!(names, ["a", "b", "fresh", "new", "renamed"].into());
+        assert!(rows.contains("VALUE"), "{file}");
+    }
+}
+
+/// In a file that is only sampled, a change can lie where nobody looks.
+#[test]
+fn a_table_has_the_fields_of_changes_outside_of_the_sample() {
+    let line = |n: usize| format!("{{\"n\":{n:05}}}\n").replace(":0", ":1");
+    let content: String = (0..30_000).map(line).collect();
+    let (server, mut tab, file) = opened("a.jsonl", &content, sampled());
+    let view = tab.view(&file);
+    let bytes = line(0).len();
+    // Of each 150 records the first 100 are sampled.
+    let changed = (140 * bytes).to_string();
+    let text = "{\"n\":1,\"far\":2}";
+    add(
+        &mut tab,
+        &file,
+        json!({ "kind": "replace", "container": [], "id": changed, "text": text }),
+    );
+    let after = (290 * bytes).to_string();
+    let insert =
+        json!({ "kind": "insert", "container": [], "after": after, "text": "{\"new\":3}" });
+    add(&mut tab, &file, insert);
+    let written = table(&server, &mut tab, &view);
+    let head = written.lines().next().expect("a line");
+    assert_eq!(head, "n,far,new");
+    assert_eq!(written.lines().nth(141), Some("1,2,"));
+}
+
+/// The state of the rows is taken, and then steps come before the fields are known.
+#[test]
+fn the_columns_and_the_rows_are_of_one_state() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        folder_gate: Some(gate.clone()),
+        ..sampled()
+    };
+    gate.open();
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let view = tab.filter(&file, "$bytes > 0");
+    tab.counted(&view);
+    let rename = |from: &str, to: &str| {
+        let action = json!({ "op": "rename", "path": from, "to": to });
+        json!({ "kind": "bulk", "view": view["id"], "action": action })
+    };
+    let begun = |tab: &mut Tab, name: &str| {
+        gate.close();
+        let passes = load(server.running()).passes;
+        let fields = json!({ "view": view["id"], "format": "tsv" });
+        let id = tab.send("export", at(fields, name));
+        wait_until("its state", || load(server.running()).passes > passes);
+        id
+    };
+    // Of the file without changes, before a bulk change.
+    let first = begun(&mut tab, "out/a.tsv");
+    add(&mut tab, &file, rename("n", "zz"));
+    gate.open();
+    assert_eq!(tab.answer(first)["records"], 9);
+    tab.count_that(&view, "the count of now", |count| count["done"] == true);
+    // With that change, before it is taken back.
+    let second = begun(&mut tab, "out/b.tsv");
+    step(&mut tab, &file, "change.undo");
+    gate.open();
+    assert_eq!(tab.answer(second)["records"], 9);
+    let numbers: String = (1..=9).map(|n| format!("{n}\n")).collect();
+    for (name, head) in [("out/a.tsv", "n"), ("out/b.tsv", "zz")] {
+        let text = fs::read_to_string(server.path(name)).expect("a file");
+        assert_eq!(text, format!("{head}\n{numbers}"));
     }
 }

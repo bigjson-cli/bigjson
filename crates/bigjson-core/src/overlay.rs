@@ -232,6 +232,17 @@ pub trait Laid: Send + Sync {
     /// How many records of the file are marked deleted.
     fn deleted(&self) -> u64;
 
+    /// Records of the file in which something was changed on its own, and not only by a bulk
+    /// change: in their order, and at most `most` of them. It costs what was changed, however
+    /// large the container is. One that is only marked deleted is not among them.
+    ///
+    /// # Errors
+    ///
+    /// As [`marks`](Self::marks).
+    fn changed_alone(&self, _most: usize, _cancel: &Cancel) -> Result<Vec<Record>, Error> {
+        Ok(Vec::new())
+    }
+
     /// Whether [`inserted`](Self::inserted) and [`deleted`](Self::deleted) answer without
     /// reading the file. Reads nothing itself, so it can be asked under a lock.
     fn is_known(&self) -> bool {
