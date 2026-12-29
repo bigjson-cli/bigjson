@@ -3,6 +3,7 @@
 import { type Client, RequestError } from './client.ts';
 import type { Anchor, Place, TabPlace } from './files.ts';
 import type { ContainerPath, FileId, Stage, StageChange, StageFilter, StageId } from './protocol/index.ts';
+import { data } from './text.ts';
 import type { Windows } from './windows.ts';
 
 /** `null` is the top: all records of the container. */
@@ -138,7 +139,7 @@ const LOOK_AGAIN = 20;
 const LABEL_MAX = 60;
 
 const asError = (error: unknown): RequestError =>
-  error instanceof RequestError ? error : new RequestError('internal', String(error));
+  error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
 const isIn = (stages: readonly Stage[], shown: Shown): boolean =>
   shown === null || stages.some(({ id }) => id === shown);
 const isSameChain = (one: readonly Stage[], other: readonly Stage[], shown: Shown): boolean =>

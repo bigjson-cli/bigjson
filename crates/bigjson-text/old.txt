@@ -6,6 +6,8 @@ banners.records_added
 banners.records_added_unknown
 banners.start_with_session
 banners.stopped
+common.connection_lost
+common.request_stopped
 copies.copy_failed
 copies.no_space_for_rest
 copies.no_space_for_stdin
@@ -14,6 +16,7 @@ copies.stdin_name
 copies.stdin_not_stored
 copies.stdin_read_no_further
 copies.stdin_unreadable
+demo.no_copies
 dropping.connection_lost
 dropping.copy_note
 dropping.copy_stopped
@@ -71,6 +74,8 @@ reader.folded_keys
 reader.unfolded
 reader.unfolded_items
 reader.unfolded_keys
+records.no_file_open
+records.not_open
 sessions.open_elsewhere
 stages.chain_too_deep
 stages.too_long_for_one_filter

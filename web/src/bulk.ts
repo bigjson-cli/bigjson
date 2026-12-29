@@ -22,6 +22,7 @@ import { queryField } from './queryfield.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
 import { shownLabel, shownText } from './stagebar.ts';
 import { wayTo } from './stages.ts';
+import { data } from './text.ts';
 
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
@@ -476,7 +477,8 @@ function openExport(session: Session, place: Place): void {
       countMoved();
     } catch (error) {
       if (isClosed) return;
-      const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
+      const refused =
+        error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
       if (refused.code === 'cancelled' || refused.code === 'not_open') return;
       // A refusal of what is not chosen any more says nothing about what is.
       const now = settings();
@@ -725,7 +727,8 @@ function openExport(session: Session, place: Place): void {
       }
       showState();
       refresh();
-      const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
+      const refused =
+        error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
       // A browser takes the focus from what is turned off, so it is given back.
       if (!dialog.el.contains(document.activeElement)) {
         if (refused.code === 'query') query.focus();

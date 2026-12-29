@@ -1,0 +1,7 @@
+# The sidebar and the dialog that opens files.
+
+[still_opening]
+kind = "error"
+code = "busy"
+where = "a click on a file of the session that is being opened, `sidebar.ts`"
+text = "bigjson is still opening this file. Try again in a moment."

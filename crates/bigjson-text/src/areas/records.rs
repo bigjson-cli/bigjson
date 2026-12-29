@@ -8,5 +8,11 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// error: No file is open.
+pub static NO_FILE_OPEN: Text = Text::fixed("No file is open.");
+
+/// error: These records are not open.
+pub static NOT_OPEN: Text = Text::fixed("These records are not open.");
+
 /// action: Unfold fully
 pub static UNFOLD_FULLY: Text = Text::fixed("Unfold fully");

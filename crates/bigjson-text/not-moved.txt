@@ -20,10 +20,8 @@
 4 crates/bigjson/src/session/switch.rs
 8 crates/bigjson/src/session/tab.rs
 79 web/src/bulk.ts
-5 web/src/client.ts
 2 web/src/completion.ts
 18 web/src/dataview.ts
-2 web/src/demo/backend.ts
 7 web/src/demo/fieldindexes.ts
 6 web/src/demo/handlers/export.ts
 4 web/src/demo/handlers/file.ts

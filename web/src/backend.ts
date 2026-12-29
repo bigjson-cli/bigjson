@@ -1,6 +1,7 @@
 import { RequestError } from './client.ts';
 import type { ErrorReport } from './protocol/index.ts';
 import { createSocketTransport } from './socket.ts';
+import { told } from './text.ts';
 import * as dropping from './texts/dropping.ts';
 import type { Transport } from './transport.ts';
 
@@ -34,7 +35,10 @@ async function upload(file: File, signal?: AbortSignal): Promise<string> {
     if (response.ok) return ((await response.json()) as { path: string }).path;
     // Only a failed upload has JSON. The pages for 401 and 403 are plain text.
     const report = (await response.json().catch(() => null)) as ErrorReport | null;
-    throw new RequestError(report?.code ?? 'upload', report?.message ?? dropping.refused(response.status));
+    throw new RequestError(
+      report?.code ?? 'upload',
+      report?.message != null ? told(report.message) : dropping.refused(response.status),
+    );
   } catch (error) {
     if (error instanceof RequestError) throw error;
     if (signal?.aborted) throw new RequestError('cancelled', dropping.copyStopped);

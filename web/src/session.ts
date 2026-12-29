@@ -48,7 +48,9 @@ import type {
 } from './protocol/index.ts';
 import { placesFor, viewOf } from './savestate.ts';
 import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
+import { data } from './text.ts';
 import * as editing from './texts/editing.ts';
+import * as records from './texts/records.ts';
 import type { Fields } from './transport.ts';
 import { Windows } from './windows.ts';
 
@@ -191,7 +193,7 @@ const dropOf = ({ revs }: Asked, file: FileId): { drop?: number } => {
   return drop === undefined ? {} : { drop };
 };
 const asError = (error: unknown): RequestError =>
-  error instanceof RequestError ? error : new RequestError('internal', String(error));
+  error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
 
 /** Before a data view is attached. */
 const NO_VIEW: DataView = {
@@ -593,7 +595,7 @@ export class Session {
   }
 
   /** Tells why a request failed. `bad_request` is a fault of the page: the client has logged it. */
-  #tellError({ code, message }: Pick<RequestError, 'code' | 'message'>): void {
+  #tellError({ code, message }: { code: RequestError['code']; message: string }): void {
     if (code !== 'bad_request') this.tell(message);
   }
 
@@ -1824,7 +1826,7 @@ export class Session {
    */
   #exported<T extends ExportSettings>({ guard, excel: _, ...settings }: T) {
     const view = this.#place?.windows?.view.id;
-    if (view === undefined) throw new RequestError('not_open', 'These records are not open.');
+    if (view === undefined) throw new RequestError('not_open', records.notOpen);
     return { view, ...settings, ...(guard === false && { guard }) };
   }
 
@@ -1882,7 +1884,7 @@ export class Session {
   /** The container on the screen, as the requests about indexes name it. */
   #container(): { file: FileId; container: ContainerPath } {
     const place = this.#place;
-    if (!place) throw new RequestError('not_open', 'No file is open.');
+    if (!place) throw new RequestError('not_open', records.noFileOpen);
     return { file: place.file.info.id, container: place.path };
   }
 
