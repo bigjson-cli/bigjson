@@ -100,25 +100,39 @@ impl<'a> Val<'a> {
     }
 
     /// The same value, read from its JSON unless it is an array or an object.
+    #[inline]
     pub(super) fn read<O: Outside>(self, watch: &Watch<'_>) -> Self {
         match self {
-            Self::Json(ValueKind::String | ValueKind::Number, json) if !watch.scans(json) => {
-                Self::Missing
-            }
-            Self::Json(ValueKind::String, json) => Self::Text(O::decode(json)),
-            Self::Json(ValueKind::Number, json) => Self::Number(number(json)),
-            Self::Json(ValueKind::Boolean, json) => Self::Boolean(json.starts_with(b"t")),
-            Self::Json(ValueKind::Null, _) => Self::Null,
-            Self::Made(ValueKind::Array | ValueKind::Object, _) => self,
-            // It outlives the text that it was read from.
-            Self::Made(kind, made) => match Val::Json(kind, made.bytes()).read::<O>(watch) {
-                Val::Text(text) => Self::Text(Cow::Owned(text.into_owned())),
-                Val::Number(number) => Self::Number(number),
-                Val::Boolean(value) => Self::Boolean(value),
-                Val::Null => Self::Null,
-                _ => Self::Missing,
-            },
+            Self::Json(kind, json) => Self::read_json::<O>(kind, json, watch),
+            Self::Made(kind, made) => Self::read_made::<O>(kind, made, watch),
             other => other,
+        }
+    }
+
+    fn read_json<O: Outside>(kind: ValueKind, json: &'a [u8], watch: &Watch<'_>) -> Self {
+        match kind {
+            ValueKind::String | ValueKind::Number if !watch.scans(json) => Self::Missing,
+            ValueKind::String => Self::Text(O::decode(json)),
+            ValueKind::Number => Self::Number(number(json)),
+            ValueKind::Boolean => Self::Boolean(json.starts_with(b"t")),
+            ValueKind::Null => Self::Null,
+            ValueKind::Array | ValueKind::Object => Self::Json(kind, json),
+        }
+    }
+
+    /// On its own, because values of the record are read far more often.
+    #[inline(never)]
+    fn read_made<O: Outside>(kind: ValueKind, made: Made, watch: &Watch<'_>) -> Self {
+        if matches!(kind, ValueKind::Array | ValueKind::Object) {
+            return Self::Made(kind, made);
+        }
+        // It outlives the text that it was read from.
+        match Val::read_json::<O>(kind, made.bytes(), watch) {
+            Val::Text(text) => Self::Text(Cow::Owned(text.into_owned())),
+            Val::Number(number) => Self::Number(number),
+            Val::Boolean(value) => Self::Boolean(value),
+            Val::Null => Self::Null,
+            _ => Self::Missing,
         }
     }
 
@@ -184,11 +198,10 @@ impl<'a> Val<'a> {
     pub(super) fn is_true(&self) -> bool {
         match self {
             Self::Missing | Self::NoNumber | Self::Null | Self::Boolean(false) => false,
-            _ => match self.json() {
-                Some((ValueKind::Null, _)) => false,
-                Some((ValueKind::Boolean, json)) => json.starts_with(b"t"),
-                _ => true,
-            },
+            Self::Json(ValueKind::Null, _) | Self::Made(ValueKind::Null, _) => false,
+            Self::Json(ValueKind::Boolean, json) => json.starts_with(b"t"),
+            Self::Made(ValueKind::Boolean, made) => made.bytes().starts_with(b"t"),
+            _ => true,
         }
     }
 

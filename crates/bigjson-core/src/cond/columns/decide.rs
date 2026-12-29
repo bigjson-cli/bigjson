@@ -6,7 +6,7 @@ use super::sets::Sets;
 use super::{ChunkColumns, Decided, Plan};
 use crate::cancel::Cancel;
 use crate::column::{Column, FIRST_TEXT, MISSING, Outcome, Records, TOO_LONG, UNKNOWN};
-use crate::cond::eval::{Known, test_known};
+use crate::cond::eval::{Held, Known, test_known};
 use crate::cond::fan::inside;
 use crate::cond::outside::{Core, Outside};
 use crate::cond::program::{Logic, Program, Test};
@@ -35,6 +35,7 @@ pub(super) fn decide(
         cancel,
         watch: &watch,
         values: vec![Val::Missing; plan.paths.len()],
+        held: Held::default(),
     };
     let sets = chunk.logic(&program.logic, &plan.logic)?;
     // What was left out because of the signal can have changed the result.
@@ -55,6 +56,8 @@ struct Chunk<'a> {
     /// What each path of the program leads to in the record or the text that is being
     /// tested. Only those that the test reads are set.
     values: Vec<Val<'a>>,
+    /// Stays empty, because the text of a record is not known here.
+    held: Held<'a>,
 }
 
 impl<'a> Chunk<'a> {
@@ -327,6 +330,7 @@ impl<'a> Chunk<'a> {
             valid,
             bytes,
             number,
+            held: &self.held,
         };
         // It is only unknown when the signal was set.
         test_known::<Core>(test, &known, self.watch).ok_or(Error::Cancelled)

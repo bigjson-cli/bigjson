@@ -83,8 +83,7 @@ fn finish<'a, O: Outside>(
         text,
         bytes,
         valid: valid.unwrap_or(false),
-        readable: OnceCell::new(),
-        made: RefCell::default(),
+        held: &Held::default(),
         start: Start {
             paths: &program.scope.paths,
             found: Found::In(text.unwrap_or_default(), found),
@@ -108,6 +107,7 @@ pub(super) struct Known<'r, 'a> {
     pub(super) valid: bool,
     pub(super) bytes: u64,
     pub(super) number: Option<u64>,
+    pub(super) held: &'r Held<'a>,
 }
 
 /// Tests one part of a condition on such a record. The caller sees to it that the
@@ -127,8 +127,7 @@ pub(super) fn test_known<'a, O: Outside>(
         text: Some(&[]),
         bytes: known.bytes,
         valid: known.valid,
-        readable: OnceCell::new(),
-        made: RefCell::default(),
+        held: known.held,
         start: Start {
             paths: known.paths,
             found: Found::Values(known.values),
@@ -152,43 +151,18 @@ fn picked(text: &[u8], value: Option<Value>) -> Val<'_> {
 
 /// What a condition of a query looks at, once for all the values that it is asked of.
 pub(super) struct Surrounding<'r, 't, P> {
-    program: &'t Program<P>,
-    record: Record<'r, 't>,
+    pub(super) program: &'t Program<P>,
+    /// It is a valid one.
+    pub(super) subject: Subject<'t>,
+    /// One value for each path of [`Program::scope`].
+    pub(super) found: &'r [Val<'t>],
+    /// The same for [`Program::names`].
+    pub(super) names: &'r [Val<'t>],
+    pub(super) watch: &'t Watch<'t>,
+    pub(super) held: Held<'t>,
 }
 
-impl<'r, 't, P> Surrounding<'r, 't, P> {
-    /// `found` and `names` have one value for each path of [`Program::scope`] and of
-    /// [`Program::names`]. The record is valid.
-    pub(super) fn new(
-        program: &'t Program<P>,
-        subject: Subject<'t>,
-        found: &'r [Val<'t>],
-        names: &'r [Val<'t>],
-        watch: &'t Watch<'t>,
-    ) -> Self {
-        let text = match subject.content {
-            Content::Text(text) => text,
-            Content::TooLarge { .. } => &[],
-        };
-        let start = Start {
-            paths: &program.scope.paths,
-            found: Found::Values(found),
-            item: None,
-        };
-        let record = Record {
-            subject,
-            text: Some(text),
-            bytes: text.len() as u64,
-            valid: true,
-            readable: OnceCell::new(),
-            made: RefCell::default(),
-            start,
-            names,
-            watch,
-        };
-        Self { program, record }
-    }
-
+impl<'t, P> Surrounding<'_, 't, P> {
     /// Whether the condition is true. `value` is what its `.` is, and its place in a list.
     /// `None`: it is the record. `found` has one value for each path of [`Program::value`],
     /// when the caller knows them.
@@ -200,16 +174,34 @@ impl<'r, 't, P> Surrounding<'r, 't, P> {
     where
         't: 'a,
     {
+        let text = match self.subject.content {
+            Content::Text(text) => text,
+            Content::TooLarge { .. } => &[],
+        };
+        let record = Record {
+            subject: self.subject,
+            text: Some(text),
+            bytes: text.len() as u64,
+            valid: true,
+            held: &self.held,
+            start: Start {
+                paths: &self.program.scope.paths,
+                found: Found::Values(self.found),
+                item: None,
+            },
+            names: self.names,
+            watch: self.watch,
+        };
         let logic = &self.program.logic;
         let (Some((value, index)), Some(scope)) = (value, &self.program.value) else {
-            return self.record.place().logic::<O>(logic).is_true();
+            return record.place().logic::<O>(logic).is_true();
         };
         let mut picked = Vec::new();
         let start = Start {
             paths: &scope.paths,
             found: match found {
                 Some(found) => Found::Values(found),
-                None => pick_in::<O>(scope, value, &mut picked, self.record.watch),
+                None => pick_in::<O>(scope, value, &mut picked, self.watch),
             },
             item: Some(Item {
                 value,
@@ -218,7 +210,7 @@ impl<'r, 't, P> Surrounding<'r, 't, P> {
             }),
         };
         let place = Place {
-            record: &self.record,
+            record: &record,
             start: &start,
         };
         place.logic::<O>(logic).is_true()
@@ -254,10 +246,7 @@ struct Record<'r, 'a> {
     bytes: u64,
     /// False also when nothing asked for it.
     valid: bool,
-    /// The text, with U+FFFD for what is not UTF-8. Made when it is needed.
-    readable: OnceCell<Cow<'a, str>>,
-    /// What `json` has made of texts of the record, by the place of each.
-    made: RefCell<Vec<(*const u8, Shared)>>,
+    held: &'r Held<'a>,
     /// Where the paths begin that begin at the record.
     start: Start<'r, 'a>,
     /// What the paths of [`Program::names`] lead to.
@@ -276,7 +265,7 @@ impl<'a> Record<'_, 'a> {
 
     fn readable(&self) -> &Cow<'a, str> {
         let text = || String::from_utf8_lossy(self.text.unwrap_or_default());
-        self.readable.get_or_init(text)
+        self.held.readable.get_or_init(text)
     }
 
     fn meta(&self, field: MetaField) -> Val<'a> {
@@ -309,7 +298,7 @@ impl<'a> Record<'_, 'a> {
             }
             _ => None,
         };
-        let mut made = self.made.borrow_mut();
+        let mut made = self.held.made.get_or_init(Box::default).borrow_mut();
         made.retain(|(_, value)| value.is_there());
         let mut known = made.iter();
         let known = known.find(|(other, _)| Some(*other) == place);
@@ -340,6 +329,15 @@ impl<'a> Record<'_, 'a> {
                 || (memchr::memmem::find(needle.needle(), replaced).is_some()
                     && found(self.readable().as_bytes())))
     }
+}
+
+/// What is made of the text of a record when it is needed, and then used again.
+#[derive(Default)]
+pub(super) struct Held<'a> {
+    /// The text, with U+FFFD for what is not UTF-8.
+    readable: OnceCell<Cow<'a, str>>,
+    /// What `json` has made of texts inside of it, by the place of each.
+    made: OnceCell<Box<RefCell<Vec<(*const u8, Shared)>>>>,
 }
 
 /// Where a part of a condition is tested. It is on the stack at each level of
@@ -382,6 +380,7 @@ enum Found<'r, 'a> {
 
 impl<'a> Start<'_, 'a> {
     /// What the path at this place leads to.
+    #[inline]
     fn value(&self, path: usize) -> Val<'a> {
         match (&self.found, self.item) {
             (Found::In(text, found), _) => picked(text, found[path]),

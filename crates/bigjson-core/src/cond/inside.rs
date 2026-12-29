@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use bigjson_text::{Text, filters};
 
-use super::eval::Surrounding;
+use super::eval::{Held, Surrounding};
 use super::facts::{facts, meta_of_value};
 use super::lexer::{Compile, Lexeme, Mistake, is_space, tokens_from};
 use super::outside::{Core, Outside};
@@ -173,13 +173,14 @@ impl Inner {
         names: &'r [Val<'t>],
         watch: &'t Watch<'t>,
     ) -> Asked<'r, 't> {
-        Asked(Surrounding::new(
-            &self.program,
+        Asked(Surrounding {
+            program: &self.program,
             subject,
             found,
             names,
             watch,
-        ))
+            held: Held::default(),
+        })
     }
 }
 
