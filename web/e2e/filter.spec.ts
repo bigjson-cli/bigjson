@@ -4,8 +4,11 @@
 import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import * as filters from '../src/texts/filters.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import {
   answered,
@@ -50,6 +53,9 @@ const skipElsewhere = () =>
     'Only Linux can drop a file from the page cache. Elsewhere the pass is done before a hand can act.',
   );
 
+/** The note while a search runs; its group is the count. */
+const CHECKED = records.searchingChecked(7).replace('7', '([\\d,]+)');
+
 /** Opens the Open dialog of a loaded page and opens a file from the disk, not from the memory. */
 async function openFromDisk(page: Page, path: string): Promise<void> {
   await page.locator('#empty-open').click();
@@ -87,7 +93,7 @@ test('a typed condition is applied by Enter', async ({ page, run }) => {
   await page.keyboard.type('latency_ms > 500');
   // With the answer for the last letter the list has nothing to offer, and is gone.
   await answered(page, '500');
-  await expect(page.getByRole('listbox', { name: 'Completions' })).toBeHidden();
+  await expect(page.getByRole('listbox', { name: layout.completions })).toBeHidden();
   await page.keyboard.press('Enter');
   await matches(page);
   await expect(query(page)).toBeFocused();
@@ -131,12 +137,12 @@ test('finds one match at the end', async ({ page, run }) => {
   await expect(first.locator('.num')).toHaveText(/^(≈?1)?$/);
   // What was read while opening is taken out again, so that the search takes long.
   dropFromMemory(path);
-  await page.evaluate(() => {
+  await page.evaluate((note) => {
     const seen = { searched: new Set<string>(), counting: new Set<string>() };
     Object.assign(window, { seen });
     const look = () => {
       const view = document.querySelector('#viewport')?.textContent ?? '';
-      const searched = /searching… ([\d,]+) records checked/.exec(view)?.[1];
+      const searched = new RegExp(note).exec(view)?.[1];
       if (searched) seen.searched.add(searched);
       const status = document.querySelector('#st-count')?.textContent ?? '';
       if (status.startsWith('counting…')) seen.counting.add(status);
@@ -146,7 +152,7 @@ test('finds one match at the end', async ({ page, run }) => {
       childList: true,
       characterData: true,
     });
-  });
+  }, CHECKED);
   await filterBy(page, 'needle == true');
   await expect(rows(page).filter({ hasText: '"needle"' })).toBeVisible({ timeout: 300_000 });
   await expect(count(page)).toContainText('1 match', { timeout: 300_000 });
@@ -179,10 +185,10 @@ test('stops a search and a count', async ({ page, run }) => {
   await expect(page.locator('#count-progress')).toBeHidden();
   // The search too: no note says that it goes on, and nothing is dim.
   const viewport = page.locator('#viewport');
-  const searchOn = viewport.getByRole('button', { name: 'Search on' });
+  const searchOn = viewport.getByRole('button', { name: records.searchOn });
   await expect(searchOn).toBeVisible();
-  await expect(viewport).toContainText('search stopped');
-  await expect(viewport.getByText(/searching…/)).toBeHidden();
+  await expect(viewport).toContainText(records.searchStopped);
+  await expect(viewport.getByText(records.searching)).toBeHidden();
   await expect(viewport.locator('.flow.waiting')).toHaveCount(0);
   // What has to come after a window that would have been asked for by itself.
   const asked = windows;
@@ -210,7 +216,7 @@ test('Search on goes to where a stopped jump was going', async ({ page, run }) =
   await page.getByRole('textbox', { name: 'Go to record' }).fill('40%');
   await page.keyboard.press('Enter');
   await page.locator('#st-cancel').click();
-  const searchOn = page.getByRole('button', { name: 'Search on' });
+  const searchOn = page.getByRole('button', { name: records.searchOn });
   await expect(searchOn).toBeFocused();
   await expect(record(page, '1')).toBeVisible();
   await searchOn.click();
@@ -320,7 +326,7 @@ test('keeps the history', async ({ page, run }) => {
   await matches(page);
   await filterBy(page, 'status >= 500');
   await matches(page);
-  const list = page.getByRole('dialog', { name: 'Recent filters' });
+  const list = page.getByRole('dialog', { name: filterBar.recentFilters });
   const entries = list.locator('button.item .text');
   await page.locator('#filter-history').click();
   await expect(entries).toHaveText(['status >= 500', 'level == "error"', 'Clear history']);
@@ -506,7 +512,7 @@ for (const before of ['', 'level == "warn"']) {
     expect(await screen(page)).toEqual(shown);
     expect((await count(page).textContent()) ?? '').toBe(counted);
     await page.locator('#filter-history').click();
-    const entries = page.getByRole('dialog', { name: 'Recent filters' }).locator('button.item .text');
+    const entries = page.getByRole('dialog', { name: filterBar.recentFilters }).locator('button.item .text');
     await expect(entries).toHaveText(before ? [before, 'Clear history'] : []);
   });
 }

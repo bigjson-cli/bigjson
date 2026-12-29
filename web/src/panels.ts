@@ -4,6 +4,7 @@
 import { mountBanners } from './banner.ts';
 import { mountExport } from './bulk.ts';
 import { mountBulkEdit } from './bulkedit.ts';
+import { toast } from './doors.ts';
 import { makeDrawers } from './drawers.ts';
 import { mountDrop } from './drop.ts';
 import { mountEditing } from './editing.ts';
@@ -11,7 +12,7 @@ import type { FileTab } from './files.ts';
 import { mountFilterBar, showNotices } from './filterbar.ts';
 import { mountHelp } from './help.ts';
 import { mountIndexes } from './indexpanel.ts';
-import { resetLayers, toast } from './layers.ts';
+import { resetLayers } from './layers.ts';
 import { mountOpenFiles } from './openfiles.ts';
 import { mountPending } from './pending.ts';
 import { mountRecordEditor } from './recordeditor.ts';
@@ -25,6 +26,7 @@ import { mountStagesPanel } from './stagespanel.ts';
 import { mountStatusBar } from './statusbar.ts';
 import { mountStorage } from './storagepanel.ts';
 import { mountSuggestBar } from './suggestbar.ts';
+import { told } from './text.ts';
 import { mountTopbar } from './topbar.ts';
 import { mountViewbar } from './viewbar.ts';
 
@@ -37,7 +39,7 @@ export function mountPanels(session: Session): void {
   const { signal } = mounted;
   resetLayers();
   // First of the listeners: the filter bar keeps the reason of a refused filter to itself.
-  showNotices(session, toast);
+  showNotices(session, (message) => toast(told(message)));
   // The top bar stays the first of the panels: the sidebar relies on it when the last file
   // is closed. So these look for what is mounted further down only when they are called.
   const openSessions = () => sessions.open();

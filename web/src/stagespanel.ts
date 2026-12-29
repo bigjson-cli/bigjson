@@ -1,12 +1,20 @@
 // The stages of the container on the screen, as a tree in the sidebar.
-import { $, h, icon } from './dom.ts';
+
+import type { RequestError } from './client.ts';
+import { $, icon } from './dom.ts';
+import { type Dialog, h, openDialog, openMenu, type Popover, type StrictItem, say, sayAs } from './doors.ts';
 import type { Place } from './files.ts';
-import { formatCount, plural } from './format.ts';
-import { type Dialog, type MenuItem, openDialog, openMenu, type Popover } from './layers.ts';
+import { formatCount } from './format.ts';
 import type { StageId } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { focusView, noRepeats, shownLabel, shownText } from './stagebar.ts';
 import { belowOf, chainOf, rowsOf, type Shown, wayTo } from './stages.ts';
+import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
+import * as filterBar from './texts/filter_bar.ts';
+import * as sidebar from './texts/sidebar.ts';
+import * as texts from './texts/stages.ts';
+import * as statusBar from './texts/status_bar.ts';
 import { NARROW } from './topbar.ts';
 
 /** So much of a label and of a filter goes into an element: a filter can have 1 MiB. */
@@ -23,8 +31,8 @@ const ONCE = new Set(['Enter', ' ', 'F2', 'e', 'E', 'Delete', 'ContextMenu']);
 interface Row {
   stage: Shown;
   level: number;
-  label: string;
-  title: string;
+  label: Text;
+  title: Text;
   /** `null`: nothing is below it. */
   isOpen: boolean | null;
   /** Among the rows with the same parent. */
@@ -91,8 +99,9 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     const { stages } = place;
     const shut = closedOf(place);
     const rows: Row[] = [];
+    const noTooltip = data(''); // not a text: nothing
     const top: Row = {
-      ...{ stage: null, level: 1, label: 'All records', title: '', isOpen: !shut.has(null) },
+      ...{ stage: null, level: 1, label: filterBar.allRecords, title: noTooltip, isOpen: !shut.has(null) },
       ...{ position: 1, size: 1 },
     };
     rows.push(top);
@@ -108,8 +117,8 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       if (isOpen === false) hidden = depth;
       const row: Row = {
         ...{ stage: stage.id, level: depth, isOpen, position: 1, size: 1 },
-        label: shownLabel(stages, stage, LABEL_SHOWN, true),
-        title: shownText(stage.rest ? `The rest of ${stage.text}` : stage.text, TITLE_SHOWN),
+        label: data(shownLabel(stages, stage, LABEL_SHOWN, true)),
+        title: data(shownText(stage.rest ? filterBar.restOf(stage.text) : stage.text, TITLE_SHOWN)),
       };
       const parent = stage.parent ?? null;
       let group = siblings.get(parent);
@@ -135,26 +144,33 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     const count = h('span.count');
     const more = h(
       'button.icon-btn.more',
-      { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu', tabIndex: -1 },
+      {
+        type: 'button',
+        'aria-label': common.more,
+        title: common.more,
+        'aria-haspopup': 'menu',
+        tabIndex: -1,
+      },
       icon('more'),
     );
     // The blank keeps the label and the count two words, as in the name of the row.
-    const row = h('li.stage', { role: 'treeitem', tabIndex: -1 }, twist, label, ' ', count, more);
+    const blank = data(' '); // not a text: a blank
+    const row = h('li.stage', { role: 'treeitem', tabIndex: -1 }, twist, label, blank, count, more);
     row.dataset.stage = String(stage);
     return { row, twist, label, count, more };
   }
 
-  const write = (element: HTMLElement, text: string) => {
-    if (element.textContent !== text) element.textContent = text;
+  const write = (element: HTMLElement, text: Text) => {
+    if (element.textContent !== text) say(element, text);
   };
 
   function writeCount(place: Place, stage: Shown): void {
     const element = elements.get(stage);
     if (!element) return;
     const count = session.stages.countOf(place, stage);
-    write(element.count, count === null ? '…' : formatCount(count));
-    const known = count === null ? 'count not known' : plural(count, 'record');
-    element.row.setAttribute('aria-label', `${element.label.textContent}, ${known}`);
+    write(element.count, count === null ? filterBar.countUnknown : data(formatCount(count)));
+    const known = count === null ? texts.countNotKnown : statusBar.records(count);
+    sayAs(element.row, 'aria-label', texts.rowName(known, element.label.textContent ?? ''));
   }
 
   function writeRow(place: Place, row: Row): HTMLLIElement {
@@ -162,7 +178,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     elements.set(row.stage, element);
     const { row: li, label, twist } = element;
     write(label, row.label);
-    li.title = row.title;
+    sayAs(li, 'title', row.title);
     li.style.paddingLeft = `${4 + INDENT * Math.min(row.level - 1, INDENT_LEVELS)}px`;
     li.setAttribute('aria-level', String(row.level));
     li.setAttribute('aria-posinset', String(row.position));
@@ -232,7 +248,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
       for (const { id } of wayTo(place.stages, place.stage).slice(0, -1)) shut.delete(id);
     }
     panel.hidden = false;
-    write(total, formatCount(place.stages.length));
+    write(total, data(formatCount(place.stages.length)));
     const rows = rowsOfPlace(place);
     const stays = new Set(rows.map(({ stage }) => stage));
     for (const [stage, { row }] of elements) {
@@ -355,31 +371,32 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     const { place } = session;
     const stage = place?.stages.find((one) => one.id === id);
     if (!stage || isGoing(id)) return;
-    const field = h('input.text-input', { value: stage.name ?? '', autocomplete: 'off', spellcheck: false });
+    const value = data(stage.name ?? ''); // not a text: the name of the stage
+    const field = h('input.text-input', { value, autocomplete: 'off', spellcheck: false });
     const complaint = h('p.form-note.bad', { role: 'alert', hidden: true });
     let isSending = false;
     const dialog = openDialog({
-      title: 'Rename the stage',
+      title: texts.renameTitle,
       onClose: leaveShut,
       body: h(
         'div.form',
         {},
-        h('label', {}, h('span', {}, 'Name'), field),
-        h('p.form-note', {}, 'Without a name it is shown by its filter'),
+        h('label', {}, h('span', {}, common.name), field),
+        h('p.form-note', {}, texts.renameHint),
         complaint,
       ),
       actions: [
-        { label: 'Cancel' },
+        { label: common.cancel },
         {
-          label: 'Rename',
+          label: common.rename,
           primary: true,
           run: () => {
             if (isSending) return false;
             isSending = true;
             complaint.hidden = true;
-            session.stages.rename(id, field.value).then(dialog.close, (error: Error) => {
+            session.stages.rename(id, field.value).then(dialog.close, (error: RequestError) => {
               isSending = false;
-              complaint.textContent = error.message;
+              say(complaint, error.message);
               complaint.hidden = false;
             });
             return false;
@@ -403,20 +420,23 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     const said = h('p');
     const tell = () => {
       const count = belowOf(place.stages, id).length;
-      const many = `The ${formatCount(count)} stages below it are deleted too.`;
-      const gone = count === 1 ? 'The stage below it is deleted too.' : many;
-      write(said, count === 0 ? 'The file stays as it is.' : `${gone} The file stays as it is.`);
+      const gone = count === 1 ? texts.belowOne : texts.belowMany(count);
+      write(said, count === 0 ? sidebar.fileStays : texts.goneThenFileStays(gone));
     };
     tell();
     const label = shownLabel(place.stages, stage, LABEL_SHOWN);
     const dialog = openDialog({
       onClose: leaveShut,
-      title: `Delete ${label}?`,
+      title: texts.deleteTitle(label),
       body: h('div.form', {}, said),
-      actions: [{ label: 'Cancel' }, { label: 'Delete', primary: true, run: () => sendRemove(id) }],
+      actions: [
+        { label: common.cancel },
+        { label: common.doDelete, primary: true, run: () => sendRemove(id) },
+      ],
     });
     // The name must not reorder the sentence around it.
-    dialog.el.querySelector('h2')?.replaceChildren('Delete ', h('bdi', {}, label), '?');
+    const mark = data('?'); // not a text: punctuation
+    dialog.el.querySelector('h2')?.replaceChildren(texts.deleteBefore, h('bdi', {}, data(label)), mark);
     guard(id, dialog, tell);
     noRepeats(dialog.el, ['Enter']);
   }
@@ -424,20 +444,24 @@ export function mountStagesPanel(session: Session): { focus(): void } {
   function openStageMenu(anchor: Element, stage: Shown): void {
     const { place } = session;
     if (!place) return;
-    const items: (MenuItem | '-')[] = [{ label: 'Show', run: () => show(stage) }];
+    const items: (StrictItem | '-')[] = [{ label: texts.show, run: () => show(stage) }];
     if (stage !== null) {
       items.push(
-        { label: 'Rename…', run: () => rename(stage) },
-        { label: 'Edit the filter', run: () => void edit(stage) },
-        { label: 'The rest', run: () => showRest(stage) },
+        { label: texts.renameAction, run: () => rename(stage) },
+        { label: texts.editFilter, run: () => void edit(stage) },
+        { label: texts.showRest, run: () => showRest(stage) },
         '-',
         // At once: the browser allows a write to the clipboard only inside the click.
-        { label: 'Copy as one filter', run: () => void session.stages.copyAsFilter(stage) },
+        { label: texts.copyAsFilter, run: () => void session.stages.copyAsFilter(stage) },
         '-',
-        { label: 'Delete…', run: () => remove(stage) },
+        { label: texts.deleteAction, run: () => remove(stage) },
       );
     }
-    const popover: Popover = openMenu(anchor, items, { align: 'right', label: 'More', onClose: leaveShut });
+    const popover: Popover = openMenu(anchor, items, {
+      align: 'right',
+      label: common.more,
+      onClose: leaveShut,
+    });
     noRepeats(popover.el);
     if (stage !== null) popover.el.querySelector('.item:last-child')?.classList.add('danger');
     const chain = JSON.stringify(chainOf(place.stages, stage));

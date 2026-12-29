@@ -1,6 +1,8 @@
 // Zooming into a list of a document and back, and the actions of a row.
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import * as records from '../src/texts/records.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import { expect, openPage, record, rows, screen, test, wheel, zoomIntoOrders } from './page.ts';
 import { generate } from './program.ts';
@@ -84,7 +86,7 @@ test('row actions', async ({ page, run, browserName }) => {
   });
   await test.step('Copy value', async () => {
     await second.locator('[data-path=\'["customer","name"]\']').click();
-    await actions.getByRole('button', { name: 'Copy value' }).click();
+    await actions.getByRole('button', { name: records.copyValue }).click();
     await copied(order.customer.name);
   });
   await test.step('Copy path', async () => {
@@ -102,7 +104,7 @@ test('row actions', async ({ page, run, browserName }) => {
     const next = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
     await page.keyboard.press(next); // "Filter by this"
     await page.keyboard.press(next);
-    await expect(actions.getByRole('button', { name: 'Copy value' })).toBeFocused();
+    await expect(actions.getByRole('button', { name: records.copyValue })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(toast).toHaveText(statusBar.copied);
     if (copies) await expect.poll(async () => (await copies()).length).toBe(4);
@@ -130,7 +132,7 @@ test('opens a large record in parts', async ({ page, run }, testInfo) => {
   await record(page, '1').locator('.gut .fold').click();
   await expect(rows(page).filter({ hasText: '"last": true' })).toBeVisible();
   const stub = rows(page).filter({ hasText: '"list":' });
-  await expect(stub).toContainText('200,000 items');
+  await expect(stub).toContainText(records.itemCount(200_000));
   // A large list is opened on its own.
   await stub.locator('.stub').click();
   await expect(page.locator('#crumbs button')).toHaveText(['large.jsonl', 'record 1', 'list']);
@@ -143,7 +145,7 @@ test('shows where a document breaks, and reopens it as lines', async ({ page, ru
   await openPage(page, await run({ files: [path] }));
   await expect(record(page, '2')).toContainText('"second":2');
   await expect(rows(page).locator('.fault')).toContainText(/offset|unexpected/i);
-  await page.getByRole('button', { name: 'Reopen as JSONL' }).click();
+  await page.getByRole('button', { name: sidebar.reopenJsonl }).click();
   await expect(page.locator('#st-records')).toHaveText('5 records');
   await expect(record(page, '4')).toContainText('nonsense');
 });

@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, Stepper } from '../src/demo/server.ts';
 import type { Change, ViewCount } from '../src/protocol/index.ts';
+import * as common from '../src/texts/common.ts';
+import * as filesTexts from '../src/texts/files.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
+import * as layout from '../src/texts/layout.ts';
+import * as records from '../src/texts/records.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -71,6 +76,9 @@ const stepped = async (sample?: SampleFile) => {
   return { ...shown, next };
 };
 
+/** The note while a search runs, with whatever count it has. */
+const CHECKED = new RegExp(`^${records.searchingChecked(7).replace('7', '[\\d,]+')}$`);
+
 describe('a search', () => {
   it('a note says how far the search is', async () => {
     const { session, notes, next, numbers, wheel, flow } = await stepped(numbered(2_000));
@@ -79,7 +87,7 @@ describe('a search', () => {
     await until(() => numbers().join() === '6', 'the first match');
     await until(() => notes().length > 0, 'the note');
     const before = notes();
-    expect(before).toEqual([expect.stringMatching(/^searching… [\d,]+ records checked$/)]);
+    expect(before).toEqual([expect.stringMatching(CHECKED)]);
     await next();
     expect(notes()).not.toEqual(before);
     expect(flow.querySelector('.edge-note')?.textContent).toBe(notes()[0]); // below the rows
@@ -95,12 +103,9 @@ describe('a search', () => {
     session.goTo('last');
     await until(() => numbers().at(-1) === '2,000', 'the end');
     wheel(-200 * LINE);
-    await until(
-      () => notes().some((note) => /^searching… [\d,]+ records checked$/.test(note)),
-      'the note above',
-    );
+    await until(() => notes().some((note) => CHECKED.test(note)), 'the note above');
     const head = document.querySelector('.edge-note.head');
-    expect(head?.textContent).toMatch(/^searching…/);
+    expect(head?.textContent?.startsWith(records.searching)).toBe(true);
     expect(numbers()[0]).toBe('1,902');
   });
 
@@ -115,10 +120,10 @@ describe('a search', () => {
     await vi.advanceTimersByTimeAsync(30);
     expect([isDim(), view.waiting]).toEqual([true, true]);
     // Over the old rows, so that they do not move.
-    expect(notes()).toEqual(['searching… 100 records checked']);
+    expect(notes()).toEqual([records.searchingChecked(100)]);
     vi.useRealTimers();
     await next();
-    expect(notes()).toEqual(['searching… 200 records checked']);
+    expect(notes()).toEqual([records.searchingChecked(200)]);
     while (numbers()[0] !== '951') await next();
     expect([isDim(), view.waiting]).toEqual([false, false]);
   });
@@ -164,13 +169,13 @@ describe('when nothing is there', () => {
     await session.setFilter('n < 0');
     await until(() => said() !== null, 'the message');
     await settle();
-    expect(said()).toBe('No record matches the filter');
+    expect(said()).toBe(records.noMatch);
     expect(rows()).toEqual([]);
     expect(view.nothing).toBeNull(); // the container is not empty
     const asked = backend.count('view.window');
     await settle();
     expect(backend.count('view.window')).toBe(asked);
-    await press('Clear the filter');
+    await press(layout.clearFilter);
     await until(() => numbers()[0] === '500', 'the place of before');
     expect(session.place).toMatchObject({ filter: null, draft: '' });
     expect(said()).toBeNull();
@@ -195,7 +200,7 @@ describe('when nothing is there', () => {
     expect(session.place?.windows?.seeking).toBe(true);
     count({ checked: 1_000, total: 1_000, share: 1, done: true });
     await settle();
-    expect(said()).toBe('No record matches the filter');
+    expect(said()).toBe(records.noMatch);
     expect(session.place?.windows?.seeking).toBe(false);
     expect(backend.count('cancel')).toBe(1);
     // It is known before anything is looked for.
@@ -204,7 +209,7 @@ describe('when nothing is there', () => {
     session.goTo({ number: 7 });
     await settle();
     expect(backend.count('view.window')).toBe(asked);
-    expect(said()).toBe('No record matches the filter');
+    expect(said()).toBe(records.noMatch);
     // The file grew, and now there is something.
     backend.reply = ({ op }) =>
       op === 'view.window' ? { records: [record], end: 'end', checked: 1, rev: 0 } : undefined;
@@ -301,7 +306,7 @@ describe('records that were changed under a filter', () => {
     const other = connect(backend.server);
     await session.setFilter('n == 99');
     await settle();
-    expect(said()).toBe('No record matches the filter');
+    expect(said()).toBe(records.noMatch);
     const file = session.active?.info.id ?? 0;
     const change = { kind: 'set', container: [], id: at(shown, 3), path: ['n'], text: '99' } satisfies Change;
     const one = () => until(() => texts()[0]?.startsWith('{"n":99,') === true && said() === null, 'the row');
@@ -319,12 +324,12 @@ describe('records that were changed under a filter', () => {
       expect([said(), texts().length, session.active?.pending.count]).toEqual([null, 1, 0]);
       await session.setFilter(next);
       await settle();
-      expect([said(), texts()]).toEqual(['No record matches the filter', []]);
+      expect([said(), texts()]).toEqual([records.noMatch, []]);
     }
     // Another change of the file brings nothing to this list.
     await session.changes.add({ ...change, text: '5' });
     await settle();
-    expect(said()).toBe('No record matches the filter');
+    expect(said()).toBe(records.noMatch);
     // Nor does the server hear the same question again and again.
     const asked = backend.count('view.window');
     await settle();
@@ -354,9 +359,7 @@ describe('records that were changed under a filter', () => {
     // It has a record, so it is the filter that finds none.
     await session.setFilter('n == 2');
     await settle();
-    expect(host.querySelector('.nothing:not([hidden]) span')?.textContent).toBe(
-      'No record matches the filter',
-    );
+    expect(host.querySelector('.nothing:not([hidden]) span')?.textContent).toBe(records.noMatch);
     expect(view.nothing).toBeNull();
   });
 
@@ -392,9 +395,7 @@ describe('records that were changed under a filter', () => {
         await settle();
         const rows = await listed(shown);
         expect(texts(), `seed ${seed}: ${steps.join('; ')}`).toEqual(rows);
-        expect(said(), `seed ${seed}: ${steps.join('; ')}`).toBe(
-          rows.length > 0 ? null : 'No record matches the filter',
-        );
+        expect(said(), `seed ${seed}: ${steps.join('; ')}`).toBe(rows.length > 0 ? null : records.noMatch);
       }
       other.transport.close();
     }
@@ -406,10 +407,10 @@ it('a fault offers to try again', async () => {
   await session.setFilter('even == true');
   await until(() => numbers()[1] === '3', 'the matches');
   const id = session.place?.windows?.view.id;
-  backend.push({ ...failure('internal', 'Something went wrong while filtering'), view: id });
-  expect(said()).toBe('Something went wrong while filtering');
+  backend.push({ ...failure('internal', filesTexts.fault), view: id });
+  expect(said()).toBe(filesTexts.fault);
   expect(view.waiting).toBe(true); // no keys and no actions for the rows behind it
-  await press('Try again');
+  await press(common.tryAgain);
   await until(() => said() === null, 'the new view');
   expect(session.place?.windows?.view.id).not.toBe(id);
   expect(numbers()[1]).toBe('3');
@@ -496,10 +497,10 @@ describe('a stage', () => {
     await session.setFilter('n == 1');
     await settle();
     await session.stages.next();
-    await until(() => said() === 'No records are left at this stage', 'the message');
+    await until(() => said() === records.noRecordsLeft, 'the message');
     host.focus();
     message()?.querySelector('button')?.focus();
-    await press('Back to even == true');
+    await press(`${records.backTo}even == true`);
     await until(() => message() === null, 'the parent');
     expect(session.place?.stage).toBe(1);
     expect(document.activeElement).toBe(host);
@@ -509,8 +510,8 @@ describe('a stage', () => {
     const { session, said, press } = await show(numbered(100));
     await session.setFilter('n > 1000');
     await session.stages.next();
-    await until(() => said() === 'No records are left at this stage', 'the message');
-    await press('Back to All records');
+    await until(() => said() === records.noRecordsLeft, 'the message');
+    await press(`${records.backTo}${filterBar.allRecords}`);
     await until(() => said() === null, 'all records');
     expect(session.place?.stage).toBeNull();
   });
@@ -521,8 +522,8 @@ describe('a stage', () => {
     await session.stages.next();
     await settle();
     await session.setFilter('n > 1000');
-    await until(() => said() === 'No record matches the filter', 'the message');
-    await press('Clear the filter');
+    await until(() => said() === records.noMatch, 'the message');
+    await press(layout.clearFilter);
     await until(() => said() === null, 'the stage');
     expect(session.place?.stage).toBe(1);
   });
@@ -531,16 +532,16 @@ describe('a stage', () => {
     const { session, said, backend } = await show(numbered(100));
     await session.setFilter('n > 1000');
     await session.stages.next();
-    await until(() => said() === 'No records are left at this stage', 'the message');
+    await until(() => said() === records.noRecordsLeft, 'the message');
     await session.stages.show(null);
     await settle();
     // Nothing is known of the new view until its count is there.
     backend.keepsBack = (message) => 'ev' in message && message.ev === 'view.count';
     await session.stages.show(1);
     await settle();
-    expect(said()).not.toBe('No records are left at this stage');
+    expect(said()).not.toBe(records.noRecordsLeft);
     backend.letIn();
-    await until(() => said() === 'No records are left at this stage', 'the message');
+    await until(() => said() === records.noRecordsLeft, 'the message');
   });
 });
 
@@ -553,7 +554,7 @@ it('the way back names a stage without the marks that turn text around', async (
   await session.setFilter('n == 1');
   await session.stages.next();
   await until(() => message()?.querySelector('button') != null, 'the message');
-  expect(message()?.querySelector('button')?.textContent).toBe('Back to \ufffdgnp.x');
+  expect(message()?.querySelector('button')?.textContent).toBe(`${records.backTo}\ufffdgnp.x`);
   expect(message()?.querySelector('button bdi')?.textContent).toBe('\ufffdgnp.x');
 });
 
@@ -637,7 +638,7 @@ describe('the keys of the current line', () => {
     await settle();
     key('ArrowRight');
     await settle();
-    expect(texts()).toContain('"b": {…}1 key');
+    expect(texts()).toContain(`"b": {…}${records.keyCount(1)}`);
     await goDown(shown, '"n": 3');
     const line = session.place?.current;
     if (!line) throw new Error('no current line');
@@ -707,7 +708,7 @@ describe('the keys of the current line', () => {
     await until(() => texts().length > 6, 'the lines');
     await settle();
     const line = await goDown(shown, '"s"');
-    expect(texts()[1]).toMatch(/Show more$/);
+    expect(texts()[1]).toMatch(new RegExp(`${records.showMore}$`));
     key('ArrowRight');
     await until(() => texts()[1] === `"s": "${'x'.repeat(500)}",`, 'the rest');
     expect(session.place?.current).toEqual(line);
@@ -738,7 +739,7 @@ describe('the keys of the current line', () => {
     await until(() => shown.texts().length > 2, 'the outline');
     await goDown(shown, '"big"');
     shown.key('ArrowRight');
-    await until(() => shown.texts()[1]?.endsWith('Copy value') === true, 'the start of the text');
+    await until(() => shown.texts()[1]?.endsWith(records.copyValue) === true, 'the start of the text');
     await settle();
     const copyValue = vi.spyOn(shown.session, 'copyValue').mockResolvedValue();
     const before = [shown.texts(), shown.backend.count('record.get')];

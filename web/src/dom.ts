@@ -47,4 +47,5 @@ export const isMac: boolean = /Mac|iP(hone|ad)/.test(navigator.platform);
 
 /** "⌘S" on a Mac, "Ctrl S" elsewhere. */
 export const keyLabel = (key: string, shift = false): string =>
+  // not a text: the names of keys
   isMac ? `${shift ? '⇧' : ''}⌘${key}` : `Ctrl ${shift ? 'Shift ' : ''}${key}`;

@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileS
 import type { Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import { expect, filterBy, matches, openPage, test } from './page.ts';
 import { dropFromMemory, generate } from './program.ts';
@@ -20,7 +21,7 @@ const nonEmpty = (text: string) => text.split('\n').filter(Boolean);
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Export matching records' });
 
 async function openExport(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('button', { name: layout.exportButton }).click();
   await expect(dialog(page)).toBeVisible();
 }
 
