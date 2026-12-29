@@ -99,6 +99,7 @@ function openHelp(canEdit: boolean): void {
       ),
       h('p', {}, helpDialog.queryFilterAlone),
       h('p', {}, helpDialog.queryFilterName),
+      h('p', {}, helpDialog.queryFunctions),
     ),
     actions: [{ label: common.close, primary: true }],
   });

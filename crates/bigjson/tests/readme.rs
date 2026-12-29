@@ -211,6 +211,31 @@ fn each_query_gives_an_output() {
     }
 }
 
+#[test]
+fn a_habit_from_javascript_answers_wrongly_and_what_is_written_for_it_does_not() {
+    let folder = tempfile::tempdir().unwrap();
+    let rows: Vec<_> = section("## Export with a query")
+        .lines()
+        .skip_while(|line| *line != "| Not | But |")
+        .skip(2)
+        .take_while(|line| line.starts_with("| `"))
+        .map(|line| {
+            let (not, but) = line.split_once(" | ").unwrap();
+            (codes(not)[0], codes(but)[0])
+        })
+        .collect();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    for (not, but) in rows {
+        let (wrong, all) = kept(folder.path(), "--query", &format!("$.filter({not})"));
+        assert!(
+            wrong == 0 || wrong == all - 1,
+            "{not}: keeps {wrong} of {all}"
+        );
+        let (some, all) = kept(folder.path(), "--query", &format!("$.filter({but})"));
+        assert!(some > 0 && some < all - 1, "{but}: keeps {some} of {all}");
+    }
+}
+
 /// The words of a command line, as a shell cuts it where no word has a `\`.
 fn words(line: &str) -> Vec<String> {
     let mut words = Vec::new();

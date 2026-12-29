@@ -150,6 +150,14 @@ $.filter(level == "error" and latency_ms > 500)
  }))
 ```
 
+Inside of `filter(…)` three habits from JavaScript mean something else, without any message:
+
+| Not | But |
+|---|---|
+| `r.status == 200` | `status == 200`: fields stand alone |
+| `trace_id != undefined` | `exists(trace_id)` |
+| `tags.length > 1` | `len(tags) > 1` |
+
 In the page the dialog of `Export…` has a field for it, which completes the names of your
 fields and shows the first outputs while you type. `Start from the fields` writes a first
 query, and the clock beside it has the queries that you used.

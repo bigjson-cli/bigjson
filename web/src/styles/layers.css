@@ -288,6 +288,7 @@ select.text-input {
 /* What a key cannot say, below both columns. */
 .shortcuts > p {
   column-span: all;
+  margin: 0;
 }
 .shortcut {
   display: flex;

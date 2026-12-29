@@ -201,9 +201,14 @@ text = "Into the card of a field and back"
 [query_filter_alone]
 kind = "help"
 where = "below the keys"
-text = 'Write .filter(.) to keep the values that are there: ".filter(Boolean)" looks for a field with the name "Boolean"'
+text = 'Write .filter(.), not ".filter(Boolean)", to keep the values that are there'
 
 [query_filter_name]
 kind = "help"
 where = "below the keys"
-text = 'Write .filter(level == "error"): a filter on "r.level" looks for a field with the name "r"'
+text = 'In a filter fields stand alone: write level == "error", not "r.level"'
+
+[query_functions]
+kind = "help"
+where = "below the keys"
+text = 'Write exists(x), not "x != undefined", and len(tags), not "tags.length"'
