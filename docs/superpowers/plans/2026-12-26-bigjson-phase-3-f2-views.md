@@ -4,7 +4,7 @@
 
 **Goal:** every view in every tab shows the records as they look now, with the right count, after every step; and bulk changes are taken.
 
-**Files:** `PROG/src/files/{hub,passes,convert}.rs`, `PROG/src/session/{filter,windows,records}.rs`, a new `PROG/src/session/filter/follow.rs`, `open_view` in `PROG/src/session/requests.rs`, `PROG/tests/{changed_views,filter,windows}.rs`. **Places outside of them:** `PROG/src/files/watch.rs` (package g1, which waits for this one) gets the look at a last record without a line end; `CORE/src/overlay/changes/laid.rs` (package b2, merged) gets the shared room for long records, which the notes leave to this package; `PROG/src/session/chain.rs` tells the `where` of a filter; `PROG/src/files/track.rs` and `PROG/src/files.rs` get one accessor and one line of names; one line of `PROG/tests/changes.rs` waited for this package.
+**Files:** `PROG/src/files/{hub,passes,convert}.rs`, `PROG/src/session/{filter,windows,records}.rs`, a new `PROG/src/session/filter/follow.rs`, `open_view` in `PROG/src/session/requests.rs`, `PROG/tests/{changed_views,filter,windows}.rs`. **Places outside of them:** `PROG/src/files/watch.rs` (package g1, which waits for this one) gets the look at a last record without a line end; `CORE/src/overlay/changes/laid.rs` (package b2, merged) gets the shared room for long records, which the notes leave to this package; `CORE/src/{overlay,pass}.rs`, `CORE/src/pass/new.rs` and `CORE/src/rows/` get what task 5 names; `PROG/src/session/chain.rs` tells the `where` of a filter; `PROG/src/files/track.rs` and `PROG/src/files.rs` get one accessor and one line of names; one line of `PROG/tests/changes.rs` waited for this package.
 
 ## Decisions left to the package
 
@@ -23,6 +23,9 @@
 - **Bulk changes.** Without a filter `bad_request`, as in the demo server. A count that was done before the last step is waited for; every other one that is not done gives `counting`.
 - **An export over a save.** `replace_saved` ends the views and their windows and leaves the exports, their passes and the index that they wait for. `Files::let_go_of_saved` follows it, in the place of `let_go_of_file`.
 - **A file of lines whose last line has no end.** When it grows and a change needs that line, the file counts as changed. The growth is taken in while no step is made, or a step could be about a line that has just gone on.
+- **A container with nothing but new records.** There each place in the file is the same one. So the place of the thumb is one among the new records.
+- **A new record behind the index.** When the index has not come to the record that it follows, the window waits. It is not taken for one that is gone.
+- **`Laid::inserted` gives a `Result` and takes a stop signal** (seam of package b2, as the review of package r asks): when the record around a list cannot be read, a window says so and does not come without its new records.
 - **Long records in `marks`:** one room for all, see "Measured".
 
 ## The order of the locks
@@ -55,6 +58,12 @@
 
 - [x] One room in `laid.rs`; measured with and without it
 - [x] Commit `perf: hold few long records while changes are looked at`
+
+## Task 5: what the review of package r left
+
+- [x] `an_export_ends_when_the_file_is_another_one`: the three errors of `rows/{mark,every}.rs`; `a_row_never_shows_an_old_value` and `a_row_of_a_large_record_has_its_size`: the size of a row with too many changes is that in the file. Commit `test: hold the errors of an export, and give a row its size in the file`
+- [x] `new_records_that_cannot_be_read_are_an_error`, `a_pass_needs_the_new_records`. Commit `fix: tell when new records cannot be read`
+- [x] `the_thumb_goes_through_new_records`, `a_new_record_ahead_of_the_index_is_not_gone`. Commit `fix: lead the thumb and a new record to the right rows`
 
 ## End
 
