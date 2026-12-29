@@ -32,7 +32,7 @@ use crate::protocol::{
 };
 use crate::saved_sessions::{FileKey, FilePlace, NamedContainer, Origin, SavedFile, State};
 use crate::session::saved::Current;
-pub(crate) use loss::{Loss, NotLeft};
+pub(crate) use loss::{Changed, Loss, NotLeft};
 
 mod loss;
 
@@ -124,6 +124,11 @@ impl Files {
         } else {
             Err(NotLeft::Asked(Box::new(loss)))
         }
+    }
+
+    /// The part of it that is lost when bigjson ends, too: pending changes, and saves that run.
+    pub(crate) fn changes_at_risk(&self) -> Loss {
+        Loss::of_changes(&self.hub())
     }
 
     /// What would be lost if all files were closed now, but for the state of the session: that
