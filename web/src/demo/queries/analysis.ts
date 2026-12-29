@@ -10,6 +10,9 @@ import type {
   ValueType,
   ViewKind,
 } from '../../protocol/index.ts';
+import type { Text } from '../../text.ts';
+import * as filterBar from '../../texts/filter_bar.ts';
+import * as filters from '../../texts/filters.ts';
 import * as queries from '../../texts/queries.ts';
 import { QUERY_BYTES, QUERY_DEPTH, QUERY_FIELDS } from '../limits.ts';
 import { utf8Length } from '../text.ts';
@@ -251,11 +254,11 @@ export function queryFromFields({ fields }: Profile): string {
 
 // ----------------------------------------------------- the text before the cursor
 
-const NAMES_OF_STEP = ['record'];
-const NAMES_OF_EACH = ['item', 'position'];
-const NAMES_OF_REDUCE = ['result so far', 'item', 'position'];
+const NAMES_OF_STEP = [queries.nameRecord];
+const NAMES_OF_EACH = [queries.nameItem, queries.namePosition];
+const NAMES_OF_REDUCE = [queries.nameResult, queries.nameItem, queries.namePosition];
 /** The methods that take a function, and what the names of it are. */
-const FUNCTION_TAKERS: ReadonlyMap<string, readonly string[]> = new Map([
+const FUNCTION_TAKERS: ReadonlyMap<string, readonly Text[]> = new Map([
   ...['map', 'filter', 'flatMap', 'some', 'every', 'find'].map((name) => [name, NAMES_OF_EACH] as const),
   ['reduce', NAMES_OF_REDUCE] as const,
 ]);
@@ -263,7 +266,7 @@ const FUNCTION_TAKERS: ReadonlyMap<string, readonly string[]> = new Map([
 /** A name that holds at a place. */
 interface Name {
   text: string;
-  detail: string;
+  detail: Text;
   known: Known | null;
 }
 
@@ -573,7 +576,8 @@ class Reader {
     for (const [at, text] of frame.names.entries()) {
       const detail = details[at];
       if (detail === undefined) break;
-      const item = detail === 'record' ? this.#record : detail === 'item' ? receiver?.item : null;
+      const item =
+        detail === queries.nameRecord ? this.#record : detail === queries.nameItem ? receiver?.item : null;
       this.names.push({ text, detail, known: item ?? null });
     }
     frame.hasArrow = true;
@@ -789,7 +793,7 @@ function offersForNothing({ profile, typed }: Place): Offer[] {
   if (typed !== '' || !profile) return begins;
   try {
     const insert = queryFromFields(profile);
-    return [{ label: 'Start from the fields', insert, kind: 'query', detail: '' }, ...begins];
+    return [{ label: queries.startFromFields, insert, kind: 'query', detail: '' }, ...begins];
   } catch (error) {
     if (error instanceof QueryError) return begins;
     throw error;
@@ -881,9 +885,9 @@ function offersForValue({ reader, kind }: Place): Offer[] {
     if (!names.has(text)) names.set(text, { label: text, insert: text, kind: 'field', detail });
   }
   const ofRecord = [
-    ['$line', 'record number'],
-    ['$bytes', 'size of the record'],
-    ...(kind === 'object' ? [['$key', 'name of the member']] : []),
+    ['$line', filterBar.recordNumber],
+    ['$bytes', filterBar.sizeOfRecord],
+    ...(kind === 'object' ? [['$key', filters.memberName]] : []),
   ].map(([name = '', detail = '']): Offer => ({ label: name, insert: name, kind: 'record', detail }));
   const functions = Object.entries(FUNCTIONS).map(
     ([name, signature]): Offer => ({
@@ -911,10 +915,10 @@ function valuesOf(place: Place): Offer[] {
   if (field.numbers && values.length === 0 && typed === '') {
     const { min, median, p95, max } = field.numbers;
     values.push(
-      { value: min, detail: 'minimum' },
-      { value: median, detail: 'median' },
-      { value: p95, detail: 'p95' },
-      { value: max, detail: 'maximum' },
+      { value: min, detail: filters.minimum },
+      { value: median, detail: filters.median },
+      { value: p95, detail: filters.p95 },
+      { value: max, detail: filters.maximum },
     );
   }
   return values.flatMap(({ value: label, detail }): Offer[] => {
@@ -932,20 +936,20 @@ function valuesOf(place: Place): Offer[] {
 const shareOf = (share: number, { whole }: Profile): string =>
   whole ? formatPercent(share) : formatShare(share);
 
-const BADGES: Record<ValueType, string> = {
-  string: 'str',
-  number: 'num',
-  integer: 'int',
-  boolean: 'bool',
-  null: 'null',
-  array: 'arr',
-  object: 'obj',
+const BADGES: Record<ValueType, Text> = {
+  string: filters.typeStr,
+  number: filters.typeNum,
+  integer: filters.typeInt,
+  boolean: filters.typeBool,
+  null: filters.typeNull,
+  array: filters.typeArr,
+  object: filters.typeObj,
 };
 
 /** The type of a field in three letters, as in the list of a filter. */
 function badgeOf({ types }: Field): string {
   const real = types.filter(({ type }) => type !== 'null');
-  if (real.length > 1) return 'mix';
+  if (real.length > 1) return filters.typeMix;
   const type = (real[0] ?? types[0])?.type;
   return type ? BADGES[type] : '';
 }

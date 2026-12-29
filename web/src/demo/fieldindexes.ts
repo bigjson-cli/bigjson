@@ -8,6 +8,10 @@ import type {
   IndexRefused,
   IndexState,
 } from '../protocol/index.ts';
+import type { Text } from '../text.ts';
+import * as filters from '../texts/filters.ts';
+import * as indexes from '../texts/indexes.ts';
+import * as sessions from '../texts/sessions.ts';
 import type { Container } from './containers.ts';
 import { Refusal } from './handler.ts';
 import { follow } from './handlers/view.ts';
@@ -34,10 +38,9 @@ export interface IndexedContainer {
   run: symbol | null;
 }
 
-const REASONS: Record<IndexRefused, string> = {
-  session: 'Indexes are kept in a session.',
-  small: 'This file is small: filters on it are fast without an index.',
-  inside: 'A list inside a record cannot be indexed.',
+const REASONS: Record<Exclude<IndexRefused, 'session'>, Text> = {
+  small: indexes.fileIsSmall,
+  inside: indexes.listInRecord,
 };
 
 const isSamePath = (a: ContainerPath, b: ContainerPath) => JSON.stringify(a) === JSON.stringify(b);
@@ -113,7 +116,7 @@ function readField(text: string): string[] {
   } catch {}
   if (node?.type === 'truthy') node = node.item;
   const names = node?.type === 'path' ? namesOf(node.steps) : [];
-  if (names.length === 0) throw new Refusal('index_refused', 'Expected a field path such as user.email');
+  if (names.length === 0) throw new Refusal('index_refused', filters.expectedFieldPath);
   return names;
 }
 
@@ -216,7 +219,7 @@ export class FieldIndexes {
   create(file: DemoFile, path: ContainerPath, texts: readonly string[]): void {
     this.#server.checkReached(file, path);
     const refusal = this.#refusal(file, path, follow(file.root, path));
-    if (refusal === 'session') throw new Refusal('no_session', REASONS.session);
+    if (refusal === 'session') throw new Refusal('no_session', sessions.noneOpen);
     if (refusal) throw new Refusal('index_refused', REASONS[refusal]);
     const wanted = texts.map(readField);
     const known = this.#at(file, path);
@@ -226,7 +229,7 @@ export class FieldIndexes {
       if (!fields.some(isKnown(names))) fields.push({ names, state: 'building', step: 0, builtAt: null });
     }
     if (fields.length > FIELD_INDEXES) {
-      throw new Refusal('index_refused', '16 fields are indexed. Delete one to add another.');
+      throw new Refusal('index_refused', indexes.tooMany(FIELD_INDEXES));
     }
     for (const names of wanted) {
       const field = fields.find(isKnown(names));
@@ -252,7 +255,7 @@ export class FieldIndexes {
   }
 
   needSession(): void {
-    if (!this.#server.sessions.isOpen) throw new Refusal('no_session', REASONS.session);
+    if (!this.#server.sessions.isOpen) throw new Refusal('no_session', sessions.noneOpen);
   }
 
   /** All indexes on fields of a file begin again. */
