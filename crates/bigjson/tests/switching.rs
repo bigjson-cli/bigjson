@@ -1067,9 +1067,11 @@ fn a_view_of_a_copy_is_remembered() {
     let new = read["path"].as_str().expect("a path").to_owned();
     assert_ne!(new, path);
     assert_eq!((&read["id"], &read["name"]), (&file["id"], &file["name"]));
-    let hello = tab.ask("hello", json!({}));
-    assert_eq!(hello["session"]["view"]["active"], new);
-    assert_eq!(hello["session"]["view"]["places"][0]["file"], new);
+    // The answer of a reload comes just before the session knows it.
+    hello_that(&mut tab, "the place in the new file", |hello| {
+        let view = &hello["session"]["view"];
+        view["active"] == new && view["places"][0]["file"] == new
+    });
     drop(tab);
     let server = server.stop().start(&["--session", "mine"]);
     let session = server.greeted_tab().1["session"].take();

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::drive::{Failed, Memory};
 use crate::generate::{self, Amount, Dataset, Tally, size};
-use crate::measure::page::{self, Page, cool, failed, filter, mb, size_of};
+use crate::measure::page::{self, Looks, Page, cool, failed, filter, mb, size_of};
 use crate::measure::write_text;
 use crate::table::head;
 
@@ -85,6 +85,8 @@ enum Spoil {
     Count,
     /// The memory has a limit of 1 MB
     Memory,
+    /// Every look at an answer finds a fault
+    Looks,
 }
 
 /// Runs the command and returns its exit code: 1 when a step failed.
@@ -119,6 +121,7 @@ fn large(args: &Args) -> Result<bool, Failed> {
             _ => MEMORY_MAX_BYTES,
         },
         one_too_many: u64::from(args.spoil == Some(Spoil::Count)),
+        looks: Looks::new(args.spoil == Some(Spoil::Looks)),
         events: Tally::default(),
         errors: None,
         opened: None,
@@ -182,6 +185,8 @@ struct Job {
     memory_max: u64,
     /// Added to what the generator has counted. 0, but for a test of this command.
     one_too_many: u64,
+    /// What was wrong in this step.
+    looks: Looks,
     events: Tally,
     /// The matches of `ERRORS`, counted before they are exported.
     errors: Option<u64>,
@@ -261,19 +266,20 @@ impl Job {
         let mut peak = Peak::default();
         let seen = work(self, &mut peak);
         let took = begun.elapsed();
-        let over = peak.0.filter(|memory| memory.peak >= self.memory_max);
-        let (seen, failed) = match (seen, over) {
-            (Err(Failed(why)), _) => (String::new(), Some(why)),
-            (Ok(seen), Some(memory)) => {
-                let limit = mb(self.memory_max);
-                let why = format!(
-                    "the peak of the memory was {:.0} MB, the limit is {limit:.0}",
-                    mb(memory.peak)
-                );
-                (seen, Some(why))
-            }
-            (Ok(seen), None) => (seen, None),
+        let (seen, broke_off) = match seen {
+            Ok(seen) => (seen, None),
+            Err(Failed(why)) => (String::new(), Some(why)),
         };
+        let over = peak.0.filter(|memory| memory.peak >= self.memory_max);
+        let over = over.map(|memory| {
+            let (peak, limit) = (mb(memory.peak), mb(self.memory_max));
+            format!("the peak of the memory was {peak:.0} MB, the limit is {limit:.0}")
+        });
+        let faults: Vec<_> = [self.looks.take(), broke_off, over]
+            .into_iter()
+            .flatten()
+            .collect();
+        let failed = (!faults.is_empty()).then(|| faults.join("; "));
         match &failed {
             Some(why) => println!("{step}: failed: {why}"),
             None => println!("{step}: passed in {:.1} s: {seen}", took.as_secs_f64()),
@@ -317,7 +323,7 @@ impl Job {
         page.forget_peak()?;
         let seen = work(self, &mut page, &file);
         peak.take(&page);
-        if seen.is_ok() {
+        if seen.is_ok() && self.looks.found_nothing() {
             self.opened = Some((page, file));
         }
         seen
@@ -350,7 +356,7 @@ impl Job {
         let mut last = Duration::ZERO;
         for (name, place) in [("the first window", 0.0), ("half", 0.5), ("the end", 1.0)] {
             let (answer, took) = page.window(&view, json!({ "fraction": place }))?;
-            within(name, took, JUMP_TIME_MAX)?;
+            self.looks.is_within(name, took, JUMP_TIME_MAX);
             longest = longest.max(took);
             last = page.driven.came(&answer);
         }
@@ -369,8 +375,8 @@ impl Job {
 
     fn index(&mut self, page: &mut Page, file: &Value) -> Seen {
         let done = page.wait_for_index(file, &json!([]))?;
-        self.expect("records", &done["records"], self.events.records)?;
-        self.expect_exactly("bytes", &done["bytes"], self.events.bytes)?;
+        self.expect("records", &done["records"], self.events.records);
+        self.expect_exactly("bytes", &done["bytes"], self.events.bytes);
         let took = page.driven.came(&done);
         Ok(format!(
             "{} records, {:.1} s after the start",
@@ -387,7 +393,7 @@ impl Job {
             ("missing(user.id)", self.events.missing_user_id),
         ] {
             let count = page.count(file, &json!([]), text)?;
-            self.expect(text, &count.matched.into(), known)?;
+            self.expect(text, &count.matched.into(), known);
             seen.push(format!("`{text}` {known}"));
         }
         Ok(seen.join(", "))
@@ -402,7 +408,6 @@ impl Job {
         let counting = page.filter(file, &json!([]), filter(text))?;
         loop {
             let (answer, took) = page.window(&view, from)?;
-            within("a window while scrolling", took, WINDOW_TIME_MAX)?;
             longest = longest.max(took);
             windows += 1;
             if page.last_count(&counting, Duration::ZERO).is_ok() {
@@ -414,8 +419,10 @@ impl Job {
                 _ => json!({ "fraction": 0 }),
             };
         }
+        let what = "a window while scrolling";
+        self.looks.is_within(what, longest, WINDOW_TIME_MAX);
         let count = page.finish(&counting)?;
-        self.expect_exactly("tested records", &count.checked.into(), self.events.records)?;
+        self.expect_exactly("tested records", &count.checked.into(), self.events.records);
         page.close(&counting.view)?;
         page.close(&view)?;
         Ok(format!(
@@ -449,11 +456,9 @@ impl Job {
                 continue; // it was over before
             }
             let checked = last["checked"].as_u64().unwrap_or_default();
-            if checked >= self.events.records {
-                return Err(Failed(
-                    "the count tested every record all the same".to_owned(),
-                ));
-            }
+            let is_part = checked < self.events.records;
+            let fault = "the count tested every record all the same";
+            self.looks.is_so(is_part, fault);
             // It would go on beside this one, and tell so.
             let mark = page.driven.mark();
             let other = page.count(file, &json!([]), "status >= 500")?;
@@ -463,11 +468,8 @@ impl Job {
                 .after(mark, "nothing", Duration::ZERO, move |message| {
                     message["ev"] == "view.count" && message["view"] == id
                 });
-            if told.is_ok() {
-                return Err(Failed(
-                    "the count went on after it was cancelled".to_owned(),
-                ));
-            }
+            let fault = "the count went on after it was cancelled";
+            self.looks.is_so(told.is_err(), fault);
             page.close(&counting.view)?;
             return Ok(format!(
                 "stopped after {checked} records; the next count tested all {}",
@@ -505,9 +507,9 @@ impl Job {
         let took = page.driven.came(&found).saturating_sub(sent);
         let record = &found["records"][0];
         // Its number is known: the index is done.
-        self.expect_exactly("number of the match", &record["number"], index + 1)?;
+        self.expect_exactly("number of the match", &record["number"], index + 1);
         let count = page.finish(&counting)?;
-        self.expect_exactly("matches", &count.matched.into(), 1)?;
+        self.expect_exactly("matches", &count.matched.into(), 1);
         page.close(&counting.view)?;
         Ok(format!(
             "record {} found in {:.1} s",
@@ -536,9 +538,9 @@ impl Job {
         let (lines, others) = lines_of(&target, begins, query.is_some())?;
         let bytes = size_of(&target)?;
         fs::remove_file(&target).map_err(failed("the export cannot be deleted"))?;
-        self.expect_exactly("exported records", &answer["records"], errors)?;
-        self.expect_exactly("lines of the export", &lines.into(), errors)?;
-        self.expect_exactly("wrong lines of the export", &others.into(), 0)?;
+        self.expect_exactly("exported records", &answer["records"], errors);
+        self.expect_exactly("lines of the export", &lines.into(), errors);
+        self.expect_exactly("wrong lines of the export", &others.into(), 0);
         page.close(&counting.view)?;
         Ok(format!(
             "{lines} lines, {:.0} MB, {:.1} s",
@@ -556,9 +558,8 @@ impl Job {
         page.forget_peak()?;
         for text in INDEXED {
             let count = page.count(&file, &json!([]), text)?;
-            if count.from_index > 0.0 {
-                return Err(Failed(format!("an index answered {text} without one")));
-            }
+            let fault = format!("an index answered {text} without one");
+            self.looks.is_so(count.from_index <= 0.0, &fault);
             without.push(count);
         }
         peak.take(&page);
@@ -585,10 +586,9 @@ impl Job {
         )];
         for (text, without) in INDEXED.iter().zip(&without) {
             let with = page.count(&file, &json!([]), text)?;
-            if with.from_index <= 0.0 {
-                return Err(Failed(format!("no index had a part in {text}")));
-            }
-            self.expect_exactly(text, &with.matched.into(), without.matched)?;
+            let fault = format!("no index had a part in {text}");
+            self.looks.is_so(with.from_index > 0.0, &fault);
+            self.expect_exactly(text, &with.matched.into(), without.matched);
             seen.push(format!(
                 "`{text}` {} with and without, {} and {}",
                 with.matched,
@@ -624,7 +624,7 @@ impl Job {
         }
         let (told, _) = page.ask("stages.get", of)?;
         let stages = told["stages"].as_array().cloned().unwrap_or_default();
-        self.expect_exactly("stages", &stages.len().into(), STAGES as u64)?;
+        self.expect_exactly("stages", &stages.len().into(), STAGES as u64);
 
         // The stage below the rest, with all that is above it.
         let shown = ids[STAGES / 2 + 1].clone();
@@ -660,24 +660,23 @@ impl Job {
         let hello = page.hello()?;
         let after = &hello["session"]["view"]["places"][0];
         for name in ["stage", "anchor", "fraction", "stages"] {
-            if after[name] != place[name] {
-                return Err(Failed(format!("the {name} of the place is another one")));
-            }
+            let fault = format!("the {name} of the place is another one");
+            self.looks.is_so(after[name] == place[name], &fault);
         }
         let file = hello["files"][0].clone();
         let of = json!({ "file": file["id"], "container": [] });
         let (told, _) = page.ask("stages.get", of)?;
-        if told["stages"] != json!(stages) {
-            return Err(Failed("the stages are others than before".to_owned()));
-        }
+        let is_same = told["stages"] == json!(stages);
+        self.looks
+            .is_so(is_same, "the stages are others than before");
         let counting = page.filter(&file, &json!([]), spec)?;
         let again = page.finish(&counting)?;
-        self.expect_exactly("records of the stage", &again.matched.into(), count.matched)?;
+        self.expect_exactly("records of the stage", &again.matched.into(), count.matched);
         let from = json!({ "id": anchor["id"] });
         let (answer, _) = page.window_from(&counting.view, from, true)?;
-        if answer["records"][0]["id"] != anchor["id"] {
-            return Err(Failed("the place leads to another record".to_owned()));
-        }
+        let is_same = answer["records"][0]["id"] == anchor["id"];
+        self.looks
+            .is_so(is_same, "the place leads to another record");
         peak.take(&page);
         page.stop()?;
         Ok(format!(
@@ -699,17 +698,17 @@ impl Job {
         let orders = page.member(&file, "orders")?;
         page.view_all(&file, &orders)?;
         let done = page.wait_for_index(&file, &orders)?;
-        self.expect_exactly("orders", &done["records"], tally.records)?;
+        self.expect_exactly("orders", &done["records"], tally.records);
         // One sentence has 59 characters at most, and 20 of them have more than 100.
         let count = page.count(&file, &orders, "len(notes) > 100")?;
-        self.expect_exactly("long notes", &count.matched.into(), tally.long_notes)?;
+        self.expect_exactly("long notes", &count.matched.into(), tally.long_notes);
         let all = page.view_all(&file, &json!([]))?;
         let (answer, _) = page.window(&all, json!({ "fraction": 0 }))?;
         let records = answer["records"].as_array().into_iter().flatten();
         let keys: Vec<_> = records.map(|record| &record["key"]).collect();
-        if keys != ["generated_at", "meta", "orders"] {
-            return Err(Failed(format!("the document has other members: {keys:?}")));
-        }
+        let is_same = keys == ["generated_at", "meta", "orders"];
+        let fault = format!("the document has other members: {keys:?}");
+        self.looks.is_so(is_same, &fault);
         peak.take(&page);
         page.stop()?;
         fs::remove_file(&path).map_err(failed("the document cannot be deleted"))?;
@@ -742,13 +741,14 @@ impl Job {
         let profile = page.answer(mark, "the field list", profile)?;
         peak.take(&page);
         let took = page.driven.came(&profile).saturating_sub(sent);
-        self.expect_exactly("long records", &count.matched.into(), written)?;
-        if profile["fields"].as_array().is_none_or(Vec::is_empty) {
-            return Err(Failed("the field list is empty".to_owned()));
-        }
-        if has_full_length {
-            within("the field list of long records", took, PROFILE_TIME_MAX)?;
-        }
+        self.expect_exactly("long records", &count.matched.into(), written);
+        let has_fields = profile["fields"]
+            .as_array()
+            .is_some_and(|list| !list.is_empty());
+        self.looks.is_so(has_fields, "the field list is empty");
+        // Shorter ones take less.
+        let what = "the field list of long records";
+        self.looks.is_within(what, took, PROFILE_TIME_MAX);
         page.stop()?;
         fs::remove_file(&path).map_err(failed("the long records cannot be deleted"))?;
         Ok(format!(
@@ -762,27 +762,17 @@ impl Job {
     // ------------------------------------------------------------------ what is right
 
     /// As the generator has counted it.
-    fn expect(&self, what: &str, found: &Value, known: u64) -> Result<(), Failed> {
-        self.expect_exactly(what, found, known + self.one_too_many)
+    fn expect(&self, what: &str, found: &Value, known: u64) {
+        self.expect_exactly(what, found, known + self.one_too_many);
     }
 
-    fn expect_exactly(&self, what: &str, found: &Value, known: u64) -> Result<(), Failed> {
-        if found.as_u64() == Some(known) {
-            return Ok(());
-        }
-        Err(Failed(format!("{what}: {found}, and it should be {known}")))
+    fn expect_exactly(&self, what: &str, found: &Value, known: u64) {
+        self.looks.is_known(what, found, known);
     }
 }
 
 fn session(name: &'static str) -> [&'static OsStr; 2] {
     [OsStr::new("--session"), OsStr::new(name)]
-}
-
-fn within(what: &str, took: Duration, most: Duration) -> Result<(), Failed> {
-    if took <= most {
-        return Ok(());
-    }
-    Err(Failed(format!("{what} took {}", ms(took))))
 }
 
 fn ms(time: Duration) -> String {
@@ -968,14 +958,6 @@ mod tests {
         }
         let (_, text) = last_match(broken + 1).unwrap();
         assert_eq!(text, format!("$line == {}", broken + 1));
-    }
-
-    #[test]
-    fn a_time_beyond_its_limit_fails() {
-        let at = Duration::from_millis;
-        assert!(within("it", at(300), at(300)).is_ok());
-        let Failed(words) = within("it", at(301), at(300)).unwrap_err();
-        assert_eq!(words, "it took 301.0 ms");
     }
 
     #[test]

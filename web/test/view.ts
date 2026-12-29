@@ -1,6 +1,6 @@
 // The data view on the demo server, with sizes given by the test: happy-dom does
 // not lay out the page.
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import type { Client } from '../src/client.ts';
 import { mountDataView } from '../src/dataview.ts';
 import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
@@ -15,8 +15,36 @@ export const LINE = 22;
 const screen = { width: 800, height: 20 * LINE, heightOf: (_row: HTMLElement, _width: number) => LINE };
 let resized: (() => void)[] = [];
 
-/** Gives the elements their sizes. For `beforeEach`; `vi.unstubAllGlobals` and `vi.restoreAllMocks` after it. */
+/**
+ * The timers that a test starts from here on end with it. A data view waits with some, and is
+ * never taken away: a page keeps its own as long as it is open. After the last test of a file
+ * they would find no page any more, not even a `requestAnimationFrame`.
+ */
+export function endTimers(): void {
+  const { setTimeout: start, clearTimeout: stop } = globalThis;
+  const started = new Set<ReturnType<typeof start>>();
+  const noted = Object.assign((run: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    const timer = start(() => {
+      started.delete(timer);
+      run(...args);
+    }, delay);
+    started.add(timer);
+    return timer;
+  }, start);
+  globalThis.setTimeout = noted;
+  onTestFinished(() => {
+    // A clock of the test that was there before this one is gone already.
+    if (globalThis.setTimeout === noted) globalThis.setTimeout = start;
+    for (const timer of started) stop(timer);
+  });
+}
+
+/**
+ * Gives the elements their sizes, and ends the timers with the test. For `beforeEach`;
+ * `vi.unstubAllGlobals` and `vi.restoreAllMocks` after it.
+ */
 export function giveSizes(): void {
+  endTimers();
   Object.assign(screen, { width: 800, height: 20 * LINE, heightOf: () => LINE });
   resized = [];
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => screen.height);
