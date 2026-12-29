@@ -231,9 +231,9 @@ impl SaveWatch for HeldAt {
     }
 }
 
-/// The end begins while a save is held before `step`, which goes on only after that. Gives the
-/// file that is left.
-fn ended_at(step: SaveStep) -> String {
+/// The end begins while a save is held before `step`, which goes on only so long after that.
+/// Gives the file that is left.
+fn ended_at(step: SaveStep, later: Duration) -> String {
     let gate = Gate::new();
     let place = Place::new();
     place.write("a.jsonl", "1\n2\n");
@@ -251,6 +251,7 @@ fn ended_at(step: SaveStep) -> String {
     let opener = std::thread::spawn(move || {
         // The end has begun, and the files are closed.
         let is_closed = tab.is_closed();
+        std::thread::sleep(later);
         gate.open();
         is_closed
     });
@@ -271,14 +272,16 @@ fn a_save_is_stopped_by_the_end() {
         SaveStep::Sync,
         SaveStep::CompareAgain,
     ] {
-        assert_eq!(ended_at(step), "1\n2\n", "{step:?}");
+        assert_eq!(ended_at(step, Duration::ZERO), "1\n2\n", "{step:?}");
     }
 }
 
 #[test]
 fn a_save_that_cannot_be_stopped_ends_first() {
+    // Longer than the end waits for anything else.
+    let later = Duration::from_secs(1);
     for step in [SaveStep::Rename, SaveStep::SyncFolder] {
-        assert_eq!(ended_at(step), "3\n2\n", "{step:?}");
+        assert_eq!(ended_at(step, later), "3\n2\n", "{step:?}");
     }
 }
 

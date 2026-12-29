@@ -733,6 +733,7 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
+    use crate::files::pending::pretend;
     use crate::files::save::Saved;
     use crate::folders::Folders;
     use crate::saved_sessions::SavedSessions;
@@ -814,6 +815,64 @@ mod tests {
             assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
             files.stop();
         }
+    }
+
+    /// Between the question and the moment in which the files go, somebody changes one.
+    #[test]
+    fn what_comes_after_the_question_is_asked_about_too() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let current = {
+            let sessions = SavedSessions::new(&folders, None).expect("a folder");
+            let locked = sessions.create("a", State::default());
+            let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+            Arc::new(Current::new(
+                locked.expect("a session"),
+                None,
+                None,
+                &hooks,
+                notices,
+            ))
+        };
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("a file");
+        let files = Files::new(folders, access, true, Work::new(), hooks);
+        let file = files.open(&path, None).expect("it opens");
+        let made = files.make_from_open(
+            &current,
+            Histories::default(),
+            false,
+            &Cancel::new(),
+            |_| (),
+        );
+        made.expect("it is made");
+        let before = current.writes();
+        std::thread::scope(|scope| {
+            let held = files.in_one_step();
+            let leaving = scope.spawn(|| files.switch_to(None, false, |_| ()));
+            // The session is written when everything else was looked at.
+            let until = Instant::now() + Duration::from_secs(20);
+            while current.writes() == before && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let is_asked = current.writes() > before;
+            pretend(&file, 1, 1);
+            drop(held);
+            assert!(is_asked, "nobody wants to leave");
+            let Err(NotLeft::Asked(loss)) = leaving.join().expect("no panic") else {
+                panic!("the change is lost");
+            };
+            assert_eq!(loss.changed.len(), 1);
+        });
+        assert!(files.get(file.id()).is_ok());
+        files.stop();
     }
 
     #[test]

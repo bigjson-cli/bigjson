@@ -652,6 +652,15 @@ pub(super) mod tests {
     /// Holds a save as a disk that does not answer.
     struct Hangs(Gate);
 
+    /// Also when the test fails: the runtime waits for the thread.
+    struct OpenAtEnd(Gate);
+
+    impl Drop for OpenAtEnd {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+
     impl SaveWatch for Hangs {
         fn before(&self, step: SaveStep) -> io::Result<()> {
             if step == SaveStep::Sync {
@@ -693,6 +702,7 @@ pub(super) mod tests {
         let options = Options::try_parse_from(arguments).expect("the options are right");
         let folders = Folders::under(&folder.path().join("data"), &start);
         let runtime = runtime().expect("a runtime");
+        let _open = OpenAtEnd(gate.clone());
         let running = runtime.block_on(super::super::start_with(options, folders, hooks));
         let running = running.expect("it starts");
         let app = Arc::clone(&running.app);
@@ -720,7 +730,6 @@ pub(super) mod tests {
         // It still hangs there.
         assert_eq!((gate.waiting(), files_there()), (1, 1));
         assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
-        gate.open();
     }
 
     #[test]

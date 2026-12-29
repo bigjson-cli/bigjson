@@ -40,7 +40,7 @@ pub(crate) struct Sessions {
     pub turn: tokio::sync::Mutex<()>,
     /// Those that were opened here.
     opened: Mutex<Vec<Weak<Locked>>>,
-    /// The last question of each tab that nobody has answered yet.
+    /// The last question of each tab.
     asked: Mutex<Vec<(Weak<Tab>, Loss)>>,
     let_go_max: Duration,
 }
@@ -83,11 +83,12 @@ impl Sessions {
         asked.unwrap_or_else(|| Loss::from(force))
     }
 
-    /// Notes what the tab is asked now. `None`: it has its answer.
-    fn note_question(&self, tab: &Arc<Tab>, question: Option<Loss>) {
+    /// Notes what the tab is asked now. A yes to it is used up by the switch: what was asked is
+    /// about the files that were open before.
+    fn note_question(&self, tab: &Arc<Tab>, question: Loss) {
         let mut asked = lock(&self.asked);
         asked.retain(|(of, _)| of.strong_count() > 0 && !is_tab(of, tab));
-        asked.extend(question.map(|loss| (Arc::downgrade(tab), loss)));
+        asked.push((Arc::downgrade(tab), question));
     }
 
     /// Whether the session was open here, and somebody still holds it.
@@ -225,7 +226,6 @@ impl Context {
         let job = move || {
             let sessions = &app.sessions;
             let done = job(&app, &sessions.yes_of(&tab, force), &|session| {
-                sessions.note_question(&tab, None);
                 tab.answer(&call, &SessionOpenAnswer { session });
             });
             done.map_err(|reason| match reason {
@@ -233,7 +233,7 @@ impl Context {
                 // Noted before the tab hears it, and can say yes.
                 NotLeft::Asked(loss) => {
                     let question = loss.question();
-                    sessions.note_question(&tab, Some(*loss));
+                    sessions.note_question(&tab, *loss);
                     question
                 }
             })
