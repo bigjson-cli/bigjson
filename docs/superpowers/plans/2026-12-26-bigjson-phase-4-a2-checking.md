@@ -9,6 +9,7 @@
 | File | What it is |
 |---|---|
 | core `src/schema/check.rs` | One record against the tree of a1 |
+| core `src/schema/check/marks.rs` | What schemas have looked at, for `unevaluated…` |
 | core `src/schema/check/found.rs` | What is noted of a violation: its kind, its path, its message |
 | core `src/schema/check/tests.rs` | What can only be seen from inside: steps, asked signals, the kept room |
 | core `src/schema/kinds.rs` | `KindTable`, as a1 left it, with the test with 8 threads |
@@ -31,35 +32,37 @@
 - **A text that is gone through is at least one step**, also a name. The reference says "1 KiB of text". With parts rounded down, 100,000 schemas could go through an object with a million short names and count nothing.
 - **Three walks that the reference does not count** are counted thinly, because a schema can repeat them without end: the items of an array that are counted for `minItems` and `maxItems` (one step for 8), the resources that a `$dynamicRef` goes through (one step for 8), and the values of a schema that are compared inside `enum` and `const` (one each).
 - **A format counts by what it takes**, beside the text itself: a step for 8 bytes for the four formats of addresses, for 64 bytes for the others. On 60 MiB the four take up to 4.5 s, so with one step for each KiB a schema with a hundred of them would run for minutes. One look at each text of the longest record always fits in.
+- **A record takes the same steps each time.** The first search with a regular expression makes ready what all searches need, and the filter counts that as 4,096 steps. A check does it before, without counting.
 - **A record above 64 MiB is untested here too**, though who calls does not hand one over.
 - **The room of a record is kept by the thread** when it had at most 16,384 values, which is less than 1 MiB.
 
 ## Task 1: the cases
 
-- [ ] Texts: `schema_reasons.toml`, the units
-- [ ] `every_case_of_the_reference`, `a_schema_is_used_by_many_threads`, `no_more_violations_than_asked_for`
-- [ ] added: more cases of `$dynamicRef`, written by hand from section 3.5 of the reference
-- [ ] The check; commit `feat: check a record against a schema`
+- [x] Texts: `schema_reasons.toml`, the units
+- [x] `every_case_of_the_reference`, `a_schema_is_used_by_many_threads`, `no_more_violations_than_asked_for`
+- [x] added: more cases of `$dynamicRef`, written by hand from section 3.5 of the reference
+- [x] The check; commit `feat: check a record against a schema`
 
 ## Task 2: against another opinion
 
-- [ ] `random_schemas_agree_with_the_oracle`, `random_schemas_refuse_alike`
-- [ ] `kinds_do_not_depend_on_most`, `a_check_is_the_same_on_any_spacing`
-- [ ] Once by hand with 100,000 schemas; each difference explained by the reference
-- [ ] Commit `test: compare the schema check with another program`
+- [x] `random_schemas_agree_with_the_oracle`, `random_schemas_refuse_alike`
+- [x] `kinds_do_not_depend_on_most`, `a_check_is_the_same_on_any_spacing`
+- [x] Once by hand with 100,000 schemas; each difference explained by the reference
+- [x] Commit `test: compare the schema check with another program`
 
 ## Task 3: the limits
 
-- [ ] The tests of the plan's table, and one for the format `regex`
-- [ ] Each limit taken out once, and its test seen to fail
-- [ ] Commit `test: bound the work of a schema check`
+- [x] The tests of the plan's table, and one for the format `regex`
+- [x] added: `a_step_is_what_the_reference_says`, `every_keyword_can_be_nested`, `work_that_is_given_up_says_nothing`, `formats_are_counted_by_what_they_take`, `walks_are_counted` and others
+- [x] Each limit taken out once, and its test seen to fail
+- [x] Commit `test: bound the work of a schema check`
 
 ## Task 4: the speed
 
-- [ ] `benches/schema.rs`, the table for the report
-- [ ] The table for c1 and c2: what they may count on
+- [x] `benches/schema.rs`, the table for the report
+- [x] The table for c1 and c2: what they may count on
 
 ## Then
 
-- [ ] `cargo tree -p bigjson -e normal` as before, `fuzz/Cargo.lock`
-- [ ] Join `claude/p4-a1-reading`, look at `claude/one-syntax`, all checks, one push, the report
+- [x] `cargo tree -p bigjson -e normal` as before, `fuzz/Cargo.lock`
+- [x] Join `claude/p4-a1-reading`, look at `claude/one-syntax`, all checks, one push, the report
