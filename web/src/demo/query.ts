@@ -376,7 +376,8 @@ export interface Cut {
   arrow: { start: number; end: number } | null;
 }
 
-const NAME = String.raw`[\p{L}_$][\p{L}\p{N}_$]*`;
+/** A name of a query. One with a `$` in front is a `$` name of the condition. */
+const NAME = String.raw`[\p{L}_][\p{L}\p{N}_$]*`;
 const ARROW = new RegExp(String.raw`(\s*)(?:${NAME}|\(\s*${NAME}(?:\s*,\s*${NAME})*\s*\))\s*=>`, 'uy');
 
 /** Cuts the condition that begins at `from`, behind the `(` of a call, up to its `)`. */
@@ -794,8 +795,9 @@ class Parser {
     // A pattern alone is no text search here, and counts as missing.
     else if (node.type === 'search' && typeof node.for !== 'string')
       value = { type: 'regex', pattern: node.for };
-    if (wanted === 'path' && value.type !== 'path')
-      this.#fail(filters.needsFieldName(String(token.value)), token);
+    // `json(…)` is a path without steps too: whether the text is JSON.
+    const isPath = value.type === 'path' || (value.type === 'call' && value.name === 'json');
+    if (wanted === 'path' && !isPath) this.#fail(filters.needsFieldName(String(token.value)), token);
     return value;
   }
 

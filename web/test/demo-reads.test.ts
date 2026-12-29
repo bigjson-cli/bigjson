@@ -63,7 +63,6 @@ describe('a record that is not read', () => {
     'number(a) == 1',
     'text(a) == "1"',
     'json(a).b == 1',
-    'json($raw).b == 1',
     'exists(.[0])',
     'a + $line == 2',
     'sum(a, $line) + $bytes > 0',
@@ -74,6 +73,12 @@ describe('a record that is not read', () => {
       expect(compile(text).test(tested('{"a":', 'read'))).toBeNull();
       expect(compile(text).test(tested('{"a":1}', 'large'))).toBeNull();
     }
+  });
+
+  it('the steps behind json read nothing of the record', () => {
+    expect(compile('missing(json($raw).a)').test(tested('{', 'read'))).toBe(true);
+    expect(compile('missing(json($raw).a)').test(tested('{}', 'large'))).toBeNull();
+    expect(compile('json("1") == 1').test(tested('{', 'read'))).toBe(true);
   });
 
   it.each(['$line + 1 == 2', '-$bytes < 0'])('%s is known', (condition) => {

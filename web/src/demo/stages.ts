@@ -439,9 +439,9 @@ function note(node: Node, isValue: boolean, uses: Uses): void {
       if (!isValue) uses.content = true;
       break;
     case 'path':
-      uses.path = true;
-      // What `json` reads of the record beside it.
+      // Behind `json(…)` the steps read nothing of the record: its argument does.
       if (typeof node.base === 'object' && 'json' in node.base) note(node.base.json, true, uses);
+      else uses.path = true;
       break;
     case 'calculate':
       note(node.first, true, uses);

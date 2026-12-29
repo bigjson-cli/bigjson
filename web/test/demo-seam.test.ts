@@ -108,15 +108,19 @@ describe('the cut', () => {
   it.each<[string, number, number]>([
     ['$.filter(r => r.a)', 9, 13],
     ['$.filter( (r, i) => i)', 10, 19],
-    ['$.filter($x => 1)', 9, 14],
+    ['$.filter(count => 1)', 9, 17],
   ])('knows the old form %s', (text, start, end) => {
     expect(of(text).arrow).toEqual({ start, end });
   });
 
-  it.each(['$.filter(a >= 1)', '$.filter((a) == 1)', '$.filter("r => 1")', '$.filter()'])(
-    'sees no old form in %s',
-    (text) => expect(of(text).arrow).toBeNull(),
-  );
+  it.each([
+    '$.filter($x => 1)',
+    '$.filter(() => 1)',
+    '$.filter(a >= 1)',
+    '$.filter((a) == 1)',
+    '$.filter("r => 1")',
+    '$.filter()',
+  ])('sees no old form in %s', (text) => expect(of(text).arrow).toBeNull());
 });
 
 describe('the reader', () => {

@@ -56,7 +56,7 @@ export function compile(text: string): Condition {
   const run = build(tree, highlights);
   const isOrdered = has(tree, needsOrder);
   const unread = {
-    broken: buildUnread(tree, (node) => node.type === 'path'),
+    broken: buildUnread(tree, isPathOfRecord),
     large: buildUnread(tree, isUnknownOfLarge),
   };
   return {
@@ -748,9 +748,13 @@ function buildNode(node: Node, marks: Highlight[]): Run {
 // A broken record has no fields, so a test that reads one says nothing about it,
 // not even `missing`. It is `null`, and stays so through `not`.
 
+/** The steps behind `json(…)` read nothing of the record: what stands in its argument does. */
+const isPathOfRecord = (node: Node) =>
+  node.type === 'path' && !(typeof node.base === 'object' && 'json' in node.base);
+
 /** A record that is too large has only its place, its size and its name. */
 const isUnknownOfLarge = (node: Node) =>
-  node.type === 'path' ||
+  isPathOfRecord(node) ||
   node.type === 'search' ||
   (node.type === 'meta' && (node.name === 'raw' || node.name === 'valid'));
 

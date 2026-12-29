@@ -187,8 +187,10 @@ describe('number, text and json', () => {
     expect(holds(condition, record)).toBe(expected);
   });
 
-  it('a path of json is unknown on a broken record', () => {
-    expect(compile('missing(json($raw).a)').test(tested('{'))).toBeNull();
+  it('json alone is a path: whether the text is JSON', () => {
+    expect(holds('exists(json(p))', '{"p":"null"}')).toBe(true);
+    expect(holds('exists(json(p))', '{"p":"{a:1}"}')).toBe(false);
+    expect(holds('missing(json(p))', '{}')).toBe(true);
   });
 
   it('has no steps behind the other functions, and none that do not touch', () => {
@@ -196,7 +198,6 @@ describe('number, text and json', () => {
     expect(errorOf('len(a).b == 1').message).toBe(leftover);
     expect(errorOf('number(a).b == 1').message).toBe(leftover);
     expect(errorOf('json(a) .b == 1').message).toBe(leftover);
-    expect(errorOf('exists(json(a))').message).toBe(filters.needsFieldName('exists'));
     expect(errorOf('json(a). == 1').message).toBe(filters.expectedFieldName);
   });
 
