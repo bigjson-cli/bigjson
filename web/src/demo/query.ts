@@ -538,6 +538,19 @@ interface Within {
   close: number | null;
 }
 
+/** The parts of a sum or a product, and the signs between them. */
+interface Chain {
+  parts: Node[];
+  signs: Sign[];
+}
+
+/** One part alone is no calculation. */
+function calculation({ parts, signs }: Chain): Node {
+  const [first, ...rest] = parts as [Node, ...Node[]];
+  if (rest.length === 0) return first;
+  return { type: 'calculate', first, others: rest.map((item, at) => ({ sign: signs[at] as Sign, item })) };
+}
+
 class Parser {
   readonly #text: string;
   readonly #tokens: Lexeme[];
@@ -592,13 +605,10 @@ class Parser {
     if (!this.#take('punct', value)) this.#fail(filters.missing(value));
   }
 
-  /** Reads what stands one level deeper. `token` is what opens the level. */
-  #inside<T>(token: Lexeme, read: () => T): T {
+  /** Goes one level deeper. `token` is what opens the level. Who has read it goes back. */
+  #enter(token: Lexeme): void {
     if (this.#depth === CONDITION_DEPTH) this.#fail(filters.nestedTooDeeply, token);
     this.#depth += 1;
-    const found = read();
-    this.#depth -= 1;
-    return found;
   }
 
   #failLeftover(tree: Node): never {
@@ -636,7 +646,11 @@ class Parser {
 
   #not(): Node {
     const token = this.#take('keyword', 'not');
-    return token ? { type: 'not', item: this.#inside(token, () => this.#not()) } : this.#test();
+    if (!token) return this.#test();
+    this.#enter(token);
+    const item = this.#not();
+    this.#depth -= 1;
+    return { type: 'not', item };
   }
 
   #test(): Node {
@@ -712,25 +726,35 @@ class Parser {
 
   // ------------------------------------------------------------- operands
 
+  /**
+   * A calculation: sums, products and the unary minus in one function, because every level of
+   * parentheses goes through it, and the stack of a browser is not large.
+   */
   #operand(): Node {
-    return this.#row(['+', '-'], () => this.#row(['*', '/', '%'], () => this.#unary()));
-  }
-
-  #row(signs: readonly Sign[], read: () => Node): Node {
-    const first = read();
-    const others: { sign: Sign; item: Node }[] = [];
-    while (this.#token?.type === 'op' && signs.includes(this.#token.value as Sign)) {
-      const sign = this.#token.value as Sign;
+    const sum: Chain = { parts: [], signs: [] };
+    let product: Chain = { parts: [], signs: [] };
+    for (;;) {
+      const outside = this.#depth;
+      while (this.#is('op', '-')) {
+        this.#enter(this.#token as Lexeme);
+        this.#at += 1;
+      }
+      const minuses = this.#depth - outside;
+      let part = this.#primary();
+      for (let left = minuses; left > 0; left--) part = { type: 'negate', item: part };
+      this.#depth = outside;
+      product.parts.push(part);
+      const token = this.#token;
+      const sign = token?.type === 'op' ? (token.value as Sign) : undefined;
+      if (sign === '*' || sign === '/' || sign === '%') product.signs.push(sign);
+      else {
+        sum.parts.push(calculation(product));
+        if (sign !== '+' && sign !== '-') return calculation(sum);
+        sum.signs.push(sign);
+        product = { parts: [], signs: [] };
+      }
       this.#at += 1;
-      others.push({ sign, item: read() });
     }
-    return others.length > 0 ? { type: 'calculate', first, others } : first;
-  }
-
-  #unary(): Node {
-    const minus = this.#take('op', '-');
-    if (!minus) return this.#primary();
-    return { type: 'negate', item: this.#inside(minus, () => this.#unary()) };
   }
 
   #primary(): Node {
@@ -746,7 +770,9 @@ class Parser {
     if (token?.type === 'field' || token?.type === 'dot') return this.#path();
     const open = this.#take('punct', '(');
     if (open) {
-      const item = this.#inside(open, () => this.#or());
+      this.#enter(open);
+      const item = this.#or();
+      this.#depth -= 1;
       this.#expect(')');
       return { type: 'group', item };
     }
@@ -786,11 +812,17 @@ class Parser {
     const wanted = FUNCTIONS[name].args;
     this.#expect('(');
     const args: Node[] = [];
-    this.#inside(token, () => {
-      if (this.#is('punct', ')')) return;
-      do args.push(this.#argumentText(OVER_ITEMS.has(name) && args.length > 0));
-      while (this.#take('punct', ','));
-    });
+    this.#enter(token);
+    if (!this.#is('punct', ')')) {
+      do {
+        // Behind the first argument of these `$index` and `$name` speak of an item of it.
+        const isOfItem = OVER_ITEMS.has(name) && args.length > 0;
+        this.#items += isOfItem ? 1 : 0;
+        args.push(this.#or());
+        this.#items -= isOfItem ? 1 : 0;
+      } while (this.#take('punct', ','));
+    }
+    this.#depth -= 1;
     this.#expect(')');
     if (args.length !== wanted.length)
       this.#fail(filters.functionSignature(name, `${name}(${wanted.join(', ')})`), token);
@@ -804,14 +836,6 @@ class Parser {
     const close = this.#tokens[this.#at - 1] as Lexeme;
     const steps = this.#steps([], close.end);
     return steps.length > 0 ? { type: 'path', base: { json: call }, steps } : call;
-  }
-
-  /** `isOfItem`: it speaks of an item of the first argument, so `$index` and `$name` stand. */
-  #argumentText(isOfItem: boolean): Node {
-    this.#items += isOfItem ? 1 : 0;
-    const node = this.#or();
-    this.#items -= isOfItem ? 1 : 0;
-    return node;
   }
 
   /** A path or a text alone is a value here, and no test. */
