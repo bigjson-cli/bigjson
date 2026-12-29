@@ -14,7 +14,7 @@ use super::tab::Kind;
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::indexes::field_bytes_in;
-use crate::files::{Files, Histories, lock};
+use crate::files::{Asked, Files, Histories, lock};
 use crate::pipe::Notices;
 use crate::prefs::starred as marked;
 use crate::protocol::{
@@ -272,6 +272,7 @@ pub(super) async fn delete(context: &Context, request: SessionDelete) -> Result<
 /// `session.open`.
 pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), Failure> {
     let SessionOpen { id, force } = request;
+    let tab = Arc::clone(&context.tab);
     let switch = context.in_turn(move |app, answer| {
         let (files, sessions) = (&app.files, &app.sessions);
         if files.saved().map(|open| open.id().clone()) == id {
@@ -279,7 +280,7 @@ pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), 
             answer(files.session_in(&files.hub()));
             return Ok(());
         }
-        if !force && let Some(reason) = files.reason_to_ask() {
+        if let Err(reason) = files.may_switch(force, &tab.switch_asked) {
             if let Some(id) = &id {
                 sessions.look_at(id, files)?;
             }
@@ -289,7 +290,7 @@ pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), 
         let next = id.map(|id| sessions.ask(&id, files, |saved| saved.open(&id)));
         let next = next.transpose()?;
         let next = next.map(|locked| sessions.current(locked, &app.hooks));
-        files.switch_to(next.as_ref(), force, answer)
+        files.switch_to(next.as_ref(), force, &tab.switch_asked, answer)
     });
     switch.await
 }
@@ -299,10 +300,11 @@ pub(super) async fn create(context: &Context, request: SessionCreate) -> Result<
     let SessionCreate { name, files, force } = request;
     // Set when the tab goes, as for the opening of a file.
     let cancel = context.call.cancel.clone();
+    let tab = Arc::clone(&context.tab);
     let create = context.in_turn(move |app, answer| {
         let name = checked_name(&name)?;
         match files {
-            SessionFiles::None => create_empty(app, &name, force, answer),
+            SessionFiles::None => create_empty(app, &name, force, &tab.switch_asked, answer),
             SessionFiles::Current => create_from_open(app, &name, force, &cancel, answer),
         }
     });
@@ -314,10 +316,11 @@ fn create_empty(
     app: &App,
     name: &str,
     force: bool,
+    asked: &Asked,
     answer: &dyn Fn(Option<OpenSession>),
 ) -> Result<(), Failure> {
     let (files, sessions) = (&app.files, &app.sessions);
-    if !force && let Some(reason) = files.reason_to_ask() {
+    if let Err(reason) = files.may_switch(force, asked) {
         sessions.check_free(name)?;
         return Err(reason);
     }
@@ -329,7 +332,7 @@ fn create_empty(
     };
     let next = sessions.current(sessions.saved.create(name, state)?, &app.hooks);
     let id = next.locked().id().clone();
-    let switched = files.switch_to(Some(&next), force, answer);
+    let switched = files.switch_to(Some(&next), force, asked, answer);
     if switched.is_err() {
         drop(next);
         sessions.unmake(&id);

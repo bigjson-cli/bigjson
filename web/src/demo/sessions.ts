@@ -502,13 +502,13 @@ export class DemoSessions {
   }
 
   /**
-   * Before all files are closed: one question after the other, and each only once.
+   * Before all files are closed: one question with every reason.
    * Without a tab nobody is asked about changes.
    */
   #leave(force: boolean, tab?: DemoTab): void {
     const { pending } = this.#server;
-    const isAllowed = tab ? pending.mayLeave(tab, force, this.isExporting) : force || !this.isExporting;
-    if (!isAllowed) throw new Refusal('busy', texts.exportRunning);
+    if (tab) pending.mayLeave(tab, force, this.isExporting);
+    else if (!force && this.isExporting) throw new Refusal('busy', texts.exportRunning);
     pending.stopSaves();
     this.isExporting = false;
   }

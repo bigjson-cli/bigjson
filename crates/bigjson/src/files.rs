@@ -45,7 +45,7 @@ pub(crate) use hub::{Ended, Hub, View};
 pub(crate) use passes::threads;
 pub(crate) use passes::{InUse, PassThreads};
 pub(crate) use restore::{Added, Moved, no_handles};
-pub(crate) use switch::Histories;
+pub(crate) use switch::{Asked, Histories};
 pub(crate) use track::{Track, Waiter, is_walking};
 pub(crate) use watch::COLLECT_TIME;
 
