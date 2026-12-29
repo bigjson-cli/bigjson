@@ -96,8 +96,8 @@ export const helpOut: Text = /* @__PURE__ */ made(`Write to this file instead of
 /** help: Replace the file of --out if it exists */
 export const helpOverwrite: Text = /* @__PURE__ */ made(`Replace the file of --out if it exists`);
 
-/** help: Write what this query makes of the records, such as '$.map(r => ({{id: r.id}}))'. Without a query they are written as they are */
-export const helpQuery: Text = /* @__PURE__ */ made(`Write what this query makes of the records, such as '$.map(r => ({id: r.id}))'. Without a query they are written as they are`);
+/** help: Write what this query makes of the records, such as '$.filter(level == "error").map(r => r.id)'. Without a query they are written as they are */
+export const helpQuery: Text = /* @__PURE__ */ made(`Write what this query makes of the records, such as '$.filter(level == "error").map(r => r.id)'. Without a query they are written as they are`);
 
 /** help: Read the query from this file */
 export const helpQueryFile: Text = /* @__PURE__ */ made(`Read the query from this file`);
