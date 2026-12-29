@@ -65,7 +65,8 @@ struct Point {
 pub(super) struct Change {
     pub old: Span,
     pub new: Span,
-    /// Records went or came. Otherwise it is a new text for a value or a name.
+    /// Records went, or came before what starts there. Otherwise it is a new text for a value
+    /// or a name, or something behind an empty line.
     of_records: bool,
 }
 
@@ -115,8 +116,10 @@ impl Places {
             self.pass(old, new, splice.text.len() as u64);
             return;
         }
-        // A value is never replaced by nothing.
-        let of_records = !records.is_empty() || splice.text.is_empty();
+        // A value is never replaced by nothing. A new record that goes behind an empty line
+        // brings a line end first, and leaves that line where it is, as a new text for it does.
+        let is_behind = old.is_empty() && records.first().is_some_and(|(_, offset)| *offset > 0);
+        let of_records = !is_behind && (!records.is_empty() || splice.text.is_empty());
         let size = splice.text.len() as u64;
         for number in [skipped, old.len(), size << 1 | u64::from(of_records)] {
             write_number(&mut self.notes, number);
@@ -148,6 +151,10 @@ impl Places {
             if change.old.start > start {
                 let skipped = change.old.start - start;
                 return Fate::At(change.new.start - skipped);
+            }
+            // An empty line is a record without a byte: only a new one before it moves it.
+            if change.old.is_empty() && change.old.start == start && !change.of_records {
+                return Fate::At(change.new.start);
             }
             if start < change.old.end {
                 return if change.of_records || change.old.start != start {
@@ -183,6 +190,15 @@ impl Places {
     pub fn records_of(&self, change: &Change) -> &[(RecordId, u64)] {
         let from = |place: u64| self.records.partition_point(|(_, at)| *at < place);
         &self.records[from(change.new.start)..from(change.new.end)]
+    }
+
+    /// Where the last new record is that starts before a place in the new file, when it was put
+    /// behind this record of the old one, or at the start of a list.
+    pub fn record_before(&self, place: u64, behind: Option<u64>) -> Option<u64> {
+        let until = self.records.partition_point(|(_, at)| *at < place);
+        let (id, at) = self.records[..until].last()?;
+        let is_there = matches!(id, RecordId::Inserted { after, .. } if *after == behind);
+        is_there.then_some(*at)
     }
 
     /// All new records.
@@ -275,6 +291,31 @@ mod tests {
         assert_eq!(places.of(1_000), Fate::At(994));
         assert_eq!(places.records(), [(id(1), 11), (id(2), 32)]);
         assert_eq!(places.records_of(&gone), [(id(2), 32)]);
+    }
+
+    /// The first line of a file is empty: one comes before it, it gets a text, and one comes
+    /// behind it.
+    #[test]
+    fn an_empty_line_stays_before_what_is_put_behind_it() {
+        let changes = [
+            edit((0, 0), b"11\n", &[(1, 0)]),
+            edit((0, 0), b"5", &[]),
+            edit((0, 0), b"\n6", &[(2, 1)]),
+        ];
+        // Each of them can be missing.
+        for which in 0..8 {
+            let mut places = Places::default();
+            let mut size = 0;
+            for (at, edit) in changes.iter().enumerate() {
+                if which >> at & 1 == 1 {
+                    places.note(edit);
+                    size += edit.splice.text.len() as u64;
+                }
+            }
+            let moved = if which & 1 == 1 { 3 } else { 0 };
+            assert_eq!(places.of(0), Fate::At(moved), "{which}");
+            assert_eq!(places.of(1), Fate::At(1 + size), "{which}");
+        }
     }
 
     /// Against the sum over all changes before, on both sides of each point.

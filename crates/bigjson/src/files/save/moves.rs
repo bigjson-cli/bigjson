@@ -210,10 +210,35 @@ impl<'a> Moves<'a> {
         if let Some((_, now)) = above {
             return Ok(Some(shown(*now)));
         }
-        // The first record that went, whatever went with it.
-        let first = Place::Offset(change.old.start);
-        let before = left(self.record(view, first, Direction::Backward, false)?);
-        Ok(before.map(shown))
+        let mut change = change;
+        loop {
+            // This is the first record that went, whatever went with it. Or it is an empty
+            // line: when the last records go, the line end before them goes with them, and the
+            // text that such a line has got stands right there.
+            let first = Place::Offset(change.old.start);
+            if let Some(now) = left(self.record(view, first, Direction::Forward, true)?) {
+                return Ok(Some(shown(now)));
+            }
+            let Some(before) = self.record(view, first, Direction::Backward, false)? else {
+                let is_whole = view.track.job().path().0.is_empty();
+                let news = is_whole.then(|| self.places.record_before(change.new.start, None));
+                return Ok(news.flatten().map(shown));
+            };
+            // Without its line end an empty line at the end is none. What went before it is
+            // another change.
+            change = match self.places.of(before) {
+                Fate::At(now) => {
+                    // New ones can stand behind it, before the empty line.
+                    let news = self.places.record_before(change.new.start, Some(before));
+                    return Ok(Some(shown(news.unwrap_or(now))));
+                }
+                Fate::Unknown => return Ok(None),
+                Fate::Gone(change) => change,
+            };
+            if let Some((_, now)) = self.places.records_of(&change).last() {
+                return Ok(Some(shown(*now)));
+            }
+        }
     }
 
     /// Where a neighbour starts in the old file.

@@ -288,21 +288,26 @@ impl Files {
         Some(new)
     }
 
-    /// The old file of a Save as is not open any more. Whether what it gets from now on is in
-    /// no file: piped data whose reading ends with this, as with every close of its copy.
-    pub(super) fn leave_old_path(&self, old: &File, source: &SourceFile) -> bool {
+    /// Whether the old file of a Save as gets something, now or later, that is in no file: piped
+    /// data, whose reading ends with this, as with every close of its copy. Asks the disk.
+    pub(super) fn is_cut_off(&self, old: &File, source: &SourceFile) -> bool {
+        let own = &self.shared.own_copy;
+        // In this order: when it is complete, the size says all.
+        own.is_at(&old.path)
+            && (!own.is_complete.load(Ordering::Acquire)
+                || LastLook::at(source).is_ok_and(|now| now.size > source.size()))
+    }
+
+    /// The old file of a Save as is not open any more.
+    pub(super) fn leave_old_path(&self, old: &File) {
         self.shared.watcher.unwatch(&old.path);
         let own = &self.shared.own_copy;
-        if !own.is_at(&old.path) {
-            return false;
-        }
-        // First: what comes after this look is no data that was there before.
-        let is_arriving = !own.is_complete.load(Ordering::Acquire);
-        if let Some(place) = own.place.get().cloned() {
+        if own.is_at(&old.path)
+            && let Some(place) = own.place.get().cloned()
+        {
             // Deleting a large file can take a while.
             self.shared.runtime.spawn_blocking(move || place.end());
         }
-        is_arriving || LastLook::at(source).is_ok_and(|now| now.size > source.size())
     }
 }
 

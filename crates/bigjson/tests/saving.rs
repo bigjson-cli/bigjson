@@ -1012,7 +1012,7 @@ impl Chance {
     }
 }
 
-/// A record on the screen. No two have the same number.
+/// A record on the screen. No two have the same number, but for empty lines.
 #[derive(Clone, Debug, PartialEq)]
 struct Row {
     id: String,
@@ -1027,6 +1027,10 @@ enum Shape {
     Lines,
     /// With `\r\n`, a byte-order mark and no end of the last line.
     OddLines,
+    /// With empty lines at the start, in the middle and at the end: each is a record.
+    Gaps,
+    /// With `\r\n`, and an empty line before the last one, which has no end.
+    OddGaps,
     Array,
     Pretty,
     Object,
@@ -1036,9 +1040,11 @@ enum Shape {
     InDocument,
 }
 
-const SHAPES: [Shape; 7] = [
+const SHAPES: [Shape; 9] = [
     Shape::Lines,
     Shape::OddLines,
+    Shape::Gaps,
+    Shape::OddGaps,
     Shape::Array,
     Shape::Pretty,
     Shape::Object,
@@ -1049,7 +1055,7 @@ const SHAPES: [Shape; 7] = [
 impl Shape {
     fn name(self) -> &'static str {
         match self {
-            Self::Lines | Self::OddLines | Self::InLine => "a.jsonl",
+            Self::Lines | Self::OddLines | Self::Gaps | Self::OddGaps | Self::InLine => "a.jsonl",
             _ => "a.json",
         }
     }
@@ -1062,6 +1068,15 @@ impl Shape {
         match self {
             Self::Lines => format!("{}\n", all("\n")),
             Self::OddLines => format!("\u{feff}{}", all("\r\n")),
+            Self::Gaps => format!("\n\n{}\n\n\n", all("\n\n")),
+            Self::OddGaps => {
+                let rows = (1..=count).map(|n| {
+                    // None, one or two of them before each.
+                    let gaps = "\r\n".repeat((n % 3) as usize);
+                    format!("{gaps}{{\"n\":{n}}}")
+                });
+                rows.collect::<Vec<_>>().join("\r\n")
+            }
             Self::Array => format!("[{}]", all(",")),
             Self::Pretty => format!("[\n  {}\n]\n", all(",\n  ")),
             Self::Object => {
@@ -1128,9 +1143,9 @@ struct Model {
 
 impl Model {
     fn new(count: u64, rows: &[Value]) -> Self {
-        let rows = rows.iter().zip(1..=count).map(|(row, n)| Row {
+        let rows = rows.iter().map(|row| Row {
             id: row["id"].as_str().expect("an id").to_owned(),
-            n,
+            n: number_in(row),
             is_deleted: false,
             is_new: false,
         });
@@ -1155,8 +1170,10 @@ impl Model {
         let new = self.last;
         // As long as the old one, or not.
         let text = format!("{{\"n\":{new}}}{}", " ".repeat(chance.next(3)));
+        let is_empty = self.rows[at].n == 0;
         match chance.next(9) {
-            0..=1 => {
+            // Only as a whole can an empty line get a value.
+            0..=1 if !is_empty => {
                 page.add(set_in(
                     container.clone(),
                     &id,
@@ -1165,7 +1182,7 @@ impl Model {
                 ));
                 self.rows[at].n = new;
             }
-            2 => {
+            0..=2 => {
                 page.add(
                     json!({ "kind": "replace", "container": container, "id": id, "text": text }),
                 );
@@ -1196,7 +1213,7 @@ impl Model {
             }
             7 => {
                 // Many side by side, or nearly.
-                let most = self.rows[at].n;
+                let most = self.rows[at].n.max(1);
                 let view =
                     page.tab
                         .filter_in(&page.file, container.clone(), &format!("n <= {most}"));
@@ -1204,7 +1221,7 @@ impl Model {
                 page.add(
                     json!({ "kind": "bulk", "view": view["id"], "action": { "op": "delete" } }),
                 );
-                self.delete(|row| row.n <= most);
+                self.delete(|row| (1..=most).contains(&row.n));
             }
             _ => {
                 let view = page.tab.filter_in(&page.file, container.clone(), "n > 0");
@@ -1223,17 +1240,21 @@ impl Model {
         }
     }
 
-    /// The number of the record to which a tab comes that was at one of these.
-    fn beside(&self, at: usize) -> Option<u64> {
-        let is_left = |row: &&Row| !row.is_deleted;
-        let below = self.rows[at..].iter().find(is_left);
-        let near = below.or_else(|| self.rows[..at].iter().rev().find(is_left));
-        near.map(|row| row.n)
+    /// To which of the records that are left a tab comes that was at one of these.
+    fn beside(&self, at: usize) -> Option<usize> {
+        let is_left = |at: &usize| !self.rows[*at].is_deleted;
+        let below = (at..self.rows.len()).find(is_left);
+        let near = below.or_else(|| (0..at).rev().find(is_left));
+        near.map(|near| (0..near).filter(is_left).count())
     }
 }
 
+/// 0 for an empty line. No other record has that.
 fn number_in(row: &Value) -> u64 {
     let text = row["text"].as_str().expect("a text");
+    if text.is_empty() {
+        return 0;
+    }
     let value: Value = serde_json::from_str(text).expect("JSON");
     value["n"].as_u64().expect("a number")
 }
@@ -1284,6 +1305,7 @@ fn random_places(server: &Server, name: &str, shape: Shape, seed: u64) {
             page.tab.ask("view.hint", hint);
             views.push((view["id"].clone(), at));
         }
+        let has_no_end = !read(&server.path(name)).ends_with('\n');
         let answer = page.save();
         let end = page.end_of_save();
         assert_eq!(end["anchors"], answer["anchors"], "{what}");
@@ -1306,6 +1328,12 @@ fn random_places(server: &Server, name: &str, shape: Shape, seed: u64) {
         assert_eq!(container, shape.container(&new), "{what}");
         let view = page.view(container.clone());
         let rows = page.rows(&view);
+        let last = model.rows.iter_mut().rfind(|row| !row.is_deleted);
+        if let Some(last) = last.filter(|last| last.n == 0 && has_no_end) {
+            // The line end behind the text before it is the last thing in the file now, and
+            // behind that no line begins.
+            last.is_deleted = true;
+        }
         let left: Vec<&Row> = model.rows.iter().filter(|row| !row.is_deleted).collect();
         let numbers: Vec<u64> = rows.iter().map(number_in).collect();
         assert_eq!(
@@ -1322,14 +1350,9 @@ fn random_places(server: &Server, name: &str, shape: Shape, seed: u64) {
             let anchor = of(view);
             assert_eq!(anchor["ids"], Value::Object(ids.clone()), "{what}: {new}");
             let near = at.and_then(|at| model.beside(at));
-            let near = near.map(|n| {
-                rows.iter()
-                    .find(|row| number_in(row) == n)
-                    .expect("it is there")
-            });
             assert_eq!(
                 anchor["anchor"],
-                near.map_or(Value::Null, |row| row["id"].clone()),
+                near.map_or(Value::Null, |near| rows[near]["id"].clone()),
                 "{what}: at {at:?} of {:?}: {new}",
                 model.rows
             );
@@ -1422,6 +1445,235 @@ fn anchors_find_the_same_record() {
         *of(&lists[2]),
         json!({ "view": lists[2]["id"], "container": null, "anchor": null, "ids": {} })
     );
+}
+
+/// An empty line is a record, and its change takes the place of no byte.
+#[test]
+fn empty_lines_keep_their_places() {
+    let replace = |id: &str, text: &str| json!({ "kind": "replace", "container": [], "id": id, "text": text });
+    // The file, the changes, the new file, and where each old record is.
+    type Case<'a> = (&'a str, Vec<Value>, &'a str, &'a [(&'a str, &'a str)]);
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "1\n\n3\n",
+            vec![replace("2", "22")],
+            "1\n22\n3\n",
+            &[("0", "0"), ("2", "2"), ("3", "5")],
+        ),
+        (
+            "1\n\n3\n",
+            vec![insert(Some("2"), "22")],
+            "1\n\n22\n3\n",
+            &[("0", "0"), ("2", "2"), ("3", "6")],
+        ),
+        (
+            "1\n\n3\n",
+            vec![insert(Some("0"), "22")],
+            "1\n22\n\n3\n",
+            &[("0", "0"), ("2", "5"), ("3", "6")],
+        ),
+        // One before it, a new text, and one behind it.
+        (
+            "\n2\n",
+            vec![insert(None, "11")],
+            "11\n\n2\n",
+            &[("0", "3"), ("1", "4")],
+        ),
+        (
+            "\n2\n",
+            vec![insert(None, "11"), replace("0", "5")],
+            "11\n5\n2\n",
+            &[("0", "3"), ("1", "5")],
+        ),
+        (
+            "\n2\n",
+            vec![
+                insert(None, "11"),
+                insert(Some("0"), "6"),
+                replace("0", "5"),
+            ],
+            "11\n5\n6\n2\n",
+            &[("0", "3"), ("1", "7")],
+        ),
+        (
+            "\n2\n",
+            vec![insert(None, "11"), insert(Some("0"), "6")],
+            "11\n\n6\n2\n",
+            &[("0", "3"), ("1", "6")],
+        ),
+        // Several in a row.
+        (
+            "\n\n\n",
+            vec![replace("1", "7")],
+            "\n7\n\n",
+            &[("0", "0"), ("1", "1"), ("2", "3")],
+        ),
+        (
+            "\n\n\n",
+            vec![replace("0", "7"), replace("1", "8"), replace("2", "9")],
+            "7\n8\n9\n",
+            &[("0", "0"), ("1", "2"), ("2", "4")],
+        ),
+        (
+            "\n\n\n",
+            vec![delete("1"), insert(Some("0"), "8")],
+            "\n8\n\n",
+            &[("0", "0"), ("2", "3")],
+        ),
+        // At the very end.
+        (
+            "1\n\n",
+            vec![replace("2", "22")],
+            "1\n22\n",
+            &[("0", "0"), ("2", "2")],
+        ),
+        (
+            "1\n\n",
+            vec![insert(Some("2"), "3")],
+            "1\n\n3\n",
+            &[("0", "0"), ("2", "2")],
+        ),
+        (
+            "1\n\n3",
+            vec![insert(Some("2"), "22"), replace("2", "4")],
+            "1\n4\n22\n3",
+            &[("0", "0"), ("2", "2"), ("3", "7")],
+        ),
+        // Behind the text before it no line begins any more.
+        ("1\n\n3", vec![delete("3")], "1\n", &[("0", "0")]),
+        // Other line ends.
+        (
+            "1\r\n\r\n3\r\n",
+            vec![replace("3", "22")],
+            "1\r\n22\r\n3\r\n",
+            &[("0", "0"), ("3", "3"), ("5", "7")],
+        ),
+        (
+            "1\r\n\r\n3\r\n",
+            vec![insert(Some("3"), "22")],
+            "1\r\n\r\n22\r\n3\r\n",
+            &[("0", "0"), ("3", "3"), ("5", "9")],
+        ),
+    ];
+    let server = server(Hooks::default());
+    for (at, (old, changes, new, places)) in cases.into_iter().enumerate() {
+        let name = format!("{at}.jsonl");
+        let mut page = Page::new(&server, &name, old);
+        let view = page.view(json!([]));
+        let ids: Vec<Value> = page
+            .rows(&view)
+            .iter()
+            .map(|row| row["id"].clone())
+            .collect();
+        for change in &changes {
+            page.add(change.clone());
+        }
+        // Each of them once at the top.
+        let views: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                let view = page.view(json!([]));
+                let hint = json!({ "view": view["id"], "anchor": id, "keep": ids });
+                page.tab.ask("view.hint", hint);
+                view
+            })
+            .collect();
+        let answer = page.save();
+        assert_eq!(read(&server.path(&name)), new, "{old:?} with {changes:?}");
+        let view = page.view(json!([]));
+        let rows = page.rows(&view);
+        let places: serde_json::Map<String, Value> = places
+            .iter()
+            .map(|&(old, new)| (old.to_owned(), new.into()))
+            .collect();
+        for (_, new) in &places {
+            assert!(
+                rows.iter().any(|row| row["id"] == *new),
+                "{old:?}: no record at {new}"
+            );
+        }
+        for (view, id) in views.iter().zip(&ids) {
+            let anchors = answer["anchors"].as_array().expect("a list");
+            let anchor = anchors.iter().find(|anchor| anchor["view"] == view["id"]);
+            let anchor = anchor.expect("one for each view");
+            assert_eq!(
+                anchor["ids"],
+                Value::Object(places.clone()),
+                "{old:?} with {changes:?}"
+            );
+            if let Some(place) = places.get(id.as_str().expect("an id")) {
+                assert_eq!(anchor["anchor"], *place, "{old:?} with {changes:?}");
+            }
+        }
+    }
+}
+
+/// When the last line has no end and goes, the line end before it goes, too. An empty line before
+/// it is none then, though nobody has deleted it.
+#[test]
+fn a_tab_at_the_end_comes_to_what_is_above() {
+    let replace = |id: &str, text: &str| json!({ "kind": "replace", "container": [], "id": id, "text": text });
+    // The file, the changes, the new file, and where a tab is that was at an old record.
+    type Case<'a> = (&'a str, Vec<Value>, &'a str, &'a [(&'a str, &'a str)]);
+    let cases: Vec<Case<'_>> = vec![
+        // Two changes that lie side by side.
+        (
+            "1\r\n2\r\n\r\n4",
+            vec![delete("3"), delete("8")],
+            "1\r\n",
+            &[("0", "0"), ("3", "0"), ("6", "0"), ("8", "0")],
+        ),
+        // A new record between them and the one above.
+        (
+            "1\n\n\n4",
+            vec![insert(Some("2"), "8"), delete("4")],
+            "1\n\n8\n",
+            &[("0", "0"), ("2", "2"), ("3", "3"), ("4", "3")],
+        ),
+        (
+            "\n2",
+            vec![insert(None, "8"), delete("1")],
+            "8\n",
+            &[("0", "0"), ("1", "0")],
+        ),
+        // The empty line has got a text.
+        (
+            "1\n\n3",
+            vec![replace("2", "5"), delete("3")],
+            "1\n5",
+            &[("0", "0"), ("2", "2"), ("3", "2")],
+        ),
+        ("\n2", vec![delete("1")], "", &[("0", ""), ("1", "")]),
+    ];
+    let server = server(Hooks::default());
+    for (at, (old, changes, new, places)) in cases.into_iter().enumerate() {
+        let name = format!("{at}.jsonl");
+        let mut page = Page::new(&server, &name, old);
+        changes.iter().for_each(|change| {
+            page.add(change.clone());
+        });
+        let views: Vec<Value> = places
+            .iter()
+            .map(|(id, _)| {
+                let view = page.view(json!([]));
+                let hint = json!({ "view": view["id"], "anchor": id, "keep": [] });
+                page.tab.ask("view.hint", hint);
+                view
+            })
+            .collect();
+        let answer = page.save();
+        assert_eq!(read(&server.path(&name)), new, "{old:?} with {changes:?}");
+        for (view, (id, place)) in views.iter().zip(places) {
+            let anchors = answer["anchors"].as_array().expect("a list");
+            let anchor = anchors.iter().find(|anchor| anchor["view"] == view["id"]);
+            let place = (!place.is_empty()).then_some(place);
+            assert_eq!(
+                anchor.expect("one for each view")["anchor"],
+                json!(place),
+                "{old:?} with {changes:?}, at {id}"
+            );
+        }
+    }
 }
 
 /// The other tabs say where they are when they hear of the save, and the user goes on.
@@ -2146,6 +2398,94 @@ fn a_file_that_grows_is_asked_about() {
     assert_eq!(read(&path), "1\n2\n3\n4\n5\n");
 }
 
+/// With growth, what the writer finds is no proof that something else has changed: the file is not
+/// given up, and the next save tries again.
+#[test]
+fn growth_is_no_proof_of_another_change() {
+    let line = "{\"n\":1000}\n";
+    let content = line.repeat(40_000);
+    let path: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::default();
+    let of_file = Arc::clone(&path);
+    let server = server(Hooks {
+        save_watch: watch(move |step| {
+            if step == SaveStep::Sync
+                && let Some(path) = of_file.lock().expect("no panic").take()
+            {
+                change_quietly(&path, 20_000 * line.len() as u64 + 5, "7777");
+                append(&path, "{\"n\":3000}\n");
+            }
+            Ok(())
+        }),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", &content);
+    page.add(set("0", json!(["n"]), "5"));
+    let file = server.path("a.jsonl");
+    *path.lock().expect("no panic") = Some(file.clone());
+    let (error, told) = page.refused_save(page.forced());
+    assert_eq!(code(&error), "changed");
+    assert!(
+        told.is_none_or(|told| told["what"] != "changed"),
+        "it is given up"
+    );
+    // Changes go on, and so does the save.
+    page.add(set("11", json!(["n"]), "6"));
+    page.tab.ask("save", page.forced());
+    let new = read(&file);
+    assert!(new.starts_with("{\"n\":5}\n{\"n\":6}\n"));
+    assert!(new.ends_with("{\"n\":3000}\n"));
+    assert_eq!(new.matches("7777").count(), 1, "their bytes stay");
+}
+
+/// A save that was refused before it began has no end either: the pages would take it for the end
+/// of one that they know.
+#[test]
+fn a_save_that_never_began_is_not_told() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    gate.open();
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Write(0), &gate),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    let mut other = page.beside(&server);
+    let path = server.path("a.jsonl");
+    page.add(set("0", json!([]), "3"));
+    let refused = |page: &mut Page, other: &mut Page, fields: Value, why: &str| {
+        for page in [&mut *page, &mut *other] {
+            page.forget();
+        }
+        let id = page.tab.send("save", fields);
+        assert_eq!(code(&page.error(id)), why);
+        // Were it told, then behind the answer.
+        for page in [page, other] {
+            page.tab.settle();
+            page.tab.listen(Duration::from_millis(50));
+            let is_told = |message: &Value| message["ev"] == "save.progress";
+            assert!(!page.tab.waiting.iter().any(is_told), "{why}");
+        }
+    };
+    refused(&mut page, &mut other, json!({ "file": 1_000 }), "not_open");
+    // The end of the other one would be told too early.
+    gate.close();
+    let id = page.send_save();
+    wait_until("the save", || gate.waiting() == 1);
+    let fields = page.of_file();
+    refused(&mut page, &mut other, fields, "saving");
+    append(&path, "4\n");
+    gate.open();
+    assert_eq!(code(&page.error(id)), "busy");
+    for page in [&mut page, &mut other] {
+        assert_eq!(page.end_of_save()["failed"], true);
+    }
+    let fields = page.of_file();
+    refused(&mut page, &mut other, fields, "busy");
+    fs::write(&path, "5\n").expect("it is written");
+    let fields = page.forced();
+    refused(&mut page, &mut other, fields, "changed");
+}
+
 /// A document, and a file whose last line goes on.
 #[test]
 fn growth_that_does_not_fit_the_changes() {
@@ -2288,6 +2628,117 @@ fn what_comes_too_late_is_told() {
     }
 }
 
+/// What ends a file soon after its save.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    Close,
+    Switch,
+}
+
+impl End {
+    /// Asks for it in a tab. The number of the request.
+    fn begin(self, page: &mut Page) -> u64 {
+        match self {
+            Self::Close => page.tab.send("file.close", page.of_file()),
+            Self::Switch => page
+                .tab
+                .send("session.create", json!({ "name": "s", "files": "none" })),
+        }
+    }
+}
+
+fn is_late(message: &Value) -> bool {
+    message["ev"] == "save.late"
+}
+
+/// Saves a file and gives it as another program has it open that has opened it before.
+fn saved_under_another_program(server: &Server, page: &mut Page, name: &str) -> fs::File {
+    let old = fs::OpenOptions::new().append(true).open(server.path(name));
+    page.add(set("0", json!([]), "2"));
+    page.save();
+    old.expect("it opens")
+}
+
+/// The tabs forget a file when it is closed, so they hear before that what came too late.
+#[test]
+fn what_comes_too_late_is_told_before_the_file_goes() {
+    for end in [End::Close, End::Switch] {
+        for is_written in [true, false] {
+            let what = format!("{end:?}, {is_written}");
+            let clock = Clock::new();
+            let place = Place::new();
+            let server = place.start_with(
+                &[],
+                quiet(Hooks {
+                    clock: Some(clock.clone()),
+                    late_wait: Some(support::PATIENCE),
+                    ..Hooks::default()
+                }),
+            );
+            let mut page = Page::new(&server, "a.jsonl", "1\n");
+            let mut other = page.beside(&server);
+            let mut old = saved_under_another_program(&server, &mut page, "a.jsonl");
+            wait_until("the look later", || clock.is_awaited());
+            if is_written {
+                io::Write::write_all(&mut old, b"late\n").expect("it is written");
+            }
+            page.forget();
+            other.forget();
+            let id = end.begin(&mut page);
+            assert_eq!(page.tab.answer(id).get("ev"), None, "{what}");
+            // Once, or not at all.
+            clock.advance(Duration::from_secs(60));
+            wait_until("the look", || !clock.is_awaited());
+            for page in [&mut page, &mut other] {
+                let is_list = |message: &Value| {
+                    message["ev"] == "files.updated" && message["files"] == json!([])
+                };
+                if !page.tab.waiting.iter().any(is_list) {
+                    let list = page.tab.next_that("the list", is_list);
+                    page.tab.waiting.push_back(list);
+                }
+                page.tab.listen(Duration::from_millis(100));
+                let told = |which: &dyn Fn(&Value) -> bool| {
+                    let all = page.tab.waiting.iter().enumerate();
+                    let told = all.filter(|(_, message)| which(message));
+                    told.map(|(at, _)| at).collect::<Vec<_>>()
+                };
+                let late = told(&is_late);
+                assert_eq!(late.len(), usize::from(is_written), "{what}");
+                if is_written {
+                    assert_eq!(page.tab.waiting[late[0]]["file"], page.file["id"]);
+                    assert!(late[0] < told(&is_list)[0], "{what}: the list comes first");
+                }
+            }
+        }
+    }
+}
+
+/// The disk does not answer: the file goes all the same.
+#[test]
+fn a_look_that_hangs_holds_up_no_end() {
+    for end in [End::Close, End::Switch] {
+        let gate = Gate::new();
+        let _open = OpenAtEnd(gate.clone());
+        let server = Place::new().start_with(
+            &[],
+            quiet(Hooks {
+                late_gate: Some(gate.clone()),
+                ..Hooks::default()
+            }),
+        );
+        let mut page = Page::new(&server, "a.jsonl", "1\n");
+        let mut old = saved_under_another_program(&server, &mut page, "a.jsonl");
+        io::Write::write_all(&mut old, b"late\n").expect("it is written");
+        let id = end.begin(&mut page);
+        assert_eq!(page.tab.answer(id).get("ev"), None, "{end:?}");
+        wait_until("the look", || gate.waiting() == 1);
+        gate.open();
+        page.tab.listen(Duration::from_millis(100));
+        assert!(!page.tab.waiting.iter().any(is_late), "{end:?}");
+    }
+}
+
 // ------------------------------------------------------------- beside the rest
 
 #[test]
@@ -2377,11 +2828,18 @@ fn a_session_is_made_behind_the_rename() {
 #[test]
 fn a_lost_file_stays_in_its_session() {
     let faults = Arc::new(AtomicUsize::new(0));
+    let place = Place::new();
+    let target = place.path("a.jsonl");
     let hooks = quiet(Hooks {
         saved_faults: Some(Arc::clone(&faults)),
+        save_watch: watch(move |step| {
+            if step == SaveStep::Rename {
+                append(&target, "4\n");
+            }
+            Ok(())
+        }),
         ..Hooks::default()
     });
-    let place = Place::new();
     let path = place.write("a.jsonl", "1\n2\n");
     let server = place.start_with(&["--session", "s"], hooks);
     let mut page = Page::open(&server, &path);
@@ -2389,7 +2847,12 @@ fn a_lost_file_stays_in_its_session() {
     page.forget();
     faults.store(2, Ordering::SeqCst);
     assert_eq!(code(&page.not_saved()), "internal");
+    // What came too late is told as long as the tabs know the file.
     let session = page.tab.event("session.updated")["session"].take();
+    let names = page.tab.names();
+    let at = |name: &str| names.iter().position(|it| it.contains(name));
+    assert!(at("save.late").is_some(), "{names:?}");
+    assert!(at("save.late") < at("files.updated"), "{names:?}");
     assert_eq!(session["missing"][0]["path"], path);
     page.tab
         .ask("session.mend", json!({ "files": [path], "how": "open" }));
