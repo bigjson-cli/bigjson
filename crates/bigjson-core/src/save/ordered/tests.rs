@@ -773,6 +773,42 @@ fn a_long_changed_record_has_a_place() {
     }
 }
 
+/// No record follows the long line that ends the file.
+#[test]
+fn the_last_line_of_a_file_can_be_long() {
+    let mut file = vec![text(100 << 10); 45];
+    file.push(text(5 << 20));
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file.join(&b'\n')), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    let long = LongRecords::default();
+    let asked: Mutex<Vec<usize>> = Mutex::default();
+    let laid = Told {
+        laid: World::new(&container).act([Act::Set(0, text(1))]).laid,
+        told: |question| {
+            if question == Question::Marks {
+                lock(&asked).push(long.taken());
+            }
+        },
+    };
+    let cancel = Cancel::new();
+    let desk = Desk::new(1, &cancel);
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 46);
+    // The chunk of short lines, the one in which the long one starts, and the one in which it
+    // ends: behind that nobody knows a number that would show that no record starts there.
+    assert_eq!(*lock(&asked), [0, 1, 0]);
+}
+
 /// Runs one thread and writes what it makes, to nowhere.
 fn write_all(work: &Work<'_>, changed: Option<&Changed<'_>>) -> usize {
     thread::scope(|scope| {
