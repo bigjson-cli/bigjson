@@ -15,6 +15,9 @@ import {
   write,
 } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
+import * as exportDialog from '../src/texts/export_dialog.ts';
+import * as exporting from '../src/texts/exporting.ts';
+import * as filters from '../src/texts/filters.ts';
 import * as queries from '../src/texts/queries.ts';
 import { cases, type QueryCase, readSpec } from './queries/cases.ts';
 
@@ -300,18 +303,21 @@ describe('patterns', () => {
       '(?i)+',
     );
     expect(invalid.map((one) => [one, readPattern(one, '')])).toEqual(
-      invalid.map((one) => [one, 'This regular expression is not valid']),
+      invalid.map((one) => [one, filters.patternNotValid]),
     );
-    expect(readPattern('(? :a)', 'x')).toBe('This regular expression is not valid');
-    expect(readPattern('a', 'ii')).toBe('This regular expression is not valid');
+    expect(readPattern('(? :a)', 'x')).toBe(filters.patternNotValid);
+    expect(readPattern('a', 'ii')).toBe(filters.patternNotValid);
+    // The first one that is not known, and it comes before one that stands twice.
+    expect(readPattern('a', 'igqi')).toBe(filters.flagNotSupported('g'));
+    expect(readPattern('A', 'imsx')).toBeInstanceOf(RegExp);
     for (const one of ['a(?=b)', 'a(?!b)', '(?<=a)b', '(?<!a)b', '(?=a)\\1']) {
-      expect(readPattern(one, '')).toBe('Look-around such as (?=…) is not supported');
+      expect(readPattern(one, '')).toBe(filters.lookAround);
     }
     for (const one of ['(a)\\1', '\\0', '[\\8]', '\\1(?=a)']) {
-      expect(readPattern(one, '')).toBe('Back-references such as \\1 are not supported');
+      expect(readPattern(one, '')).toBe(filters.backReferences);
     }
     expect(readPattern('(?:a{1000}){1000}', '')).toBe(queries.patternTooLarge);
-    expect(readPattern('('.repeat(300) + ')'.repeat(300), '')).toBe('This regular expression is not valid');
+    expect(readPattern('('.repeat(300) + ')'.repeat(300), '')).toBe(filters.patternNotValid);
   });
 
   it('a search gives what it gives in the program', () => {
@@ -413,14 +419,14 @@ describe('patterns', () => {
       expect([one, finds(`^\\p{${one}}$`, '', 'α')]).toEqual([one, true]);
     }
     for (const one of ['=Lu', ':Greek', '!=Lu', '', 'is', 'isc', 'is_c', 'sc=', 'isis']) {
-      expect([one, readPattern(`\\p{${one}}`, '')]).toEqual([one, 'This regular expression is not valid']);
+      expect([one, readPattern(`\\p{${one}}`, '')]).toEqual([one, filters.patternNotValid]);
     }
   });
 
   it('what cannot be the same is refused', () => {
     // The program knows these four. They are written down at `readPattern`.
     for (const one of ['a(?i)b', '(?-u)a', '(?R)$', '\\p{Hyphen}']) {
-      expect(readPattern(one, '')).toBe('This regular expression is not valid');
+      expect(readPattern(one, '')).toBe(filters.patternNotValid);
     }
     // Case that does not matter is no hindrance.
     expect(finds('1(?i)a', '', '1A')).toBe(true);
@@ -896,14 +902,14 @@ describe('running', () => {
     expect(() => openExport({ format: 'jsonl', query: '$.map(r => r)', missing })).toThrow(
       expect.objectContaining({
         code: 'bad_request',
-        message: 'The value must be JSON: text needs double quotes',
+        message: exportDialog.notJson,
       }),
     );
     // As long as a query may be, and one byte more: two for each letter.
     const long = (more: string) => ({ value: `"${'é'.repeat(128 * 1024 - 1)}${more}"` });
     expect(() => openExport({ format: 'jsonl', query: '$.map(r => r)', missing: long('') })).not.toThrow();
     expect(() => openExport({ format: 'jsonl', query: '$.map(r => r)', missing: long('a') })).toThrow(
-      expect.objectContaining({ code: 'bad_request', message: 'This value is too long' }),
+      expect.objectContaining({ code: 'bad_request', message: exporting.valueTooLong }),
     );
     // Also when there is no query, for which it says nothing.
     for (const format of ['jsonl', 'json', 'csv'] as const) {

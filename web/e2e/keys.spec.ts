@@ -3,10 +3,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as layout from '../src/texts/layout.ts';
+import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
+import * as suggestions from '../src/texts/suggestions.ts';
 import {
   answered,
   applyTyped,
@@ -249,8 +252,8 @@ test('every shortcut', async ({ page, run }) => {
     await press('ArrowDown');
     await expect(current(page)).toBeVisible();
     await page
-      .getByRole('group', { name: 'Actions for this line' })
-      .getByRole('button', { name: 'More' })
+      .getByRole('group', { name: records.lineActions })
+      .getByRole('button', { name: common.more })
       .click();
     const items = page.getByRole('menuitem').and(page.locator(':not([disabled])'));
     const count = await items.count();
@@ -340,7 +343,7 @@ test('every shortcut', async ({ page, run }) => {
 
   await test.step('Shift click adds a condition with "and"', async () => {
     const chip = page
-      .locator('#chips button.chip', { has: page.locator('.est', { hasNotText: 'Zoom in' }) })
+      .locator('#chips button.chip', { has: page.locator('.est', { hasNotText: suggestions.zoomIn }) })
       .first();
     const text = (await chip.locator('.text').textContent()) ?? '';
     await chip.click({ modifiers: ['Shift'] });
@@ -508,7 +511,7 @@ test.describe('a picked value is brought into the view', () => {
     if (!view) throw new Error('no view');
     await wheel(page, 22 - Math.floor(view.height));
     await screen(page);
-    const actions = page.getByRole('group', { name: 'Actions for this line' });
+    const actions = page.getByRole('group', { name: records.lineActions });
     // Up to the last value of the first line, which alone is in the view.
     const y = (await current(page).boundingBox())?.y ?? 0;
     for (let n = 0; n < 15; n++) {
@@ -622,7 +625,7 @@ test.describe('a picked value is brought into the view', () => {
     await expect(names.nth(1)).toHaveText('"second"');
     expect(await names.nth(1).evaluate(isPainted)).toBe(true);
     // The value goes on under the actions, which stay with their row.
-    const actions = page.getByRole('group', { name: 'Actions for this line' });
+    const actions = page.getByRole('group', { name: records.lineActions });
     const [box, row] = [await actions.boundingBox(), await current(page).boundingBox()];
     expect(Math.abs((box?.y ?? 0) - (row?.y ?? 1_000))).toBeLessThan(4);
     // A name that leaves no room for its value has to go.
@@ -710,7 +713,7 @@ test('Shift Enter adds with and', async ({ page, run }) => {
     await page.keyboard.press('.');
     await expect(picked(page)).toHaveCount(1);
     const entry = page.locator('.popover.conditions').getByRole('menuitem').first();
-    await page.getByRole('button', { name: 'Filter by this' }).click();
+    await page.getByRole('button', { name: records.filterByThis }).click();
     const text = (await entry.textContent()) ?? '';
     await page.keyboard.press('Shift+Enter');
     await expect(input).toHaveValue(`${first} and ${text}`);

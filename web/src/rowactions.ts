@@ -1,19 +1,23 @@
 // The one floating group of actions. It follows the line under the pointer, else
 // the current line. The data view handles everything else in a row.
 import { conditionsFor, type Picked } from './conditions.ts';
-import { $, h, icon } from './dom.ts';
-import { type StrictItem, h as shown } from './doors.ts';
+import { $, icon } from './dom.ts';
+import { h, openMenu, openPopover, type StrictItem } from './doors.ts';
 import type { LineKind, LineRef } from './files.ts';
 import { keyOf } from './folds.ts';
 import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
-import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
+import { arrowKeys, closePopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, OutlinePart, RecordId, Stub, ValuePath } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import type { Text } from './text.ts';
+import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
+import * as filterBar from './texts/filter_bar.ts';
+import * as recordEditor from './texts/record_editor.ts';
 import * as records from './texts/records.ts';
+import * as suggestions from './texts/suggestions.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** So many pixels at the end of a line are under the actions. It fades out there, too. */
@@ -247,28 +251,33 @@ export function mountRowActions(session: Session): void {
 
   const filter = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': 'Filter by this', title: 'Filter by this', 'aria-haspopup': 'menu' },
+    {
+      type: 'button',
+      'aria-label': records.filterByThis,
+      title: records.filterByThis,
+      'aria-haspopup': 'menu',
+    },
     icon('filter'),
   );
   const copy = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': 'Copy value', title: 'Copy value' },
+    { type: 'button', 'aria-label': records.copyValue, title: records.copyValue },
     icon('copy'),
   );
-  const edit = shown(
+  const edit = h(
     'button.icon-btn',
     { type: 'button', 'aria-label': editing.edit, title: editing.edit, hidden: true },
     icon('edit'),
   );
-  const restore = shown('button.btn.restore', { type: 'button', hidden: true }, editing.restore);
+  const restore = h('button.btn.restore', { type: 'button', hidden: true }, editing.restore);
   const more = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
+    { type: 'button', 'aria-label': common.more, title: common.more, 'aria-haspopup': 'menu' },
     icon('more'),
   );
   const group = h(
     'div.row-actions',
-    { role: 'group', 'aria-label': 'Actions for this line', hidden: true },
+    { role: 'group', 'aria-label': records.lineActions, hidden: true },
     filter,
     copy,
     edit,
@@ -345,19 +354,20 @@ export function mountRowActions(session: Session): void {
       session.view.focus(); // the button goes away with its line
       void session.useCondition(text, event.shiftKey);
     };
-    const items = (picked ? conditionsFor(picked, path) : []).map((text) =>
-      h(
+    const items = (picked ? conditionsFor(picked, path) : []).map((text) => {
+      const condition = data(text); // not a text: syntax of a filter
+      return h(
         'button.item',
-        { type: 'button', role: 'menuitem', title: text, onclick: use(text) },
-        h('span.text.mono', {}, text),
-      ),
-    );
+        { type: 'button', role: 'menuitem', title: condition, onclick: use(text) },
+        h('span.text.mono', {}, condition),
+      );
+    });
     const list = h(
       'div.menu',
       { role: 'menu' },
       items.length > 0
-        ? h('p.menu-title', {}, 'Click to use, Shift-click to add with "and"')
-        : h('p.empty-note', {}, 'Click on a value in the record to filter by it.'),
+        ? h('p.menu-title', {}, filterBar.clickToUse)
+        : h('p.empty-note', {}, records.clickValue),
       ...items,
     );
     arrowKeys(list);
@@ -365,12 +375,12 @@ export function mountRowActions(session: Session): void {
     list.addEventListener('keydown', (event) => {
       if (event.key === 'Tab') closePopover();
     });
-    openPopover(filter, list, { cls: 'has-menu conditions', align: 'right', label: 'Filter by this' });
+    openPopover(filter, list, { cls: 'has-menu conditions', align: 'right', label: records.filterByThis });
   }
 
   copy.onclick = () => {
     if (!target) return;
-    if (target.kind === 'lazy') session.tell('Zoom in to copy from this list');
+    if (target.kind === 'lazy') session.tell(records.zoomToCopy);
     // Inside the click: the write to the clipboard has to start here.
     else session.copyValue(target.id, pathOf(target), 'value');
   };
@@ -412,7 +422,7 @@ export function mountRowActions(session: Session): void {
       const isSeen = !now?.cut || (!windows()?.isOutdated && windows()?.seenRev(line.id) === line.rev);
       // Which of several members with one name was clicked is known only of the text of before.
       if (now?.text === record.text && isSeen) rows.rename(line, path);
-      else session.tell(editing.valueGone);
+      else session.tell(recordEditor.menuOutdated);
     };
     return [
       item(editing.editRecord, !isDeleted && !isLazy, rows.editRecord),
@@ -476,17 +486,18 @@ export function mountRowActions(session: Session): void {
     const key = view.kind === 'object' ? windows()?.record(line.id)?.key : undefined;
     const steps = key === undefined ? path : [key, ...path];
     const text = steps.length > 0 ? pathText(steps) : '';
-    const items: (MenuItem | '-')[] = [
-      { label: 'Copy path', hint: text, disabled: text === '', run: () => session.copyText(text) },
+    const shownPath = data(text); // not a text: a path
+    const items: (StrictItem | '-')[] = [
+      { label: records.copyPath, hint: shownPath, disabled: text === '', run: () => session.copyText(text) },
       {
-        label: 'Copy record as JSON',
+        label: records.copyRecord,
         disabled: line.kind === 'lazy' && line.path.length === 0,
         run: () => session.copyValue(line.id, [], 'json'),
       },
     ];
     const ofRecord = changesOf(line, path);
     if (ofRecord.length > 0) items.push('-', ...ofRecord);
-    const views: MenuItem[] = [];
+    const views: StrictItem[] = [];
     if (path.length === 0 && UNFOLDS.has(line.kind)) {
       const unfold = () => {
         session.view.focus();
@@ -504,7 +515,7 @@ export function mountRowActions(session: Session): void {
         kind: line.kind,
         ...(line.rev !== undefined && { rev: line.rev }),
       };
-      views.push({ label: 'Zoom in', run: () => session.zoomIn(zoomed) });
+      views.push({ label: suggestions.zoomIn, run: () => session.zoomIn(zoomed) });
     }
     if (session.place?.filter) {
       const show = () => {
@@ -512,11 +523,11 @@ export function mountRowActions(session: Session): void {
         void session.showInContext(line);
       };
       // With an empty bar it is the stage that hides the neighbours.
-      const hint = session.place.filter.text === '' ? 'shows the stage above' : 'clears the filter';
-      views.push({ label: 'Show in context', hint, run: show });
+      const hint = session.place.filter.text === '' ? records.stageAbove : records.clearsFilter;
+      views.push({ label: records.showInContext, hint, run: show });
     }
     if (views.length > 0) items.push('-', ...views);
-    const menu = openMenu(more, items, { align: 'right', label: 'More' });
+    const menu = openMenu(more, items, { align: 'right', label: common.more });
     const labels = [...menu.el.querySelectorAll('.text')];
     labels
       .find(({ textContent }) => textContent === editing.deleteRecord)

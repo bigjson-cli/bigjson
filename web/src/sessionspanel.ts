@@ -242,7 +242,7 @@ function openForm(session: Session, { title, body, primary, destructive, send, e
     },
   });
   const button = dialog.buttons[1] as HTMLButtonElement;
-  if (destructive) button.classList.add('destructive');
+  if (destructive) button.classList.replace('primary', 'destructive');
 
   async function go(): Promise<void> {
     if (isRunning) return;

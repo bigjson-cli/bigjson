@@ -17,6 +17,8 @@ copies.stdin_not_stored
 copies.stdin_read_no_further
 copies.stdin_unreadable
 demo.no_copies
+demo.no_handler
+demo.reads_only_as
 dropping.connection_lost
 dropping.copy_note
 dropping.copy_stopped
@@ -94,6 +96,7 @@ queries.unknown_name
 queries.unknown_name_hyphen
 queries.unknown_type
 records.about
+records.click_value
 records.no_file_open
 records.not_open
 records.not_read_yet
