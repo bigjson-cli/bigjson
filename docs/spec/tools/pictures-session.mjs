@@ -8,7 +8,17 @@
 // PICTURES_ROOT     a folder that must not exist: its paths are on the pictures. Else /data/demo
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,12 +105,19 @@ const lines = (count, of) => `${Array.from({ length: count }, (_, at) => of(at +
 const logs = (name) => join(ROOT, 'logs', name);
 
 function writeFiles() {
-  if (existsSync(ROOT)) throw new Error(`${ROOT} exists: delete it, or name another folder with PICTURES_ROOT`);
+  if (existsSync(ROOT))
+    throw new Error(`${ROOT} exists: delete it, or name another folder with PICTURES_ROOT`);
   mkdirSync(join(ROOT, 'logs'), { recursive: true });
   mkdirSync(join(ROOT, 'archive'));
   writeFileSync(logs('events.jsonl'), lines(6, event));
-  writeFileSync(logs('users.jsonl'), lines(8, (n) => JSON.stringify({ user: `user-${n}`, plan: n % 3 ? 'free' : 'team' })));
-  writeFileSync(logs('prices.jsonl'), lines(9, (n) => JSON.stringify({ sku: `sku-${n}`, price: (n * 7) % 100 })));
+  writeFileSync(
+    logs('users.jsonl'),
+    lines(8, (n) => JSON.stringify({ user: `user-${n}`, plan: n % 3 ? 'free' : 'team' })),
+  );
+  writeFileSync(
+    logs('prices.jsonl'),
+    lines(9, (n) => JSON.stringify({ sku: `sku-${n}`, price: (n * 7) % 100 })),
+  );
   writeFileSync(logs('audit.jsonl'), lines(12, event));
 }
 
@@ -225,7 +242,11 @@ async function lists() {
   const page = await open(program);
   await page.locator('#go-on').getByText('Go on with').waitFor();
   await take(page, 'none');
-  for (const [name, picture] of [['march import', 'free'], ['old audit', 'elsewhere'], ['broken-import', 'damaged']]) {
+  for (const [name, picture] of [
+    ['march import', 'free'],
+    ['old audit', 'elsewhere'],
+    ['broken-import', 'damaged'],
+  ]) {
     await list(page, name);
     await take(page, picture);
     await page.keyboard.press('Escape');
@@ -240,13 +261,19 @@ async function lists() {
   // The question, and what is left.
   await list(page, 'march import');
   const names = await dialog(page, 'Sessions').getByRole('option').locator('.name').allTextContents();
-  await dialog(page, 'Sessions').getByRole('button', { name: 'More' }).nth(names.indexOf('march import')).click();
+  await dialog(page, 'Sessions')
+    .getByRole('button', { name: 'More' })
+    .nth(names.indexOf('march import'))
+    .click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();
   await dialog(page, 'Delete march import?').waitFor();
   await take(page, 'delete');
   await dialog(page, 'Delete march import?').getByRole('button', { name: 'Delete' }).click();
   await page.locator('.toast').filter({ hasText: 'Deleted march import' }).waitFor();
-  await dialog(page, 'Sessions').getByRole('option').filter({ hasText: 'march import' }).waitFor({ state: 'detached' });
+  await dialog(page, 'Sessions')
+    .getByRole('option')
+    .filter({ hasText: 'march import' })
+    .waitFor({ state: 'detached' });
   await take(page, 'deleted');
   await finish(page, program);
   await other.stop();
@@ -288,7 +315,10 @@ async function opened() {
     await page.locator('#query').fill('price > 20');
     await page.keyboard.press('Enter');
     // The filter goes into the state within some seconds.
-    await page.locator('.toast').filter({ hasText: 'The session cannot be saved' }).waitFor({ timeout: 20_000 });
+    await page
+      .locator('.toast')
+      .filter({ hasText: 'The session cannot be saved' })
+      .waitFor({ timeout: 20_000 });
     await take(page, 'not-saved');
     await pick(page, 'Leave the session');
     await dialog(page, 'The session cannot be saved').waitFor();
@@ -298,7 +328,10 @@ async function opened() {
     await page.keyboard.press('Escape');
   }
   await program.stop();
-  await page.locator('.banner.connection').filter({ hasText: 'bigjson stopped.' }).waitFor({ timeout: 60_000 });
+  await page
+    .locator('.banner.connection')
+    .filter({ hasText: 'bigjson stopped.' })
+    .waitFor({ timeout: 60_000 });
   await take(page, 'ended');
   await page.context().close();
 }
@@ -307,8 +340,14 @@ async function files() {
   await make('files', 'api errors', 'events.jsonl', 'users.jsonl', 'prices.jsonl');
   // One is somewhere else now, and one is another file.
   renameSync(logs('prices.jsonl'), join(ROOT, 'archive', 'prices.jsonl'));
-  writeFileSync(logs('events.jsonl'), lines(5, (n) => event(n + 7)));
-  writeFileSync(logs('users.jsonl'), lines(7, (n) => JSON.stringify({ user: `user-${n + 40}`, plan: 'team' })));
+  writeFileSync(
+    logs('events.jsonl'),
+    lines(5, (n) => event(n + 7)),
+  );
+  writeFileSync(
+    logs('users.jsonl'),
+    lines(7, (n) => JSON.stringify({ user: `user-${n + 40}`, plan: 'team' })),
+  );
   const program = await start('files', ['--session', 'api errors']);
   const page = await open(program);
   await page.locator('.banner.since').waitFor();
@@ -376,7 +415,13 @@ async function questions() {
           if (message.re === 1) {
             send({ id: 2, op: 'view.open', file: message.files[0].id, container: [], spec: null });
           } else if (message.re === 2) {
-            send({ id: 3, op: 'export', view: message.view.id, format: 'jsonl', query: '$.map(r => ({ms: r.ms}))' });
+            send({
+              id: 3,
+              op: 'export',
+              view: message.view.id,
+              format: 'jsonl',
+              query: '$.map(r => ({ms: r.ms}))',
+            });
             done();
           }
         };
