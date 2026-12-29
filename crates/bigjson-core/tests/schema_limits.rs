@@ -25,7 +25,9 @@ use serde_json::{Value, json};
 
 /// Runs something on a thread with the stack that a check needs, and no more.
 fn on_a_thread<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
-    const GIVEN_UP_AFTER: Duration = Duration::from_secs(20);
+    // A build without optimization takes ten times as long, and other tests run beside it.
+    const GIVEN_UP_AFTER: Duration =
+        Duration::from_secs(if cfg!(debug_assertions) { 200 } else { 20 });
     let (done, ended) = mpsc::channel();
     let thread = thread::Builder::new().stack_size(STACK_BYTES);
     let thread = thread.spawn(move || {
@@ -215,14 +217,20 @@ fn steps_are_counted_for_each_record() {
 
 #[test]
 fn large_records_get_more_steps() {
-    const NUMBERS: usize = 3_900_000;
-    let schema = json!({ "items": { "type": "integer", "minimum": 0, "allOf": [true, true] } });
+    // Nine schemas for each number: only with the steps for its values is it tested.
+    let count = if cfg!(debug_assertions) {
+        1_300_000
+    } else {
+        3_900_000
+    };
+    let rest = [true; 7];
+    let schema = json!({ "items": { "type": "integer", "minimum": 0, "allOf": rest } });
     let schema = read(schema);
-    let record = list(NUMBERS, |number| (number % 7).to_string());
+    let record = list(count, |number| (number % 7).to_string());
     let (said, steps) = on_a_thread(move || counted(&schema, &record));
     assert_eq!(said, Checked::Fits);
     assert!(
-        steps > SCHEMA_MAX_STEPS && steps < allowed(NUMBERS),
+        steps > SCHEMA_MAX_STEPS && steps < allowed(count),
         "{steps}"
     );
 }
@@ -548,8 +556,8 @@ fn the_table_of_kinds_is_bounded() {
 
 // ------------------------------------------------------------------ long lists, long texts
 
-/// How many values the records of the next test have. More of them mean more steps, and no other
-/// steps, so a build without optimization, which takes ten times as long, gets fewer.
+/// How many values the longest records have. More of them mean more steps, and no other steps, so
+/// a build without optimization gets fewer.
 const MANY: usize = if cfg!(debug_assertions) {
     100_000
 } else {
