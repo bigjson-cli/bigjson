@@ -14,30 +14,6 @@ pub fn about(field: impl Display) -> Text { Text::made(format!("About {field}"))
 /// label: All files
 pub static ALL_FILES: Text = Text::fixed("All files");
 
-/// label: arr
-pub static BADGE_ARRAY: Text = Text::fixed("arr");
-
-/// label: bool
-pub static BADGE_BOOLEAN: Text = Text::fixed("bool");
-
-/// label: int
-pub static BADGE_INTEGER: Text = Text::fixed("int");
-
-/// label: mix
-pub static BADGE_MIX: Text = Text::fixed("mix");
-
-/// label: null
-pub static BADGE_NULL: Text = Text::fixed("null");
-
-/// label: num
-pub static BADGE_NUMBER: Text = Text::fixed("num");
-
-/// label: obj
-pub static BADGE_OBJECT: Text = Text::fixed("obj");
-
-/// label: str
-pub static BADGE_STRING: Text = Text::fixed("str");
-
 /// status: {count:plain} billion
 pub fn billion(count: u64) -> Text { Text::made(format!("{count} billion")) }
 
@@ -122,15 +98,6 @@ pub static JSON_FILES: Text = Text::fixed("JSON files");
 /// hint: {share} look like {kind}
 pub fn look_like(kind: impl Display, share: impl Display) -> Text { Text::made(format!("{share} look like {kind}")) }
 
-/// label: maximum
-pub static MAXIMUM: Text = Text::fixed("maximum");
-
-/// label: median
-pub static MEDIAN: Text = Text::fixed("median");
-
-/// label: minimum
-pub static MINIMUM: Text = Text::fixed("minimum");
-
 /// empty: No matching field
 pub static NO_FIELD: Text = Text::fixed("No matching field");
 
@@ -152,6 +119,9 @@ pub fn open_count(count: u64) -> Text { Text::made(format!("Open {count} files")
 /// action: Open file
 pub static OPEN_FILE: Text = Text::fixed("Open file");
 
+/// action: Open
+pub static OPEN_MISSING: Text = Text::fixed("Open");
+
 /// title: Open files
 pub static OPEN_TITLE: Text = Text::fixed("Open files");
 
@@ -163,9 +133,6 @@ pub static OTHERS_STAY: Text = Text::fixed("The other files stay on the disk as 
 
 /// status: outside the folders of --root
 pub static OUTSIDE_ROOT: Text = Text::fixed("outside the folders of --root");
-
-/// label: p95
-pub static P95: Text = Text::fixed("p95");
 
 /// hint: Only a part of the fields is listed.
 pub static PARTLY: Text = Text::fixed("Only a part of the fields is listed.");

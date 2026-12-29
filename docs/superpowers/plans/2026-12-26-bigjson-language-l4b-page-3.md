@@ -25,3 +25,9 @@ At the end:
 - **A choice with no number** ("Keep the open file") is a message of its own: the generator writes a form without a value as `format!`, which Clippy refuses.
 - **Sizes** of the index panel stay a string of its own and go in as data (decision 7 of the plan).
 - **Filters** that the field card offers (`exists(x)`, `x is not null`, `x == 1`) are syntax: `data`.
+
+## For l6a: joined pieces that pass through `data()`
+
+- `facts` of the index panel (`indexpanel.ts`, `stateLine`): the parts of a line, joined with `·`.
+- The list of "… is indexed" (`indexpanel.ts`, `announce`): sentences joined with commas.
+- The line of a file (`sidebar.ts`, `showStates`): the kind of the file, `·`, its state.

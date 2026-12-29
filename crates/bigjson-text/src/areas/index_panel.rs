@@ -11,7 +11,7 @@ use crate::{Text, format};
 /// action: Add
 pub static ADD: Text = Text::fixed("Add");
 
-/// status: building {percent:plain}%
+/// part: building {percent:plain}%
 pub fn building(percent: u64) -> Text { Text::made(format!("building {percent}%")) }
 
 /// status: {state:text}. The built part is used.
@@ -41,7 +41,7 @@ pub static INDEXED: Text = Text::fixed("Indexed");
 /// status: Indexing {percent:plain}%
 pub fn indexing_field(percent: u64) -> Text { Text::made(format!("Indexing {percent}%")) }
 
-/// status: indexing {path} {percent:plain}%
+/// part: indexing {path} {percent:plain}%
 pub fn indexing_path(path: impl Display, percent: u64) -> Text { Text::made(format!("indexing {path} {percent}%")) }
 
 /// notification: {path} is indexed
@@ -56,7 +56,7 @@ pub fn more_for(path: impl Display) -> Text { Text::made(format!("More for {path
 /// error: The index could not be built.
 pub static NOT_BUILT: Text = Text::fixed("The index could not be built.");
 
-/// status: ready
+/// part: ready
 pub static READY: Text = Text::fixed("ready");
 
 /// action: Rebuild
@@ -80,13 +80,13 @@ pub static RECORDS: Text = Text::fixed("Records");
 /// action: Stop
 pub static STOP: Text = Text::fixed("Stop");
 
-/// status: stopped at {percent:plain}%
+/// part: stopped at {percent:plain}%
 pub fn stopped_at(percent: u64) -> Text { Text::made(format!("stopped at {percent}%")) }
 
 /// title: Indexes
 pub static TITLE: Text = Text::fixed("Indexes");
 
-/// label: today, {time}
+/// part: today, {time}
 pub fn today_at(time: impl Display) -> Text { Text::made(format!("today, {time}")) }
 
 /// empty: Nothing is known about the indexes yet.
@@ -95,5 +95,5 @@ pub static UNKNOWN: Text = Text::fixed("Nothing is known about the indexes yet."
 /// status: {used} of {max} used
 pub fn used(max: impl Display, used: impl Display) -> Text { Text::made(format!("{used} of {max} used")) }
 
-/// label: yesterday, {time}
+/// part: yesterday, {time}
 pub fn yesterday_at(time: impl Display) -> Text { Text::made(format!("yesterday, {time}")) }

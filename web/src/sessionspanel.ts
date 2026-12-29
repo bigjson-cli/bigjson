@@ -8,7 +8,7 @@ import { formatBytes } from './format.ts';
 import type { SessionId, SessionInfo, SessionState } from './protocol/index.ts';
 import { sentence } from './saveas.ts';
 import type { Session } from './session.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as pending from './texts/pending.ts';
 import * as texts from './texts/session_dialogs.ts';
@@ -256,7 +256,7 @@ function openForm(session: Session, { title, body, primary, destructive, send, e
       dialog.close();
     } catch (failure) {
       const thrown = asError(failure);
-      const message = explain ? explain(thrown) : told(thrown.message);
+      const message = explain ? explain(thrown) : thrown.message;
       if (message === null) return;
       if (isClosed) session.tell(message);
       else complain(message);
@@ -291,7 +291,7 @@ function nameField(value?: Text) {
     explain(error: RequestError): Text {
       if (error.code === 'bad_name') return NAME_RULE;
       if (error.code === 'exists') return sessionTexts.nameTaken(input.value.trim());
-      return told(error.message);
+      return error.message;
     },
     select(): void {
       input.focus();
@@ -774,7 +774,7 @@ function openList(session: Session, ended: () => void): void {
       show(sessions);
     } catch (failure) {
       if (own !== asked || isClosed) return;
-      say(error, told(asError(failure).message));
+      say(error, asError(failure).message);
       error.hidden = false;
     }
   }

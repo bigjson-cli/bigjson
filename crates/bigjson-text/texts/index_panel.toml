@@ -6,27 +6,27 @@ where = "the heading of the drawer, and its label"
 text = "Indexes"
 
 [today_at]
-kind = "label"
+kind = "part"
 where = "when an index was built"
 text = "today, {time}"
 
 [yesterday_at]
-kind = "label"
+kind = "part"
 where = "the same"
 text = "yesterday, {time}"
 
 [building]
-kind = "status"
+kind = "part"
 where = "the second line of an index"
 text = "building {percent:plain}%"
 
 [ready]
-kind = "status"
+kind = "part"
 where = "the same"
 text = "ready"
 
 [stopped_at]
-kind = "status"
+kind = "part"
 where = "the same"
 text = "stopped at {percent:plain}%"
 
@@ -55,7 +55,7 @@ kind = "action"
 text = "Index this field"
 
 [indexing_path]
-kind = "status"
+kind = "part"
 where = "the row of a file"
 text = "indexing {path} {percent:plain}%"
 

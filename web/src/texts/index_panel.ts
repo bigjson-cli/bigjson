@@ -6,7 +6,7 @@ import { made, type Text } from '../text.ts';
 /** action: Add */
 export const add: Text = /* @__PURE__ */ made(`Add`);
 
-/** status: building {percent:plain}% */
+/** part: building {percent:plain}% */
 export const building = (percent: number): Text => made(`building ${percent}%`);
 
 /** status: {state:text}. The built part is used. */
@@ -36,7 +36,7 @@ export const indexed: Text = /* @__PURE__ */ made(`Indexed`);
 /** status: Indexing {percent:plain}% */
 export const indexingField = (percent: number): Text => made(`Indexing ${percent}%`);
 
-/** status: indexing {path} {percent:plain}% */
+/** part: indexing {path} {percent:plain}% */
 export const indexingPath = (path: string, percent: number): Text => made(`indexing ${path} ${percent}%`);
 
 /** notification: {path} is indexed */
@@ -51,7 +51,7 @@ export const moreFor = (path: string): Text => made(`More for ${path}`);
 /** error: The index could not be built. */
 export const notBuilt: Text = /* @__PURE__ */ made(`The index could not be built.`);
 
-/** status: ready */
+/** part: ready */
 export const ready: Text = /* @__PURE__ */ made(`ready`);
 
 /** action: Rebuild */
@@ -75,13 +75,13 @@ export const records: Text = /* @__PURE__ */ made(`Records`);
 /** action: Stop */
 export const stop: Text = /* @__PURE__ */ made(`Stop`);
 
-/** status: stopped at {percent:plain}% */
+/** part: stopped at {percent:plain}% */
 export const stoppedAt = (percent: number): Text => made(`stopped at ${percent}%`);
 
 /** title: Indexes */
 export const title: Text = /* @__PURE__ */ made(`Indexes`);
 
-/** label: today, {time} */
+/** part: today, {time} */
 export const todayAt = (time: string): Text => made(`today, ${time}`);
 
 /** empty: Nothing is known about the indexes yet. */
@@ -90,5 +90,5 @@ export const unknown: Text = /* @__PURE__ */ made(`Nothing is known about the in
 /** status: {used} of {max} used */
 export const used = (max: string, used: string): Text => made(`${used} of ${max} used`);
 
-/** label: yesterday, {time} */
+/** part: yesterday, {time} */
 export const yesterdayAt = (time: string): Text => made(`yesterday, ${time}`);

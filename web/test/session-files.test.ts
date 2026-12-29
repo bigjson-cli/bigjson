@@ -15,7 +15,6 @@ import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as indexPanelTexts from '../src/texts/index_panel.ts';
 import * as texts from '../src/texts/sidebar.ts';
-import * as storage from '../src/texts/storage.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
@@ -144,8 +143,8 @@ describe.each([
     expect(labels()).toEqual([common.tryAgain, texts.findIt, texts.takeOutOfSession]);
     press('Escape');
     moreOf('users.jsonl').click();
-    expect(labels()).toEqual([storage.openSession, texts.findIt, texts.takeOutOfSession]);
-    item(storage.openSession).click();
+    expect(labels()).toEqual([texts.openMissing, texts.findIt, texts.takeOutOfSession]);
+    item(texts.openMissing).click();
     expect(mend).toHaveBeenLastCalledWith([held], 'open', undefined);
     await until(() => missingRows().length === 1 && session.files.length === 1, 'the file');
     // Find it: the Open dialog picks one file.
@@ -218,7 +217,7 @@ describe.each([
     const { backend } = await open({ sessions: [{ name: 'theirs', files: held, held, state: 'open' }] });
     backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
     moreOf('events-2026-12.jsonl').click();
-    item(storage.openSession).click();
+    item(texts.openMissing).click();
     const all = button('Open them all', banner('held') as HTMLElement);
     all.click();
     // As a press that came before the button was disabled.
@@ -554,6 +553,22 @@ describe.each([
     );
     button(texts.closeNamed('events-2026-12.jsonl'), $('files')).click();
     expect([dialog(), closed.mock.calls.length]).toEqual([undefined, 1]);
+  });
+
+  it('the question says what the indexes take when their number comes', async () => {
+    const { session, backend } = await open(three());
+    const [first, second] = session.files.map(({ info }) => info) as [OpenFile, OpenFile];
+    expect(first.kind).toBe('jsonl');
+    const answer = { file: first.id, container: [], records: {}, fields: [{ path: 'a' }, { path: 'b' }] };
+    backend.reply = ({ op }) => (op === 'index.list' ? answer : undefined);
+    await withInfo(backend, [{ ...first, indexes: 1_000_000 }, second]);
+    backend.keepsBack = (message) => 'fields' in message;
+    button(texts.closeNamed(first.name), $('files')).click();
+    expect(paragraphs()).toEqual([texts.indexesAndAfter(texts.fileStays, 1_000_000)]);
+    await withInfo(backend, [{ ...first, indexes: 9_000_000 }, second]);
+    backend.letIn();
+    await settle();
+    expect(paragraphs()).toEqual([texts.countIndexesAndAfter(texts.fileStays, 2, 9_000_000)]);
   });
 
   it('closing many files asks once', async () => {

@@ -18,10 +18,10 @@ import { isCopy } from './sessionspanel.ts';
 import { shareWriter, totalOf } from './suggestbar.ts';
 import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
+import * as filters from './texts/filters.ts';
 import { hasChanges } from './texts/pending.ts';
 import * as texts from './texts/sidebar.ts';
 import * as statusBar from './texts/status_bar.ts';
-import * as storage from './texts/storage.ts';
 import * as suggested from './texts/suggestions.ts';
 
 const CARD_DELAY = 350; // ms of rest on a field before its card opens
@@ -36,13 +36,13 @@ const SHOWN = 200;
 const FILES_WITHOUT_SEARCH = 20;
 
 const BADGES: Record<ValueType, Text> = {
-  string: texts.badgeString,
-  number: texts.badgeNumber,
-  integer: texts.badgeInteger,
-  boolean: texts.badgeBoolean,
-  array: texts.badgeArray,
-  object: texts.badgeObject,
-  null: texts.badgeNull,
+  string: filters.typeStr,
+  number: filters.typeNum,
+  integer: filters.typeInt,
+  boolean: filters.typeBool,
+  array: filters.typeArr,
+  object: filters.typeObj,
+  null: filters.typeNull,
 };
 
 /** Billions are written short: the full number does not fit the sidebar. */
@@ -133,7 +133,8 @@ function questionOf(session: Session, files: readonly FileTab[]): Question | nul
   if (piped.length === 0) {
     const first = h('p');
     const after = only && isCopy(only.info) ? texts.copyDeletedToo : texts.fileStays;
-    const size = only?.info.indexes ?? 0;
+    // Read each time it is written: the size can grow before the server has told the number.
+    const size = () => only?.info.indexes ?? 0;
     if (!only) {
       return ask(
         texts.takeOutFiles(files.length),
@@ -141,7 +142,7 @@ function questionOf(session: Session, files: readonly FileTab[]): Question | nul
         texts.takeOut,
       );
     }
-    say(first, texts.indexesAndAfter(after, size));
+    say(first, texts.indexesAndAfter(after, size()));
     const opened = (dialog: Dialog) => {
       // The list of files has their size only. Of a list of lines, the server tells the number.
       if (only.info.kind !== 'jsonl') return;
@@ -151,7 +152,9 @@ function questionOf(session: Session, files: readonly FileTab[]): Question | nul
           const one = fields.length === 1;
           say(
             first,
-            one ? texts.indexAndAfter(after, size) : texts.countIndexesAndAfter(after, fields.length, size),
+            one
+              ? texts.indexAndAfter(after, size())
+              : texts.countIndexesAndAfter(after, fields.length, size()),
           );
         },
         () => {},
@@ -227,7 +230,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     openMenu(
       anchor,
       [
-        { label: why === 'held' ? storage.openSession : common.tryAgain, run: () => tryMend(path, 'open') },
+        { label: why === 'held' ? texts.openMissing : common.tryAgain, run: () => tryMend(path, 'open') },
         { label: texts.findIt, run: () => pickFile(session, path, (found) => move(path, found)) },
         '-',
         { label: texts.takeOutOfSession, run: () => tryMend(path, 'remove') },
@@ -417,7 +420,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
         indexed < 1
           ? statusBar.indexingPercent(share)
           : (building ?? texts.recordsAndSize(shortCount(found), info.size));
-      say(row.info, data(`${info.kind.toUpperCase()} · ${state}`)); // not a text: the name of a kind of file
+      say(row.info, data(`${info.kind.toUpperCase()} · ${state}`)); // not a text: the name of a kind of file, and the state of the file
     }
   }
 
@@ -464,7 +467,7 @@ function mountFields(session: Session): void {
       'button.field',
       { type: 'button', onclick },
       h('span.path', {}, name),
-      h(`span.type${badge === texts.badgeMix ? '.mix' : ''}`, {}, badge),
+      h(`span.type${badge === filters.typeMix ? '.mix' : ''}`, {}, badge),
       h('span.share', {}, share),
     );
   }
@@ -476,7 +479,7 @@ function mountFields(session: Session): void {
 
   function fieldRow(field: Field): HTMLLIElement {
     const types = field.types.filter(({ type }) => type !== 'null');
-    const badge = types.length > 1 ? texts.badgeMix : BADGES[types[0]?.type ?? 'null'];
+    const badge = types.length > 1 ? filters.typeMix : BADGES[types[0]?.type ?? 'null'];
     const exact = session.place?.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
@@ -631,10 +634,10 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
   const facts: HTMLElement[] = numbers
     ? (
         [
-          [texts.minimum, '', numbers.min],
-          [texts.median, about, numbers.median],
-          [texts.p95, about, numbers.p95],
-          [texts.maximum, '', numbers.max],
+          [filters.minimum, '', numbers.min],
+          [filters.median, about, numbers.median],
+          [filters.p95, about, numbers.p95],
+          [filters.maximum, '', numbers.max],
         ] as const
       ).map(([label, sign, value]) => fact(label, data(sign + formatNumber(value))))
     : [];

@@ -10,30 +10,6 @@ export const about = (field: string): Text => made(`About ${field}`);
 /** label: All files */
 export const allFiles: Text = /* @__PURE__ */ made(`All files`);
 
-/** label: arr */
-export const badgeArray: Text = /* @__PURE__ */ made(`arr`);
-
-/** label: bool */
-export const badgeBoolean: Text = /* @__PURE__ */ made(`bool`);
-
-/** label: int */
-export const badgeInteger: Text = /* @__PURE__ */ made(`int`);
-
-/** label: mix */
-export const badgeMix: Text = /* @__PURE__ */ made(`mix`);
-
-/** label: null */
-export const badgeNull: Text = /* @__PURE__ */ made(`null`);
-
-/** label: num */
-export const badgeNumber: Text = /* @__PURE__ */ made(`num`);
-
-/** label: obj */
-export const badgeObject: Text = /* @__PURE__ */ made(`obj`);
-
-/** label: str */
-export const badgeString: Text = /* @__PURE__ */ made(`str`);
-
 /** status: {count:plain} billion */
 export const billion = (count: number): Text => made(`${count} billion`);
 
@@ -118,15 +94,6 @@ export const jsonFiles: Text = /* @__PURE__ */ made(`JSON files`);
 /** hint: {share} look like {kind} */
 export const lookLike = (kind: string, share: string): Text => made(`${share} look like ${kind}`);
 
-/** label: maximum */
-export const maximum: Text = /* @__PURE__ */ made(`maximum`);
-
-/** label: median */
-export const median: Text = /* @__PURE__ */ made(`median`);
-
-/** label: minimum */
-export const minimum: Text = /* @__PURE__ */ made(`minimum`);
-
 /** empty: No matching field */
 export const noField: Text = /* @__PURE__ */ made(`No matching field`);
 
@@ -148,6 +115,9 @@ export const openCount = (count: number): Text => made(`Open ${count} files`);
 /** action: Open file */
 export const openFile: Text = /* @__PURE__ */ made(`Open file`);
 
+/** action: Open */
+export const openMissing: Text = /* @__PURE__ */ made(`Open`);
+
 /** title: Open files */
 export const openTitle: Text = /* @__PURE__ */ made(`Open files`);
 
@@ -159,9 +129,6 @@ export const othersStay: Text = /* @__PURE__ */ made(`The other files stay on th
 
 /** status: outside the folders of --root */
 export const outsideRoot: Text = /* @__PURE__ */ made(`outside the folders of --root`);
-
-/** label: p95 */
-export const p95: Text = /* @__PURE__ */ made(`p95`);
 
 /** hint: Only a part of the fields is listed. */
 export const partly: Text = /* @__PURE__ */ made(`Only a part of the fields is listed.`);

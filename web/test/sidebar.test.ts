@@ -15,6 +15,7 @@ import type {
 } from '../src/protocol/index.ts';
 import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
+import * as filters from '../src/texts/filters.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sidebarTexts from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
@@ -209,7 +210,9 @@ it('standard input is closed only after a question', async () => {
   piped('arriving');
   button(sidebarTexts.closeNamed('stdin'), $('files')).click();
   expect(dialog()?.querySelector('h2')?.textContent).toBe(sidebarTexts.closeFile('stdin'));
-  expect(dialog()?.textContent).toContain(sidebarTexts.stopsReading);
+  expect([...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent)).toEqual([
+    sidebarTexts.stopsAndCopyGone('stdin'),
+  ]);
   expect(dialog()?.textContent).not.toContain('other');
   button(common.cancel, dialog() as HTMLElement).click();
   expect([dialog(), session.files.length]).toEqual([null, 3]);
@@ -413,15 +416,15 @@ it('the field list', async () => {
   await withProfile(profile(fields));
   await until(() => rows().length === 3, 'the fields');
   expect(texts()).toEqual([
-    ['rare', 'str', '≈3.1%'],
-    ['two', 'mix', ''],
-    ['all', 'bool', ''],
+    ['rare', filters.typeStr, '≈3.1%'],
+    ['two', filters.typeMix, ''],
+    ['all', filters.typeBool, ''],
   ]);
   expect($('field-count').textContent).toBe('3');
   closePages();
   await withProfile(profile(fields, true));
   await until(() => rows().length === 3, 'the fields');
-  expect(texts()[0]).toEqual(['rare', 'str', '3.1%']);
+  expect(texts()[0]).toEqual(['rare', filters.typeStr, '3.1%']);
 });
 
 it('finding a field', async () => {
@@ -510,9 +513,9 @@ it('large numbers keep their digits', async () => {
   const facts = [...(card()?.querySelectorAll('.fact') ?? [])].map((f) => f.textContent);
   expect(facts).toEqual(
     expect.arrayContaining([
-      `${sidebarTexts.maximum}9,007,199,254,740,993`,
-      `${sidebarTexts.median}1.50`,
-      `${sidebarTexts.p95}2e400`,
+      `${filters.maximum}9,007,199,254,740,993`,
+      `${filters.median}1.50`,
+      `${filters.p95}2e400`,
     ]),
   );
 });
@@ -521,9 +524,9 @@ it('a member jumps', async () => {
   const { session } = await openPage({ samples: [orders] });
   await until(() => rows().length === 3, 'the members');
   expect(texts().map(([name, type]) => [name, type])).toEqual([
-    ['generated_at', 'str'],
-    ['meta', 'obj'],
-    ['orders', 'arr'],
+    ['generated_at', filters.typeStr],
+    ['meta', filters.typeObj],
+    ['orders', filters.typeArr],
   ]);
   const goTo = vi.spyOn(session, 'goTo');
   rows()[2]?.click();
@@ -545,7 +548,7 @@ it('an object that reports no members shows its fields', async () => {
     backend.reply = ({ op }) => (op === 'profile.get' ? profile([field('n')]) : undefined);
   });
   await until(() => rows().length === 1, 'the fields');
-  expect(texts()).toEqual([['n', 'str', '']]);
+  expect(texts()).toEqual([['n', filters.typeStr, '']]);
   await rest(rows()[0]);
   expect(card()?.querySelector('h2')?.textContent).toBe('n');
 });
@@ -666,7 +669,7 @@ it('a part of the fields is said', async () => {
   const members: Member[] = [{ key: 'orders', type: 'array', id: '0', children: null }];
   await withProfile({ ...profile([]), members, partly: true });
   await until(() => rows().length === 1, 'the keys');
-  expect(texts()).toEqual([['orders', 'arr', '']]);
+  expect(texts()).toEqual([['orders', filters.typeArr, '']]);
   expect($('fields').textContent).not.toContain(sidebarTexts.partly);
 });
 
@@ -678,10 +681,10 @@ it('an estimated median has the sign', async () => {
   const facts = [...(card()?.querySelectorAll('.fact') ?? [])].map((f) => f.textContent);
   expect(facts).toEqual(
     expect.arrayContaining([
-      `${sidebarTexts.minimum}1`,
-      `${sidebarTexts.median}≈2,000`,
-      `${sidebarTexts.p95}≈3,000`,
-      `${sidebarTexts.maximum}4,000`,
+      `${filters.minimum}1`,
+      `${filters.median}≈2,000`,
+      `${filters.p95}≈3,000`,
+      `${filters.maximum}4,000`,
     ]),
   );
 });

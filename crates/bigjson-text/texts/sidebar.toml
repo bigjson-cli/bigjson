@@ -130,10 +130,15 @@ text = "No matching file"
 [still_opening]
 kind = "error"
 code = "busy"
-where = "a click on a file of the session that is being opened, `sidebar.ts`"
+where = "a click on a file of the session that is being opened, and `Find it…`, `sidebar.ts`"
 text = "bigjson is still opening this file. Try again in a moment."
 
 # The dialog that opens files, `openfiles.ts`.
+
+[open_missing]
+kind = "action"
+where = "the menu of a file of the session that is not open"
+text = "Open"
 
 [find_it]
 kind = "action"
@@ -182,46 +187,6 @@ kind = "status"
 where = "the second line of a file"
 text = "{count:text} records · {size:bytes}"
 
-[badge_string]
-kind = "label"
-where = "the type of a field"
-text = "str"
-
-[badge_number]
-kind = "label"
-where = "the same"
-text = "num"
-
-[badge_integer]
-kind = "label"
-where = "the same"
-text = "int"
-
-[badge_boolean]
-kind = "label"
-where = "the same"
-text = "bool"
-
-[badge_array]
-kind = "label"
-where = "the same"
-text = "arr"
-
-[badge_object]
-kind = "label"
-where = "the same"
-text = "obj"
-
-[badge_null]
-kind = "label"
-where = "the same"
-text = "null"
-
-[badge_mix]
-kind = "label"
-where = "the same, of a field with more than one type"
-text = "mix"
-
 [no_field]
 kind = "empty"
 text = "No matching field"
@@ -234,26 +199,6 @@ text = "Only a part of the fields is listed."
 kind = "reader"
 where = "the card of a field"
 text = "About {field}"
-
-[minimum]
-kind = "label"
-where = "in the card of a field"
-text = "minimum"
-
-[median]
-kind = "label"
-where = "the same"
-text = "median"
-
-[p95]
-kind = "label"
-where = "the same"
-text = "p95"
-
-[maximum]
-kind = "label"
-where = "the same"
-text = "maximum"
 
 [look_like]
 kind = "hint"
