@@ -11,6 +11,7 @@ import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry } from '../src/indexpanel.ts';
 import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
+import * as indexPanelTexts from '../src/texts/index_panel.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
@@ -755,7 +756,7 @@ describe.each([
     const { session } = await open({ samples: [events, orders] });
     // What is being built changes later: the rows are drawn again on the topic.
     vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? 'indexing level 40%' : null,
+      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 40) : null,
     );
     session.emit('indexes');
     const row = rowOf(events.name);
@@ -763,12 +764,12 @@ describe.each([
     expect(info()).toBe('JSONL · indexing level 40%');
     // Also on `index`, which is told of files that are not on the screen.
     vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? 'indexing level 70%' : null,
+      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 70) : null,
     );
     session.emit('index');
     expect(info()).toBe('JSONL · indexing level 70%');
     vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? 'indexing level 40%' : null,
+      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 40) : null,
     );
     session.emit('index');
     expect(row.querySelector('.info')?.textContent).toBe('JSONL · indexing level 40%');

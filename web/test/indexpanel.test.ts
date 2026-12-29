@@ -7,7 +7,12 @@ import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry, indexPanel, mentions } from '../src/indexpanel.ts';
 import type { FieldIndexInfo, IndexInfo, IndexState } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
+import { data, type Text } from '../src/text.ts';
+import * as common from '../src/texts/common.ts';
+import * as texts from '../src/texts/index_panel.ts';
+import * as indexTexts from '../src/texts/indexes.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as sessionDialogs from '../src/texts/session_dialogs.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -105,6 +110,10 @@ const typeField = (value: string) => {
   input().dispatchEvent(new Event('input', { bubbles: true }));
 };
 const at1402 = () => new Date(new Date().setHours(14, 2, 0, 0)).getTime();
+/** The lines of an index, as the panel puts them together. */
+const facts = (...parts: (Text | string)[]) => data(parts.join(' · '));
+const stopped = (percent: number, taken: string) =>
+  texts.builtPartUsed(facts(texts.stoppedAt(percent), taken));
 
 describe.each([
   ['the events in the turn of their answer', false],
@@ -126,9 +135,9 @@ describe.each([
     ]);
     await until(() => rows().length === 4, 'the rows');
     expect(rows().map(stateOf)).toEqual([
-      'building 40% · 38 MB',
-      'ready · 3 MB · today, 14:02',
-      'stopped at 40% · 3 MB. The built part is used.',
+      facts(texts.building(40), '38 MB'),
+      facts(texts.ready, '3 MB', texts.todayAt('14:02')),
+      stopped(40, '3 MB'),
       'There is not enough space for the index',
     ]);
     expect(rows()[3]?.querySelector('.idx-state')?.classList.contains('bad')).toBe(true);
@@ -139,16 +148,16 @@ describe.each([
     expect(inDrawer('.idx-count').textContent).toBe('4 of 16');
 
     push([], { records: info('building', { bytes: 185_000 }) });
-    await until(() => recordsState() === 'building 40% · 185 KB', 'the records');
+    await until(() => recordsState() === facts(texts.building(40), '185 KB'), 'the records');
     push([], { records: info('ready', { bytes: 185_000, builtAt: at1402() }) });
-    await until(() => recordsState() === 'ready · 185 KB · today, 14:02', 'ready');
+    await until(() => recordsState() === facts(texts.ready, '185 KB', texts.todayAt('14:02')), 'ready');
     push([], { records: info('stopped') });
-    await until(() => recordsState() === 'stopped at 40% · 3 MB. The built part is used.', 'stopped');
+    await until(() => recordsState() === stopped(40, '3 MB'), 'stopped');
     push([], { records: info('failed', { message: 'No room' }) });
     await until(() => recordsState() === 'No room', 'failed');
     // Only in memory: no size and no time.
     push([], { records: info('ready', { bytes: 0 }) });
-    await until(() => recordsState() === 'ready', 'in memory');
+    await until(() => recordsState() === texts.ready, 'in memory');
   });
 
   it('progress moves without drawing anew', async () => {
@@ -165,7 +174,7 @@ describe.each([
         field('user', 'building', { share: step / 200 }),
       ]);
     }
-    await until(() => stateOf(rows()[0]) === 'building 100% · 3 MB', 'the last step');
+    await until(() => stateOf(rows()[0]) === facts(texts.building(100), '3 MB'), 'the last step');
     expect(rows()[0]).toBe(before[0]);
     expect(rows()[1]).toBe(before[1]);
     expect(document.activeElement).toBe(more);
@@ -187,11 +196,11 @@ describe.each([
       container: [],
       fields: ['level'],
     });
-    await until(() => stateOf(rows()[0]).startsWith('ready'), 'the index');
+    await until(() => stateOf(rows()[0]).startsWith(texts.ready), 'the index');
     expect([...(input().list?.options ?? [])].map(({ value }) => value)).not.toContain('level');
     // And with the button, one after the other.
     typeField('latency_ms');
-    button('Add', drawer()).click();
+    button(texts.add, drawer()).click();
     await until(() => rows().length === 2, 'the second');
     typeField('   ');
     press('Enter', input());
@@ -230,7 +239,7 @@ describe.each([
     panel.open();
     expect(isShown(note())).toBe(false);
     typeField('items[].price');
-    expect(note().textContent).toBe('items is indexed: items[].price is a part of it.');
+    expect(note().textContent).toBe(texts.listIsIndexed('items[].price', 'items'));
     expect(isShown(note())).toBe(true);
     press('Enter', input());
     await until(() => backend.count('index.create') === 1, 'the request');
@@ -245,29 +254,16 @@ describe.each([
     panel.open();
     push([], { refused: 'session' });
     await until(() => isShown(refusal()), 'no session');
-    expect(refusal().querySelector('p')?.textContent).toBe('Indexes are kept in a session.');
+    expect(refusal().querySelector('p')?.textContent).toBe(indexTexts.notInASession);
     expect(isShown(form())).toBe(false);
-    button('Save as session…', drawer()).click();
+    button(sessionDialogs.saveAsSession, drawer()).click();
     expect(ways.saveAs).toHaveBeenCalledOnce();
     push([], { refused: 'small' });
-    await until(
-      () =>
-        refusal().querySelector('p')?.textContent ===
-        'This file is small: filters on it are fast without an index.',
-      'small',
-    );
+    await until(() => refusal().querySelector('p')?.textContent === indexTexts.fileIsSmall, 'small');
     push([], { refused: 'inside' });
-    await until(
-      () =>
-        refusal().querySelector('p')?.textContent ===
-        'A list inside a record cannot be indexed. Go back to the file.',
-      'inside',
-    );
+    await until(() => refusal().querySelector('p')?.textContent === indexTexts.listInRecord, 'inside');
     push(Array.from({ length: 16 }, (_, n) => field(`f${n}`, 'ready')));
-    await until(
-      () => refusal().querySelector('p')?.textContent === '16 fields are indexed. Delete one to add another.',
-      'full',
-    );
+    await until(() => refusal().querySelector('p')?.textContent === indexTexts.tooMany(16), 'full');
     expect(isShown(form())).toBe(false);
     push([field('f0', 'ready')]);
     await until(() => isShown(form()), 'room again');
@@ -281,23 +277,23 @@ describe.each([
       push([field('level', state)]);
       await until(() => rows().length === 1, 'the row');
       await settle();
-      button('More for level', drawer()).click();
+      button(texts.moreFor('level'), drawer()).click();
       return menuLabels();
     };
-    expect(await menuOf('building')).toEqual(['Stop', 'Delete']);
-    expect(await menuOf('ready')).toEqual(['Delete']);
-    expect(await menuOf('stopped')).toEqual(['Go on', 'Delete']);
-    button('Go on').click();
+    expect(await menuOf('building')).toEqual([texts.stop, common.doDelete]);
+    expect(await menuOf('ready')).toEqual([common.doDelete]);
+    expect(await menuOf('stopped')).toEqual([texts.goOn, common.doDelete]);
+    button(texts.goOn).click();
     await until(() => backend.count('index.create') === 1, 'go on');
     expect(backend.requests('index.create')[0]?.fields).toEqual(['level']);
     await settle();
-    expect(await menuOf('failed')).toEqual(['Go on', 'Delete']);
-    expect(await menuOf('building')).toEqual(['Stop', 'Delete']);
-    inMenu('Stop').click();
+    expect(await menuOf('failed')).toEqual([texts.goOn, common.doDelete]);
+    expect(await menuOf('building')).toEqual([texts.stop, common.doDelete]);
+    inMenu(texts.stop).click();
     await until(() => backend.count('index.stop') === 1, 'stop');
     await menuOf('ready');
-    expect(document.querySelector('.menu .danger')?.textContent).toBe('Delete');
-    button('Delete').click();
+    expect(document.querySelector('.menu .danger')?.textContent).toBe(common.doDelete);
+    button(common.doDelete).click();
     await until(() => backend.count('index.delete') === 1, 'delete');
     expect(backend.requests('index.delete')[0]?.fields).toEqual(['level']);
     expect(dialog()).toBeNull();
@@ -309,14 +305,14 @@ describe.each([
     panel.open();
     await until(() => rows().length === 2, 'the rows');
     const remove = async (name: string) => {
-      const more = button(`More for ${name}`, drawer());
+      const more = button(texts.moreFor(name), drawer());
       more.focus();
       more.click();
-      button('Delete').click();
+      button(common.doDelete).click();
     };
     await remove('level');
     await until(() => rows().length === 1, 'one row');
-    expect(document.activeElement).toBe(button('More for latency_ms', drawer()));
+    expect(document.activeElement).toBe(button(texts.moreFor('latency_ms'), drawer()));
     await remove('latency_ms');
     await until(() => rows().length === 0, 'no row');
     expect(document.activeElement).toBe(input());
@@ -325,18 +321,16 @@ describe.each([
   it('rebuilding asks first', async () => {
     const { panel, backend, session, notices } = await page();
     panel.open();
-    const rebuild = button('Rebuild all…', drawer());
+    const rebuild = button(texts.rebuildAll, drawer());
     expect(isShown(rebuild)).toBe(true);
     rebuild.click();
-    expect(dialog()?.querySelector('h2')?.textContent).toBe('Rebuild the indexes of log.jsonl?');
-    expect(dialog()?.querySelector('.dialog-body')?.textContent).toBe(
-      'bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.',
-    );
-    button('Cancel', dialog() as HTMLDialogElement).click();
+    expect(dialog()?.querySelector('h2')?.textContent).toBe(texts.rebuildTitle('log.jsonl'));
+    expect(dialog()?.querySelector('.dialog-body')?.textContent).toBe(texts.rebuildText);
+    button(common.cancel, dialog() as HTMLDialogElement).click();
     await settle();
     expect(backend.count('index.rebuild')).toBe(0);
     rebuild.click();
-    button('Rebuild', dialog() as HTMLDialogElement).click();
+    button(texts.rebuild, dialog() as HTMLDialogElement).click();
     await until(() => backend.count('index.rebuild') === 1, 'the request');
     expect(backend.requests('index.rebuild')[0]).toMatchObject({ file: session.active?.info.id });
 
@@ -352,17 +346,17 @@ describe.each([
     rebuild.click();
     expect(dialog()?.querySelector('h2')?.textContent).toBe(pending.readAgain('log.jsonl'));
     const said = () => [...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].at(-1)?.textContent;
-    expect(said()).toBe('It has 2 pending changes. They will be lost.');
+    expect(said()).toBe(pending.willBeLost(2));
     backend.reply = ({ op }) => {
       if (op === 'index.rebuild') return failure('busy', 'More was changed.');
       const answer = { changes: [{}, {}, {}], rev: 41, undoable: true, redoable: false };
       return op === 'change.list' ? answer : undefined;
     };
-    button('Discard changes and reload', dialog() as HTMLDialogElement).click();
-    await until(() => said() === 'It has 3 pending changes. They will be lost.', 'the next question');
+    button(pending.discardAndReload, dialog() as HTMLDialogElement).click();
+    await until(() => said() === pending.willBeLost(3), 'the next question');
     expect(notices).toEqual([]);
     backend.reply = ({ op }) => (op === 'index.rebuild' ? {} : undefined);
-    button('Discard changes and reload', dialog() as HTMLDialogElement).click();
+    button(pending.discardAndReload, dialog() as HTMLDialogElement).click();
     await until(() => active?.pending.count === 0, 'the end');
     expect(backend.requests('index.rebuild').map(({ drop }) => drop)).toEqual([undefined, 40, 41]);
 
@@ -379,7 +373,7 @@ describe.each([
     backend.reply = ({ op }) =>
       op === 'index.rebuild' ? failure('busy') : op === 'change.list' ? 'hold' : undefined;
     const lists = backend.count('change.list');
-    button('Discard changes and reload', dialog() as HTMLDialogElement).click();
+    button(pending.discardAndReload, dialog() as HTMLDialogElement).click();
     await until(() => backend.count('change.list') > lists, 'the list');
     session.activate(session.files[1] as never);
     backend.release();
@@ -390,7 +384,7 @@ describe.each([
     const without = await page({ sessions: [EMPTY] });
     without.panel.open();
     await settle();
-    expect(isShown(button('Rebuild all…', drawer()))).toBe(false);
+    expect(isShown(button(texts.rebuildAll, drawer()))).toBe(false);
   });
 
   it('a drawer follows the container', async () => {
@@ -437,7 +431,7 @@ describe.each([
     await until(() => rows().length === 1, 'building');
     expect(status().textContent).toBe('');
     push([field('level', 'ready')]);
-    await until(() => status().textContent === 'level is indexed', 'the end');
+    await until(() => status().textContent === texts.isIndexed('level'), 'the end');
     status().textContent = '';
     push([field('level', 'ready')]);
     await settle();
@@ -449,7 +443,7 @@ describe.each([
     panel.open();
     typeField('level');
     press('Enter', input());
-    await until(() => status().textContent === 'level is indexed', 'the end');
+    await until(() => status().textContent === texts.isIndexed('level'), 'the end');
   });
 
   it('the key opens and closes it', async () => {
@@ -467,7 +461,7 @@ describe.each([
     panel.open(); // the choice `Indexes…` of a menu
     expect(drawer().hidden).toBe(false);
     outside.removeAttribute('aria-haspopup');
-    button('Close', drawer()).click();
+    button(common.close, drawer()).click();
     expect(drawer().hidden).toBe(true);
     panel.open();
     press('Escape', input());
@@ -491,14 +485,14 @@ describe.each([
     push([field('level', 'ready')]);
     await until(() => rows().length === 1, 'the row');
     const [log, lists] = session.files;
-    button('More for level', drawer()).click();
+    button(texts.moreFor('level'), drawer()).click();
     session.activate(lists as NonNullable<typeof lists>);
     expect(document.querySelector('.menu')).toBeNull();
     session.activate(log as NonNullable<typeof log>);
-    button('Rebuild all…', drawer()).click();
+    button(texts.rebuildAll, drawer()).click();
     session.activate(lists as NonNullable<typeof lists>);
     expect(dialog()).toBeNull();
-    button('Rebuild all…', drawer()).click();
+    button(texts.rebuildAll, drawer()).click();
     // Another tab leaves the session.
     const other = session.client.request('session.open', { session: null });
     await other;
@@ -517,12 +511,12 @@ describe.each([
     typeField('latency_ms');
     press('Enter', input());
     await until(() => input().value === 'latency_ms', 'the text is back');
-    button('More for level', drawer()).click();
-    inMenu('Stop').click();
-    button('More for level', drawer()).click();
-    button('Delete').click();
-    button('Rebuild all…', drawer()).click();
-    button('Rebuild', dialog() as HTMLDialogElement).click();
+    button(texts.moreFor('level'), drawer()).click();
+    inMenu(texts.stop).click();
+    button(texts.moreFor('level'), drawer()).click();
+    button(common.doDelete).click();
+    button(texts.rebuildAll, drawer()).click();
+    button(texts.rebuild, dialog() as HTMLDialogElement).click();
     await until(() => notices.length === 4, 'the messages');
     expect([...notices].sort()).toEqual([
       'no index.create',
@@ -554,7 +548,7 @@ describe.each([
     expect(rows()).toEqual([]);
     expect(isShown(form())).toBe(false);
     expect(isShown(refusal())).toBe(true);
-    expect(refusal().querySelector('p')?.textContent).toBe('Nothing is known about the indexes yet.');
+    expect(refusal().querySelector('p')?.textContent).toBe(texts.unknown);
     expect(isShown(inDrawer('.idx-records'))).toBe(false);
     expect(inDrawer('.idx-usage').textContent).toBe('');
     expect(notices).toEqual([]);
@@ -564,7 +558,7 @@ describe.each([
     const { panel, backend, session } = await page();
     panel.open();
     await until(() => inDrawer('.idx-usage').textContent !== '', 'the usage');
-    expect(inDrawer('.idx-usage').textContent).toMatch(/^.+ of 50 GB used$/);
+    expect(inDrawer('.idx-usage').textContent).toMatch(new RegExp(`^${texts.used('50 GB', '.+')}$`));
     const asked = backend.count('storage.get');
     typeField('level');
     press('Enter', input());
@@ -589,25 +583,25 @@ describe.each([
     const usage = () => inDrawer('.idx-usage').textContent;
     push([field('level', 'building', { bytes: 100_000_000 }), field('ts', 'building', { bytes: 0 })]);
     const asked = () => backend.count('storage.get');
-    await until(() => usage() === '2 GB of 50 GB used', 'the usage');
+    await until(() => usage() === texts.used('50 GB', '2 GB'), 'the usage');
     const before = asked();
     push([
       field('level', 'building', { bytes: 400_000_000 }),
       field('ts', 'building', { bytes: 1_200_000_000 }),
     ]);
-    await until(() => usage() === '3.5 GB of 50 GB used', 'what was built since');
+    await until(() => usage() === texts.used('50 GB', '3.5 GB'), 'what was built since');
     expect(asked()).toBe(before);
     // The end asks again, and that answer counts.
     push([field('level', 'ready', { bytes: 400_000_000 }), field('ts', 'ready', { bytes: 1_300_000_000 })]);
-    await until(() => asked() === before + 1 && usage() === '2 GB of 50 GB used', 'the answer');
+    await until(() => asked() === before + 1 && usage() === texts.used('50 GB', '2 GB'), 'the answer');
   });
 
   it('every way leads on', async () => {
     const { panel, backend, session } = await page();
     panel.open();
-    button('Storage…', drawer()).click();
+    button(sessionDialogs.storage, drawer()).click();
     expect(ways.openStorage).toHaveBeenCalledOnce();
-    button('Close', drawer()).click();
+    button(common.close, drawer()).click();
 
     const slow = async (text: string) => {
       await session.setFilter(text);
@@ -701,7 +695,7 @@ describe.each([
       session.activate(log as NonNullable<typeof log>);
       push([field('level', state)]);
       await until(() => rows().length === 1, 'the row');
-      button('More for level', drawer()).click();
+      button(texts.moreFor('level'), drawer()).click();
       return [...document.querySelectorAll<HTMLButtonElement>('.menu button')];
     };
     for (const state of ['building', 'stopped'] as const) {
@@ -710,8 +704,8 @@ describe.each([
       for (const entry of old) entry.click();
     }
     session.activate(log as NonNullable<typeof log>);
-    button('Rebuild all…', drawer()).click();
-    const rebuild = button('Rebuild', dialog() as HTMLDialogElement);
+    button(texts.rebuildAll, drawer()).click();
+    const rebuild = button(texts.rebuild, dialog() as HTMLDialogElement);
     session.activate(lists as NonNullable<typeof lists>);
     rebuild.click();
     await settle();
@@ -754,10 +748,10 @@ describe.each([
         ? { fieldIndexes: 2_000_000_000, fieldIndexesMax: 50_000_000_000 }
         : undefined;
     push([field('level', 'building')]);
-    await until(() => inDrawer('.idx-usage').textContent === '2 GB of 50 GB used', 'the newer one');
+    await until(() => inDrawer('.idx-usage').textContent === texts.used('50 GB', '2 GB'), 'the newer one');
     backend.release();
     await settle();
-    expect(inDrawer('.idx-usage').textContent).toBe('2 GB of 50 GB used');
+    expect(inDrawer('.idx-usage').textContent).toBe(texts.used('50 GB', '2 GB'));
   });
 
   it('a narrow sidebar does not lie over the drawer', async () => {
@@ -788,11 +782,11 @@ describe.each([
     expect(document.activeElement).toBe(input());
     push([], { refused: 'session' });
     await until(() => isShown(refusal()), 'no session');
-    expect(document.activeElement).toBe(button('Save as session…', drawer()));
+    expect(document.activeElement).toBe(button(sessionDialogs.saveAsSession, drawer()));
     push([], { refused: 'small' });
-    await until(() => !isShown(button('Save as session…', drawer())), 'small');
-    expect(document.activeElement).toBe(button('Close', drawer()));
-    const rebuild = button('Rebuild all…', drawer());
+    await until(() => !isShown(button(sessionDialogs.saveAsSession, drawer())), 'small');
+    expect(document.activeElement).toBe(button(common.close, drawer()));
+    const rebuild = button(texts.rebuildAll, drawer());
     rebuild.focus();
     backend.push({ ev: 'session.updated', session: null });
     await until(() => !isShown(rebuild), 'no session any more');
@@ -842,16 +836,16 @@ describe.each([
   it('the field card has one line', async () => {
     const { session, push, backend } = await page();
     const entry = card(session, 'level');
-    expect(entry?.textContent).toBe('Index this field');
+    expect(entry?.textContent).toBe(texts.indexThisField);
     (entry?.matches('button') ? entry : entry?.querySelector('button'))?.click();
     await until(() => backend.count('index.create') === 1, 'the request');
     expect(drawer().hidden).toBe(false);
     push([field('level', 'ready')]);
-    await until(() => card(session, 'level')?.textContent === 'Indexed', 'indexed');
+    await until(() => card(session, 'level')?.textContent === texts.indexed, 'indexed');
     push([field('level', 'building')]);
-    await until(() => card(session, 'level')?.textContent === 'Indexing 40%', 'indexing');
+    await until(() => card(session, 'level')?.textContent === texts.indexingField(40), 'indexing');
     push([field('level', 'stopped')]);
-    await until(() => card(session, 'level')?.textContent === 'Index this field', 'stopped');
+    await until(() => card(session, 'level')?.textContent === texts.indexThisField, 'stopped');
     push([], { refused: 'small' });
     await until(() => card(session, 'level') === null, 'small');
     closePages();
@@ -862,10 +856,10 @@ describe.each([
   it('an index of a list serves what is in it', async () => {
     const { session, push } = await page();
     push([field('items', 'ready'), field('user', 'ready')]);
-    await until(() => card(session, 'items[].price')?.textContent === 'Indexed', 'the list');
-    expect(card(session, 'user.id')?.textContent).toBe('Indexed');
-    expect(card(session, 'items')?.textContent).toBe('Indexed');
-    expect(card(session, 'itemsx')?.textContent).toBe('Index this field');
+    await until(() => card(session, 'items[].price')?.textContent === texts.indexed, 'the list');
+    expect(card(session, 'user.id')?.textContent).toBe(texts.indexed);
+    expect(card(session, 'items')?.textContent).toBe(texts.indexed);
+    expect(card(session, 'itemsx')?.textContent).toBe(texts.indexThisField);
     expect(card(session, '.')).toBeNull();
   });
 
@@ -883,7 +877,7 @@ describe.each([
       await settle();
     }
     push([field('level', 'building'), field('user', 'building', { share: 0.9 })]);
-    await until(() => buildingText(session, file) === 'indexing level 40%', 'the text');
+    await until(() => buildingText(session, file) === texts.indexingPath('level', 40), 'the text');
     push([field('level', 'ready')]);
     await until(() => buildingText(session, file) === null, 'none');
   });
