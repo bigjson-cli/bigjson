@@ -15,9 +15,7 @@ use std::time::Instant;
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
-#[cfg(unix)]
-use bigjson_text::terminal;
-use bigjson_text::{copies, sessions};
+use bigjson_text::{copies, sessions, terminal};
 use serde_json::{Value, json};
 use support::http::send;
 use support::program::{Program, read_link, tab_at};
@@ -119,7 +117,7 @@ fn only_bad_files_end_the_program() {
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert!(errors.contains("none.json"), "{errors}");
     assert!(
-        errors.contains("None of the files can be opened."),
+        errors.contains(terminal::NO_FILE_OPENED.as_str()),
         "{errors}"
     );
 }
@@ -435,7 +433,7 @@ fn sessions_are_listed() {
         assert_eq!((code, errors.as_str()), (Some(0), ""));
         out
     };
-    assert!(list().starts_with("There are no sessions in "));
+    assert!(list().starts_with(sessions::none_in("").as_str()));
     assert!(!place.folders().sessions.exists());
 
     let sessions = place.folders().sessions;
@@ -460,12 +458,17 @@ fn sessions_are_listed() {
     );
     let out = list();
     let lines: Vec<&str> = out.lines().collect();
-    let start = "first  4 files (a\u{fffd}[2J.json, \u{fffd}b\u{fffd}.json, c, …)  ";
-    assert!(lines[0].starts_with(start), "{out}");
-    assert!(lines[0].ends_with(" days ago"), "{out}");
-    assert!(lines[1].starts_with("second  1 file (e.json)  "), "{out}");
+    let names = "a\u{fffd}[2J.json, \u{fffd}b\u{fffd}.json, c, …";
+    let start = format!("first  {} ({names})  ", sessions::file_count(4));
+    assert!(lines[0].starts_with(&start), "{out}");
+    let days_ago = sessions::days_ago(2);
+    let days_ago = days_ago.as_str().trim_start_matches('2');
+    assert!(lines[0].ends_with(days_ago), "{out}");
+    let second = format!("second  {} (e.json)  ", sessions::file_count(1));
+    assert!(lines[1].starts_with(&second), "{out}");
     assert!(lines[2].starts_with("broken-12345678  "), "{out}");
-    assert!(lines[2].ends_with("  cannot be read"), "{out}");
+    let damaged = format!("  {}", sessions::WORD_DAMAGED);
+    assert!(lines[2].ends_with(&damaged), "{out}");
     assert_eq!(lines.len(), 3);
 }
 
@@ -479,7 +482,8 @@ fn a_busy_session_ends_the_program() {
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert_eq!(errors, sessions::open_elsewhere("a b").as_str());
     let (_, out, _) = Program::start(Place::new(), &["--session-dir", &folder, "--sessions"]).end();
-    assert!(out.ends_with("  open in another bigjson"), "{out}");
+    let elsewhere = format!("  {}", sessions::WORD_ELSEWHERE);
+    assert!(out.ends_with(&elsewhere), "{out}");
     // Its end gives it back.
     let _place = server.stop();
     let program = Program::start(Place::new(), &args);

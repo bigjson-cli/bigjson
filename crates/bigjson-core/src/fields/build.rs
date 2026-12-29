@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use bigjson_text::indexes;
+
 use super::FieldIndexes;
 use super::format::{Draft, What, names};
 use super::part::{Part, Step, lock};
@@ -239,9 +241,7 @@ impl Build {
         {
             self.indexes.remove(field)?;
             return Err(Error::IndexRefused {
-                reason: format!(
-                    "An index on `{field}` would take more than half as much space as the file"
-                ),
+                reason: indexes::too_large_for_file(field),
             });
         }
         Ok(true)

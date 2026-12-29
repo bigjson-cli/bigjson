@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
-use bigjson_text::{Text, saving};
+use bigjson_text::{Text, files, saving};
 
 use super::not_written;
 use crate::error::Error;
@@ -173,15 +173,15 @@ impl<'a> Target<'a> {
             };
             let has_no_name = || fs::canonicalize(path).is_err() || leads_through_the_system(path);
             if there.is_some() && has_no_name() {
-                let reason = "it leads to something that has no name";
+                let reason = files::LEADS_TO_NO_NAME.as_str();
                 let reason = io::Error::new(io::ErrorKind::InvalidInput, reason);
                 return Err(not_written(path, reason));
             }
             if let Some(there) = there.filter(|there| !there.is_file()) {
                 let reason = if there.is_dir() {
-                    io::Error::new(io::ErrorKind::IsADirectory, "it is a folder")
+                    io::Error::new(io::ErrorKind::IsADirectory, files::A_FOLDER.as_str())
                 } else {
-                    io::Error::new(io::ErrorKind::InvalidInput, "it is not a regular file")
+                    io::Error::new(io::ErrorKind::InvalidInput, files::NOT_REGULAR.as_str())
                 };
                 return Err(not_written(path, reason));
             }
@@ -425,7 +425,7 @@ impl<'a> Target<'a> {
 
 /// The error of a new file whose name leads to another one.
 pub(super) fn taken() -> io::Error {
-    io::Error::other("another file took the place of the new one")
+    io::Error::other(files::NEW_FILE_DISPLACED.as_str())
 }
 
 /// The folder in which a file lies.

@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use bigjson_text::files;
 use sha2::{Digest, Sha256};
 
 use crate::error::Error;
@@ -154,7 +155,7 @@ impl SourceFile {
         if !metadata.is_file() {
             return Err(Error::Read(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "it is not a regular file",
+                files::NOT_REGULAR.as_str(),
             )));
         }
         // On Windows the standard library shares the handle for reading,
@@ -485,7 +486,7 @@ fn start_after_mark(probe: &[u8]) -> Result<u64, &'static str> {
     match zeros[..] {
         [a, b, c, d] if [a, b, c, d].iter().filter(|&&zero| zero).count() == 3 => Err("UTF-32"),
         [true, false, true, false] | [false, true, false, true] => Err("UTF-16"),
-        _ if zeros.contains(&true) => Err("not text"),
+        _ if zeros.contains(&true) => Err(files::NOT_TEXT.as_str()),
         _ if probe.starts_with(MARK) => Ok(MARK.len() as u64),
         _ => Ok(0),
     }
