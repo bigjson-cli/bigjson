@@ -460,3 +460,23 @@ fn a_key_that_comes_again_hides_the_one_before() {
         assert_eq!(said.first.len(), 1);
     }
 }
+
+/// Many names in a large object are looked up in another way than a few.
+#[test]
+fn every_name_is_found_in_a_large_object() {
+    for count in [5, 40] {
+        let names: Vec<String> = (0..count).map(|name| format!("k{name}")).collect();
+        let members = names.iter().map(|name| (name.clone(), json!(1)));
+        let record = Value::Object(members.collect()).to_string();
+        for missing in [0, 7, 8, 9, 20] {
+            let mut required = names.clone();
+            required.insert(missing.min(count), "missing".to_owned());
+            let schema = json!({ "required": required, "dependentRequired": { "k1": required } });
+            let schema = Schema::read(&schema.to_string()).expect("a schema");
+            let said = violations(&schema, &record, 100);
+            let kinds = ["missing · required", "missing · dependentRequired"];
+            assert_eq!(said.kinds, kinds, "{count} {missing}");
+            assert_eq!(said.first.len(), 2);
+        }
+    }
+}

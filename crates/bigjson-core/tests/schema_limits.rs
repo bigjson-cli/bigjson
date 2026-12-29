@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Display;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -675,27 +676,31 @@ fn the_table_of_kinds_is_bounded() {
 #[test]
 fn a_kind_has_one_number_for_all_threads() {
     const THREADS: usize = 4;
-    const NAMES: usize = VIOLATION_KINDS_MAX;
-    let table = Arc::new(KindTable::default());
-    let start = Arc::new(Barrier::new(THREADS));
-    let threads: Vec<_> = (0..THREADS)
-        .map(|_| {
-            let (table, start) = (Arc::clone(&table), Arc::clone(&start));
-            thread::spawn(move || -> Vec<u32> {
-                let names = (0..NAMES).map(|name| format!("k{name}"));
-                names
-                    .map(|name| {
-                        start.wait();
-                        table.number(&name)
-                    })
-                    .collect()
-            })
-        })
-        .collect();
-    let expected: Vec<u32> = (1..=u32::try_from(NAMES).unwrap()).collect();
-    for thread in threads {
-        assert_eq!(thread.join().expect("it ends"), expected);
-    }
+    const TABLES: usize = 20;
+    let tables: Vec<KindTable> = (0..TABLES).map(|_| KindTable::default()).collect();
+    let tables = &tables;
+    // Those that sleep at a barrier wake one after another. These stay awake.
+    let arrived = &AtomicUsize::new(0);
+    let ask = || {
+        let mut given = Vec::new();
+        for turn in 0..TABLES * VIOLATION_KINDS_MAX {
+            let name = format!("k{turn}");
+            arrived.fetch_add(1, Ordering::SeqCst);
+            while arrived.load(Ordering::SeqCst) < THREADS * (turn + 1) {
+                thread::yield_now();
+            }
+            given.push(tables[turn / VIOLATION_KINDS_MAX].number(&name));
+        }
+        given
+    };
+    let expected = 1..=u32::try_from(VIOLATION_KINDS_MAX).unwrap();
+    let expected: Vec<u32> = (0..TABLES).flat_map(|_| expected.clone()).collect();
+    thread::scope(|scope| {
+        let threads: Vec<_> = (0..THREADS).map(|_| scope.spawn(ask)).collect();
+        for thread in threads {
+            assert!(thread.join().expect("it ends") == expected);
+        }
+    });
 }
 
 /// Threads that find new names while there is room for a part of them.
