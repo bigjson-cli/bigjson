@@ -96,7 +96,7 @@ describe('reading', () => {
     const query = (count: number) => {
       const names = Array.from({ length: count }, (_, at) => `c${at}: 1`);
       const inner = `in: {${names.slice(0, 5_000).join()}}`;
-      return `$.map(r => r).map(r => ({${inner}, ${names.slice(5_000).join()}})).filter(r => true)`;
+      return `$.map(r => r).map(r => ({${inner}, ${names.slice(5_000).join()}})).filter(true)`;
     };
     expect(columnsOf(parse(query(10_000)))).toHaveLength(10_000);
     const error = { message: queries.tooManyColumns, start: 14, end: 17 };
@@ -631,7 +631,7 @@ describe('running', () => {
     expect(wrong).toEqual([]);
   });
 
-  it.each(['### 4.3', '## 5.', '### 6.3', '## 7.', '### 8.2', '### 9.1'])(
+  it.each(['### 4.3', '## 5.', '### 6.5', '## 7.', '### 8.2', '### 9.1'])(
     'the examples of the reference are given: %s',
     (heading) => {
       const examples = examplesOf(heading);
@@ -725,9 +725,9 @@ describe('running', () => {
   it('only what is looked at takes steps', () => {
     const ones = listOf(4_000, () => 1);
     for (const inner of [
-      'r.find(y => y == 1)',
-      'r.some(y => y == 1)',
-      'r.every(y => y == 2)',
+      'r.find(. == 1)',
+      'r.some(. == 1)',
+      'r.every(. == 2)',
       'r.includes(1)',
     ]) {
       expect(made(`$.map(r => r.map(x => ${inner}).length)`, ones)).toBe('4000\n');
@@ -749,7 +749,7 @@ describe('running', () => {
     const long = ['\uffff', '😀', '😁', '😁a'].map((end) => same + end);
     const texts = ['', 'a', 'ab', ...long, 'b', '\uffff', '😀'];
     const query =
-      '$.map(r => r.map((a, i) => r.every((b, j) => (a < b) == (i < j) && (a <= b) == (i <= j))))';
+      '$.map(r => r.map((a, i) => r.map((b, j) => (a < b) == (i < j) && (a <= b) == (i <= j)).every(.)))';
     expect(made(query, JSON.stringify(texts))).toBe(`${JSON.stringify(texts.map(() => true))}\n`);
   });
 
@@ -770,7 +770,7 @@ describe('running', () => {
     ],
     [
       'characters by their place',
-      '$.map(r => r.split("").map((c, i) => r[i] == c).every(x => x))',
+      '$.map(r => r.split("").map((c, i) => r[i] == c).every(.))',
       `"${'a'.repeat(40_000)}😀"`,
       'true',
     ],
@@ -929,7 +929,7 @@ describe('running', () => {
 
   it('deep records are handed on and compared', () => {
     const deep = '['.repeat(100_000) + ']'.repeat(100_000);
-    const query = '$.filter(r => r.a == r.b).map(r => r.a)';
+    const query = '$.map(r => r.a == r.b ? r.a : 0)';
     expect(made(query, `{"a": ${deep}, "b" : ${deep}}`)).toBe(`${deep}\n`);
   });
 
