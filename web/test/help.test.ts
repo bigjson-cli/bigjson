@@ -38,6 +38,13 @@ const closeAll = () => {
   if (goTo()) press('Escape');
 };
 
+it('the shortcuts dialog says below the keys what surprises in a query', async () => {
+  await openPage({ samples: [orders] });
+  $('show-help').click();
+  const notes = [...(help()?.querySelectorAll('.shortcuts > p') ?? [])].map((note) => note.textContent);
+  expect(notes).toEqual([helpDialog.queryFilterAlone, helpDialog.queryFilterName].map(String));
+});
+
 it('the shortcuts dialog lists what works', async () => {
   await openPage({ samples: [orders] });
   $('show-help').click();

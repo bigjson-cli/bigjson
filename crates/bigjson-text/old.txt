@@ -49,7 +49,6 @@ filter_bar.how_many_elements
 filter_bar.not_applied_lost
 filter_bar.not_removed_lost
 filter_bar.one_element_both
-filter_bar.query_placeholder
 filters.every_element
 filters.false_for_broken
 filters.flag_not_supported
@@ -181,7 +180,6 @@ terminal.cache_not_emptied
 terminal.fault_at
 terminal.help_clear_cache
 terminal.help_from_file
-terminal.help_query
 terminal.joined_to_option
 terminal.left_alone
 terminal.missing_none

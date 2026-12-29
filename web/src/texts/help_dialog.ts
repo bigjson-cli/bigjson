@@ -117,6 +117,12 @@ export const pageUpDown: Text = /* @__PURE__ */ made(`Page up, down`);
 /** help: Previous, next line */
 export const previousNextLine: Text = /* @__PURE__ */ made(`Previous, next line`);
 
+/** help: Write .filter(.) to keep the values that are there: ".filter(Boolean)" looks for a field with the name "Boolean" */
+export const queryFilterAlone: Text = /* @__PURE__ */ made(`Write .filter(.) to keep the values that are there: ".filter(Boolean)" looks for a field with the name "Boolean"`);
+
+/** help: Write .filter(level == "error"): a filter on "r.level" looks for a field with the name "r" */
+export const queryFilterName: Text = /* @__PURE__ */ made(`Write .filter(level == "error"): a filter on "r.level" looks for a field with the name "r"`);
+
 /** label: Shift click */
 export const shiftClick: Text = /* @__PURE__ */ made(`Shift click`);
 

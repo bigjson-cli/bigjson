@@ -97,6 +97,8 @@ function openHelp(canEdit: boolean): void {
           ...keys.map(([key, meaning]) => h('div.shortcut', {}, h('span', {}, meaning), h('kbd', {}, key))),
         ),
       ),
+      h('p', {}, helpDialog.queryFilterAlone),
+      h('p', {}, helpDialog.queryFilterName),
     ),
     actions: [{ label: common.close, primary: true }],
   });
