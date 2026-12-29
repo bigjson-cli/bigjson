@@ -61,7 +61,8 @@ pub(super) struct Function {
 pub(super) struct Node {
     pub(super) expr: Expr,
     pub(super) start: usize,
-    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests ask for it"))]
+    /// Only the tests ask for it.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) end: usize,
 }
 pub(super) enum Expr {
@@ -101,7 +102,8 @@ pub(super) struct Link {
     pub(super) kind: LinkKind,
     /// From its `.`, `?.` or `[`.
     pub(super) start: usize,
-    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests ask for it"))]
+    /// Only the tests ask for it.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) end: usize,
 }
 pub(super) enum LinkKind {
