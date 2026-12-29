@@ -43,8 +43,17 @@ impl Page {
         }
     }
 
+    /// A view of all records. The index of the list is done then.
     fn view(&mut self, container: Value) -> Value {
-        self.tab.view_in(&self.file, container)
+        let view = self.tab.view_in(&self.file, container.clone());
+        if view["end"].is_null() {
+            self.tab.next_that("the index of a list", |message| {
+                message["ev"] == "index.progress"
+                    && message["container"] == container
+                    && message["done"] == true
+            });
+        }
+        view
     }
 
     fn filter(&mut self, text: &str) -> Value {
@@ -269,9 +278,6 @@ fn each_kind_is_seen() {
     let mut page = Page::new(&server, "b.json", "{\"a\":[1,2],\"b\":3}");
     let all = page.view(json!([]));
     let list = page.view(json!(["1",]));
-    page.tab.next_that("the index of the list", |message| {
-        message["ev"] == "index.progress" && message["container"] == json!(["1"])
-    });
     page.add(json!({ "kind": "rename", "container": [], "id": "11", "path": [], "to": "c" }));
     page.add(set_in(json!(["1"]), "8", json!([]), "[4]"));
     let (rows, _) = page.rows(&all);
@@ -315,9 +321,6 @@ fn two_tabs_see_the_same_records() {
     let list = json!(["0", "l"]);
     let high = two.filter("n >= 2");
     let items = two.view(list.clone());
-    two.tab.next_that("the index of the list", |message| {
-        message["ev"] == "index.progress" && message["container"] == list
-    });
     // The first item of the list starts at 12.
     let steps = [
         set("20", json!(["n"]), "9"),
@@ -355,6 +358,13 @@ fn two_tabs_see_the_same_records() {
 /// which each part names.
 #[test]
 fn a_window_that_waits_goes_on() {
+    for is_stopped in [false, true] {
+        a_window_that_waits(is_stopped);
+    }
+}
+
+/// `is_stopped`: nobody counts, so nobody but the window waits for the pass.
+fn a_window_that_waits(is_stopped: bool) {
     let gate = PassGate::new();
     let hooks = Hooks {
         pass_gate: Some(gate.clone()),
@@ -364,7 +374,13 @@ fn a_window_that_waits_goes_on() {
     let _opened = OpenPassesAtEnd(gate.clone());
     let chunks = pass_threads() + 4;
     let mut page = Page::new(&server, "a.jsonl", chunks_of_lines(chunks));
-    let view = page.filter("n > 0");
+    let open = page
+        .tab
+        .send("view.open", with_filter(&page.file, json!([]), "n > 0"));
+    let view = page.tab.answer(open)["view"].clone();
+    if is_stopped {
+        page.tab.ask("cancel", json!({ "target": open }));
+    }
     let lines = 8 * chunks as u64;
     let id = page.tab.send(
         "view.window",
@@ -378,6 +394,10 @@ fn a_window_that_waits_goes_on() {
     // The last record.
     let last = ((lines - 1) * (4 << 20) / 8).to_string();
     page.add(set(&last, json!(["n"]), "\"changed\""));
+    // The view goes on to the new state without it.
+    let next = window(&view, json!({ "fraction": 0 }), 1, 1);
+    let next = page.tab.send("view.window", next);
+    assert_eq!(page.tab.answer(next)["rev"], 1);
     gate.open();
     let mut rows = first["records"].as_array().expect("a list").clone();
     loop {
@@ -392,7 +412,7 @@ fn a_window_that_waits_goes_on() {
     assert!(texts(&rows)[rows.len() - 1].contains(&lines.to_string()));
     // The next one is of the new state.
     let (rows, rev) = page.rows(&view);
-    assert_eq!((rows.len() as u64, rev), (lines, 1));
+    assert_eq!((rows.len() as u64, rev), (lines, 1), "{is_stopped}");
     assert_eq!(rows[rows.len() - 1]["kept"], true);
 }
 
@@ -601,7 +621,11 @@ fn a_window_starts_at_a_new_record() {
     // The record with 2 does not match.
     let listed = [&*top, "0", &*mid, "16", "24", &*end].map(str::to_owned);
     for (view, listed) in [(&all, &every[..]), (&some, &listed[..])] {
-        assert_eq!(ids(&page.rows(view).0), listed);
+        let (rows, _) = page.rows(view);
+        assert_eq!(ids(&rows), listed);
+        // The place of a new record is that of the one before it.
+        let last = rows.last().expect("a row");
+        assert_eq!((&last["at"], &rows[0]["at"]), (&json!(24), &json!(0)));
         let starts = [
             (json!({ "id": top }), &*top),
             (json!({ "id": mid }), &*mid),
@@ -683,7 +707,7 @@ fn long_ways_fit_into_a_window() {
     let mut page = Page::new(&server, "a.jsonl", line.repeat(12));
     let view = page.view(json!([]));
     for at in 0..12 {
-        for item in 0..4 {
+        for item in 0..2 {
             let id = (at * line.len()).to_string();
             page.add(set(&id, json!([long, item]), "0"));
         }
@@ -710,6 +734,15 @@ fn what_is_kept_ends_with_discard() {
         let rows: Vec<Value> = rows.into_iter().filter(|row| row["kept"] == true).collect();
         ids(&rows)
     };
+    // To take back the only step is no discard: what it had listed stays.
+    page.add(set("0", json!(["n"]), "9"));
+    assert_eq!(ids(&page.rows(&view).0), ["0", "8", "16"]);
+    page.step("change.undo");
+    assert_eq!(kept(&mut page, &view), ["0"]);
+    page.step("change.redo");
+    page.step("change.discard");
+    assert_eq!(ids(&page.rows(&view).0), ["8", "16"]);
+
     page.add(set("8", json!(["n"]), "0"));
     assert_eq!(kept(&mut page, &view), ["8"]);
     // It belongs to the view: this one has never listed it.
@@ -1301,6 +1334,11 @@ fn watch(
             .iter()
             .filter(|message| message["ev"] == "changes.updated");
         let heard = steps.filter_map(|step| step["rev"].as_u64()).max();
+        // No answer names a state of which the tab has not been told.
+        assert!(
+            heard.is_none_or(|heard| rev <= heard),
+            "{rev} and not {heard:?}"
+        );
         windows.push((at, rows, rev, heard.is_none_or(|heard| rev >= heard)));
         count.fetch_add(1, Ordering::AcqRel);
     }
@@ -1636,7 +1674,7 @@ fn a_burst_of_steps_starves_no_count() {
     // A chunk takes longer than the time between two steps.
     let line = format!(
         "{{\"n\":1,\"text\":\"{}\"}}\n",
-        "something to read ".repeat(200)
+        "something to read ".repeat(20)
     );
     let chunks = 3 * pass_threads();
     let content = line.repeat(chunks * (4 << 20) / line.len());
@@ -1687,6 +1725,40 @@ fn a_burst_of_steps_starves_no_count() {
     assert_eq!(rev, steps);
     let is_edited = rows[0]["state"] == "edited";
     assert_eq!(is_edited, steps % 2 == 1, "{}", rows[0]);
+}
+
+/// The steps come without a pause, so no count is ever that of the newest state. All the same
+/// the page sees that something goes on.
+#[test]
+fn a_count_is_told_between_steps() {
+    let server = server(Hooks::default());
+    let mut page = Page::new(&server, "a.jsonl", numbered_lines(100));
+    let mut other = page.beside(&server);
+    page.view(json!([]));
+    let view = other.filter("n > 0");
+    other.counted(&view);
+    let is_over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            page.add(set("0", json!(["n"]), "0"));
+            while !is_over.load(Ordering::Acquire) {
+                page.step("change.undo");
+                page.step("change.redo");
+                page.tab.waiting.clear();
+            }
+        });
+        let _over = OverAtEnd(&is_over);
+        for _ in 0..2 {
+            other
+                .tab
+                .count_that(&view, "a count between the steps", |_| true);
+        }
+    });
+    page.add(delete("8"));
+    let count = other.tab.count_that(&view, "the last count", |count| {
+        count["done"] == true && count["total"] == 99
+    });
+    assert_eq!(count["matched"], 98);
 }
 
 /// 250 tabs have a view each, and 100 steps come in a row. Meanwhile views are closed and

@@ -29,7 +29,7 @@ use tokio::time::{Instant, sleep_until};
 use super::{Filter, Held, Shown, view_count};
 use crate::failure::Failure;
 use crate::files::pending::PendingNow;
-use crate::files::{File, Files, Moment, Track, View, between, lock, not_open};
+use crate::files::{Between, File, Files, Moment, Track, View, between, lock, not_open};
 use crate::protocol::{ViewCount, ViewId};
 
 /// The least time between two passes of a view that is still counting.
@@ -102,6 +102,8 @@ pub(super) fn news_to(sender: &Arc<watch::Sender<()>>) -> (News, Arc<AtomicBool>
 struct Pace {
     last: Option<Instant>,
     gap: Duration,
+    /// How much was counted then.
+    share: f64,
 }
 
 impl Default for Pace {
@@ -109,6 +111,7 @@ impl Default for Pace {
         Self {
             last: None,
             gap: GAP,
+            share: 0.0,
         }
     }
 }
@@ -120,9 +123,11 @@ impl Pace {
         due.filter(|due| *due > now)
     }
 
-    fn went_on(&mut self, has_got_on: bool, now: Instant) {
-        self.gap = if has_got_on {
-            (self.gap / 2).max(GAP)
+    /// What differs after a step is looked at quickly. That is not what the pass is there for:
+    /// it gets on when more of the file is counted.
+    fn went_on(&mut self, share: f64, now: Instant) {
+        self.gap = if share > self.share {
+            (self.gap * 3 / 4).max(GAP)
         } else if self.last.is_some_and(|last| now < last + 2 * self.gap) {
             (self.gap * 2).min(GAP_MAX)
         } else {
@@ -130,6 +135,7 @@ impl Pace {
             GAP
         };
         self.last = Some(now);
+        self.share = share;
     }
 }
 
@@ -184,7 +190,7 @@ impl Stops {
             {
                 return (Way::Later(due), Passed::new());
             }
-            self.pace.went_on(how.has_got_on, how.time);
+            self.pace.went_on(how.share, how.time);
             // The state at which it begins anew is not always the newest one.
             let discarded = self.discarded.take();
             for (now, is_settled) in discarded
@@ -232,8 +238,8 @@ type Passed = BTreeMap<u64, Stop>;
 /// What a view says of itself when it wants to go on.
 struct How {
     is_done: bool,
-    /// Its pass has got something done.
-    has_got_on: bool,
+    /// The part of the container that is counted, also where a step has to be looked at yet.
+    share: f64,
     is_urgent: bool,
     time: Instant,
 }
@@ -358,18 +364,21 @@ impl Filter {
             self.go_to(files, track, &stop)?;
         }
         loop {
-            let (pass, rev, has_got_on) = {
+            let (pass, rev) = {
                 let at = lock(&self.at);
                 let at = at.as_ref().ok_or_else(|| not_open("list"))?;
                 if at.moment.overlay.is_none() {
                     return Ok(Reached::Newest);
                 }
-                let has_got_on = at.has_news.load(Ordering::Acquire);
-                (Arc::clone(&at.held.pass), at.moment.rev, has_got_on)
+                (Arc::clone(&at.held.pass), at.moment.rev)
             };
+            let count = pass.count();
             let how = How {
-                is_done: pass.count().done,
-                has_got_on,
+                is_done: count.done,
+                share: count.total.map_or(count.share, |total| {
+                    // A share leaves out what is not looked at yet, and this does not.
+                    count.checked as f64 / total.max(1) as f64
+                }),
                 is_urgent,
                 time: Instant::now(),
             };
@@ -410,7 +419,11 @@ impl Filter {
         let (news, has_news) = news_to(&sender);
         let differs = between(track, &before, &stop.now.overlay);
         let laid = Arc::clone(&moment.laid);
-        let next = pass.after_change(laid, differs, moment.rev, stop.is_settled, news);
+        let step = Arc::<Between>::clone(&differs);
+        let next = pass.after_change(laid, step, moment.rev, stop.is_settled, news);
+        if Arc::strong_count(&differs) > 1 {
+            differs.let_go_of_moments();
+        }
         let next = Arc::new(next);
         let old = {
             let mut at = lock(&self.at);
@@ -564,7 +577,7 @@ mod tests {
     fn how(is_done: bool) -> How {
         How {
             is_done,
-            has_got_on: false,
+            share: 0.0,
             is_urgent: false,
             time: Instant::now(),
         }
@@ -624,25 +637,28 @@ mod tests {
         let mut pace = Pace::default();
         assert_eq!(pace.due(false, begun), None);
         let mut now = begun;
-        pace.went_on(false, now);
+        pace.went_on(0.0, now);
         let mut last = Duration::ZERO;
         for _ in 0..20 {
             assert_eq!(pace.due(true, now), None, "it is done, so nothing is lost");
             let due = pace.due(false, now).expect("it has to wait");
-            assert!(due - now >= last.min(GAP_MAX) && due - now <= GAP_MAX);
+            assert!(due - now >= last && due - now <= GAP_MAX);
             last = due - now;
             now = due;
             assert_eq!(pace.due(false, now), None);
-            pace.went_on(false, now);
+            pace.went_on(0.0, now);
         }
         assert_eq!(last, GAP_MAX);
-        // Something was done in it, so it need not be longer.
+        // More was counted in it, so it need not be longer.
         now += GAP_MAX;
-        pace.went_on(true, now);
-        assert_eq!(pace.due(false, now), Some(now + GAP_MAX / 2));
+        pace.went_on(0.1, now);
+        assert_eq!(pace.due(false, now), Some(now + GAP_MAX * 3 / 4));
+        now += GAP_MAX;
+        pace.went_on(0.1, now);
+        assert_eq!(pace.due(false, now), Some(now + GAP_MAX));
         // Whoever makes a step now and then holds nothing up.
         now += 3 * GAP_MAX;
-        pace.went_on(false, now);
+        pace.went_on(0.1, now);
         assert_eq!(pace.due(false, now), Some(now + GAP));
     }
 }

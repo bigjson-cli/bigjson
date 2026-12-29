@@ -43,7 +43,7 @@ mod watch;
 pub(crate) use hub::{Ended, Hub, View};
 #[allow(unused_imports, reason = "the threads of an export with a query")]
 pub(crate) use passes::threads;
-pub(crate) use passes::{InUse, Moment, PassThreads, between};
+pub(crate) use passes::{Between, InUse, Moment, PassThreads, between};
 pub(crate) use restore::{Added, Moved, no_handles};
 pub(crate) use switch::Histories;
 pub(crate) use track::{Track, Waiter, is_walking};

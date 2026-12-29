@@ -72,10 +72,10 @@ impl Moment {
     }
 }
 
-/// What differs between two moments of a container. It is worked out by the first thread that
-/// asks: after a large step that takes a while, and most views find a pass for the new moment
-/// and need nothing of it. The two moments go then.
-struct Between(Mutex<Found>);
+/// What differs between two moments of a container. It is worked out when the pass of a view
+/// needs it: after a large step that takes a while, and most views find a pass for the new
+/// moment that another one has got.
+pub(crate) struct Between(Mutex<Found>);
 
 enum Found {
     NotYet {
@@ -86,20 +86,31 @@ enum Found {
     This(Arc<dyn Differs>),
 }
 
+impl Between {
+    /// To be called when a pass has taken it: that can keep it for as long as a chunk is not
+    /// tested, which is for ever when nobody counts any more. So the two moments must not stay
+    /// with it. Reads nothing.
+    pub(crate) fn let_go_of_moments(&self) {
+        let _ = self.found();
+    }
+
+    fn found(&self) -> Arc<dyn Differs> {
+        let mut found = lock(&self.0);
+        let differs = match &*found {
+            Found::This(differs) => return Arc::clone(differs),
+            Found::NotYet { before, now, place } => now.differs_from(before, place),
+        };
+        let moments = std::mem::replace(&mut *found, Found::This(Arc::clone(&differs)));
+        drop(found);
+        // They can hold much.
+        drop(moments);
+        differs
+    }
+}
+
 impl Differs for Between {
     fn in_chunk(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Vec<u64>>>, Error> {
-        let differs = {
-            let mut found = lock(&self.0);
-            if let Found::NotYet { before, now, place } = &*found {
-                // It reads nothing.
-                *found = Found::This(now.differs_from(before, place));
-            }
-            let Found::This(differs) = &*found else {
-                return Err(Error::Fault);
-            };
-            Arc::clone(differs)
-        };
-        differs.in_chunk(chunk, cancel)
+        self.found().in_chunk(chunk, cancel)
     }
 }
 
@@ -108,7 +119,7 @@ pub(crate) fn between(
     track: &Arc<Track>,
     before: &Arc<Overlay>,
     now: &Arc<Overlay>,
-) -> Arc<dyn Differs> {
+) -> Arc<Between> {
     Arc::new(Between(Mutex::new(Found::NotYet {
         before: Arc::clone(before),
         now: Arc::clone(now),

@@ -136,6 +136,17 @@ fn an_export_goes_on_over_a_save() {
             "count": 9, "inclusive": true });
         let window = page.send("view.window", window).await;
         assert_eq!(page.answer(window).await["end"], "pending");
+        // Both have their records and write, as far as they come.
+        let unfinished = || {
+            let names = std::fs::read_dir(folder.path()).expect("the folder");
+            let names = names.map(|entry| entry.expect("an entry").file_name());
+            let is_unfinished = |name: &std::ffi::OsString| {
+                let name = name.to_string_lossy();
+                name.starts_with('.') && name.ends_with(".tmp")
+            };
+            names.filter(is_unfinished).count()
+        };
+        wait_until("the exports", || unfinished() == 2).await;
         wait_until("the pass", || gate.waiting() > 0).await;
 
         let old = save(&app, &path, "{\"n\":1000}\n");
