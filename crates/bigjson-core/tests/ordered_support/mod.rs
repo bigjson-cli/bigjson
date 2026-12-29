@@ -1,5 +1,8 @@
 //! Containers with small chunks, makers and gates, for the tests of the ordered export.
 
+#[allow(dead_code, reason = "not every test has changes")]
+pub mod rows;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::ops::Range;

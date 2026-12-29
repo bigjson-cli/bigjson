@@ -2,23 +2,42 @@
 
 use std::borrow::Cow;
 
+use super::now::{is_left_out, look, text_of_new};
 use super::{First, Made, Maker, Matching, Preview};
 use crate::cancel::Cancel;
-use crate::container::{Container, Record};
+use crate::container::Container;
 use crate::error::Error;
 use crate::limits::{TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::overlay::Laid;
 use crate::pass::{Candidate, read_record};
+use crate::rows::{Row, RowOf, RowsInOrder};
 use crate::scan::decode_string;
 use crate::source::ReadAt;
+use crate::span::Span;
 use crate::table::Frame;
 
 /// Stands at the end of a text that was cut.
 const CUT: &str = "…";
 
-/// Makes a preview. See [`first_outputs`](super::first_outputs).
-pub(super) fn first_outputs(
-    container: &dyn Container,
-    matches: &mut dyn Matching,
+/// Records of the file as rows without changes.
+pub(super) struct OfFile<'a>(pub &'a mut dyn Matching);
+
+impl RowsInOrder for OfFile<'_> {
+    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Row>>, Error> {
+        let as_row = |record| Row {
+            of: RowOf::File(record),
+            mark: None,
+            is_kept: false,
+        };
+        let records = self.0.next(cancel)?;
+        Ok(records.map(|records| records.into_iter().map(as_row).collect()))
+    }
+}
+
+/// Makes a preview. See [`first_of_rows`](super::first_of_rows).
+pub(super) fn first_of_rows(
+    (container, laid): (&dyn Container, &dyn Laid),
+    rows: &mut dyn RowsInOrder,
     maker: &dyn Maker,
     frame: &Frame,
     most: First,
@@ -40,13 +59,13 @@ pub(super) fn first_outputs(
     };
     let mut reader = Reader::default();
     'all: while preview.looked < most.records && !shown.is_full() {
-        let Some(records) = matches.next(cancel)? else {
+        let Some(rows) = rows.next(cancel)? else {
             preview.is_all = true;
             break;
         };
         // Asked for each time: the file can have grown.
         let bytes = container.bytes();
-        for record in records {
+        for row in rows.iter().filter(|row| !is_left_out(row)) {
             if preview.looked == most.records || shown.is_full() {
                 break 'all;
             }
@@ -55,7 +74,8 @@ pub(super) fn first_outputs(
             }
             preview.looked += 1;
             let mut out = Vec::new();
-            match reader.make(&*bytes, &record, maker, most.bytes, &mut out, cancel)? {
+            let from = (&*bytes, laid);
+            match reader.make(from, row, maker, most.bytes, &mut out, cancel)? {
                 Made::Outputs(0) => {}
                 Made::Outputs(count) => shown.add(&out, count, frame)?,
                 Made::Broken => preview.skipped += 1,
@@ -79,47 +99,66 @@ pub(super) fn first_outputs(
 #[derive(Default)]
 struct Reader {
     text: Vec<u8>,
-    key: Vec<u8>,
+    name: Vec<u8>,
 }
 
 impl Reader {
     fn make(
         &mut self,
-        bytes: &dyn ReadAt,
-        record: &Record,
+        (bytes, laid): (&dyn ReadAt, &dyn Laid),
+        row: &Row,
         maker: &dyn Maker,
         most: u64,
         out: &mut Vec<u8>,
         cancel: &Cancel,
     ) -> Result<Made, Error> {
-        // Whoever finds a record that matches has seen its end.
-        let span = record.text().ok_or(Error::Fault)?;
+        let (now, can_be_read) = match &row.of {
+            RowOf::File(record) if row.mark.is_some() => look(laid, record, cancel)?,
+            _ => (None, true),
+        };
+        let of_new;
+        let (source, text): (&dyn ReadAt, Span) = match (&row.of, &now) {
+            (RowOf::New(new), _) => {
+                of_new = text_of_new(new);
+                (&of_new, Span::new(0, of_new.size()))
+            }
+            (RowOf::File(_), Some(now)) => (&now.text, Span::new(0, now.text.size())),
+            // Whoever finds a record that matches has seen its end.
+            (RowOf::File(record), None) => (bytes, record.text().ok_or(Error::Fault)?),
+        };
+        let (number, name) = match &row.of {
+            RowOf::New(_) => (None, None),
+            RowOf::File(record) => (record.number.exact(), record.key),
+        };
+        let new_name = now.as_ref().and_then(|now| now.key.as_deref());
+        let name = name.filter(|_| new_name.is_none());
         // As in a walk: such a member is not read, and its name neither.
-        let has_short_key = record
-            .key
-            .is_none_or(|key| key.len() <= TESTED_ALONE_ABOVE_BYTES);
-        let is_read = span.len() <= TESTED_RECORD_MAX_BYTES && has_short_key;
-        if is_read {
-            read_record(bytes, span, &mut self.text, cancel)?;
-        }
-        let key = match record.key.filter(|_| has_short_key) {
-            Some(key) => {
-                read_record(bytes, key, &mut self.key, cancel)?;
-                Some(decode_string(&self.key))
+        let has_short_name = name.is_none_or(|name| name.len() <= TESTED_ALONE_ABOVE_BYTES);
+        let name = match name.filter(|_| has_short_name) {
+            Some(name) => {
+                read_record(bytes, name, &mut self.name, cancel)?;
+                Some(decode_string(&self.name))
             }
             None => None,
         };
         let candidate = Candidate {
-            text: is_read.then_some(&self.text),
-            bytes: span.len(),
-            number: record.number.exact(),
-            key: key.as_deref(),
+            text: None,
+            bytes: text.len(),
+            number,
+            key: new_name.or(name.as_deref()),
         };
-        if is_read {
-            maker.make(&candidate, out, cancel)
-        } else {
-            maker.make_beginning(&candidate, (bytes, span), most, out, cancel)
+        if !can_be_read {
+            return maker.make(&candidate, out, cancel);
         }
+        if text.len() > TESTED_RECORD_MAX_BYTES || !has_short_name {
+            return maker.make_beginning(&candidate, (source, text), most, out, cancel);
+        }
+        read_record(source, text, &mut self.text, cancel)?;
+        let candidate = Candidate {
+            text: Some(&self.text),
+            ..candidate
+        };
+        maker.make(&candidate, out, cancel)
     }
 }
 

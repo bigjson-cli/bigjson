@@ -1,5 +1,6 @@
 //! Writes records one after the other, as lines or as a JSON array.
 
+use super::ordered::now;
 use super::sink::Sink;
 use super::{Exported, Matching, Output, Told};
 use crate::cancel::Cancel;
@@ -7,6 +8,8 @@ use crate::container::Container;
 use crate::error::Error;
 use crate::kind::FileKind;
 use crate::limits::{KIB, MIB};
+use crate::overlay::Laid;
+use crate::rows::{RowOf, RowsInOrder};
 use crate::scan::machine::{Machine, PIECE_MIN_BYTES, Step};
 use crate::scan::validate;
 use crate::source::ReadAt;
@@ -29,14 +32,7 @@ pub(super) fn write(
     told: &mut Told<'_>,
     cancel: &Cancel,
 ) -> Result<(Exported, u64), Error> {
-    let mut writer = Writer {
-        format,
-        out,
-        done: Exported {
-            records: 0,
-            skipped: 0,
-        },
-    };
+    let mut writer = Writer::new(format, out);
     loop {
         // It can take long to find the next ones.
         writer.out.hand_on()?;
@@ -51,33 +47,55 @@ pub(super) fn write(
             // Whoever finds a record that matches has seen its end.
             .map(|record| record.text().ok_or(Error::Fault))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut rest = &texts[..];
-        while !rest.is_empty() {
+        writer.of_file(&*bytes, &texts, told, cancel)?;
+    }
+    writer.finish(told, cancel)
+}
+
+/// [`write`] for records as they look now.
+pub(super) fn write_rows(
+    (container, laid): (&dyn Container, &dyn Laid),
+    rows: &mut dyn RowsInOrder,
+    format: FileKind,
+    out: Sink<'_, impl Output>,
+    told: &mut Told<'_>,
+    cancel: &Cancel,
+) -> Result<(Exported, u64), Error> {
+    let mut writer = Writer::new(format, out);
+    // Those of the file that wait for the next one with changes, to be read together.
+    let mut texts = Vec::new();
+    loop {
+        writer.out.hand_on()?;
+        let Some(rows) = rows.next(cancel)? else {
+            break;
+        };
+        let bytes = container.bytes();
+        for row in rows.iter().filter(|row| !now::is_left_out(row)) {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            let (together, others) = rest.split_at(read_together(rest));
-            rest = others;
-            let around = Span::new(together[0].start, together[together.len() - 1].end);
-            if around.len() > PIECE_BYTES {
-                writer.large(&*bytes, around, cancel)?;
-                told.at(around.end);
-                continue;
+            let text = now::text_of(row, laid, cancel)?;
+            let in_file = match &row.of {
+                RowOf::File(record) => Some(record.text().ok_or(Error::Fault)?),
+                RowOf::New(_) => None,
+            };
+            match (text, in_file) {
+                (None, Some(in_file)) => texts.push(in_file),
+                (None, None) => return Err(Error::Fault),
+                (Some(text), in_file) => {
+                    writer.of_file(&*bytes, &texts, told, cancel)?;
+                    texts.clear();
+                    writer.one(&text, Span::new(0, text.size()), cancel)?;
+                    if let Some(in_file) = in_file {
+                        told.at(in_file.end);
+                    }
+                }
             }
-            let mut read = bytes.read_span(around)?;
-            for text in together {
-                let place = Span::new(text.start - around.start, text.end - around.start);
-                writer.small(&mut read[place.range()])?;
-            }
-            told.at(around.end);
         }
+        writer.of_file(&*bytes, &texts, told, cancel)?;
+        texts.clear();
     }
-    let done = writer.finish(cancel)?;
-    told.all();
-    if cancel.is_cancelled() {
-        return Err(Error::Cancelled);
-    }
-    Ok(done)
+    writer.finish(told, cancel)
 }
 
 /// How many of the first records are read at once. At least one.
@@ -98,7 +116,59 @@ struct Writer<'a, W: Output> {
     done: Exported,
 }
 
-impl<W: Output> Writer<'_, W> {
+impl<'a, W: Output> Writer<'a, W> {
+    fn new(format: FileKind, out: Sink<'a, W>) -> Self {
+        Self {
+            format,
+            out,
+            done: Exported {
+                records: 0,
+                skipped: 0,
+            },
+        }
+    }
+
+    /// Writes records as they are in the file. Those that lie near each other are read
+    /// together.
+    fn of_file(
+        &mut self,
+        bytes: &dyn ReadAt,
+        texts: &[Span],
+        told: &mut Told<'_>,
+        cancel: &Cancel,
+    ) -> Result<(), Error> {
+        let mut rest = texts;
+        while !rest.is_empty() {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let (together, others) = rest.split_at(read_together(rest));
+            rest = others;
+            let around = Span::new(together[0].start, together[together.len() - 1].end);
+            if around.len() > PIECE_BYTES {
+                self.large(bytes, around, cancel)?;
+                told.at(around.end);
+                continue;
+            }
+            let mut read = bytes.read_span(around)?;
+            for text in together {
+                let place = Span::new(text.start - around.start, text.end - around.start);
+                self.small(&mut read[place.range()])?;
+            }
+            told.at(around.end);
+        }
+        Ok(())
+    }
+
+    /// Writes one record, of any size.
+    fn one(&mut self, bytes: &dyn ReadAt, text: Span, cancel: &Cancel) -> Result<(), Error> {
+        if text.len() > PIECE_BYTES {
+            self.large(bytes, text, cancel)
+        } else {
+            self.small(&mut bytes.read_span(text)?)
+        }
+    }
+
     /// Writes a record that is in memory.
     fn small(&mut self, text: &mut [u8]) -> Result<(), Error> {
         if self.format == FileKind::Json && validate(text).is_err() {
@@ -171,12 +241,17 @@ impl<W: Output> Writer<'_, W> {
         self.out.write(text)
     }
 
-    fn finish(mut self, cancel: &Cancel) -> Result<(Exported, u64), Error> {
+    fn finish(mut self, told: &mut Told<'_>, cancel: &Cancel) -> Result<(Exported, u64), Error> {
         if self.format == FileKind::Json {
             let is_empty = self.done.records == 0;
             self.out.write(if is_empty { b"[]\n" } else { b"\n]\n" })?;
         }
-        Ok((self.done, self.out.finish(cancel)?))
+        let size = self.out.finish(cancel)?;
+        told.all();
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        Ok((self.done, size))
     }
 }
 

@@ -4,15 +4,24 @@
 use std::sync::Mutex;
 
 use super::desk::{Desk, Done, PIECE_BYTES, Piece};
+use super::now::{Changed, Here, look};
 use super::{Choice, Made, Maker};
-use crate::container::{Chunk, Container, LongRecords, Record, Walk, Walked};
+use crate::container::{
+    Chunk, Container, Direction, End, LongRecords, Place, Query, Record, Walk, Walked,
+};
 use crate::error::Error;
 use crate::kind::ContainerKind;
-use crate::limits::{CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{
+    CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, MIB, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
+};
+use crate::overlay::Inserted;
 use crate::pass::{
     Answered, Candidate, Filtered, PICKED_MAX, RecordTest, TestedChunk, guarded, has_bit, ones,
-    read_into,
+    read_into, read_record,
 };
+use crate::record::RecordNumber;
+use crate::scan::decode_string;
+use crate::source::ReadAt;
 use crate::span::Span;
 use crate::truth::Truth;
 
@@ -28,6 +37,18 @@ const _: () = assert!(CHUNK_BYTES <= MAY_BE_LONG_BYTES);
 /// What an allocation may have beyond the outputs in it when they are handed over: only
 /// their length is counted.
 const SPARE_BYTES: usize = PIECE_BYTES / 4;
+
+/// A changed record above this size, with its name, is made when the walk is over: the walk
+/// can have a place as long as it shows this one, and whoever has a place must not ask for
+/// another.
+const LATER_ABOVE_BYTES: u64 = LONG_RECORD_ABOVE_BYTES / 2;
+
+/// A thread reads a text up to this size that no walk shows into memory of its own, and a
+/// longer one into that of a place. So the memory does not grow with the threads.
+const OWN_MEMORY_BYTES: u64 = MIB;
+
+/// How many records are asked for at once behind a walk that was given up.
+const RECORDS_AT_ONCE: usize = 1_024;
 
 /// What all threads of an export work with.
 pub(super) struct Work<'a> {
@@ -75,7 +96,8 @@ enum Asked {
 }
 
 /// What a thread has in its hands of a chunk.
-struct Hand {
+struct Hand<'a> {
+    /// Its place in the order of the outputs.
     chunk: u64,
     out: Vec<u8>,
     /// Where the last record ends that was looked at.
@@ -83,14 +105,68 @@ struct Hand {
     done: Done,
     /// There is no room for more.
     is_full: bool,
+    /// Its new records that are not made yet, in their order.
+    new: &'a [Inserted],
 }
 
+impl<'a> Hand<'a> {
+    fn new(chunk: u64, reached: u64, new: &'a [Inserted]) -> Self {
+        Self {
+            chunk,
+            out: Vec::new(),
+            reached,
+            done: Done::default(),
+            is_full: false,
+            new,
+        }
+    }
+
+    /// The next new record that stands before a record of the file.
+    fn next_new(&mut self, before: u64) -> Option<&'a Inserted> {
+        let (new, rest) = self.new.split_first()?;
+        if new.after.is_some_and(|after| after >= before) {
+            return None;
+        }
+        self.new = rest;
+        Some(new)
+    }
+}
+
+/// Why a walk was given up.
+enum Stopped {
+    /// It showed a long record, and there was no room for its outputs.
+    Before(u32),
+    /// It showed a changed record that is made without it, and what is to be done with it.
+    At(Record, u32, Asked),
+}
+
+/// What is known of a record that is to be made.
+#[derive(Clone, Copy)]
+enum Given<'a> {
+    /// A walk shows it, as it is in the file.
+    Shown {
+        key: Option<&'a str>,
+        text: Option<&'a [u8]>,
+    },
+    /// Only its place is known.
+    Place,
+}
+
+/// Asked for each record of a chunk that is not marked deleted, in the order of the file.
+type Ask<'a> = dyn FnMut(u32, &Record) -> Result<Asked, Error> + 'a;
+
 impl Work<'_> {
-    /// Makes the outputs of chunks until none is left, or until the export ends.
+    /// [`run_over`](Self::run_over) without changes.
+    #[cfg(test)]
     pub(super) fn run(&self) {
+        self.run_over(None);
+    }
+
+    /// Makes the outputs of chunks until none is left, or until the export ends.
+    pub(super) fn run_over(&self, changed: Option<&Changed<'_>>) {
         let _awake = self.long.stay_awake();
         loop {
-            match guarded(|| self.next_chunk()) {
+            match guarded(|| self.next_chunk(changed)) {
                 Some(Ok(true)) => {}
                 Some(Ok(false)) => return,
                 Some(Err(error)) => {
@@ -109,33 +185,47 @@ impl Work<'_> {
     }
 
     /// `false`: there was none left.
-    fn next_chunk(&self) -> Result<bool, Error> {
-        let Some(index) = self.wait(|| self.desk.take())? else {
+    fn next_chunk(&self, changed: Option<&Changed<'_>>) -> Result<bool, Error> {
+        let Some(place) = self.wait(|| self.desk.take())? else {
             return Ok(false);
+        };
+        // The new records before all others are a chunk that belongs to no bytes. A list
+        // without a record has no other one.
+        let first = changed.map_or(&[][..], Changed::first);
+        let Some(index) = place.checked_sub(u64::from(!first.is_empty())) else {
+            let mut hand = Hand::new(place, 0, first);
+            self.make_new_ones(u64::MAX, &mut hand)?;
+            self.hand_over(&mut hand, true);
+            self.desk.finish(place, hand.done);
+            return Ok(true);
         };
         let Some(chunk) = self.wait_for(index)? else {
-            self.desk.end_at(index);
+            self.desk.end_at(place);
             return Ok(false);
         };
-        let mut hand = Hand {
-            chunk: index,
-            out: Vec::new(),
-            reached: chunk.span.start,
-            done: Done::default(),
-            is_full: false,
-        };
+        // This can read the chunk, so nothing is in the hands of this thread.
+        let here = changed.map(|changed| changed.in_chunk(&chunk, self.desk.stop()));
+        let here = here.transpose()?;
+        let here = here.as_ref();
+        let new = here.map_or(&[][..], |here| here.new);
+        let mut hand = Hand::new(place, chunk.span.start, new);
         // Asked before anything is known of the records: a record that ends behind this
         // has gone on since.
         let end = self.container.extent().span.end;
-        let wanted = self.wanted(&chunk)?;
+        let wanted = self.wanted(&chunk, here)?;
         hand.done.records = match wanted {
-            Wanted::These(these) => self.make_these(&chunk, &these, end, &mut hand)?,
-            Wanted::All => self.make_walked(&chunk, &mut |_, _| Ok(Asked::Make), &mut hand)?,
-            Wanted::Tested => self.make_walked(&chunk, &mut |_, _| Ok(Asked::Test), &mut hand)?,
+            Wanted::These(these) => self.make_these(&chunk, here, &these, end, &mut hand)?,
+            Wanted::All => {
+                self.make_walked(&chunk, here, &mut |_, _| Ok(Asked::Make), &mut hand)?
+            }
+            Wanted::Tested => {
+                self.make_walked(&chunk, here, &mut |_, _| Ok(Asked::Test), &mut hand)?
+            }
         };
+        self.make_new_ones(u64::MAX, &mut hand)?;
         hand.done.reached = chunk.span.end;
         self.hand_over(&mut hand, true);
-        self.desk.finish(index, hand.done);
+        self.desk.finish(place, hand.done);
         Ok(true)
     }
 
@@ -189,7 +279,7 @@ impl Work<'_> {
         }
     }
 
-    fn wanted(&self, chunk: &Chunk) -> Result<Wanted, Error> {
+    fn wanted(&self, chunk: &Chunk, here: Option<&Here<'_>>) -> Result<Wanted, Error> {
         let Choice::Matching { test, known } = self.choice else {
             return Ok(Wanted::All);
         };
@@ -210,7 +300,10 @@ impl Work<'_> {
             return Err(Error::Fault);
         }
         let both = answered.matches.iter().zip(&answered.open);
-        let either: Vec<u64> = both.map(|(matches, open)| matches | open).collect();
+        let mut either: Vec<u64> = both.map(|(matches, open)| matches | open).collect();
+        if let Some(here) = here {
+            either = here.with_touched(either, answered.records);
+        }
         Ok(Wanted::These(These {
             records: answered.records,
             positions: ones(&either).collect(),
@@ -223,9 +316,10 @@ impl Work<'_> {
     fn make_these(
         &self,
         chunk: &Chunk,
+        here: Option<&Here<'_>>,
         these: &These,
         end: u64,
-        hand: &mut Hand,
+        hand: &mut Hand<'_>,
     ) -> Result<u32, Error> {
         if these.positions.is_empty() {
             return Ok(these.records);
@@ -233,19 +327,20 @@ impl Work<'_> {
         // The name of a member lies outside of its text, so an object is walked.
         let is_picked = these.positions.len() <= PICKED_MAX as usize
             && self.container.kind() == ContainerKind::List;
-        if is_picked && self.make_picked(chunk, these, end, hand)? {
+        if is_picked && self.make_picked(chunk, here, these, end, hand)? {
             return Ok(these.records);
         }
         let mut positions = these.positions.iter().copied().peekable();
         let records = self.make_walked(
             chunk,
+            here,
             &mut |position, record| {
                 while positions.next_if(|&wanted| wanted < position).is_some() {}
                 // It stays there: a walk that begins anew asks for the same one again.
                 if positions.peek() != Some(&position) {
                     return Ok(Asked::Skip);
                 }
-                self.ask(these, position, record, end)
+                self.ask(here, these, position, record, end)
             },
             hand,
         )?;
@@ -261,11 +356,20 @@ impl Work<'_> {
 
     /// Whether one of these records must be tested. `end` as in
     /// [`make_these`](Self::make_these).
-    fn ask(&self, these: &These, position: u32, record: &Record, end: u64) -> Result<Asked, Error> {
+    fn ask(
+        &self,
+        here: Option<&Here<'_>>,
+        these: &These,
+        position: u32,
+        record: &Record,
+        end: u64,
+    ) -> Result<Asked, Error> {
         let mut is_open = false;
         if let Some(answered) = &these.answered {
             answered.check_start(position, record.start)?;
-            is_open = has_bit(&answered.open, position);
+            // The answer is about the text in the file.
+            is_open = has_bit(&answered.open, position)
+                || here.is_some_and(|here| here.is_touched(position));
         }
         // The last line had no line end when it was tested. It has gone on since, or a
         // `\r` at its end belongs to its line end now.
@@ -283,9 +387,10 @@ impl Work<'_> {
     fn make_picked(
         &self,
         chunk: &Chunk,
+        here: Option<&Here<'_>>,
         these: &These,
         end: u64,
-        hand: &mut Hand,
+        hand: &mut Hand<'_>,
     ) -> Result<bool, Error> {
         let positions = &these.positions;
         let records = match self.container.pick(chunk, positions, self.desk.stop()) {
@@ -300,8 +405,13 @@ impl Work<'_> {
             if record.start >= self.end {
                 break;
             }
-            let asked = self.ask(these, position, record, end)?;
+            let asked = self.ask(here, these, position, record, end)?;
+            self.make_new_ones(record.start, hand)?;
             self.wait_if_full(hand)?;
+            if let Some(here) = here.filter(|here| here.is_touched(position)) {
+                self.make_now(Some(here), record, position, Given::Place, asked, hand)?;
+                continue;
+            }
             let span = record.text().ok_or(Error::Changed)?;
             if span.len() > TESTED_RECORD_MAX_BYTES {
                 self.make(record, position, None, None, asked, hand)?;
@@ -316,17 +426,18 @@ impl Work<'_> {
     }
 
     /// Walks over the chunk and takes the records that `ask` wants. Gives the number of
-    /// records in the chunk. `ask` is asked in the order of the file, and it can be asked
-    /// for the same record twice, one time after the other.
+    /// records in the chunk. `ask` can be asked for the same record twice, one time after
+    /// the other.
     fn make_walked(
         &self,
         chunk: &Chunk,
-        ask: &mut dyn FnMut(u32, &Record) -> Result<Asked, Error>,
-        hand: &mut Hand,
+        here: Option<&Here<'_>>,
+        ask: &mut Ask<'_>,
+        hand: &mut Hand<'_>,
     ) -> Result<u32, Error> {
         let mut from = 0;
         loop {
-            let mut goes_on_at = None;
+            let mut stopped = None;
             let walked = self.container.walk(chunk, self.how(), &mut |walked| {
                 let Walked {
                     record,
@@ -335,12 +446,28 @@ impl Work<'_> {
                     text,
                 } = walked;
                 self.desk.check()?;
-                if position < from || record.start >= self.end {
+                if position < from
+                    || record.start >= self.end
+                    || here.is_some_and(|here| here.is_deleted(position))
+                {
                     return Ok(());
                 }
                 let asked = ask(position, &record)?;
                 if asked == Asked::Skip {
                     return Ok(());
+                }
+                if let Some(here) = here.filter(|here| here.is_touched(position)) {
+                    if is_for_later(&record) {
+                        stopped = Some(Stopped::At(record, position, asked));
+                        return Err(Error::Cancelled);
+                    }
+                    self.make_new_ones(record.start, hand)?;
+                    self.wait_if_full(hand)?;
+                    let given = Given::Shown {
+                        key: key.as_deref(),
+                        text,
+                    };
+                    return self.make_now(Some(here), &record, position, given, asked, hand);
                 }
                 // With a long record in memory this thread can have the place that the
                 // first chunk waits for. So it must not wait for the first chunk now.
@@ -349,23 +476,196 @@ impl Work<'_> {
                 let may_be_long = record
                     .bytes()
                     .is_none_or(|bytes| bytes >= MAY_BE_LONG_BYTES);
-                if hand.is_full && may_be_long && !self.desk.is_first(hand.chunk) {
-                    goes_on_at = Some(position);
-                    return Err(Error::Cancelled);
+                loop {
+                    if hand.is_full && may_be_long && !self.desk.is_first(hand.chunk) {
+                        stopped = Some(Stopped::Before(position));
+                        return Err(Error::Cancelled);
+                    }
+                    self.wait_if_full(hand)?;
+                    let Some(new) = hand.next_new(record.start) else {
+                        break;
+                    };
+                    self.make_new(new, hand)?;
                 }
-                self.wait_if_full(hand)?;
                 self.make(&record, position, key.as_deref(), text, asked, hand)
             });
-            let Some(position) = goes_on_at else {
-                return walked;
-            };
-            // Once for a chunk at most: the first one does not come here.
-            self.wait(|| self.desk.wait_until_first(hand.chunk))?;
-            from = position;
+            match stopped {
+                None => return walked,
+                Some(Stopped::Before(position)) => {
+                    // Once for a chunk at most: the first one does not come here.
+                    self.wait(|| self.desk.wait_until_first(hand.chunk))?;
+                    from = position;
+                }
+                Some(Stopped::At(record, position, asked)) => {
+                    return self.make_rest(chunk, here, (record, position, asked), ask, hand);
+                }
+            }
         }
     }
 
-    fn wait_if_full(&self, hand: &mut Hand) -> Result<(), Error> {
+    /// Makes a changed record that a walk came to, and the rest of the chunk behind it, one
+    /// by one. A walk that began anew behind each such record would read all of them again.
+    /// Gives the number of records in the chunk.
+    fn make_rest(
+        &self,
+        chunk: &Chunk,
+        here: Option<&Here<'_>>,
+        (first, position, asked): (Record, u32, Asked),
+        ask: &mut Ask<'_>,
+        hand: &mut Hand<'_>,
+    ) -> Result<u32, Error> {
+        let mut asked = Some(asked);
+        let mut position = position;
+        let mut records = vec![first];
+        let mut end = End::More;
+        loop {
+            for record in &records {
+                self.desk.check()?;
+                if record.start >= chunk.span.end {
+                    return Ok(position);
+                }
+                let mut record = *record;
+                if let Some(first) = chunk.first {
+                    record.number = RecordNumber::Exact(first + u64::from(position));
+                }
+                let is_wanted =
+                    record.start < self.end && !here.is_some_and(|here| here.is_deleted(position));
+                let asked = match asked.take() {
+                    Some(asked) => asked,
+                    None if is_wanted => ask(position, &record)?,
+                    None => Asked::Skip,
+                };
+                if asked != Asked::Skip {
+                    self.make_new_ones(record.start, hand)?;
+                    self.wait_if_full(hand)?;
+                    let changes = here.filter(|here| here.is_touched(position));
+                    self.make_now(changes, &record, position, Given::Place, asked, hand)?;
+                }
+                position += 1;
+            }
+            let Some(last) = records.last().filter(|_| end == End::More) else {
+                return Ok(position);
+            };
+            let query = Query {
+                from: Place::Record(last.start),
+                direction: Direction::Forward,
+                count: RECORDS_AT_ONCE,
+                inclusive: false,
+            };
+            let found = match self.container.records(&query, self.desk.stop()) {
+                // It was there a moment ago.
+                Err(Error::BadId { .. }) => return Err(Error::Changed),
+                found => found?,
+            };
+            // All of the chunk is known, so what is not known yet lies behind it.
+            (records, end) = (found.records, found.end);
+        }
+    }
+
+    /// Makes the new records that stand before a record of the file. Whoever calls this has
+    /// no place among the long records.
+    fn make_new_ones(&self, before: u64, hand: &mut Hand<'_>) -> Result<(), Error> {
+        while let Some(new) = hand.next_new(before) {
+            self.wait_if_full(hand)?;
+            self.make_new(new, hand)?;
+        }
+        Ok(())
+    }
+
+    fn make_new(&self, new: &Inserted, hand: &mut Hand<'_>) -> Result<(), Error> {
+        self.desk.check()?;
+        let bytes = new.text.len() as u64;
+        let candidate = Candidate {
+            // It is in memory already, so it needs no place among the long ones.
+            text: Some(&*new.text).filter(|_| bytes <= TESTED_RECORD_MAX_BYTES),
+            bytes,
+            number: None,
+            key: None,
+        };
+        let asked = match self.choice {
+            Choice::Every => Asked::Make,
+            Choice::Matching { .. } => Asked::Test,
+        };
+        self.make_outputs(&candidate, None, asked, true, hand)
+    }
+
+    /// Makes a record as it looks now, or without `here` as it is in the file. The thread has
+    /// no place among the long records.
+    fn make_now(
+        &self,
+        here: Option<&Here<'_>>,
+        record: &Record,
+        position: u32,
+        given: Given<'_>,
+        asked: Asked,
+        hand: &mut Hand<'_>,
+    ) -> Result<(), Error> {
+        let (stop, how) = (self.desk.stop(), self.how());
+        let in_file = record.text().ok_or(Error::Changed)?;
+        // A bulk change reads all of it to tell how it looks, into memory of its own. So the
+        // place is there before.
+        let mut size = match given {
+            Given::Shown { .. } => 0,
+            Given::Place if in_file.len() > TESTED_RECORD_MAX_BYTES => 0,
+            Given::Place => in_file.len(),
+        };
+        let mut held = how.hold_for(with_place(size))?;
+        let (now, can_be_read) = match here {
+            Some(here) => look(here.laid, record, stop)?,
+            None => (None, true),
+        };
+        if let (Given::Shown { key, text }, None) = (given, &now) {
+            return self.make(record, position, key, text, asked, hand);
+        }
+        let bytes = self.container.bytes();
+        let (source, text): (&dyn ReadAt, Span) = match &now {
+            Some(now) => (&now.text, Span::new(0, now.text.size())),
+            None => (&*bytes, in_file),
+        };
+        let new_name = now.as_ref().and_then(|now| now.key.as_deref());
+        let name = match given {
+            Given::Place if new_name.is_none() => record.key,
+            _ => None,
+        };
+        // As in a walk: a member with such a name is not read.
+        let has_short_name = name.is_none_or(|name| name.len() <= TESTED_ALONE_ABOVE_BYTES);
+        let name = name.filter(|_| has_short_name);
+        let is_read = can_be_read && has_short_name && text.len() <= TESTED_RECORD_MAX_BYTES;
+        let needed = name.map_or(0, Span::len) + if is_read { text.len() } else { 0 };
+        if room_of(needed) > room_of(size) {
+            // Nobody asks for a place with one in his hands.
+            drop(held);
+            size = needed;
+            held = how.hold_for(with_place(size))?;
+        }
+        let mut name_text = Vec::new();
+        if let Some(name) = name {
+            read_record(&*bytes, name, &mut name_text, stop)?;
+        }
+        let name = name.map(|_| decode_string(&name_text));
+        let key = match given {
+            Given::Shown { key, .. } => new_name.or(key),
+            Given::Place => new_name.or(name.as_deref()),
+        };
+        let mut own = Vec::new();
+        let read = if is_read {
+            let memory = held.memory(&mut own, text.range().len());
+            read_into(source, text.start, memory, stop)?;
+            Some(&*memory)
+        } else {
+            None
+        };
+        hand.reached = in_file.end;
+        let candidate = Candidate {
+            text: read,
+            bytes: text.len(),
+            number: record.number.exact(),
+            key,
+        };
+        self.make_outputs(&candidate, Some(position), asked, now.is_some(), hand)
+    }
+
+    fn wait_if_full(&self, hand: &mut Hand<'_>) -> Result<(), Error> {
         if hand.is_full {
             self.wait(|| self.desk.wait_for_room(hand.chunk))?;
             hand.is_full = false;
@@ -373,7 +673,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Tests a record, if that is asked, and makes its outputs.
+    /// Tests a record as it is in the file, if that is asked, and makes its outputs.
     fn make(
         &self,
         record: &Record,
@@ -381,7 +681,7 @@ impl Work<'_> {
         key: Option<&str>,
         text: Option<&[u8]>,
         asked: Asked,
-        hand: &mut Hand,
+        hand: &mut Hand<'_>,
     ) -> Result<(), Error> {
         self.desk.check()?;
         hand.reached = record.text_end.unwrap_or(record.text_start);
@@ -391,11 +691,25 @@ impl Work<'_> {
             number: record.number.exact(),
             key,
         };
+        self.make_outputs(&candidate, Some(position), asked, false, hand)
+    }
+
+    /// `position` is that of a record of the file. `is_changed`: the text is not the one in
+    /// the file, so [`RecordTest::cannot_match`] is not asked.
+    #[inline]
+    fn make_outputs(
+        &self,
+        candidate: &Candidate<'_>,
+        position: Option<u32>,
+        asked: Asked,
+        is_changed: bool,
+        hand: &mut Hand<'_>,
+    ) -> Result<(), Error> {
         let stop = self.desk.stop();
         if let (Asked::Test, Choice::Matching { test, .. }) = (asked, self.choice) {
-            match says(test, &candidate, self.desk)? {
+            match says(test, candidate, is_changed, self.desk)? {
                 Truth::True => {}
-                Truth::Unknown if text.is_none() => {
+                Truth::Unknown if candidate.text.is_none() => {
                     hand.done.fail(position);
                     return Ok(());
                 }
@@ -403,7 +717,7 @@ impl Work<'_> {
             }
         }
         let before = hand.out.len();
-        let made = self.maker.make(&candidate, &mut hand.out, stop)?;
+        let made = self.maker.make(candidate, &mut hand.out, stop)?;
         match made {
             Made::Outputs(0) => {}
             Made::Outputs(count) => {
@@ -423,7 +737,7 @@ impl Work<'_> {
     }
 
     /// Hands over what was made. `is_last`: the chunk has no more.
-    fn hand_over(&self, hand: &mut Hand, is_last: bool) {
+    fn hand_over(&self, hand: &mut Hand<'_>, is_last: bool) {
         if hand.out.is_empty() {
             return;
         }
@@ -445,15 +759,40 @@ impl Work<'_> {
 }
 
 impl Done {
-    fn fail(&mut self, position: u32) {
+    /// A record that is not in the file has no position.
+    fn fail(&mut self, position: Option<u32>) {
         self.failed += 1;
-        self.first_failed.get_or_insert(position);
+        self.first_failed = self.first_failed.or(position);
     }
 }
 
+fn is_for_later(record: &Record) -> bool {
+    record.bytes().is_none_or(|bytes| bytes > LATER_ABOVE_BYTES)
+}
+
+/// What [`Walk::hold_for`] is asked for a text that no walk shows.
+fn with_place(bytes: u64) -> u64 {
+    if bytes <= OWN_MEMORY_BYTES {
+        bytes
+    } else {
+        bytes.max(LONG_RECORD_ABOVE_BYTES + 1)
+    }
+}
+
+/// Which memory such a text needs: that of the thread, that of a place, or the one for large
+/// records.
+fn room_of(bytes: u64) -> u8 {
+    u8::from(bytes > OWN_MEMORY_BYTES) + u8::from(bytes > TESTED_ALONE_ABOVE_BYTES)
+}
+
 /// What a test says about a record.
-fn says(test: &dyn RecordTest, record: &Candidate<'_>, desk: &Desk<'_>) -> Result<Truth, Error> {
-    if record.text.is_some_and(|text| test.cannot_match(text)) {
+fn says(
+    test: &dyn RecordTest,
+    record: &Candidate<'_>,
+    is_changed: bool,
+    desk: &Desk<'_>,
+) -> Result<Truth, Error> {
+    if !is_changed && record.text.is_some_and(|text| test.cannot_match(text)) {
         return Ok(Truth::False);
     }
     Ok(test.test(record, desk.stop())?.truth)
