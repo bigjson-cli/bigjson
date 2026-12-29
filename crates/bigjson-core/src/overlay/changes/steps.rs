@@ -154,6 +154,20 @@ impl Steps {
         }
     }
 
+    /// See [`Changes::copy`](super::Changes::copy).
+    pub fn copy(&self) -> Self {
+        Self {
+            file: Arc::clone(&self.file),
+            overlay: Arc::clone(&self.overlay),
+            list: self.list.clone(),
+            done: Vec::new(),
+            undone: Vec::new(),
+            done_bytes: 0,
+            undone_bytes: 0,
+            ..*self
+        }
+    }
+
     pub fn overlay(&self) -> &Arc<Overlay> {
         &self.overlay
     }

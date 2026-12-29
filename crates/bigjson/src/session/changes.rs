@@ -301,20 +301,25 @@ fn single_step(file: &File, change: Change, cancel: &Cancel) -> Result<Step, Fai
     })
 }
 
-/// `change.list`.
+/// `change.list`. Steps are held up only while the list is copied.
 pub(super) async fn list(context: &Context, request: ChangeList) -> Result<(), Failure> {
     let _turn = context.tab.turn(Kind::Step).await;
     let file = context.app.files.get(request.file)?;
+    let look = file.turn_of_looks().await;
     let own = file.turn_of_steps().await;
     let app = Arc::clone(&context.app);
     let (work, cancel) = (&context.app.work, context.call.cancel.clone());
     let answer = work.run(&work.records, move || {
-        let _own = own;
-        app.files.read_changes(request.file, |changes, now| {
-            listed(changes, now, request.before, &cancel)
-        })
+        let _look = look;
+        let read = |changes: &Changes, now: &PendingNow| (changes.copy(), now.clone());
+        let (changes, now) = app.files.read_changes(request.file, read)?;
+        drop(own);
+        if let Some(gate) = &app.files.hooks().rests_gate {
+            gate.wait(&cancel);
+        }
+        listed(&changes, &now, request.before, &cancel)
     });
-    context.answer(&answer.await???);
+    context.answer(&answer.await??);
     Ok(())
 }
 

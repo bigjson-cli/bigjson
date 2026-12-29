@@ -1584,6 +1584,59 @@ fn a_step_ends_with_its_tab() {
     }
 }
 
+/// Which changes rest is worked out from the file, and that can take seconds.
+#[test]
+fn a_long_look_at_the_list_holds_up_no_step() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        rests_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    page.add(delete("0"));
+    page.events();
+    let mut other = server.tab();
+    other.view(&page.file);
+
+    let list = page.tab.send("change.list", page.of_file());
+    wait_until("the look", || gate.waiting() == 1);
+    // Another tab goes on, and this one, too.
+    let change = json!({ "file": page.file["id"], "change": delete("2") });
+    assert_eq!(other.ask("change.add", change)["seq"], 2);
+    page.tab.ask("change.undo", page.of_file());
+    page.tab.ask("change.undo", page.of_file());
+    // Only one thread looks at a file, however many ask.
+    let second = other.send("change.list", page.of_file());
+    let summary = other.ask(
+        "view.open",
+        json!({ "file": page.file["id"], "container": [], "spec": null }),
+    );
+    assert_eq!(summary.get("code"), None);
+    assert_eq!(gate.waiting(), 1);
+    gate.open();
+    // It is the list of the moment in which it was read, with the number of that moment.
+    let list = page.tab.answer(list);
+    assert_eq!(
+        (&list["rev"], &list["undoable"], &list["redoable"]),
+        (&1.into(), &true.into(), &false.into())
+    );
+    assert_eq!(list["changes"].as_array().map(Vec::len), Some(1));
+    let second = other.answer(second);
+    assert_eq!(
+        (&second["rev"], &second["changes"]),
+        (&4.into(), &json!([]))
+    );
+
+    // It ends with its tab, and the next one comes to its turn.
+    gate.close();
+    page.tab.send("change.list", page.of_file());
+    wait_until("the look of the tab", || gate.waiting() == 1);
+    drop(page);
+    wait_until("its end", || gate.waiting() == 0);
+}
+
 #[test]
 fn a_long_step_holds_up_no_reader() {
     let (hooks, is_held, gate) = held_steps();

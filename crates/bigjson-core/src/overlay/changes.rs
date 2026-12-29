@@ -249,6 +249,15 @@ impl Changes {
         }
     }
 
+    /// The changes as they are now, for whoever looks at them while others make more. It has no
+    /// steps to undo or redo. The changes themselves are shared, so it costs little.
+    #[must_use]
+    pub fn copy(&self) -> Self {
+        Self {
+            steps: self.steps.copy(),
+        }
+    }
+
     /// What they make of the file now.
     #[must_use]
     pub fn overlay(&self) -> Arc<Overlay> {

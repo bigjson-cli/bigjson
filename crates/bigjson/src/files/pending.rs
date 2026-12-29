@@ -43,6 +43,8 @@ pub(super) struct FilePending {
     /// One place, for whoever wants `steps` for a request. It is waited for without a thread:
     /// a page can send hundreds of requests behind a step that takes long.
     turn: Arc<Semaphore>,
+    /// One place, for whoever looks which changes rest: that can take long, and holds up no step.
+    looks: Arc<Semaphore>,
     /// The bytes that the changes take, those for undo and redo included. Changed only under
     /// the hub, so that the files together stay within their limit.
     bytes: AtomicU64,
@@ -77,6 +79,7 @@ impl FilePending {
         Self {
             steps: Mutex::new(changes),
             turn: Arc::new(Semaphore::new(1)),
+            looks: Arc::new(Semaphore::new(1)),
             bytes: AtomicU64::new(0),
             preparing: Mutex::default(),
             now: Mutex::new(PendingNow {
@@ -131,6 +134,11 @@ impl File {
     /// Waits until no other request makes a step of this file, or reads the list.
     pub(crate) async fn turn_of_steps(&self) -> Option<OwnedSemaphorePermit> {
         Work::place(&self.pending.turn).await
+    }
+
+    /// Waits until no other request looks which changes of this file rest.
+    pub(crate) async fn turn_of_looks(&self) -> Option<OwnedSemaphorePermit> {
+        Work::place(&self.pending.looks).await
     }
 
     /// Whether a step can be made now.
