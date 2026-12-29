@@ -1652,7 +1652,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('#viewport').focus();
     await page.keyboard.press('ArrowDown');
 
-    /** From the first element on, until the focus comes back to it. */
+    /** From the first element on, until the focus comes back to it. Gives the stops in their order. */
     const walk = async (atLeast: number, key = 'Tab') => {
       const seen: Stop[] = [];
       for (let step = 0; step < STOPS_MAX; step++) {
@@ -1671,19 +1671,20 @@ for (const theme of ['dark', 'light'] as const) {
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await page.locator('#toggle-side').focus();
     const stops = await walk(40);
-    // One of each region: else the walk has left something out.
-    for (const part of [
+    // One of each region, in the order in which they stand on the page.
+    const regions = [
       '#session-button',
       '#field-search',
       '#query',
       '#fold-strip',
       '#toggle-wrap',
       '#viewport',
+      records.copyValue,
       '#st-position',
-    ]) {
-      expect(stops.join('\n')).toContain(part);
-    }
-    expect(stops.join('\n')).toContain(records.copyValue);
+    ];
+    const places = regions.map((part) => stops.findIndex((stop) => stop.includes(part)));
+    expect(places).not.toContain(-1);
+    expect(places, stops.join('\n')).toEqual(places.toSorted((a, b) => a - b));
     // In a menu, by its own keys; beside a popover and the drawer, which do not hold the focus.
     await sessionButton(page).focus();
     await page.keyboard.press('Enter');
