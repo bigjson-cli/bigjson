@@ -1004,6 +1004,15 @@ mod tests {
         runtime.block_on(async { files.stop() });
     }
 
+    /// A test that fails must not wait for the threads that it holds.
+    struct OpenAtEnd(Gate);
+
+    impl Drop for OpenAtEnd {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+
     /// A sample that takes longer than a preview waits: the next preview finds it, and does not
     /// begin another one. It is stopped when the file is closed.
     #[test]
@@ -1016,6 +1025,7 @@ mod tests {
         let access = Access::new(&[], &folders).expect("no roots");
         let (gate, taken) = (Gate::new(), Arc::new(AtomicUsize::new(0)));
         let (held, count) = (gate.clone(), Arc::clone(&taken));
+        let _opened = OpenAtEnd(gate.clone());
         let hooks = Hooks {
             no_watcher: true,
             profile: Some(Arc::new(move |_, cancel| {
@@ -1042,8 +1052,11 @@ mod tests {
         let give_up = |moment: &Moment, count: usize| {
             runtime.block_on(async {
                 let mut asked = Box::pin(files.profile_at(&file.root, moment, false));
-                while gate.waiting() == 0 || taken.load(Ordering::SeqCst) < count {
+                loop {
                     assert!((&mut asked).now_or_never().is_none(), "it has an answer");
+                    if gate.waiting() > 0 && taken.load(Ordering::SeqCst) >= count {
+                        break;
+                    }
                     assert!(std::time::Instant::now() < until, "no sample");
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
@@ -1058,13 +1071,16 @@ mod tests {
             give_up(&moment(1), 2);
         }
         // One of another state waits for its turn.
-        let next = moment(2);
-        give_up(&next, 2);
-        assert_eq!(taken.load(Ordering::SeqCst), 2);
-        gate.open();
-        let first = whole(&moment(1), false).expect("a profile");
-        assert_eq!(taken.load(Ordering::SeqCst), 2);
-        let second = whole(&next, true).expect("a profile");
+        let (one, next) = (moment(1), moment(2));
+        let both = async {
+            let mut second = Box::pin(files.profile_at(&file.root, &next, true));
+            assert!((&mut second).now_or_never().is_none(), "it has an answer");
+            gate.open();
+            let first = files.profile_at(&file.root, &one, false).await;
+            (first.expect("a profile"), second.await.expect("a profile"))
+        };
+        let both = runtime.block_on(async { timeout(PATIENCE, both).await });
+        let (first, second) = both.expect("in time");
         assert!(!Arc::ptr_eq(&first, &second));
         assert_eq!(taken.load(Ordering::SeqCst), 3);
 

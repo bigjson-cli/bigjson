@@ -465,20 +465,20 @@ fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
     then(
         &some,
         rename_all("reviewed", "seen"),
-        &["n", "seen", ".\"a\\\"b\""],
+        &["n", ".\"a\\\"b\"", "seen"],
     );
     // Whether other ones hold all of them is not looked up, so the name stays.
     then(
         &more,
         rename_all("seen", "last"),
-        &["n", "seen", ".\"a\\\"b\"", "last"],
+        &["n", ".\"a\\\"b\"", "seen", "last"],
     );
     then(
         &more,
         overlay_support::remove_all("last"),
-        &["n", "seen", ".\"a\\\"b\""],
+        &["n", ".\"a\\\"b\"", "seen"],
     );
-    then(&more, Action::Delete, &["n", "seen", ".\"a\\\"b\""]);
+    then(&more, Action::Delete, &["n", ".\"a\\\"b\"", "seen"]);
     then(&some, set_all("", "{\"w\":1,\"v\":2}"), &["n", "w", "v"]);
-    then(&some, set_all("", "[{\"z\":1}]"), &["n"]);
+    then(&some, set_all("", "[{\"z\":1}]"), &["n", "w", "v"]);
 }
