@@ -554,7 +554,11 @@ describe.each([
       enter();
       // The server names the next reason, and nothing is lost before the last yes.
       await until(() => title() === pending.switchAnywayTitle, 'the second question');
-      expect(asked()).toEqual([pending.switchAnywayTitle, ['An export is running.'], pending.switchAnyway]);
+      expect(asked()).toEqual([
+        pending.switchAnywayTitle,
+        [sessionTexts.exportRunning],
+        pending.switchAnyway,
+      ]);
       expect([shownName(), count()]).toEqual(['api errors', 1]);
       button(common.cancel, dialog() as HTMLElement).click();
       await settle();

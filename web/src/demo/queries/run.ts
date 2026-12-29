@@ -1,6 +1,8 @@
 // The query language of the demo server, part 4: tree -> outputs of a record (Queries
 // reference, sections 5 to 10), and a whole export (sections 12 to 14).
 
+import * as exportDialog from '../../texts/export_dialog.ts';
+import * as exporting from '../../texts/exporting.ts';
 import * as queries from '../../texts/queries.ts';
 import type { Fields } from '../../transport.ts';
 import { FORMATS } from '../evaluate.ts';
@@ -880,9 +882,9 @@ function openWithoutQuery(format: ExportSettings['format']): OpenExport {
 
 /** The value that stands for one that is not there. */
 function missingOf(text: string): { value: Value; json: string } {
-  if (utf8Length(text) > QUERY_BYTES) throw new Refusal('bad_request', 'This value is too long');
+  if (utf8Length(text) > QUERY_BYTES) throw new Refusal('bad_request', exporting.valueTooLong);
   const read = readJson(text);
-  if (!read) throw new Refusal('bad_request', 'The value must be JSON: text needs double quotes');
+  if (!read) throw new Refusal('bad_request', exportDialog.notJson);
   const json = new JsonWriter(null, QUERY_OUTPUT_BYTES).write(read.value).text;
   return { value: read.value, json };
 }

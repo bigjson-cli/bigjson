@@ -17,6 +17,8 @@ copies.stdin_not_stored
 copies.stdin_read_no_further
 copies.stdin_unreadable
 demo.no_copies
+demo.no_handler
+demo.reads_only_as
 dropping.connection_lost
 dropping.copy_note
 dropping.copy_stopped
