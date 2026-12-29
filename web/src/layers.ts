@@ -223,9 +223,12 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
     closePopover(false);
     keepToast(el);
     el.remove();
-    // What is hidden by now, such as the empty screen, cannot have the focus.
-    const isThere = before?.isConnected && !before.closest('[hidden]');
-    (isThere ? before : document.getElementById('viewport'))?.focus();
+    // What is hidden by now, such as the empty screen, cannot have the focus. Nor is it to be
+    // nowhere: that is what it was before the first key on a new page.
+    const canHaveIt = (it: HTMLElement | null) =>
+      it?.isConnected && it !== document.body && !it.closest('[hidden]');
+    const places = [before, document.getElementById('viewport'), document.getElementById('empty-open')];
+    places.find(canHaveIt)?.focus();
     onClose?.();
   }
   // The browser can close a dialog by itself.
