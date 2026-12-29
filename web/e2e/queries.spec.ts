@@ -425,9 +425,7 @@ test('tells how to write a filter in place of a function', async ({ page, run })
       .allTextContents()
       .then((parts) => parts.join(''));
   await field(page).fill('$.filter(r => r.level == "error")');
-  await expect(error(page)).toHaveText(
-    `${queries.writeOnlyConditionWithout('filter', 'r')} (line 1, column 10)`,
-  );
+  await expect(error(page)).toHaveText(`${queries.writeOnlyConditionWithout('r')} (line 1, column 10)`);
   expect(await marked()).toBe('r =>');
   await expect(button(page, exportTexts.doExport)).toBeDisabled();
   await field(page).fill('$.map(r => ({big: r.items.some((x, i) => x.qty > i)}))');

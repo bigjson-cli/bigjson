@@ -206,5 +206,5 @@ pub static WRITE_A_FUNCTION: Text = Text::fixed("Write a function here, such as 
 /// error: Write only the filter, such as .{method}(level == "error")
 pub fn write_only_condition(method: impl Display) -> Text { Text::made(format!("Write only the filter, such as .{method}(level == \"error\")")) }
 
-/// error: Write only the filter, without {name} => and {name}., such as .{method}(level == "error")
-pub fn write_only_condition_without(method: impl Display, name: impl Display) -> Text { Text::made(format!("Write only the filter, without {name} => and {name}., such as .{method}(level == \"error\")")) }
+/// error: Write only the filter, without {name} =>: level for {name}.level, and . for {name}
+pub fn write_only_condition_without(name: impl Display) -> Text { Text::made(format!("Write only the filter, without {name} =>: level for {name}.level, and . for {name}")) }

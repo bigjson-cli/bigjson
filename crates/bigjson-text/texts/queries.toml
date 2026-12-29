@@ -286,7 +286,7 @@ text = 'Write only the filter, such as .{method}(level == "error")'
 kind = "error"
 code = "query"
 where = "under the query field"
-text = 'Write only the filter, without {name} => and {name}., such as .{method}(level == "error")'
+text = "Write only the filter, without {name} =>: level for {name}.level, and . for {name}"
 
 [fixed_names]
 kind = "error"

@@ -259,11 +259,11 @@ class Lexer {
     // The old form goes before what is wrong behind it.
     if (found.arrow) {
       const { start, end } = found.arrow;
-      const names = this.#text.slice(start, end - '=>'.length).trimEnd();
-      // One name alone is said: kept in front of the fields it would be a field.
-      const message = names.startsWith('(')
+      const names = this.#text.slice(start, end - '=>'.length).replaceAll(/[\s()]/g, '');
+      // One name is said: what is left without the arrow is read and asks for a field.
+      const message = names.includes(',')
         ? queries.writeOnlyCondition(word)
-        : queries.writeOnlyConditionWithout(word, names);
+        : queries.writeOnlyConditionWithout(names);
       this.#fail(message, start, end);
     }
     const bad = tokens.find(({ type }) => type === 'error');
