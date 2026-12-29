@@ -7,3 +7,4 @@ key = { one = "key", other = "keys" }
 member = { one = "member", other = "members" }
 change = { one = "pending change", other = "pending changes" }
 name = { one = "name", other = "names" }
+output = { one = "output", other = "outputs" }

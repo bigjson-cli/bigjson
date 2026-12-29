@@ -1,7 +1,9 @@
 // The ways to give many files on the command line, and data that is piped in.
+
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
 import { expect, openPage, record, screen, test } from './page.ts';
 
 /** Writes files with one line each, which holds the name. */
@@ -161,7 +163,7 @@ test('what is piped in can be closed, and a file be dropped beside it', async ({
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Close stdin?' });
   await expect(dialog).toContainText('bigjson stops reading standard input.');
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.getByRole('button', { name: common.cancel }).click();
   await expect(names(page)).toHaveCount(2);
   await close.focus();
   await page.keyboard.press('Enter');

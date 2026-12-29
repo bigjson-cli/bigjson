@@ -6,6 +6,15 @@ import { made, type Text } from '../text.ts';
 /** error: A chain has at most {max:plain} stages */
 export const chainTooDeep = (max: number): Text => made(`A chain has at most ${max} stages`);
 
+/** notification: The stage {label:apart} was deleted in another tab */
+export const deletedElsewhere = (label: string): Text => made(`The stage ${`\u2068${label}\u2069`} was deleted in another tab`);
+
+/** notification: The filter of this stage was changed in another tab */
+export const editedElsewhere: Text = /* @__PURE__ */ made(`The filter of this stage was changed in another tab`);
+
+/** notification: The stages of this list are gone: the file has changed. */
+export const fileChanged: Text = /* @__PURE__ */ made(`The stages of this list are gone: the file has changed.`);
+
 /** error: The filters of these stages are too long together. Delete some stages first. */
 export const filtersTooLong: Text = /* @__PURE__ */ made(`The filters of these stages are too long together. Delete some stages first.`);
 
@@ -27,8 +36,17 @@ export const noMoreIds: Text = /* @__PURE__ */ made(`This list cannot have more 
 /** error: This file cannot have stages in more lists. Close it and open it again. */
 export const noMoreLists: Text = /* @__PURE__ */ made(`This file cannot have stages in more lists. Close it and open it again.`);
 
+/** label: the rest of {other} */
+export const restOf = (other: string): Text => made(`the rest of ${other}`);
+
 /** error: There is a stage with this filter already */
 export const sameFilter: Text = /* @__PURE__ */ made(`There is a stage with this filter already`);
+
+/** notification: The stage that was shown here was deleted in another tab */
+export const shownGone: Text = /* @__PURE__ */ made(`The stage that was shown here was deleted in another tab`);
+
+/** label: the rest */
+export const theRest: Text = /* @__PURE__ */ made(`the rest`);
 
 /** error: This chain is too long for one filter */
 export const tooLongForOneFilter: Text = /* @__PURE__ */ made(`This chain is too long for one filter`);

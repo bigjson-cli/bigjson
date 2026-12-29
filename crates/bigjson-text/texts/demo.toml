@@ -1,0 +1,7 @@
+# What only the demo says.
+
+[no_copies]
+kind = "error"
+code = "upload"
+where = "a file that is dropped onto the page of the demo"
+text = "The demo server keeps no copies."

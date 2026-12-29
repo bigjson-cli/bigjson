@@ -1,8 +1,10 @@
 // The ways to open a file, what is kept between runs, and the end of the program.
+
 import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as sidebar from '../src/texts/sidebar.ts';
 import { expect, openPage, record, test } from './page.ts';
 import { generate } from './program.ts';
 
@@ -45,7 +47,7 @@ test('opens by double click', async ({ page, run }, testInfo) => {
   await page.getByRole('option', { name: /chosen\.jsonl/ }).dblclick();
   await expect(record(page, '1')).toContainText('a file of the test');
   await expect(page.locator('#file-name')).toHaveText('chosen.jsonl');
-  await expect(page.getByRole('dialog', { name: 'Open files' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: sidebar.openTitle })).toHaveCount(0);
 });
 
 test('opens a dropped file', async ({ page, run }, testInfo) => {
