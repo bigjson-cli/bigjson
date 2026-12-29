@@ -12,11 +12,12 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use axum::extract::ws::Utf8Bytes;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{MESSAGE_MAX_BYTES, TOUCHED_IDS_MAX};
+use bigjson_text::{files, sessions};
 use serde::Serialize;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::failure::Failure;
-use crate::files::{File, lock, not_open};
+use crate::files::{File, NotOpen, lock, not_open};
 use crate::protocol::{
     AnswerMessage, ChangesUpdated, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged,
     FileId, IndexState, RecordId, ServerEvent, ViewId,
@@ -209,10 +210,7 @@ impl Tab {
             drop(calls);
             self.push_failure(
                 Some(id),
-                &Failure::new(
-                    ErrorCode::Internal,
-                    "Too many requests of this tab are waiting",
-                ),
+                &Failure::said(ErrorCode::Internal, sessions::TOO_MANY_REQUESTS.clone()),
             );
             return None;
         }
@@ -317,7 +315,7 @@ impl Tab {
     /// `cancel`: ends the request with this id, if it has not ended and can be
     /// stopped. Returns whether it was so.
     pub fn stop(&self, id: u64) -> bool {
-        let failure = Failure::new(ErrorCode::Cancelled, "This was cancelled");
+        let failure = Failure::said(ErrorCode::Cancelled, files::STOPPED.clone());
         let calls: Vec<Arc<Call>> = lock(&self.calls).open.values().cloned().collect();
         let mut is_told = false;
         for call in calls.iter().filter(|call| call.id == id) {
@@ -332,14 +330,14 @@ impl Tab {
 
     /// The view is gone, and with it the windows that wait for it.
     pub fn end_view(&self, view: ViewId) {
-        self.end_all_of(Holder::View(view), "list");
+        self.end_all_of(Holder::View(view), NotOpen::List);
     }
 
     /// The file was closed, or `is_read_again` and stays open.
     pub fn end_file(&self, file: FileId, is_read_again: bool) {
-        self.end_all_of(Holder::File(file), "file");
+        self.end_all_of(Holder::File(file), NotOpen::File);
         if !is_read_again {
-            self.end_all_of(Holder::AnyStateOf(file), "file");
+            self.end_all_of(Holder::AnyStateOf(file), NotOpen::File);
         }
     }
 
@@ -364,11 +362,11 @@ impl Tab {
 
     /// Ends the exports as `cancel` does.
     pub fn stop_exports(&self) {
-        let failure = Failure::new(ErrorCode::Cancelled, "Another session was opened");
+        let failure = Failure::said(ErrorCode::Cancelled, sessions::ANOTHER_OPENED.clone());
         self.stop_all(&failure, Call::is_export);
     }
 
-    fn end_all_of(&self, holder: Holder, what: &str) {
+    fn end_all_of(&self, holder: Holder, what: NotOpen) {
         self.stop_all(&not_open(what), |call| *lock(&call.holder) == Some(holder));
     }
 
@@ -454,7 +452,7 @@ impl Tab {
         }
         self.news.notify_one();
         let goes_on = Stops::WhenItCanAndOnlyIfTold;
-        self.stop_all(&not_open("tab"), |call| call.stops != goes_on);
+        self.stop_all(&not_open(NotOpen::Tab), |call| call.stops != goes_on);
         // Whoever waits for room finds out that its request has ended.
         self.load.send_modify(|load| load.unsent_bytes = 0);
     }
@@ -706,12 +704,9 @@ fn written<T: Serialize>(call: &Call, answer: &T) -> Result<Utf8Bytes, Failure> 
     };
     let text = serde_json::to_string(&message).map_err(|_| internal())?;
     if text.len() as u64 > MESSAGE_MAX_BYTES {
-        return Err(Failure::new(
+        return Err(Failure::said(
             ErrorCode::TooLarge,
-            format!(
-                "This needs a message of {} bytes. The limit is {MESSAGE_MAX_BYTES} bytes.",
-                text.len()
-            ),
+            sessions::message_too_large(text.len() as u64, MESSAGE_MAX_BYTES),
         ));
     }
     Ok(text.into())

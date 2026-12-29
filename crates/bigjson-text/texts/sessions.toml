@@ -195,3 +195,163 @@ kind = "error"
 code = "cancelled"
 where = "toast"
 text = "Another session was opened meanwhile, so this file was not opened"
+
+[ends_without_disk]
+kind = "warning"
+where = "the end of bigjson"
+text = "The disk does not answer, so bigjson ends without waiting for it. The last changes of the session may be missing."
+
+[same_name]
+kind = "notification"
+where = "the terminal"
+text = "{count:plain} sessions have the name {name}. The one that was used last is open."
+
+[page_asks]
+kind = "hint"
+text = "The page asks for each of them."
+
+[page_asks_as_another_made_it]
+kind = "warning"
+text = "Somebody else made this session. The page asks for each of them."
+
+[not_opened]
+kind = "warning"
+where = "the terminal"
+one = "{count:plain} file was not opened. {who:text}"
+other = "{count:plain} files were not opened. {who:text}"
+
+[none_in]
+kind = "empty"
+where = "--sessions"
+text = "There are no sessions in {folder}"
+
+[word_elsewhere]
+kind = "part"
+where = "--sessions: behind a session"
+text = "open in another bigjson"
+
+[word_damaged]
+kind = "part"
+where = "--sessions: behind a session"
+text = "cannot be read"
+
+[file_count]
+kind = "part"
+where = "--sessions"
+one = "{count:plain} file"
+other = "{count:plain} files"
+
+[used_now]
+kind = "part"
+text = "now"
+
+[minutes_ago]
+kind = "part"
+one = "{count:plain} minute ago"
+other = "{count:plain} minutes ago"
+
+[hours_ago]
+kind = "part"
+one = "{count:plain} hour ago"
+other = "{count:plain} hours ago"
+
+[days_ago]
+kind = "part"
+one = "{count:plain} day ago"
+other = "{count:plain} days ago"
+
+[list_not_found]
+kind = "warning"
+text = "The list {name} in {file} was not found in time, so its place is not restored."
+
+[lists_unsure]
+kind = "warning"
+text = "Whether the lists in {file} are still where they were was not found out in time. Their places stay as they are, and the next start looks again."
+
+[lose_both]
+kind = "question"
+text = "Switch, and lose both?"
+
+[go_on_and_lose]
+kind = "question"
+text = "Go on without it, and lose what changed?"
+
+[and_unsaved]
+kind = "question"
+where = "the question before a switch when the open session cannot be written either"
+text = "{first}, and the {unsaved}. {question:text}"
+
+[unsaved_switch]
+kind = "question"
+text = "The {unsaved}. Switch and lose what changed?"
+
+[export_running]
+kind = "question"
+text = "An export is running. Stop it and switch?"
+
+[input_open]
+kind = "question"
+text = "Standard input is still open. Stop reading it and switch?"
+
+[piped_in_no_session]
+kind = "question"
+text = "What was piped in is in no session. Delete it and switch?"
+
+[data_still_coming]
+kind = "question"
+text = "Data is still coming through the pipe. Save without it?"
+
+[the_session]
+kind = "part"
+where = "how the sentence of a session that cannot be saved begins"
+text = "The session"
+
+[the_session_named]
+kind = "part"
+where = "in the question before a switch, in the place of `The session`"
+text = "session {name}"
+
+[no_folder_for_copies]
+kind = "error"
+code = "write_failed"
+text = "The session cannot be saved: it has no folder for copies"
+
+[not_missing]
+kind = "error"
+code = "not_found"
+text = "One of these files is not a missing file of this session"
+
+[no_locks]
+kind = "warning"
+where = "the terminal"
+text = "The folder of the session {name} knows no locks. Do not open it in another bigjson at the same time: both would lose changes."
+
+[none_open]
+kind = "error"
+code = "no_session"
+text = "No session is open. Save the open files as a session first."
+
+[path_only_with_move]
+kind = "reason"
+where = "behind `The message cannot be read:`"
+text = "`path` is there only with `move`, which is for one file"
+
+[still_held]
+kind = "error"
+code = "read_failed"
+text = "This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment."
+
+[too_many_requests]
+kind = "error"
+code = "internal"
+text = "Too many requests of this tab are waiting"
+
+[another_opened]
+kind = "error"
+code = "cancelled"
+text = "Another session was opened"
+
+[message_too_large]
+kind = "error"
+code = "too_large"
+text = "This needs a message of {bytes:plain} bytes. The limit is {max:plain} bytes."

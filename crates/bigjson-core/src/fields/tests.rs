@@ -1,3 +1,4 @@
+use bigjson_text::indexes;
 use std::fs;
 use std::io;
 use std::sync::Arc;
@@ -1503,10 +1504,7 @@ fn an_index_as_large_as_the_file_is_given_up() {
         if is_given_up {
             let error = built.expect_err("it is too large");
             assert!(matches!(error, Error::IndexRefused { .. }));
-            assert_eq!(
-                error.to_string(),
-                "An index on `a` would take more than half as much space as the file"
-            );
+            assert_eq!(error.to_string(), indexes::too_large_for_file("a").as_str());
             let left: Vec<String> = indexes
                 .list()
                 .iter()
@@ -1749,7 +1747,7 @@ fn a_build_needs_the_state_of_the_file() {
     assert!(matches!(error, Error::Write { .. }), "{error}");
     site.save_state(1);
     let error = site.open().build(&paths(&["a[0]"])).err().expect("no name");
-    assert_eq!(error.to_string(), "`a[0]` cannot be indexed as a field");
+    assert_eq!(error.to_string(), indexes::not_a_field("a[0]").as_str());
 }
 
 // ----------------------------------------------------------------- answering

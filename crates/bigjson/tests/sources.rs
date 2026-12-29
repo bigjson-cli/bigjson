@@ -8,7 +8,7 @@ use std::fs;
 use bigjson::browse::shown_path;
 use bigjson::server::StartError;
 use bigjson::server::testing::{Gate, Hooks, lists_told};
-use bigjson_text::paths;
+use bigjson_text::{paths, terminal};
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server};
@@ -265,7 +265,7 @@ fn only_faults_end_with_code_1() {
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert_eq!(
         errors,
-        format!("{}\nNone of the files can be opened.", faults()[5].1)
+        format!("{}\n{}", faults()[5].1, terminal::NO_FILE_OPENED)
     );
     // An empty list, and one without an end.
     for (list, message) in [
@@ -358,10 +358,7 @@ fn more_than_100_files_need_yes() {
 
     let (code, out, errors) = Program::start(place(), &more).end();
     assert_eq!((code, out.as_str()), (Some(2), ""));
-    assert_eq!(
-        errors,
-        "These are 101 files. Add --yes to open more than 100 at once."
-    );
+    assert_eq!(errors, terminal::needs_yes(101, 100).as_str());
 }
 
 #[test]
@@ -521,10 +518,7 @@ fn many_missing_files_are_told_in_short() {
     for (told, number) in told[..3].iter().zip(0..) {
         assert!(told.contains(&format!("no{number}.json")), "{told}");
     }
-    assert_eq!(
-        told[3],
-        "27 more problems at the start. The terminal names them all."
-    );
+    assert_eq!(told[3], terminal::more_problems_at_start(27).as_str());
 }
 
 #[test]
