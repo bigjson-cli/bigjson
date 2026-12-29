@@ -238,7 +238,8 @@ jobs:
     if: vars.NPM_PUBLISH == 'yes' && startsWith(github.ref, 'refs/tags/v')
     environment: npm
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Up to 30 of them wait for npm.
+    timeout-minutes: 50
     permissions:
       contents: read
       # For trusted publishing: npm takes the identity of this run, no secret.
@@ -272,6 +273,11 @@ jobs:
           for file in target/npm-tgz/platforms/*.tgz; do
             npm publish "./$file"
           done
+
+      # npm looks through each version before it shows it. Without them, the main
+      # package would find no program.
+      - name: Wait until npm shows the platform packages
+        run: node npm/wait.mjs --version "${GITHUB_REF_NAME#v}"
 
       - name: Publish the main package
         run: npm publish ./target/npm-tgz/main/*.tgz
