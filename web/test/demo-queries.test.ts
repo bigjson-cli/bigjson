@@ -96,7 +96,7 @@ describe('reading', () => {
     const query = (count: number) => {
       const names = Array.from({ length: count }, (_, at) => `c${at}: 1`);
       const inner = `in: {${names.slice(0, 5_000).join()}}`;
-      return `$.map(r => r).map(r => ({${inner}, ${names.slice(5_000).join()}})).filter(r => true)`;
+      return `$.map(r => r).map(r => ({${inner}, ${names.slice(5_000).join()}})).filter(true)`;
     };
     expect(columnsOf(parse(query(10_000)))).toHaveLength(10_000);
     const error = { message: queries.tooManyColumns, start: 14, end: 17 };
@@ -215,7 +215,7 @@ describe('reading', () => {
       ['$.map(r => r.l.map((item, i) => itm))', queries.unknownNameMeant('item', 'itm'), 32, 35],
       ['$.map((a, b) => a)', queries.takesOneName, 7, 11],
       // Functions elsewhere.
-      ['$.map(r => [() => 1])', queries.functionOnlyInMethods, 13, 14],
+      ['$.map(r => [() => 1])', queries.functionOnlyInShaping, 13, 14],
       ['$.map(5 => 1)', queries.expectedFunction, 6, 7],
       // The end of the text.
       ['$.map(', queries.expectedFunction, 6, 6],
@@ -251,6 +251,57 @@ describe('reading', () => {
       '$.map(r => `${`${r.a}`}${r.b}`)',
     ];
     expect(queries.map((query) => [query, errorOf(query)])).toEqual(queries.map((query) => [query, null]));
+  });
+
+  it('the patterns of conditions are those of the query', () => {
+    // They count among its 16, in the order of the text.
+    const some = (count: number) => Array(count).fill('a matches /a/').join(' or ');
+    const query = (count: number, last: number) =>
+      `$.filter(${some(count)}).map(r => /b/.test(r.a) && r.l.some(${some(last)}))`;
+    expect(errorOf(query(10, 5))).toBeNull();
+    const text = query(10, 6);
+    const at = text.lastIndexOf('/a/');
+    expect(errorOf(text)).toEqual({ message: queries.tooManyPatterns(16), start: at, end: at + 3 });
+    const many = `$.filter(${some(16)}).map(r => /b/.test(r))`;
+    expect(errorOf(many)?.start).toBe(many.indexOf('/b/'));
+    // Each has at most 8 KiB, and is read as the program reads it.
+    const long = (length: number) => `$.filter(a matches /${'a'.repeat(length)}/)`;
+    expect(errorOf(long(8 * 1024))).toBeNull();
+    expect(errorOf(long(8 * 1024 + 1))).toEqual({
+      message: queries.patternTooLarge,
+      start: 19,
+      end: 8 * 1024 + 22,
+    });
+    expect(errorOf('$.filter(/a/g)')).toEqual({ message: filters.flagNotSupported('g'), start: 9, end: 13 });
+    expect(errorOf('$.filter(/(?=a)/ or #)')).toEqual({ message: filters.lookAround, start: 9, end: 16 });
+    expect(errorOf('$.filter(a # b matches /(?=a)/)')?.start).toBe(11);
+    // The filter bar of the demo has the patterns of the browser, where this is no digit.
+    expect(made('$.filter(a matches /^\\d$/).map(r => 1)', '{"a":"٣"}')).toBe('1\n');
+    expect(made('$.filter(a matches /^ \\d $/x).map(r => 1)', '{"a":"٣"}')).toBe('1\n');
+  });
+
+  it('a condition is one level of the query, and has 200 of its own', () => {
+    const around = (levels: number, condition: string) =>
+      `$.map(r => ${'('.repeat(levels)}r.l.some(${condition})${')'.repeat(levels)})`;
+    const deep = (levels: number) => `${'('.repeat(levels)}a${')'.repeat(levels)}`;
+    expect(errorOf(around(198, deep(200)))).toBeNull();
+    // The bracket of the call goes too deep, and in it the one of the condition.
+    expect(errorOf(around(199, 'a'))).toEqual({ message: queries.nestedTooDeeply, start: 218, end: 219 });
+    expect(errorOf(around(0, deep(201)))).toEqual({ message: filters.nestedTooDeeply, start: 220, end: 221 });
+  });
+
+  it('where a condition stands', () => {
+    // Words and brackets of the query are none of a condition.
+    expect(errorOf('$.map(r => ({filter: r.filter, some: r["some"]}))')).toBeNull();
+    expect(errorOf('$.filter /* a */ (a == ")" or "(" in ["("])')).toBeNull();
+    expect(errorOf('$.map(r => filter(a))')).toEqual({
+      ...{ message: queries.unknownFunction('filter'), start: 11, end: 17 },
+    });
+    // What cannot be read in one ends no text around it.
+    expect(errorOf('$.map(r => `${r.l.some(a # b)}` + "x)')).toMatchObject({ start: 25, end: 26 });
+    expect(errorOf('$.map(r => `${r.l.some(a # b}`)')).toEqual({
+      ...{ message: queries.missingBackquote, start: 11, end: 31 },
+    });
   });
 
   it('many names are read at once', () => {
@@ -516,6 +567,26 @@ describe('colours', () => {
     ]);
   });
 
+  it('a condition has the colours of the filter bar', () => {
+    const query =
+      '$.map(r => r.l.filter(a.b == "x" and len(c) is not int or d in [1, 2026-01-01, /a/] # // e';
+    expect(coloursOf(`${query}).x)`).slice(10)).toEqual([
+      ...['filter func', '( punct', 'a field', '. dot', 'b field', '== op', '"x" string', 'and keyword'],
+      ...['len func', '( punct', 'c field', ') punct', 'is keyword', 'not keyword', 'int kind', 'or keyword'],
+      ...['d field', 'in keyword', '[ punct', '1 number', ', punct', '2026-01-01 date', ', punct'],
+      ...['/a/ regex', '] punct', '# error', '// regex', 'e field', ') punct', '. dot', 'x field', ') punct'],
+    ]);
+    for (let end = 0; end <= query.length; end++) {
+      let last = 0;
+      for (const token of tokensOf(query.slice(0, end))) {
+        expect(token.start).toBeGreaterThanOrEqual(last);
+        expect(token.end).toBeGreaterThan(token.start);
+        last = token.end;
+      }
+      expect(last).toBeLessThanOrEqual(end);
+    }
+  });
+
   it('a text that is being typed has tokens', () => {
     const query = '$.map(r => ({a: `x${r.b + "c\\n"} y`, b: /[/]+/i.test(r.c) /* d */, "e": 1.5e3}))';
     for (let end = 0; end <= query.length; end++) {
@@ -603,9 +674,27 @@ function worstRecord(bytes: number): Record<string, string | number> {
   return parts;
 }
 
+/**
+ * The cases that rest on difference 17 of the demo's conditions (`src/demo/query.ts`), and what
+ * the demo gives: in a condition the text of an item has its numbers as JavaScript writes them.
+ */
+const DIFFERENCE_17: ReadonlyMap<string, string> = new Map([
+  [String.raw`$.map(r => r).filter("\"a\":1.0")`, ''],
+  ['$.map(r => [r.a, r.a + 0]).filter(text(.[0]) == "1.0" and text(.[1]) == "1")', ''],
+]);
+
 describe('running', () => {
-  it('every case gives its result', () => {
-    const those = cases.filter(({ error }) => !error);
+  it('two cases differ from the program by difference 17', () => {
+    const those = cases.filter(({ query }) => DIFFERENCE_17.has(query));
+    expect(those).toHaveLength(DIFFERENCE_17.size);
+    for (const one of those) {
+      expect(resultOf(one).text, one.query).toBe(DIFFERENCE_17.get(one.query));
+      expect(one.expect).not.toBe(DIFFERENCE_17.get(one.query));
+    }
+  });
+
+  it('every other case gives its result', () => {
+    const those = cases.filter(({ error, query }) => !error && !DIFFERENCE_17.has(query));
     const wrong = those
       .map((one) => ({
         query: shown(one.query),
@@ -631,7 +720,7 @@ describe('running', () => {
     expect(wrong).toEqual([]);
   });
 
-  it.each(['### 4.3', '## 5.', '### 6.3', '## 7.', '### 8.2', '### 9.1'])(
+  it.each(['### 4.3', '## 5.', '### 6.5', '## 7.', '### 8.2', '### 9.1'])(
     'the examples of the reference are given: %s',
     (heading) => {
       const examples = examplesOf(heading);
@@ -724,12 +813,7 @@ describe('running', () => {
 
   it('only what is looked at takes steps', () => {
     const ones = listOf(4_000, () => 1);
-    for (const inner of [
-      'r.find(y => y == 1)',
-      'r.some(y => y == 1)',
-      'r.every(y => y == 2)',
-      'r.includes(1)',
-    ]) {
+    for (const inner of ['r.find(. == 1)', 'r.some(. == 1)', 'r.every(. == 2)', 'r.includes(1)']) {
       expect(made(`$.map(r => r.map(x => ${inner}).length)`, ones)).toBe('4000\n');
     }
   });
@@ -749,7 +833,7 @@ describe('running', () => {
     const long = ['\uffff', '😀', '😁', '😁a'].map((end) => same + end);
     const texts = ['', 'a', 'ab', ...long, 'b', '\uffff', '😀'];
     const query =
-      '$.map(r => r.map((a, i) => r.every((b, j) => (a < b) == (i < j) && (a <= b) == (i <= j))))';
+      '$.map(r => r.map((a, i) => r.map((b, j) => (a < b) == (i < j) && (a <= b) == (i <= j)).every(.)))';
     expect(made(query, JSON.stringify(texts))).toBe(`${JSON.stringify(texts.map(() => true))}\n`);
   });
 
@@ -770,7 +854,7 @@ describe('running', () => {
     ],
     [
       'characters by their place',
-      '$.map(r => r.split("").map((c, i) => r[i] == c).every(x => x))',
+      '$.map(r => r.split("").map((c, i) => r[i] == c).every(.))',
       `"${'a'.repeat(40_000)}😀"`,
       'true',
     ],
@@ -794,6 +878,46 @@ describe('running', () => {
     texts.length = 0;
     expect(made('$.map(r => r.l.map(x => r.e == "c").length)', record)).toBe(`${count}\n`);
     expect(texts.filter(([text]) => text === 'ab')).toHaveLength(1);
+  });
+
+  it('a condition reads the values around it once for all items', () => {
+    const items = Array.from({ length: 5_000 }, (_, at) => ({ price: at, text: 'x'.repeat(200) }));
+    const record = JSON.stringify({ limit: 4_990, items });
+    for (const condition of ['price > r.limit', 'price > $record.limit', 'price > r.limit and . != r']) {
+      expect(made(`$.map(r => r.items.filter(${condition}).length)`, record), condition).toBe('9\n');
+    }
+    // The name of an inner function has another value each time.
+    const query = '$.map(r => r.items.slice(0, 5).map(i => r.items.filter(price == i.price).length))';
+    expect(made(query, record)).toBe('[1,1,1,1,1]\n');
+  });
+
+  it('the work of a condition counts', () => {
+    const record = `{"l":${listOf(5_000, (at) => at)}}`;
+    const found = (query: string) => write(recordsOf([record, '{"l":[1]}']), { format: 'jsonl', query });
+    for (const query of [
+      '$.filter(any(l, any($record.l, . == -1))).map(r => 1)',
+      '$.map(r => r.l.some(any(r.l, . == -1)))',
+      '$.map(r => r.l.map(x => r.l.some(. == -1)))',
+    ]) {
+      expect(found(query), query).toMatchObject({ failed: 1, firstFailed: 1 });
+    }
+  });
+
+  it('a search of a condition that the browser cannot compile fails for its record alone', () => {
+    const { outputsOf } = openExport({ format: 'jsonl', query: '$.filter(/zz/)' });
+    const search = vi.spyOn(RegExp.prototype, 'test').mockImplementation(function (
+      this: RegExp,
+      text: string,
+    ) {
+      if (this.source === 'zz') throw new SyntaxError('Regular expression too large');
+      return this.exec(text) !== null;
+    });
+    try {
+      expect(outputsOf({ text: '"zz"', number: 1 })).toBe('failed');
+    } finally {
+      search.mockRestore();
+    }
+    expect(outputsOf({ text: '"zz"', number: 1 })).toEqual(['"zz"']);
   });
 
   it('a search without room fails for its record alone', () => {
@@ -861,13 +985,15 @@ describe('running', () => {
       };
       // The reference, 14.1, lets the demo count some in its own way. A search is left out: the
       // engine of the browser can take for ever for one that the program does at once.
-      const others = operations.filter(({ body }) =>
+      // So does the work of a condition, which counts by other units.
+      const withoutCondition = operations.filter(({ body }) => !/\.(?:filter|some|every|find)\(/.test(body));
+      const others = withoutCondition.filter(({ body }) =>
         /^JSON\.parse|^Number\(v\.(?!d\b)|^is\(.*"(?:email|uuid|date|date-time|ipv4|url|int|numeric|json)"\)$/.test(
           body,
         ),
       );
-      const same = operations.filter((one) => !others.includes(one) && !one.body.includes('.test('));
-      expect([same.length, others.length]).toEqual([247, 17]);
+      const same = withoutCondition.filter((one) => !others.includes(one) && !one.body.includes('.test('));
+      expect([same.length, others.length]).toEqual([236, 17]);
       const found = (those: typeof operations) => those.map((one) => ({ ...one, demo: roundOf(one.body) }));
       expect(found(same).filter(({ steps, demo }) => demo !== steps)).toEqual([]);
       expect(found(others).filter(({ steps, demo }) => demo < steps)).toEqual([]);
@@ -879,6 +1005,10 @@ describe('running', () => {
     const records = [{ text: '{ "a": 1 }', number: 7, key: 'é "x"' }];
     const query = '$.map(r => [$line, $key, $bytes])';
     expect(write(records, { format: 'jsonl', query }).text).toBe('[7,"é \\"x\\"",10]\n');
+    // In every step and in a method.
+    const all = '$line == 7 and $key endswith "x\\"" and $bytes == 10 and $raw == "{ \\"a\\": 1 }"';
+    const asked = `$.filter(${all}).map(r => 5).filter(${all} and . == 5).flatMap(r => [r].filter(${all}))`;
+    expect(write(records, { format: 'jsonl', query: asked }).text).toBe('5\n');
   });
 
   it('a query that cannot be read is refused', () => {
@@ -929,7 +1059,7 @@ describe('running', () => {
 
   it('deep records are handed on and compared', () => {
     const deep = '['.repeat(100_000) + ']'.repeat(100_000);
-    const query = '$.filter(r => r.a == r.b).map(r => r.a)';
+    const query = '$.map(r => r.a == r.b ? r.a : 0)';
     expect(made(query, `{"a": ${deep}, "b" : ${deep}}`)).toBe(`${deep}\n`);
   });
 
