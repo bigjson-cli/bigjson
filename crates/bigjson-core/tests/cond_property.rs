@@ -311,6 +311,11 @@ fn the_worst_nesting_fits_the_stack() {
         ("1 + 1 * count(., ", ")", 1),
         ("any(., false or true and ", ")", 1),
         ("any(., missing(.a) or (false or ", "))", 2),
+        ("json(", ").a", 1),
+        ("sum(., ", ")", 1),
+        ("any(json(", "), true)", 2),
+        ("any(., $record.a == sum(., ", "))", 2),
+        ("text(number(", "))", 2),
     ];
     let record = format!("{}1{}", "[".repeat(300), "]".repeat(300));
     let test = move || {

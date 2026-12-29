@@ -4,12 +4,16 @@
 //! asks for. A name leads to the value that its function is given, and that one can hold
 //! names again; a budget and a depth end that for a text that is made to go on for long.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use bigjson_text::filters;
+
 use super::structure::{Link, Role, Structure};
 use super::work::{count, limits};
+use crate::cond::{About, Shape};
 use crate::path::FieldStep;
 use crate::profile::{Field, Profile, SeenType};
 
@@ -61,6 +65,8 @@ struct Node<'a> {
     /// when fields inside of them are listed.
     field: Option<&'a Field>,
     name: &'a str,
+    /// How many steps lead to it from the record.
+    depth: usize,
     /// Another member of the same node with the same digest.
     twin: Option<usize>,
     /// Those with a name, in their order.
@@ -93,7 +99,7 @@ impl<'a> Fields<'a> {
             places: HashMap::with_capacity(profile.fields.len()),
             letters: 0,
         };
-        fields.nodes.push(Node::new(""));
+        fields.nodes.push(Node::new("", 0));
         // The way to the field before.
         let mut way: Vec<(Step<'a>, usize)> = Vec::new();
         for field in &profile.fields {
@@ -120,7 +126,7 @@ impl<'a> Fields<'a> {
 
     fn enter(&mut self, parent: usize, step: Step<'a>) -> usize {
         let node = self.nodes.len();
-        let mut new = Node::new(step.unwrap_or_default());
+        let mut new = Node::new(step.unwrap_or_default(), self.nodes[parent].depth + 1);
         if let Some(name) = step {
             self.letters += name.len();
             new.twin = self.places.insert((parent, digest(name)), node);
@@ -134,6 +140,19 @@ impl<'a> Fields<'a> {
 
     pub(super) fn field(&self, node: usize) -> Option<&'a Field> {
         self.nodes[node].field
+    }
+
+    /// All that the profile lists inside of a node, and itself, with the steps from it on. They
+    /// stand behind it in the order of the profile.
+    fn inside(&self, node: usize) -> impl Iterator<Item = (&'a [FieldStep], &'a Field)> {
+        let depth = self.nodes[node].depth;
+        let behind = self.nodes[node + 1..].iter();
+        let behind = behind.take_while(move |inner| inner.depth > depth);
+        let all = std::iter::once(&self.nodes[node]).chain(behind);
+        all.filter_map(move |inner| {
+            let field = inner.field?;
+            Some((&field.path.0[depth..], field))
+        })
     }
 
     /// The members of a node with their names.
@@ -163,10 +182,11 @@ impl<'a> Fields<'a> {
 }
 
 impl<'a> Node<'a> {
-    fn new(name: &'a str) -> Self {
+    fn new(name: &'a str, depth: usize) -> Self {
         Self {
             field: None,
             name,
+            depth,
             twin: None,
             members: Vec::new(),
             items: None,
@@ -349,7 +369,7 @@ impl<'a> Finder<'a> {
     }
 
     /// What is known of the items that a method or a step gives to its function.
-    fn item_of(&self, call: usize, depth: usize) -> Known {
+    pub(super) fn item_of(&self, call: usize, depth: usize) -> Known {
         // `x.map(`: the name and the dot stand between.
         let receiver = call.checked_sub(3);
         receiver.map_or(Known::Nothing, |last| {
@@ -423,6 +443,80 @@ impl<'a> Finder<'a> {
                 is_list: true,
                 is_text: false,
             }),
+        }
+    }
+
+    // -------------------------------------------------------------- for conditions
+
+    /// What a condition gets to know of a value: the fields in it, each with its path.
+    pub(super) fn shape(&self, known: &Known, profile: Option<&'a Profile>) -> Shape<'a> {
+        match (known, profile) {
+            (Known::Nothing | Known::Unsure, _) => Shape::Nothing,
+            (Known::Field(0), Some(profile)) => Shape::Records(profile),
+            _ => {
+                let mut fields = Vec::new();
+                self.put_fields(known, &mut Vec::new(), &mut fields, 0);
+                Shape::Fields {
+                    fields,
+                    is_whole: profile.is_some_and(|profile| profile.whole),
+                }
+            }
+        }
+    }
+
+    /// Those of a value at a path. A text can name the same fields over and over, so each takes
+    /// a step of the budget; those that are left out are no harm.
+    fn put_fields(
+        &self,
+        known: &Known,
+        path: &mut Vec<FieldStep>,
+        fields: &mut Vec<(Cow<'a, [FieldStep]>, About<'a>)>,
+        depth: usize,
+    ) {
+        if depth > self.depth_max {
+            return;
+        }
+        match known {
+            Known::Nothing | Known::Unsure => {}
+            Known::Field(node) => {
+                let inside = self.fields.into_iter().flat_map(|all| all.inside(*node));
+                for (steps, field) in inside {
+                    if !self.go_on() {
+                        return;
+                    }
+                    let steps = if path.is_empty() {
+                        Cow::Borrowed(steps)
+                    } else {
+                        Cow::Owned([path, steps].concat())
+                    };
+                    fields.push((steps, About::Field(field)));
+                }
+            }
+            Known::Object(_) => {
+                for (name, source) in self.members(known) {
+                    if !self.look_at(name) {
+                        return;
+                    }
+                    let member = self.known_from(source, 1);
+                    if member == Known::Unsure {
+                        continue;
+                    }
+                    path.push(FieldStep::Key(name.to_owned()));
+                    // One of the profile brings itself.
+                    let is_listed = matches!(member, Known::Field(node)
+                        if self.fields.is_some_and(|fields| fields.field(node).is_some()));
+                    if !is_listed {
+                        fields.push((path.clone().into(), About::Detail(note(&member))));
+                    }
+                    self.put_fields(&member, path, fields, depth + 1);
+                    path.pop();
+                }
+            }
+            Known::List(items) => {
+                path.push(FieldStep::Each);
+                self.put_fields(items, path, fields, depth + 1);
+                path.pop();
+            }
         }
     }
 
@@ -574,6 +668,15 @@ impl<'a> Finder<'a> {
             first = end + 1;
         }
         first >= close
+    }
+}
+
+/// The type of a value that no field of the profile is.
+pub(super) fn note(known: &Known) -> &'static str {
+    match known {
+        Known::Nothing | Known::Unsure | Known::Field(_) => "",
+        Known::Object(_) => filters::TYPE_OBJ.as_str(),
+        Known::List(_) => filters::TYPE_ARR.as_str(),
     }
 }
 

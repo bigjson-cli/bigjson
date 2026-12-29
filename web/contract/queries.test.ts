@@ -15,7 +15,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { type ExportSettings, stepsOf, type Written, write } from '../src/demo/queries/run.ts';
 import { childrenOf } from '../src/demo/text.ts';
 import { suggestedName } from '../src/paths.ts';
-import type { ContainerPath, ExportFormat, FileId } from '../src/protocol/index.ts';
+import type { Completion, ContainerPath, ExportFormat, FileId } from '../src/protocol/index.ts';
 import * as exporting from '../src/texts/exporting.ts';
 import { runInEngine } from '../test/queries/engine.ts';
 import { generateCases, generateRecords } from '../test/queries/generate.ts';
@@ -125,21 +125,25 @@ async function agree(file: readonly string[], texts: readonly string[], settings
 
 // ------------------------------------------------------------------ the queries
 
-/** `isJs`: Node gives the same, for records that are valid. */
 interface Asked {
   query: string;
   isTable?: boolean;
-  isJs?: boolean;
+  /**
+   * The same in JavaScript: Node gives the same for records that are valid. The language itself,
+   * or, for a query with a condition, a text that is written by hand from the reference.
+   */
+  js?: string;
 }
-const js = (query: string): Asked => ({ query, isJs: true });
-const jsTable = (query: string): Asked => ({ query, isTable: true, isJs: true });
+const js = (query: string, inJs = query): Asked => ({ query, js: inJs });
+const jsTable = (query: string, inJs = query): Asked => ({ query, isTable: true, js: inJs });
 
-/** 40 of them, of the kind that a user writes. */
+/** Of the kind that a user writes. */
 const QUERIES: Record<Dataset, Asked[]> = {
   events: [
     jsTable('$.map(r => ({time: r.ts, who: r.user.id, level: r.level}))'),
     jsTable(
-      '$.filter(r => r.level == "error" && r.latency_ms > 100)\n .map(r => ({time: r.ts, path: r.path}))',
+      '$.filter(level == "error" and latency_ms > 100)\n .map(r => ({time: r.ts, path: r.path}))',
+      '$.filter(r => r.level == "error" && r.latency_ms > 100).map(r => ({time: r.ts, path: r.path}))',
     ),
     js('$.map(r => r)'),
     js('$.map(r => ({...r, tags: r.tags.length}))'),
@@ -148,13 +152,56 @@ const QUERIES: Record<Dataset, Asked[]> = {
     jsTable('$.flatMap(r => (r.items ?? []).map(i => ({sku: i.sku, sum: i.qty * i.price})))'),
     js('$.flatMap(r => r.tags)'),
     js('$.map(r => `${r.method} ${r.path} -> ${r.status}`)'),
-    js('$.filter(r => r.tags.includes("beta")).map(r => r.msg.toUpperCase())'),
+    js(
+      '$.filter(tags contains "beta").map(r => r.msg.toUpperCase())',
+      '$.filter(r => r.tags.includes("beta")).map(r => r.msg.toUpperCase())',
+    ),
     jsTable('$.map(r => ({day: r.ts.slice(0, 10), hour: Number(r.ts.slice(11, 13))}))'),
     js('$.map(r => (r.items ?? []).reduce((sum, i) => sum + i.qty * i.price, 0))'),
-    js('$.map(r => r.path.split("/").filter(p => p != ""))'),
-    js('$.filter(r => /time(d)? ?out/i.test(r.msg)).map(r => [r.msg, r.service])'),
+    js('$.map(r => r.path.split("/").filter(. != ""))', '$.map(r => r.path.split("/").filter(p => p != ""))'),
+    js(
+      '$.filter(msg matches /time(d)? ?out/i).map(r => [r.msg, r.service])',
+      '$.filter(r => /time(d)? ?out/i.test(r.msg)).map(r => [r.msg, r.service])',
+    ),
     js('$.map(r => Object.fromEntries(Object.entries(r.user).map(e => [e[0].padStart(6, "_"), e[1]])))'),
-    js('$.filter(r => "items" in r).map(r => r.items.find(i => i.qty > 1) ?? "none")'),
+    js(
+      '$.filter(exists(items)).map(r => r.items.find(qty > 1) ?? "none")',
+      '$.filter(r => "items" in r).map(r => r.items.find(i => i.qty > 1) ?? "none")',
+    ),
+    // The new forms, each beside what it says.
+    js(
+      '$.map(r => (r.items ?? []).filter(price > r.latency_ms / 10 or $index == 0).map(i => i.sku))',
+      '$.map(r => (r.items ?? []).filter((i, at) => i.price > r.latency_ms / 10 || at == 0).map(i => i.sku))',
+    ),
+    js(
+      '$.filter(sum(items, price * qty) > 200).map(r => r.items.length)',
+      '$.filter(r => r.items && r.items.reduce((sum, i) => sum + i.price * i.qty, 0) > 200).map(r => r.items.length)',
+    ),
+    jsTable(
+      '$.filter(any(items, price > $record.latency_ms) or any(user, $name == "email" and . is email)).map(r => ({id: r.user.id}))',
+      '$.filter(r => (r.items ?? []).some(i => i.price > r.latency_ms) || /^[^@]+@[^@.]+[.][^@]+$/.test(r.user.email ?? "")).map(r => ({id: r.user.id}))',
+    ),
+    js(
+      '$.map(r => r.path).filter(. startswith "/v" and len(.) > 12 or . contains "health")',
+      '$.map(r => r.path).filter(p => (p.startsWith("/v") && p.length > 12) || p.includes("health"))',
+    ),
+    js(
+      '$.filter(not (text(status) startswith "2") and number(text(status)) < 500).map(r => r.status)',
+      '$.filter(r => !String(r.status).startsWith("2") && r.status < 500).map(r => r.status)',
+    ),
+    js(
+      '$.map(r => ({text: JSON.stringify(r.user), n: r.status})).filter(json(text).plan != "free" and n >= 200).map(x => x.n)',
+      '$.map(r => ({user: r.user, n: r.status})).filter(x => x.user.plan !== "free" && x.n >= 200).map(x => x.n)',
+    ),
+    js(
+      '$.map(r => r.tags.some(. == "beta") ? r.tags.every(. != "eu") : null)',
+      '$.map(r => r.tags.some(t => t == "beta") ? r.tags.every(t => t != "eu") : null)',
+    ),
+    { query: '$.filter("timeout" or $raw contains "beta").map(r => $line)' },
+    {
+      query: '$.filter($bytes > 200 and $line % 3 == 0 and ts >= 2026-12-01T00:30).map(r => [$line, $bytes])',
+    },
+    { query: '$.map(r => r.user).filter($record.level == "error" and $line > 10).map(u => u.id)' },
     { query: '$.map(r => ({line: $line, size: $bytes, key: $key, no: r.nothing}))', isTable: true },
     { query: '$.map(r => [r.nothing, {a: r.nothing}, is(r.trace_id, "string")])' },
     {
@@ -163,14 +210,28 @@ const QUERIES: Record<Dataset, Asked[]> = {
     },
     { query: '$.map(r => r.trace_id)' },
     { query: '$.map(r => ({"a,b": [r.level, r.nothing], "=c": r.user, d: null}))', isTable: true },
-    { query: '$.filter(r => is(r.latency_ms, "integer") && r.level < "f").map(r => r.latency_ms / 7)' },
+    { query: '$.filter(latency_ms is integer and level < "f").map(r => r.latency_ms / 7)' },
     { query: '$' },
   ],
   orders: [
     jsTable('$.map(o => ({id: o.id, city: o.shipping.address.city, total: o.total}))'),
     jsTable('$.flatMap(o => o.lines.map((l, i) => ({order: o.id, line: i + 1, sku: l.sku, n: l.qty})))'),
-    js('$.filter(o => o.lines.some(l => l.qty >= 3)).map(o => o.id)'),
-    js('$.filter(o => o.lines.every(l => l.unit_price < 100)).map(o => o.lines.map(l => l.sku).join("+"))'),
+    js(
+      '$.filter(any(lines, qty >= 3)).map(o => o.id)',
+      '$.filter(o => o.lines.some(l => l.qty >= 3)).map(o => o.id)',
+    ),
+    js(
+      '$.filter(all(lines, unit_price < 100)).map(o => o.lines.map(l => l.sku).join("+"))',
+      '$.filter(o => o.lines.every(l => l.unit_price < 100)).map(o => o.lines.map(l => l.sku).join("+"))',
+    ),
+    js(
+      '$.filter(total > sum(lines, qty * unit_price)).map(o => o.lines.filter(qty > 1 and not ($index == 0)).length)',
+      '$.filter(o => o.total > o.lines.reduce((sum, l) => sum + l.qty * l.unit_price, 0)).map(o => o.lines.filter((l, i) => l.qty > 1 && i != 0).length)',
+    ),
+    js(
+      '$.map(o => o.lines.find(unit_price * 2 > o.total)?.sku ?? o.lines.every(qty == 1))',
+      '$.map(o => o.lines.find(l => l.unit_price * 2 > o.total)?.sku ?? o.lines.every(l => l.qty == 1))',
+    ),
     jsTable('$.map(o => ({name: o.customer.name.toLowerCase().replaceAll(" ", "."), note: o.notes}))'),
     js('$.map(o => Math.round(o.total * 100) / 100 % 10)'),
     js('$.map(o => ({...o.customer, ...o.shipping.address}))'),
@@ -179,14 +240,17 @@ const QUERIES: Record<Dataset, Asked[]> = {
     js('$.map(o => o.lines.map(l => l.unit_price)).map(p => [Math.min(p[0], 50), p.at(-1)])'),
     jsTable('$.map(o => ({paid: o.status == "paid" ? o.total : 0, open: o.status != "paid"}))'),
     js('$.map(o => String(o.total).split(".")[1] || "00")'),
-    js('$.filter(o => o.customer.country == "JP" || o.total >= 500).map(o => [o.id, o.customer.country])'),
+    js(
+      '$.filter(customer.country == "JP" or total >= 500).map(o => [o.id, o.customer.country])',
+      '$.filter(o => o.customer.country == "JP" || o.total >= 500).map(o => [o.id, o.customer.country])',
+    ),
     js('$.flatMap(o => [o.id, o.lines.length])'),
     {
       query: '$.map(o => ({when: o.created_at, ok: is(o.created_at, "date-time"), n: $line}))',
       isTable: true,
     },
     { query: '$.map(o => ({notes: o.notes, none: o.none, gap: `${o.none}`}))', isTable: true },
-    { query: '$.filter(o => o.lines[0] == o.lines[0]).map(o => o.lines[1])' },
+    { query: '$.filter(lines[0] == lines[0] and lines[-1].qty > 0).map(o => o.lines[1])' },
   ],
 };
 const DATASETS = ['events', 'orders'] as const;
@@ -219,7 +283,7 @@ function settingsFor({ query, isTable = false }: Asked): ExportSettings[] {
 
 describe('four that must agree', () => {
   it('the program and the demo write the same', { timeout: 180_000 }, async () => {
-    expect(ALL).toHaveLength(40);
+    expect(ALL).toHaveLength(52);
     const texts = { events: recordsOf('events'), orders: recordsOf('orders') };
     expect([texts.events.length, texts.orders.length]).toEqual([RECORDS, RECORDS]);
     let [outputs, skipped] = [0, 0];
@@ -260,8 +324,8 @@ describe('four that must agree', () => {
   });
 
   it('the program writes what JavaScript makes', async () => {
-    const those = ALL.filter(({ isJs }) => isJs);
-    expect(those).toHaveLength(30);
+    const those = ALL.filter(({ js }) => js !== undefined);
+    expect(those).toHaveLength(39);
     // A file without the broken lines, which are no records to the engine.
     const valid = recordsOf('events').filter(isValid);
     expect(valid.length).toBeLessThan(RECORDS);
@@ -269,9 +333,9 @@ describe('four that must agree', () => {
     await writeFile(events, valid.map((line) => `${line}\n`).join(''));
     const files = { events: [events], orders: fileOf('orders') };
     const texts = { events: valid, orders: recordsOf('orders') };
-    await forEach(those, async ({ name, query }) => {
+    await forEach(those, async ({ name, query, js = query }) => {
       const { code, out } = await exportOf(files[name], { format: 'jsonl', query });
-      const expected = runInEngine(query, texts[name]).split('\n');
+      const expected = runInEngine(js, texts[name]).split('\n');
       const lines = out.toString().split('\n');
       expect(code, query).toBe(0);
       expect(lines.length, query).toBeGreaterThan(20);
@@ -387,7 +451,7 @@ describe('the editor and the preview', () => {
       '$.map(r => r.items.map(x => x.|',
       '$.map(r => ({a: r.user})).map(x => x.a.|',
       '$.map(r => is(r.ts, |',
-      '$.filter(r => r.level != "info").map(r => ({t: r.ts, l: r.level}))|',
+      '$.filter(level != "info").map(r => ({t: r.ts, l: r.level}))|',
       '$.map(r => ({...r, a: 1}))|',
       '$.map(r => ({a: 1, "a": 2, b: {c: r.x}}))|',
       '$.map(r => ({"a.b": 1, a: {b: 2}}))|',
@@ -401,14 +465,52 @@ describe('the editor and the preview', () => {
       '$.map(r => r.a =|= 1',
       '$.map(r => r.msg.test(/(/))|',
       '$.map(r => /tim(e)/i.test(r.msg)) // done|',
-      '$.flatMap(r => r.items.map(i => ({sku: i.sku}))).filter(x => x.|sku)',
+      '$.flatMap(r => r.items.map(i => ({sku: i.sku}))).filter(sk|u)',
+      // Each new form, and what is wrong with it.
+      '$.filter(any(items, price > $record.latency_ms and $index < 2) or any(user, $name == "plan"))|',
+      '$.map(r => r.items.filter(sum(., price * qty) >= 1.5 or r.tags contains "eu"))|',
+      '$.filter(json(msg).a[0].b == number(text(.[0])) and missing(json(msg)))|',
+      '$.map(r => ({a: r.level})).filter($record.level != a and $valid and /x/i or "y")|',
+      '$.map(r => r.items.some(r => r.qty > 1))|',
+      '$.filter((a, b) => a)|',
+      '$.filter(level == "error" || user.pl|an matches /^f/).map(r => r.user)',
+      '$.filter($index == 0)|',
+      '$.map(r => r.items.every($name == "a" and $foo))|',
+      '$.filter(a[1)|',
+      '$.filter(level ==).map(r => x)|',
+      '$.filter(level == "error).map(r => r.a)|',
+      '$.map(r => r.items.find(price >)|',
+      '$.filter()|',
+      '$.filter(user-agent == 1).map(r => "\\q")|',
+      '$.map(r => "\\q").filter(a # b)|',
+      '$.filter(level = "error" /* a */)|',
+      '$.filter(text(level).a == 1)|',
+      '$.map(r => r.items.filter(a == /x/g))|',
+      '$.filter(level is strng)|',
+      '$.map(r => r.level == undefined)|',
+      '$.filter(a == 1,)|',
+      // The minus of a list and of a position belongs to a number, and `matches` takes a pattern.
+      '$.filter(n in [- x, 5])|',
+      '$.filter(n in [1, -"a"])|',
+      '$.filter(a[-] == 2)|',
+      '$.filter(a[-x] == 2)|',
+      '$.filter($record[-] == 2)|',
+      '$.filter(a[-1.5] == 2)|',
+      '$.filter(a matches /^.$/-1)|',
+      '$.filter(a matches /x/ + "b")|',
+      '$.filter(a matches )|',
+      '$.filter(a matches ("b"))|',
+      '$.filter(/x/ate-tim)|',
+      '$.filter(/x/i-1)|',
+      '$.filter(r$index => r.a)|',
+      '$.filter(a$b => a)|',
     ],
     orders: ['$.map(o => o.shipping.address.|', '$.map(o => ({l: o.lines[0].|})'],
   };
 
   it('an analysis of a query is equal', async () => {
     let [columns, errors, offers] = [0, 0, 0];
-    expect(TEXTS.events.length + TEXTS.orders.length).toBe(25);
+    expect(TEXTS.events.length + TEXTS.orders.length).toBe(61);
     for (const name of DATASETS) {
       for (const marked of TEXTS[name]) {
         const cursor = marked.indexOf('|');
@@ -418,6 +520,8 @@ describe('the editor and the preview', () => {
           const answer = await same(async (tab) => {
             const { file, container } = await listOf(tab, name);
             await tab.view(file, container);
+            // The program does not wait for it, and offers no fields before.
+            await tab.ask('profile.get', { file, container });
             const asked = { file, container, text, cursor, format };
             const { tokens, error, columns, whole, completions } = await tab.ask('query.analyze', asked);
             return { text, tokens, error, columns, whole, labels: completions.map(({ label }) => label) };
@@ -432,13 +536,171 @@ describe('the editor and the preview', () => {
     expect(offers).toBeGreaterThan(100);
   });
 
+  /** What stands before the cursor in a condition. The first two are those of the design. */
+  const TYPED: Record<Dataset, string[]> = {
+    events: [
+      'exists($record.lev',
+      'any(items, $record.pl',
+      ...['any(items, $record.i', 'any(items, $record.items[0].pr', 'any(items, price > $record.lat'],
+      ...[
+        'any(items, owner == $record.us',
+        'any(items, $record.user.pl',
+        'any(items, $record.level ',
+        'exists($record.level',
+      ],
+      ...['', 'lev', 'us', 'em', 'user.', 'user.pl', '.us', 'items[*].pr', 'items[].pr', 'items[0].', '."us'],
+      ...[
+        'level ',
+        'level',
+        'level =',
+        'level == ',
+        'level == "er',
+        'level == $rec',
+        'level in [',
+        'level in ',
+      ],
+      ...['level is ', 'level is not ', 'level is da', 'level not ', 'level contains ', 'tags contains '],
+      ...['level == "a" ', 'level == "a" a', 'level == "a" and ', 'not ', '(', '(level == "a") ', 'items '],
+      ...[
+        'any(',
+        'any(it',
+        'any(items, ',
+        'any(items, pr',
+        'any(items, price ',
+        'any(items, $',
+        'any(items, $i',
+      ],
+      ...['any(user, ', 'any(user, $n', 'any(user, $name ', 'any(user, $name == ', 'any(user, . == '],
+      ...['all(items, price > 1) ', 'count(items, qty > 1) ', 'sum(items, ', 'sum(items, price * q'],
+      ...['sum(items, price) ', 'any(items[*].sku, ', 'any(items, any(tags, ', 'count(tags, . == '],
+      ...[
+        'json(',
+        'json(msg)',
+        'json(msg) ',
+        'json(msg).',
+        'json(msg).le',
+        'json(msg).a == ',
+        'number(msg) ',
+      ],
+      ...[
+        'any(json(msg).items, ',
+        'text(status) ',
+        'len(',
+        'len(tags) ',
+        'missing(',
+        'missing(tr',
+        'exists($',
+      ],
+      ...[
+        '$',
+        '$l',
+        'line',
+        '$line ',
+        '$raw ',
+        '$valid == ',
+        '$record',
+        '$record.',
+        '$record.lev',
+        '$index ',
+      ],
+      ...['status + ', '1 + status ', 'status / 2 ', '-', 'latency_ms ', 'level matches ', 'level == lev'],
+      ...[
+        '"level',
+        '/lev',
+        '.',
+        '.[0].',
+        'user."pl',
+        'level == "a" or user.email ',
+        'nothing ',
+        'nothing.a == ',
+      ],
+      // A `.` alone, a name in quotes and an open path.
+      ...['. ', '. == ', '."user-agent" ', '."user-agent" == ', 'items[*].', 'items[*]. ', '$record[-'],
+      // Brackets that hold no step end no path.
+      ...['a[.] ', 'a[b.] ', 'level in [.5] ', 'a[-1] ', 'a[1] ', 'a[1.*] '],
+    ],
+    orders: [
+      ...[
+        '',
+        'cust',
+        'customer.',
+        'shipping.address.c',
+        'any(lines, ',
+        'any(lines, u',
+        'lines[*].',
+        '$k',
+        '$key ',
+      ],
+      ...['any(customer, ', 'any(shipping, ', 'any(shipping, ci', 'any(shipping, $name == "a" and address.'],
+      ...['sum(lines, qty * u', 'any(lines, qty > $record.to', 'status == ', 'customer.country in ["'],
+    ],
+  };
+  /** Where such a condition can stand, and the offers that only a query has. */
+  const WHERE = [
+    '$.filter(',
+    '$.map(zz => zz).filter(',
+    '$.map(zz => [zz].some(',
+    '$.map(zz => zz.items.filter(',
+  ];
+  WHERE.push('$.map(zz => ({a: zz.user, items: zz.items})).filter(', '$.flatMap(zz => zz.lines).filter(');
+
+  it('the offers in a condition are equal, in the filter bar and in a query', {
+    timeout: 120_000,
+  }, async () => {
+    for (const name of DATASETS) {
+      const answers = await same(async (tab) => {
+        const { file, container } = await listOf(tab, name);
+        await tab.view(file, container);
+        // Until it is there, the fields can be of any type.
+        await tab.ask('profile.get', { file, container });
+        // The shares are those of the made-up file, and the largest value is another one.
+        const told = (from: number, completions: readonly Completion[]) =>
+          completions.map(({ detail, from: start, to, ...offer }) => ({
+            ...offer,
+            ...(offer.kind === 'value' ? {} : { detail: detail?.replace(/ · .*/, '') }),
+            ...{ from: start - from, to: to - from },
+          }));
+        const answers: Record<string, ReturnType<typeof told>>[] = [];
+        // One after the other: a newer one ends an older one.
+        for (const text of TYPED[name]) {
+          const bar = await tab.ask('analyze', { file, container, text, cursor: text.length });
+          const answer = { bar: told(0, bar.completions) };
+          for (const before of WHERE) {
+            const query = before + text;
+            const place = { file, container, text: query, cursor: query.length, format: 'jsonl' as const };
+            const { completions } = await tab.ask('query.analyze', place);
+            Object.assign(answer, { [before]: told(before.length, completions) });
+          }
+          answers.push(answer);
+        }
+        return answers;
+      });
+      const offers = (text: string, where: string) => answers[TYPED[name].indexOf(text)]?.[where];
+      for (const [at, text] of TYPED[name].entries()) {
+        expect([text, answers[at]?.['$.filter(']]).toEqual([text, answers[at]?.bar]);
+      }
+      if (name === 'orders') continue;
+      for (const where of ['bar', ...WHERE.slice(0, 3)]) {
+        // Nothing is put behind a field that is the argument of a call.
+        const field = { label: '$record.level', insert: '$record.level', kind: 'field', detail: 'str' };
+        expect([where, offers('exists($record.lev', where)]).toMatchObject([where, [field]]);
+        // A path is found by its parts, and not only by its beginning.
+        expect([where, offers('any(items, $record.pl', where)]).toMatchObject([
+          where,
+          [{ label: '$record.user.plan', insert: '$record.user.plan ' }],
+        ]);
+      }
+      expect(answers.filter(({ bar }) => bar && bar.length > 0).length).toBeGreaterThan(70);
+    }
+  });
+
   it('a preview is equal', async () => {
     const previews: [Dataset, string, ExportSettings][] = [
       ['events', '', { format: 'jsonl', query: '$.map(r => ({time: r.ts, who: r.user.id}))' }],
       ['events', 'level == "error"', { format: 'csv', query: '$.map(r => ({m: r.msg, t: r.trace_id}))' }],
-      ['events', '', { format: 'json', query: '$.filter(r => r.status == 503).map(r => r.path)' }],
-      ['events', '', { format: 'json', query: '$.filter(r => r.status == 1)' }],
-      ['events', '', { format: 'tsv', query: '$.filter(r => r.status == 1).map(r => ({a: r.b}))' }],
+      ['events', '', { format: 'json', query: '$.filter(status == 503).map(r => r.path)' }],
+      ['events', '', { format: 'json', query: '$.filter(status == 1)' }],
+      ['events', '', { format: 'tsv', query: '$.filter(status == 1).map(r => ({a: r.b}))' }],
       ['events', '$valid == false', { format: 'jsonl', query: '$.map(r => r)' }],
       ['events', '', { format: 'jsonl', query: '$.map(r => "é".padStart(9000, r.level))' }],
       ['orders', '', { format: 'csv', query: '$.map(o => ({f: "=1", n: o.notes}))', guard: false }],
@@ -467,7 +729,7 @@ describe('the editor and the preview', () => {
       { format: 'csv' },
       { format: 'tsv', query: '$', missing: { value: '"-"' } },
       { format: 'jsonl', query: '$.map(r => ({key: $key, n: r.length, rate: r.currency}))' },
-      { format: 'json', query: '$.filter(r => $key == "orders").flatMap(r => r.slice(1990)).map(o => o.id)' },
+      { format: 'json', query: '$.filter($key == "orders").flatMap(r => r.slice(1990)).map(o => o.id)' },
       { format: 'csv', query: '$.map(r => ({key: $key, count: r.count, first: r[0].id}))' },
       { format: 'jsonl', query: '$.map(r => is(r, "array") ? r.map(o => o.lines.length) : r)' },
     ];
@@ -488,7 +750,7 @@ describe('the editor and the preview', () => {
       }
     }
     expect(told).toContainEqual({ re: 0, records: 10, skipped: 0, failed: 0, path: join(folder, 'top') });
-    for (const text of ['', '$.map(r => r.', '$.map(r => r["', '$.map(r => ', '$.filter(r => r.source == ']) {
+    for (const text of ['', '$.map(r => r.', '$.map(r => r["', '$.map(r => ', '$.filter(source == ']) {
       const { labels } = await same(async (tab) => {
         const file = await tab.open('orders');
         await tab.view(file, []);

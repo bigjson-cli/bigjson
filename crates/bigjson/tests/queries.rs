@@ -83,9 +83,9 @@ fn a_wrong_query_is_refused_before_a_file_is_made() {
     for (format, query, message, span) in [
         (
             "jsonl",
-            "$.filter(r => r.a)\n .map(r => x)",
+            "$.filter(a)\n .map(r => x)",
             "Unknown name \"x\".",
-            Some((30, 31)),
+            Some((23, 24)),
         ),
         (
             "csv",
@@ -272,7 +272,7 @@ fn a_preview_tells_why_it_ends() {
     let all = tab.view(&file);
     let most = tab.filter(&file, "n <= 1000");
     let none = tab.filter(&file, "n < 0");
-    let nothing = "$.filter(r => false)";
+    let nothing = "$.filter(false)";
     for (view, format, query, text, expected) in [
         (&all, "jsonl", nothing, "", (0, 1_000, 0, 0, "limit")),
         (&all, "json", nothing, "[\n", (0, 1_000, 0, 0, "limit")),
@@ -289,7 +289,7 @@ fn a_preview_tells_why_it_ends() {
         (
             &all,
             "jsonl",
-            "$.flatMap(r => [r.n, 0]).filter(r => r != 2)",
+            "$.flatMap(r => [r.n, 0]).filter(. != 2)",
             "1\n0\n0\n3\n0\n4\n0\n5\n0\n6\n0\n7\n0\n8\n0\n9\n0\n10\n0\n11\n",
             (20, 11, 0, 0, "limit"),
         ),
@@ -853,7 +853,7 @@ fn an_analysis_of_a_query_leaves_the_filter_bar_alone() {
 fn the_analysis_of_another_tab_does_not_wait() {
     let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), hooks());
     let view = tab.view(&file);
-    let query = format!("$.filter(r => /{}/i.test(r.s))", "\\PL".repeat(2_700));
+    let query = format!("$.filter(s matches /{}/i)", "\\PL".repeat(2_700));
     for n in 0..4 {
         let path = format!("out/{n}");
         tab.send("export", at(on(&view, "jsonl", &query), &path));
@@ -961,7 +961,7 @@ fn a_read_does_not_hold_a_preview() {
         wait_until("the end of the thread", || running_previews(server) == 0);
     }
     reads.open();
-    let answer = preview(&mut held.tab, on(&view, "json", "$.filter(r => r.n > 8)"));
+    let answer = preview(&mut held.tab, on(&view, "json", "$.filter(n > 8)"));
     assert_eq!(answer["text"], "[\n{\"n\":9}");
 }
 
@@ -987,7 +987,7 @@ fn a_preview_counts_large_records_as_its_export_does() {
         (
             &some,
             "jsonl",
-            "$.flatMap(r => \"1\".padStart(39, \"1\").split(\"\")).filter(x => $line > 1)",
+            "$.flatMap(r => \"1\".padStart(39, \"1\").split(\"\")).filter($line > 1)",
             (20, 2, 0, 1, "limit"),
         ),
     ] {
@@ -1024,7 +1024,7 @@ fn a_file_that_was_rewritten_has_no_preview() {
         ..hooks()
     };
     let content: String = (0..200).map(|n| format!("{{\"n\":{n:0>90}}}\n")).collect();
-    for query in ["$", "$.filter(r => false)"] {
+    for query in ["$", "$.filter(false)"] {
         let (server, mut tab, file) = opened("a.jsonl", &content, with.clone());
         let view = tab.view(&file);
         tab.indexed(&file);
@@ -1059,7 +1059,7 @@ fn a_large_view_is_counted_to_its_end() {
         let view = tab.filter(&file, filter);
         let answer = preview(&mut tab, on(&view, "jsonl", "$"));
         assert_eq!(facts(&answer), (20, 20, 0, before, "limit"), "{name}");
-        let answer = preview(&mut tab, on(&view, "jsonl", "$.filter(r => false)"));
+        let answer = preview(&mut tab, on(&view, "jsonl", "$.filter(false)"));
         assert_eq!(facts(&answer), (0, 30, 0, all, "all"), "{name}");
     }
 }
@@ -1078,10 +1078,7 @@ fn a_preview_says_what_ended_it() {
     held.index.open();
     held.gate.open();
     let view = held.tab.view(&held.file);
-    for (query, most, outputs) in [
-        ("$.map(r => r.n)", 20, 20),
-        ("$.filter(r => false)", 1_000, 0),
-    ] {
+    for (query, most, outputs) in [("$.map(r => r.n)", 20, 20), ("$.filter(false)", 1_000, 0)] {
         for is_in_time in [false, true] {
             let before = reads.read();
             reads.let_through(most - 1);

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use bigjson_text::{Text, queries};
 
-use super::tree::{Each, Expr, Item, LinkKind, Member, Method, Node, Step, StepKind, Tree};
+use super::tree::{Does, Each, Expr, Item, Keep, LinkKind, Member, Method, Node, Step, Tree};
 use super::{Query, QueryError};
 use crate::limits::{QUERY_COLUMN_NAMES_MAX_BYTES, QUERY_COLUMNS_MAX};
 
@@ -67,33 +67,21 @@ impl Tree {
     pub(super) fn deciding_step(&self) -> &Step {
         let mut from_the_end = self.steps.iter().rev();
         from_the_end
-            .find(|step| step.kind != StepKind::Filter)
+            .find(|step| step.function().is_some())
             .or(self.steps.last())
             .expect("a query has a step")
     }
 }
 
 fn fields_of(step: &Step) -> Option<Vec<Field<'_>>> {
-    let body = &step.function.body;
-    match step.kind {
-        StepKind::Filter => None,
-        StepKind::Map => members(body),
-        StepKind::FlatMap => members(body).or_else(|| members_of_items(body)),
+    match &step.does {
+        Does::Filter(_) => None,
+        Does::Map(function) => members(&function.body),
+        Does::FlatMap(function) => {
+            let body = &function.body;
+            members(body).or_else(|| members_of_items(body))
+        }
     }
-}
-
-/// The columns that the body of a function gives when it is a fixed object, which has at
-/// least one. Only the first ones when there are more than a table can have. For the list of
-/// a `flatMap` see [`shape_of_items`].
-#[allow(dead_code, reason = "the completion needs it")]
-pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>> {
-    members(node).map(|fields| first_columns(&fields))
-}
-
-/// The same for a fixed list: the columns that each of its items has.
-#[allow(dead_code, reason = "the completion needs it")]
-pub(super) fn shape_of_items(node: &Node) -> Option<Vec<TableColumn>> {
-    members_of_items(node).map(|fields| first_columns(&fields))
 }
 
 /// What the columns of a table have taken of its limits.
@@ -120,18 +108,6 @@ impl Room {
     }
 }
 
-fn first_columns(fields: &[Field<'_>]) -> Vec<TableColumn> {
-    let mut room = Room::default();
-    let mut columns = Vec::new();
-    // The error only ends the walk.
-    let _ = walk(fields, &mut Vec::new(), &mut |path| {
-        room.take(path)?;
-        columns.push(TableColumn::new(path));
-        Ok::<_, Text>(())
-    });
-    columns
-}
-
 /// The members that all items of a fixed list have.
 fn members_of_items(node: &Node) -> Option<Vec<Field<'_>>> {
     match &node.expr {
@@ -154,7 +130,7 @@ fn members_of_items(node: &Node) -> Option<Vec<Field<'_>>> {
             for link in links.iter().rev() {
                 match &link.kind {
                     // They hand on some of the items.
-                    LinkKind::Each(Each::Filter, _) | LinkKind::Method(Method::Slice, _) => {}
+                    LinkKind::Keep(Keep::Filter, _) | LinkKind::Method(Method::Slice, _) => {}
                     LinkKind::Each(Each::Map, function) => return members(&function.body),
                     LinkKind::Each(Each::FlatMap, function) => {
                         let body = &function.body;
@@ -267,7 +243,7 @@ mod tests {
         for (text, expected) in [
             // The examples of the reference, 12.1.
             ("$.map(r => ({a: r.a, b: {c: r.c}}))", Ok("a, b.c")),
-            ("$.map(r => ({a: r.a})).filter(x => x.a > 1)", Ok("a")),
+            ("$.map(r => ({a: r.a})).filter(a > 1)", Ok("a")),
             (
                 "$.flatMap(r => r.items.map(i => ({id: r.id, sku: i.sku})))",
                 Ok("id, sku"),
@@ -275,18 +251,18 @@ mod tests {
             ("$.flatMap(r => [{a: 1, b: 2}, {a: 3, b: 4}])", Ok("a, b")),
             ("$.map(r => ({a: 1, ...{b: 2, a: 3}}))", Ok("a, b")),
             ("$.«map»(r => r)", Err("")),
-            ("$.«filter»(r => r.a == 1)", Err("")),
+            ("$.«filter»(a == 1)", Err("")),
             ("$.«map»(r => ({...r, x: 1}))", Err("")),
             ("$.«map»(r => r.ok == true ? {a: 1} : {a: 2})", Err("")),
             ("$.map(r => ({a: r.ok == true ? 1 : 2}))", Ok("a")),
             ("$.«map»(r => ({\"a.b\": 1, a: {b: 2}}))", Err("a.b")),
             // Rule 1: the last step that is no filter decides.
             (
-                "$.map(r => r).filter(r => r).map(r => ({b: 1})).filter(r => r).filter(r => r)",
+                "$.map(r => r).filter(.).map(r => ({b: 1})).filter(.).filter(.)",
                 Ok("b"),
             ),
-            ("$.map(r => ({b: 1})).«map»(r => r).filter(r => r)", Err("")),
-            ("$.filter(r => ({a: 1})).«filter»(r => ({a: 1}))", Err("")),
+            ("$.map(r => ({b: 1})).«map»(r => r).filter(.)", Err("")),
+            ("$.filter(a == 1).«filter»(a == 1)", Err("")),
             // Rule 2: a list for `flatMap` only.
             ("$.flatMap(r => ({a: 1}))", Ok("a")),
             ("$.«map»(r => [{a: 1}])", Err("")),
@@ -320,13 +296,13 @@ mod tests {
             ),
             ("$.«flatMap»(r => r.l.map(x => [{a: 1}]))", Err("")),
             (
-                "$.flatMap(r => ([{a: 1}].filter(x => x)).slice(1).filter(x => x))",
+                "$.flatMap(r => ([{a: 1}].filter(.)).slice(1).filter(.))",
                 Ok("a"),
             ),
             ("$.flatMap(r => (r.l.map(x => ({a: x}))).slice(1))", Ok("a")),
             ("$.«flatMap»(r => [{a: 1}].concat([{a: 2}]))", Err("")),
             ("$.«flatMap»(r => r.l.map(x => ({a: x}))[0])", Err("")),
-            ("$.«flatMap»(r => r.l.filter(x => ({a: x})))", Err("")),
+            ("$.«flatMap»(r => r.l.filter(a == 1))", Err("")),
             ("$.«flatMap»(r => ({a: 1}).slice(0))", Err("")),
             // Rule 5.
             (
@@ -386,11 +362,7 @@ mod tests {
             ("$.map(r=>({...{", "}}))", (2, 5)),
             ("$.flatMap(r=>r.l.map(x=>({", "})))", (2, 9)),
             // The step that decides, and no filter behind it.
-            (
-                "$.map(r => r).map(r => ({",
-                "})).filter(r => true)",
-                (14, 17),
-            ),
+            ("$.map(r => r).map(r => ({", "})).filter(true)", (14, 17)),
         ] {
             let query = compile(&format!("{before}{most}{after}")).expect("it is read");
             assert_eq!(query.columns().expect("they fit").len(), 10_000, "{before}");
@@ -483,11 +455,6 @@ mod tests {
             let error = query.columns().expect_err("it is refused");
             assert_eq!(error.message, queries::COLUMN_NAMES_TOO_LONG.clone());
             assert_eq!(error.span.map(|span| (span.start, span.end)), Some(place));
-            let body = &query.tree.steps[0].function.body;
-            let columns = shape(body).or_else(|| shape_of_items(body));
-            let columns = columns.expect("it is a fixed object or list");
-            // As many as fit: each name has 190 times 901 bytes and its own two.
-            assert_eq!(columns.len(), 24);
         }
     }
 
