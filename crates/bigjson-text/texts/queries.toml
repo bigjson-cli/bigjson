@@ -282,6 +282,12 @@ code = "query"
 where = "under the query field"
 text = 'Write only the filter, such as .{method}(level == "error")'
 
+[write_only_condition_without]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Write only the filter, without {name} => and {name}., such as .{method}(level == "error")'
+
 [fixed_names]
 kind = "error"
 code = "query"

@@ -1111,9 +1111,9 @@ For an error, `preview: true` says only that both refuse the condition. The mess
 | `expect` | `preview: true` | `preview: false` | Total |
 |---|---|---|---|
 | `true` | 133 | 139 | 272 |
-| `false` | 97 | 61 | 158 |
+| `false` | 97 | 66 | 163 |
 | `"error"` | 64 | 7 | 71 |
-| Total | 294 | 207 | 501 |
+| Total | 294 | 212 | 506 |
 
 All 294 `preview: true` cases were run against the preview on 2026-12-29, and all passed. The `preview: false` cases cannot be confirmed there. The cases from `any(items, owner == $record.user)` on came with [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md); of the older ones `any(user, . == 1)` changed then, by 14.11. Object containers, records with pending changes, inserted records and records too large to test do not fit this form; they need tests of their own.
 
