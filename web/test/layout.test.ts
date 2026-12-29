@@ -40,7 +40,12 @@ vi.mock('../src/editing.ts', () => ({ mountEditing: vi.fn() }));
 vi.mock('../src/filterbar.ts', () => ({ mountFilterBar: vi.fn(), showNotices: vi.fn() }));
 vi.mock('../src/help.ts', () => ({ mountHelp: vi.fn() }));
 vi.mock('../src/indexpanel.ts', () => ({ mountIndexes: vi.fn() }));
-vi.mock('../src/layers.ts', () => ({ resetLayers: vi.fn(), toast: vi.fn() }));
+// The strict doors take their other functions from it.
+vi.mock('../src/layers.ts', async (original) => ({
+  ...(await original<typeof import('../src/layers.ts')>()),
+  resetLayers: vi.fn(),
+  toast: vi.fn(),
+}));
 vi.mock('../src/openfiles.ts', () => ({ mountOpenFiles: vi.fn(() => ({ open: vi.fn() })) }));
 vi.mock('../src/pending.ts', () => ({ mountPending: vi.fn() }));
 vi.mock('../src/recordeditor.ts', () => ({ mountRecordEditor: vi.fn(() => 'the editor') }));
