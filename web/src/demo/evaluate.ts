@@ -112,7 +112,11 @@ export interface Look {
   budget?: Spend;
 }
 
-/** The test of a condition that `readCondition` has read. A limit of the budget is thrown. */
+/**
+ * The test of a condition that `readCondition` has read. A limit of the budget is thrown, and
+ * so is a `RangeError` for a value that is too deep for the browser: the record then counts
+ * as failed, and is not left out without a word.
+ */
 export function testOf({ tree }: Reading): (look: Look) => boolean {
   const run = build(tree, []);
   const isOrdered = has(tree, needsOrder);
@@ -132,25 +136,19 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
         return whole.value;
       },
     };
-    try {
-      const value = read(look.value);
-      const context: Context = {
-        record,
-        value,
-        isItem: look.search === 'item',
-        index: look.index,
-        names: (name) => {
-          if (!names.has(name)) names.set(name, read(look.name?.(name)));
-          return names.get(name);
-        },
-        budget,
-      };
-      return isTruthy(run(context));
-    } catch (error) {
-      // What cannot be worked out is false. A limit of the budget is another error.
-      if (error instanceof RangeError) return false;
-      throw error;
-    }
+    const value = read(look.value);
+    const context: Context = {
+      record,
+      value,
+      isItem: look.search === 'item',
+      index: look.index,
+      names: (name) => {
+        if (!names.has(name)) names.set(name, read(look.name?.(name)));
+        return names.get(name);
+      },
+      budget,
+    };
+    return isTruthy(run(context));
   };
 }
 
