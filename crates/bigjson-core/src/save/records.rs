@@ -169,7 +169,9 @@ impl<'a, W: Output> Writer<'a, W> {
         }
     }
 
-    /// Writes a record that is in memory.
+    /// Writes a record that is in memory. Inlined, because a call for each record costs an
+    /// export of small ones about 2 in 100.
+    #[inline(always)]
     fn small(&mut self, text: &mut [u8]) -> Result<(), Error> {
         if self.format == FileKind::Json && validate(text).is_err() {
             self.done.skipped += 1;
