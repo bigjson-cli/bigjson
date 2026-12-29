@@ -8,6 +8,7 @@ export default {
     version,
     run: server.run,
     readOnly: false,
+    editing: true,
     roots: [],
     limits: LIMITS,
     files: server.files,
