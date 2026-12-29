@@ -1035,7 +1035,7 @@ describe('a key gets a new name', () => {
       expect(input().value).toBe('a');
     }
     const isLost = (page: Page, text: string) => {
-      expect([popover(), page.notices, page.changes()]).toEqual([null, [editing.valueGone], []]);
+      expect([popover(), page.notices, page.changes()]).toEqual([null, [recordEditor.nameLost], []]);
       expect(page.textOf(0)).toBe(text);
       expect(document.activeElement).toBe(page.viewport);
     };
@@ -1077,7 +1077,7 @@ describe('a key gets a new name', () => {
       page.backend.release();
       await until(() => popover() === null, 'the end of the field');
       expect(page.changes()).toHaveLength(isGone ? 0 : 1);
-      expect(page.notices).toEqual(isGone ? [editing.valueGone] : []);
+      expect(page.notices).toEqual(isGone ? [recordEditor.nameLost] : []);
     });
 
     it('while the name is on its way, and it is refused', async () => {
@@ -1090,7 +1090,27 @@ describe('a key gets a new name', () => {
       const asked = page.backend.requests('change.add').at(-1);
       page.backend.push({ re: asked?.id, ev: 'error', code: 'change_refused', message: 'no' });
       await settle();
-      expect([popover(), page.notices.at(-1)]).toEqual([null, editing.valueGone]);
+      expect([popover(), page.notices.at(-1)]).toEqual([null, recordEditor.nameLost]);
+    });
+
+    /** The member `a` goes, by a new name from another tab. */
+    const takeAway = (page: Page): Change => ({
+      ...{ kind: 'rename', container: [], id: page.id(0), path: ['a'], to: 'mine', nth: 1 },
+    });
+
+    it('says that the value is gone when the member is not there any more', async () => {
+      const page = await show(['{"a":1,"b":2}']);
+      await openAt(page, 1);
+      await page.fromOther(takeAway(page));
+      expect([popover(), page.notices, page.changes()]).toEqual([null, [editing.valueGone], []]);
+    });
+
+    it('does not say so of a record that is cut, where nobody can tell', async () => {
+      const page = await show([`{"s":"${'x'.repeat(9_000)}","a":1}`]);
+      expect(page.session.place?.windows?.record(page.id(0))?.cut).toBe(true);
+      await openAt(page, 1);
+      await page.fromOther(takeAway(page));
+      expect([popover(), page.notices]).toEqual([null, [recordEditor.nameLost]]);
     });
 
     const LONG = `{"a":1,"a":2,"s":"${'x'.repeat(9_000)}","n":1}`;
@@ -1107,7 +1127,7 @@ describe('a key gets a new name', () => {
           await reconnect(page, () => page.other.ask('change.add', { file: page.file, change }));
         else await page.fromOther(change);
         expect(popover() === null).toBe(!isOther);
-        expect(page.notices.filter((one) => one === editing.valueGone)).toHaveLength(isOther ? 0 : 1);
+        expect(page.notices.filter((one) => one === recordEditor.nameLost)).toHaveLength(isOther ? 0 : 1);
         if (!isOther) return;
         // Nothing has happened to it since.
         await reconnect(page);
