@@ -53,5 +53,4 @@
 3 web/src/scroller.ts
 103 web/src/sessionspanel.ts
 83 web/src/sidebar.ts
-7 web/src/stages.ts
 37 web/src/stagespanel.ts

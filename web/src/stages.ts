@@ -4,6 +4,7 @@ import { type Client, RequestError } from './client.ts';
 import type { Anchor, Place, TabPlace } from './files.ts';
 import type { ContainerPath, FileId, Stage, StageChange, StageFilter, StageId } from './protocol/index.ts';
 import { data } from './text.ts';
+import * as texts from './texts/stages.ts';
 import type { Windows } from './windows.ts';
 
 /** `null` is the top: all records of the container. */
@@ -124,15 +125,10 @@ export function labelOf(stages: readonly Stage[], stage: Stage, isInTree = false
   if (stage.name !== undefined) return stage.name;
   if (!isRest(stage)) return stage.text;
   const counterpart = counterpartOf(stages, stage);
-  if (counterpart && isInTree) return 'the rest';
-  return `the rest of ${counterpart?.name ?? stage.text}`;
+  if (counterpart && isInTree) return texts.theRest;
+  return texts.restOf(counterpart?.name ?? stage.text);
 }
 
-const STAGE_GONE = 'This stage is no longer there';
-/** Nobody knows its label: the message had no room for it. */
-const SHOWN_GONE = 'The stage that was shown here was deleted in another tab';
-const EDITED_ELSEWHERE = 'The filter of this stage was changed in another tab';
-const FILE_CHANGED = 'The stages of this list are gone: the file has changed.';
 /** While a filter of the user is on its way, it is looked for its end so many milliseconds apart. */
 const LOOK_AGAIN = 20;
 /** So much of a label stands in a message. */
@@ -234,7 +230,7 @@ export class Stages {
     for (const id of place.left.keys()) if (!isIn(stages, id)) place.left.delete(id);
     if (!isIn(stages, place.stage)) {
       this.#leaveGone(place, null, place.draft);
-      place.untold = from === 'question' && stages.length === 0 ? FILE_CHANGED : SHOWN_GONE;
+      place.untold = from === 'question' && stages.length === 0 ? texts.fileChanged : texts.shownGone; // Nobody knows its label: the message had no room for it.
     }
     this.#host.changed(place);
   }
@@ -392,7 +388,7 @@ export class Stages {
       this.#fill(place, now.text);
       place.refused = null;
     }
-    if (place === this.#host.place) this.#host.tell(EDITED_ELSEWHERE);
+    if (place === this.#host.place) this.#host.tell(texts.editedElsewhere);
   }
 
   #tellGone(place: TabPlace, before: readonly Stage[], shown: Shown, from: Origin): void {
@@ -403,7 +399,7 @@ export class Stages {
     if (wayTo(before, shown).some(({ id }) => own?.has(id))) return;
     const isAll = from === 'question' && place.stages.length === 0;
     const label = short(labelOf(before, gone));
-    this.#host.tell(isAll ? FILE_CHANGED : `The stage \u2068${label}\u2069 was deleted in another tab`);
+    this.#host.tell(isAll ? texts.fileChanged : texts.deletedElsewhere(label));
   }
 
   // ----------------------------------------------------------------- the actions
@@ -579,7 +575,7 @@ export class Stages {
     const { client, place } = this.#host;
     const within = chainOf(place?.stages ?? [], id);
     if (within.length === 0) {
-      this.#host.tell(STAGE_GONE);
+      this.#host.tell(texts.gone);
       return;
     }
     await this.#host.copyText(client.request('stages.text', { within }).then(({ text }) => text));
@@ -591,7 +587,7 @@ export class Stages {
     if (!place) return null;
     this.#host.moved();
     if (isIn(place.stages, stage)) return place;
-    this.#host.tell(STAGE_GONE);
+    this.#host.tell(texts.gone);
     return null;
   }
 
