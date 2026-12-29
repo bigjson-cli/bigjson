@@ -224,6 +224,36 @@ pub const SCHEMA_PATTERNS_MAX_BYTES: u64 = 16 * KIB;
 /// a schema needs before it is read.
 pub const SCHEMA_VALUE_BYTES: u64 = 256;
 
+/// Most steps of work on one record, beside [`SCHEMA_STEPS_PER_VALUE`] (spec section 20).
+pub const SCHEMA_MAX_STEPS: u64 = 10_000_000;
+
+/// So many more steps for each value of the record.
+pub const SCHEMA_STEPS_PER_VALUE: u64 = 10;
+
+/// So many steps is a text that is compiled for the format `regex` (Schema reference,
+/// "Formats").
+pub const SCHEMA_REGEX_FORMAT_STEPS: u64 = 1_000_000;
+
+/// Most values in a record that is checked: texts, numbers, lists and so on (spec section
+/// 20). Each takes 24 bytes while it is checked.
+pub const SCHEMA_VALUES_MAX: usize = 4_000_000;
+
+/// Deepest that schemas are applied inside each other (Schema reference, "Limits").
+pub const SCHEMA_CHECK_MAX_DEPTH: usize = 1_000;
+
+/// Longest name of a kind that is counted separately, in bytes (Schema reference, "Kinds").
+pub const VIOLATION_KIND_MAX_BYTES: usize = 256;
+
+/// Most kinds that are noted for one record. The others count as "other kinds".
+pub const KINDS_PER_RECORD_MAX: usize = VIOLATION_KINDS_MAX;
+
+/// Longest message of a violation, in characters (Schema reference, "Messages").
+pub const VIOLATION_MESSAGE_MAX_CHARS: usize = 400;
+
+/// Longest path of a violation that is sent, as the bytes of its names. A longer one ends
+/// earlier (spec section 12).
+pub const VIOLATION_PATH_MAX_BYTES: usize = 4 * 1_024;
+
 /// Most violations listed for one record (spec section 12, "Requests").
 pub const VIOLATIONS_PER_RECORD_MAX: usize = 20;
 

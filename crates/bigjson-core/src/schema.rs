@@ -7,15 +7,11 @@
 //! schema looks at those that it names.
 
 mod check;
-#[allow(dead_code, reason = "package a2 divides by it")]
 mod decimal;
-#[allow(dead_code, reason = "package a2 tests texts with it")]
 mod formats;
 mod kinds;
 mod names;
-#[allow(dead_code, reason = "package a2 checks with what is kept here")]
 mod read;
-#[allow(dead_code, reason = "package a2 cuts records with it")]
 mod tape;
 
 use bigjson_text::{Text, schema};
@@ -72,7 +68,6 @@ impl SchemaError {
 
 /// A schema that is ready to check records, by several threads at once.
 pub struct Schema {
-    #[allow(dead_code, reason = "package a2 checks with it")]
     tree: read::Tree,
 }
 

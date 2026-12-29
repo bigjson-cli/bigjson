@@ -29,7 +29,8 @@
 - **What was looked at is noted while the record is checked**, for `unevaluatedItems` and `unevaluatedProperties`, and taken back when a joined schema does not fit. The trial asked all joined schemas once more afterwards: with `allOf` inside `allOf`, each with such a keyword, that doubles the work at each level.
 - **`uniqueItems` counts its 20 steps for each item before it begins**, and beside them each KiB of the list. An array that is too long takes no table then.
 - **A text that is gone through is at least one step**, also a name. The reference says "1 KiB of text". With parts rounded down, 100,000 schemas could go through an object with a million short names and count nothing.
-- **Three walks that the reference does not count** are counted thinly, because a schema can repeat them without end: the items of an array that are counted for `minItems` and `maxItems` (one step for 64), the resources that a `$dynamicRef` goes through (one step for 8), and the values of a schema that are compared inside `enum` and `const` (one each).
+- **Three walks that the reference does not count** are counted thinly, because a schema can repeat them without end: the items of an array that are counted for `minItems` and `maxItems` (one step for 8), the resources that a `$dynamicRef` goes through (one step for 8), and the values of a schema that are compared inside `enum` and `const` (one each).
+- **A format counts by what it takes**, beside the text itself: a step for 8 bytes for the four formats of addresses, for 64 bytes for the others. On 60 MiB the four take up to 4.5 s, so with one step for each KiB a schema with a hundred of them would run for minutes. One look at each text of the longest record always fits in.
 - **A record above 64 MiB is untested here too**, though who calls does not hand one over.
 - **The room of a record is kept by the thread** when it had at most 16,384 values, which is less than 1 MiB.
 

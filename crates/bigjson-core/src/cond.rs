@@ -355,6 +355,12 @@ pub(crate) fn is_of_kind(val: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
     eval::is_kind::<Core>(val, kind, watch)
 }
 
+/// Whether no two items of an array are equal, as `unique` tests it: `false` for any other
+/// value. The answer is wrong when the watch says "stop" meanwhile.
+pub(crate) fn is_unique(array: &Val<'_>, watch: &Watch<'_>) -> bool {
+    value::is_unique::<Core>(array, watch)
+}
+
 /// What the editor needs to know about a text that is being typed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Analysis {
