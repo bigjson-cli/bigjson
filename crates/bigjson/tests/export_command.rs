@@ -289,7 +289,7 @@ fn the_page_and_the_command_write_the_same() {
         ),
         (
             "",
-            "$.filter(r => r.n > 10).flatMap(r => [{x: r.n}, {x: r.t}])",
+            "$.filter(n > 10).flatMap(r => [{x: r.n}, {x: r.t}])",
             missing("-1.0"),
         ),
         ("n > 3", "$.map(r => r.o)", json!({})),
@@ -457,7 +457,7 @@ fn what_is_wrong_is_told_with_its_place() {
     place.write("numbers.jsonl", "1\n2\n");
     place.write(
         "q.txt",
-        "\u{feff}$.filter(r => r.a)\n .map(r => r.a)\n .map(r => x)\n",
+        "\u{feff}$.filter(a)\n .map(r => r.a)\n .map(r => x)\n",
     );
     place.write("bytes.txt", b"$.map(r => \"\xff\")");
     let most = usize::try_from(QUERY_MAX_BYTES).expect("it fits");
@@ -1157,11 +1157,7 @@ fn the_index_is_kept_and_used() {
     let place = Place::new();
     place.write("a.jsonl", saved_file(1 << 20));
     let sum = |extra: &[&str]| {
-        let args = [
-            "a.jsonl",
-            "--query",
-            "$.filter(r => $line == 1).map(r => $line)",
-        ];
+        let args = ["a.jsonl", "--query", "$.filter($line == 1).map(r => $line)"];
         let ended = export(&place, &[&args, extra].concat());
         assert_eq!(ended.done(exporting::wrote(1).as_str()), "1\n");
     };

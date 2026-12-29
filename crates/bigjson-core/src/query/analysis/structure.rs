@@ -267,7 +267,7 @@ impl<'a> Structure<'a> {
             }
             Lexical::Characters { closes, .. } => *closes,
             Lexical::Symbol(symbol) => matches!(*symbol, ")" | "]" | "}"),
-            Lexical::Comment | Lexical::Bad(_) => false,
+            Lexical::Comment | Lexical::Condition(_) | Lexical::Bad(_) => false,
         }
     }
 
@@ -418,6 +418,7 @@ impl<'a> Structure<'a> {
                 Callee::Step(_) => &[Record],
                 Callee::Method(Some(method)) => match method.what {
                     MethodKind::Each(_) => &[Item, Position],
+                    MethodKind::Keep(_) => &[],
                     MethodKind::Reduce => &[Result, Item, Position],
                     MethodKind::Plain(_) => &[],
                 },

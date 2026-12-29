@@ -283,7 +283,7 @@ fn takes_a_function(callee: Callee) -> Option<usize> {
         Callee::Method(Some(method)) => match method.what {
             MethodKind::Each(_) => Some(1),
             MethodKind::Reduce => Some(2),
-            MethodKind::Plain(_) => None,
+            MethodKind::Keep(_) | MethodKind::Plain(_) => None,
         },
         _ => None,
     }
@@ -477,7 +477,7 @@ impl<'a> Offers<'a> {
                 Offer::new(label, query, "")
             });
         }
-        for start in ["$.map(r => ", "$.filter(r => "] {
+        for start in ["$.map(r => ", "$.filter("] {
             self.offer(CompletionKind::Query, start, || Offer::plain(start, ""));
         }
     }
@@ -726,7 +726,7 @@ impl<'a> Offers<'a> {
 /// Whether a method works on lists, and whether on texts (Queries reference, 8).
 fn works_on(method: MethodKind) -> (bool, bool) {
     match method {
-        MethodKind::Each(_) | MethodKind::Reduce => (true, false),
+        MethodKind::Each(_) | MethodKind::Keep(_) | MethodKind::Reduce => (true, false),
         MethodKind::Plain(method) => match method {
             Method::Includes | Method::At | Method::Slice => (true, true),
             Method::Concat | Method::Join => (true, false),

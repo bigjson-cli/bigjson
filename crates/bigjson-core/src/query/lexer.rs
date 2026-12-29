@@ -1,5 +1,9 @@
 //! Text to tokens (Queries reference, "Text").
+//!
+//! What stands in the `( )` of `filter`, `some`, `every` and `find` is a condition. That one is
+//! cut by the rules of conditions, and is one token here (Queries reference, 6.3).
 
+use std::fmt;
 use std::sync::LazyLock;
 
 use bigjson_text::{Text, queries};
@@ -8,10 +12,11 @@ use regex::Regex;
 use super::hint::is_keyword;
 use super::{Number, QueryError, TextSpan};
 use crate::cond::Pattern;
+use crate::cond::inside::{Fault, Piece, cut};
 use crate::limits::{QUERY_PATTERN_MAX_BYTES, QUERY_PATTERNS_MAX};
 
 /// A piece of the text, in bytes.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Lexeme {
     pub(super) start: usize,
     pub(super) end: usize,
@@ -20,7 +25,7 @@ pub(super) struct Lexeme {
 
 /// What a piece of the text is. What a word means follows from its place, so it is left to
 /// those who know that: a name, a member, a function or a word that the language keeps.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) enum Lexical {
     /// Without the line end behind it.
     Comment,
@@ -44,10 +49,27 @@ pub(super) enum Lexical {
     /// before a cursor, and behind a bad pattern. What the parser gets has none of them but
     /// behind the mistake that it tells.
     PatternLeft,
+    /// All that stands behind the `(` of a `filter` and its like, up to its `)` or to the end
+    /// of the text. It can be empty. The old form at its beginning is a [`Bad`] of its own, and
+    /// this one begins behind that.
+    Condition(Box<Cut>),
     /// One of [`SYMBOLS`], or the `${` of a template. The `}` that ends that one is a
     /// symbol like any other.
     Symbol(&'static str),
     Bad(Bad),
+}
+
+/// A condition that was cut and not read.
+pub(super) struct Cut {
+    pub(super) piece: Piece,
+    /// Its patterns, in their order. They are the ones that it tests with.
+    pub(super) patterns: Vec<Pattern>,
+}
+
+impl fmt::Debug for Cut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.piece.colours()).finish()
+    }
 }
 
 /// A piece that cannot be read.
@@ -75,6 +97,7 @@ impl Mistake {
     pub(super) fn first(tokens: &[Lexeme]) -> Option<Self> {
         tokens.iter().find_map(|token| match &token.kind {
             Lexical::Bad(bad) => Some(bad.mistake.clone()),
+            Lexical::Condition(condition) => condition.piece.first_bad().map(Self::from),
             _ => None,
         })
     }
@@ -84,6 +107,16 @@ impl Mistake {
         QueryError {
             message: self.message,
             span: Some(span(text, self.start, self.end)),
+        }
+    }
+}
+
+impl From<Fault> for Mistake {
+    fn from(fault: Fault) -> Self {
+        Self {
+            message: fault.message,
+            start: fault.place.start,
+            end: fault.place.end,
         }
     }
 }
@@ -136,7 +169,14 @@ pub(super) fn skip_space(text: &str) -> &str {
 /// token with its message. A template that is not closed is one such token, whatever stands
 /// in it.
 pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
-    let mut lexer = Lexer::new(text, true);
+    tokens_with(text, &mut Pattern::new)
+}
+
+/// The same with somebody else who makes a pattern of its source and its flags, or says what is
+/// wrong with it. He is not asked for those that are too many or too long, and for none behind
+/// a bad one.
+pub(super) fn tokens_with(text: &str, compile: Compile<'_>) -> Vec<Lexeme> {
+    let mut lexer = Lexer::new(text, Some(compile));
     lexer.read_all();
     lexer.close_templates();
     lexer.tokens
@@ -144,10 +184,10 @@ pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
 
 /// The same for the text before a cursor, for the completion. A template that is not closed
 /// is left cut into its parts, and patterns are not compiled, because that costs much more
-/// than all the rest: each of them is a [`Lexical::PatternLeft`].
-#[allow(dead_code, reason = "the completion needs it")]
+/// than all the rest: each of them is a [`Lexical::PatternLeft`], and in a condition any other
+/// one stands in its place.
 pub(super) fn tokens_before(text: &str) -> Vec<Lexeme> {
-    let mut lexer = Lexer::new(text, false);
+    let mut lexer = Lexer::new(text, None);
     lexer.read_all();
     lexer.tokens
 }
@@ -162,6 +202,46 @@ static NUMBER: LazyLock<Regex> =
 /// What touches the end of a number belongs to it, and makes it wrong.
 static NUMBER_RUN: LazyLock<Regex> = LazyLock::new(|| expression(r"^[\p{L}\p{N}_.]+"));
 
+/// A pattern that costs nothing. It stands for others where nobody tests with them.
+pub(super) static ANY_PATTERN: LazyLock<Pattern> =
+    LazyLock::new(|| Pattern::new("", "").expect("the expression is valid"));
+/// A name as conditions have it: no `$` in it.
+static NAME: LazyLock<Regex> = LazyLock::new(|| expression(r"^[\p{L}_][\p{L}\p{N}_]*"));
+
+/// Makes a pattern of its source and its flags, or says why not.
+type Compile<'p> = &'p mut dyn FnMut(&str, &str) -> Result<Pattern, Text>;
+
+/// The patterns of a text, those in its conditions among them.
+struct Patterns<'p> {
+    /// How many there were.
+    count: usize,
+    /// `None` when they are not compiled: for the completion, and behind the first bad one.
+    compile: Option<Compile<'p>>,
+}
+
+impl Patterns<'_> {
+    /// The next one. `None` for one that nobody looks at.
+    fn read(&mut self, source: &str, flags: &str) -> Result<Option<Pattern>, Text> {
+        self.count += 1;
+        let Some(compile) = &mut self.compile else {
+            return Ok(None);
+        };
+        let read = if self.count > QUERY_PATTERNS_MAX {
+            Err(queries::too_many_patterns(QUERY_PATTERNS_MAX as u64))
+        } else if source.len() as u64 > QUERY_PATTERN_MAX_BYTES {
+            // To read such a one can take more than a gigabyte.
+            Err(queries::PATTERN_TOO_LARGE.clone())
+        } else {
+            compile(source, flags).map(Some)
+        };
+        if read.is_err() {
+            // The error of the text is this one or stands before it: nobody needs the others.
+            self.compile = None;
+        }
+        read
+    }
+}
+
 /// What is open at a place, as far as a `}` needs to know.
 enum Open {
     /// The characters of a template. Its first token is the one with this number.
@@ -172,33 +252,32 @@ enum Open {
     Brace,
 }
 
-struct Lexer<'a> {
+struct Lexer<'a, 'p> {
     text: &'a str,
     at: usize,
     tokens: Vec<Lexeme>,
     open: Vec<Open>,
-    /// Whether patterns are compiled. No more behind the first one that is bad.
-    compiles: bool,
-    /// How many patterns there were.
-    patterns: usize,
+    patterns: Patterns<'p>,
     /// Whether the last token ends a value. A `/` is a division then, and otherwise it
     /// starts a pattern. Comments do not count, here and in the next one.
     ends_a_value: bool,
     /// Whether the last token is `.` or `?.`.
     is_behind_a_dot: bool,
+    /// The last token, when it is the name of a method or a step that takes a condition.
+    asks: Option<&'a str>,
 }
 
-impl<'a> Lexer<'a> {
-    fn new(text: &'a str, compiles: bool) -> Self {
+impl<'a, 'p> Lexer<'a, 'p> {
+    fn new(text: &'a str, compile: Option<Compile<'p>>) -> Self {
         Self {
             text,
             at: 0,
             tokens: Vec::new(),
             open: Vec::new(),
-            compiles,
-            patterns: 0,
+            patterns: Patterns { count: 0, compile },
             ends_a_value: false,
             is_behind_a_dot: false,
+            asks: None,
         }
     }
 
@@ -241,9 +320,13 @@ impl<'a> Lexer<'a> {
             }
             Lexical::Characters { closes, .. } => Some(*closes),
             Lexical::Symbol(symbol) => Some(matches!(*symbol, ")" | "]" | "}")),
+            Lexical::Condition(_) => Some(false),
             Lexical::Bad(bad) => Some(bad.is_value),
         };
         if let Some(ends_a_value) = ends_a_value {
+            let word = &self.text[start..self.at];
+            let is_member = matches!(kind, Lexical::Word) && self.is_behind_a_dot;
+            self.asks = (is_member && takes_a_condition(word)).then_some(word);
             self.ends_a_value = ends_a_value;
             self.is_behind_a_dot = matches!(kind, Lexical::Symbol("." | "?."));
         }
@@ -397,28 +480,30 @@ impl<'a> Lexer<'a> {
         };
         let flags = rest[body..].bytes();
         let length = body + flags.take_while(u8::is_ascii_alphabetic).count();
-        self.patterns += 1;
-        if !self.compiles {
-            self.push(length, Lexical::PatternLeft);
-            return;
+        match self.patterns.read(&rest[1..body - 1], &rest[body..length]) {
+            Ok(Some(pattern)) => self.push(length, Lexical::Pattern(pattern)),
+            Ok(None) => self.push(length, Lexical::PatternLeft),
+            Err(message) => self.push_bad(length, message),
         }
-        let read = if self.patterns > QUERY_PATTERNS_MAX {
-            Err(queries::too_many_patterns(QUERY_PATTERNS_MAX as u64))
-        } else if (body - 2) as u64 > QUERY_PATTERN_MAX_BYTES {
-            // To read such a one can take more than a gigabyte.
-            Err(queries::PATTERN_TOO_LARGE.clone())
-        } else {
-            Pattern::new(&rest[1..body - 1], &rest[body..length])
-        };
-        match read {
-            Ok(pattern) => self.push(length, Lexical::Pattern(pattern)),
-            Err(message) => {
-                self.push_bad(length, message);
-                // The error of the text is this one or stands before it: nobody needs the
-                // others.
-                self.compiles = false;
-            }
+    }
+
+    /// What stands behind the `(` of a call that takes a condition, without its `)`.
+    fn read_condition(&mut self, method: &str) {
+        if let Some((start, end)) = old_form(self.rest()) {
+            self.at += start;
+            self.push_bad(end - start, queries::write_only_condition(method));
         }
+        let mut patterns = Vec::new();
+        let piece = cut(self.text, self.at, &mut |source, flags| {
+            let Some(pattern) = self.patterns.read(source, flags)? else {
+                return Ok(ANY_PATTERN.clone());
+            };
+            patterns.push(pattern.clone());
+            Ok(pattern)
+        });
+        let end = piece.close().unwrap_or(self.text.len());
+        let condition = Box::new(Cut { piece, patterns });
+        self.push(end - self.at, Lexical::Condition(condition));
     }
 
     fn read_number(&mut self) {
@@ -455,8 +540,14 @@ impl<'a> Lexer<'a> {
             };
             return self.push(first.len_utf8(), Lexical::Bad(bad));
         };
+        let asks = self.asks;
         self.push(symbol.len(), Lexical::Symbol(symbol));
         match *symbol {
+            "(" => {
+                if let Some(method) = asks {
+                    self.read_condition(method);
+                }
+            }
             "{" => self.open.push(Open::Brace),
             "}" => {
                 if let Some(Open::Hole) = self.open.pop() {
@@ -466,6 +557,35 @@ impl<'a> Lexer<'a> {
             _ => {}
         }
     }
+}
+
+/// Whether a condition stands in the `( )` behind this word, when it is a member.
+fn takes_a_condition(word: &str) -> bool {
+    matches!(word, "filter" | "some" | "every" | "find")
+}
+
+/// The place of the old form of a condition at the start of a text: `r =>`, from the first name,
+/// or from the `(` around the names, to the end of the `=>` (Queries reference, 6.3).
+fn old_form(text: &str) -> Option<(usize, usize)> {
+    let name = |text| NAME.find(text).map(|name| name.len());
+    let start = text.len() - text.trim_start_matches(is_space).len();
+    let mut rest = &text[start..];
+    if let Some(inside) = rest.strip_prefix('(') {
+        rest = inside;
+        loop {
+            rest = rest.trim_start_matches(is_space);
+            rest = rest[name(rest)?..].trim_start_matches(is_space);
+            if let Some(behind) = rest.strip_prefix(')') {
+                rest = behind;
+                break;
+            }
+            rest = rest.strip_prefix(',')?;
+        }
+    } else {
+        rest = &rest[name(rest)?..];
+    }
+    let rest = rest.trim_start_matches(is_space).strip_prefix("=>")?;
+    Some((start, text.len() - rest.len()))
 }
 
 /// The word at the start of a text, with all those that touch it with a hyphen between two:
@@ -651,6 +771,7 @@ mod tests {
             }
             Lexical::Pattern(_) => format!("pattern:{source}"),
             Lexical::PatternLeft => format!("left:{source}"),
+            Lexical::Condition(_) => format!("condition:{source}"),
             Lexical::Symbol(symbol) => {
                 assert_eq!(*symbol, source);
                 format!("symbol:{source}")
@@ -738,6 +859,122 @@ mod tests {
             .map(|token| (token.start, token.end))
             .collect();
         assert_eq!(places, [(1, 3), (3, 4), (5, 8)]);
+    }
+
+    #[test]
+    fn a_condition_is_one_token() {
+        for (text, expected) in [
+            (
+                "$.filter(a).map(",
+                "word:$ symbol:. word:filter symbol:( condition:a symbol:) symbol:. word:map symbol:(",
+            ),
+            (
+                "a?.some()",
+                "word:a symbol:?. word:some symbol:( condition: symbol:)",
+            ),
+            // Comments of the query can stand before the `(`, and none in the condition.
+            (
+                "a.every /* ( */ (//) / 2",
+                "word:a symbol:. word:every comment:/* ( */ symbol:( condition:// symbol:) \
+                 symbol:/ number:2=2",
+            ),
+            (
+                "`${a.find( (b) == \")}`\" )}`",
+                "characters:` symbol:${ word:a symbol:. word:find symbol:( \
+                 condition: (b) == \")}`\"  symbol:) symbol:} characters:`",
+            ),
+            // Nothing but these four, and only as members.
+            ("filter(a)", "word:filter symbol:( word:a symbol:)"),
+            (
+                "a.map(a)",
+                "word:a symbol:. word:map symbol:( word:a symbol:)",
+            ),
+            (
+                "a.filter[(a)",
+                "word:a symbol:. word:filter symbol:[ symbol:( word:a symbol:)",
+            ),
+            // One that is not closed takes the rest.
+            (
+                "a.filter(b } c",
+                "word:a symbol:. word:filter symbol:( condition:b } c",
+            ),
+        ] {
+            assert_eq!(all(text, &tokens(text)), expected, "{text}");
+            assert_eq!(all(text, &tokens_before(text)), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_old_form_of_a_condition_is_a_mistake() {
+        for (form, place) in [
+            ("r => a", Some("r =>")),
+            (" \n r\u{a0}=> a", Some("r\u{a0}=>")),
+            ("( x , i ) => a", Some("( x , i ) =>")),
+            ("(größe)=>#", Some("(größe)=>")),
+            ("in => a", Some("in =>")),
+            ("_ =>", Some("_ =>")),
+            ("r = > a", None),
+            ("() => a", None),
+            ("(x,) => a", None),
+            ("(x i) => a", None),
+            ("$x => a", None),
+            ("a$b => a", None),
+            ("a.b => a", None),
+            ("5 => a", None),
+            ("a or b => a", None),
+            ("r = 1", None),
+        ] {
+            for (word, message) in [
+                ("filter", queries::write_only_condition("filter")),
+                ("some", queries::write_only_condition("some")),
+            ] {
+                let text = format!("é.{word}({form})");
+                let found = tokens(&text);
+                let old = found.iter().find_map(|token| match &token.kind {
+                    Lexical::Bad(bad) if bad.mistake.message == message => {
+                        Some(&text[bad.mistake.start..bad.mistake.end])
+                    }
+                    _ => None,
+                });
+                assert_eq!(old, place, "{text}");
+                assert_eq!(shown(&text, found.last().expect("a bracket")), "symbol:)");
+            }
+        }
+    }
+
+    /// Of a query and of its conditions.
+    #[test]
+    fn the_leftmost_mistake_counts() {
+        let old = queries::write_only_condition("filter");
+        for (text, message, place) in [
+            ("# a.filter(;)", queries::unexpected("#"), "#"),
+            ("a.filter(;) #", queries::unexpected(";"), ";"),
+            ("a.filter(b).c(#) .filter(;)", queries::unexpected("#"), "#"),
+            ("a.filter(r => ;)", old.clone(), "r =>"),
+            ("a # .filter(r => b)", queries::unexpected("#"), "#"),
+            (
+                "a.filter(b == \"c) #",
+                queries::MISSING_QUOTE.clone(),
+                "\"c) #",
+            ),
+            (
+                "a.filter(b or /c) #",
+                queries::MISSING_SLASH.clone(),
+                "/c) #",
+            ),
+            (
+                "`${a.filter(b;}`",
+                queries::MISSING_BACKQUOTE.clone(),
+                "`${a.filter(b;}`",
+            ),
+        ] {
+            let (found, start, end) = mistake(text);
+            assert_eq!(
+                (&*found, &text[start..end]),
+                (message.as_str(), place),
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -939,6 +1176,14 @@ mod tests {
             let behind = behind.filter(|last| !last.starts_with("bad:"));
             assert_eq!(behind.as_deref(), last, "{text}");
         }
+        // Those of conditions count too, in the order of the text.
+        let of_both = format!("{}a.filter({}/b/)", "/a/, ".repeat(10), "/a/ or ".repeat(6));
+        let (message, start, end) = mistake(&of_both);
+        assert_eq!(message, queries::too_many_patterns(16).to_string());
+        assert_eq!(&of_both[start..end], "/b/");
+        let of_both = format!("a.filter({}/a/), /b/", "/a/ or ".repeat(15));
+        let (_, start, _) = mistake(&of_both);
+        assert_eq!(&of_both[start..], "/b/");
         let patterns = "/a/ ".repeat(QUERY_PATTERNS_MAX);
         let patterns = patterns.replace(' ', ",");
         assert!(Mistake::first(&tokens(&patterns)).is_none());
@@ -962,6 +1207,8 @@ mod tests {
         ] {
             let expected = (too_large.clone(), 2, 2 + pattern.len());
             assert_eq!(mistake(&format!("( {pattern}.test(r)")), expected);
+            let expected = (too_large.clone(), 9, 9 + pattern.len());
+            assert_eq!(mistake(&format!("$.filter({pattern})")), expected);
         }
     }
 
@@ -978,6 +1225,15 @@ mod tests {
                 filters::PATTERN_NOT_VALID.as_str()
             )
         );
+        // Whether they stand in a condition or not.
+        for text in ["/(/, a.filter(/a/ or /b/)", "a.filter(/(/ or /a/), /b/"] {
+            let mut asked = Vec::new();
+            tokens_with(text, &mut |source, flags| {
+                asked.push(source.to_owned());
+                Pattern::new(source, flags)
+            });
+            assert_eq!(asked, ["("], "{text}");
+        }
         // Another mistake stops nothing: there the rest still gets its colours.
         assert_eq!(
             all("# /a/", &tokens("# /a/")),
@@ -1007,10 +1263,10 @@ mod tests {
         }
     }
 
-    const PIECES: [&str; 33] = [
+    const PIECES: [&str; 37] = [
         "`", "`", "${", "}", "\"", "'", "\\", "\\u{", "\\ud83d", "/", "//", "/*", "*/", "\n",
         "\r\n", "\r", " ", "\u{a0}", "$", "$line", "a", "1", "0", ".5", "1e", "é", "😀", "٣", "#",
-        "/a/", "[", "in", "\0",
+        "/a/", "[", "in", "\0", ".filter(", "?.some(", "(", ")",
     ];
 
     /// Pieces that meet in ways that a query does not have.
@@ -1031,7 +1287,9 @@ mod tests {
             for tokens in [tokens(&text), tokens_before(&text)] {
                 let mut end = 0;
                 for token in &tokens {
-                    prop_assert!(token.start >= end && token.end > token.start);
+                    let is_empty = token.end == token.start;
+                    prop_assert!(!is_empty || matches!(token.kind, Lexical::Condition(_)));
+                    prop_assert!(token.start >= end);
                     prop_assert!(text[end..token.start].chars().all(is_space));
                     end = token.end;
                     if let Lexical::Bad(bad) = &token.kind {
