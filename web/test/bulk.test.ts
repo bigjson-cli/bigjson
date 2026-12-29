@@ -819,7 +819,7 @@ it('the preview says what it saw', async () => {
   };
   await pass(300);
   expect(below()).toBe(exportTexts.previewFirst(34, 20));
-  expect(await after(shown({ end: 'all', outputs: 7, looked: 7 }))).toBe(exportTexts.previewAll(7, 7));
+  expect(await after(shown({ end: 'all', outputs: 7, looked: 9 }))).toBe(exportTexts.previewAll(9, 7));
   expect(await after(shown({ outputs: 1, looked: 1 }))).toBe(exportTexts.previewFirst(1, 1));
   expect(await after(shown({ outputs: 0, looked: 1_000, text: '' }))).toBe(exportTexts.previewNone(1_000));
   expect(await after(shown({ skipped: 3, failed: 1 }))).toBe(

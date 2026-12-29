@@ -230,7 +230,8 @@ export class Stages {
     for (const id of place.left.keys()) if (!isIn(stages, id)) place.left.delete(id);
     if (!isIn(stages, place.stage)) {
       this.#leaveGone(place, null, place.draft);
-      place.untold = from === 'question' && stages.length === 0 ? texts.fileChanged : texts.shownGone; // Nobody knows its label: the message had no room for it.
+      // Nobody knows its label: the message had no room for it.
+      place.untold = from === 'question' && stages.length === 0 ? texts.fileChanged : texts.shownGone;
     }
     this.#host.changed(place);
   }

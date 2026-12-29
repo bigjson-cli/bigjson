@@ -12,6 +12,11 @@ import type { SessionInfo } from '../src/protocol/index.ts';
 import { lastUsed, switchTo } from '../src/sessionspanel.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
+import * as pending from '../src/texts/pending.ts';
+import * as texts from '../src/texts/session_dialogs.ts';
+import * as sessionTexts from '../src/texts/sessions.ts';
+import * as storage from '../src/texts/storage.ts';
+import * as topBar from '../src/texts/top_bar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
@@ -54,7 +59,7 @@ const moreAt = (option: HTMLElement | undefined) =>
   ] as HTMLElement;
 const names = () => shownOptions().map((option) => rowText(option, 'name'));
 const chosen = () => names()[shownOptions().findIndex((o) => o.getAttribute('aria-selected') === 'true')];
-const openButton = () => button('Open', dialog()?.querySelector('footer') as HTMLElement);
+const openButton = () => button(storage.openSession, dialog()?.querySelector('footer') as HTMLElement);
 const type = (field: HTMLInputElement, value: string) => {
   field.value = value;
   field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -82,9 +87,9 @@ describe.each([
   };
   const openList = async () => {
     await openMenuOfButton();
-    item('All sessions…').click();
+    item(topBar.allSessions).click();
     await until(
-      () => options().length > 0 || (dialog()?.textContent ?? '').includes('No sessions'),
+      () => options().length > 0 || (dialog()?.textContent ?? '').includes(texts.noSessions),
       'the list',
     );
     await settle();
@@ -96,13 +101,16 @@ describe.each([
 
   it('the button names the session', async () => {
     await open();
-    expect([shownName(), sessionButton().getAttribute('aria-label')]).toEqual(['No session', 'No session']);
+    expect([shownName(), sessionButton().getAttribute('aria-label')]).toEqual([
+      texts.noSession,
+      texts.noSession,
+    ]);
     closePages();
     await open(three());
     expect([shownName(), sessionButton().title, sessionButton().getAttribute('aria-label')]).toEqual([
       'api errors',
       'api errors',
-      'Session: api errors',
+      texts.sessionNamed('api errors'),
     ]);
     closePages();
     const long = 'n'.repeat(64);
@@ -115,18 +123,18 @@ describe.each([
     await openMenuOfButton();
     expect(sessionButton().getAttribute('aria-expanded')).toBe('true');
     expect(labels()).toEqual([
-      'Rename…',
-      'Duplicate…',
-      'Leave the session',
+      texts.renameAsk,
+      texts.duplicateAsk,
+      texts.leave,
       'march import',
       'old audit',
-      'New session…',
-      'All sessions…',
-      'Storage…',
+      texts.newSession,
+      topBar.allSessions,
+      texts.storage,
     ]);
     expect([item('old audit').disabled, item('old audit').textContent]).toEqual([
       true,
-      'old auditopen elsewhere',
+      `old audit${texts.stateElsewhere}`,
     ]);
     // Pressed again, it closes.
     sessionButton().click();
@@ -137,53 +145,53 @@ describe.each([
       'api errors',
       'march import',
       'old audit',
-      'New session…',
-      'All sessions…',
-      'Storage…',
+      texts.newSession,
+      topBar.allSessions,
+      texts.storage,
     ]);
     sessionButton().click();
     await session.openFiles([EVENTS]);
     await openMenuOfButton();
-    expect(labels()[0]).toBe('Save as session…');
+    expect(labels()[0]).toBe(texts.saveAsSession);
   });
 
   it('a session is saved from what is open', async () => {
     const { session, backend } = await open();
     const create = vi.spyOn(session, 'createSession');
-    await pick('Save as session…');
-    expect(title()).toBe('Save as session');
+    await pick(texts.saveAsSession);
+    expect(title()).toBe(texts.saveAsTitle);
     expect([input().value, input().selectionStart, input().selectionEnd]).toEqual(['events-2026-12', 0, 14]);
-    expect(dialog()?.textContent).toContain('Remembers the open files, their filters and places.');
+    expect(dialog()?.textContent).toContain(texts.remembers);
     enter();
     await until(() => dialog() === undefined, 'the dialog to close');
     expect(create).toHaveBeenCalledExactlyOnceWith('events-2026-12', 'current', false);
     await until(() => shownName() === 'events-2026-12', 'the name');
-    expect(toasts()).toBe('Session events-2026-12 was saved');
+    expect(toasts()).toBe(texts.wasSaved('events-2026-12'));
     expect(backend.count('session.create')).toBe(1);
   });
 
   it('a new session starts as chosen', async () => {
     const { session } = await open();
     const create = vi.spyOn(session, 'createSession');
-    await pick('New session…');
+    await pick(texts.newSession);
     const choices = () => [...(dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? [])];
     expect(choices().map((one) => [one.value, one.checked])).toEqual([
       ['current', true],
       ['none', false],
     ]);
-    expect(dialog()?.textContent).toContain('Keep the 4 open files');
+    expect(dialog()?.textContent).toContain(texts.keepFiles(4));
     type(input(), 'kept');
     enter();
     await until(() => dialog() === undefined, 'the dialog to close');
     expect(create).toHaveBeenLastCalledWith('kept', 'current', false);
-    await pick('New session…');
+    await pick(texts.newSession);
     (choices()[1] as HTMLInputElement).click();
     type(input(), 'empty');
     enter();
     await until(() => session.files.length === 0 && dialog() === undefined, 'an empty session');
     expect(create).toHaveBeenLastCalledWith('empty', 'none', false);
     // No open file: the choice is not shown.
-    await pick('New session…');
+    await pick(texts.newSession);
     expect(dialog()?.querySelector('.choices')?.hasAttribute('hidden')).toBe(true);
     type(input(), 'other');
     enter();
@@ -193,8 +201,8 @@ describe.each([
 
   it('a wrong name is told at once', async () => {
     const { backend } = await open(three());
-    const NAME_RULE = 'A name has 1 to 64 characters, without / and \\';
-    await pick('New session…');
+    const NAME_RULE = sessionTexts.nameLength(64);
+    await pick(texts.newSession);
     for (const name of ['', 'a/b', 'a\\b', 'n'.repeat(65)]) {
       type(input(), name);
       enter();
@@ -203,8 +211,8 @@ describe.each([
     expect(backend.count('session.create')).toBe(0);
     type(input(), 'March Import');
     enter();
-    await until(() => complaint() === 'There is a session March Import already', 'exists');
-    expect([title(), primary().disabled]).toEqual(['New session', false]);
+    await until(() => complaint() === sessionTexts.nameTaken('March Import'), 'exists');
+    expect([title(), primary().disabled]).toEqual([texts.newTitle, false]);
     backend.reply = ({ op }) => (op === 'session.create' ? failure('bad_name') : undefined);
     type(input(), 'fine');
     enter();
@@ -219,14 +227,14 @@ describe.each([
     backend.reply = () => undefined;
     dialog()?.close();
     for (const [label, what] of [
-      ['Rename…', 'Rename session'],
-      ['Duplicate…', 'Duplicate session'],
+      [texts.renameAsk, texts.renameTitle],
+      [texts.duplicateAsk, texts.duplicateTitle],
     ] as const) {
       await pick(label);
       expect(title()).toBe(what);
       type(input(), 'old audit');
       enter();
-      await until(() => complaint() === 'There is a session old audit already', 'exists');
+      await until(() => complaint() === sessionTexts.nameTaken('old audit'), 'exists');
       dialog()?.close();
     }
   });
@@ -245,10 +253,10 @@ describe.each([
       ),
     });
     backend.reply = ({ op }) => (op === 'session.create' ? 'hold' : undefined);
-    await pick('Save as session…');
+    await pick(texts.saveAsSession);
     type(input(), 'kept');
     enter();
-    await until(() => (dialog()?.textContent ?? '').includes('Copying 2 files…'), 'the copying');
+    await until(() => (dialog()?.textContent ?? '').includes(texts.copying(2)), 'the copying');
     expect(primary().disabled).toBe(true);
     backend.release();
     await until(() => dialog() === undefined, 'the dialog to close');
@@ -261,14 +269,14 @@ describe.each([
         n === 0 ? { ...info, name: 'stdin', input: 'arriving' } : info,
       ),
     });
-    const question = 'Data is still coming through the pipe. Save without it?';
+    const question = texts.pipeQuestion;
     backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
       op === 'session.create' && !force ? failure('busy') : undefined;
-    await pick('Save as session…');
+    await pick(texts.saveAsSession);
     type(input(), 'kept again');
     enter();
     await until(() => (dialog()?.textContent ?? '').includes(question), 'the question');
-    expect([primary().textContent, primary().disabled]).toEqual(['Save without it', false]);
+    expect([primary().textContent, primary().disabled]).toEqual([texts.saveWithout, false]);
     expect(dialog()?.querySelector('[role="status"]:not([hidden])')?.textContent).toBe(question);
     enter();
     await until(() => dialog() === undefined, 'the dialog to close');
@@ -276,22 +284,22 @@ describe.each([
   });
 
   it('a new session with the open files asks before data is left out, and keeps them', async () => {
-    const question = 'Data is still coming through the pipe. Save without it?';
+    const question = texts.pipeQuestion;
     const { backend, session } = await open();
     const files = session.files.length;
     backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
       op === 'session.create' && !force ? failure('busy') : undefined;
-    await pick('New session…');
+    await pick(texts.newSession);
     type(input(), 'kept');
     enter();
-    await until(() => primary().textContent === 'Save without it', 'the question');
-    expect([title(), primary().disabled]).toEqual(['New session', false]);
+    await until(() => primary().textContent === texts.saveWithout, 'the question');
+    expect([title(), primary().disabled]).toEqual([texts.newTitle, false]);
     expect(dialog()?.querySelector('[role="status"]:not([hidden])')?.textContent).toBe(question);
     // Who chooses another start is not asked to leave anything out.
     const choices = [...(dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? [])];
     choices[1]?.click();
     expect([primary().textContent, dialog()?.querySelector('[role="status"]:not([hidden])')]).toEqual([
-      'Create',
+      common.create,
       null,
     ]);
     choices[0]?.click();
@@ -306,11 +314,11 @@ describe.each([
 
   it('an empty new session asks before the others are closed', async () => {
     const { backend } = await open({ ...three(), exporting: true });
-    await pick('New session…');
+    await pick(texts.newSession);
     dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]?.click();
     type(input(), 'fresh');
     enter();
-    await until(() => title() === 'An export is running', 'the question');
+    await until(() => title() === texts.exportRuns, 'the question');
     expect(document.querySelectorAll('dialog')).toHaveLength(1);
     enter();
     await until(() => shownName() === 'fresh', 'the session');
@@ -319,18 +327,18 @@ describe.each([
 
   it('a `busy` that comes after the dialog was closed asks nothing', async () => {
     const { backend } = await open({ ...three(), exporting: true });
-    await pick('New session…');
+    await pick(texts.newSession);
     dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]?.click();
     type(input(), 'fresh');
     backend.keepsBack = (message) => 'ev' in message && message.ev === 'error';
     enter();
     await until(() => backend.count('session.create') === 1, 'the request');
     await settle();
-    button('Cancel', dialog() as HTMLElement).click();
-    await pick('Rename…');
+    button(common.cancel, dialog() as HTMLElement).click();
+    await pick(texts.renameAsk);
     backend.letIn();
     await settle();
-    expect([title(), document.querySelectorAll('dialog').length]).toEqual(['Rename session', 1]);
+    expect([title(), document.querySelectorAll('dialog').length]).toEqual([texts.renameTitle, 1]);
   });
 
   it('a menu that comes late is dropped when the user has gone elsewhere', async () => {
@@ -355,17 +363,17 @@ describe.each([
   it('an export asks first', async () => {
     const { backend } = await open({ ...three(), exporting: true });
     await pick('march import');
-    await until(() => title() === 'An export is running', 'the question');
-    expect(dialog()?.textContent).toContain('Opening another session stops it.');
+    await until(() => title() === texts.exportRuns, 'the question');
+    expect(dialog()?.textContent).toContain(texts.exportStops);
     expect([...(dialog()?.querySelectorAll('footer button') ?? [])].map((b) => b.textContent)).toEqual([
-      'Cancel',
-      'Stop it and switch',
+      common.cancel,
+      texts.stopAndSwitch,
     ]);
     expect([shownName(), overlay()]).toEqual(['api errors', null]);
-    button('Cancel', dialog() as HTMLElement).click();
+    button(common.cancel, dialog() as HTMLElement).click();
     expect(backend.count('session.open')).toBe(1);
     await pick('march import');
-    await until(() => title() === 'An export is running', 'the question again');
+    await until(() => title() === texts.exportRuns, 'the question again');
     enter();
     await until(() => shownName() === 'march import', 'the other session');
     expect(backend.requests('session.open').at(-1)).toMatchObject({ force: true });
@@ -387,26 +395,25 @@ describe.each([
       await until(() => dialog() !== undefined, 'the question');
       return page;
     };
-    const reading = 'Opening another session ends the reading.';
-    const lost = 'What was piped in is deleted. It cannot be opened again.';
+    const [reading, lost] = [texts.readingEnds, texts.inputDeleted];
     for (const [state, inSession, expected] of [
       ['arriving', false, [reading, lost]],
       ['arriving', true, [reading]],
       ['ended', false, [reading, lost]],
     ] as const) {
       const page = await inputOf(state, inSession);
-      expect(title()).toBe('Standard input is open');
+      expect(title()).toBe(texts.inputOpen);
       expect([...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent)).toEqual(
         expected,
       );
-      expect(primary().textContent).toBe('Switch');
+      expect(primary().textContent).toBe(texts.goOver);
       enter();
       await until(() => shownName() === 'march import', 'the other session');
       expect(page.backend.requests('session.open').at(-1)).toMatchObject({ force: true });
     }
     // A copy that the session keeps and that has ended does not stop anything.
     await inputOf('ended', true);
-    expect(title()).toBe('An export is running');
+    expect(title()).toBe(texts.exportRuns);
   });
 
   it('a session that cannot be saved is left only after a question', async () => {
@@ -421,25 +428,25 @@ describe.each([
     };
     for (const [op, fields, name, ask] of [
       ['session.open', {}, 'march import', () => pick('march import')],
-      ['session.create', { files: 'none' }, 'fresh', create('New session…', 1)],
-      ['session.create', { files: 'current' }, 'fresh', create('New session…', 0)],
+      ['session.create', { files: 'none' }, 'fresh', create(texts.newSession, 1)],
+      ['session.create', { files: 'current' }, 'fresh', create(texts.newSession, 0)],
     ] as const) {
       closePages();
       // An export of another tab makes no difference.
       const { backend } = await open({ ...three(), exporting: true });
       backend.reply = refuse;
       await ask();
-      await until(() => title() === 'The session cannot be saved', 'the question');
+      await until(() => title() === texts.notSavable, 'the question');
       expect(document.querySelectorAll('dialog')).toHaveLength(1);
       expect([...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent)).toEqual([
         sentence,
       ]);
-      expect(primary().textContent).toBe('Switch anyway');
-      button('Cancel', dialog() as HTMLElement).click();
+      expect(primary().textContent).toBe(pending.switchAnyway);
+      button(common.cancel, dialog() as HTMLElement).click();
       await settle();
       expect([shownName(), backend.count(op)]).toEqual(['api errors', 1]);
       await ask();
-      await until(() => title() === 'The session cannot be saved', 'the question again');
+      await until(() => title() === texts.notSavable, 'the question again');
       enter();
       await until(() => shownName() === name, 'the other session');
       expect(backend.requests(op).at(-1)).toMatchObject({ ...fields, force: true });
@@ -447,8 +454,8 @@ describe.each([
     // Leaving it does not say that all is saved.
     // Neither after another question: it can have become so since then.
     for (const [exporting, question] of [
-      [false, 'The session cannot be saved'],
-      [true, 'An export is running'],
+      [false, texts.notSavable],
+      [true, texts.exportRuns],
     ] as const) {
       closePages();
       const page = await open({ ...three(), exporting });
@@ -457,7 +464,7 @@ describe.each([
       await until(() => title() === question, 'the question');
       enter();
       await until(() => toasts() !== '', 'the message');
-      expect(toasts()).toBe('Left api errors.');
+      expect(toasts()).toBe(texts.left('api errors'));
     }
     // Both reasons at once are one question, with the sentence of the server.
     closePages();
@@ -466,14 +473,14 @@ describe.each([
     page.backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
       op === 'session.open' && !force ? failure('busy', both) : undefined;
     void switchTo(page.session, null);
-    await until(() => title() === 'The session cannot be saved', 'the question');
+    await until(() => title() === texts.notSavable, 'the question');
     expect(dialog()?.querySelector('.dialog-body p')?.textContent).toBe(both);
     // Another tab has opened a session while this dialog was open.
     closePages();
     const { backend } = await open();
     backend.reply = refuse;
-    await create('Save as session…', 0)();
-    await until(() => title() === 'The session cannot be saved', 'the question');
+    await create(texts.saveAsSession, 0)();
+    await until(() => title() === texts.notSavable, 'the question');
     enter();
     await until(() => shownName() === 'fresh', 'the new session');
     expect(backend.requests('session.create').at(-1)).toMatchObject({ files: 'current', force: true });
@@ -495,14 +502,14 @@ describe.each([
       await settle();
       other.transport.close();
     };
-    const [DISCARD, STOP] = ['Discard changes and switch', 'Stop the save and switch'];
+    const [DISCARD, STOP] = [pending.discardAndSwitch, pending.stopAndSwitch];
     const ways: [string, () => Promise<void>, () => string | null | undefined][] = [
       ['open', () => pick('march import'), () => 'march import'],
-      ['leave', () => pick('Leave the session'), () => 'No session'],
+      ['leave', () => pick(texts.leave), () => texts.noSession],
       [
         'make',
         async () => {
-          await pick('New session…');
+          await pick(texts.newSession);
           dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]?.click();
           type(input(), 'fresh');
           enter();
@@ -517,20 +524,20 @@ describe.each([
       const file = session.files[0]?.info.name ?? '';
       const sentence = editing.discardAndSwitch(file);
       await ask();
-      await until(() => title() === 'There are pending changes', 'the question');
-      expect(asked()).toEqual(['There are pending changes', [sentence], DISCARD]);
+      await until(() => title() === pending.switchWithChanges, 'the question');
+      expect(asked()).toEqual([pending.switchWithChanges, [sentence], DISCARD]);
       expect(document.querySelectorAll('dialog')).toHaveLength(1);
-      button('Cancel', dialog() as HTMLElement).click();
+      button(common.cancel, dialog() as HTMLElement).click();
       await settle();
       expect([shownName(), session.files[0]?.pending.count]).toEqual(['api errors', 1]);
 
       // A change that comes while the dialog is open was not asked about.
       await ask();
-      await until(() => title() === 'There are pending changes', 'the question');
+      await until(() => title() === pending.switchWithChanges, 'the question');
       await changeIn(backend, 0, '{"a":2}');
       enter();
-      await until(() => title() === 'Switch anyway?', 'the question again');
-      expect(asked()).toEqual(['Switch anyway?', [sentence], 'Switch anyway']);
+      await until(() => title() === pending.switchAnywayTitle, 'the question again');
+      expect(asked()).toEqual([pending.switchAnywayTitle, [sentence], pending.switchAnyway]);
       expect([shownName(), session.files[0]?.pending.count]).toEqual(['api errors', 2]);
       enter();
       await until(() => shownName() === name(), 'the other session');
@@ -542,20 +549,20 @@ describe.each([
       await changeIn(backend);
       const { count } = { count: () => session.files[0]?.pending.count };
       await pick('march import');
-      await until(() => title() === 'There are pending changes', 'the first question');
+      await until(() => title() === pending.switchWithChanges, 'the first question');
       expect(said()).toEqual([editing.discardAndSwitch(session.files[0]?.info.name ?? '')]);
       enter();
       // The server names the next reason, and nothing is lost before the last yes.
-      await until(() => title() === 'Switch anyway?', 'the second question');
-      expect(asked()).toEqual(['Switch anyway?', ['An export is running.'], 'Switch anyway']);
+      await until(() => title() === pending.switchAnywayTitle, 'the second question');
+      expect(asked()).toEqual([pending.switchAnywayTitle, ['An export is running.'], pending.switchAnyway]);
       expect([shownName(), count()]).toEqual(['api errors', 1]);
-      button('Cancel', dialog() as HTMLElement).click();
+      button(common.cancel, dialog() as HTMLElement).click();
       await settle();
       expect([shownName(), count(), backend.server.sessions.isExporting]).toEqual(['api errors', 1, true]);
       await pick('march import');
-      await until(() => title() === 'There are pending changes', 'the first question');
+      await until(() => title() === pending.switchWithChanges, 'the first question');
       enter();
-      await until(() => title() === 'Switch anyway?', 'the second question');
+      await until(() => title() === pending.switchAnywayTitle, 'the second question');
       enter();
       await until(() => shownName() === 'march import', 'the other session');
     });
@@ -567,7 +574,7 @@ describe.each([
       expect(session.files[0]?.pending.count).toBe(0);
       await pick('march import');
       await until(() => dialog() !== undefined, 'the question');
-      expect(title()).toBe('There are pending changes');
+      expect(title()).toBe(pending.switchWithChanges);
       backend.letIn();
     });
 
@@ -593,8 +600,8 @@ describe.each([
       $('pending-save').click();
       await until(() => backend.server.file(session.files[0]?.info.id ?? 0).saving !== null, 'the save');
       await pick('march import');
-      await until(() => title() === 'A file is being saved', 'the question');
-      expect(asked()).toEqual(['A file is being saved', [editing.stopSaveAndSwitch(file)], STOP]);
+      await until(() => title() === pending.switchWhileSaving, 'the question');
+      expect(asked()).toEqual([pending.switchWhileSaving, [editing.stopSaveAndSwitch(file)], STOP]);
       enter();
       await until(() => shownName() === 'march import', 'the other session');
     });
@@ -607,7 +614,7 @@ describe.each([
       other.ask('save.as', { file: id, path: `${path}.2` }).catch(() => {});
       await until(() => as.session.files[0]?.pending.saving === 0, 'the save');
       await pick('march import');
-      await until(() => title() === 'A file is being saved', 'the question');
+      await until(() => title() === pending.switchWhileSaving, 'the question');
       other.transport.close();
     });
 
@@ -619,11 +626,8 @@ describe.each([
       );
       backend.push({ ev: 'files.updated', files });
       await pick('march import');
-      await until(() => title() === 'There are pending changes', 'the question');
-      expect(said().slice(1)).toEqual([
-        'Opening another session ends the reading.',
-        'What was piped in is deleted. It cannot be opened again.',
-      ]);
+      await until(() => title() === pending.switchWithChanges, 'the question');
+      expect(said().slice(1)).toEqual([texts.readingEnds, texts.inputDeleted]);
     });
 
     const UNSAVED = 'a.jsonl has pending changes, and the session cannot be written: No space.';
@@ -635,8 +639,8 @@ describe.each([
           ? failure('unsaved', UNSAVED)
           : undefined;
       await ask();
-      await until(() => title() === 'The session cannot be saved', 'the question');
-      expect(asked()).toEqual(['The session cannot be saved', [UNSAVED], 'Switch anyway']);
+      await until(() => title() === texts.notSavable, 'the question');
+      expect(asked()).toEqual([texts.notSavable, [UNSAVED], pending.switchAnyway]);
       enter();
       await until(() => shownName() === name(), 'the other session');
     });
@@ -645,12 +649,12 @@ describe.each([
       const { backend, session } = await open();
       const refusals = [failure('busy'), failure('unsaved', UNSAVED)];
       backend.reply = ({ op }) => (op === 'session.create' ? refusals.shift() : undefined);
-      await pick('Save as session…');
+      await pick(texts.saveAsSession);
       type(input(), 'fresh');
       enter();
-      await until(() => primary().textContent === 'Save without it', 'the first question');
+      await until(() => primary().textContent === texts.saveWithout, 'the first question');
       enter();
-      await until(() => title() === 'The session cannot be saved', 'the second question');
+      await until(() => title() === texts.notSavable, 'the second question');
       enter();
       await until(() => session.saved?.name === 'fresh', 'the session');
     });
@@ -661,7 +665,7 @@ describe.each([
       backend.reply = ({ op }) =>
         op === 'session.open' ? failure('busy', '<img src=x>\u202e has pending changes') : undefined;
       await pick('march import');
-      await until(() => title() === 'There are pending changes', 'the question');
+      await until(() => title() === pending.switchWithChanges, 'the question');
       expect(said()).toEqual(['<img src=x>\ufffd has pending changes']);
       expect(dialog()?.querySelector('img')).toBeNull();
     });
@@ -673,7 +677,7 @@ describe.each([
     });
     await pick('march import');
     await until(() => overlay() !== null, 'the message');
-    expect([shownName(), overlay()?.textContent]).toEqual(['march import', 'Opening march import…']);
+    expect([shownName(), overlay()?.textContent]).toEqual(['march import', texts.opening('march import')]);
     backend.release();
     await until(() => overlay() === null, 'the session');
     expect(shownName()).toBe('march import');
@@ -691,16 +695,16 @@ describe.each([
 
   it('leaving says what is saved', async () => {
     const { session } = await open(three());
-    await pick('Leave the session');
-    await until(() => shownName() === 'No session', 'no session');
-    expect(toasts()).toBe('Left api errors. Everything in it is saved.');
+    await pick(texts.leave);
+    await until(() => shownName() === texts.noSession, 'no session');
+    expect(toasts()).toBe(texts.leftSaved('api errors'));
     expect(session.files).toHaveLength(0);
   });
 
   it('what a switch refuses is told', async () => {
     const { backend } = await open(three());
     for (const [code, message, told] of [
-      ['session_busy', 'x', 'The session march import is open in another bigjson.'],
+      ['session_busy', 'x', sessionTexts.openElsewhere('march import')],
       [
         'session_damaged',
         'The session march import cannot be read: its state is damaged',
@@ -724,7 +728,7 @@ describe.each([
     backend.release();
     await settle();
     expect(menu()).toBeNull();
-    await pick('New session…');
+    await pick(texts.newSession);
     backend.reply = ({ op }) => (op === 'session.create' ? 'hold' : undefined);
     type(input(), 'once');
     enter();
@@ -737,7 +741,7 @@ describe.each([
 
   it('a failure after its dialog was closed is told all the same', async () => {
     const { backend } = await open(three());
-    await pick('Rename…');
+    await pick(texts.renameAsk);
     backend.reply = ({ op }) => (op === 'session.rename' ? 'hold' : undefined);
     type(input(), 'other');
     enter();
@@ -797,24 +801,31 @@ describe.each([
       ['name', 'state', 'count', 'names', 'size', 'used'].map((part) => rowText(options()[at], part));
     expect(parts(0)).toEqual([
       'api errors',
-      'open',
-      '3 files',
+      texts.stateOpen,
+      topBar.sessionFiles(3),
       'events.jsonl, users.jsonl, x.jsonl',
       '1.2 GB',
-      'now',
+      texts.now,
     ]);
     expect(parts(1)).toEqual([
       'march import',
       '',
-      '212 files',
-      'part-0001.jsonl, part-0002.jsonl, part-0003.jsonl, …',
+      topBar.sessionFiles(212),
+      texts.namesAndMore('part-0001.jsonl, part-0002.jsonl, part-0003.jsonl'),
       '96.0 MB',
-      '2 days',
+      texts.daysAgo(2),
     ]);
-    expect(parts(2)).toEqual(['old audit', 'open elsewhere', '1 file', 'audit.json', '4.0 MB', '3 weeks']);
-    expect(parts(3)).toEqual(['broken-one-11aa22bb', 'cannot be read', '', '', '', '']);
-    expect(dialog()?.textContent).toContain('In ~/work/shop/sessions');
-    expect(dialog()?.getAttribute('aria-label')).toBe('Sessions');
+    expect(parts(2)).toEqual([
+      'old audit',
+      texts.stateElsewhere,
+      topBar.sessionFiles(1),
+      'audit.json',
+      '4.0 MB',
+      texts.weeksAgo(3),
+    ]);
+    expect(parts(3)).toEqual(['broken-one-11aa22bb', texts.stateDamaged, '', '', '', '']);
+    expect(dialog()?.textContent).toContain(storage.inFolder('~/work/shop/sessions'));
+    expect(dialog()?.getAttribute('aria-label')).toBe(storage.sessions);
     expect(dialog()?.querySelector('[role="listbox"]')).not.toBeNull();
   });
 
@@ -842,7 +853,7 @@ describe.each([
     expect(document.activeElement).toBe(options()[1]);
     press('ArrowRight');
     (document.activeElement as HTMLElement).click();
-    expect(labels()).toContain('Rename…');
+    expect(labels()).toContain(texts.renameAsk);
     expect(chosen()).toBe('work 1');
   });
 
@@ -919,11 +930,20 @@ describe.each([
       moreAt(options().find((o) => rowText(o, 'name').startsWith(name))).click();
     };
     moreOf('broken');
-    expect(labels()).toEqual(['Delete…']);
+    expect(labels()).toEqual([storage.deleteSession]);
     press('Escape');
     moreOf('api errors');
-    expect(labels()).toEqual(['Open', 'Rename…', 'Duplicate…', 'Delete…']);
-    expect([item('Delete…').disabled, item('Delete…').textContent]).toEqual([true, 'Delete…leave it first']);
+    expect(labels()).toEqual([
+      storage.openSession,
+      texts.renameAsk,
+      texts.duplicateAsk,
+      storage.deleteSession,
+    ]);
+    const remove = item(storage.deleteSession);
+    expect([remove.disabled, remove.textContent]).toEqual([
+      true,
+      `${storage.deleteSession}${texts.leaveFirst}`,
+    ]);
   });
 
   it('deleting says what goes', async () => {
@@ -970,30 +990,24 @@ describe.each([
       [...(dialog()?.querySelectorAll('.dialog-body p:not([hidden])') ?? [])].map((p) => p.textContent);
     const askAbout = (name: string) => {
       moreAt(options().find((o) => rowText(o, 'name') === name)).click();
-      item('Delete…').click();
+      item(storage.deleteSession).click();
     };
-    const what = (size: string) =>
-      `This deletes the session, its filters, indexes and copies (${size}). Your files stay as they are.`;
+    const what = () => texts.deleteText(5e6);
     askAbout('logs');
-    expect(title()).toBe('Delete logs?');
-    expect(text()).toEqual([
-      what('5.0 MB'),
-      'It also deletes 1 copy of data that came through a pipe. There is no other copy.',
-    ]);
+    expect(title()).toBe(texts.deleteTitle('logs'));
+    expect(text()).toEqual([what(), texts.copiesOfPipe(1)]);
     expect(primary().classList.contains('destructive')).toBe(true);
     dialog()?.close();
     askAbout('plain');
     await settle();
-    expect(text()).toEqual([what('5.0 MB')]);
+    expect(text()).toEqual([what()]);
     dialog()?.close();
     // More than three files: a pipe can be among those that are not named.
     askAbout('long');
     await until(() => text().length === 2, 'the storage');
-    expect(text()[1]).toBe(
-      'It also deletes its copies. For data that came through a pipe there is no other copy.',
-    );
+    expect(text()[1]).toBe(texts.copiesMaybeOfPipe);
     enter();
-    await until(() => toasts() === 'Deleted long', 'the toast');
+    await until(() => toasts() === texts.deleted('long'), 'the toast');
     expect(backend.requests('session.delete')).toMatchObject([{ session: 'l' }]);
   });
 
@@ -1007,7 +1021,7 @@ describe.each([
     // Another tab has done it, and the list is read again while the menu is open.
     backend.push({ ev: 'session.updated', session: null });
     await until(() => names().length === 2, 'the list');
-    item('Open').click();
+    item(storage.openSession).click();
     await until(() => backend.count('session.open') === 1, 'the request');
     expect(backend.requests('session.open')[0]?.session).toBe(id);
   });
@@ -1021,25 +1035,25 @@ describe.each([
     };
     const focused = () => rowText(document.activeElement as HTMLElement, 'name');
     const kept = options()[2];
-    more('work 1', 'Delete…');
+    more('work 1', storage.deleteSession);
     enter();
     await until(() => names().length === 3 && focused() === 'work 2', 'the next row');
     // A row is changed, never made again.
     expect(options()[1]).toBe(kept);
-    more('work 3', 'Delete…');
+    more('work 3', storage.deleteSession);
     enter();
     await until(() => names().length === 2 && focused() === 'work 2', 'the one before');
-    more('work 0', 'Rename…');
+    more('work 0', texts.renameAsk);
     type(input(), 'zero');
     enter();
     await until(() => focused() === 'zero', 'the changed row');
     expect(toasts()).not.toBe('');
-    more('zero', 'Duplicate…');
-    expect(input().value).toBe('zero copy');
-    expect(dialog()?.textContent).toContain('Indexes are built again when it is opened.');
+    more('zero', texts.duplicateAsk);
+    expect(input().value).toBe(texts.copyName('zero'));
+    expect(dialog()?.textContent).toContain(texts.indexesAgain);
     enter();
-    await until(() => focused() === 'zero copy', 'the new row');
-    expect(dialog()?.getAttribute('aria-label')).toBe('Sessions');
+    await until(() => focused() === texts.copyName('zero'), 'the new row');
+    expect(dialog()?.getAttribute('aria-label')).toBe(storage.sessions);
   });
 
   it('finding from eight on', async () => {
@@ -1063,7 +1077,7 @@ describe.each([
     expect(names()).toEqual(['Audit']);
     type(search(), 'nothing');
     expect(names()).toEqual([]);
-    expect(dialog()?.textContent).toContain('No matching session');
+    expect(dialog()?.textContent).toContain(texts.noMatch);
     expect(openButton().disabled).toBe(true);
     type(search(), '');
     expect(names()).toHaveLength(8);
@@ -1120,7 +1134,7 @@ describe.each([
     backend.reply = (message) => (message.op === 'session.list' ? 'hold' : undefined);
     const keys = { key: 'S', shiftKey: true, bubbles: true, cancelable: true };
     document.body.dispatchEvent(new KeyboardEvent('keydown', keys));
-    await until(() => title() === 'Sessions', 'the dialog');
+    await until(() => title() === storage.sessions, 'the dialog');
     session.emit('session');
     backend.release();
     await until(() => options().length === 3, 'the list');
@@ -1136,7 +1150,7 @@ describe.each([
     // The menu tells the reason, and offers what it can.
     await openMenuOfButton();
     expect(toasts()).toBe('It cannot be read.');
-    item('All sessions…').click();
+    item(topBar.allSessions).click();
     await until(() => complaint() === 'It cannot be read.', 'the reason');
     expect(openButton().disabled).toBe(true);
     backend.reply = () => undefined;
@@ -1151,20 +1165,20 @@ it('the time of the last use', () => {
   const ago = (ms: number) => lastUsed(now - ms, now);
   const [minute, hour, day] = [60_000, 3_600_000, 86_400_000];
   expect([0, minute - 1, minute, 5 * minute, hour - 1, hour, 23 * hour, day, 6 * day].map(ago)).toEqual([
-    'now',
-    'now',
-    '1 minute',
-    '5 minutes',
-    '59 minutes',
-    '1 hour',
-    '23 hours',
-    '1 day',
-    '6 days',
+    texts.now,
+    texts.now,
+    texts.minutesAgo(1),
+    texts.minutesAgo(5),
+    texts.minutesAgo(59),
+    texts.hoursAgo(1),
+    texts.hoursAgo(23),
+    texts.daysAgo(1),
+    texts.daysAgo(6),
   ]);
   expect([7 * day, 21 * day, 34 * day, 35 * day].map(ago)).toEqual([
-    '1 week',
-    '3 weeks',
-    '4 weeks',
+    texts.weeksAgo(1),
+    texts.weeksAgo(3),
+    texts.weeksAgo(4),
     '5 Feb 2026',
   ]);
 });

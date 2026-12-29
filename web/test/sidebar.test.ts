@@ -13,7 +13,13 @@ import type {
   Suggestion,
   SuggestionGroup,
 } from '../src/protocol/index.ts';
+import { data } from '../src/text.ts';
+import * as common from '../src/texts/common.ts';
+import * as filters from '../src/texts/filters.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as sidebarTexts from '../src/texts/sidebar.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
+import * as suggested from '../src/texts/suggestions.ts';
 import { type TestBackend, until } from './backend.ts';
 import { connect } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
@@ -61,17 +67,17 @@ it('a file row while indexing', async () => {
   const progress = (bytes: number, records: number, done: boolean) =>
     backend.push({ ev: 'index.progress', file: 1, container: [], bytes, records, done });
   progress(size * 0.42, 420_000, false);
-  expect(info()).toBe('JSONL · indexing 42%');
+  expect(info()).toBe(`JSONL · ${statusBar.indexingPercent(42)}`);
   expect(bar()).toBe('42%');
   progress(size, 1_000_000, true);
-  expect(info()).toBe('JSONL · 1,000,000 records · 560 MB');
+  expect(info()).toBe(`JSONL · ${sidebarTexts.recordsAndSize(data('1,000,000'), size)}`);
   expect(bar()).toBe('0px');
 });
 
 it('closing by keyboard', async () => {
   const { session } = await openPage({ samples: [events, orders] });
   const close = vi.spyOn(session, 'closeAll');
-  const x = button('Close events-2026-12.jsonl', $('files'));
+  const x = button(sidebarTexts.closeNamed('events-2026-12.jsonl'), $('files'));
   // A button that the Tab key reaches: the browser turns Enter on it into a click.
   expect(x.tabIndex).toBe(0);
   expect(x.disabled).toBe(false);
@@ -114,10 +120,10 @@ it('files are found by name when there are many', async () => {
   // 1 and 10 to 19. The number of files stays the total.
   expect(listed()).toHaveLength(11);
   expect($('file-count').textContent).toBe('21');
-  expect(closeListed.textContent).toBe('Close 11 files');
+  expect(closeListed.textContent).toBe(sidebarTexts.closeFiles(11));
   find('nothing');
   expect(listed()).toEqual([]);
-  expect($('files').textContent).toContain('No matching file');
+  expect($('files').textContent).toContain(sidebarTexts.noFile);
   expect(closeListed.hidden).toBe(true);
   find('log-1');
   closeListed.focus();
@@ -127,7 +133,7 @@ it('files are found by name when there are many', async () => {
   // Few are left, so all are shown and there is nothing to look for.
   expect(listed()).toEqual([0, 2, 3, 4, 5, 6, 7, 8, 9, 20].map((n) => `Log-${n}.jsonl`));
   expect([search.hidden, search.value, closeListed.hidden]).toEqual([true, '', true]);
-  expect($('files').textContent).not.toContain('No matching file');
+  expect($('files').textContent).not.toContain(sidebarTexts.noFile);
 });
 
 it('the focus stays in the list that is found', async () => {
@@ -184,13 +190,13 @@ it('few files need no search', async () => {
 
 it('all files but one are closed', async () => {
   const { session } = await openPage({ samples: many(5) });
-  button('More', $('files').querySelectorAll('li')[3]).click();
-  inMenu('Close the others')?.click();
+  button(common.more, $('files').querySelectorAll('li')[3]).click();
+  inMenu(sidebarTexts.closeOthers)?.click();
   await until(() => session.files.length === 1);
   expect(listed()).toEqual(['Log-3.jsonl']);
   expect(session.active?.info.name).toBe('Log-3.jsonl');
-  button('More', $('files')).click();
-  expect(inMenu('Close the others')).toBeUndefined();
+  button(common.more, $('files')).click();
+  expect(inMenu(sidebarTexts.closeOthers)).toBeUndefined();
 });
 
 it('standard input is closed only after a question', async () => {
@@ -202,22 +208,24 @@ it('standard input is closed only after a question', async () => {
     });
   const dialog = () => document.querySelector('dialog');
   piped('arriving');
-  button('Close stdin', $('files')).click();
-  expect(dialog()?.querySelector('h2')?.textContent).toBe('Close stdin?');
-  expect(dialog()?.textContent).toContain('stops reading standard input');
+  button(sidebarTexts.closeNamed('stdin'), $('files')).click();
+  expect(dialog()?.querySelector('h2')?.textContent).toBe(sidebarTexts.closeFile('stdin'));
+  expect([...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent)).toEqual([
+    sidebarTexts.stopsAndCopyGone('stdin'),
+  ]);
   expect(dialog()?.textContent).not.toContain('other');
-  button('Cancel', dialog() as HTMLElement).click();
+  button(common.cancel, dialog() as HTMLElement).click();
   expect([dialog(), session.files.length]).toEqual([null, 3]);
   // The same for several files at once: none is closed before the answer.
   piped('ended');
-  button('More', $('files').querySelectorAll('li')[0]).click();
-  inMenu('Close the others')?.click();
+  button(common.more, $('files').querySelectorAll('li')[0]).click();
+  inMenu(sidebarTexts.closeOthers)?.click();
   expect(session.files).toHaveLength(3);
-  expect(dialog()?.textContent).not.toContain('stops reading');
-  expect(dialog()?.querySelector('h2')?.textContent).toBe('Close stdin and 1 other file?');
-  expect(dialog()?.textContent).toContain('The other file stays on the disk as it is.');
-  expect(dialog()?.textContent).toContain('cannot be opened again');
-  button('Close and delete', dialog() as HTMLElement).click();
+  expect(dialog()?.textContent).not.toContain(sidebarTexts.stopsReading);
+  expect(dialog()?.querySelector('h2')?.textContent).toBe(sidebarTexts.closeFileAndOthers(1, 'stdin'));
+  expect(dialog()?.textContent).toContain(sidebarTexts.otherStays);
+  expect(dialog()?.textContent).toContain(sidebarTexts.copyGone('stdin'));
+  button(sidebarTexts.closeAndDelete, dialog() as HTMLElement).click();
   await until(() => session.files.length === 1);
 });
 
@@ -235,38 +243,34 @@ it('closing asks', async () => {
   // One file.
   const { backend, session } = await openPage({ samples: many(5) });
   pushed(backend, 1, 3);
-  button('Close Log-0.jsonl', $('files')).click();
+  button(sidebarTexts.closeNamed('Log-0.jsonl'), $('files')).click();
   expect(title()).toBe(pending.closeFile('Log-0.jsonl'));
   expect(title()?.replace(/[\u2068\u2069]/g, '')).toBe('Close Log-0.jsonl?');
-  expect(said()).toEqual(['It has 3 pending changes. They will be lost.', 'The file on disk stays as it is']);
-  expect(choices()).toEqual(['Cancel', 'Close without saving']);
-  button('Cancel', dialog()).click();
+  expect(said()).toEqual([pending.willBeLost(3), pending.fileStays]);
+  expect(choices()).toEqual([common.cancel, pending.closeWithoutSaving]);
+  button(common.cancel, dialog()).click();
   expect([session.files.length, backend.count('file.close')]).toEqual([5, 0]);
 
   // Several: one question for all, with the first three names.
   const closeOthers = () => {
-    button('More', $('files').querySelectorAll('li')[4]).click();
-    inMenu('Close the others')?.click();
+    button(common.more, $('files').querySelectorAll('li')[4]).click();
+    inMenu(sidebarTexts.closeOthers)?.click();
   };
   pushed(backend, 2, 1);
   closeOthers();
-  expect(title()).toBe('Close 4 files?');
-  expect(said()).toEqual([
-    '4 pending changes in 2 files will be lost',
-    ...['Log-0.jsonl', 'Log-1.jsonl'],
-    'The files on disk stay as they are',
-  ]);
-  button('Cancel', dialog()).click();
+  expect(title()).toBe(pending.closeFiles(4));
+  expect(said()).toEqual([pending.lostInFiles(4, 2), ...['Log-0.jsonl', 'Log-1.jsonl'], pending.filesStay]);
+  button(common.cancel, dialog()).click();
   pushed(backend, 3, 1);
   pushed(backend, 4, 1_000);
   closeOthers();
   expect(said()).toEqual([
-    '1,005 pending changes in 4 files will be lost',
-    ...['Log-0.jsonl', 'Log-1.jsonl', 'Log-2.jsonl', 'and 1 more'],
-    'The files on disk stay as they are',
+    pending.lostInFiles(1_005, 4),
+    ...['Log-0.jsonl', 'Log-1.jsonl', 'Log-2.jsonl', pending.moreFiles(1)],
+    pending.filesStay,
   ]);
   expect(document.querySelectorAll('dialog')).toHaveLength(1);
-  button('Close without saving', dialog()).click();
+  button(pending.closeWithoutSaving, dialog()).click();
   await until(() => session.files.length === 1, 'the end');
   expect(backend.requests('file.close').map(({ drop }) => drop)).toEqual([3, 1, 1, 1_000]);
   closePages();
@@ -280,13 +284,10 @@ it('closing asks', async () => {
     ),
   });
   pushed(piped.backend, 1, 1);
-  button('Close stdin', $('files')).click();
-  expect(title()).toBe('Close stdin?');
-  expect(said()).toEqual([
-    'It has 1 pending change. It will be lost.',
-    'The copy of stdin is deleted. What was piped in cannot be opened again.',
-  ]);
-  button('Close and delete', dialog()).click();
+  button(sidebarTexts.closeNamed('stdin'), $('files')).click();
+  expect(title()).toBe(sidebarTexts.closeFile('stdin'));
+  expect(said()).toEqual([pending.willBeLost(1), sidebarTexts.copyGone('stdin')]);
+  button(sidebarTexts.closeAndDelete, dialog()).click();
   await until(() => piped.session.files.length === 1, 'the end');
   expect(document.querySelector('dialog')).toBeNull();
   closePages();
@@ -301,16 +302,16 @@ it('closing asks', async () => {
       files: saved.session.files.map(({ info }) => ({ ...info, ...more })),
     });
   pushed(saved.backend, 1, 2);
-  button(`Close ${bad}`, $('files')).click();
+  button(sidebarTexts.closeNamed(bad), $('files')).click();
   expect(title()).toBe(pending.closeFile('<img src=x>\ufffd.jsonl'));
   expect(dialog().querySelector('img')).toBeNull();
-  button('Cancel', dialog()).click();
+  button(common.cancel, dialog()).click();
   files({ indexes: 3_000_000 });
-  button(`Close ${bad}`, $('files')).click();
-  expect(title()).toMatch(/^Take .* out of the session\?$/);
+  button(sidebarTexts.closeNamed(bad), $('files')).click();
+  expect(title()).toMatch(new RegExp(`^${sidebarTexts.takeOutFile('.*').replace('?', '\\?')}$`));
   expect(said()).toEqual([
-    'It has 2 pending changes. They will be lost.',
-    'Its indexes (3.0 MB) are deleted. The file stays as it is.',
+    pending.willBeLost(2),
+    sidebarTexts.indexesAndAfter(sidebarTexts.fileStays, 3_000_000),
   ]);
 });
 
@@ -325,8 +326,8 @@ it('closing several files brings the one of before back', async () => {
   await other.ask('change.add', { file: 1, change });
   expect(session.active).toBe(first);
   const closeOthers = () => {
-    button('More', $('files').querySelectorAll('li')[session.files.length - 1]).click();
-    inMenu('Close the others')?.click();
+    button(common.more, $('files').querySelectorAll('li')[session.files.length - 1]).click();
+    inMenu(sidebarTexts.closeOthers)?.click();
   };
   closeOthers();
   const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
@@ -334,7 +335,7 @@ it('closing several files brings the one of before back', async () => {
   // The second file had nothing to lose.
   expect(session.files).toEqual([first, third]);
   expect(session.active).toBe(first);
-  button('Cancel', dialog()).click();
+  button(common.cancel, dialog()).click();
   expect(session.active).toBe(first);
   backend.letIn();
   other.transport.close();
@@ -369,7 +370,7 @@ it('a file with changes has a dot', async () => {
     [...$('files').querySelectorAll<HTMLElement>('.changed')].map(({ hidden, title }) => !hidden && title);
   expect(dots()).toEqual([false, false]);
   pushed(backend, 2, 3);
-  expect(dots()).toEqual([false, 'Has pending changes']);
+  expect(dots()).toEqual([false, pending.hasChanges]);
   pushed(backend, 2, 0, 4);
   expect(dots()).toEqual([false, false]);
   pushed(backend, 2, 1, 5);
@@ -382,15 +383,15 @@ it("reopen from the file's menu", async () => {
   const { session } = await openPage({ samples: [events, orders] });
   const reload = vi.spyOn(session, 'reload').mockResolvedValue();
   const menu = (row: number) => {
-    button('More', $('files').querySelectorAll('li')[row]).click();
+    button(common.more, $('files').querySelectorAll('li')[row]).click();
     return [...document.querySelectorAll('[role="menuitem"]')] as HTMLButtonElement[];
   };
   const [asJson] = menu(0);
-  expect(asJson?.textContent).toBe('Reopen as JSON');
+  expect(asJson?.textContent).toBe(sidebarTexts.reopenJson);
   asJson?.click();
   expect(reload.mock.lastCall?.slice(0, 2)).toEqual([session.files[0], 'json']);
   const [asLines] = menu(1);
-  expect(asLines?.textContent).toBe('Reopen as JSONL');
+  expect(asLines?.textContent).toBe(sidebarTexts.reopenJsonl);
   asLines?.click();
   expect(reload.mock.lastCall?.slice(0, 2)).toEqual([session.files[1], 'jsonl']);
 });
@@ -415,15 +416,15 @@ it('the field list', async () => {
   await withProfile(profile(fields));
   await until(() => rows().length === 3, 'the fields');
   expect(texts()).toEqual([
-    ['rare', 'str', '≈3.1%'],
-    ['two', 'mix', ''],
-    ['all', 'bool', ''],
+    ['rare', filters.typeStr, '≈3.1%'],
+    ['two', filters.typeMix, ''],
+    ['all', filters.typeBool, ''],
   ]);
   expect($('field-count').textContent).toBe('3');
   closePages();
   await withProfile(profile(fields, true));
   await until(() => rows().length === 3, 'the fields');
-  expect(texts()[0]).toEqual(['rare', 'str', '3.1%']);
+  expect(texts()[0]).toEqual(['rare', filters.typeStr, '3.1%']);
 });
 
 it('finding a field', async () => {
@@ -438,14 +439,14 @@ it('finding a field', async () => {
   expect(texts().map(([path]) => path)).toEqual(['user.email']);
   expect($('field-count').textContent).toBe('2');
   find('zzz');
-  expect($('fields').textContent).toBe('No matching field');
+  expect($('fields').textContent).toBe(sidebarTexts.noField);
 });
 
 it('before the sample is read', async () => {
   await openPage({ samples: [events] }, (backend) => {
     backend.reply = ({ op }) => (op === 'profile.get' ? 'hold' : undefined);
   });
-  expect($('fields').textContent).toBe('Reading a sample…');
+  expect($('fields').textContent).toBe(suggested.readingSample);
 });
 
 it('the field card', async () => {
@@ -473,9 +474,9 @@ it('the field card', async () => {
   vi.advanceTimersByTime(1);
   const shown = card()?.textContent ?? '';
   expect(shown).toContain('user.plan');
-  expect(shown).toContain('Types seen');
+  expect(shown).toContain(sidebarTexts.typesSeen);
   expect(shown).toContain('≈92%');
-  expect(shown).toContain('Top values');
+  expect(shown).toContain(sidebarTexts.topValues);
   expect(shown).toContain('user.plan == "free"');
   expect(shown).toContain('exists(user.plan)');
   plan?.dispatchEvent(new Event('pointerleave'));
@@ -510,16 +511,22 @@ it('large numbers keep their digits', async () => {
   await until(() => rows().length === 1, 'the fields');
   await rest(rows()[0]);
   const facts = [...(card()?.querySelectorAll('.fact') ?? [])].map((f) => f.textContent);
-  expect(facts).toEqual(expect.arrayContaining(['maximum9,007,199,254,740,993', 'median1.50', 'p952e400']));
+  expect(facts).toEqual(
+    expect.arrayContaining([
+      `${filters.maximum}9,007,199,254,740,993`,
+      `${filters.median}1.50`,
+      `${filters.p95}2e400`,
+    ]),
+  );
 });
 
 it('a member jumps', async () => {
   const { session } = await openPage({ samples: [orders] });
   await until(() => rows().length === 3, 'the members');
   expect(texts().map(([name, type]) => [name, type])).toEqual([
-    ['generated_at', 'str'],
-    ['meta', 'obj'],
-    ['orders', 'arr'],
+    ['generated_at', filters.typeStr],
+    ['meta', filters.typeObj],
+    ['orders', filters.typeArr],
   ]);
   const goTo = vi.spyOn(session, 'goTo');
   rows()[2]?.click();
@@ -529,7 +536,7 @@ it('a member jumps', async () => {
 
 it('closing the last file leaves the focus on the empty screen', async () => {
   const { session } = await openPage({ samples: [events] });
-  const x = button('Close events-2026-12.jsonl', $('files'));
+  const x = button(sidebarTexts.closeNamed('events-2026-12.jsonl'), $('files'));
   x.focus();
   x.click();
   await until(() => session.files.length === 0, 'the file to close');
@@ -541,7 +548,7 @@ it('an object that reports no members shows its fields', async () => {
     backend.reply = ({ op }) => (op === 'profile.get' ? profile([field('n')]) : undefined);
   });
   await until(() => rows().length === 1, 'the fields');
-  expect(texts()).toEqual([['n', 'str', '']]);
+  expect(texts()).toEqual([['n', filters.typeStr, '']]);
   await rest(rows()[0]);
   expect(card()?.querySelector('h2')?.textContent).toBe('n');
 });
@@ -602,30 +609,30 @@ it('the card offers conditions', async () => {
 
   await rest(rows()[0]);
   // Up to four, none of the values.
-  expect(written('Conditions')).toEqual([
+  expect(written(sidebarTexts.conditions)).toEqual([
     ['missing(a)', '≈10%'],
     ['a is number', '≈20%'],
     ['not (a is email)', '≈30%'],
     ['a > 1', '≈500'],
   ]);
-  examples('Conditions')[1]?.click();
+  examples(sidebarTexts.conditions)[1]?.click();
   expect(set).toHaveBeenLastCalledWith('a is number');
   expect(card()).toBeNull();
 
   await rest(rows()[0]);
-  expect(written('Top values')).toEqual([['a == "x"', '≈50%']]);
-  examples('Top values')[0]?.dispatchEvent(new MouseEvent('click', { shiftKey: true }));
+  expect(written(sidebarTexts.topValues)).toEqual([['a == "x"', '≈50%']]);
+  examples(sidebarTexts.topValues)[0]?.dispatchEvent(new MouseEvent('click', { shiftKey: true }));
   expect(use).toHaveBeenLastCalledWith('a == "x"', true);
 
   // Fewer than two: presence is added.
   await rest(rows()[1]);
-  expect(written('Conditions')).toEqual([
+  expect(written(sidebarTexts.conditions)).toEqual([
     ['missing(b)', '≈10%'],
     ['exists(b)', ''],
     ['missing(b)', ''],
   ]);
   await rest(rows()[2]);
-  expect(written('Conditions')).toEqual([
+  expect(written(sidebarTexts.conditions)).toEqual([
     ['c[] is not null', ''],
     ['missing(c[])', ''],
   ]);
@@ -652,18 +659,18 @@ it('a click puts the path at the caret', async () => {
 it('a part of the fields is said', async () => {
   await withProfile({ ...profile([field('a')]), partly: true });
   await until(() => rows().length === 1, 'the fields');
-  expect($('fields').lastElementChild?.textContent).toBe('Only a part of the fields is listed.');
+  expect($('fields').lastElementChild?.textContent).toBe(sidebarTexts.partly);
   closePages();
   await withProfile(profile([field('a')]));
   await until(() => rows().length === 1, 'the fields');
-  expect($('fields').textContent).not.toContain('Only a part');
+  expect($('fields').textContent).not.toContain(sidebarTexts.partly);
   closePages();
   // Of an object every key is listed, also when a record in it was too large to be read whole.
   const members: Member[] = [{ key: 'orders', type: 'array', id: '0', children: null }];
   await withProfile({ ...profile([]), members, partly: true });
   await until(() => rows().length === 1, 'the keys');
-  expect(texts()).toEqual([['orders', 'arr', '']]);
-  expect($('fields').textContent).not.toContain('Only a part');
+  expect(texts()).toEqual([['orders', filters.typeArr, '']]);
+  expect($('fields').textContent).not.toContain(sidebarTexts.partly);
 });
 
 it('an estimated median has the sign', async () => {
@@ -672,7 +679,14 @@ it('an estimated median has the sign', async () => {
   await until(() => rows().length === 1, 'the fields');
   await rest(rows()[0]);
   const facts = [...(card()?.querySelectorAll('.fact') ?? [])].map((f) => f.textContent);
-  expect(facts).toEqual(expect.arrayContaining(['minimum1', 'median≈2,000', 'p95≈3,000', 'maximum4,000']));
+  expect(facts).toEqual(
+    expect.arrayContaining([
+      `${filters.minimum}1`,
+      `${filters.median}≈2,000`,
+      `${filters.p95}≈3,000`,
+      `${filters.maximum}4,000`,
+    ]),
+  );
 });
 
 it('using a condition of the card gives the focus to the filter', async () => {

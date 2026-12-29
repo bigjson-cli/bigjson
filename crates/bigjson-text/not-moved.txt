@@ -37,9 +37,6 @@
 14 web/src/demo/server.ts
 26 web/src/demo/sessions.ts
 22 web/src/demo/stages.ts
-52 web/src/indexpanel.ts
 1 web/src/layout.ts
 2 web/src/lines.ts
 27 web/src/rowactions.ts
-102 web/src/sessionspanel.ts
-81 web/src/sidebar.ts

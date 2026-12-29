@@ -4,3 +4,140 @@
 kind = "title"
 where = "the heading of the drawer, and its label"
 text = "Indexes"
+
+[today_at]
+kind = "part"
+where = "when an index was built"
+text = "today, {time}"
+
+[yesterday_at]
+kind = "part"
+where = "the same"
+text = "yesterday, {time}"
+
+[building]
+kind = "part"
+where = "the second line of an index"
+text = "building {percent:plain}%"
+
+[ready]
+kind = "part"
+where = "the same"
+text = "ready"
+
+[stopped_at]
+kind = "part"
+where = "the same"
+text = "stopped at {percent:plain}%"
+
+[built_part_used]
+kind = "status"
+where = "the same, behind what is stopped and its size"
+text = "{state:text}. The built part is used."
+
+[not_built]
+kind = "error"
+where = "the same, when the server gives no reason"
+text = "The index could not be built."
+
+[indexed]
+kind = "status"
+where = "the card of a field"
+text = "Indexed"
+
+[indexing_field]
+kind = "status"
+where = "the card of a field"
+text = "Indexing {percent:plain}%"
+
+[index_this_field]
+kind = "action"
+text = "Index this field"
+
+[indexing_path]
+kind = "part"
+where = "the row of a file"
+text = "indexing {path} {percent:plain}%"
+
+[record_starts]
+kind = "label"
+where = "what the index of the records holds, and its progress bar"
+text = "Where each record starts"
+
+[records]
+kind = "label"
+where = "a heading"
+text = "Records"
+
+[field_to_index]
+kind = "label"
+where = "the input, and its placeholder"
+text = "Field to index"
+
+[add]
+kind = "action"
+text = "Add"
+
+[fields]
+kind = "label"
+where = "a heading"
+text = "Fields"
+
+[rebuild_all]
+kind = "action"
+text = "Rebuild all…"
+
+[explanation]
+kind = "hint"
+text = "An index makes filters on its field fast, also when the file is larger than your memory. Filters that search the whole record do not use it."
+
+[unknown]
+kind = "empty"
+text = "Nothing is known about the indexes yet."
+
+[list_is_indexed]
+kind = "hint"
+where = "below the input"
+text = "{list} is indexed: {field} is a part of it."
+
+[rebuild_title]
+kind = "question"
+text = "Rebuild the indexes of {name}?"
+
+[rebuild_text]
+kind = "warning"
+text = "bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong."
+
+[rebuild]
+kind = "action"
+text = "Rebuild"
+
+[stop]
+kind = "action"
+where = "the menu of an index that is being built"
+text = "Stop"
+
+[go_on]
+kind = "action"
+where = "the menu of an index that was stopped"
+text = "Go on"
+
+[more_for]
+kind = "reader"
+where = "the button and the menu of an index"
+text = "More for {path}"
+
+[count]
+kind = "status"
+where = "how many fields are indexed"
+text = "{count:plain} of {max:plain}"
+
+[used]
+kind = "status"
+where = "what the indexes on fields take"
+text = "{used} of {max} used"
+
+[is_indexed]
+kind = "notification"
+where = "one for each field, parted by commas"
+text = "{path} is indexed"
