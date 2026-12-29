@@ -77,7 +77,7 @@ impl Files {
     /// Waits without a place in the line. A save holds a step while its file gets its name, and
     /// on a disk that hangs that can take for ever: behind somebody who stands in line, every
     /// close and every opening of a file would wait, too.
-    fn alone(&self) -> RwLockWriteGuard<'_, ()> {
+    pub(super) fn alone(&self) -> RwLockWriteGuard<'_, ()> {
         loop {
             match self.shared.steps.try_write() {
                 Ok(steps) => return steps,

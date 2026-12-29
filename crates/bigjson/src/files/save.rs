@@ -51,6 +51,8 @@ use crate::session::tab::Event;
 
 mod moves;
 mod places;
+#[cfg(test)]
+mod tests;
 
 use moves::Moves;
 use places::{Noted, Places};
@@ -686,6 +688,9 @@ impl Files {
         }
         let mut rounds = 0;
         let mut hub = loop {
+            if let Some(called) = &self.hooks().before_swap {
+                called();
+            }
             let hub = self.hub();
             let missing = moves.missing(&hub);
             if missing.is_empty() || rounds == ROUNDS_MAX {

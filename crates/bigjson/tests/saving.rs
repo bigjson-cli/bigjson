@@ -1478,7 +1478,7 @@ fn stages_follow_a_save() {
             page.tab.ask("stages.change", fields);
         }
         page.add(set(
-            &member(content, "a")[0].as_str().expect("an id").to_owned(),
+            member(content, "a")[0].as_str().expect("an id"),
             json!([0]),
             "1000",
         ));
@@ -2569,4 +2569,72 @@ fn a_kill_at_any_step() {
         assert!(read(&path) == old.replacen('1', "\"next\"", 1), "{step:?}");
         assert_eq!(names(&server), ["a.jsonl"], "{step:?}");
     }
+}
+
+/// A fault of ours, when the changes are in the file already.
+#[test]
+fn a_panic_before_the_new_file_is_shown() {
+    let is_next = Arc::new(AtomicUsize::new(0));
+    let panics = Arc::clone(&is_next);
+    let server = server(Hooks {
+        before_swap: Some(Arc::new(move || {
+            let is_it = panics.swap(0, Ordering::SeqCst) == 1;
+            assert!(!is_it, "a panic that the test wants");
+        })),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    let mut other = page.beside(&server);
+    page.add(set("0", json!([]), "3"));
+    is_next.store(1, Ordering::SeqCst);
+    assert_eq!(code(&page.not_saved()), "internal");
+    for page in [&mut page, &mut other] {
+        let end = page.end_of_save();
+        assert_eq!(end.get("failed"), None, "{end}");
+        page.tab.next_that("an empty list", |message| {
+            message["ev"] == "files.updated" && message["files"] == json!([])
+        });
+    }
+    let path = server.path("a.jsonl").to_string_lossy().into_owned();
+    assert_eq!(read(&server.path("a.jsonl")), "3\n2\n");
+    let mut page = Page::open(&server, &path);
+    page.add(set("2", json!([]), "4"));
+    page.save();
+    assert_eq!(read(&server.path("a.jsonl")), "3\n4\n");
+}
+
+/// A tab that says all the time that it is somewhere else does not hold a save up.
+#[test]
+fn a_tab_that_never_rests() {
+    let tab: Arc<Mutex<Option<(Tab, Value, usize)>>> = Arc::default();
+    let restless = Arc::clone(&tab);
+    let server = server(Hooks {
+        before_swap: Some(Arc::new(move || {
+            if let Some((tab, view, count)) = &mut *restless.lock().expect("no panic") {
+                *count += 1;
+                let anchor = ["0", "2"][*count % 2];
+                tab.ask("view.hint", json!({ "view": view["id"], "anchor": anchor }));
+            }
+        })),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    let mut other = page.beside(&server);
+    let view = other.view(json!([]));
+    *tab.lock().expect("no panic") = Some((other.tab, view.clone(), 0));
+    page.add(set("0", json!([]), "33"));
+    page.save();
+    let (mut other, _, count) = tab.lock().expect("no panic").take().expect("it is there");
+    assert_eq!(count, 9);
+    let end = other.next_that("the end", |message| {
+        message["done"] == true && message["ev"] == "save.progress"
+    });
+    let anchors = end["anchors"].as_array().expect("a list");
+    let own = anchors.iter().find(|anchor| anchor["view"] == view["id"]);
+    // Nobody knows where it is, so the page goes to the same share of the bytes.
+    assert_eq!(
+        *own.expect("one for each view"),
+        json!({ "view": view["id"], "container": [],
+        "anchor": null, "ids": {} })
+    );
 }

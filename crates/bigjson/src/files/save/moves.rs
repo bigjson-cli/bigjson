@@ -329,3 +329,43 @@ fn parsed(id: &RecordId) -> Option<Id> {
 fn shown(start: u64) -> RecordId {
     RecordId(Id::File(start).to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tab_gets_so_many_ids() {
+        let view = |view: u64, tab: u64, count: usize| {
+            let ids = (0..count as u64).map(|id| (shown(id), shown(id)));
+            let anchor = Anchor {
+                view: ViewId(view),
+                container: None,
+                anchor: None,
+                ids: ids.collect(),
+            };
+            (tab, anchor)
+        };
+        let most = TAB_IDS_MAX;
+        let tabs = by_tab(
+            [
+                view(1, 1, 1),
+                view(2, 1, most),
+                view(3, 2, 1),
+                view(4, 1, 1),
+            ]
+            .into_iter(),
+        );
+        let seen: Vec<_> = tabs
+            .iter()
+            .map(|(tab, anchors)| {
+                let views = anchors.iter().map(|it| (it.view.0, it.ids.len()));
+                (*tab, views.collect::<Vec<_>>())
+            })
+            .collect();
+        // The newest first. One with too many has none, and those behind it can have room.
+        assert_eq!(seen, [(1, vec![(4, 1), (2, 0), (1, 1)]), (2, vec![(3, 1)])]);
+        let all = by_tab([view(1, 1, most)].into_iter());
+        assert_eq!(all[0].1[0].ids.len(), most);
+    }
+}

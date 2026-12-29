@@ -321,7 +321,9 @@ mod tests {
         fn nth(&self, count: usize) -> Change {
             let mut now = Point::default();
             let mut next = || self.next(&mut now).expect("there are as many");
-            (0..count).for_each(|_| drop(next()));
+            for _ in 0..count {
+                next();
+            }
             next()
         }
     }

@@ -123,6 +123,8 @@ pub struct Hooks {
     pub save_watch: Option<Arc<dyn SaveWatch>>,
     /// Whether somebody has tried Save on this system. The program knows it by itself.
     pub save_is_tried: Option<bool>,
+    /// Called whenever a saved file is about to take the place of the old one here.
+    pub before_swap: Option<Arc<dyn Fn() + Send + Sync>>,
     /// So many of the next looks at a file that was just saved fail.
     pub saved_faults: Option<Arc<AtomicUsize>>,
 }
