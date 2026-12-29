@@ -57,10 +57,13 @@ fn draw_now(over: Over<'_>, record: &Record, mut now: Now, whole: bool) -> Resul
     let in_file = record.text().map(Span::len);
     let mut known = known_until(&now.text, record.text_start);
     if in_file.is_some_and(|bytes| bytes <= TESTED_RECORD_MAX_BYTES) {
-        // All changes of such a record are here, except when there are too many of them. That
-        // matters only when the row would come to where they are missing.
-        let is_enough = known >= now.text.size().min(DRAW_CHECK_MAX_BYTES);
-        let whole = if is_enough {
+        // All changes of such a record are here, except when there are too many of them: then
+        // none is that starts behind its beginning.
+        let beginning = record.text_start.saturating_add(DRAW_CHECK_MAX_BYTES);
+        let last = now.text.splices().last();
+        let is_all = in_file.is_some_and(|bytes| bytes <= DRAW_CHECK_MAX_BYTES)
+            || last.is_some_and(|last| last.span.start > beginning);
+        let whole = if is_all {
             Ok(None)
         } else {
             over.now(record, Look::Whole)

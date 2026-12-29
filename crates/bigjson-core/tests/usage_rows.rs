@@ -13,9 +13,13 @@ use std::time::{Duration, Instant};
 
 use Direction::{Backward, Forward};
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Chunk, Container, Direction, End, Place as At, Record};
+use bigjson_core::container::{
+    Chunk, Chunks, Container, Direction, End, Extent, Found, Place as At, Progress, Query, Record,
+    SyntaxError, Walk, Walked,
+};
 use bigjson_core::doc::{Content, OutlinePart, draw};
 use bigjson_core::error::{Error, ErrorCode};
+use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::{
     CHANGED_PATHS_MAX, COPY_MAX_BYTES, CURRENT_SPLICES_MAX, KIB, MIB, ONE_LINE_MAX_BYTES,
 };
@@ -1087,6 +1091,127 @@ fn an_export_ends_with_its_pass() {
     }
 }
 
+/// What is wrong with a [`NotTheSame`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wrong {
+    /// A chunk that has not been counted has fewer records than its marks say.
+    Fewer,
+    /// The record from which the next ones are asked for is not there.
+    Gone,
+    /// There is no next record, and yet it is not the end.
+    NoEnd(End),
+}
+
+/// A container that is not any more what its index says.
+struct NotTheSame(Arc<dyn Container>, Wrong);
+
+impl Container for NotTheSame {
+    fn kind(&self) -> ContainerKind {
+        self.0.kind()
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        self.0.bytes()
+    }
+
+    fn extent(&self) -> Extent {
+        self.0.extent()
+    }
+
+    fn progress(&self) -> Progress {
+        self.0.progress()
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        self.0.syntax_error()
+    }
+
+    fn focus(&self, offset: u64) {
+        self.0.focus(offset);
+    }
+
+    fn index(&self, cancel: &Cancel) -> Result<(), Error> {
+        self.0.index(cancel)
+    }
+
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
+        match (self.1, query.from) {
+            (Wrong::Gone, At::Record(start)) => Err(Error::BadId {
+                place: start.to_string(),
+            }),
+            (Wrong::NoEnd(end), At::Record(_)) => Ok(Found {
+                records: Vec::new(),
+                end,
+            }),
+            _ => self.0.records(query, cancel),
+        }
+    }
+
+    fn chunks(&self) -> Chunks {
+        self.0.chunks()
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        let chunk = self.0.chunk(index)?;
+        let first = chunk.first.filter(|_| self.1 != Wrong::Fewer);
+        Some(Chunk { first, ..chunk })
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        self.0.chunk_at(offset)
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        self.0.walk(chunk, how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        let mut records = self.0.pick(chunk, positions, cancel)?;
+        if self.1 == Wrong::Fewer {
+            records.pop();
+        }
+        Ok(records)
+    }
+}
+
+/// It must not end as if that were all, nor take a changed record for one that is not.
+#[test]
+fn an_export_ends_when_the_file_is_another_one() {
+    let mut open = lines("1\n2\n3\n");
+    let root = open.root();
+    open.change(&root, 2, replace("22"));
+    open.change(&root, 4, replace("33"));
+    let laid = View::of(&open, &root).laid;
+    let wrong = [
+        Wrong::Fewer,
+        Wrong::Gone,
+        Wrong::NoEnd(End::More),
+        Wrong::NoEnd(End::Pending),
+    ];
+    for wrong in wrong {
+        let container = Arc::new(NotTheSame(Arc::clone(&root.container), wrong));
+        let mut rows = every_row(container, Arc::clone(&laid));
+        let error = loop {
+            match rows.next(&Cancel::new()) {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("it ends without a word: {wrong:?}"),
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(error.code(), ErrorCode::Changed, "{wrong:?}");
+    }
+}
+
 // ------------------------------------------------------------------ 2. texts
 
 impl View {
@@ -1493,6 +1618,19 @@ fn a_row_never_shows_an_old_value() {
     assert!(!drawn.line.text.contains('1'), "{}", drawn.line.text);
     assert!(drawn.line.text.starts_with("{\"a\":0") && drawn.line.cut);
 
+    // When they make the text longer, a row needs none of those that are missing. But then its
+    // size is not known.
+    let text = format!("{{\"b\":[{items}1]}}\n");
+    let mut open = lines(&text);
+    let root = open.root();
+    let list = open.inside(0, &[key("b")]);
+    open.try_bulk(&list, every(&list), set_all("", "22"))
+        .expect("made");
+    let view = View::of(&open, &root);
+    let drawn = view.draw(&view.first(1)[0], false).drawn;
+    assert!(drawn.line.text.starts_with("{\"b\":[22,22,") && drawn.line.cut);
+    assert_eq!(drawn.bytes, Some(text.len() as u64 - 1));
+
     // One that is known whole is shown whole, however much shorter it has got.
     let mut open = lines(&format!("{{\"a\":\"{head}\",\"b\":1}}\n"));
     let root = open.root();
@@ -1505,6 +1643,23 @@ fn a_row_never_shows_an_old_value() {
         ("{\"a\":0,\"b\":1}", false)
     );
     assert_eq!((drawn.bytes, drawn.validity), (Some(13), Validity::Valid));
+}
+
+/// The size is the one of now, wherever in the record its changes are.
+#[test]
+fn a_row_of_a_large_record_has_its_size() {
+    let long = "p".repeat(size(2 * MIB));
+    let text = format!("{{\"a\":1,\"b\":\"{long}\",\"c\":1}}\n");
+    for (names, more) in [(&["a"][..], 3), (&["c"], 3), (&["a", "c"], 6)] {
+        let mut open = lines(&text);
+        let root = open.root();
+        for name in names {
+            open.change(&root, 0, set(&[key(name)], "1000"));
+        }
+        let view = View::of(&open, &root);
+        let drawn = view.draw(&view.first(1)[0], false).drawn;
+        assert_eq!(drawn.bytes, Some(text.len() as u64 - 1 + more), "{names:?}");
+    }
 }
 
 /// All records of a container. `set_of` is slow for so many.
