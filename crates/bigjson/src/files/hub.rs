@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bigjson_core::overlay::changes::Applied;
+use bigjson_text::{exporting, files};
 
 use super::save::Hinted;
 use super::{File, NotOpen, Track, lock, not_open};
@@ -413,9 +414,9 @@ impl Hub {
         }
         let views = self.views.values().filter(|view| view.tab == tab.id);
         if views.count() >= VIEWS_PER_TAB_MAX {
-            return Err(Failure::new(
+            return Err(Failure::said(
                 ErrorCode::Internal,
-                "Too many lists are open in this tab. Close some files.",
+                files::TOO_MANY_VIEWS.clone(),
             ));
         }
         self.last_view += 1;
@@ -496,5 +497,5 @@ impl Track {
 }
 
 fn stopped() -> Failure {
-    Failure::new(ErrorCode::Internal, "bigjson has stopped")
+    Failure::said(ErrorCode::Internal, exporting::STOPPED.clone())
 }
