@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const MAP = 'docs/spec/lamps/map.md';
+const FLOW = 'docs/flows/lamp.json';
+const CODE = 'crates/bigjson/src/lamps.rs';
+const made = [];
+after(() => made.forEach((folder) => rmSync(folder, { recursive: true, force: true })));
+
+const run = (tool, root, ...args) =>
+  spawnSync(process.execPath, [join(here, tool), '--root', root, ...args], { encoding: 'utf8', timeout: 30_000 });
+const read = (root, path) => readFileSync(join(root, path), 'utf8');
+const write = (root, path, text) => writeFileSync(join(root, path), text);
+
+function change(root, path, from, to) {
+  const text = read(root, path);
+  assert.ok(text.includes(from), `the fixture has no ${from}`);
+  write(root, path, text.replace(from, () => to));
+}
+
+/** A copy of the fixture, with its lock and its page written. */
+function project() {
+  const root = mkdtempSync(join(tmpdir(), 'lamps-'));
+  made.push(root);
+  cpSync(join(here, 'fixture'), root, { recursive: true });
+  for (const [tool, ...args] of [['lock.mjs', 'lamps'], ['page.mjs']]) {
+    const done = run(tool, root, ...args);
+    assert.equal(done.status, 0, done.stdout + done.stderr);
+  }
+  return root;
+}
+
+/** Breaks one fact and gives the output of the checker, which has to fail. */
+function broken(path, from, to, { rebuild = true } = {}) {
+  const root = project();
+  change(root, path, from, to);
+  if (rebuild) run('page.mjs', root);
+  const done = run('check.mjs', root);
+  assert.equal(done.status, 1, done.stdout + done.stderr);
+  return done.stdout;
+}
+
+const says = (output, pattern) => assert.match(output, pattern);
+
+test('the correct fixture gives no error', () => {
+  const done = run('check.mjs', project());
+  assert.equal(done.stdout, 'check: no error (1 map, 1 flow)\n');
+  assert.equal(done.status, 0);
+});
+
+test('without a map it ends well and says so', () => {
+  const root = project();
+  rmSync(join(root, 'docs'), { recursive: true });
+  const done = run('check.mjs', root);
+  assert.equal(done.stdout, 'check: no error, and there is no map yet\n');
+  assert.equal(done.status, 0);
+});
+
+test('a status that the code does not have', () => {
+  says(broken(MAP, 'broken - closed', 'broken - closed\ndim - closed'), /map\.md:\d+: status `dim` is not a variant of LampState/);
+});
+
+test('a status of the code that is in no map', () => {
+  says(broken('crates/bigjson/src/protocol/lamps.rs', '    Broken,', '    Broken,\n    Dim,'), /map\.md:\d+: status `dim` of LampState is not in the map/);
+});
+
+test('a status that the flow neither shows nor explains', () => {
+  says(broken(FLOW, '"status": "lamp:broken", ', ''), /lamp\.json:\d+: status `lamp:broken` has no node and no reason in not_shown/);
+});
+
+test('a status in not_shown with a reason that is none of the three', () => {
+  const root = project();
+  change(root, FLOW, '"status": "lamp:broken", ', '');
+  change(root, FLOW, '"not_shown": []', '"not_shown": [{ "value": "lamp:broken", "reason": "later" }]');
+  says(run('check.mjs', root).stdout, /lamp\.json:\d+: the reason `later` is not one of/);
+});
+
+test('a status of a flow that the code does not have', () => {
+  says(broken(FLOW, '"lamp:on"', '"lamp:dim"'), /lamp\.json:\d+: status `lamp:dim` is not a variant of LampState/);
+});
+
+test('open and closed as the transitions have them', () => {
+  says(broken(MAP, 'broken - closed', 'broken - open'), /map\.md:\d+: status `broken` is closed: no transition leads on from it/);
+});
+
+test('a label that is no text of the catalogue', () => {
+  says(broken(MAP, 'off "Off" open', 'off "Dark" open'), /map\.md:\d+: "Dark" is not a text of the catalogue/);
+});
+
+test('a kind that the code does not have', () => {
+  says(broken(MAP, 'given "From', 'lent "From'), /map\.md:\d+: kind `lent` is not in the code/);
+  says(broken(MAP, 'g2 given page', 'g2 lent page'), /map\.md:\d+: kind `lent` is not in the section kinds/);
+});
+
+test('an option that the command line does not have', () => {
+  says(broken(MAP, 'perm: not --read-only', 'perm: not --frozen'), /map\.md:\d+: option `--frozen` is not in the command line/);
+});
+
+test('a request that is not in the table', () => {
+  says(broken(MAP, 'api: lamp.rename', 'api: lamp.paint'), /map\.md:\d+: request `lamp\.paint` is not in the code/);
+});
+
+test('an event that the server does not send', () => {
+  says(broken(MAP, 'ev: lamp.updated', 'ev: lamp.painted'), /map\.md:\d+: event `lamp\.painted` is not in the code/);
+});
+
+test('a field that is not there', () => {
+  says(broken(MAP, 'LampInfo.name |', 'LampInfo.colour |'), /map\.md:\d+: LampInfo has no field `colour`/);
+  says(broken(MAP, 'lamp.usedAt=<now>', 'lamp.used_at=<now>'), /map\.md:\d+: no struct has a field `used_at`/);
+  says(broken(MAP, '[name, state]', '[name, colour]'), /map\.md:\d+: the answer of `lamp\.list` has no field `colour`/);
+  says(broken(MAP, 'LampInfo.state | LampState', 'Room.state | LampState'), /map\.md:\d+: `Room` is neither a collection nor a type/);
+});
+
+test('a file that the code does not write', () => {
+  says(broken(MAP, '<name>/lamp.jsonl', '<name>/shade.jsonl'), /map\.md:\d+: file `shade\.jsonl` is in no constant of the code/);
+});
+
+test('a picture that is not there', () => {
+  says(broken(FLOW, 'lamp-off.png', 'lamp-dim.png'), /lamp\.json:\d+: picture `lamp-dim\.png` is not in docs\/flows\/pictures/);
+});
+
+test('an error code that the code does not have, or that is not that of the text', () => {
+  says(broken(MAP, 'g1 * busy', 'g1 * tired'), /map\.md:\d+: error code `tired` is not in the code/);
+  says(broken(MAP, 'g1 * busy', 'g1 * not_found'), /map\.md:\d+: text lamps\.lamps_on has the code `busy`, not `not_found`/);
+});
+
+test('a message that is not copied exactly', () => {
+  says(broken(MAP, '"There is no lamp {name}"', '"There is no lamp"'), /map\.md:\d+: the message is not that of text lamps\.no_such_lamp/);
+});
+
+test('a text that the catalogue does not have', () => {
+  says(broken(MAP, 'text lamps.sure', 'text lamps.certain'), /map\.md:\d+: text `lamps\.certain` is not in the catalogue/);
+});
+
+test('a function that does not exist', () => {
+  says(broken(MAP, 'fn lamps::checked', 'fn lamps::check_it'), /map\.md:\d+: function `lamps::check_it` does not exist/);
+});
+
+test('a function whose name fits several', () => {
+  says(broken(CODE, 'pub struct Lamps;', 'fn checked() {}\npub struct Lamps;'), /map\.md:\d+: function `lamps::checked` is ambiguous: 2 functions have this name/);
+});
+
+test('a function that has changed since the lock: the lines that name it', () => {
+  const output = broken(CODE, 'self.find(name)?.write("off")', 'self.find(name)?.write("out")');
+  const lines = [...output.matchAll(/map\.md:(\d+): function `lamps::Lamps::switch_off` has changed since the lock/g)];
+  assert.equal(lines.length, 2, output);
+});
+
+test('a comment changes no function', () => {
+  const root = project();
+  change(root, CODE, 'self.find(name)?.write("off")', '// dark\n        self.find(name)?.write("off")');
+  assert.equal(run('check.mjs', root).status, 0);
+});
+
+test('a function that is not in the lock, and a line of the lock without a function', () => {
+  const root = project();
+  change(root, 'docs/spec/lamps/map.lock', 'lamps::checked ', 'lamps::gone ');
+  const output = run('check.mjs', root).stdout;
+  says(output, /map\.md:\d+: function `lamps::checked` is not in the lock/);
+  says(output, /map\.lock:\d+: `lamps::gone` is named nowhere in the map/);
+  unlinkSync(join(root, 'docs/spec/lamps/map.lock'));
+  says(run('check.mjs', root).stdout, /map\.lock:1: there is no lock/);
+});
+
+test('the lock is sorted and has one line for each function', () => {
+  const lines = read(project(), 'docs/spec/lamps/map.lock').trimEnd().split('\n');
+  const names = lines.map((line) => line.split(' ')[0]);
+  assert.deepEqual(names, [...new Set(names)].sort());
+  assert.ok(names.includes('lampspanel#Panel.refresh'));
+  assert.ok(lines.every((line) => /^\S+ [0-9a-f]{16}$/.test(line)));
+});
+
+test('gaps in the numbers', () => {
+  says(broken(MAP, 'g2 given page', 'g3 given page'), /map\.md:\d+: g3 stands where g2 is expected/);
+  says(broken(MAP, '### T-3', '### T-4'), /map\.md:\d+: T-4 stands where T-3 is expected/);
+  says(broken(MAP, 'R-1 |', 'R-2 |'), /map\.md:\d+: R-2 stands where R-1 is expected/);
+  says(broken(MAP, 'E-1 |', 'E-2 |'), /map\.md:\d+: E-2 stands where E-1 is expected/);
+  says(broken(MAP, '### A-1', '### A-2'), /map\.md:\d+: A-2 stands where A-1 is expected/);
+});
+
+test('a line of a map that cannot be read is not passed over', () => {
+  says(broken(MAP, 'who: any tab', 'whom: any tab'), /map\.md:\d+: this line cannot be read/);
+  says(broken(MAP, '## rules', '## notes'), /map\.md:\d+: there is no section `notes`/);
+});
+
+test('a node that cannot be reached', () => {
+  says(broken(FLOW, '{ "from": "old", "to": "broken", "label": "Yes" }', '{ "from": "old", "to": "off", "label": "Yes" }'), /lamp\.json:\d+: node `broken` cannot be reached from the root/);
+});
+
+test('a decision with one branch', () => {
+  says(broken(FLOW, ',\n    { "from": "old", "to": "on", "label": "No" }', ''), /lamp\.json:\d+: decision `old` has fewer than two branches with labels/);
+});
+
+test('an edge to nowhere, and one without a label', () => {
+  says(broken(FLOW, '"to": "broken"', '"to": "nowhere"'), /lamp\.json:\d+: edge to `nowhere`, which is no node/);
+  says(broken(FLOW, '"label": "Time passes"', '"label": ""'), /lamp\.json:\d+: edge from `on` to `old` has no label/);
+});
+
+test('a transition that does not exist', () => {
+  says(broken(FLOW, 'lamps:T-2', 'lamps:T-9'), /lamp\.json:\d+: transition `lamps:T-9` is in no map/);
+});
+
+test('a transition to a status that the map does not have', () => {
+  says(broken(MAP, '### T-2 on>off', '### T-2 on>dim'), /map\.md:\d+: status `dim` is not in the section statuses/);
+});
+
+test('a page that is not built anew', () => {
+  says(broken(FLOW, '"detail": "Dark"', '"detail": "Very dark"', { rebuild: false }), /index\.html:\d+: the page is not what the data gives: run page\.mjs/);
+});
+
+test('a commit is read in the place of the working tree', () => {
+  const root = project();
+  const git = (...args) => execFileSync('git', ['-C', root, '-c', 'user.name=a', '-c', 'user.email=a@example.com', ...args]);
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'one');
+  change(root, CODE, 'name.len() <= 8', 'name.len() <= 9');
+  assert.equal(run('check.mjs', root).status, 1);
+  const done = run('check.mjs', root, '--ref', 'HEAD');
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  const wrong = run('check.mjs', root, '--ref', 'no-such-commit');
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /no commit `no-such-commit`/);
+});
+
+// One broken line each: [name, file, from, to, the message].
+const OTHERS = [
+  ['a map in the folder of another feature', MAP, '# map: lamps', '# map: rooms', /map\.md:1: the map says `rooms`, its folder `lamps`/],
+  ['a status that has a way on and is closed', MAP, 'on "On" open', 'on "On" closed', /status `on` is open: a transition leads on from it/],
+  ['a term that no text has', MAP, '"lamp" | Lamp', '"lantern" | Lamp', /"lantern" stands in no text of the catalogue/],
+  ['a block without an actor', MAP, 'actor: system\n', '', /map\.md:\d+: T-3 has no actor/],
+  ['an actor that is none', MAP, 'actor: system', 'actor: nobody', /`nobody` is none of: person, command line, system/],
+  ['a read of another form', MAP, 'read: lamp.list [name, state]', 'read: the list of lamps', /map\.md:\d+: this line cannot be read/],
+  ['a read of a request that is not there', MAP, 'read: lamp.list', 'read: lamp.all', /request `lamp\.all` is not in the code/],
+  ['a field without its collection', MAP, 'lamp.usedAt | number', 'usedAt | number', /`usedAt` is not `<collection or type>\.<field>`/],
+  ['an event of the events that is not there', MAP, 'lamp.gone | nothing', 'lamp.lost | nothing', /event `lamp\.lost` is not in the code/],
+  ['a flow that is no JSON', FLOW, '"not_shown": []', '"not_shown": [', /lamp\.json:\d+: this is no JSON/],
+  ['a flow with the id of another', FLOW, '"id": "lamp", "name"', '"id": "room", "name"', /the flow says `room`, its file `lamp`/],
+  ['a flow without a name', FLOW, '"name": "Life of a lamp", ', '', /the flow has no name/],
+  ['an option of a flow that is not there', FLOW, '"Dark"', '"Dark with --dim"', /lamp\.json:\d+: option `--dim` is not in the command line/],
+  ['a status of a kind that the code does not know', FLOW, '"lamp:on"', '"room:on"', /status `room:on`: the code has no enum of the statuses of `room`/],
+  ['two nodes of one id', FLOW, '{ "id": "old"', '{ "id": "on"', /two nodes have the id `on`/],
+  ['a node without a name', FLOW, '"name": "Broken", ', '', /node `broken` has no name/],
+  ['a type that is no feature', FLOW, '["lamp", "file"]', '["lamp", "room"]', /type `room` is not a feature/],
+  ['a node without types', FLOW, '["lamp", "file"]', '[]', /node `on` has no types/],
+  ['an actor of a node that is none', FLOW, '"actor": "system", "decision"', '"actor": "cat", "decision"', /lamp\.json:\d+: `cat` is none of/],
+  ['a detail that is too long', FLOW, '"Dark"', `"${'dark '.repeat(13)}"`, /the detail of `off` has more than 60 characters/],
+  ['two nodes of one status', FLOW, '"lamp:broken"', '"lamp:off"', /status `lamp:off` has two nodes/],
+  ['a state without a picture or a reason', FLOW, ', "no_shot": "dark"', '', /node `broken` has neither a picture nor no_shot/],
+  ['a root that is no node', FLOW, '"root": "start"', '"root": "begin"', /the root `begin` is no node/],
+  ['a status with a node and in not_shown', FLOW, '"not_shown": []', '"not_shown": [{ "value": "lamp:on", "reason": "other flow" }]', /status `lamp:on` has a node and stands in not_shown/],
+];
+
+for (const [name, path, from, to, message] of OTHERS) {
+  test(name, () => says(broken(path, from, to), message));
+}
+
+test('statuses of a feature for which the code has no enum', () => {
+  const root = project();
+  mkdirSync(join(root, 'docs/spec/rooms'));
+  write(root, 'docs/spec/rooms/map.md', `# map: rooms\nrelease bigjson=${'a'.repeat(40)}\n\n## statuses\nfree - closed\n`);
+  says(run('check.mjs', root).stdout, /rooms\/map\.md:5: the code has no enum of the statuses of `rooms`/);
+});
+
+test('a status of a map that no flow knows', () => {
+  const root = project();
+  unlinkSync(join(root, FLOW));
+  unlinkSync(join(root, 'docs/flows/index.html'));
+  says(run('check.mjs', root).stdout, /map\.md:\d+: status `lamp:off` is in no flow and without a reason/);
+});

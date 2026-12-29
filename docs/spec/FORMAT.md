@@ -29,15 +29,15 @@ The first lines are `# map: <feature>` and `release bigjson=<full commit>`. Then
 | objects | `<other object> \| <how it relates>` |
 | collections | `<name used in this map>=<file or folder on the disk, with <placeholders>>` |
 | statuses | `<code> "<label>" open` or `closed` |
-| kinds | `<code> "<label>" \| <what decides it>` |
+| kinds | `<code> "<label>" \| <what decides it>`; the code is a name of the code: a variant of an enum as it travels, or a field |
 | terms | `"<word on the screen>" \| <name in the code> \| <meaning>` |
 | codes | `<error code> \| "<message>" \| text <area>.<id>` |
 | transitions | blocks, see below |
 | actions | the same block with the id `A-<n>`: writes that keep the status, and reads that can be refused |
 | rules | `R-<n> \| <rule> \| fn <functions>` |
 | effects | `E-<n> \| <trigger> \| <effect, and on which other feature> \| fn <functions>` |
-| fields | `<collection or type>.<field> \| <type> \| <meaning>` |
-| events | `<event of the protocol> \| "<what the page shows, or nothing>" \| <when it is sent>` |
+| fields | `<collection or type>.<field> \| <type> \| <meaning>`; a field has the name under which it is written: serde's, `usedAt` |
+| events | `<event of the protocol> \| "<a message of the catalogue that the page shows>"` or `nothing` `\| <when it is sent>` |
 
 bigjson has no accounts, roles, permissions, web addresses for actions, or database. In their places stand:
 
@@ -60,7 +60,7 @@ read: session.list [id, name, state]
 look: the word behind the name in the list of sessions
 g1 * not_found | the session is still there | SessionInfo.id | text sessions.no_such_session | fn saved_sessions::SavedSessions::session_folder
 g2 …
-w: session.used_at=<now>
+w: session.usedAt=<now>
 ev: session.updated
 fx: closes the files that were open (files)
 ```
@@ -118,3 +118,29 @@ This shows the form; the map of sessions has the facts.
 6. `index.html` is not what the script builds from the data.
 
 `node docs/spec/tools/lock.mjs <feature>` writes the lock. Read the function again first, and correct the lines that name it.
+
+## How to use the tools
+
+Node 22, no package. From the root of the repository:
+
+| Command | What |
+|---|---|
+| `node docs/spec/tools/check.mjs [--ref <commit>]` | all checks; `--ref` reads the code of that commit |
+| `node docs/spec/tools/lock.mjs <feature>` | writes `map.lock` |
+| `node docs/spec/tools/page.mjs [--single <file>]` | builds `docs/flows/index.html`, or one file with the pictures inside |
+| `node docs/spec/skill/lookup.mjs …` | answers for agents, see `skill/SKILL.md` |
+| `node --test docs/spec/tools/` | the tests of the tools |
+
+After a change of a map or a flow: `lock.mjs`, `page.mjs`, then `check.mjs`.
+
+How the checker reads a line:
+
+- The status codes of a feature are the variants of the enum that is named after it, `SessionState` for `sessions`. A flow writes `session:<code>`.
+- An option is every `--word` of a map or a flow. Every `"<label>"` and event message is a whole text of the catalogue; the word of a term stands inside of one.
+- A guard's error code has to be that of its text, when the text has one.
+- A dotted name in `w:`, in the data of a guard or in `fields` is a field: after a collection, a field of any struct; after a type, a field of that type. In `read:`, the fields in `[ ]` are those of the answer.
+- A function is named once in one place, outside of tests. In the page a method is `<file>#<Class>.<name>`.
+- A node with a `status` has a `picture` or a `no_shot`.
+- A line of a map that does not fit its form is an error.
+
+Not checked, because the code does not say it: what a sentence claims (`about`, `objects`, what a guard demands, `who`, `screen`, `look`, `when`, the meaning of a term and its name in the code, `fx`, the effects, the meaning and type of a field), that the guards are all there and in the order of the server, and that a picture shows its state.

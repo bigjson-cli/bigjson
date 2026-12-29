@@ -1,0 +1,19 @@
+{
+  "id": "lamp", "name": "Life of a lamp", "root": "start",
+  "nodes": [
+    { "id": "start", "name": "A lamp", "types": ["lamp"], "actor": "person", "detail": "It is in the list", "no_shot": "nothing to see yet" },
+    { "id": "off", "name": "Off", "types": ["lamp"], "actor": "person", "status": "lamp:off", "detail": "Dark", "transitions": ["lamps:T-1", "lamps:A-1"], "picture": "lamp-off.png" },
+    { "id": "on", "name": "On", "types": ["lamp", "file"], "actor": "person", "status": "lamp:on", "detail": "It shines", "transitions": ["lamps:T-2"], "no_shot": "light" },
+    { "id": "old", "name": "Is the bulb old?", "types": ["lamp"], "actor": "system", "decision": true, "detail": "The system looks" },
+    { "id": "broken", "name": "Broken", "types": ["lamp"], "actor": "system", "status": "lamp:broken", "detail": "Nothing leads on", "no_shot": "dark" }
+  ],
+  "edges": [
+    { "from": "start", "to": "off", "label": "Make" },
+    { "from": "off", "to": "on", "label": "Switch on" },
+    { "from": "on", "to": "off", "label": "Switch off" },
+    { "from": "on", "to": "old", "label": "Time passes" },
+    { "from": "old", "to": "broken", "label": "Yes" },
+    { "from": "old", "to": "on", "label": "No" }
+  ],
+  "not_shown": []
+}
