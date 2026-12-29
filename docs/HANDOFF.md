@@ -1,27 +1,24 @@
 # bigjson: hand-off
 
-Written 2026-12-27 (UTC), in place of the one of 2026-12-25 (`git show c3c885d:docs/HANDOFF.md` has it, with the decisions of phases 1 to 2x in full). Repository `nullseal/bigjson`. `main` before this file is `b3f87c6`.
-
-**The work was paused on 2026-12-27 and goes on since 2026-12-29.** This file shows the state at the pause. What was merged since is in `git log --merges`, and what is open in the list of pull requests.
+Written 2026-12-29 (UTC), in place of the one of 2026-12-27 (`git show 154c66e:docs/HANDOFF.md` has it). Repository `nullseal/bigjson`.
 
 ## Where things stand
 
-| Phase | Merged | State |
-|---|---|---|
-| 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes | all | complete |
-| 2y Queries | 17 of 17 | complete |
-| 2z Stages | 8 of 8 | complete |
-| 3 Editing | 13 of 22 | s1, s2, a, b1, b2, c, d, f1, w, v, h, i, k. **Editing works in the demo page only: the program cannot save yet** |
-| 4 Schema check | 1 of 14 | s1, the reference with 927 cases. The rest comes after phase 3 |
-| 5 Hardening | 16 of 25 | part one but l and j: sa, sb, a, b, c1, c2, d1, d2, e, f, g, h1, h2, i1, i2, k. Part two comes after phases 3 and 4 |
-| Language | 7 of 14 | l0, l1, l2, l3a, l3b, l4a, l5a, and the first round of l3c |
-| **One filter syntax** | planned | Wanted by the owner on 2026-12-29, before the first release. See "What comes next" |
-| Generate records | design only | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192 |
+**This commit is made to be released as `0.2.0`:** the viewer, the filter, sessions, field indexes, stages, and exports with queries. It offers no editing: `EDITING_OFFERED` in `crates/bigjson/src/server.rs` hides it until the program can save. Nothing is published yet. How to release: `docs/releasing.md`.
 
-**No release from this `main`.** The page offers editing, and the server side is not whole: views do not follow changes yet (f2), nothing can be saved (g1), and `force` says yes to every question (q). The last `main` whose page shows nothing of editing is `ceebb56`: it is the one to build from if somebody wants to use the viewer, the filter, sessions, indexes, stages and exports now.
+| Phase | State |
+|---|---|
+| 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes, 2y Queries, 2z Stages | complete |
+| One filter syntax, in the filter bar and in queries | complete |
+| 3 Editing | On `main`: 16 of 22. Built on branches: f2, g1, q, p. Being built: g2. Then j |
+| 4 Schema check | On `main`: s1. Built on branches: a1, b. Being built: a2. Then the rest of the map in plan 4 |
+| 5 Hardening | Part one, and the checks of the release (r). Part two comes after phases 3 and 4 |
+| Language | About 10 of 14. Next: l3c, round 3 (after f2), then l6a with l6d, l6b, l7 |
+| Feature documentation | A sample, the sessions, on `claude/feature-docs`. It waits for the owner's word |
+| Generate records | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192. Do not ask again |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`, with the UI reference, the Conditions, Queries and Schema references and the style guide beside it.
-Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes, each question in them answered by the owner:
+Plans, all in `docs/superpowers/plans/`:
 
 - `2026-12-26-bigjson-phase-3-editing.md`
 - `2026-12-26-bigjson-phase-4-schema.md`
@@ -30,29 +27,22 @@ Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes
 
 ## What comes next
 
-**The first release comes first (the owner, 2026-12-29).** Version 0.2.0 has everything but editing, which stays hidden until it can save. Nothing more of phases 3 and 4 is merged before the commit of the release is fixed. Before it come:
+1. **The release.** The paid run of `release.yml`, the publishing and the tag wait for the owner, each with a word of its own.
+2. **After the commit of the release is fixed**, the branches of phases 3 and 4 come to `main`, in this order, each with `main` merged into it and all checks run again:
 
-1. **One filter syntax**, in the filter bar and in queries: `docs/superpowers/specs/2026-12-29-bigjson-one-filter-syntax-design.md` and the plan of the same date. Its packages meet on `claude/one-syntax` and come to `main` in one pull request.
-2. Editing hidden, the checks of the release (r of phase 5), j of phase 5, and l4b and l5b of the language plan.
-3. The tag, the paid run on other systems and publishing: each only with a word of the owner of its own.
-
-The table below shows the state at the pause of 2026-12-27.
-
-**Free to start now, side by side** (models are those of the plans; no two share a file):
-
-| Package | Model | Why now |
+| Branch | Package | State |
 |---|---|---|
-| r of phase 3, rows | Opus | c is merged. f2 waits for it alone, and everything behind f2 |
-| e of phase 3, exports and the profile | Opus | c, and c1 and c2 of phase 5 are merged |
-| m of phase 3, the JSON editor | Sonnet | h is merged |
-| l of phase 5, workflows | Sonnet | a, b and f are merged. It starts no workflow |
-| l4b, rounds 1 and 3 | Sonnet, reviewed on Opus | w, h, i and k are merged. Not beside m where a file is shared |
-| l3c, round 2 | Sonnet, reviewed on Opus | the files named in the notes |
-| "An export clears the leftovers of its own target" | Opus | approved by the owner on 2026-12-26 ("Accept all three"), in no plan: `crates/bigjson/src/export.rs` and `Clear` in `crates/bigjson-core/src/save/target.rs`. Before l3c touches `target.rs`, and not beside p of phase 3 |
+| `claude/p3-f2-views`, pull request 186 | f2: views follow changes | reviewed, ready |
+| `claude/p3-p-outputs` | p: exports and bulk preview with changes | mended, second look |
+| `claude/p3-g1-save` | g1: Save | reviewed, ready |
+| `claude/p3-g2-save-as` | g2: Save as | being built on g1 |
+| `claude/p3-q-quitting` | q: quitting and leaving with changes | in review |
+| `claude/p4-a1-reading`, `claude/p4-b-inference` | a1 and b: a schema is read, and made from the profile | reviewed, ready |
+| `claude/p4-a2-checking` | a2: a record is checked | being built on a1 |
+| `claude/lang-l3c-program-3` | l3c, round 3 | after f2 |
 
-**Generate records is on hold.** The owner asked for it on 2026-12-29, approved the screens, and then said "not now" to the written design. Do not ask again; it goes on when they come back to it.
-
-**Then:** f2 (after r) → p (f2, e) and g1 (f2) → g2 and q (g1) → j. That closes phase 3. Phase 4 follows by its map, after one session has tried its seams again in code. j of phase 5 closes part one after l; part two (m, n, o, p, q, r, z) comes after phase 4. l5b after l3c; then l6a with l6d, l6b, and l7 at the end.
+3. **Then** j of phase 3 (the page is joined with the program, and editing is offered again), the rest of phase 4, and part two of phase 5 (m, n, o, p, q, z).
+4. **Wished by the owner on 2026-12-29, not planned yet:** an export into several files, and into a `.zip`. The proposal waits for their word.
 
 - **What each package must be told** stands in `docs/superpowers/plans/2026-12-27-bigjson-notes-for-later-packages.md`. Read its lines before the brief is written.
 
@@ -90,7 +80,7 @@ On 2026-12-29 the owner took the advice on all 19 decisions that were open here.
 
 The package "answers" is small and stands in no plan; the owner approved it with these answers. Its texts and fields are in sections 10 and 12 of the spec. Branch: `claude/p3-answers`.
 
-**How to begin to use bigjson** is still open. The two ways named to the owner: build it from source (README, "For contributors"), or a first release on npm of a `main` that is whole. A release needs the owner's word three times: for the lookup of the package name, for the paid `release.yml` run, and for the publishing.
+**On 2026-12-29:** the first release is `0.2.0`, without editing; one filter syntax comes before it; the packages are `@bigjson/cli` and `@bigjson/<platform>`, and the command stays `bigjson`; the scope is the owner's.
 
 ## How the work is run
 
