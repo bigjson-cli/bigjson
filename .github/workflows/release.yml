@@ -1,7 +1,7 @@
 # Builds bigjson for five platforms, assembles the npm packages, tries them and,
 # only when the owner has allowed it, publishes them.
 #
-# It starts by hand and on a tag v*. One run costs about $2 while the repository
+# It starts by hand and on a tag v*. One run costs about $3 while the repository
 # is private, most of it for the two macOS systems (an estimate). The two Linux
 # builds first install musl-tools, which costs little beside that.
 #
