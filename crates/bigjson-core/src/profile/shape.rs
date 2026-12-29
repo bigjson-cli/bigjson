@@ -93,7 +93,7 @@ impl Shape {
 
     /// Writes the keywords of the node `at` on lines of their own, each at `depth`, and of
     /// the nodes only those before `end`. `is_first`: nothing stands in the object yet.
-    /// Nothing more is written when the text is longer than `most`.
+    /// No more fields are written when the text is longer than `most`.
     fn write(
         &self,
         at: usize,
@@ -102,9 +102,6 @@ impl Shape {
         is_first: bool,
         out: &mut String,
     ) {
-        if out.len() > most {
-            return;
-        }
         let node = &self.nodes[at];
         let keyword = |out: &mut String, name: &str| {
             if !is_first || !out.ends_with('{') {

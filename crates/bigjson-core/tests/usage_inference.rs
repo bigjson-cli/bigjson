@@ -189,7 +189,8 @@ fn a_type_that_is_left_out_has_no_keywords() {
 #[test]
 fn the_record_itself_gets_no_enum_after_a_long_number() {
     let number = "1".repeat(5_000);
-    let records = repeated("\"a\"", 99).chain([number]);
+    // The number first: the texts come when its value is dropped.
+    let records = [number].into_iter().chain(repeated("\"a\"", 99));
     assert_eq!(
         schema_of(&of_records(records)),
         expected(r#""type":"string""#)
@@ -225,6 +226,17 @@ fn a_rare_number_does_not_take_the_enum_away() {
     let values = before.chain(numbers).chain(after);
     let schema = of_field(values);
     assert_eq!(schema, one_field(r#"{"type":"string","enum":["a","b"]}"#));
+
+    // The text that finds no place in the list is one of them.
+    let numbers = (0..49).map(|n| n.to_string());
+    let values = repeated("\"a\"", 1).chain(numbers);
+    let values = values
+        .chain(repeated("\"b\"", 1))
+        .chain(repeated("\"a\"", 9_000));
+    assert_eq!(
+        of_field(values),
+        one_field(r#"{"type":"string","enum":["a","b"]}"#)
+    );
 
     // A number above 4 KiB drops the values too.
     let long = "1".repeat(5_000);
@@ -365,7 +377,10 @@ fn the_changes_are_in_it() {
 fn nothing_was_read() {
     assert_eq!(schema_of(&of_lines("")), expected(""));
     assert_eq!(schema_of(&of_lines("{\n{\"a\":1\n")), expected(""));
-    assert_eq!(Profile::default().shape.to_schema(MOST).text, expected(""));
+    let nothing = Profile::default().shape.to_schema(MOST);
+    assert_eq!((nothing.text, nothing.is_partly), (expected(""), false));
+    // No room at all: that is said.
+    assert!(Profile::default().shape.to_schema(0).is_partly);
 }
 
 #[test]
