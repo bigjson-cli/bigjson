@@ -50,8 +50,7 @@ pub(super) enum Lexical {
     /// behind the mistake that it tells.
     PatternLeft,
     /// All that stands behind the `(` of a `filter` and its like, up to its `)` or to the end
-    /// of the text. It can be empty. The old form at its beginning is a [`Bad`] of its own, and
-    /// this one begins behind that.
+    /// of the text. It can be empty.
     Condition(Box<Cut>),
     /// One of [`SYMBOLS`], or the `${` of a template. The `}` that ends that one is a
     /// symbol like any other.
@@ -64,6 +63,15 @@ pub(super) struct Cut {
     pub(super) piece: Piece,
     /// Its patterns, in their order. They are the ones that it tests with.
     pub(super) patterns: Vec<Pattern>,
+    /// The old form `r =>` at its beginning. It goes before all that is wrong behind it.
+    old_form: Option<Mistake>,
+}
+
+impl Cut {
+    fn mistake(&self) -> Option<Mistake> {
+        let bad = || self.piece.first_bad().map(Mistake::from);
+        self.old_form.clone().or_else(bad)
+    }
 }
 
 impl fmt::Debug for Cut {
@@ -97,7 +105,7 @@ impl Mistake {
     pub(super) fn first(tokens: &[Lexeme]) -> Option<Self> {
         tokens.iter().find_map(|token| match &token.kind {
             Lexical::Bad(bad) => Some(bad.mistake.clone()),
-            Lexical::Condition(condition) => condition.piece.first_bad().map(Self::from),
+            Lexical::Condition(cut) => cut.mistake(),
             _ => None,
         })
     }
@@ -489,10 +497,11 @@ impl<'a, 'p> Lexer<'a, 'p> {
 
     /// What stands behind the `(` of a call that takes a condition, without its `)`.
     fn read_condition(&mut self, method: &str) {
-        if let Some((start, end)) = old_form(self.rest()) {
-            self.at += start;
-            self.push_bad(end - start, queries::write_only_condition(method));
-        }
+        let old_form = old_form(self.rest()).map(|(start, end)| Mistake {
+            message: queries::write_only_condition(method),
+            start: self.at + start,
+            end: self.at + end,
+        });
         let mut patterns = Vec::new();
         let piece = cut(self.text, self.at, &mut |source, flags| {
             let Some(pattern) = self.patterns.read(source, flags)? else {
@@ -502,7 +511,11 @@ impl<'a, 'p> Lexer<'a, 'p> {
             Ok(pattern)
         });
         let end = piece.close().unwrap_or(self.text.len());
-        let condition = Box::new(Cut { piece, patterns });
+        let condition = Box::new(Cut {
+            piece,
+            patterns,
+            old_form,
+        });
         self.push(end - self.at, Lexical::Condition(condition));
     }
 
@@ -930,12 +943,8 @@ mod tests {
             ] {
                 let text = format!("é.{word}({form})");
                 let found = tokens(&text);
-                let old = found.iter().find_map(|token| match &token.kind {
-                    Lexical::Bad(bad) if bad.mistake.message == message => {
-                        Some(&text[bad.mistake.start..bad.mistake.end])
-                    }
-                    _ => None,
-                });
+                let old = Mistake::first(&found).filter(|first| first.message == message);
+                let old = old.map(|old| &text[old.start..old.end]);
                 assert_eq!(old, place, "{text}");
                 assert_eq!(shown(&text, found.last().expect("a bracket")), "symbol:)");
             }

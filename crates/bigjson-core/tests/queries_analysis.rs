@@ -1561,23 +1561,21 @@ fn every_token_has_its_colour() {
             ),
             ("a.some(", &[Name, Dot, Function, Punctuation]),
             ("a.some()", &[Name, Dot, Function, Punctuation, Punctuation]),
-            // The old form is one thing that cannot be read.
+            // Also behind the old form, which is read as conditions have it.
             (
-                "a.some( (x, i) => x.y == 1).b",
+                "a.some(x => x.y)",
                 &[
                     Name,
                     Dot,
                     Function,
                     Punctuation,
-                    Error,
-                    Field,
-                    Dot,
                     Field,
                     Operator,
-                    Number,
-                    Punctuation,
+                    Operator,
+                    Field,
                     Dot,
                     Field,
+                    Punctuation,
                 ],
             ),
             // No comments in it.
