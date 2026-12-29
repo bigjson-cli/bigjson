@@ -602,6 +602,145 @@ fn texts(tab: &mut Tab, view: &Value) -> Vec<String> {
     rows.iter().map(text).collect()
 }
 
+// ------------------------------------------------------------------ the list of changes
+
+/// The file that `changes.export` gives, and what the browser calls it.
+fn exported(server: &Server, tab: &mut Tab, file: &Value) -> (Value, String) {
+    let answer = tab.ask("changes.export", json!({ "file": file["id"] }));
+    let id = answer["download"].as_str().expect("an id");
+    let download = server.get(&format!("/download/{id}"), &[&server.own_cookie()]);
+    assert_eq!(download.status, 200);
+    let name = download
+        .header("content-disposition")
+        .expect("a name")
+        .to_owned();
+    let text = String::from_utf8(download.body).expect("UTF-8");
+    (serde_json::from_str(&text).expect("valid JSON"), name)
+}
+
+/// One of each kind, with texts that JSON, a page or a terminal could take for something else.
+#[test]
+fn the_changes_leave_as_json() {
+    let odd = "\"\\\n\u{0}\u{7f}\u{202e}\u{2066}<img src=x onerror=alert(1)>é\u{1f600}";
+    let long = odd.repeat(CHANGE_TEXT_MAX_CHARS);
+    let (text, name) = (json!(long).to_string(), json!(odd).to_string());
+    let content = format!("{{{name}:1,\"n\":2}}\n2\n3\n");
+    let hooks = Hooks {
+        no_watcher: true,
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.b.jsonl", &content, hooks);
+    let ids = [content.len() - 4, content.len() - 2].map(|at| at.to_string());
+    let view = tab.filter(&file, "$bytes > 0");
+    tab.counted(&view);
+    let of = |kind: &str, id: &str| json!({ "kind": kind, "container": [], "id": id });
+    let mut rename = of("rename", "0");
+    (rename["path"], rename["to"]) = (json!([odd]), json!(long));
+    let mut replace = of("replace", &ids[0]);
+    replace["text"] = json!(text);
+    let insert = json!({ "kind": "insert", "container": [], "after": null, "text": text });
+    let mut seqs = Vec::new();
+    for change in [
+        set("0", json!(["n"]), &text),
+        rename,
+        replace,
+        insert,
+        of("duplicate", &ids[0]),
+        of("delete", &ids[1]),
+    ] {
+        seqs.push(add(&mut tab, &file, change)["seq"].clone());
+    }
+    tab.count_that(&view, "the count of now", |count| {
+        count["done"] == true && count["matched"] == 4
+    });
+    for action in [
+        json!({ "op": "set", "path": format!(".{name}"), "text": text }),
+        json!({ "op": "rename", "path": format!(".{name}"), "to": long }),
+        json!({ "op": "remove", "path": "n" }),
+        json!({ "op": "delete" }),
+    ] {
+        seqs.push(add(&mut tab, &file, bulk(&view, &action))["seq"].clone());
+        tab.count_that(&view, "the count of now", |count| count["done"] == true);
+    }
+    let listed = tab.ask("change.list", json!({ "file": file["id"] }));
+    let facts = std::fs::metadata(server.path("a.b.jsonl")).expect("the file");
+    let (all, called) = exported(&server, &mut tab, &file);
+    assert!(called.contains("\"a.b.jsonl.changes.json\""), "{called}");
+    assert_eq!(
+        (&all["file"], &all["size"]),
+        (&file["path"], &json!(content.len()))
+    );
+    let time = facts.modified().expect("a time");
+    let time = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970");
+    assert_eq!(
+        all["mtime"],
+        u64::try_from(time.as_millis()).expect("it fits")
+    );
+
+    let changes = all["changes"].as_array().expect("a list");
+    let field =
+        |name: &str| -> Vec<Value> { changes.iter().map(|one| one[name].clone()).collect() };
+    assert_eq!(field("seq"), seqs);
+    let none = Value::Null;
+    let whole = json!(text);
+    assert_eq!(
+        field("after")[..6],
+        [&whole, &json!(long), &whole, &whole, &whole, &none].map(Clone::clone)
+    );
+    assert_eq!(changes[1]["before"], odd);
+    assert_eq!(changes[1]["path"], json!([odd]));
+    let action = |at: usize| changes[6 + at]["action"].clone();
+    // The path in its one form: it is that of the field.
+    assert_eq!(
+        (&action(0)["text"], &action(1)["to"]),
+        (&json!(text), &json!(long))
+    );
+    assert_eq!(action(2), json!({ "op": "remove", "path": "n" }));
+    assert_eq!(action(3), json!({ "op": "delete" }));
+    assert_eq!(
+        changes[6]["where"],
+        json!({ "mode": "filter", "text": "$bytes > 0" })
+    );
+
+    // All else is as in the list, which cuts these texts.
+    let entries = listed["changes"].as_array().expect("a list");
+    assert_eq!(entries.len(), changes.len());
+    for (one, other) in changes.iter().zip(entries) {
+        let without = |entry: &Value| {
+            let mut entry = entry.clone();
+            for name in ["before", "after", "action"] {
+                entry.as_object_mut().expect("an object").remove(name);
+            }
+            entry
+        };
+        assert_eq!(without(one), without(other));
+    }
+
+    // The file is another one: the changes do not fit it, and they leave all the same.
+    std::fs::write(server.path("a.b.jsonl"), "[]\n").expect("it is written");
+    let mut again = exported(&server, &mut tab, &file).0;
+    let mut before = all.clone();
+    for list in [&mut again, &mut before] {
+        for one in list["changes"].as_array_mut().expect("a list") {
+            // Which of them have nothing to change any more, the file has to tell.
+            one.as_object_mut().expect("an object").remove("rests");
+        }
+    }
+    assert_eq!(again, before);
+}
+
+#[test]
+fn the_list_of_a_file_without_changes() {
+    let (server, mut tab, file) = opened("a.jsonl", "1\n", hooks());
+    let (all, _) = exported(&server, &mut tab, &file);
+    assert_eq!(all["changes"], json!([]));
+    tab.ask("file.close", json!({ "file": file["id"] }));
+    let fields = json!({ "file": file["id"] });
+    assert_eq!(tab.refused("changes.export", fields), "not_open");
+}
+
 /// Of a record above the limit the preview tells that nothing becomes of it but a delete.
 #[test]
 fn a_preview_of_a_large_record() {

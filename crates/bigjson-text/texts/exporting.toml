@@ -55,6 +55,11 @@ kind = "label"
 where = "the name that a download of all records starts with"
 text = "{stem}.export.{extension}"
 
+[name_changes]
+kind = "label"
+where = "the name of a download of the pending changes of a file"
+text = "{name}.changes.json"
+
 [at_place]
 kind = "error"
 where = "bigjson export: an option whose text is refused"

@@ -1,29 +1,39 @@
 //! `bulk.preview` and `changes.export` (design spec, sections 10 and 12).
 
+use std::fs;
+use std::io::{self, BufWriter, Write};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{Container, Direction, End, Place};
 use bigjson_core::error::Error;
 use bigjson_core::limits::{BULK_PREVIEW_RECORDS, PREVIEW_RECORDS_MAX};
-use bigjson_core::overlay::changes::{Trial, Tried};
+use bigjson_core::overlay::changes::{Action, Changes, Entry, Trial, Tried, What};
 use bigjson_core::overlay::{Current, Look as How, Mark};
 use bigjson_core::pass::Filtered;
+use bigjson_core::path::PathStep;
 use bigjson_core::rows::{Row, RowOf, RowPlace, RowSearch};
+use bigjson_core::source::Identity;
 use bigjson_core::span::Span;
+use bigjson_text::exporting;
+use serde::Serialize;
 
 use super::analyze::until_replaced;
+use super::changes::shown;
 use super::filter::{Held, action_of};
 use super::message::bad_request;
 use super::query::{Gone, LOOK_INTERVAL, Time, known, place_of};
 use super::requests::Context;
 use super::tab::Holder;
 use crate::failure::Failure;
-use crate::files::pending::refused;
-use crate::files::{Files, Moment, View, lock};
+use crate::files::pending::{PendingNow, refused};
+use crate::files::{File, Files, Moment, View, lock};
 use crate::protocol::{
-    BulkAction, BulkPreview, BulkPreviewAnswer, BulkSample, ChangesExport, RecordId,
+    BulkAction, BulkPreview, BulkPreviewAnswer, BulkSample, ChangeEntry, ChangeSummary,
+    ChangesExport, ChangesExportAnswer, RecordId,
 };
 use crate::server::work::{Kind, Typed, Work};
 
@@ -233,7 +243,313 @@ impl Look {
     }
 }
 
-/// `changes.export`.
-pub(super) async fn export(_context: &Context, _request: ChangesExport) -> Result<(), Failure> {
-    Err(Failure::not_yet())
+// ------------------------------------------------------------------ changes.export
+
+/// So many changes are asked at once whether they rest. Between two of these the export can be
+/// stopped.
+const ASKED_AT_ONCE: usize = 1_000;
+
+/// `changes.export`: the list of changes as a file. It is offered when the file was changed on
+/// the disk and the changes do not fit it any more, so it reads the file for nothing but what
+/// rests, and goes on when the file is closed.
+pub(super) async fn export(context: &Context, request: ChangesExport) -> Result<(), Failure> {
+    let app = Arc::clone(&context.app);
+    let file = app.files.get(request.file)?;
+    // It writes as fast as the disk allows, as an export of records.
+    let place = Work::place(&app.work.exports).await;
+    let own = file.turn_of_steps().await;
+    let cancel = context.call.cancel.clone();
+    let work = context.app.work.clone();
+    let written = work.run_at(place, move || {
+        let read = |changes: &Changes, now: &PendingNow| (changes.copy(), now.first_rev);
+        let (changes, first) = app.files.read_changes(request.file, read)?;
+        drop(own);
+        let about = About::of(&file);
+        let path = app.downloads.place()?;
+        let written = write_new(&path, |out| {
+            write_changes(out, &about, (&changes, first), &cancel)
+        });
+        if let Err(error) = written {
+            // Nobody will fetch it.
+            let _ = fs::remove_file(&path);
+            return Err(Failure::of_download(error));
+        }
+        let name = exporting::name_changes(file.name());
+        app.downloads.offer(path, name.into())
+    });
+    let download = written.await??;
+    context.answer(&ChangesExportAnswer { download });
+    Ok(())
+}
+
+/// The file to which the changes belong: as it was when they were made.
+#[derive(Serialize)]
+struct About {
+    file: String,
+    size: u64,
+    /// In milliseconds since 1970, UTC.
+    mtime: i64,
+}
+
+impl About {
+    fn of(file: &File) -> Self {
+        let Identity { size, modified, .. } = file.identity();
+        let mtime = match modified.duration_since(UNIX_EPOCH) {
+            Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
+            Err(before) => {
+                i64::try_from(before.duration().as_millis()).map_or(i64::MIN, |time| -time)
+            }
+        };
+        Self {
+            file: file.info().path,
+            size,
+            mtime,
+        }
+    }
+}
+
+/// Makes a file for a download.
+fn write_new(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> Result<(), WriteError>,
+) -> Result<(), Error> {
+    let failed = |reason: io::Error| match reason.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Error::NoSpace {
+            path: path.to_owned(),
+        },
+        _ => Error::Write {
+            path: path.to_owned(),
+            reason,
+        },
+    };
+    let file = fs::File::create_new(path).map_err(failed)?;
+    let mut out = BufWriter::new(file);
+    let written = write(&mut out).and_then(|()| Ok(out.flush()?));
+    written.map_err(|error| match error {
+        WriteError::Disk(reason) => failed(reason),
+        WriteError::Stopped(error) => error,
+    })
+}
+
+enum WriteError {
+    Disk(io::Error),
+    Stopped(Error),
+}
+
+impl From<io::Error> for WriteError {
+    fn from(error: io::Error) -> Self {
+        Self::Disk(error)
+    }
+}
+
+/// One change on each line, and nothing of them in memory but the one that is written.
+fn write_changes(
+    out: &mut dyn Write,
+    about: &About,
+    (changes, first): (&Changes, u64),
+    cancel: &Cancel,
+) -> Result<(), WriteError> {
+    let head = serde_json::to_string(about).map_err(io::Error::from)?;
+    // Behind the last field, in the same object.
+    let head = head.strip_suffix('}').unwrap_or(&head);
+    write!(out, "{head},\"changes\":[")?;
+    let mut entries = changes.list();
+    let mut lead = "\n";
+    loop {
+        let some: Vec<Entry<'_>> = entries.by_ref().take(ASKED_AT_ONCE).collect();
+        if some.is_empty() {
+            break;
+        }
+        let numbers: Vec<u64> = some.iter().map(|entry| entry.seq).collect();
+        let resting = changes.resting(&numbers, cancel);
+        let resting = resting.map_err(WriteError::Stopped)?;
+        for entry in &some {
+            if cancel.is_cancelled() {
+                return Err(WriteError::Stopped(Error::Cancelled));
+            }
+            let mut change = whole(entry, first);
+            change.rests = resting.contains(&entry.seq);
+            out.write_all(lead.as_bytes())?;
+            serde_json::to_writer(&mut *out, &change).map_err(io::Error::from)?;
+            lead = ",\n";
+        }
+    }
+    out.write_all(b"\n]}\n")?;
+    Ok(())
+}
+
+/// A change as in the list, with all of its texts. Only of the text before it nothing more is
+/// kept than the list shows.
+fn whole(entry: &Entry<'_>, first: u64) -> ChangeEntry {
+    let mut shown = shown(entry, first);
+    let text = || String::from_utf8_lossy(entry.text).into_owned();
+    match (&mut shown.what, &entry.what) {
+        (
+            ChangeSummary::Set { after, .. }
+            | ChangeSummary::Replace { after, .. }
+            | ChangeSummary::Insert { after, .. }
+            | ChangeSummary::Duplicate { after, .. },
+            _,
+        ) => *after = text(),
+        (ChangeSummary::Rename { before, after, .. }, What::Rename { path, .. }) => {
+            *after = text();
+            // The way to a member ends with the name that it had.
+            if let Some(PathStep::Key(name)) = path.last() {
+                before.clone_from(name);
+            }
+        }
+        (
+            ChangeSummary::Bulk { action, scope, .. },
+            What::Bulk {
+                action: own, label, ..
+            },
+        ) => {
+            *action = whole_action(own);
+            // It was written by `bulk_step`.
+            if let Ok(all) = serde_json::from_str(label) {
+                *scope = all;
+            }
+        }
+        _ => {}
+    }
+    shown
+}
+
+fn whole_action(action: &Action) -> BulkAction {
+    match action {
+        Action::Set { path, text } => BulkAction::Set {
+            path: path.to_string(),
+            text: text.clone(),
+        },
+        Action::Remove { path } => BulkAction::Remove {
+            path: path.to_string(),
+        },
+        Action::Rename { path, to } => BulkAction::Rename {
+            path: path.to_string(),
+            to: to.clone(),
+        },
+        Action::Delete => BulkAction::Delete {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bigjson_core::jsonl::Lines;
+    use bigjson_core::kind::FileKind;
+    use bigjson_core::overlay::changes::{NewChange, Place as At, Step};
+    use bigjson_core::path::ContainerPath;
+    use bigjson_core::record::RecordId as CoreId;
+    use serde_json::Value;
+
+    use super::*;
+
+    /// More than are asked at once whether they rest, by far.
+    const COUNT: u64 = 10_000;
+
+    fn about() -> About {
+        About {
+            file: "/a}\"\u{202e}.jsonl".to_owned(),
+            size: 2,
+            mtime: -5,
+        }
+    }
+
+    /// Each of a record of its own.
+    fn many() -> Changes {
+        let file = b"1\n".repeat(COUNT as usize);
+        let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+        container.index(&Cancel::new()).expect("it reads");
+        let mut changes = Changes::new(Arc::clone(&container), FileKind::Jsonl);
+        for n in 0..COUNT {
+            let step = Step::Add {
+                at: At {
+                    path: ContainerPath::File,
+                    container: Arc::clone(&container),
+                },
+                record: Some(CoreId::File(2 * n)),
+                change: NewChange::Replace {
+                    text: format!("[{n},\"{}\"]", "x".repeat(500)),
+                },
+            };
+            let prepared = changes.prepare(step, &Cancel::new()).expect("it is right");
+            changes.apply(prepared);
+        }
+        changes
+    }
+
+    /// Counts the bytes, and how many come at once at most.
+    #[derive(Default)]
+    struct Counts {
+        bytes: Vec<u8>,
+        most: usize,
+        stops: Option<(usize, Cancel)>,
+    }
+
+    impl Write for Counts {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.most = self.most.max(bytes.len());
+            self.bytes.extend(bytes);
+            if let Some((most, cancel)) = &self.stops
+                && self.bytes.len() > *most
+            {
+                cancel.cancel();
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn many_changes_leave_one_by_one() {
+        let changes = many();
+        let mut out = Counts::default();
+        let written = write_changes(&mut out, &about(), (&changes, 7), &Cancel::new());
+        assert!(written.is_ok());
+        // Never the text of a second one.
+        assert!(out.most < 600, "{}", out.most);
+        let all: Value = serde_json::from_slice(&out.bytes).expect("valid JSON");
+        assert_eq!(all["file"], about().file);
+        assert_eq!((&all["size"], &all["mtime"]), (&2.into(), &(-5).into()));
+        let list = all["changes"].as_array().expect("a list");
+        let seqs = list
+            .iter()
+            .map(|one| one["seq"].as_u64().expect("a number"));
+        assert!(seqs.eq((1..=COUNT).map(|n| n + 7)));
+        let text = list[COUNT as usize - 1]["after"].as_str().expect("a text");
+        assert_eq!(text, format!("[{},\"{}\"]", COUNT - 1, "x".repeat(500)));
+
+        // It hears between two of them that it is stopped.
+        let cancel = Cancel::new();
+        let mut out = Counts {
+            stops: Some((10_000, cancel.clone())),
+            ..Counts::default()
+        };
+        let stopped = write_changes(&mut out, &about(), (&changes, 7), &cancel);
+        assert!(matches!(
+            stopped,
+            Err(WriteError::Stopped(Error::Cancelled))
+        ));
+        assert!(out.bytes.len() < 12_000, "{}", out.bytes.len());
+    }
+
+    #[test]
+    fn a_full_disk_is_told_in_words() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        for (kind, code) in [
+            (io::ErrorKind::StorageFull, "no_space"),
+            (io::ErrorKind::QuotaExceeded, "no_space"),
+            (io::ErrorKind::BrokenPipe, "write_failed"),
+        ] {
+            let path = folder.path().join(format!("{kind:?}"));
+            let written = write_new(&path, |_| Err(WriteError::Disk(kind.into())));
+            let failure = Failure::of_download(written.expect_err("it fails"));
+            assert_eq!(serde_json::to_value(failure.code).expect("a code"), code);
+            // The path is ours.
+            let name = path.to_string_lossy();
+            assert!(!failure.message.contains(&*name), "{failure}");
+        }
+    }
 }

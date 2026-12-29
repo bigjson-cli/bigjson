@@ -46,6 +46,9 @@ export const leftLarge = (count: number): Text => count === 1 ? made(`${formatCo
 /** part: {count:number} that is too large or took too much work: it is record {first:number} | {count:number} that are too large or took too much work: the first is record {first:number} */
 export const leftLargeFrom = (count: number, first: number): Text => count === 1 ? made(`${formatCount(count)} that is too large or took too much work: it is record ${formatCount(first)}`) : made(`${formatCount(count)} that are too large or took too much work: the first is record ${formatCount(first)}`);
 
+/** label: {name}.changes.json */
+export const nameChanges = (name: string): Text => made(`${name}.changes.json`);
+
 /** label: {stem}.export.{extension} */
 export const nameExport = (extension: string, stem: string): Text => made(`${stem}.export.${extension}`);
 

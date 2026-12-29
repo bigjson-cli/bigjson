@@ -50,6 +50,9 @@ pub fn left_large(count: u64) -> Text { let is_one = count == 1; let count = for
 /// part: {count:number} that is too large or took too much work: it is record {first:number} | {count:number} that are too large or took too much work: the first is record {first:number}
 pub fn left_large_from(count: u64, first: u64) -> Text { let is_one = count == 1; let count = format::number(count); let first = format::number(first); if is_one { Text::made(format!("{count} that is too large or took too much work: it is record {first}")) } else { Text::made(format!("{count} that are too large or took too much work: the first is record {first}")) } }
 
+/// label: {name}.changes.json
+pub fn name_changes(name: impl Display) -> Text { Text::made(format!("{name}.changes.json")) }
+
 /// label: {stem}.export.{extension}
 pub fn name_export(extension: impl Display, stem: impl Display) -> Text { Text::made(format!("{stem}.export.{extension}")) }
 

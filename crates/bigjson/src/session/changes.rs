@@ -374,7 +374,7 @@ fn first_and_all_that_fit<T: Serialize>(
 }
 
 /// `first`: see [`PendingNow::first_rev`].
-fn shown(entry: &Entry<'_>, first: u64) -> ChangeEntry {
+pub(super) fn shown(entry: &Entry<'_>, first: u64) -> ChangeEntry {
     let container = shown_container(entry.container);
     // Only a bulk change has none.
     let id = RecordId(entry.record.map(|id| id.to_string()).unwrap_or_default());
