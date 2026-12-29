@@ -44,7 +44,7 @@ pub enum Conditions {
 /// The eight records: valid, broken, empty, not UTF-8, too large.
 const RECORDS: [Subject<'static>; 8] = [
     record(
-        br#"{"a":1,"b":"x","c":[1,2,3],"level":"error","msg":"timeout out","items":[{"price":2,"qty":3}],"when":"2026-12-15T08:00:00Z","p":"{\\"a\\":[1,{\\"b\\":2}]}"}"#,
+        br#"{"a":1,"b":"x","c":[1,2,3],"level":"error","msg":"timeout out","items":[{"price":2,"qty":3}],"when":"2026-12-15T08:00:00Z","p":"{\"a\":[1,{\"b\":2}]}"}"#,
         Some(1),
         None,
     ),
