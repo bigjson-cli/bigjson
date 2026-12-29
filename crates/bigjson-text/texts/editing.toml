@@ -97,6 +97,16 @@ kind = "notification"
 where = "after a save or a reload, when nobody knows where the edited record is now"
 text = "The file was saved or read again, and your text for a record is lost"
 
+[draft_gone]
+kind = "notification"
+where = "the record of an open editor or field was deleted or taken back, most often in another tab"
+text = "The record that you were editing is gone, and your text for it is lost"
+
+[draft_left]
+kind = "notification"
+where = "another list was opened while a field was open"
+text = "Another list was opened, and your text for a record is lost"
+
 [records_not_open]
 kind = "error"
 code = "not_open"

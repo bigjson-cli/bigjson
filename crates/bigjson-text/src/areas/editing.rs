@@ -32,6 +32,12 @@ pub fn discard_all_and_switch(file: impl Display, others: u64) -> Text { let is_
 /// question: {file} has pending changes. Discard them and switch?
 pub fn discard_and_switch(file: impl Display) -> Text { Text::made(format!("{file} has pending changes. Discard them and switch?")) }
 
+/// notification: The record that you were editing is gone, and your text for it is lost
+pub static DRAFT_GONE: Text = Text::fixed("The record that you were editing is gone, and your text for it is lost");
+
+/// notification: Another list was opened, and your text for a record is lost
+pub static DRAFT_LEFT: Text = Text::fixed("Another list was opened, and your text for a record is lost");
+
 /// notification: The file was saved or read again, and your text for a record is lost
 pub static DRAFT_LOST: Text = Text::fixed("The file was saved or read again, and your text for a record is lost");
 

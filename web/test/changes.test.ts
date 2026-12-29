@@ -1570,7 +1570,7 @@ describe('the record of the editor goes away', () => {
     answers['record.get'] = () => failure('bad_id');
     updated(5, 0, null);
     await until(() => one.place.editor === null, 'the end of the draft');
-    expect(notices).toEqual([editing.draftLost]);
+    expect(notices).toEqual([editing.draftGone]);
   });
   it('the one before a new one goes, and that finds another place', async () => {
     const page = await show();
@@ -1605,11 +1605,27 @@ describe('the record of the editor goes away', () => {
     expect(one.place.windows?.isOutdated).toBe(true);
     changes.openEditor('0', 'typed', false);
     await until(() => one.place.editor === null, 'the end of the draft');
-    expect(notices).toEqual([editing.draftLost]);
+    expect(notices).toEqual([editing.draftGone]);
     // The same for one that is not among the rows any more.
     delete answers['view.window'];
     changes.openEditor('0+9', 'typed', false);
     await until(() => one.place.editor === null, 'the end of the second draft');
+  });
+  it('another editor is opened while a place for a new record is looked for', async () => {
+    const page = await show();
+    const { changes, one, answers, updated, backend, notices } = page;
+    const at = (number: number) => idAt(page, number);
+    changes.openEditor(at(5), 'typed', true);
+    answers['record.get'] = ({ record }: RequestMessage & { record?: RecordId }) =>
+      record === at(5) ? failure('bad_id') : ('hold' as never);
+    updated(4, 2, [at(5)]);
+    const asked = () => backend.requests('record.get').find(({ record }) => record === at(4));
+    await until(() => asked() !== undefined, 'the question for the one above');
+    changes.openEditor(at(9), 'other', false);
+    backend.push({ re: asked()?.id, rev: 4, text: '{}', bytes: 2, valid: true });
+    await settle();
+    expect(one.place.editor).toEqual({ id: at(9), isNew: false, text: 'other' });
+    expect(notices).toEqual([]);
   });
   it('another editor is open by then, or it cannot be read', async () => {
     const { one, changes, answers, updated, backend, notices } = await open(false);
@@ -1969,7 +1985,7 @@ describe('a lost connection', () => {
       // It is asked for in the same turn as the answer is read, or not at all.
       expect(backend.count('record.get') - before).toBe(text === null ? 1 : 0);
       expect(one.place.editor?.text ?? null).toBe(text);
-      expect(notices).toEqual(text === null ? [editing.draftLost] : []);
+      expect(notices).toEqual(text === null ? [editing.draftGone] : []);
     },
     20_000,
   );

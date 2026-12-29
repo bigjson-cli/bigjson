@@ -19,6 +19,7 @@ import type {
   SaveProgress,
   ValuePath,
 } from './protocol/index.ts';
+import type { Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import type { Fields, Op } from './transport.ts';
 
@@ -196,7 +197,7 @@ export class Changes {
       return;
     }
     if (editor.isNew && isAll) this.#moveEditor(place, null);
-    else this.dropEditor(file);
+    else this.dropEditor(file, editing.draftGone);
   }
 
   #moveEditor(place: TabPlace, id: RecordId | null): void {
@@ -727,11 +728,11 @@ export class Changes {
     this.#host.changed(place.file);
   }
 
-  /** The file was read again: nobody knows whether its ids lead to the same records. */
-  dropEditor(file: TabFile): void {
+  /** Most often the file was read again: nobody knows whether its ids lead to the same records. */
+  dropEditor(file: TabFile, reason: Text = editing.draftLost): void {
     if (this.#edited?.file !== file || !this.#edited.editor) return;
     this.closeEditor();
-    this.#host.tell(editing.draftLost);
+    this.#host.tell(reason);
   }
 
   /**

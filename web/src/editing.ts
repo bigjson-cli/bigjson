@@ -223,7 +223,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       await own.asking;
     }
     if (!isOpen()) {
-      lose(own, editing.draftLost);
+      lose(own, reasonOf(own));
       return false;
     }
     const change = { kind: 'set' as const, container: place.path, id: line.id, path, text };
@@ -319,11 +319,20 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   const isMoved = ({ place, folds, windows, isCut }: Field): boolean =>
     session.place?.folds !== folds || (place.windows !== windows && !isCut);
 
+  /** Why its text is lost when its record is not there. */
+  function reasonOf(own: Field): Text {
+    if (!isMoved(own)) return editing.draftGone;
+    const { place, folds, windows, isCut } = own;
+    // Its own place is as it was, so the user has gone from it.
+    const isLeft = place.folds === folds && (place.windows === windows || isCut);
+    return isLeft ? editing.draftLeft : editing.draftLost;
+  }
+
   function check(): void {
     const own = field;
     if (!own) return;
     if (isMoved(own)) {
-      lose(own, editing.draftLost);
+      lose(own, reasonOf(own));
       return;
     }
     const { windows } = own.place;
@@ -331,7 +340,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     if (windows !== own.windows) Object.assign(own, { windows, isCut: false, asked: UNKNOWN });
     const record = windows.record(own.line.id);
     if (record?.state === 'deleted') {
-      lose(own, editing.draftLost);
+      lose(own, editing.draftGone);
     } else if (!record || record.cut) {
       // It can be scrolled far away, or be a new one that was taken back; or it is not here whole.
       if (own.asked !== windows.rev) own.asking = askFor(own, windows.rev);
@@ -361,7 +370,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     const asking = isKnown(own.path.length > 0 ? { path: own.path } : {}).then(async (isStill) => {
       if (!isStill && !own.isGone) {
         const hasRecord = own.path.length > 0 && (await isKnown({}));
-        lose(own, hasRecord ? editing.valueGone : editing.draftLost);
+        lose(own, hasRecord ? editing.valueGone : reasonOf(own));
       }
       if (own.asking === asking) own.asking = null;
     });
@@ -418,11 +427,12 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       return;
     }
     const { place } = session;
-    const folds = place?.folds;
+    const windows = place?.windows;
     const before = document.activeElement;
     const text = await wholeText(line, path);
-    // The user can have gone elsewhere meanwhile, or begun something else.
-    const isHere = session.place === place && place?.folds === folds && wanted === own;
+    // The user can have gone elsewhere meanwhile, or begun something else. After a save or a reload
+    // there is another view, and the id can be that of another record.
+    const isHere = session.place === place && place?.windows === windows && wanted === own;
     if (text === null || !isHere || document.activeElement !== before) return;
     if (changes.mayEdit(line.id)) open(line, path, text);
   }
