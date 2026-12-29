@@ -54,7 +54,6 @@ impl<'c> Watch<'c> {
     /// As [`new`](Self::new), and after so many units it says "stop" for good, as if
     /// the signal were set. Work that has more units than are left is not begun. A text
     /// counts with its whole length here.
-    #[allow(dead_code, reason = "queries need it")]
     pub(crate) fn limited(cancel: &'c Cancel, units: u64) -> Self {
         let watch = Self {
             counted_max: usize::MAX,
@@ -66,7 +65,6 @@ impl<'c> Watch<'c> {
 
     /// Whether the units are used up: whether it has said "stop" because of them. Tells
     /// a limit from a signal.
-    #[allow(dead_code, reason = "queries need it")]
     pub(crate) fn is_spent(&self) -> bool {
         self.is_spent.get()
     }

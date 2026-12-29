@@ -146,6 +146,7 @@ impl Inner {
     }
 
     /// What it reads of the value that it looks at. Empty when that is the record.
+    #[cfg(test)]
     pub(crate) fn value_paths(&self) -> &[Vec<PathStep>] {
         let value = self.program.value.as_ref();
         value.map_or(&[], |scope| &scope.paths)
@@ -195,15 +196,12 @@ pub(crate) struct Value<'a> {
     pub(crate) value: &'a Val<'a>,
     /// Its position in the list, from 0, for a method.
     pub(crate) position: Option<u64>,
-    /// What each of the [`value_paths`](Inner::value_paths) leads to, if the caller knows
-    /// it. Otherwise they are looked for in the value.
-    pub(crate) found: Option<&'a [Val<'a>]>,
 }
 
 impl<'t> Asked<'_, 't> {
     /// Whether the condition is true for the record that it looks at.
     pub(crate) fn keeps_record(&self) -> bool {
-        self.0.is_true::<Core>(None, None)
+        self.0.is_true::<Core>(None)
     }
 
     /// Whether the condition is true for a value.
@@ -211,8 +209,7 @@ impl<'t> Asked<'_, 't> {
     where
         't: 'a,
     {
-        let place = (value.value, value.position);
-        self.0.is_true::<Core>(Some(place), value.found)
+        self.0.is_true::<Core>(Some((value.value, value.position)))
     }
 }
 
@@ -226,8 +223,8 @@ pub(crate) fn follow<'a>(value: Val<'a>, steps: &[PathStep], watch: &'a Watch<'a
 mod tests {
     use super::*;
     use crate::cancel::Cancel;
+    use crate::cond::Content;
     use crate::cond::pattern::Pattern;
-    use crate::cond::{Content, read as read_value};
     use crate::kind::ValueKind;
 
     fn cut_at(text: &str, from: usize) -> Piece {
@@ -277,23 +274,7 @@ mod tests {
         let Some(value) = value else {
             return asked.keeps_record();
         };
-        let answer = asked.keeps(Value {
-            value,
-            position,
-            found: None,
-        });
-        // The same when the caller has looked into the value.
-        let parts = inner.value_paths().iter();
-        let parts: Vec<_> = parts
-            .map(|steps| follow(value.clone(), steps, &watch))
-            .collect();
-        let known = asked.keeps(Value {
-            value,
-            position,
-            found: Some(&parts),
-        });
-        assert_eq!(answer, known, "{text}");
-        answer
+        asked.keeps(Value { value, position })
     }
 
     #[test]
@@ -494,7 +475,6 @@ mod tests {
         let value = Value {
             value: &item,
             position: Some(0),
-            found: None,
         };
         for (units, is_spent) in [(1_000, true), (1_000_000, false)] {
             let watch = Watch::limited(&cancel, units);
@@ -507,10 +487,7 @@ mod tests {
             Val::Json(ValueKind::Number, b"1")
         ));
         assert!(matches!(
-            read_value(
-                follow(json("\"ab\""), &[PathStep::Position(0)], &watch),
-                &watch
-            ),
+            follow(json("\"ab\""), &[PathStep::Position(0)], &watch).read::<Core>(&watch),
             Val::Missing
         ));
     }

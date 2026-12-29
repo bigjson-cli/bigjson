@@ -27,7 +27,6 @@ pub(crate) enum Shape<'a> {
     Records(&'a Profile),
     /// Each field with its path from the value on, those that belong together behind each
     /// other.
-    #[allow(dead_code, reason = "conditions inside of queries need it")]
     Fields {
         fields: Vec<(Cow<'a, [FieldStep]>, About<'a>)>,
         /// Whether the shares are exact: [`Profile::whole`].
@@ -41,7 +40,6 @@ pub(crate) enum About<'a> {
     /// What the profile has: its types, its share and its values.
     Field(&'a Field),
     /// Only a note for the offer, such as "obj". It may be empty.
-    #[allow(dead_code, reason = "conditions inside of queries need it")]
     Detail(&'a str),
 }
 

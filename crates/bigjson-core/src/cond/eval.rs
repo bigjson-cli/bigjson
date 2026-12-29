@@ -164,12 +164,10 @@ pub(super) struct Surrounding<'r, 't, P> {
 
 impl<'t, P> Surrounding<'_, 't, P> {
     /// Whether the condition is true. `value` is what its `.` is, and its place in a list.
-    /// `None`: it is the record. `found` has one value for each path of [`Program::value`],
-    /// when the caller knows them.
+    /// `None`: it is the record.
     pub(super) fn is_true<'a, O: Outside<Picker = P>>(
         &self,
         value: Option<(&'a Val<'a>, Option<u64>)>,
-        found: Option<&'a [Val<'a>]>,
     ) -> bool
     where
         't: 'a,
@@ -199,10 +197,7 @@ impl<'t, P> Surrounding<'_, 't, P> {
         let mut picked = Vec::new();
         let start = Start {
             paths: &scope.paths,
-            found: match found {
-                Some(found) => Found::Values(found),
-                None => pick_in::<O>(scope, value, &mut picked, self.watch),
-            },
+            found: pick_in::<O>(scope, value, &mut picked, self.watch),
             item: Some(Item {
                 value,
                 index,

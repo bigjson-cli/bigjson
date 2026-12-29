@@ -84,20 +84,6 @@ fn fields_of(step: &Step) -> Option<Vec<Field<'_>>> {
     }
 }
 
-/// The columns that the body of a function gives when it is a fixed object, which has at
-/// least one. Only the first ones when there are more than a table can have. For the list of
-/// a `flatMap` see [`shape_of_items`].
-#[allow(dead_code, reason = "the completion needs it")]
-pub(super) fn shape(node: &Node) -> Option<Vec<TableColumn>> {
-    members(node).map(|fields| first_columns(&fields))
-}
-
-/// The same for a fixed list: the columns that each of its items has.
-#[allow(dead_code, reason = "the completion needs it")]
-pub(super) fn shape_of_items(node: &Node) -> Option<Vec<TableColumn>> {
-    members_of_items(node).map(|fields| first_columns(&fields))
-}
-
 /// What the columns of a table have taken of its limits.
 #[derive(Default)]
 struct Room {
@@ -120,18 +106,6 @@ impl Room {
         }
         Ok(())
     }
-}
-
-fn first_columns(fields: &[Field<'_>]) -> Vec<TableColumn> {
-    let mut room = Room::default();
-    let mut columns = Vec::new();
-    // The error only ends the walk.
-    let _ = walk(fields, &mut Vec::new(), &mut |path| {
-        room.take(path)?;
-        columns.push(TableColumn::new(path));
-        Ok::<_, Text>(())
-    });
-    columns
 }
 
 /// The members that all items of a fixed list have.
@@ -481,11 +455,6 @@ mod tests {
             let error = query.columns().expect_err("it is refused");
             assert_eq!(error.message, queries::COLUMN_NAMES_TOO_LONG.clone());
             assert_eq!(error.span.map(|span| (span.start, span.end)), Some(place));
-            let body = &query.tree.steps[0].function().expect("a function").body;
-            let columns = shape(body).or_else(|| shape_of_items(body));
-            let columns = columns.expect("it is a fixed object or list");
-            // As many as fit: each name has 190 times 901 bytes and its own two.
-            assert_eq!(columns.len(), 24);
         }
     }
 

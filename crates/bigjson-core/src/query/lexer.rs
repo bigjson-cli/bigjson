@@ -40,7 +40,6 @@ pub(super) enum Lexical {
     /// token.
     Characters {
         text: String,
-        #[allow(dead_code, reason = "the completion needs it")]
         opens: bool,
         closes: bool,
     },
@@ -86,7 +85,6 @@ pub(super) struct Bad {
     /// Its place can be a part of the piece: an escape in a text.
     pub(super) mistake: Mistake,
     /// Whether it is never closed. It goes on to the end of the text then.
-    #[allow(dead_code, reason = "the completion needs it")]
     pub(super) is_open: bool,
     /// Whether it stands for a value, so that a `/` behind it divides.
     is_value: bool,

@@ -19,11 +19,6 @@
 //! `length` is a [`LinkKind::Member`] with the name `length`: what it means is decided when
 //! the value is there. `r[-1]` is an [`LinkKind::At`] with a [`Expr::Negative`].
 
-#![allow(
-    dead_code,
-    reason = "reading, running and analysing need different parts"
-)]
-
 use crate::cond::inside::Inner;
 use crate::cond::{Arithmetic, Kind, MetaField, Number, Pattern};
 use crate::path::PathStep;
@@ -66,6 +61,7 @@ pub(super) struct Function {
 pub(super) struct Node {
     pub(super) expr: Expr,
     pub(super) start: usize,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests ask for it"))]
     pub(super) end: usize,
 }
 pub(super) enum Expr {
@@ -105,6 +101,7 @@ pub(super) struct Link {
     pub(super) kind: LinkKind,
     /// From its `.`, `?.` or `[`.
     pub(super) start: usize,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests ask for it"))]
     pub(super) end: usize,
 }
 pub(super) enum LinkKind {

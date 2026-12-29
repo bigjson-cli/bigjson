@@ -33,7 +33,6 @@ impl<'a> Run<'_, 'a> {
                 Some(value) => asked.keeps(inside::Value {
                     value: &looked_at(value, &mut json, self.work)?,
                     position: None,
-                    found: None,
                 }),
             };
             // It says anything when there is no work left.
@@ -70,7 +69,6 @@ impl<'a> Run<'_, 'a> {
                 let is_true = asked.keeps(inside::Value {
                     value: &looked_at(item, &mut json, work)?,
                     position: Some(at as u64),
-                    found: None,
                 });
                 work.check()?;
                 match keep {
