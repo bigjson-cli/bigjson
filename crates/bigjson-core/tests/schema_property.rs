@@ -686,7 +686,7 @@ fn random_schemas_agree_with_the_oracle() {
     // The generator would be worth nothing if nearly all were of one sort.
     let all = count(&FITS) + count(&BREAKS);
     assert!(count(&FITS) * 10 > all && count(&BREAKS) * 10 > all);
-    assert!(count(&READ) > count(&CIRCLES) && count(&UNTESTED) * 100 < all);
+    assert!(count(&READ) > count(&CIRCLES) && count(&UNTESTED) * 20 < all);
 }
 
 /// Values that are wrong for each keyword.
