@@ -39,3 +39,9 @@ it('the build has the fonts and their licences', async () => {
     [built('poppins-400', 'woff2'), built('poppins-600', 'woff2')].sort(),
   );
 }, 60_000);
+
+it('both tokens name their font first', async () => {
+  const css = await readFile(join(web, 'src/styles/tokens.css'), 'utf8');
+  expect(css).toMatch(/--font-ui: Poppins,/);
+  expect(css).toMatch(/--font-text: Lora,/);
+});
