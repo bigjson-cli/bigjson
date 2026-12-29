@@ -93,6 +93,13 @@ records.number_unknown
 records.numbered
 records.only_container
 records.part_gone
+records.reading_file
+records.scroll_tip
+records.search_on
+records.search_stopped
+records.search_stopped_checked
+records.searching
+records.searching_checked
 records.unnumbered
 sessions.open_elsewhere
 sidebar.first_entries

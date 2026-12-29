@@ -50,3 +50,56 @@ text = "Only an array or an object can be opened on its own."
 [number_unknown]
 kind = "error"
 text = "This can be opened as soon as the number of the record is known."
+
+# The view of the records, `dataview.ts`.
+
+[search_on]
+kind = "action"
+where = "after a search that was stopped"
+text = "Search on"
+
+[searching_checked]
+kind = "status"
+where = "a note over the records"
+text = "searching… {count:number} records checked"
+
+[reading_file]
+kind = "status"
+where = "a note over the records"
+text = "reading the file…"
+
+[searching]
+kind = "status"
+text = "searching…"
+
+[search_stopped]
+kind = "status"
+text = "search stopped"
+
+[search_stopped_checked]
+kind = "status"
+text = "search stopped · {count:number} records checked"
+
+[scroll_tip]
+kind = "hint"
+where = "beside the thumb of the scrollbar while it is dragged"
+text = "record {number} · {share}"
+
+[filter_failed]
+kind = "error"
+where = "in place of the records"
+text = "Something went wrong while filtering"
+
+[no_match]
+kind = "empty"
+text = "No record matches the filter"
+
+[no_records_left]
+kind = "empty"
+where = "in the place of the records of a stage"
+text = "No records are left at this stage"
+
+[back_to]
+kind = "action"
+where = "before the name of the stage above"
+text = "Back to "

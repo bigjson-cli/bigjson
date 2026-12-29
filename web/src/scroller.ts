@@ -13,8 +13,7 @@
 //
 // Records come from the server, so a neighbour may be `pending`. The frame then
 // draws what it has, and `changed` tells when to go on.
-import { h } from './dom.ts';
-import { say } from './doors.ts';
+import { h, say } from './doors.ts';
 import type { Anchor, LineRef } from './files.ts';
 import { ROOT, tokensOf } from './jsontext.ts';
 import { findLine, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
@@ -68,7 +67,7 @@ export interface Source {
   /** Tells what is on screen. */
   look(top: RecordId, bottom: RecordId, dir: Direction): void;
   /** What to say while records are waited for. */
-  readonly note: string;
+  readonly note: Text | '';
   /** Records that are missing are not read from the file yet, so it can take a while. */
   readonly isPartly: boolean;
   /** How many characters the numbers of these records need, at least. */
@@ -84,7 +83,7 @@ export interface ScrollerEvents {
   drag(fraction: number): void;
   release(): void;
   /** The text beside the thumb. */
-  tip(fraction: number): string;
+  tip(fraction: number): Text;
   /** The rows are out of date, or something stands over them: nothing is said of them. */
   isOff(): boolean;
 }
@@ -545,6 +544,7 @@ export class Scroller {
   #wheeled(event: WheelEvent): void {
     if (event.ctrlKey || !event.deltaY) return; // zooming with two fingers, a sideways swipe
     const target = event.target as Element;
+    // not a text: a selector of elements
     if (target.closest('textarea, .popover')) return; // these scroll on their own
     event.preventDefault();
     const unit = event.deltaMode === 1 ? LINE : event.deltaMode === 2 ? this.#height : 1;
@@ -938,7 +938,7 @@ export class Scroller {
   }
 
   #note(element: HTMLElement, isShown: boolean): void {
-    element.textContent = isShown && this.#source ? this.#source.note : '';
+    say(element, isShown && this.#source ? this.#source.note : '');
     element.hidden = element.textContent === '';
   }
 

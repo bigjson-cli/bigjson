@@ -7,11 +7,23 @@ import { made, type Text } from '../text.ts';
 /** label: record ≈{number:number} */
 export const about = (number: number): Text => made(`record ≈${formatCount(number)}`);
 
+/** action: Back to  */
+export const backTo: Text = /* @__PURE__ */ made(`Back to `);
+
 /** error: The browser did not allow copying */
 export const copyRefused: Text = /* @__PURE__ */ made(`The browser did not allow copying`);
 
+/** error: Something went wrong while filtering */
+export const filterFailed: Text = /* @__PURE__ */ made(`Something went wrong while filtering`);
+
 /** error: No file is open. */
 export const noFileOpen: Text = /* @__PURE__ */ made(`No file is open.`);
+
+/** empty: No record matches the filter */
+export const noMatch: Text = /* @__PURE__ */ made(`No record matches the filter`);
+
+/** empty: No records are left at this stage */
+export const noRecordsLeft: Text = /* @__PURE__ */ made(`No records are left at this stage`);
 
 /** error: These records are not open. */
 export const notOpen: Text = /* @__PURE__ */ made(`These records are not open.`);
@@ -30,6 +42,27 @@ export const onlyContainer: Text = /* @__PURE__ */ made(`Only an array or an obj
 
 /** error: This part of the file is gone. */
 export const partGone: Text = /* @__PURE__ */ made(`This part of the file is gone.`);
+
+/** status: reading the file… */
+export const readingFile: Text = /* @__PURE__ */ made(`reading the file…`);
+
+/** hint: record {number} · {share} */
+export const scrollTip = (number: string, share: string): Text => made(`record ${number} · ${share}`);
+
+/** action: Search on */
+export const searchOn: Text = /* @__PURE__ */ made(`Search on`);
+
+/** status: search stopped */
+export const searchStopped: Text = /* @__PURE__ */ made(`search stopped`);
+
+/** status: search stopped · {count:number} records checked */
+export const searchStoppedChecked = (count: number): Text => made(`search stopped · ${formatCount(count)} records checked`);
+
+/** status: searching… */
+export const searching: Text = /* @__PURE__ */ made(`searching…`);
+
+/** status: searching… {count:number} records checked */
+export const searchingChecked = (count: number): Text => made(`searching… ${formatCount(count)} records checked`);
 
 /** action: Unfold fully */
 export const unfoldFully: Text = /* @__PURE__ */ made(`Unfold fully`);

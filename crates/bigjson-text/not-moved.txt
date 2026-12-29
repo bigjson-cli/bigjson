@@ -19,7 +19,6 @@
 7 crates/bigjson/src/session/saved.rs
 4 crates/bigjson/src/session/switch.rs
 8 crates/bigjson/src/session/tab.rs
-18 web/src/dataview.ts
 7 web/src/demo/fieldindexes.ts
 6 web/src/demo/handlers/export.ts
 4 web/src/demo/handlers/file.ts
@@ -46,8 +45,6 @@
 1 web/src/panels.ts
 5 web/src/render.ts
 27 web/src/rowactions.ts
-2 web/src/scrollbar.ts
-3 web/src/scroller.ts
 102 web/src/sessionspanel.ts
 81 web/src/sidebar.ts
 37 web/src/stagespanel.ts
