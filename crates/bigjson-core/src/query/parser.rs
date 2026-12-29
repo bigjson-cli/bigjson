@@ -314,7 +314,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The condition behind a `(`, and the `)`.
-    fn condition(&mut self, looks: Looks) -> Parsed<Condition> {
+    fn condition(&mut self, looks: Looks) -> Parsed<Box<Condition>> {
         let Some(Lexeme {
             kind: Lexical::Condition(cut),
             ..
@@ -329,13 +329,13 @@ impl<'a> Parser<'a> {
         self.at += 1;
         self.leave(")")?;
         self.conditions += 1;
-        Ok(Condition {
+        Ok(Box::new(Condition {
             inner,
             patterns: cut.patterns.clone(),
             index: self.conditions - 1,
             names: names.len(),
             is_of_record: looks == Looks::Record,
-        })
+        }))
     }
 
     /// The arguments of a method whose first one is a function, and the `)`.
@@ -1473,7 +1473,7 @@ mod tests {
             let steps = self.many(1, |dice| {
                 let does = match dice.below(3) {
                     0 => Does::Map(dice.function(1, 0, 4)),
-                    1 => Does::Filter(dice.condition(0, looks)),
+                    1 => Does::Filter(Box::new(dice.condition(0, looks))),
                     _ => Does::FlatMap(dice.function(1, 0, 4)),
                 };
                 if !matches!(does, Does::Filter(_)) {
@@ -1672,7 +1672,7 @@ mod tests {
                             LinkKind::Each(each, self.function(own, names, depth))
                         }
                         MethodKind::Keep(keep) => {
-                            LinkKind::Keep(keep, self.condition(names, Looks::Item))
+                            LinkKind::Keep(keep, Box::new(self.condition(names, Looks::Item)))
                         }
                         MethodKind::Reduce => {
                             let own = 2 + self.below(2);

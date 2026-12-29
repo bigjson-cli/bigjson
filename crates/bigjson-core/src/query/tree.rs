@@ -39,7 +39,8 @@ pub(super) struct Step {
     pub(super) end: usize,
 }
 pub(super) enum Does {
-    Filter(Condition),
+    /// Boxed, as in a link: there can be 100,000 of those, and most are small.
+    Filter(Box<Condition>),
     Map(Function),
     FlatMap(Function),
 }
@@ -115,7 +116,7 @@ pub(super) enum LinkKind {
     /// A method that asks a function about each item.
     Each(Each, Function),
     /// A method that asks a condition about each item.
-    Keep(Keep, Condition),
+    Keep(Keep, Box<Condition>),
     Reduce(Function, Option<Node>),
 }
 pub(super) enum Part {
