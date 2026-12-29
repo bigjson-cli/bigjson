@@ -420,6 +420,21 @@ describe('a record is inserted', () => {
     expect(page.current()).toContain('first');
   });
 
+  it('after the place of its neighbor has changed, by a save of another tab', async () => {
+    const page = await show();
+    page.editing.insertBelow(page.line(1));
+    await settle();
+    await page.fromOther({ kind: 'insert', container: [], after: null, text: '{"first":1}' });
+    await page.other.ask('save', { file: page.file });
+    await settle();
+    await until(() => page.box() !== null, 'the editor');
+    await page.type('{"added":1}');
+    await page.press('Apply');
+    const at = () => page.rows().findIndex((row) => row.textContent?.includes('added'));
+    await until(() => at() > 0, 'the new record');
+    expect(page.textOf(at() - 1)).toContain('"n":0');
+  });
+
   it('into an empty file', async () => {
     const page = await show([]);
     page.editor.insert(null, false);
@@ -784,11 +799,16 @@ describe('a key gets a new name', () => {
     expect(page.changes()).toEqual([]);
   });
 
-  it('of a doubled name, all of them', async () => {
+  it('on the second of two equal names, sends one rename', async () => {
     const page = await show(['{"a":1,"b":2,"a":3}']);
-    await rename(page, 0, ['a']);
+    page.session.foldAll(true, 9);
+    await until(() => page.rows().length > 1, 'the lines');
+    await settle();
+    const second = page.rows().findIndex((row) => row.textContent?.includes('"a": 3'));
+    const line = await rename(page, 0, ['a'], second);
+    expect(line.key.endsWith('#2')).toBe(true);
     await enter(page, 'z');
-    expect(await page.recordText(0)).toBe('{"z":1,"b":2,"z":3}');
+    expect(changesOf(page)).toEqual([[['a'], 'z']]);
   });
 
   it('a name with a line break is not changed by looking at it', async () => {
