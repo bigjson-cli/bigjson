@@ -547,6 +547,7 @@ test("documents", (t) => {
 	};
 	assert.equal(table(`- Commit: ${measured.slice(0, 12)}\n`).result, "ok");
 	commit("docs/more.md");
+	assert.equal(table(`- Commit of the tables: ${measured}\n`).result, "ok");
 	assert.equal(table(`- Commit: ${measured}\n`).result, "ok");
 	// An old number is a warning, and stops nothing.
 	const warned = (row, pattern) => {

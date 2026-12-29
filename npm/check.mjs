@@ -509,7 +509,7 @@ export function checkDocuments(root) {
 	const folder = path.join(root, "docs/measurements");
 	const lines = [];
 	for (const name of readdirSync(folder).filter((name) => name.endsWith(".md") && name !== "README.md")) {
-		const commit = /^- Commit: (\S+)/m.exec(readFileSync(path.join(folder, name), "utf8"))?.[1];
+		const commit = /^- Commit(?: of the tables)?: (\S+)/m.exec(readFileSync(path.join(folder, name), "utf8"))?.[1];
 		if (commit === undefined || !/^[0-9a-f]{7,40}$/.test(commit)) {
 			lines.push(`${name} names no commit that can be checked: ${commit}`);
 		} else if (git(root, "cat-file", "-e", `${commit}^{commit}`).status !== 0) {
