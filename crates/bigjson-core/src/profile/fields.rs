@@ -1260,6 +1260,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_shape_can_be_cancelled() {
+        let mut tree = Tree::new();
+        add(&mut tree, r#"{"a":1}"#);
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert!(matches!(tree.shape(false, &cancel), Err(Error::Cancelled)));
+    }
+
     /// The kept texts of an `enum` have a budget of their own.
     #[test]
     fn the_texts_for_an_enum_stay_within_their_budget() {

@@ -135,6 +135,9 @@ impl Shape {
             keyword(out, "properties");
             out.push('{');
             for child in properties.clone() {
+                if out.len() > most {
+                    return;
+                }
                 if child > properties.start {
                     out.push(',');
                 }
@@ -198,5 +201,43 @@ fn type_name(seen: SeenType) -> &'static str {
         SeenType::Null => "null",
         SeenType::Array => "array",
         SeenType::Object => "object",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A text that is too long is given up where that is seen, not written to its end: the
+    /// texts of thousands of fields take tens of megabytes.
+    #[test]
+    fn a_text_without_room_is_not_written_to_its_end() {
+        let field = Node {
+            name: Some("a field".into()),
+            types: vec![SeenType::String],
+            texts: vec!["x".repeat(200); 12],
+            format: None,
+            is_always: true,
+            properties: 0..0,
+            items: None,
+        };
+        let record = Node {
+            name: None,
+            types: vec![SeenType::Object],
+            texts: Vec::new(),
+            format: None,
+            is_always: false,
+            properties: 1..1_001,
+            items: None,
+        };
+        let mut nodes = vec![record];
+        nodes.resize(1_001, field);
+        let shape = Shape {
+            nodes,
+            is_partly: false,
+        };
+        let mut text = String::new();
+        shape.write(0, (1_001, 10_000), 1, true, &mut text);
+        assert!(text.len() < 14_000, "{}", text.len());
     }
 }
