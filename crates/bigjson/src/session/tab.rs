@@ -1052,6 +1052,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_answer_that_is_too_large_says_its_size_and_the_limit() {
+        let tab = Tab::new(1);
+        let call = tab.begin(7, Stops::AtOnce).expect("there is room");
+        let limit = usize::try_from(MESSAGE_MAX_BYTES).expect("it fits");
+        let answer = serde_json::json!({ "text": "x".repeat(limit) });
+        let around = serde_json::json!({ "re": 7, "text": "" }).to_string();
+        let bytes = MESSAGE_MAX_BYTES + around.len() as u64;
+        let failure = written(&call, &answer).expect_err("it is too large");
+        assert_eq!(failure.code, ErrorCode::TooLarge);
+        let sentence = sessions::message_too_large(bytes, MESSAGE_MAX_BYTES);
+        assert_eq!(failure.message, sentence.as_str());
+    }
+
     #[tokio::test]
     async fn a_kind_of_work_does_not_hold_up_the_others() {
         let tab = Tab::new(1);
