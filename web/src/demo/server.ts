@@ -18,6 +18,9 @@ import type {
   ViewId,
   ViewSpec,
 } from '../protocol/index.ts';
+import * as demo from '../texts/demo.ts';
+import * as files from '../texts/files.ts';
+import * as terminal from '../texts/terminal.ts';
 import type { Op, ServerMessage } from '../transport.ts';
 import { type Container, layOut } from './containers.ts';
 import { SAMPLE_FILES, type SampleFile } from './data.ts';
@@ -234,7 +237,7 @@ export class DemoServer {
   /** An open file by its id. */
   file(id: FileId): DemoFile {
     const file = this.#files.get(id);
-    if (!file) throw new Refusal('not_open', 'This file is not open.');
+    if (!file) throw new Refusal('not_open', files.fileNotOpen);
     return file;
   }
 
@@ -243,7 +246,7 @@ export class DemoServer {
     const saved = this.saved.get(path);
     const sample = this.samples.find(({ dir, name }) => dir + name === path);
     const found = saved ?? sample;
-    if (!found) throw new Refusal('not_found', `No file at \`${path}\``);
+    if (!found) throw new Refusal('not_found', files.notFound(path));
     const { size, root } = saved ?? layOut(sample as SampleFile);
     this.#lastFile += 1;
     const { name, kind } = found;
@@ -386,7 +389,7 @@ export class DemoTab {
   /** An open view of this tab by its id. */
   view(id: ViewId): DemoView {
     const view = this.views.get(id);
-    if (!view) throw new Refusal('not_open', 'This view is not open.');
+    if (!view) throw new Refusal('not_open', files.listNotOpen);
     return view;
   }
 
@@ -422,7 +425,7 @@ export class DemoTab {
   async #work(message: RequestMessage, signal: AbortSignal): Promise<void> {
     const { id, op, ...fields } = message;
     const stopped = new Promise<never>((_, reject) => {
-      signal.addEventListener('abort', () => reject(new Refusal('cancelled', 'The request was stopped.')));
+      signal.addEventListener('abort', () => reject(new Refusal('cancelled', files.stopped)));
     });
     stopped.catch(() => {}); // a stop may come when nobody waits any more
     const later: (() => void | Promise<void>)[] = [];
@@ -442,7 +445,7 @@ export class DemoTab {
         stopped,
       ]);
       const handler = handlers.get(op);
-      if (!handler) throw new Refusal('internal', `The demo server has no handler for \`${op}\`.`);
+      if (!handler) throw new Refusal('internal', demo.noHandler(op));
       const answer = await Promise.race([handler(fields as Parameters<typeof handler>[0], call), stopped]);
       this.send({ ...answer, re: id });
       for (const work of later) await Promise.race([work(), stopped]);
@@ -457,24 +460,29 @@ function report(error: unknown, op: string): ErrorReport {
     const { code, message, span, link } = error;
     return { code, message, ...(span && { span }), ...(link !== undefined && { link }) };
   }
-  return { code: 'internal', message: `The demo server failed on \`${op}\`: ${error}` };
+  return { code: 'internal', message: demo.failedOn(String(error), op) };
 }
 
 type Envelope = { request: RequestMessage; error?: never } | { request?: never; error: ErrorReport };
 
 /** Reads the envelope of a request. The handler reads its fields. */
 function readRequest(text: string): Envelope {
-  const refuse = (message: string, re?: number): Envelope => ({
-    error: { ...(re !== undefined && { re }), code: 'bad_request', message },
+  /** `reason` is that of a library, as in the program. */
+  const refuse = (reason: string, re?: number): Envelope => ({
+    error: {
+      ...(re !== undefined && { re }),
+      code: 'bad_request',
+      message: terminal.messageUnreadable(reason),
+    },
   });
   let message: unknown;
   try {
     message = JSON.parse(text);
-  } catch {
-    return refuse('The message is not valid JSON.');
+  } catch (error) {
+    return refuse((error as Error).message);
   }
   const { id, op } = (message ?? {}) as { id?: unknown; op?: unknown };
-  if (typeof id !== 'number') return refuse('The message has no `id`.');
-  if (typeof op !== 'string') return refuse('The message has no `op`.', id);
+  if (typeof id !== 'number') return refuse('missing field `id`'); // not a text: as the library of the program says it
+  if (typeof op !== 'string') return refuse('missing field `op`', id); // not a text: as the library of the program says it
   return { request: message as RequestMessage };
 }
