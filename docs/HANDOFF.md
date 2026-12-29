@@ -2,7 +2,7 @@
 
 Written 2026-12-27 (UTC), in place of the one of 2026-12-25 (`git show c3c885d:docs/HANDOFF.md` has it, with the decisions of phases 1 to 2x in full). Repository `nullseal/bigjson`. `main` before this file is `b3f87c6`.
 
-**The work is paused at the owner's word.** Nothing is open: no pull request, no running session, no scheduled task. The next coordinator starts at "What comes next", when the owner says so.
+**The work was paused on 2026-12-27 and goes on since 2026-12-29.** This file shows the state at the pause. What was merged since is in `git log --merges`, and what is open in the list of pull requests.
 
 ## Where things stand
 
@@ -43,7 +43,6 @@ Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes
 **Then:** f2 (after r) → p (f2, e) and g1 (f2) → g2 and q (g1) → j. That closes phase 3. Phase 4 follows by its map, after one session has tried its seams again in code. j of phase 5 closes part one after l; part two (m, n, o, p, q, r, z) comes after phase 4. l5b after l3c; then l6a with l6d, l6b, and l7 at the end.
 
 - **What each package must be told** stands in `docs/superpowers/plans/2026-12-27-bigjson-notes-for-later-packages.md`. Read its lines before the brief is written.
-- **Two small spec changes are owed**, through a pull request: section 8 says nothing of "at most four long records at once", which `limits.rs` quotes from it; and the points 5 and 14 of "Points about the spec" in plan 5.
 
 ## Held faults
 
@@ -88,7 +87,7 @@ Each stands as it is built until the owner says otherwise. "Advice" is that of t
 ## How the work is run
 
 - **One cloud session for each package**, as many side by side as the maps allow (the owner's rule), from the present `main`, on the branch that the plan names, with the model that the plan names. **Reviews always run on Opus**, in a session of their own.
-- The brief: goal, files owned, the package's section in the plan, its lines in the notes, the rules below, the checks, and the one line to send at the end (`3-r DONE <hash>`); the report is the session's last message. The coordinator pastes the brief itself: a helper cut one once.
+- What is the same for every session, author or reviewer, stands in `docs/superpowers/plans/2026-12-29-bigjson-rules-for-sessions.md`. The brief is short: the package, its branch, model and start commit, the identity for commits, the files owned, the section of the plan, its lines in the notes, who runs beside it, and the points that bind. The coordinator pastes it itself: a helper cut one once.
 - The loop: the author builds test-first, merges `main` once, runs all checks, pushes → the coordinator opens the pull request → the Opus review with probes of its own → must-fixes back to the same author → a second look by the same reviewer (the coordinator reads the diff alone when only tests or a line changed) → the text of the pull request gets review, checks and open points → merge commit → both sessions are archived.
 - Two packages never have the same file at the same time. The tables "Beside phases 3 and 4" (plan 5) and "Who goes first in a shared file" (plan 3) are checked before **every** start.
 - GitHub through `gh api` (REST) only.

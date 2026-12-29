@@ -360,7 +360,7 @@ Broken records use three-valued logic, as in the preview:
 - A record matches only on true.
 - Tests on `$valid`, `$line`, `$bytes`, `$raw`, `$key` and text search work on broken records.
 
-**Decision:** a record above 64 MiB is not read by a filter or a schema check. For a filter only `$line`, `$bytes` and `$key` are known; every other test on it is "unknown", with the logic above. A schema check lists it under neither Violations nor Matches. The status bar says how many records had an unknown result for this reason: "2 records too large to test". Records above 16 MiB are tested one at a time, to keep memory low.
+**Decision:** a record above 64 MiB is not read by a filter or a schema check. For a filter only `$line`, `$bytes` and `$key` are known; every other test on it is "unknown", with the logic above. A schema check lists it under neither Violations nor Matches. The status bar says how many records had an unknown result for this reason: "2 records too large to test". Records above 16 MiB are tested one at a time, to keep memory low. **Decision:** the filters and the field profile together hold at most 4 records above 4 MiB in memory at one time, and so does each export, whatever the number of cores.
 
 ### Speed-ups
 
@@ -402,6 +402,7 @@ There are no search or count limits. A search for the next match runs until it f
 - **Small files. Decision:** a container under 64 MiB is indexed first. It is then read whole if it has 20,000 records or fewer, and sampled otherwise. A larger JSONL file is sampled at once.
 - **Large documents. Decision:** a place in a document needs the index. While a container of 64 MiB or more is still being indexed, the first sample is its first 20,000 records. The even sample replaces it when indexing ends.
 - From the sample it derives the field list (path, types, share of records that have it), value statistics, and suggested conditions: rare values, missing fields, type outliers, format outliers, numbers above the 95th percentile, nulls and empties, broken records, very large records (above the 99th percentile of sizes).
+- **Decision:** of one record at most the first 100,000 values are looked at. If a record has more, the profile does not count as whole, and it says that fields may be missing.
 - Every share from the sample is marked `≈`, with one exception: when the sample holds every record of the container (a small container read whole), the shares are exact and are not marked. Even then, the median and the 95th percentile of a field are estimates when the numbers of all fields take too much memory to keep them all, and so is the share of a suggestion for numbers above that percentile. These stay marked.
 - The profile is taken again after a bulk change, an undo of one, and Save. It is also taken again when the file has grown by at least a tenth since the last profile, or by any amount if that profile covered the whole file, had fewer than 1,000 records, and the file was smaller than 4 MiB.
 
@@ -1799,7 +1800,8 @@ Acceptance:
 | Field indexes: from 256 MiB on, at most 16 fields in a container, all in one folder of sessions together at most 50 GB | Section 8a. bigjson stops building and never deletes one by itself. |
 | Values above 1 KiB are not in a field index | Such records are read. A filter on a field of long texts gains little. |
 | No field indexes for a container inside a line of a JSONL file | The line itself is a record, and its fields can be indexed |
-| A query | 256 KiB of text, 200 levels of nesting, 16 regular expressions. For one record 10,000,000 steps, 64 MiB of outputs and 1,000 levels of made values; above 64 MiB of made values one record at a time. A preview: 1,000 records, 20 outputs, 64 KiB. A query from the fields: 1,000 fields |
+| A query | 256 KiB of text, 200 levels of nesting, 16 regular expressions. For one record 10,000,000 steps, 64 MiB of outputs and 1,000 levels of made values; above 64 MiB of made values one record at a time. A preview: 1,000 records, 20 outputs, 64 KiB. A query from the fields: 1,000 fields. 256 KiB for the value that stands for what is not there |
+| The field profile looks at the first 100,000 values of a record | Section 8. Fields that come later in such a record can be missing from the list, and the profile says so. |
 | A change in the middle of a file is not noticed when size and time are the same, or when the file has grown as well: then only its first 64 KiB and the 64 KiB before the old end are compared | Section 6, "Bytes and identity" and "Changes on disk". Then filters and record numbers can be wrong, and with saved indexes also after a new start. "Rebuild" reads the whole file again. It is there only with a session; without one, a start with `--clear-cache` does the same for the saved index of a file of 256 MiB or more. |
 | A session is not encrypted | It holds paths, filters and values of the files. Only the permission bits protect it. |
 | English only; one user | Section 1 |
@@ -1992,3 +1994,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 11, 12, 13, 19, 21 | An export writes whole records, as JSONL or a JSON array, from the page only | Section 11a and phase 2y: an export with a query, also as CSV and TSV, also from the command line | The owner asked for it and approved it on 2026-12-25 |
 | 8, 12, 14a, 15, 19, 21 | One filter for a container | Section 8b and phase 2z: stages, a tree of filters on filters | The owner asked for it and approved it on 2026-12-25 |
 | 4, 11a, 12, 14a, 17, 18, 20 | Section 11a left open what the plan of phase 2y decided | The modules `query` and `table`; where the last query is kept; names of new files; the guard in detail; `--no-guard`, `--excel`; the preview's `end`; the history of queries; the code `query`; the limits | The owner took every default of the plan on 2026-12-25 |
+| 8, 20 | Nothing about long records that are held at the same time, about records with very many values in the profile, and about the length of a default in a query | At most 4 records above 4 MiB for the filters and the profile together, and for each export; the first 100,000 values of a record; 256 KiB | Phase 5 measured what these cost without a limit, and the owner took its plan on 2026-12-26 |
