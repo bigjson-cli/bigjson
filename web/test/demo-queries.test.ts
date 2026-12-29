@@ -307,6 +307,9 @@ describe('patterns', () => {
     );
     expect(readPattern('(? :a)', 'x')).toBe(filters.patternNotValid);
     expect(readPattern('a', 'ii')).toBe(filters.patternNotValid);
+    // The first one that is not known, and it comes before one that stands twice.
+    expect(readPattern('a', 'igqi')).toBe(filters.flagNotSupported('g'));
+    expect(readPattern('A', 'imsx')).toBeInstanceOf(RegExp);
     for (const one of ['a(?=b)', 'a(?!b)', '(?<=a)b', '(?<!a)b', '(?=a)\\1']) {
       expect(readPattern(one, '')).toBe(filters.lookAround);
     }

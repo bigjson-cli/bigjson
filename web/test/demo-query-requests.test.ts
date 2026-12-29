@@ -7,6 +7,7 @@ import { QueryError } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
 import { type ExportSettings, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
+import { complete } from '../src/demo/query.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { Completion, ContainerPath, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
 import * as exportDialog from '../src/texts/export_dialog.ts';
@@ -817,6 +818,25 @@ describe('the offers of the program', () => {
       '$bytes',
       '$key',
     ]);
+  });
+
+  it('the types of a field in three letters, for a query and for a filter', () => {
+    const kinds: [ValueType[], string][] = [
+      [['string'], filters.typeStr],
+      [['number'], filters.typeNum],
+      [['integer'], filters.typeInt],
+      [['boolean'], filters.typeBool],
+      [['array'], filters.typeArr],
+      [['object'], filters.typeObj],
+      [['null'], filters.typeNull],
+      [['null', 'boolean'], filters.typeBool],
+      [['string', 'integer'], filters.typeMix],
+    ];
+    const profile = profileOf(...kinds.map(([types], at) => field(`f${at}`, types)));
+    const expected = kinds.map(([, badge]) => `${badge} · 50%`);
+    const details = (offers: readonly Completion[]) => offers.map(({ detail }) => detail);
+    expect(details(offersOf('$.map(r => r.f', profile))).toEqual(expected);
+    expect(details(complete('f', 1, { ...profile, kind: 'list' }))).toEqual(expected);
   });
 
   it('the typed part filters', () => {
