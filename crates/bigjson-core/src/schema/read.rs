@@ -429,6 +429,8 @@ struct Reader<'t> {
     /// The node of each value, or [`NONE`].
     node_of: Vec<NodeId>,
     numbers: Vec<(ItemId, Number)>,
+    /// Whether the numbers in a value are among them.
+    is_kept: Vec<bool>,
     resources: Vec<Resource>,
     names: Names,
     /// The name of a text that has none. No address finds it.
@@ -480,6 +482,7 @@ impl<'t> Reader<'t> {
             places: Vec::with_capacity(nodes),
             node_of: vec![NONE; tape.len()],
             numbers: Vec::with_capacity(numbers),
+            is_kept: vec![false; tape.len()],
             tape,
             resources: vec![Resource { at: 0, name: none }],
             nameless: none.key(),
@@ -754,12 +757,21 @@ impl<'t> Reader<'t> {
         Ok(Expression { at, pattern })
     }
 
-    /// Keeps the numbers of a value of `enum` or `const`, so that each is worked out once.
+    /// Keeps the numbers of a value of `enum` or `const`, so that each is worked out once. A
+    /// reference can lead into such a value and to another `const` there, so what was kept
+    /// before is left out.
     fn keep_numbers(&mut self, at: ItemId) {
-        for inside in at..self.tape.item(at).next {
+        let end = self.tape.item(at).next;
+        let mut inside = at;
+        while inside < end {
+            if std::mem::replace(&mut self.is_kept[inside as usize], true) {
+                inside = self.tape.item(inside).next;
+                continue;
+            }
             if let Some(written) = self.written(inside) {
                 self.numbers.push((inside, Number::written(written)));
             }
+            inside += 1;
         }
     }
 

@@ -60,6 +60,26 @@ fn what_all_values_are_asked() {
     assert!(tree_of("{}").node(0).choices.is_none());
 }
 
+/// References can lead into data, and into what is inside of that. Each level would keep all
+/// numbers below it again: 500 levels around 200,000 numbers are 6 GB.
+#[test]
+fn a_number_is_kept_once() {
+    let levels = 30;
+    let data = r#"{"const":[7,"#.repeat(levels) + "1,2,3" + &"]}".repeat(levels);
+    let leads = |level: usize| format!(r##"{{"$ref":"#/x{}"}}"##, "/const/1".repeat(level));
+    let down: Vec<String> = (0..levels).map(leads).collect();
+    let up: Vec<String> = down.iter().rev().cloned().collect();
+    for ways in [down, up] {
+        let tree = tree_of(&format!(r#"{{"allOf":[{}],"x":{data}}}"#, ways.join(",")));
+        assert_eq!(tree.nodes.len(), 1 + 2 * levels);
+        assert_eq!(tree.numbers.len(), levels + 3);
+        for (at, item) in (0..).zip(tree.tape.items()) {
+            let is_number = item.kind == ValueKind::Number;
+            assert_eq!(tree.number(at).is_some(), is_number, "{at}");
+        }
+    }
+}
+
 #[test]
 fn what_texts_and_numbers_are_asked() {
     let tree = tree_of(
