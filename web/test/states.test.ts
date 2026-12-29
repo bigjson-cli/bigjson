@@ -3,15 +3,17 @@
 // found, faults, and that the place stays. The view has 20 lines.
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mountDataView } from '../src/dataview.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, Stepper } from '../src/demo/server.ts';
 import type { Change, ViewCount } from '../src/protocol/index.ts';
+import { Session } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as records from '../src/texts/records.ts';
-import { failure, type TestBackend, until } from './backend.ts';
+import { failure, type TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
 
@@ -787,6 +789,37 @@ it('reading the file as JSONL loses no pending change', async () => {
   expect(backend.count('file.reload')).toBe(0);
   expect(session.active?.pending.count).toBe(1);
   expect(session.active?.info.kind).toBe('json');
+});
+
+it('the records take the focus that went with the empty screen', async () => {
+  const { session, backend } = await show(numbered(10));
+  const [file] = session.files;
+  if (!file) throw new Error('no file');
+  await session.close(file);
+  // A page that begins without a file: the records are hidden, and a button has the focus.
+  const [content, button, host] = ['main', 'button', 'div'].map((name) => document.createElement(name)) as [
+    HTMLElement,
+    HTMLElement,
+    HTMLElement,
+  ];
+  host.tabIndex = 0;
+  content.hidden = true;
+  content.append(host);
+  document.body.replaceChildren(content, button);
+  const client = testClient(backend);
+  open.push({ client } as Shown);
+  const page = new Session(client);
+  page.attach(mountDataView(host, page));
+  await page.start();
+  button.focus();
+  await page.openFiles([file.info.path ?? '']);
+  await until(() => page.place !== null, 'the file');
+  await settle();
+  expect(document.activeElement).toBe(button);
+  button.remove(); // with its screen
+  content.hidden = false;
+  page.emit('frame');
+  expect(document.activeElement).toBe(host);
 });
 
 describe('when the last file has gone and another one comes', () => {

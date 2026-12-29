@@ -381,6 +381,9 @@ export class Session {
     const session = this;
     return {
       client: this.client,
+      get canEdit() {
+        return session.canEdit;
+      },
       get active() {
         return session.#active;
       },
@@ -480,6 +483,14 @@ export class Session {
   /** Started with `--read-only`. */
   get readOnly(): boolean {
     return this.client.hello?.readOnly ?? false;
+  }
+
+  /**
+   * Whether the page offers editing: the server does, and bigjson was not started with
+   * `--read-only`. All that changes records asks this; what writes a file asks `readOnly`.
+   */
+  get canEdit(): boolean {
+    return (this.client.hello?.editing ?? false) && !this.readOnly;
   }
   get isStripFolded(): boolean {
     return this.#isStripFolded;
@@ -1406,7 +1417,7 @@ export class Session {
     const last = { fraction, size: info.size };
     const windows = new Windows(this.client, info.id, place.path, view, limits, last, isFiltered);
     windows.setWhole(place.folds.expanded);
-    windows.keeping = () => (this.readOnly ? [] : place.kept());
+    windows.keeping = () => (this.canEdit ? place.kept() : []);
     let { records, end } = windows.view;
     windows.onFailure((error) => this.#windowFailed(place, windows, error));
     windows.onChange(() => {

@@ -150,6 +150,10 @@ fn a_name_from_outside_is_no_folder() {
     let made = make(&sessions, "a", State::default());
     let state = fs::read(state_file(&sessions, &made)).expect("the state");
     for name in &outside[..7] {
+        // On Windows this is a place in the current folder, which is not that of the test.
+        if cfg!(windows) && *name == "C:x" {
+            continue;
+        }
         let folder = sessions.folder().join(name);
         fs::create_dir_all(&folder).expect("a folder");
         fs::write(folder.join(STATE_FILE), &state).expect("a state");

@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as pending from '../src/texts/pending.ts';
+import * as sessionTexts from '../src/texts/sessions.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import {
@@ -97,6 +98,57 @@ test('comes back to its place', async ({ page, run }) => {
   await expect(page.locator('#crumbs')).toContainText('orders');
   await expect(count(page)).toBeHidden();
   await expect.poll(() => exactTop(page)).toBe(inOrders);
+});
+
+/** The files below `folder` that hold `content`. */
+function holding(folder: string, content: string): string[] {
+  return readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => readFileSync(path, 'utf8') === content);
+}
+
+test('piped data that was saved without is deleted only after it is said', async ({
+  page,
+  run,
+}, testInfo) => {
+  await makeSessions(run, testInfo.outputPath('files'), ['other']);
+  const program = await run({ files: ['--from-pipe'], piped: true });
+  await page.goto(program.url);
+  const piped = '{"a":1}\n{"a":2}\n';
+  program.input?.write(piped);
+  await expect(record(page, '2')).toBeVisible();
+  await pickSession(page, 'Save as session…');
+  const saveAsDialog = dialog(page, 'Save as session');
+  await saveAsDialog.getByRole('textbox', { name: 'Name' }).fill('mine');
+  await page.keyboard.press('Enter');
+  await saveAsDialog.getByRole('button', { name: 'Save without it' }).click();
+  await expect(sessionButton(page)).toContainText('mine');
+  program.input?.end();
+
+  // Until the program has seen the end of the input, it says that it still reads it, too.
+  const question = dialog(page, pending.switchAnywayTitle);
+  const lines = question.locator('.dialog-body p');
+  const ask = async (label: string) => {
+    await expect(async () => {
+      await page.keyboard.press('Escape');
+      await expect(question).toBeHidden();
+      await pickSession(page, label);
+      await expect(lines).toHaveText([sessionTexts.pipedInNoSession], { timeout: 1_000 });
+    }).toPass();
+  };
+  for (const label of ['Leave the session', 'other']) {
+    await ask(label);
+    await question.getByRole('button', { name: 'Cancel' }).click();
+    await expect(question).toBeHidden();
+    await expect(sessionButton(page)).toContainText('mine');
+    await expect(record(page, '2')).toBeVisible();
+    expect(holding(program.data, piped)).toHaveLength(1);
+  }
+  await ask('other');
+  await question.getByRole('button', { name: pending.switchAnyway }).click();
+  await expect(sessionButton(page)).toContainText('other');
+  await expect.poll(() => holding(program.data, piped)).toEqual([]);
 });
 
 test('switches in two tabs', async ({ page, context, run }, testInfo) => {
@@ -454,7 +506,7 @@ test('what a session tells and asks fits a narrow window', async ({ page, run },
   await makeSessions(run, testInfo.outputPath('files'), ['other']);
   await openPage(page, await run({ files: ['--from-pipe'], piped: true, text: '{"a":1}\n{"a":2}\n' }));
   await pickSession(page, 'other');
-  await expect(dialog(page, 'Standard input is open')).toContainText('What was piped in is deleted.');
+  await expect(dialog(page, pending.switchAnywayTitle)).toContainText(sessionTexts.pipedInNoSession);
   await fits(page, 'the question before a switch');
 
   // The drawer with fields in it, and all that a row can say.

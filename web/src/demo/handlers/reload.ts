@@ -1,3 +1,4 @@
+import * as demo from '../../texts/demo.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 
 export default {
@@ -5,7 +6,7 @@ export default {
   'file.reload': ({ file: id, as, drop }, { server, afterAnswer }) => {
     const file = server.file(id);
     if (as && as !== file.info.kind) {
-      throw new Refusal('internal', `The demo server reads \`${file.info.name}\` only as ${file.info.kind}.`);
+      throw new Refusal('internal', demo.readsOnlyAs(file.info.kind, file.info.name));
     }
     server.pending.mayBeDropped(file, drop);
     server.closeViews(file);

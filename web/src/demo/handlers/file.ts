@@ -1,3 +1,5 @@
+import * as demo from '../../texts/demo.ts';
+import * as files from '../../texts/files.ts';
 import { type Call, type Handlers, Refusal } from '../handler.ts';
 
 /** Tells every tab about the open files, after the answer. */
@@ -12,11 +14,11 @@ export default {
     const open = call.server.files.find((file) => file.path === path);
     if (open) return { file: open };
     if (call.server.samples.some(({ dir }) => dir.startsWith(`${path.replace(/\/$/, '')}/`))) {
-      throw new Refusal('is_folder', `\`${path}\` is a folder.`);
+      throw new Refusal('is_folder', files.isFolder(path.replace(/(.)\/$/, '$1')));
     }
     const sample = call.server.samples.find(({ dir, name }) => dir + name === path);
     if (sample && as && as !== sample.kind) {
-      throw new Refusal('internal', `The demo server reads \`${sample.name}\` only as ${sample.kind}.`);
+      throw new Refusal('internal', demo.readsOnlyAs(sample.kind, sample.name));
     }
     const file = call.server.openFile(path);
     const wasMissing = call.server.sessions.added(path);

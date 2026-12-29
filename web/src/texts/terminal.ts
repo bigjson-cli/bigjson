@@ -6,8 +6,8 @@ import { made, type Text } from '../text.ts';
 /** part: a link */
 export const aLink: Text = /* @__PURE__ */ made(`a link`);
 
-/** help: View, filter and edit very large JSON and JSONL files in the browser */
-export const about: Text = /* @__PURE__ */ made(`View, filter and edit very large JSON and JSONL files in the browser`);
+/** help: View, filter and export very large JSON and JSONL files in the browser */
+export const about: Text = /* @__PURE__ */ made(`View, filter and export very large JSON and JSONL files in the browser`);
 
 /** error: The address cannot be used: {error:system}. Choose another with --host or --port. */
 export const addressUnusable = (error: string): Text => made(`The address cannot be used: ${error}. Choose another with --host or --port.`);
@@ -102,8 +102,8 @@ export const helpQuery: Text = /* @__PURE__ */ made(`Write what this query makes
 /** help: Read the query from this file */
 export const helpQueryFile: Text = /* @__PURE__ */ made(`Read the query from this file`);
 
-/** help: No editing and no saving */
-export const helpReadOnly: Text = /* @__PURE__ */ made(`No editing and no saving`);
+/** help: Never write to your files. An export can only be downloaded */
+export const helpReadOnly: Text = /* @__PURE__ */ made(`Never write to your files. An export can only be downloaded`);
 
 /** help: With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links */
 export const helpRecursive: Text = /* @__PURE__ */ made(`With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links`);

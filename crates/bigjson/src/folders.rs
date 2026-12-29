@@ -576,7 +576,8 @@ mod tests {
         let empty = File::create(&name).expect("a file");
         empty.lock().expect("a lock");
         assert_eq!(give(), Err(io::ErrorKind::AlreadyExists));
-        assert_eq!(content(), "");
+        // Windows lets nobody read what another handle has locked.
+        assert_eq!(fs::metadata(&name).expect("it is there").len(), 0);
         drop(empty);
         assert_eq!(give(), Ok(()));
         assert_eq!(content(), "new");

@@ -113,7 +113,7 @@ Not in version 1: use by several people or over the internet; compressed files; 
 2. **Architecture.** A local Rust server. `npx bigjson` starts it and opens the browser. Files are read in place.
 3. **Filter.** A short typed language called Conditions. A Schema check mode, delivered after the filter.
 4. **Languages.** The UI is TypeScript; everything else is Rust.
-5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for look, layout and behaviour.
+5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for layout and behaviour; since 2026-12-29 the look comes from the owner's design system ([UI reference](2026-12-23-bigjson-ui-reference.md)).
 6. **Name.** The tool and its command are called `bigjson`.
 7. **Limits.** The five limits of version 1 on the first page.
 8. **Phases.** Delivery in phases, each a usable release (section 19).
@@ -190,6 +190,8 @@ Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the compu
 Added for phase 2: `regex-automata` 0.4.19, a part of `regex`, used by `bigjson-core` so that a search with a regular expression can be stopped.
 
 Phase 2x adds no crate. `roaring`, a compression crate and a memory map were looked at and are not needed (section 8a).
+
+The fonts of the page are from outside: Poppins (`@fontsource/poppins` 6.0.0) and Lora (`@fontsource/lora` 6.0.1), both under the SIL Open Font License 1.1. Their files are in `web/src/fonts/`.
 
 ## 5. Records, containers, ids
 
@@ -2002,3 +2004,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 4, 11a, 12, 14a, 17, 18, 20 | Section 11a left open what the plan of phase 2y decided | The modules `query` and `table`; where the last query is kept; names of new files; the guard in detail; `--no-guard`, `--excel`; the preview's `end`; the history of queries; the code `query`; the limits | The owner took every default of the plan on 2026-12-25 |
 | 8, 20 | Nothing about long records that are held at the same time, about records with very many values in the profile, and about the length of a default in a query | At most 4 records above 4 MiB for the filters and the profile together, and for each export; the first 100,000 values of a record; 256 KiB | Phase 5 measured what these cost without a limit, and the owner took its plan on 2026-12-26 |
 | 8, 10, 12, 18 | A rename always renames all members with the name; nothing about changes whose target is gone, about the draft of a new record, or about an edit that crosses a reload; one target for indexing and one for filters that indexes answer; 1 bit per record for kept results | Only the clicked member; a mark; the draft stays; `rev`, `nth` and `rests`; targets by kind; up to 4 bits over chunks with changes | The owner took the advice on the open decisions of the hand-off on 2026-12-29 |
+| 2, 15 | The preview is the reference for the look | The look (colours, fonts) comes from the owner's design system; the preview stays the reference for layout and behaviour | On 2026-12-29 the owner chose a new look |
