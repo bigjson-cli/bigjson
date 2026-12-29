@@ -439,16 +439,28 @@ function note(node: Node, isValue: boolean, uses: Uses): void {
       if (!isValue) uses.content = true;
       break;
     case 'path':
-      uses.path = true;
+      // Behind `json(…)` the steps read nothing of the record: its argument does.
+      if (typeof node.base === 'object' && 'json' in node.base) note(node.base.json, true, uses);
+      else uses.path = true;
+      break;
+    case 'calculate':
+      note(node.first, true, uses);
+      for (const { item } of node.others) note(item, true, uses);
+      break;
+    case 'negate':
+      note(node.item, true, uses);
       break;
     case 'meta':
+      // `$index` and `$name` are of an item, and say nothing of the record.
       if (node.name === 'valid' || node.name === 'raw') uses.content = true;
-      else uses.place = true;
+      else if (node.name !== 'index' && node.name !== 'name') uses.place = true;
       break;
-    case 'call':
+    case 'call': {
       // The second argument of `any`, `all` and `count` is a condition.
-      for (const [at, argument] of node.args.entries()) note(argument, at === 0, uses);
+      const isTest = (at: number) => at > 0 && ['any', 'all', 'count'].includes(node.name);
+      for (const [at, argument] of node.args.entries()) note(argument, !isTest(at), uses);
       break;
+    }
     case 'compare':
     case 'text':
       note(node.left, true, uses);
