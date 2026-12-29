@@ -23,6 +23,7 @@ pub mod records;
 pub mod saving;
 pub mod session_dialogs;
 pub mod sessions;
+pub mod sidebar;
 pub mod stages;
 pub mod status_bar;
 pub mod storage;
