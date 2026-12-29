@@ -21,14 +21,35 @@ export const folderTaken: Text = /* @__PURE__ */ made(`a link or a file is in th
 /** error: A list inside a record cannot be indexed. Go back to the file. */
 export const listInRecord: Text = /* @__PURE__ */ made(`A list inside a record cannot be indexed. Go back to the file.`);
 
+/** error: All indexes on fields together take {used} of the {max} that they may take. Delete some of them to make room. */
+export const noRoom = (max: string, used: string): Text => made(`All indexes on fields together take ${used} of the ${max} that they may take. Delete some of them to make room.`);
+
 /** error: There is not enough space for the index */
 export const noSpace: Text = /* @__PURE__ */ made(`There is not enough space for the index`);
+
+/** error: `{field}` cannot be indexed as a field */
+export const notAField = (field: string): Text => made(`\`${field}\` cannot be indexed as a field`);
+
+/** error: The old indexes of this file cannot be deleted, so they are not built again */
+export const notBuiltAgain: Text = /* @__PURE__ */ made(`The old indexes of this file cannot be deleted, so they are not built again`);
 
 /** error: Indexes are kept in a session. */
 export const notInASession: Text = /* @__PURE__ */ made(`Indexes are kept in a session.`);
 
+/** error: The old indexes of this file cannot be deleted */
+export const oldNotDeleted: Text = /* @__PURE__ */ made(`The old indexes of this file cannot be deleted`);
+
+/** error: The copy in the session is another one. Reload the file first. */
+export const otherCopy: Text = /* @__PURE__ */ made(`The copy in the session is another one. Reload the file first.`);
+
+/** error: What the session knows of this file cannot be written */
+export const sessionNotWritten: Text = /* @__PURE__ */ made(`What the session knows of this file cannot be written`);
+
 /** reason: the state of the indexed file was not saved yet */
 export const stateNotSaved: Text = /* @__PURE__ */ made(`the state of the indexed file was not saved yet`);
+
+/** error: An index on `{field}` would take more than half as much space as the file */
+export const tooLargeForFile = (field: string): Text => made(`An index on \`${field}\` would take more than half as much space as the file`);
 
 /** error: {max:plain} fields are indexed. Delete one to add another. */
 export const tooMany = (max: number): Text => made(`${max} fields are indexed. Delete one to add another.`);

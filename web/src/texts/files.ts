@@ -27,14 +27,29 @@ export const fault: Text = /* @__PURE__ */ made(`Something went wrong while filt
 /** error: This file is not open */
 export const fileNotOpen: Text = /* @__PURE__ */ made(`This file is not open`);
 
+/** error: The folder does not answer. The drive may be disconnected. */
+export const folderSilent: Text = /* @__PURE__ */ made(`The folder does not answer. The drive may be disconnected.`);
+
 /** error: {path} is a folder */
 export const isFolder = (path: string): Text => made(`${path} is a folder`);
+
+/** error: The system lets bigjson open no more files, so {count:plain} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. | The system lets bigjson open no more files, so {count:plain} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. */
+export const leftOut = (count: number): Text => count === 1 ? made(`The system lets bigjson open no more files, so ${count} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.`) : made(`The system lets bigjson open no more files, so ${count} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.`);
+
+/** error: Not opened: a link leads out of the project now */
+export const linkLeadsOut: Text = /* @__PURE__ */ made(`Not opened: a link leads out of the project now`);
 
 /** error: This list is no longer there */
 export const listGone: Text = /* @__PURE__ */ made(`This list is no longer there`);
 
 /** error: This list is not open */
 export const listNotOpen: Text = /* @__PURE__ */ made(`This list is not open`);
+
+/** error: Not opened: somebody else made this session */
+export const madeByAnother: Text = /* @__PURE__ */ made(`Not opened: somebody else made this session`);
+
+/** error: The system lets bigjson open no more files */
+export const noHandles: Text = /* @__PURE__ */ made(`The system lets bigjson open no more files`);
 
 /** error: You may not read {path} */
 export const noPermission = (path: string): Text => made(`You may not read ${path}`);
@@ -47,6 +62,12 @@ export const notFound = (path: string): Text => made(`No file at ${path}`);
 
 /** error: This {what} is not open */
 export const notOpen = (what: string): Text => made(`This ${what} is not open`);
+
+/** reason: it is not a regular file */
+export const notRegular: Text = /* @__PURE__ */ made(`it is not a regular file`);
+
+/** part: not text */
+export const notText: Text = /* @__PURE__ */ made(`not text`);
 
 /** reason: it has no key and value */
 export const settingNoKey: Text = /* @__PURE__ */ made(`it has no key and value`);

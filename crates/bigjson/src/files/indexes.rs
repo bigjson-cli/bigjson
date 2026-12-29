@@ -1682,7 +1682,7 @@ impl Files {
                     .into_iter()
                     .map(|it| it.field)
                     .collect();
-                self.is_refused(file, indexed, opened.epoch, &there, &reason)
+                self.is_refused(file, indexed, opened.epoch, &there, reason.as_str())
             }
             error => Self::give_up(indexed, opened.epoch, &failure_of_build(error)),
         };
@@ -1878,8 +1878,7 @@ impl Files {
                 for field in &new {
                     let _ = opened.indexes.remove(field);
                 }
-                // The core gives this sentence as a `String` until round 2 has moved it.
-                return Err(refuse(Text::data(reason)));
+                return Err(refuse(reason));
             }
             // The session of the file, and what is wanted there, in one step.
             let _step = self.in_one_step();

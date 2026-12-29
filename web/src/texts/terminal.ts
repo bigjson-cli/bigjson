@@ -9,14 +9,23 @@ export const aLink: Text = /* @__PURE__ */ made(`a link`);
 /** help: View, filter and edit very large JSON and JSONL files in the browser */
 export const about: Text = /* @__PURE__ */ made(`View, filter and edit very large JSON and JSONL files in the browser`);
 
+/** error: The address cannot be used: {error:system}. Choose another with --host or --port. */
+export const addressUnusable = (error: string): Text => made(`The address cannot be used: ${error}. Choose another with --host or --port.`);
+
 /** help: bigjson export writes records to a file or to standard output. See bigjson export --help. */
 export const afterHelp: Text = /* @__PURE__ */ made(`bigjson export writes records to a file or to standard output. See bigjson export --help.`);
 
 /** error: The cache cannot be emptied: {error:system} */
 export const cacheNotEmptied = (error: string): Text => made(`The cache cannot be emptied: ${error}`);
 
+/** error: bigjson cannot start: {error:system} */
+export const cannotStart = (error: string): Text => made(`bigjson cannot start: ${error}`);
+
 /** help: Write the records of a file, or what a query makes of them, without the browser */
 export const exportAbout: Text = /* @__PURE__ */ made(`Write the records of a file, or what a query makes of them, without the browser`);
+
+/** error: Something went wrong inside bigjson, at {place:text}. */
+export const faultAt = (place: Text): Text => made(`Something went wrong inside bigjson, at ${place}.`);
 
 /** reason: {path} is not a folder but a link or a file, so it is left as it is */
 export const folderLeftAsIs = (path: string): Text => made(`${path} is not a folder but a link or a file, so it is left as it is`);
@@ -117,6 +126,12 @@ export const helpVerbose: Text = /* @__PURE__ */ made(`Log what the server does 
 /** help: Open more than 100 files from --from-file, --from-dir and --from-pipe */
 export const helpYes: Text = /* @__PURE__ */ made(`Open more than 100 files from --from-file, --from-dir and --from-pipe`);
 
+/** status: Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here. */
+export const inputNotOpenYet: Text = /* @__PURE__ */ made(`Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.`);
+
+/** error: Something went wrong inside bigjson. Try again. */
+export const insideFault: Text = /* @__PURE__ */ made(`Something went wrong inside bigjson. Try again.`);
+
 /** hint: a text that begins with - is joined to its option: {option}='…' */
 export const joinedToOption = (option: string): Text => made(`a text that begins with - is joined to its option: ${option}='…'`);
 
@@ -132,6 +147,15 @@ export const missingNone: Text = /* @__PURE__ */ made(`a value is required for '
 /** error: give omit or JSON, such as null */
 export const missingWants: Text = /* @__PURE__ */ made(`give omit or JSON, such as null`);
 
+/** status: {count:plain} more problem. The terminal names them all. | {count:plain} more problems. The terminal names them all. */
+export const moreProblems = (count: number): Text => count === 1 ? made(`${count} more problem. The terminal names them all.`) : made(`${count} more problems. The terminal names them all.`);
+
+/** status: {count:plain} more problem at the start. The terminal names them all. | {count:plain} more problems at the start. The terminal names them all. */
+export const moreProblemsAtStart = (count: number): Text => count === 1 ? made(`${count} more problem at the start. The terminal names them all.`) : made(`${count} more problems at the start. The terminal names them all.`);
+
+/** error: These are {count:plain} files. Add --yes to open more than {max:plain} at once. */
+export const needsYes = (count: number, max: number): Text => made(`These are ${count} files. Add --yes to open more than ${max} at once.`);
+
 /** part: nothing in it is used or deleted, and dropped files cannot be copied */
 export const noCopies: Text = /* @__PURE__ */ made(`nothing in it is used or deleted, and dropped files cannot be copied`);
 
@@ -141,11 +165,20 @@ export const noCurrentFolder = (error: string): Text => made(`The current folder
 /** part: nothing in it is used or deleted, and exports cannot be downloaded */
 export const noDownloads: Text = /* @__PURE__ */ made(`nothing in it is used or deleted, and exports cannot be downloaded`);
 
+/** error: None of the files can be opened. */
+export const noFileOpened: Text = /* @__PURE__ */ made(`None of the files can be opened.`);
+
+/** error: No port from {first:plain} to {last:plain} is free. Choose another with --port. */
+export const noFreePort = (first: number, last: number): Text => made(`No port from ${first} to ${last} is free. Choose another with --port.`);
+
 /** error: Your home folder cannot be found */
 export const noHomeFolder: Text = /* @__PURE__ */ made(`Your home folder cannot be found`);
 
 /** error: This bigjson was built without its page. Run "npm ci" and "npm run build" in web/, then build again. */
 export const noPage: Text = /* @__PURE__ */ made(`This bigjson was built without its page. Run "npm ci" and "npm run build" in web/, then build again.`);
+
+/** error: The system gives no random numbers: {error:system} */
+export const noRandom = (error: string): Text => made(`The system gives no random numbers: ${error}`);
 
 /** error: Open the link that bigjson printed in the terminal. */
 export const noToken: Text = /* @__PURE__ */ made(`Open the link that bigjson printed in the terminal.`);
@@ -171,11 +204,23 @@ export const nothingHere: Text = /* @__PURE__ */ made(`There is nothing here.`);
 /** error: Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe */
 export const nothingPiped: Text = /* @__PURE__ */ made(`Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe`);
 
+/** error: Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson export - --query '…' */
+export const nothingPipedExport: Text = /* @__PURE__ */ made(`Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson export - --query '…'`);
+
+/** hint: Open this link in your browser: {url} */
+export const openTheLink = (url: string): Text => made(`Open this link in your browser: ${url}`);
+
+/** warning: Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted. */
+export const openToNetwork: Text = /* @__PURE__ */ made(`Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted.`);
+
 /** help: Use this port */
 export const port: Text = /* @__PURE__ */ made(`Use this port`);
 
 /** error: Port {port:plain} is in use. Choose another with --port. */
 export const portInUse = (port: number): Text => made(`Port ${port} is in use. Choose another with --port.`);
+
+/** hint: Press Ctrl+C to stop bigjson. */
+export const pressToStop: Text = /* @__PURE__ */ made(`Press Ctrl+C to stop bigjson.`);
 
 /** error: bigjson was started with --read-only, so nothing can be changed */
 export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so nothing can be changed`);
@@ -188,3 +233,9 @@ export const secretUnusable = (path: string, reason: string): Text => made(`The 
 
 /** error: bigjson has stopped. */
 export const serverStopped: Text = /* @__PURE__ */ made(`bigjson has stopped.`);
+
+/** error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list. */
+export const tooManyFiles = (max: number): Text => made(`These are more than ${max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
+
+/** part: an unknown place */
+export const unknownPlace: Text = /* @__PURE__ */ made(`an unknown place`);

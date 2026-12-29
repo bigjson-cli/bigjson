@@ -254,3 +254,77 @@ text = "bigjson was started with --read-only, so nothing can be changed"
 kind = "error"
 code = "bad_request"
 text = "The message cannot be read: {reason:system}"
+
+[nothing_piped_export]
+kind = "error"
+text = "Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson export - --query '…'"
+
+[cannot_start]
+kind = "error"
+text = "bigjson cannot start: {error:system}"
+
+[unknown_place]
+kind = "part"
+where = "in the place of where a fault of the program happened"
+text = "an unknown place"
+
+[fault_at]
+kind = "error"
+text = "Something went wrong inside bigjson, at {place:text}."
+
+[open_to_network]
+kind = "warning"
+text = "Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted."
+
+[press_to_stop]
+kind = "hint"
+text = "Press Ctrl+C to stop bigjson."
+
+[open_the_link]
+kind = "hint"
+text = "Open this link in your browser: {url}"
+
+[inside_fault]
+kind = "error"
+code = "internal"
+text = "Something went wrong inside bigjson. Try again."
+
+[no_free_port]
+kind = "error"
+text = "No port from {first:plain} to {last:plain} is free. Choose another with --port."
+
+[no_file_opened]
+kind = "error"
+text = "None of the files can be opened."
+
+[needs_yes]
+kind = "error"
+text = "These are {count:plain} files. Add --yes to open more than {max:plain} at once."
+
+[too_many_files]
+kind = "error"
+text = "These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list."
+
+[input_not_open_yet]
+kind = "status"
+text = "Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here."
+
+[more_problems]
+kind = "status"
+one = "{count:plain} more problem. The terminal names them all."
+other = "{count:plain} more problems. The terminal names them all."
+
+[more_problems_at_start]
+kind = "status"
+one = "{count:plain} more problem at the start. The terminal names them all."
+other = "{count:plain} more problems at the start. The terminal names them all."
+
+[no_random]
+kind = "error"
+code = "internal"
+text = "The system gives no random numbers: {error:system}"
+
+[address_unusable]
+kind = "error"
+code = "internal"
+text = "The address cannot be used: {error:system}. Choose another with --host or --port."
