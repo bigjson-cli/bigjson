@@ -601,14 +601,15 @@ fn old_form(text: &str) -> Option<(usize, usize)> {
     Some((start, text.len() - rest.len()))
 }
 
-/// The message for this old form. One name without `( )` stands in it, because what is left
-/// without the `r =>`, `r.a == 1`, is read and asks for a field `r`.
+/// The message for this old form. One name is said, because what is left without the `r =>`,
+/// `r.a == 1` or `r == 1`, is read and asks for a field `r`.
 fn only_condition(form: &str, method: &str) -> Text {
-    let names = form.trim_end_matches("=>").trim_end_matches(is_space);
-    if names.starts_with('(') {
+    let names = form.trim_end_matches("=>");
+    let names = names.trim_matches(|one| is_space(one) || matches!(one, '(' | ')'));
+    if names.contains(',') {
         queries::write_only_condition(method)
     } else {
-        queries::write_only_condition_without(method, names)
+        queries::write_only_condition_without(names)
     }
 }
 
@@ -930,33 +931,30 @@ mod tests {
 
     #[test]
     fn the_old_form_of_a_condition_is_a_mistake() {
-        for (form, place) in [
-            ("r => a", Some("r =>")),
-            (" \n r\u{a0}=> a", Some("r\u{a0}=>")),
-            ("( x , i ) => a", Some("( x , i ) =>")),
-            ("(größe)=>#", Some("(größe)=>")),
-            ("in => a", Some("in =>")),
-            ("_ =>", Some("_ =>")),
-            ("r = > a", None),
-            ("() => a", None),
-            ("(x,) => a", None),
-            ("(x i) => a", None),
-            ("$x => a", None),
-            ("a$b => a", None),
-            ("a.b => a", None),
-            ("5 => a", None),
-            ("a or b => a", None),
-            ("r = 1", None),
+        // The name is that of the message. Without one there are several, or it is no old form.
+        for (form, place, name) in [
+            ("r => a", Some("r =>"), Some("r")),
+            ("( r ) => a", Some("( r ) =>"), Some("r")),
+            (" \n r\u{a0}=> a", Some("r\u{a0}=>"), Some("r")),
+            ("( x , i ) => a", Some("( x , i ) =>"), None),
+            ("(größe)=>#", Some("(größe)=>"), Some("größe")),
+            ("in => a", Some("in =>"), Some("in")),
+            ("_ =>", Some("_ =>"), Some("_")),
+            ("r = > a", None, None),
+            ("() => a", None, None),
+            ("(x,) => a", None, None),
+            ("(x i) => a", None, None),
+            ("$x => a", None, None),
+            ("a$b => a", None, None),
+            ("a.b => a", None, None),
+            ("5 => a", None, None),
+            ("a or b => a", None, None),
+            ("r = 1", None, None),
         ] {
-            // One name alone is said, so that nobody keeps it in front of the fields.
-            let name = place.and_then(|place| place.strip_suffix("=>"));
-            let name = name.map(|name| name.trim_end_matches(is_space));
             for word in ["filter", "some"] {
                 let message = match name {
-                    Some(name) if !name.starts_with('(') => {
-                        queries::write_only_condition_without(word, name)
-                    }
-                    _ => queries::write_only_condition(word),
+                    Some(name) => queries::write_only_condition_without(name),
+                    None => queries::write_only_condition(word),
                 };
                 let text = format!("é.{word}({form})");
                 let found = tokens(&text);
@@ -971,7 +969,7 @@ mod tests {
     /// Of a query and of its conditions.
     #[test]
     fn the_leftmost_mistake_counts() {
-        let old = queries::write_only_condition_without("filter", "r");
+        let old = queries::write_only_condition_without("r");
         for (text, message, place) in [
             ("# a.filter(;)", queries::unexpected("#"), "#"),
             ("a.filter(;) #", queries::unexpected(";"), ";"),

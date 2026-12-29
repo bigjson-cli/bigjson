@@ -201,5 +201,5 @@ export const writeAFunction: Text = /* @__PURE__ */ made(`Write a function here,
 /** error: Write only the filter, such as .{method}(level == "error") */
 export const writeOnlyCondition = (method: string): Text => made(`Write only the filter, such as .${method}(level == "error")`);
 
-/** error: Write only the filter, without {name} => and {name}., such as .{method}(level == "error") */
-export const writeOnlyConditionWithout = (method: string, name: string): Text => made(`Write only the filter, without ${name} => and ${name}., such as .${method}(level == "error")`);
+/** error: Write only the filter, without {name} =>: level for {name}.level, and . for {name} */
+export const writeOnlyConditionWithout = (name: string): Text => made(`Write only the filter, without ${name} =>: level for ${name}.level, and . for ${name}`);
