@@ -243,6 +243,12 @@ pub trait Laid: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The fields that the pending bulk changes of these records make: for each a record that has
+    /// nothing else. Which records have it is not looked up, so it may be that none has any more.
+    fn made_by_bulks(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+
     /// Whether [`inserted`](Self::inserted) and [`deleted`](Self::deleted) answer without
     /// reading the file. Reads nothing itself, so it can be asked under a lock.
     fn is_known(&self) -> bool {

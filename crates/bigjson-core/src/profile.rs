@@ -316,7 +316,7 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
 /// As [`profile`]. [`Error::Cancelled`] also soon after the signal of `how` is set while
 /// it waits.
 pub fn profile_within(container: &dyn Container, how: Walk<'_>) -> Result<Profile, Error> {
-    taken(container, &Untouched, false, how)
+    taken(container, &Untouched, None, how)
 }
 
 /// [`profile`] of the records as they look now. The places of the sample are those of the
@@ -339,7 +339,7 @@ pub fn profile_over(
         alone: &alone,
         long: &long,
     };
-    taken(container, laid, false, how)
+    taken(container, laid, None, how)
 }
 
 /// [`profile_over`] in the room that `how` gives: as [`profile_within`].
@@ -352,13 +352,14 @@ pub fn profile_over_within(
     laid: &dyn Laid,
     how: Walk<'_>,
 ) -> Result<Profile, Error> {
-    taken(container, laid, false, how)
+    taken(container, laid, None, how)
 }
 
 /// [`profile_over_within`] for the columns of a table. When the sample does not hold every
 /// record, it also has the fields of the new records and of those that were changed on their
-/// own, of as many as a sample has: whoever has made a field looks for it in the file. They
-/// come behind the fields of the sample.
+/// own, of as many as a sample has, and those that a bulk change makes: whoever has made a
+/// field looks for it in the file. They come behind the fields of the sample. The shares and
+/// the values of the fields are not right then.
 ///
 /// # Errors
 ///
@@ -368,16 +369,29 @@ pub fn profile_of_table(
     laid: &dyn Laid,
     how: Walk<'_>,
 ) -> Result<Profile, Error> {
-    taken(container, laid, true, how)
+    taken(container, laid, Some(Beside::MOST), how)
 }
 
-/// The most bytes of changed records that are read beside a sample: as many as one has.
-const CHANGED_MAX_BYTES: u64 = SAMPLE_PLACES * SAMPLE_PLACE_MAX_BYTES;
+/// How much is read of the records that were changed on their own, beside a sample. The one
+/// that comes to the end of the bytes is the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Beside {
+    records: u64,
+    bytes: u64,
+}
+
+impl Beside {
+    /// As much as of a sample.
+    const MOST: Self = Self {
+        records: SAMPLE_MAX_RECORDS,
+        bytes: SAMPLE_PLACES * SAMPLE_PLACE_MAX_BYTES,
+    };
+}
 
 fn taken(
     container: &dyn Container,
     laid: &dyn Laid,
-    has_changed: bool,
+    beside: Option<Beside>,
     how: Walk<'_>,
 ) -> Result<Profile, Error> {
     let cancel = how.cancel;
@@ -388,6 +402,7 @@ fn taken(
     let mut own = Vec::new();
     let mut awake = None;
     let deleted = Cell::new(0);
+    let read = Cell::new(0);
     let mut take = |record: &Record| {
         let in_file = record.text();
         // A bulk change reads all of a record to tell how it looks, into memory of its own.
@@ -435,17 +450,17 @@ fn taken(
         };
         let memory = held.memory(&mut own, text.range().len());
         read_text(source, text, memory, cancel)?;
+        read.set(read.get() + text.len());
         tree.add(memory, cancel)
     };
     let sample = sample::sample(container, cancel, &mut take)?;
     let mut sampled = sample.sampled - deleted.get();
-    if has_changed && !sample.whole {
-        let most = usize::try_from(SAMPLE_MAX_RECORDS).unwrap_or(usize::MAX);
-        let mut left = CHANGED_MAX_BYTES;
-        for record in laid.changed_alone(most, cancel)? {
+    if let Some(most) = beside.filter(|_| !sample.whole) {
+        let before = read.get();
+        let records = usize::try_from(most.records).unwrap_or(usize::MAX);
+        for record in laid.changed_alone(records, cancel)? {
             take(&record)?;
-            left = left.saturating_sub(record.text().map_or(0, Span::len));
-            if left == 0 {
+            if read.get() - before >= most.bytes {
                 break;
             }
         }
@@ -463,11 +478,16 @@ fn taken(
                 tree.add(&new.text, cancel)?;
             }
         }
-    } else if has_changed {
+    } else if beside.is_some() {
         // They are in memory, so all of them can be looked at.
         for new in new {
             if new.text.len() as u64 <= TESTED_RECORD_MAX_BYTES {
                 tree.add(&new.text, cancel)?;
+            }
+        }
+        if !sample.whole {
+            for made in laid.made_by_bulks() {
+                tree.add(&made, cancel)?;
             }
         }
     }

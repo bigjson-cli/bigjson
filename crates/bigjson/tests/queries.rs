@@ -1483,6 +1483,35 @@ fn a_table_has_the_fields_of_changes_outside_of_the_sample() {
     assert_eq!(written.lines().nth(141), Some("1,2,"));
 }
 
+/// All records of the table have the field, and none of the sample has it.
+#[test]
+fn a_table_has_the_field_of_a_bulk_change_outside_of_the_sample() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(30_000), sampled());
+    let some = tab.filter(&file, "n in [141, 142, 143]");
+    tab.counted(&some);
+    for (action, head) in [
+        (
+            json!({ "op": "set", "path": "reviewed", "text": "true" }),
+            "n,reviewed",
+        ),
+        (
+            json!({ "op": "rename", "path": "reviewed", "to": "seen" }),
+            "n,seen",
+        ),
+    ] {
+        add(
+            &mut tab,
+            &file,
+            json!({ "kind": "bulk", "view": some["id"], "action": action }),
+        );
+        tab.count_that(&some, "the count of now", |count| count["done"] == true);
+        assert_eq!(
+            table(&server, &mut tab, &some),
+            format!("{head}\r\n141,true\r\n142,true\r\n143,true\r\n")
+        );
+    }
+}
+
 /// The state of the rows is taken, and then steps come before the fields are known.
 #[test]
 fn the_columns_and_the_rows_are_of_one_state() {

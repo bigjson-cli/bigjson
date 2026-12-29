@@ -11,13 +11,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::limits::{MIB, SAMPLE_AFTER_INDEX_UNDER_BYTES, SAMPLE_MAX_RECORDS};
 use bigjson_core::profile::{Profile, profile_of_table, profile_over_within};
 use futures_util::FutureExt;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, timeout_at};
 
 use super::track::Job;
@@ -49,6 +48,10 @@ pub(crate) struct ProfileState {
     latest: Option<Latest>,
     /// The last one of [`Files::profile_at`].
     of_table: Option<OfTable>,
+    /// The one that is being taken, and its `rev`. It goes on when nobody waits for it: the
+    /// next preview would begin it anew otherwise, and one that takes longer than a preview
+    /// waits would never come.
+    taking: Option<(u64, Taking)>,
     is_running: bool,
     /// The `rev` of the last attempt, also of one that has failed: so nobody tries for ever.
     tried: u64,
@@ -95,12 +98,39 @@ struct Latest {
 
 /// A profile for the columns of a table over the changes of one state. The preview that comes
 /// with each key, and the export behind it, take the same one.
+#[derive(Clone)]
 struct OfTable {
     profile: Arc<Profile>,
     rev: u64,
-    /// The size of the container before the sample was taken.
+    /// The size of the container before the sample was taken, and how many records it had.
     bytes: u64,
+    records: u64,
 }
+
+impl OfTable {
+    /// Whether it is enough for a table of this state. It follows a file that grows as the
+    /// profile that everybody has does.
+    fn fits(&self, rev: u64, bytes: u64, is_done: bool) -> bool {
+        let is_old = is_outdated(self.bytes, bytes, is_small(&self.profile, self.bytes));
+        self.rev == rev && !is_old && self.is_as_good_as_can_be(is_done)
+    }
+
+    fn is_as_good_as_can_be(&self, is_done: bool) -> bool {
+        !(self.profile.provisional && is_done)
+    }
+
+    /// When the file has grown since, the sample no longer holds every record.
+    fn now(&self, records: u64) -> Arc<Profile> {
+        let mut profile = Arc::clone(&self.profile);
+        if profile.whole && records > self.records {
+            Arc::make_mut(&mut profile).whole = false;
+        }
+        profile
+    }
+}
+
+/// What came of a sample for a table. `None` while it is being taken.
+type Taking = watch::Receiver<Option<Result<OfTable, Failure>>>;
 
 impl Latest {
     /// When the file has grown since, the sample no longer holds every record.
@@ -288,7 +318,8 @@ impl Files {
     /// The profile for the columns of a table whose rows are taken from `moment`: of that
     /// state, whatever was done since, and with the fields that single changes have brought.
     /// `is_final` as [`final_profile`](Self::final_profile), and otherwise as
-    /// [`some_profile`](Self::some_profile). It ends when nobody waits for it.
+    /// [`some_profile`](Self::some_profile). One sample is taken of a container at a time, and
+    /// it goes on when nobody waits for it any more, until the container is closed.
     ///
     /// # Errors
     ///
@@ -314,39 +345,86 @@ impl Files {
             }
             // The first change came after the moment.
         }
-        let bytes = job.container().extent().span.len();
-        if is_final || bytes < SAMPLE_AFTER_INDEX_UNDER_BYTES {
+        if is_final {
             Waiter::for_job(job).wait_until_done(self).await?;
         } else {
-            // It has waited for the first records.
+            // It has waited for the first records, and in a small file for all.
             self.first_profile(None, job).await?;
         }
-        let is_done = job.container().progress().done;
-        let bytes = job.container().extent().span.len();
-        if let Some(known) = &lock(&job.profile).of_table
-            && (known.rev, known.bytes) == (moment.rev, bytes)
-            && !(known.profile.provisional && is_done)
-        {
-            return Ok(Arc::clone(&known.profile));
+        loop {
+            let (rev, mut taking) = {
+                let bytes = job.container().extent().span.len();
+                let progress = job.container().progress();
+                let mut state = lock(&job.profile);
+                if let Some(known) = &state.of_table
+                    && known.fits(moment.rev, bytes, progress.done)
+                {
+                    return Ok(known.now(progress.records));
+                }
+                match &state.taking {
+                    Some(running) => running.clone(),
+                    None => {
+                        let begun = (moment.rev, self.take_for_table(job, moment));
+                        state.taking = Some(begun.clone());
+                        begun
+                    }
+                }
+            };
+            let taken = taking.wait_for(Option::is_some).await;
+            let taken = taken.map_err(|_| internal())?.clone();
+            // Of another state: this one has its turn now.
+            if rev != moment.rev {
+                continue;
+            }
+            let taken = taken.ok_or_else(internal)??;
+            let progress = job.container().progress();
+            // The index can have come to its end meanwhile. A file that goes on growing is not
+            // followed here, or this could last for ever.
+            if taken.is_as_good_as_can_be(progress.done) {
+                return Ok(taken.now(progress.records));
+            }
         }
-        let hook = self.shared.hooks.profile.clone();
-        let (all, shared, laid) = (self.clone(), Arc::clone(job), Arc::clone(&moment.laid));
-        let is_gone = Ended::default();
-        let cancel = is_gone.0.clone();
-        let work = &self.shared.work;
-        let profile = work
-            .run(&work.profiles, move || match hook {
-                Some(make) => make(shared.container(), &cancel),
-                None => profile_of_table(shared.container(), &*laid, all.passes().walk(&cancel)),
-            })
-            .await??;
-        let profile = Arc::new(profile);
-        lock(&job.profile).of_table = Some(OfTable {
-            profile: Arc::clone(&profile),
-            rev: moment.rev,
-            bytes,
+    }
+
+    /// Takes a profile for a table, keeps it and tells those who wait.
+    fn take_for_table(&self, job: &Arc<Job>, moment: &Moment) -> Taking {
+        let (sender, taking) = watch::channel(None);
+        let (files, job) = (self.clone(), Arc::clone(job));
+        let (laid, rev) = (Arc::clone(&moment.laid), moment.rev);
+        self.shared.runtime.spawn(async move {
+            let (all, shared) = (files.clone(), Arc::clone(&job));
+            let hook = files.shared.hooks.profile.clone();
+            let work = &files.shared.work;
+            let taken = work.run(&work.profiles, move || {
+                let (container, cancel) = (shared.container(), shared.signal());
+                let bytes = container.extent().span.len();
+                let records = container.progress().records;
+                let profile = match hook {
+                    Some(make) => make(container, cancel),
+                    None => profile_of_table(container, &*laid, all.passes().walk(cancel)),
+                }?;
+                Ok::<_, Error>(OfTable {
+                    profile: Arc::new(profile),
+                    rev,
+                    bytes,
+                    records,
+                })
+            });
+            let taken = match taken.await {
+                _ if job.signal().is_cancelled() => Err(not_open(NotOpen::File)),
+                Ok(taken) => taken.map_err(Failure::from),
+                Err(failure) => Err(failure),
+            };
+            {
+                let mut state = lock(&job.profile);
+                state.taking = None;
+                if let Ok(taken) = &taken {
+                    state.of_table = Some(taken.clone());
+                }
+            }
+            sender.send_replace(Some(taken));
         });
-        Ok(profile)
+        taking
     }
 
     /// Returns when the last profile is good enough: `is_enough` gets it, and the least `rev`
@@ -387,16 +465,6 @@ impl Files {
             track.job().keep_indexing(self);
         }
         failure
-    }
-}
-
-/// Tells the thread of a profile, when it is dropped, that nobody waits for it any more.
-#[derive(Default)]
-struct Ended(Cancel);
-
-impl Drop for Ended {
-    fn drop(&mut self) {
-        self.0.cancel();
     }
 }
 
@@ -586,6 +654,7 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
+    use bigjson_core::cancel::Cancel;
     use bigjson_core::container::{Chunk, Record};
     use bigjson_core::limits::TESTED_ALONE_ABOVE_BYTES;
     use bigjson_core::overlay::changes::{Action, Applied, Step};
@@ -933,6 +1002,110 @@ mod tests {
         assert!(!last.provisional);
         assert!(Arc::ptr_eq(&last, &at(false)) && Arc::ptr_eq(&last, &at(true)));
         runtime.block_on(async { files.stop() });
+    }
+
+    /// A sample that takes longer than a preview waits: the next preview finds it, and does not
+    /// begin another one. It is stopped when the file is closed.
+    #[test]
+    fn a_sample_for_a_table_goes_on_without_its_preview() {
+        let runtime = runtime().expect("a runtime");
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let (gate, taken) = (Gate::new(), Arc::new(AtomicUsize::new(0)));
+        let (held, count) = (gate.clone(), Arc::clone(&taken));
+        let hooks = Hooks {
+            no_watcher: true,
+            profile: Some(Arc::new(move |_, cancel| {
+                // The first one is that for everybody.
+                if count.fetch_add(1, Ordering::SeqCst) > 0 {
+                    held.wait(cancel);
+                }
+                if cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                Ok(Profile::default())
+            })),
+            ..Hooks::default()
+        };
+        let files =
+            runtime.block_on(async { Files::new(folders, access, false, Work::new(), hooks) });
+        let file = runtime.block_on(async { files.open(&path, None).expect("it opens") });
+        let moment = |rev| Moment {
+            laid: Arc::new(Changed),
+            ..Moment::of_file(rev)
+        };
+        let until = std::time::Instant::now() + PATIENCE;
+        // Until it is at work, and then the preview gives up.
+        let give_up = |moment: &Moment, count: usize| {
+            runtime.block_on(async {
+                let mut asked = Box::pin(files.profile_at(&file.root, moment, false));
+                while gate.waiting() == 0 || taken.load(Ordering::SeqCst) < count {
+                    assert!((&mut asked).now_or_never().is_none(), "it has an answer");
+                    assert!(std::time::Instant::now() < until, "no sample");
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            });
+        };
+        let whole = |moment: &Moment, is_final| {
+            let asked = files.profile_at(&file.root, moment, is_final);
+            let asked = async { timeout(PATIENCE, asked).await };
+            runtime.block_on(asked).expect("in time")
+        };
+        for _ in 0..3 {
+            give_up(&moment(1), 2);
+        }
+        // One of another state waits for its turn.
+        let next = moment(2);
+        give_up(&next, 2);
+        assert_eq!(taken.load(Ordering::SeqCst), 2);
+        gate.open();
+        let first = whole(&moment(1), false).expect("a profile");
+        assert_eq!(taken.load(Ordering::SeqCst), 2);
+        let second = whole(&next, true).expect("a profile");
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(taken.load(Ordering::SeqCst), 3);
+
+        gate.close();
+        give_up(&moment(3), 4);
+        let job = file.root.job();
+        files.close(file.id()).expect("it is open");
+        while lock(&job.profile).taking.is_some() {
+            assert!(std::time::Instant::now() < until, "it goes on for ever");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let failure = whole(&moment(3), false).expect_err("it is closed");
+        assert_eq!(failure.code, crate::protocol::ErrorCode::NotOpen);
+        runtime.block_on(async { files.stop() });
+    }
+
+    /// The columns follow a file that grows as the fields that everybody sees.
+    #[test]
+    fn a_profile_for_a_table_gets_old() {
+        let of = |provisional, whole, sampled, bytes| OfTable {
+            profile: Arc::new(Profile {
+                provisional,
+                whole,
+                sampled,
+                ..Profile::default()
+            }),
+            rev: 5,
+            bytes,
+            records: sampled,
+        };
+        let large = of(false, false, 20_000, 1_000);
+        assert!(large.fits(5, 1_000, true) && large.fits(5, 1_099, true));
+        assert!(!large.fits(5, 1_100, true));
+        assert!(!large.fits(4, 1_000, true) && !large.fits(6, 1_000, true));
+        // Of a small file each new record counts.
+        let small = of(false, true, 10, 1_000);
+        assert!(small.fits(5, 1_000, true) && !small.fits(5, 1_001, true));
+        let early = of(true, false, 20_000, 1_000);
+        assert!(early.fits(5, 1_000, false) && !early.fits(5, 1_000, true));
+        let whole = of(false, true, 2_000, 1_000);
+        assert!(whole.now(2_000).whole && !whole.now(2_001).whole);
     }
 
     /// The first sample waits in its middle while bulk changes come. It stays that of its

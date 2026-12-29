@@ -877,6 +877,21 @@ impl Laid for Over {
         Ok(records)
     }
 
+    fn made_by_bulks(&self) -> Vec<Vec<u8>> {
+        if self.is_gone {
+            return Vec::new();
+        }
+        let bulks = self.state.bulks.iter();
+        let own: Vec<_> = bulks
+            .filter(|bulk| bulk.list == self.holders.list)
+            .collect();
+        let made = own.iter().enumerate().filter_map(|(at, bulk)| {
+            let is_gone = |name: &str| own[at + 1..].iter().any(|later| later.takes(name, bulk));
+            bulk.made(is_gone)
+        });
+        made.collect()
+    }
+
     fn is_known(&self) -> bool {
         if self.unit.get().is_none() && self.has_bulks_around() {
             return false;

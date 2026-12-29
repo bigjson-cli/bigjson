@@ -430,3 +430,55 @@ fn single_changes_of_a_list_in_a_record() {
     let records = overlay.over(&list).changed_alone(9, &Cancel::new());
     assert!(records.expect("it reads").is_empty(), "the list is gone");
 }
+
+/// A bulk change can lie where nobody looks, too. It says which field it makes.
+#[test]
+fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
+    let text: String = (0..30_000)
+        .map(|n| format!("{{\"n\":{:05}}}\n", n + 10_000))
+        .collect();
+    let mut file = overlay_support::lines(&text);
+    let root = file.root();
+    let (some, more) = ([140, 141], [140, 141, 142]);
+    let mut then = |places: &[usize], action: Action, expected: &[&str]| {
+        file.bulk(&root, places, action.clone());
+        assert_eq!(paths(&of_table(&file)), expected, "{action:?}");
+        // One that was undone is not there.
+        assert!(file.undo());
+        let without = paths(&of_table(&file));
+        assert!(file.redo());
+        assert_eq!(paths(&of_table(&file)), expected);
+        without
+    };
+    assert_eq!(
+        then(&some, set_all("reviewed", "true"), &["n", "reviewed"]),
+        ["n"]
+    );
+    // Nothing new in the record itself: `n` is a number, and it stays the same field.
+    then(&some, set_all("n.x", "1"), &["n", "reviewed"]);
+    then(
+        &some,
+        rename_all("n", "a\"b"),
+        &["n", "reviewed", ".\"a\\\"b\""],
+    );
+    // The same records: no one has the old name any more.
+    then(
+        &some,
+        rename_all("reviewed", "seen"),
+        &["n", "seen", ".\"a\\\"b\""],
+    );
+    // Whether other ones hold all of them is not looked up, so the name stays.
+    then(
+        &more,
+        rename_all("seen", "last"),
+        &["n", "seen", ".\"a\\\"b\"", "last"],
+    );
+    then(
+        &more,
+        overlay_support::remove_all("last"),
+        &["n", "seen", ".\"a\\\"b\""],
+    );
+    then(&more, Action::Delete, &["n", "seen", ".\"a\\\"b\""]);
+    then(&some, set_all("", "{\"w\":1,\"v\":2}"), &["n", "w", "v"]);
+    then(&some, set_all("", "[{\"z\":1}]"), &["n"]);
+}

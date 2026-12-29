@@ -558,20 +558,25 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let place = runtime.block_on(Place::new("1\n1\n1\n"));
         let most = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits in memory");
-        let moment = place.grown(vec![b'x'; most + 1]);
-        let filter = format!(". == 1 and $bytes <= {most}");
-        let mut taken = place.matching(&runtime, &filter, moment);
-        let mut out = Vec::new();
-        let done = taken.write(
-            &as_they_are(ExportFormat::Jsonl),
-            To::Stream(&mut out),
-            &mut |_| (),
-            &mut || Ok(()),
-            &Cancel::new(),
-        );
-        let done = done.expect("it is written");
-        assert_eq!((done.failed, done.first_failed), (1, Some(2)));
-        assert_eq!(out, b"1\n");
+        for (filter, expected) in [
+            (format!(". == 1 and $bytes <= {most}"), (1, Some(2))),
+            // Here nobody can test the first one, either.
+            (". == 1".to_owned(), (2, Some(1))),
+        ] {
+            let moment = place.grown(vec![b'x'; most + 1]);
+            let mut taken = place.matching(&runtime, &filter, moment);
+            let mut out = Vec::new();
+            let done = taken.write(
+                &as_they_are(ExportFormat::Jsonl),
+                To::Stream(&mut out),
+                &mut |_| (),
+                &mut || Ok(()),
+                &Cancel::new(),
+            );
+            let done = done.expect("it is written");
+            assert_eq!((done.failed, done.first_failed), expected, "{filter}");
+            assert_eq!(out, b"1\n");
+        }
         runtime.block_on(async { place.files.stop() });
     }
 }

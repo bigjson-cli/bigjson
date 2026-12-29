@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::cancel::Cancel;
+use crate::cond::quoted;
 use crate::container::{
     Chunk, Container, Direction, LongRecords, Place as At, Query, Record, Walk, room_for,
 };
@@ -77,6 +78,45 @@ impl Bulk {
 
     pub fn is_delete(&self) -> bool {
         self.action == Action::Delete
+    }
+
+    /// A record with the field that it makes in the records themselves, and nothing else. `None`
+    /// when it makes none, and when `is_gone` says so of its name.
+    pub fn made(&self, is_gone: impl Fn(&str) -> bool) -> Option<Vec<u8>> {
+        let name = match &self.action {
+            Action::Set { path, .. } if path.0.is_empty() => return Some(self.text.to_vec()),
+            // With more steps it changes a value that a record has already.
+            Action::Set { path, .. } => match &path.0[..] {
+                [FieldStep::Key(name)] => name,
+                _ => return None,
+            },
+            Action::Rename { path, to } if path.0.len() == 1 => to,
+            Action::Rename { .. } | Action::Remove { .. } | Action::Delete => return None,
+        };
+        (!is_gone(name)).then(|| format!("{{{}:null}}", quoted(name)).into_bytes())
+    }
+
+    /// Whether it takes this name out of every record in which `earlier` can have put it. Only
+    /// the same set is known to hold all of them.
+    pub fn takes(&self, name: &str, earlier: &Self) -> bool {
+        let is_taken = match &self.action {
+            Action::Rename { to, .. } if to == name => false,
+            Action::Remove { path } | Action::Rename { path, .. } => {
+                matches!(&path.0[..], [FieldStep::Key(own)] if own == name)
+            }
+            // Another record stands there.
+            Action::Set { path, .. } => path.0.is_empty(),
+            // It still has its fields, and can be restored.
+            Action::Delete => false,
+        };
+        let is_same = |(one, other): (&(Chunk, Matches), &(Chunk, Matches))| {
+            one.0.span == other.0.span && one.1 == other.1
+        };
+        let (own, before) = (&self.set, &earlier.set);
+        is_taken
+            && (own.count, own.chunks.len()) == (before.count, before.chunks.len())
+            && own.inserted == before.inserted
+            && own.chunks.iter().zip(&*before.chunks).all(is_same)
     }
 
     /// How deep in a record the objects lie whose members it changes.
