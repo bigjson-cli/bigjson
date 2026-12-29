@@ -567,10 +567,7 @@ fn the_requests_of_this_phase_answer() {
     let mut tab = server.tab();
     let file = tab.open(&path);
     let id = file["id"].clone();
-    let action = json!({ "op": "delete" });
     for (op, fields) in [
-        ("changes.export", json!({ "file": id })),
-        ("bulk.preview", json!({ "view": 1, "action": action })),
         ("save", json!({ "file": id })),
         ("save.as", json!({ "file": id, "path": "b.jsonl" })),
         // This one is of phase 4.

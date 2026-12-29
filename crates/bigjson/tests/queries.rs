@@ -1219,3 +1219,173 @@ fn a_preview_leaves_out_what_is_broken_now() {
     assert_eq!(facts(&after), (3, 3, 0, 0, "all"));
     assert_eq!(after["text"], "[\n1,\n2,\n3");
 }
+
+// ------------------------------------------------------------- the profile of now
+
+/// With the real profile.
+fn sampled() -> Hooks {
+    Hooks {
+        profile: None,
+        ..hooks()
+    }
+}
+
+fn step(tab: &mut Tab, file: &Value, op: &str) {
+    tab.ask(op, json!({ "file": file["id"] }));
+}
+
+fn add(tab: &mut Tab, file: &Value, change: Value) -> Value {
+    let fields = json!({ "file": file["id"], "change": change });
+    tab.ask("change.add", fields)["seq"].clone()
+}
+
+/// The fields that the next `profile.get` names, and how many records it knows.
+fn fields_of(tab: &mut Tab, file: &Value, container: &Value) -> (Vec<String>, Value, Value) {
+    let fields = json!({ "file": file["id"], "container": container });
+    let profile = tab.ask("profile.get", fields);
+    let all = profile["fields"].as_array().expect("a list");
+    let name = |field: &Value| field["path"].as_str().expect("a path").to_owned();
+    let mut names: Vec<String> = all.iter().map(name).collect();
+    names.sort();
+    (names, profile["sampled"].clone(), profile["whole"].clone())
+}
+
+/// A bulk change that comes or goes tells each tab of a new profile, once, and it has the fields
+/// of then. A change of one record tells nothing.
+#[test]
+fn the_profile_follows_a_bulk_change() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), sampled());
+    let mut other = server.tab();
+    let root = json!([]);
+    // Whichever comes first: the answer or the event.
+    let before = fields_of(&mut tab, &file, &root);
+    assert_eq!(before, (vec!["n".to_owned()], json!(9), json!(true)));
+    let view = tab.filter(&file, "n > 6");
+    tab.counted(&view);
+    other.settle();
+    for one in [&mut tab, &mut other] {
+        one.waiting.clear();
+    }
+    let mut follows = |tab: &mut Tab, what: &str, names: &[&str]| {
+        for one in [&mut *tab, &mut other] {
+            let ready = one.event("profile.ready");
+            assert_eq!(
+                (&ready["file"], &ready["container"]),
+                (&file["id"], &root),
+                "{what}"
+            );
+            let (now, sampled, whole) = fields_of(one, &file, &root);
+            assert_eq!(
+                (now, sampled, whole),
+                (
+                    names.iter().map(|name| (*name).to_owned()).collect(),
+                    json!(9),
+                    json!(true)
+                ),
+                "{what}"
+            );
+            one.settle();
+            let names = one.names();
+            assert!(
+                !names.contains(&"\"profile.ready\"".to_owned()),
+                "{what}: {names:?}"
+            );
+        }
+    };
+    let bulk = |action: Value| json!({ "kind": "bulk", "view": view["id"], "action": action });
+    let set = json!({
+        "kind": "replace", "container": [], "id": "0", "text": "{\"n\":1,\"one\":1}",
+    });
+    add(&mut tab, &file, set.clone());
+    let seq = add(
+        &mut tab,
+        &file,
+        bulk(json!({ "op": "set", "path": "b", "text": "1" })),
+    );
+    // Only one, though two changes were made: that of one record tells nothing.
+    follows(&mut tab, "a bulk change", &["b", "n", "one"]);
+    step(&mut tab, &file, "change.undo");
+    follows(&mut tab, "undo", &["n", "one"]);
+    step(&mut tab, &file, "change.redo");
+    follows(&mut tab, "redo", &["b", "n", "one"]);
+    tab.ask("change.revert", json!({ "file": file["id"], "seq": seq }));
+    follows(&mut tab, "revert", &["n", "one"]);
+    step(&mut tab, &file, "change.undo");
+    follows(&mut tab, "undo of the revert", &["b", "n", "one"]);
+    step(&mut tab, &file, "change.discard");
+    follows(&mut tab, "discard", &["n"]);
+    // Nothing of it is a bulk change.
+    add(&mut tab, &file, set);
+    step(&mut tab, &file, "change.undo");
+    step(&mut tab, &file, "change.redo");
+    step(&mut tab, &file, "change.discard");
+    tab.count_that(&view, "the count of now", |count| count["done"] == true);
+    // It comes behind them, and it is the only one.
+    let gone = json!({ "op": "delete" });
+    add(&mut tab, &file, bulk(gone));
+    for one in [&mut tab, &mut other] {
+        one.event("profile.ready");
+        assert_eq!(
+            fields_of(one, &file, &root),
+            (vec!["n".to_owned()], json!(6), json!(true))
+        );
+        one.settle();
+        assert!(!one.names().contains(&"\"profile.ready\"".to_owned()));
+    }
+}
+
+/// A list in the file has a profile of its own when somebody has asked for it, and it follows,
+/// too: here a bulk change of the records around it.
+#[test]
+fn the_profile_of_a_list_follows() {
+    let content = "[{\"l\":[{\"a\":1},{\"a\":2}]},{\"n\":1}]";
+    let (_server, mut tab, file) = opened("a.json", content, sampled());
+    tab.indexed(&file);
+    let list = json!(["1", "l"]);
+    tab.view_in(&file, list.clone());
+    let names = |of: &[&str]| of.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    assert_eq!(fields_of(&mut tab, &file, &list).0, names(&["a"]));
+    let view = tab.filter(&file, "exists(l)");
+    tab.counted(&view);
+    tab.settle();
+    tab.waiting.clear();
+    let action = json!({ "op": "rename", "path": "l[].a", "to": "z" });
+    add(
+        &mut tab,
+        &file,
+        json!({ "kind": "bulk", "view": view["id"], "action": action }),
+    );
+    let ready = |tab: &mut Tab, container: &Value| {
+        tab.next_that("profile.ready", |message| {
+            message["ev"] == "profile.ready" && message["container"] == *container
+        });
+    };
+    ready(&mut tab, &list);
+    ready(&mut tab, &json!([]));
+    assert_eq!(fields_of(&mut tab, &file, &list).0, names(&["z"]));
+}
+
+/// The columns of a table without a query are the fields of now, also right behind the change:
+/// the old profile would name one that is gone.
+#[test]
+fn a_table_has_the_columns_of_now() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), sampled());
+    fields_of(&mut tab, &file, &json!([]));
+    let view = tab.filter(&file, "$bytes > 0");
+    for (from, to) in [("n", "m"), ("m", "o"), ("o", "p")] {
+        tab.count_that(&view, "the count of now", |count| count["done"] == true);
+        let action = json!({ "op": "rename", "path": from, "to": to });
+        add(
+            &mut tab,
+            &file,
+            json!({ "kind": "bulk", "view": view["id"], "action": action }),
+        );
+        let fields = json!({ "view": view["id"], "format": "tsv" });
+        let answer = preview(&mut tab, fields.clone());
+        assert_eq!(answer["text"], format!("{to}\n1\n2\n3\n"));
+        assert_eq!(
+            exported(&server, &mut tab, &fields),
+            format!("{to}\n1\n2\n3\n")
+        );
+    }
+}

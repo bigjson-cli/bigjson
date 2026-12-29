@@ -1,5 +1,9 @@
 //! The field profile of a container: made once, once more when the first one was
-//! provisional, and again when the file has grown much.
+//! provisional, and again when the file has grown much, or when a bulk change came or went.
+//!
+//! A profile is of one [`Moment`]. It is taken again after a step with which a bulk change came
+//! or went. The state of the file says which one was the last, in the same turn in which the
+//! step is seen. So whoever waits for a profile behind such a step never gets an older one.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,13 +11,13 @@ use std::time::Duration;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::limits::{MIB, SAMPLE_AFTER_INDEX_UNDER_BYTES, SAMPLE_MAX_RECORDS};
-use bigjson_core::profile::{Profile, profile_within};
+use bigjson_core::profile::{Profile, profile_over_within};
 use futures_util::FutureExt;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout_at};
 
 use super::track::Job;
-use super::{Files, NotOpen, Track, Waiter, convert, lock, not_open};
+use super::{File, Files, Moment, NotOpen, Track, Waiter, convert, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::ProfileGetAnswer;
 use crate::server::work::internal;
@@ -40,12 +44,17 @@ const GROWN_PART: u64 = 10;
 pub(crate) struct ProfileState {
     latest: Option<Latest>,
     is_running: bool,
+    /// The `rev` of the last attempt, also of one that has failed: so nobody tries for ever.
+    tried: u64,
+    /// How many there were.
+    #[cfg(test)]
+    attempts: u64,
     /// The `profile.get` that wait for the first one. Taken out in the step that
     /// sets `latest`, because a page either gets an answer or an event.
     waiting: Vec<Waiting>,
-    /// Those that wait for a profile that is not provisional. Taken out when there is
-    /// one, and when none will come.
-    waiting_for_final: Vec<oneshot::Sender<Result<(), Failure>>>,
+    /// Those that wait for a profile that is not provisional, each with the `rev` that it has
+    /// to know at least. Taken out when there is one, and when none will come.
+    waiting_for_final: Vec<(u64, oneshot::Sender<Result<(), Failure>>)>,
     /// Held while an answer is written and put in line, and while the pages are
     /// told of a new profile. So no old profile arrives after the news of a
     /// better one, and the hub is not held for a long answer.
@@ -68,13 +77,18 @@ struct Latest {
     answer: Arc<ProfileGetAnswer>,
     /// The size of the container before the sample was taken.
     bytes: u64,
+    /// How many records the file had that a sample of all has seen. With changes that is not
+    /// how many were sampled: some are marked deleted, and others are not in the file.
+    records: u64,
     is_small: bool,
+    /// The `rev` of the moment that it is about.
+    rev: u64,
 }
 
 impl Latest {
     /// When the file has grown since, the sample no longer holds every record.
     fn compare(&mut self, container: &dyn Container) {
-        if self.profile.whole && container.progress().records > self.profile.sampled {
+        if self.profile.whole && container.progress().records > self.records {
             Arc::make_mut(&mut self.profile).whole = false;
             Arc::make_mut(&mut self.answer).whole = false;
         }
@@ -223,13 +237,17 @@ impl Files {
 
 impl Files {
     /// The profile that is there at this moment, or the first one, which can be
-    /// provisional.
+    /// provisional. When a bulk change came or went meanwhile, the one that knows it: the old
+    /// one can name fields that are gone.
     ///
     /// # Errors
     ///
     /// Why it cannot be taken, and `not_open` when the file is closed.
     pub(crate) async fn some_profile(&self, track: &Track) -> Result<Arc<Profile>, Failure> {
-        self.first_profile(None, track.job()).await?;
+        let job = track.job();
+        self.first_profile(None, job).await?;
+        self.wait_for_profile(job, |latest, least| latest.rev >= least)
+            .await?;
         // Nobody takes a profile away.
         self.latest_profile(track).ok_or_else(internal)
     }
@@ -243,26 +261,41 @@ impl Files {
     /// Why it cannot be taken, also why the index has ended early, and `not_open` when
     /// the file is closed.
     pub(crate) async fn final_profile(&self, track: &Track) -> Result<Arc<Profile>, Failure> {
-        let job = track.job();
+        self.wait_for_profile(track.job(), |latest, least| {
+            !latest.profile.provisional && latest.rev >= least
+        })
+        .await?;
+        self.latest_profile(track).ok_or_else(internal)
+    }
+
+    /// Returns when the last profile is good enough: `is_enough` gets it, and the least `rev`
+    /// that it has to know. If it is not, the next one that is not provisional is waited for.
+    async fn wait_for_profile(
+        &self,
+        job: &Arc<Job>,
+        is_enough: impl FnOnce(&Latest, u64) -> bool,
+    ) -> Result<(), Failure> {
         let news = {
+            let least = last_bulk(job);
             let mut state = lock(&job.profile);
             if let Some(latest) = state.latest(job.container())
-                && !latest.profile.provisional
+                && is_enough(latest, least)
             {
-                return Ok(Arc::clone(&latest.profile));
+                return Ok(());
             }
             let (sender, news) = oneshot::channel();
             // Those that were stopped.
-            state.waiting_for_final.retain(|other| !other.is_closed());
-            state.waiting_for_final.push(sender);
+            state
+                .waiting_for_final
+                .retain(|(_, other)| !other.is_closed());
+            state.waiting_for_final.push((least, sender));
             // Also when the better one has failed: this is a new attempt.
             if !state.is_running {
                 self.run_profile(job, &mut state);
             }
             news
         };
-        news.await.map_err(|_| internal())??;
-        self.latest_profile(track).ok_or_else(internal)
+        news.await.map_err(|_| internal())?
     }
 
     /// Why the index of a container has ended early, if it has: what waits for it on a
@@ -276,17 +309,47 @@ impl Files {
     }
 }
 
+/// The `rev` that a profile has to know at least: see [`PendingNow::bulk_rev`].
+///
+/// [`PendingNow::bulk_rev`]: super::pending::PendingNow::bulk_rev
+fn last_bulk(job: &Job) -> u64 {
+    let file = job.owner().upgrade();
+    file.map_or(0, |file| file.pending_now().bulk_rev)
+}
+
 async fn run(files: Files, job: Arc<Job>) {
+    {
+        // Here, too: it can fail before a sample is taken.
+        let least = last_bulk(&job);
+        let mut state = lock(&job.profile);
+        state.tried = state.tried.max(least);
+        #[cfg(test)]
+        {
+            state.attempts += 1;
+        }
+    }
     let result = take_all(&files, &job).await;
     let (waiting, waiting_for_final) = {
+        let least = last_bulk(&job);
         let mut state = lock(&job.profile);
         state.is_running = false;
-        (
-            std::mem::take(&mut state.waiting),
-            std::mem::take(&mut state.waiting_for_final),
-        )
+        // Another bulk change came meanwhile: those who have asked behind it wait on.
+        let is_over = job.signal().is_cancelled();
+        let knows = match &state.latest {
+            _ if is_over => u64::MAX,
+            Some(latest) if result.is_ok() => latest.rev,
+            _ => state.tried,
+        };
+        let done = state
+            .waiting_for_final
+            .extract_if(.., |(least, _)| *least <= knows);
+        let done: Vec<_> = done.collect();
+        if least > state.tried && !is_over {
+            files.run_profile(&job, &mut state);
+        }
+        (std::mem::take(&mut state.waiting), done)
     };
-    for waiting in waiting_for_final {
+    for (_, waiting) in waiting_for_final {
         let _ = waiting.send(result.clone());
     }
     // Whoever still waits has waited for a profile that does not come. The next
@@ -347,17 +410,26 @@ async fn take(files: &Files, job: &Arc<Job>) -> Result<Latest, Failure> {
     let taken = work
         .run(&work.profiles, move || {
             let (container, cancel) = (shared.container(), shared.signal());
+            let Moment { laid, rev, .. } = all.moment_of(&shared);
+            lock(&shared.profile).tried = rev;
             let bytes = container.extent().span.len();
+            let records = container.progress().records;
             let profile = match hook {
                 Some(make) => make(container, cancel),
                 // It holds one of the few long records of the filters, and not one more.
-                None => profile_within(container, all.passes().walk(cancel)),
+                None => profile_over_within(container, &*laid, all.passes().walk(cancel)),
             }?;
             Ok::<_, Error>(Latest {
                 answer: Arc::new(convert::profile(&profile)),
                 is_small: is_small(&profile, bytes),
+                records: if laid.is_empty() {
+                    profile.sampled
+                } else {
+                    records
+                },
                 profile: Arc::new(profile),
                 bytes,
+                rev,
             })
         })
         .await;
@@ -391,10 +463,32 @@ async fn store(files: &Files, job: &Job, latest: Latest) -> bool {
 }
 
 impl Files {
+    /// The records of a container as they look now, for its profile. The [`Track`] is not held:
+    /// when the last one who looks at the container lets it go, the profile ends.
+    fn moment_of(&self, job: &Job) -> Moment {
+        match (job.owner().upgrade(), job.held()) {
+            (Some(file), Some(track)) => self.moment(&file, &track),
+            // Nobody hears of this one any more.
+            _ => Moment::of_file(0),
+        }
+    }
+
     /// A bulk change of this file came or went, or it was saved: its profiles are taken again
     /// from the records as they look now. Called without a lock. Does not block.
-    pub(crate) fn profile_again(&self, _file: &Arc<super::File>) {
-        let _ = self.passes();
+    ///
+    /// Of a list inside the file only one that somebody has asked for: the others are taken
+    /// when they are needed, as they look then. One that is being taken is followed by another
+    /// one, however many steps have come meanwhile.
+    pub(crate) fn profile_again(&self, file: &Arc<File>) {
+        for track in file.tracks() {
+            let job = track.job();
+            let mut state = lock(&job.profile);
+            let is_wanted = state.latest.is_some() || Arc::ptr_eq(&track, &file.root);
+            // One that is being taken looks at its end whether it is behind.
+            if is_wanted && !state.is_running && !job.signal().is_cancelled() {
+                self.run_profile(job, &mut state);
+            }
+        }
     }
 }
 
@@ -402,6 +496,9 @@ impl Files {
 mod tests {
     use bigjson_core::cancel::Cancel;
     use bigjson_core::limits::TESTED_ALONE_ABOVE_BYTES;
+    use bigjson_core::overlay::Frozen;
+    use bigjson_core::overlay::changes::{Action, Applied, Step};
+    use bigjson_core::path::{FieldPath, FieldStep};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use tokio::time::timeout;
@@ -535,6 +632,183 @@ mod tests {
         let profile = profile.expect("in time").expect("no panic");
         assert!(profile.expect("a profile").whole);
         runtime.block_on(async { files.stop() });
+    }
+
+    /// A bulk change that gives a member of the second of two records another name.
+    fn rename_second(
+        files: &Files,
+        file: &Arc<File>,
+        from: &str,
+        to: &str,
+        when_answered: impl FnOnce(),
+    ) {
+        let step = |file: &Arc<File>| {
+            let root = &file.root;
+            let end = root.extent().span.end;
+            let second = root.chunk_at(end - 8).and_then(|index| root.chunk(index));
+            let second = second.expect("it is indexed");
+            let first_there = if second.index == 0 { 1 } else { 0 };
+            let chunks = vec![(second, first_there + 1, vec![first_there])];
+            Ok(Step::Bulk {
+                at: File::place(root),
+                set: Frozen::from_positions(chunks, Vec::new()),
+                action: Action::Rename {
+                    path: FieldPath(vec![FieldStep::Key(from.to_owned())]),
+                    to: to.to_owned(),
+                },
+                label: "".into(),
+            })
+        };
+        let answer = |applied: &Applied| {
+            assert!(applied.is_bulk);
+            when_answered();
+        };
+        let made = files.change(file.id(), step, answer, &Cancel::new());
+        made.expect("it is made");
+    }
+
+    /// The page asks for a table as soon as it has the answer. The thread that made the step
+    /// has not come to the profile then.
+    #[test]
+    fn a_profile_is_old_from_the_answer_on() {
+        let runtime = runtime().expect("a runtime");
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "{\"a\":1}\n{\"b\":1}\n").expect("it is written");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files =
+            runtime.block_on(async { Files::new(folders, access, false, Work::new(), hooks) });
+        let file = runtime.block_on(async { files.open(&path, None).expect("it opens") });
+        let names = |profile: Result<Arc<Profile>, Failure>| {
+            let profile = profile.expect("a profile");
+            let names = profile.fields.iter().map(|field| field.path.to_string());
+            names.collect::<Vec<_>>()
+        };
+        let first =
+            runtime.block_on(async { timeout(PATIENCE, files.final_profile(&file.root)).await });
+        assert_eq!(names(first.expect("in time")), ["a", "b"]);
+        for (is_final, from, to) in [(true, "b", "c"), (false, "c", "d")] {
+            let mut asked = None;
+            let job = file.root.job();
+            rename_second(&files, &file, from, to, || {
+                let (all, file) = (files.clone(), Arc::clone(&file));
+                let waits = runtime.spawn(async move {
+                    if is_final {
+                        all.final_profile(&file.root).await
+                    } else {
+                        all.some_profile(&file.root).await
+                    }
+                });
+                let until = std::time::Instant::now() + PATIENCE;
+                while !waits.is_finished() && lock(&job.profile).waiting_for_final.is_empty() {
+                    assert!(std::time::Instant::now() < until, "it does nothing");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                asked = Some(waits);
+            });
+            let asked = asked.expect("it was answered");
+            let profile = runtime.block_on(async { timeout(PATIENCE, asked).await });
+            let profile = profile.expect("in time").expect("no panic");
+            assert_eq!(names(profile), ["a", to]);
+        }
+        runtime.block_on(async { files.stop() });
+    }
+
+    /// The first sample waits in its middle while bulk changes come. It stays that of its
+    /// moment, whoever asked behind the changes waits for another one, and that is the last.
+    #[test]
+    fn a_profile_is_of_one_state() {
+        let runtime = runtime().expect("a runtime");
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        let long = "x".repeat(usize::try_from(TESTED_ALONE_ABOVE_BYTES).expect("small"));
+        let content = format!("{{\"a\":\"{long}\"}}\n{{\"b\":1}}\n");
+        std::fs::write(&path, &content).expect("it is written");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files =
+            runtime.block_on(async { Files::new(folders, access, false, Work::new(), hooks) });
+        let cancel = Cancel::new();
+        let room = files.passes().walk(&cancel);
+        let alone = room.alone.lock().expect("no panic");
+        let file = runtime.block_on(async { files.open(&path, None).expect("it opens") });
+        let ask = || {
+            let (all, file) = (files.clone(), Arc::clone(&file));
+            runtime.spawn(async move { all.final_profile(&file.root).await })
+        };
+        let early = ask();
+        let until = std::time::Instant::now() + PATIENCE;
+        while !format!("{:?}", room.long).contains("held: 1,") {
+            assert!(std::time::Instant::now() < until, "{:?}", room.long);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        for (from, to) in [("b", "c"), ("c", "d")] {
+            rename_second(&files, &file, from, to, || ());
+        }
+        let late = ask();
+        while lock(&file.root.job().profile).waiting_for_final.len() < 2 {
+            assert!(std::time::Instant::now() < until, "nobody waits");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(alone);
+        let names = |waits: tokio::task::JoinHandle<Result<Arc<Profile>, Failure>>| {
+            let profile = runtime.block_on(async { timeout(PATIENCE, waits).await });
+            let profile = profile.expect("in time").expect("no panic");
+            let profile = profile.expect("a profile");
+            let names = profile.fields.iter().map(|field| field.path.to_string());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(names(early), ["a", "b"]);
+        assert_eq!(names(late), ["a", "d"]);
+        // Two changes that came while one was taken cost one more, and it is the last.
+        let state = lock(&file.root.job().profile);
+        assert!(!state.is_running);
+        let rev = state.latest.as_ref().map(|latest| latest.rev);
+        assert_eq!((rev, state.attempts), (Some(2), 2));
+        drop(state);
+        runtime.block_on(async { files.stop() });
+    }
+
+    /// An attempt that fails is one: nobody tries for ever, and whoever waits hears why.
+    #[test]
+    fn a_profile_that_fails_is_not_taken_for_ever() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            std::fs::write(&path, "1\n").expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                index_failure: Some(std::io::ErrorKind::TimedOut),
+                ..Hooks::default()
+            };
+            let files = Files::new(folders, access, false, Work::new(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            for _ in 0..3 {
+                files.profile_again(&file);
+                let failed = timeout(PATIENCE, files.final_profile(&file.root)).await;
+                assert!(failed.expect("in time").is_err());
+            }
+            let until = Instant::now() + PATIENCE;
+            while lock(&file.root.job().profile).is_running {
+                assert!(Instant::now() < until, "it is still taken");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            // At most one for each call, and one for each that waited.
+            assert!(lock(&file.root.job().profile).attempts <= 6);
+            files.stop();
+        });
     }
 
     /// Every record of a file can be read although it has hundreds of megabytes.

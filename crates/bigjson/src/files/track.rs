@@ -353,6 +353,11 @@ impl Job {
         Weak::clone(&self.owner)
     }
 
+    /// `None` when nobody holds the container any more.
+    pub(super) fn held(&self) -> Option<Arc<Track>> {
+        self.track.upgrade()
+    }
+
     pub(crate) fn path(&self) -> &ContainerPath {
         &self.path
     }

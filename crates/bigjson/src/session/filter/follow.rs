@@ -577,6 +577,7 @@ mod tests {
             count: 0,
             is_undoable: false,
             is_redoable: false,
+            bulk_rev: 0,
             saving: None,
         }
     }
