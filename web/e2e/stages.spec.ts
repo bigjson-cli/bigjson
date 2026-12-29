@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
@@ -126,7 +127,7 @@ test('sorts a file by stages', async ({ page, run }) => {
       'service == "api"',
       'latency_ms > 100',
     ]);
-    await choose(page, stage(page, 'latency_ms > 100'), 'The rest');
+    await choose(page, stage(page, 'latency_ms > 100'), stageTexts.showRest);
     await expect(shown(page)).toHaveText(stageTexts.theRest);
     expect(slow + (await countOf(stage(page, stageTexts.theRest)))).toBe(ofApi);
     // Another branch, from the stage that was left.
@@ -151,7 +152,7 @@ test('sorts a file by stages', async ({ page, run }) => {
   await test.step('kind by kind, until nothing is left', async () => {
     let left = await countOf(stage(page, 'level == "error"'));
     const all = await countOf(stage(page, filterBar.allRecords));
-    await choose(page, stage(page, 'level == "error"'), 'The rest');
+    await choose(page, stage(page, 'level == "error"'), stageTexts.showRest);
     await expect(shown(page)).toHaveText(stageTexts.theRest);
     const rest = stages(page).and(page.locator('[aria-current="true"]'));
     left = all - left;
@@ -161,7 +162,7 @@ test('sorts a file by stages', async ({ page, run }) => {
       const kind = await narrow(page, text);
       expect(kind, text).toBeGreaterThan(0);
       left -= kind;
-      await choose(page, stage(page, text), 'The rest');
+      await choose(page, stage(page, text), stageTexts.showRest);
       await expect(shown(page)).toHaveText(stageTexts.theRest);
       expect(await countOf(rest), text).toBe(left);
     }
@@ -228,11 +229,11 @@ test('does all of it by keyboard', async ({ page, run }) => {
 
   await test.step('rename', async () => {
     await press('F2');
-    const name = dialog(page, 'Rename the stage').getByRole('textbox', { name: 'Name' });
+    const name = dialog(page, stageTexts.renameTitle).getByRole('textbox', { name: common.name });
     await expect(name).toBeFocused();
     await page.keyboard.type('errors');
     await press('Enter');
-    await expect(dialog(page, 'Rename the stage')).toHaveCount(0);
+    await expect(dialog(page, stageTexts.renameTitle)).toHaveCount(0);
     await expect(focused).toHaveAttribute('aria-label', /^errors, /);
   });
 
@@ -240,7 +241,7 @@ test('does all of it by keyboard', async ({ page, run }) => {
     await press('Shift+F10');
     await expect(page.getByRole('menuitem', { name: 'Show' })).toBeFocused();
     for (let step = 0; step < 3; step++) await press('ArrowDown');
-    await expect(page.getByRole('menuitem', { name: 'The rest' })).toBeFocused();
+    await expect(page.getByRole('menuitem', { name: stageTexts.showRest })).toBeFocused();
     await press('Enter');
     await expect(shown(page)).toHaveText(stageTexts.theRest);
     const rest = stage(page, stageTexts.theRest);
@@ -253,7 +254,7 @@ test('does all of it by keyboard', async ({ page, run }) => {
     await press('Shift+F10');
     await press('End');
     await press('ArrowUp');
-    await expect(page.getByRole('menuitem', { name: 'Copy as one filter' })).toBeFocused();
+    await expect(page.getByRole('menuitem', { name: stageTexts.copyAsFilter })).toBeFocused();
     await press('Enter');
     const copy = '(not (level == "error") or $valid == false or $bytes > 67108864)';
     await expect.poll(copies).toEqual([copy]);
@@ -297,7 +298,7 @@ test('does all of it by keyboard', async ({ page, run }) => {
     await expect(focused).toHaveAttribute('aria-label', /^errors, /);
     await press('Delete');
     const question = dialog(page, 'Delete errors?');
-    await expect(question).toContainText('The stage below it is deleted too. The file stays as it is.');
+    await expect(question).toContainText(stageTexts.goneThenFileStays(stageTexts.belowOne));
     await press('Escape');
     await expect(question).toHaveCount(0);
     await expect(focused).toHaveAttribute('aria-label', /^errors, /);
@@ -341,7 +342,7 @@ test('a second tab follows', async ({ page, context, run }) => {
   await test.step('edit above', async () => {
     const before = await rows(other).first().textContent();
     await page.bringToFront();
-    await choose(page, stage(page, 'level == "error"'), 'Edit the filter');
+    await choose(page, stage(page, 'level == "error"'), stageTexts.editFilter);
     await expect(query(page)).toHaveValue('level == "error"');
     await filterBy(page, 'level == "info"');
     await expect(stage(other, 'level == "info"')).toBeVisible();
@@ -354,7 +355,7 @@ test('a second tab follows', async ({ page, context, run }) => {
   });
 
   await test.step('delete', async () => {
-    await choose(page, stage(page, 'latency_ms > 100'), 'Delete…');
+    await choose(page, stage(page, 'latency_ms > 100'), stageTexts.deleteAction);
     await expect(shown(other)).toHaveText('level == "info"');
     await expect(
       toast(other, new RegExp(`^${stageTexts.deletedElsewhere('latency_ms > 100')}$`)),
@@ -386,8 +387,8 @@ test('comes back after a kill', async ({ page, run }) => {
   }
   await expect(stages(page)).toHaveCount(51);
   const wanted = 'latency_ms >= 6 or $line == 3';
-  await choose(page, stage(page, wanted), 'Rename…');
-  await dialog(page, 'Rename the stage').getByRole('textbox', { name: 'Name' }).fill('the middle');
+  await choose(page, stage(page, wanted), stageTexts.renameAction);
+  await dialog(page, stageTexts.renameTitle).getByRole('textbox', { name: common.name }).fill('the middle');
   await page.keyboard.press('Enter');
   await stage(page, 'the middle').click();
   await expect(shown(page)).toHaveText('the middle');
@@ -708,7 +709,7 @@ test('comes back to a list that the index has not reached', async ({ page, run }
 test('exports the stage', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [events()] }));
   await narrow(page, 'level == "info"');
-  await choose(page, stage(page, 'level == "info"'), 'The rest');
+  await choose(page, stage(page, 'level == "info"'), stageTexts.showRest);
   const rest = await countOf(stage(page, stageTexts.theRest));
   const inStage = await narrow(page, 'latency_ms > 100 or $valid == false');
   expect(inStage).toBeLessThan(rest);
@@ -779,7 +780,7 @@ test('an index answers a stage', async ({ page, run }) => {
   expect(await narrow(page, 'service in ["api"]')).toBe(ofApi);
   await expect(fromIndex).toHaveText('· index');
   await expect(fromIndex).toHaveAttribute('title', 'Answered from the indexes on level, service');
-  await choose(page, stage(page, 'service in ["api"]'), 'The rest');
+  await choose(page, stage(page, 'service in ["api"]'), stageTexts.showRest);
   await expect(shown(page)).toHaveText(stageTexts.theRest);
   expect(await countOf(stage(page, stageTexts.theRest))).toBe(errors - ofApi);
   await expect(fromIndex).toHaveText('· index');
@@ -797,20 +798,20 @@ test('names and filters are text', async ({ page, run }, testInfo) => {
   await narrow(page, 'n > 100');
   // Said on a button, where nothing is left.
   await expect(page.getByRole('button', { name: `${records.backTo}${filter}` })).toBeVisible();
-  await choose(page, stage(page, filter), 'Rename…');
-  const name = dialog(page, 'Rename the stage').getByRole('textbox', { name: 'Name' });
+  await choose(page, stage(page, filter), stageTexts.renameAction);
+  const name = dialog(page, stageTexts.renameTitle).getByRole('textbox', { name: common.name });
   await name.fill(`${script} & ${image}`.slice(0, 64));
   await page.keyboard.press('Enter');
   const named = `${script} & ${image}`.slice(0, 64);
   await expect(stage(page, named)).toHaveAttribute('title', filter);
   expect(await way(page)).toEqual([filterBar.allRecords, named, 'n > 100']);
-  await choose(page, stage(page, named), 'Delete…');
+  await choose(page, stage(page, named), stageTexts.deleteAction);
   await expect(dialog(page, `Delete ${named}?`)).toBeVisible();
   await page.keyboard.press('Escape');
-  await choose(page, stage(page, named), 'Edit the filter');
+  await choose(page, stage(page, named), stageTexts.editFilter);
   await expect(chain(page).getByRole('status')).toContainText(`Editing ${named}`);
   await query(page).press('Escape');
-  await choose(page, stage(page, named), 'The rest');
+  await choose(page, stage(page, named), stageTexts.showRest);
   await expect(chain(page).locator('.chain-part').last()).toContainText(stageTexts.restOf(named));
   await page.getByRole('button', { name: layout.exportButton }).click();
   await expect(page.locator('.stage-line')).toContainText(named);
@@ -904,8 +905,8 @@ test('fits a narrow window', async ({ page, run }) => {
     await fits('the menu of a stage', '.popover');
     await page.keyboard.press('Escape');
     await page.keyboard.press('F2');
-    await expect(dialog(page, 'Rename the stage')).toBeVisible();
-    await fits('Rename the stage', 'dialog[open]');
+    await expect(dialog(page, stageTexts.renameTitle)).toBeVisible();
+    await fits(stageTexts.renameTitle, 'dialog[open]');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Delete');
     await expect(dialog(page, /^Delete /)).toBeVisible();

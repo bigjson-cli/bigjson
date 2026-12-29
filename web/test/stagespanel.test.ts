@@ -5,6 +5,8 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { TabPlace } from '../src/files.ts';
 import type { StageChange } from '../src/protocol/index.ts';
+import * as common from '../src/texts/common.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import { failure } from './backend.ts';
 import { connect, settle } from './connect.ts';
@@ -73,7 +75,14 @@ async function show(made: StageChange[] = TREE) {
   return { ...page, place, change, tree, rows, labels, row, focused, items, item, dialog, key };
 }
 
-const ALL = ['All records', 'errors', 'service == "pay"', 'n > 10', stageTexts.theRest, 'service == "auth"'];
+const ALL = [
+  filterBar.allRecords,
+  'errors',
+  'service == "pay"',
+  'n > 10',
+  stageTexts.theRest,
+  'service == "auth"',
+];
 
 describe('the tree', () => {
   it('is not there without a stage', async () => {
@@ -113,18 +122,24 @@ describe('the tree', () => {
     // The More buttons are not in the tab order.
     for (const row of rows()) {
       expect(row.querySelector('button')?.tabIndex).toBe(-1);
-      expect(row.querySelector('button')?.getAttribute('aria-label')).toBe('More');
+      expect(row.querySelector('button')?.getAttribute('aria-label')).toBe(common.more);
     }
   });
 
   it('a row has its label and its count', async () => {
     const { rows, row, session } = await show();
-    expect(rows()[0]?.getAttribute('aria-label')).toBe('All records, 100 records');
-    expect(row('errors').getAttribute('aria-label')).toBe('errors, count not known');
+    expect(rows()[0]?.getAttribute('aria-label')).toBe(
+      stageTexts.rowName(stageTexts.recordCount(100), filterBar.allRecords),
+    );
+    expect(row('errors').getAttribute('aria-label')).toBe(
+      stageTexts.rowName(stageTexts.countNotKnown, 'errors'),
+    );
     expect(row('errors').querySelector('.count')?.textContent).toBe('…');
     await session.stages.show(1);
     await settle();
-    expect(row('errors').getAttribute('aria-label')).toBe('errors, 50 records');
+    expect(row('errors').getAttribute('aria-label')).toBe(
+      stageTexts.rowName(stageTexts.recordCount(50), 'errors'),
+    );
     expect(row('errors').querySelector('.count')?.textContent).toBe('50');
     expect(row('errors').title).toBe('level == "error"');
   });
@@ -136,7 +151,7 @@ describe('the tree', () => {
     // Signs without a sound, such as `…`, do not count.
     const words = (text: string | null) => (text ?? '').replace(/[^\p{L}\p{N} ]/gu, '').trim();
     const seen = rows().map((row) => words(row.textContent));
-    expect(seen.slice(0, 2)).toEqual(['All records 100', 'errors 50']);
+    expect(seen.slice(0, 2)).toEqual([`${filterBar.allRecords} 100`, 'errors 50']);
     for (const [index, row] of rows().entries()) {
       expect(words(row.getAttribute('aria-label'))).toContain(seen[index]);
     }
@@ -171,16 +186,16 @@ describe('by keyboard', () => {
     await key('ArrowUp');
     expect(focused()).toBe(stageTexts.theRest);
     await key('Home');
-    expect(focused()).toBe('All records');
+    expect(focused()).toBe(filterBar.allRecords);
     await key('ArrowUp');
-    expect(focused()).toBe('All records');
+    expect(focused()).toBe(filterBar.allRecords);
     // In and out.
     await key('ArrowRight');
     expect(focused()).toBe('errors');
     await key('ArrowRight');
     expect(focused()).toBe('service == "pay"');
     await key('ArrowLeft');
-    expect(labels()).toEqual(['All records', 'errors', 'service == "pay"', 'service == "auth"']);
+    expect(labels()).toEqual([filterBar.allRecords, 'errors', 'service == "pay"', 'service == "auth"']);
     expect(focused()).toBe('service == "pay"');
     expect(document.activeElement?.getAttribute('aria-expanded')).toBe('false');
     await key('ArrowLeft');
@@ -201,7 +216,13 @@ describe('by keyboard', () => {
     rows()[2]?.focus();
     await key('ArrowLeft');
     await change({ kind: 'add', text: 'n > 50' });
-    expect(labels()).toEqual(['All records', 'errors', 'service == "pay"', 'service == "auth"', 'n > 50']);
+    expect(labels()).toEqual([
+      filterBar.allRecords,
+      'errors',
+      'service == "pay"',
+      'service == "auth"',
+      'n > 50',
+    ]);
     await session.stages.show(3);
     await settle();
     expect(labels()).toContain('n > 10');
@@ -220,8 +241,8 @@ describe('by keyboard', () => {
 
     row('errors').focus();
     expect(await key('F2')).toBe(true);
-    expect(dialog()?.querySelector('h2')?.textContent).toBe('Rename the stage');
-    button('Cancel', dialog() as Element).click();
+    expect(dialog()?.querySelector('h2')?.textContent).toBe(stageTexts.renameTitle);
+    button(common.cancel, dialog() as Element).click();
 
     row('errors').focus();
     expect(await key('e')).toBe(true);
@@ -232,12 +253,12 @@ describe('by keyboard', () => {
     row('service == "auth"').focus();
     expect(await key('F10', { shiftKey: true })).toBe(true);
     expect(items().map((one) => one.querySelector('.text')?.textContent)).toEqual([
-      'Show',
-      'Rename…',
-      'Edit the filter',
-      'The rest',
-      'Copy as one filter',
-      'Delete…',
+      stageTexts.show,
+      stageTexts.renameAction,
+      stageTexts.editFilter,
+      stageTexts.showRest,
+      stageTexts.copyAsFilter,
+      stageTexts.deleteAction,
     ]);
     await key('Escape');
     expect(document.activeElement).toBe(row('service == "auth"'));
@@ -248,9 +269,9 @@ describe('by keyboard', () => {
     await key('Delete');
     expect(place.stages.map(({ id }) => id)).toEqual([1, 2, 3, 4]);
     // `All records` can only be shown.
-    row('All records').focus();
+    row(filterBar.allRecords).focus();
     await key('F10', { shiftKey: true });
-    expect(items().map((one) => one.textContent)).toEqual(['Show']);
+    expect(items().map((one) => one.textContent)).toEqual([stageTexts.show]);
     await key('Escape');
     for (const name of ['F2', 'e', 'Delete']) expect(await key(name)).toBe(false);
     expect(dialog()).toBeNull();
@@ -283,7 +304,7 @@ describe('by pointer', () => {
     row('service == "auth"').querySelector('button')?.click();
     expect(place.stage).toBe(1);
     expect(items().length).toBe(6);
-    item('Show').click();
+    item(stageTexts.show).click();
     await settle();
     expect(place.stage).toBe(5);
   });
@@ -292,10 +313,10 @@ describe('by pointer', () => {
     const { row, item, place, session, labels } = await show();
     const copy = vi.spyOn(session.stages, 'copyAsFilter');
     row('service == "auth"').querySelector('button')?.click();
-    item('Copy as one filter').click();
+    item(stageTexts.copyAsFilter).click();
     expect(copy).toHaveBeenCalledExactlyOnceWith(5);
     row('service == "auth"').querySelector('button')?.click();
-    item('The rest').click();
+    item(stageTexts.showRest).click();
     await settle();
     expect(labels()).toEqual([...ALL, stageTexts.theRest]);
     expect(place.stage).toBe(6);
@@ -314,9 +335,9 @@ describe('renaming', () => {
   it('takes the name, and the focus comes back to the row', async () => {
     const { field, dialog, row, place } = await rename();
     expect(field().value).toBe('errors');
-    expect(dialog()?.textContent).toContain('Without a name it is shown by its filter');
+    expect(dialog()?.textContent).toContain(stageTexts.renameHint);
     field().value = 'bad ones';
-    button('Rename', dialog() as Element).click();
+    button(common.rename, dialog() as Element).click();
     await settle();
     expect(dialog()).toBeNull();
     expect(place.stages[0]?.name).toBe('bad ones');
@@ -326,7 +347,7 @@ describe('renaming', () => {
   it('a refused name keeps the dialog with the reason', async () => {
     const { field, dialog, place } = await rename();
     field().value = 'x'.repeat(65);
-    button('Rename', dialog() as Element).click();
+    button(common.rename, dialog() as Element).click();
     await settle();
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toMatch(/\w/);
     expect(place.stages[0]?.name).toBe('errors');
@@ -357,14 +378,12 @@ describe('deleting', () => {
     const { row, key, dialog, place, change } = await show();
     row('errors').focus();
     await key('Delete');
-    expect(dialog()?.querySelector('h2')?.textContent).toBe('Delete errors?');
-    expect(dialog()?.textContent).toContain(
-      'The 4 stages below it are deleted too. The file stays as it is.',
-    );
+    expect(dialog()?.querySelector('h2')?.textContent).toBe(stageTexts.deleteTitle('errors'));
+    expect(dialog()?.textContent).toContain(stageTexts.goneThenFileStays(stageTexts.belowMany(4)));
     // What is below can change while the question stands.
     await change({ kind: 'delete', stage: 2 });
-    expect(dialog()?.textContent).toContain('The stage below it is deleted too. The file stays as it is.');
-    button('Cancel', dialog() as Element).click();
+    expect(dialog()?.textContent).toContain(stageTexts.goneThenFileStays(stageTexts.belowOne));
+    button(common.cancel, dialog() as Element).click();
     expect(place.stages.map(({ id }) => id)).toEqual([1, 5]);
     expect(document.activeElement).toBe(row('errors'));
 
@@ -386,7 +405,7 @@ describe('deleting', () => {
     expect(focused()).toBe(stageTexts.restOf('n > 10'));
     row('service == "pay"').focus();
     await key('Delete');
-    button('Delete', dialog() as Element).click();
+    button(common.doDelete, dialog() as Element).click();
     await settle();
     expect(focused()).toBe('service == "auth"');
     await key('Delete');
@@ -428,7 +447,7 @@ describe('the sidebar', () => {
     expect($('main').classList.contains('no-side')).toBe(true);
     await key('t');
     expect($('main').classList.contains('no-side')).toBe(false);
-    expect(document.activeElement).toBe(row('All records'));
+    expect(document.activeElement).toBe(row(filterBar.allRecords));
   });
 
   it('in a narrow window it closes again when a stage is chosen', async () => {
@@ -462,7 +481,7 @@ describe('the sidebar', () => {
     await key('t');
     await key('End');
     await key('ContextMenu');
-    item('The rest').click();
+    item(stageTexts.showRest).click();
     await settle();
     expect($('main').classList.contains('no-side')).toBe(true);
     expect(place.stage).toBe(6);
@@ -548,12 +567,12 @@ describe('a key that is held, and two presses', () => {
     backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
     row('service == "pay"').focus();
     await key('Delete');
-    button('Delete', dialog() as Element).click();
+    button(common.doDelete, dialog() as Element).click();
     await settle();
     row(stageTexts.theRest).focus();
     for (const name of ['Delete', 'F2', 'e', 'Enter']) await key(name);
     row(stageTexts.theRest).querySelector('button')?.click();
-    item('The rest').click();
+    item(stageTexts.showRest).click();
     await settle();
     expect(backend.count('stages.change')).toBe(1);
     expect([dialog(), place.editing, place.stage]).toEqual([null, null, null]);
@@ -574,7 +593,7 @@ describe('a key that is held, and two presses', () => {
 
   const theRest = async (page: Awaited<ReturnType<typeof show>>, label: string) => {
     page.row(label).querySelector('button')?.click();
-    page.item('The rest').click();
+    page.item(stageTexts.showRest).click();
     await settle();
   };
 
@@ -601,7 +620,7 @@ describe('a key that is held, and two presses', () => {
       await settle();
       page.backend.reply = ({ op }) => ((ops as readonly string[]).includes(op) ? 'hold' : undefined);
       await theRest(page, 'service == "auth"');
-      page.row('All records').click();
+      page.row(filterBar.allRecords).click();
       await settle();
       await theRest(page, 'service == "auth"');
       page.backend.release();
@@ -630,7 +649,7 @@ describe('a held key in what the tree opens', () => {
     const { row, key, dialog } = await show();
     row('errors').focus();
     await key('Delete');
-    expect(isStopped(button('Delete', dialog() as Element), 'Enter')).toBe(true);
+    expect(isStopped(button(common.doDelete, dialog() as Element), 'Enter')).toBe(true);
   });
 
   it('renames once, and types its spaces into the name', async () => {
@@ -639,7 +658,7 @@ describe('a held key in what the tree opens', () => {
     await key('F2');
     const field = dialog()?.querySelector('input');
     expect(isStopped(field, 'Enter')).toBe(true);
-    expect(isStopped(button('Rename', dialog() as Element), 'Enter')).toBe(true);
+    expect(isStopped(button(common.rename, dialog() as Element), 'Enter')).toBe(true);
     expect(isStopped(field, ' ')).toBe(false);
   });
 });
@@ -661,7 +680,7 @@ describe('what else is guarded', () => {
     row('errors').focus();
     await key('F2');
     (dialog()?.querySelector('input') as HTMLInputElement).value = 'x';
-    const press = button('Rename', dialog() as Element);
+    const press = button(common.rename, dialog() as Element);
     press.click();
     press.click();
     await settle();
@@ -691,8 +710,8 @@ describe('what else is guarded', () => {
     expect(rows()[1]?.getAttribute('aria-label')).not.toContain('\u202e');
     row('\ufffdgnp.x').focus();
     await key('Delete');
-    expect(dialog()?.querySelector('h2')?.textContent).toBe('Delete \ufffdgnp.x?');
-    expect(dialog()?.getAttribute('aria-label')).toBe('Delete \ufffdgnp.x?');
+    expect(dialog()?.querySelector('h2')?.textContent).toBe(stageTexts.deleteTitle('\ufffdgnp.x'));
+    expect(dialog()?.getAttribute('aria-label')).toBe(stageTexts.deleteTitle('\ufffdgnp.x'));
   });
 });
 
@@ -703,7 +722,7 @@ describe('a window that narrows under a dialog or a menu', () => {
     await key('F2');
     setWidth(600);
     await settle();
-    button('Cancel', dialog() as Element).click();
+    button(common.cancel, dialog() as Element).click();
     expect(document.activeElement).toBe($('viewport'));
   });
 
@@ -734,7 +753,7 @@ describe('names with marks of direction', () => {
     await key('Delete');
     const title = dialog()?.querySelector('h2');
     expect(title?.querySelector('bdi')?.textContent).toBe('errors');
-    expect(title?.textContent).toBe('Delete errors?');
+    expect(title?.textContent).toBe(stageTexts.deleteTitle('errors'));
   });
 });
 
@@ -758,7 +777,7 @@ describe('a label that can be seen and read', () => {
     expect(chain.slice(1)).toEqual(['level == "error"', 'service == "pay"', stageTexts.restOf('n > 10')]);
     row('level == "error"').focus();
     await key('Delete');
-    expect(dialog()?.querySelector('h2')?.textContent).toBe('Delete level == "error"?');
+    expect(dialog()?.querySelector('h2')?.textContent).toBe(stageTexts.deleteTitle('level == "error"'));
     // The name itself is as it was.
     expect(place.stages[0]?.name).toBe('\u200e\u200f\u061c');
   });

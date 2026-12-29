@@ -135,7 +135,7 @@ async function backTo(page: Page, text: string): Promise<void> {
 
 /** Goes from the stage on the screen to its rest. */
 async function toTheRest(page: Page): Promise<number> {
-  await choose(page, 'The rest');
+  await choose(page, stageTexts.showRest);
   await expect(shown(page)).toHaveText(stageTexts.theRest);
   return countOfStage(page);
 }
@@ -158,7 +158,7 @@ async function keepCopies(page: Page): Promise<() => Promise<string[]>> {
 /** The chain of the stage on the screen as the page copies it. */
 async function copyAsFilter(page: Page, copies: () => Promise<string[]>): Promise<string> {
   const before = (await copies()).length;
-  await choose(page, 'Copy as one filter');
+  await choose(page, stageTexts.copyAsFilter);
   await expect.poll(async () => (await copies()).length).toBe(before + 1);
   return (await copies()).at(-1) ?? '';
 }
