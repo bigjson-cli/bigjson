@@ -259,6 +259,17 @@ impl Page {
         })
     }
 
+    /// Over a program of a test.
+    #[cfg(test)]
+    #[allow(dead_code, reason = "used by tests/drive.rs")]
+    pub fn over(driven: Driven) -> Self {
+        Self {
+            driven,
+            zero: Instant::now(),
+            process: None,
+        }
+    }
+
     /// As `start`, without a cache, so that each start reads its files anew.
     pub fn start_plain(program: &Path, data: &Path) -> Result<Self, Failed> {
         Self::start(program, &[OsStr::new("--no-cache")], data)
