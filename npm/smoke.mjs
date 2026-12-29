@@ -119,7 +119,11 @@ export async function packPackages(dir, work) {
 	return Promise.all(
 		files.map(async (file) => {
 			const bytes = await readFile(file);
-			return { manifest: manifestOf(bytes), bytes };
+			try {
+				return { manifest: manifestOf(bytes), bytes };
+			} catch (error) {
+				throw new Error(`${file}: its package.json cannot be read: ${error.message}`);
+			}
 		}),
 	);
 }

@@ -260,6 +260,18 @@ test("contents", () => {
 			},
 			/linux-x64: bigjson cannot be run by everybody \(mode 644\)/,
 		],
+		...[0o6777, 0o4755, 0o2755, 0o1755, 0o775, 0o757].map((mode) => [
+			(all) => {
+				entry(all[LINUX], "bigjson").mode = mode;
+			},
+			new RegExp(`linux-x64: bigjson has the mode ${mode.toString(8)}, which gives too much`),
+		]),
+		[
+			(all) => {
+				entry(all[MAIN], "LICENSE").mode = 0o666;
+			},
+			/cli: LICENSE has the mode 666/,
+		],
 		[
 			(all) => {
 				all[MAIN].manifest.scripts = { postinstall: "node x.js" };
@@ -650,6 +662,23 @@ test("the command fails when a row fails", (t) => {
 	assert.match(run.stdout, /^FAILED +contents/m);
 	assert.match(run.stderr, /not ready/);
 	assert.equal(run.status, 1);
+});
+
+test("a package that cannot be read is named", (t) => {
+	const root = folder(t);
+	for (const [name, text, pattern] of [
+		["broken", "{ no JSON", /broken\.tgz: its package\.json cannot be read/],
+		["none", undefined, /none\.tgz: its package\.json cannot be read: .*no package\.json/],
+	]) {
+		const dir = path.join(root, name);
+		mkdirSync(path.join(dir, "package"), { recursive: true });
+		writeFileSync(path.join(dir, "package", text === undefined ? "other" : "package.json"), text ?? "");
+		const packed = spawnSync("tar", ["-czf", `${name}.tgz`, "package"], { cwd: dir, encoding: "utf8" });
+		assert.equal(packed.status, 0, packed.stderr);
+		const run = spawnSync(process.execPath, [script, "--packages", dir], { encoding: "utf8" });
+		assert.equal(run.status, 1);
+		assert.match(run.stderr, pattern);
+	}
 });
 
 test("the command fails without packages", (t) => {

@@ -85,7 +85,17 @@ If every build ran to its limit of 90 minutes, it would be about $15.
 **From here on it cannot be taken back.** The files stay on GitHub for 7 days only.
 
 1. On the page of the run, below **Artifacts**, download `packages`. Unpack it. It holds the folders `main` and `platforms`.
-2. In a terminal, in that folder, with Node 22 or later. npm asks for your fingerprint or key:
+2. Start the program from these files once, on your Mac, in that folder (with an Intel chip it is `darwin-x64`):
+
+   ```sh
+   mkdir try && tar -xzf platforms/bigjson-darwin-arm64-0.2.0.tgz -C try
+   xattr -cr try                          # a browser marks what it loads, and macOS then refuses it
+   ./try/package/bigjson --version        # bigjson 0.2.0
+   ./try/package/bigjson <a file of yours>
+   ```
+
+   The page opens and shows your file; Ctrl+C ends it. If not, stop: nothing is published yet.
+3. In a terminal, in that folder, with Node 22 or later. npm asks for your fingerprint or key:
 
    ```sh
    npm login
@@ -94,15 +104,15 @@ If every build ran to its limit of 90 minutes, it would be about $15.
    for file in ./platforms/*.tgz; do npm publish "$file" --access public || break; done
    ```
 
-3. **Wait.** npm looks through each new version for malware before anybody can install it. That takes about 5 minutes, sometimes 15 and more, and a package can be held until a person has looked at it. Until then "not found" is no fault. Open the page of each of the five, such as `https://www.npmjs.com/package/@bigjson/linux-x64`.
-4. Only when all five can be seen, the main one:
+4. **Wait.** npm looks through each new version for malware before anybody can install it. That takes about 5 minutes, sometimes 15 and more, and a package can be held until a person has looked at it. Until then "not found" is no fault. Open the page of each of the five, such as `https://www.npmjs.com/package/@bigjson/linux-x64`.
+5. Only when all five can be seen, the main one:
 
    ```sh
    npm publish ./main/*.tgz --access public
    ```
 
    In this order nobody can install a `@bigjson/cli` that finds no program. This holds for every version.
-5. Wait for its page too, up to 15 minutes. Then try it, in an empty folder:
+6. Wait for its page too, up to 15 minutes. Then try it, in an empty folder:
 
    ```sh
    npx --yes @bigjson/cli@0.2.0 --version    # bigjson 0.2.0
@@ -113,7 +123,7 @@ If every build ran to its limit of 90 minutes, it would be about $15.
 A tag `v…` starts the workflow once more, which would cost another $4 for nothing. So:
 
 1. **Actions → Release → `…` → Disable workflow.**
-2. `git tag v0.2.0 <the hash of steps 6 and 7> && git push origin v0.2.0`
+2. `git fetch origin && git tag v0.2.0 <the hash of steps 6 and 7> && git push origin v0.2.0`
 3. **Enable workflow** in the same place.
 
 Then tell the coordinator that it is out.
@@ -152,7 +162,7 @@ From then on a version is: the coordinator raises it, you push the tag, GitHub b
 On a branch, and merged like everything else:
 
 ```sh
-sed -i 's/^version = "0.0.0"$/version = "0.2.0"/' Cargo.toml          # [workspace.package]
+sed -i 's/^version = ".*"$/version = "0.2.0"/' Cargo.toml             # the one in [workspace.package]
 (cd web && npm version 0.2.0 --no-git-tag-version)                    # package.json and package-lock.json
 cargo metadata --format-version 1 > /dev/null                         # Cargo.lock
 (cd fuzz && cargo metadata --format-version 1 > /dev/null)            # its Cargo.lock

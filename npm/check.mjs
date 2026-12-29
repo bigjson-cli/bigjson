@@ -230,6 +230,10 @@ export function checkContents(packages, root) {
 		for (const name of names.filter((name, index) => !expected.includes(name) || names.indexOf(name) !== index)) {
 			say(entry, `${name} does not belong there`);
 		}
+		// npm packs 644 and 755. Rights of another user, or to write for all, are a fault.
+		for (const { name, mode } of entry.entries.filter(({ mode }) => (mode & 0o7022) !== 0)) {
+			say(entry, `${name} has the mode ${mode.toString(8)}, which gives too much`);
+		}
 		for (const [name, file] of Object.entries(own)) {
 			if (names.includes(name) && !dataOf(entry, name).equals(read(file))) {
 				say(entry, `${name} is not ${file} of the repository`);
