@@ -23,13 +23,36 @@ use super::tab::Tab;
 /// A temporary folder with `files` in it, where bigjson is started, and `data`
 /// beside it.
 pub struct Place {
-    folder: TempDir,
+    folder: Folder,
+}
+
+/// The folder goes with the place, or it belongs to somebody else.
+enum Folder {
+    Own(TempDir),
+    Given(PathBuf),
+}
+
+impl Folder {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Own(folder) => folder.path(),
+            Self::Given(folder) => folder,
+        }
+    }
 }
 
 impl Place {
     pub fn new() -> Self {
         let folder = tempfile::tempdir().expect("a temporary folder");
         fs::create_dir(folder.path().join("files")).expect("a folder");
+        let folder = Folder::Own(folder);
+        Self { folder }
+    }
+
+    /// In a folder that stays when this is dropped: for a server that is killed.
+    pub fn within(folder: &Path) -> Self {
+        fs::create_dir_all(folder.join("files")).expect("a folder");
+        let folder = Folder::Given(folder.to_owned());
         Self { folder }
     }
 

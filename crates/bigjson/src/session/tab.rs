@@ -734,8 +734,8 @@ mod tests {
 
     use super::*;
     use crate::protocol::{
-        ContainerIndexes, ContainerPath, FilesUpdated, IndexInfo, IndexProgress, PathStep, Stage,
-        StageId, StagesUpdated, TextRange, ViewCount,
+        ContainerIndexes, ContainerPath, FilesUpdated, IndexInfo, IndexProgress, PathStep,
+        SaveProgress, Stage, StageId, StagesUpdated, TextRange, ViewCount,
     };
 
     fn progress(records: u64, done: bool) -> Event {
@@ -805,6 +805,40 @@ mod tests {
 
         tab.tell(&grown(None));
         assert_eq!(in_line(&tab)[3].get("added"), None);
+    }
+
+    /// A save of hours tells ten times a second how far it is.
+    #[test]
+    fn the_progress_of_a_save_is_one_event_in_line() {
+        let tab = Tab::new(1);
+        let progress = |file, written, done| {
+            Event::new(ServerEvent::SaveProgress(SaveProgress {
+                file: FileId(file),
+                written,
+                total: 9,
+                done,
+                failed: false,
+                anchors: None,
+            }))
+        };
+        for (file, written, done) in [
+            (1, 1, false),
+            (2, 1, false),
+            (1, 2, false),
+            (1, 9, true),
+            (1, 3, false),
+            (1, 4, false),
+            (1, 9, true),
+        ] {
+            tab.tell(&progress(file, written, done));
+        }
+        let lines = in_line(&tab);
+        let told: Vec<_> = lines
+            .iter()
+            .map(|line| (line["file"].as_u64(), line["written"].as_u64()))
+            .collect();
+        let expected = [(2, 1), (1, 9), (1, 9)];
+        assert_eq!(told, expected.map(|(file, at)| (Some(file), Some(at))));
     }
 
     fn changed(file: u64, rev: u64, touched: Option<&[&str]>) -> Event {

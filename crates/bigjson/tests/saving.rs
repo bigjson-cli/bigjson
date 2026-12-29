@@ -2236,3 +2236,337 @@ fn what_comes_too_late_is_told() {
         assert!(!page.tab.waiting.iter().any(is_late), "{when:?}");
     }
 }
+
+// ------------------------------------------------------------- beside the rest
+
+#[test]
+fn what_the_disk_does_not_take() {
+    struct Full;
+    impl SaveWatch for Full {
+        fn before(&self, _step: SaveStep) -> io::Result<()> {
+            Ok(())
+        }
+        fn free_space(&self) -> Option<u64> {
+            Some(1_500)
+        }
+    }
+    let server = server(Hooks {
+        save_watch: Some(Arc::new(Full)),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", numbered_lines(300));
+    page.add(set("0", json!(["n"]), "2"));
+    let error = page.not_saved();
+    let message = "Saving needs about 2.9 KB, and 1.5 KB are free";
+    assert_eq!(
+        (code(&error), &error["message"]),
+        ("no_space", &json!(message))
+    );
+    #[cfg(unix)]
+    {
+        let mut page = Page::new(&server, "b.jsonl", "1\n");
+        fs::hard_link(server.path("b.jsonl"), server.path("c.jsonl")).expect("a second name");
+        page.add(set("0", json!([]), "2"));
+        let error = page.not_saved();
+        assert_eq!(
+            (code(&error), &error["message"]),
+            ("cannot_replace", &json!(saving::has_names(2).as_str()))
+        );
+        fs::remove_file(server.path("c.jsonl")).expect("it goes");
+        page.save();
+        assert_eq!(read(&server.path("b.jsonl")), "2\n");
+    }
+}
+
+/// The user asks for a session while the saved file is read again. That one is for no session.
+#[test]
+fn a_session_is_made_behind_the_rename() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    gate.open();
+    let faults = Arc::new(AtomicUsize::new(0));
+    let hooks = quiet(Hooks {
+        saved_faults: Some(Arc::clone(&faults)),
+        open_gate: Some(gate.clone()),
+        ..Hooks::default()
+    });
+    let server = Place::new().start_with(&[], hooks);
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    page.add(set("0", json!([]), "3"));
+    faults.store(1, Ordering::SeqCst);
+    gate.close();
+    let id = page.send_save();
+    wait_until("the reading", || gate.waiting() == 1);
+    let mut other = server.tab();
+    other.ask("session.create", json!({ "name": "s", "files": "current" }));
+    // Nobody comes between: the changes are in the file.
+    assert_eq!(code(&page.failure("file.close", page.of_file())), "saving");
+    gate.open();
+    assert_eq!(page.tab.answer(id).get("ev"), None);
+    assert_eq!(page.end_of_save().get("failed"), None);
+    assert_eq!(page.texts(), ["3", "2"]);
+    drop((page, other));
+    let place = server.stop();
+    let state = support::session::state(&place);
+    assert_eq!(support::session::names_in(&state), ["a.jsonl"]);
+    // Its indexes are those of the new file: the session knows its state.
+    let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(
+        hello["session"]["changed"].as_array().map_or(0, Vec::len),
+        0,
+        "{hello}"
+    );
+    let view = tab.view(&hello["files"][0]);
+    let window = tab.window(&view, json!({ "fraction": 0 }), 1, 9);
+    assert_eq!(support::tab::each(&window, "text"), ["3", "2"]);
+}
+
+/// When nobody can read the saved file, it is closed, and the session knows it by its reason.
+#[test]
+fn a_lost_file_stays_in_its_session() {
+    let faults = Arc::new(AtomicUsize::new(0));
+    let hooks = quiet(Hooks {
+        saved_faults: Some(Arc::clone(&faults)),
+        ..Hooks::default()
+    });
+    let place = Place::new();
+    let path = place.write("a.jsonl", "1\n2\n");
+    let server = place.start_with(&["--session", "s"], hooks);
+    let mut page = Page::open(&server, &path);
+    page.add(set("0", json!([]), "3"));
+    page.forget();
+    faults.store(2, Ordering::SeqCst);
+    assert_eq!(code(&page.not_saved()), "internal");
+    let session = page.tab.event("session.updated")["session"].take();
+    assert_eq!(session["missing"][0]["path"], path);
+    page.tab
+        .ask("session.mend", json!({ "files": [path], "how": "open" }));
+    let list = page.tab.next_that("the file", |message| {
+        message["ev"] == "files.updated" && message["files"][0]["path"] == path
+    });
+    page.file = list["files"][0].clone();
+    assert_eq!(page.texts(), ["3", "2"]);
+}
+
+/// An export reads the file as it was when it began, however long it takes.
+#[test]
+fn an_export_goes_on_over_two_saves() {
+    let (flush, clock) = (Gate::new(), Clock::new());
+    let _open = OpenAtEnd(flush.clone());
+    let server = server(Hooks {
+        flush_gate: Some(flush.clone()),
+        clock: Some(clock.clone()),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", numbered_lines(1_000));
+    let view = page.tab.filter(&page.file, "n > 900");
+    page.tab.counted(&view);
+    let to = server.path("out.jsonl");
+    let fields = json!({ "view": view["id"], "format": "jsonl", "path": to });
+    let export = page.tab.send("export", fields);
+    wait_until("the export", || flush.waiting() == 1);
+    for n in 0..2 {
+        page.view(json!([]));
+        page.add(insert(None, &format!("{{\"n\":{}}}", 5_000 + n)));
+        page.save();
+        wait_until("the last look", || clock.is_awaited());
+        clock.advance(Duration::from_secs(10));
+        wait_until("its end", || !clock.is_awaited());
+    }
+    flush.open();
+    assert_eq!(page.tab.answer(export)["records"], 100);
+    let numbers = numbered_lines(1_000);
+    let last: Vec<&str> = numbers.lines().skip(900).collect();
+    assert_eq!(read(&to).lines().collect::<Vec<_>>(), last);
+}
+
+/// A tab that sends whatever it likes and reads nothing, and a close right behind a save.
+#[test]
+fn many_saves_at_once() {
+    let server = server(Hooks::default());
+    let mut page = Page::new(&server, "a.jsonl", numbered_lines(100));
+    let mut other = page.beside(&server);
+    page.add(set("0", json!(["n"]), "1000"));
+    let saves: Vec<u64> = (0..200).map(|_| page.send_save()).collect();
+    let more: Vec<u64> = (0..50).map(|_| other.send_save()).collect();
+    let mut ended = 0;
+    for (page, ids) in [(&mut page, saves), (&mut other, more)] {
+        for id in ids {
+            let answer = page.tab.answer(id);
+            if answer.get("ev").is_none() {
+                ended += 1;
+            } else {
+                assert_eq!(code(&answer), "saving");
+            }
+        }
+    }
+    assert!(ended > 0);
+    assert_eq!(page.list()["changes"], json!([]));
+    assert_eq!(
+        read(&server.path("a.jsonl")),
+        numbered_lines(100).replacen('1', "1000", 1)
+    );
+    assert_eq!(names(&server), ["a.jsonl"]);
+
+    page.view(json!([]));
+    page.add(set("0", json!(["n"]), "1"));
+    let save = page.send_save();
+    let close = page.tab.send("file.close", page.of_file());
+    assert_eq!(page.tab.answer(save).get("ev"), None);
+    // It heard of the save, or came behind it.
+    let answer = page.tab.answer(close);
+    if answer.get("ev").is_some() {
+        assert_eq!(code(&answer), "saving");
+    }
+    assert_eq!(read(&server.path("a.jsonl")), numbered_lines(100));
+    for (op, fields) in [
+        ("save", json!({ "file": 77 })),
+        ("save", json!({ "file": 77, "force": true })),
+    ] {
+        assert_eq!(code(&page.failure(op, fields)), "not_open");
+    }
+}
+
+/// Steps, windows, saves and reloads of three tabs, all at once: each request has one answer,
+/// and at the end the file is what the tabs see.
+#[test]
+fn nothing_hangs() {
+    let server = server(Hooks::default());
+    let page = Page::new(&server, "a.jsonl", numbered_lines(200));
+    let file = page.file.clone();
+    std::thread::scope(|scope| {
+        for tab in 0..3_u64 {
+            let (server, file) = (&server, &file);
+            scope.spawn(move || {
+                let mut tab_of = server.tab();
+                let mut chance = Chance(tab + 1);
+                for _ in 0..60 {
+                    let open = json!({ "file": file["id"], "container": [], "spec": null });
+                    let id = tab_of.send("view.open", open);
+                    let mut view = tab_of.answer(id);
+                    if view["ev"] == "error" {
+                        // The new file came just then. A page opens the view again.
+                        assert_eq!(code(&view), "not_open");
+                        continue;
+                    }
+                    let view = view["view"].take();
+                    let of_file = json!({ "file": file["id"] });
+                    let ids = [
+                        tab_of.send(
+                            "view.window",
+                            support::tab::window(&view, json!({ "fraction": 0 }), 1, 50),
+                        ),
+                        tab_of.send(
+                            "change.add",
+                            json!({ "file": file["id"],
+                            "change": insert(None, &chance.next(1_000).to_string()) }),
+                        ),
+                        tab_of.send(
+                            ["save", "change.undo", "save", "change.list"][chance.next(4)],
+                            of_file.clone(),
+                        ),
+                        tab_of.send(
+                            "view.hint",
+                            json!({ "view": view["id"], "anchor": "0", "keep": ["0"] }),
+                        ),
+                    ];
+                    for id in ids {
+                        let answer = tab_of.answer(id);
+                        if answer["ev"] == "error" {
+                            assert!(
+                                ["saving", "not_open", "bad_id"].contains(&code(&answer)),
+                                "{answer}"
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut page = page.beside(&server);
+    page.save();
+    let lines = page.texts();
+    assert_eq!(
+        read(&server.path("a.jsonl")).lines().collect::<Vec<_>>(),
+        lines
+    );
+    assert_eq!(names(&server), ["a.jsonl"]);
+}
+
+// --------------------------------------------------------------------- a kill
+
+const KILLED: &str = "BIGJSON_TEST_KILLED_SERVER";
+
+/// What the child does: it saves a file, and says so when it has come to a step. In the test
+/// itself, nothing.
+#[test]
+fn as_child() {
+    let Ok(at) = std::env::var(KILLED) else {
+        return;
+    };
+    let (folder, step) = at.split_once('|').expect("two parts");
+    let step: usize = step.parse().expect("a number");
+    let place = Place::within(Path::new(folder));
+    let hooks = quiet(Hooks {
+        save_watch: watch(move |now| {
+            if SaveStep::ALL[step] == now {
+                println!("\nwaiting");
+                std::thread::sleep(support::PATIENCE);
+            }
+            Ok(())
+        }),
+        ..Hooks::default()
+    });
+    let server = place.start_with(&["--session", "s"], hooks);
+    let path = server.path("a.jsonl").to_string_lossy().into_owned();
+    let mut page = Page::open(&server, &path);
+    page.add(set("0", json!(["n"]), "\"new\""));
+    page.save();
+}
+
+/// `SIGKILL` at each step: the file is the old one or the new one, whole, and the next bigjson
+/// opens it and its session, saves it, and clears up.
+#[test]
+fn a_kill_at_any_step() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let old = numbered_lines(1_000);
+    let new = old.replacen('1', "\"new\"", 1);
+    for (at, step) in SaveStep::ALL.into_iter().enumerate() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let place = Place::within(folder.path());
+        place.write("a.jsonl", &old);
+        let mut child = Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "as_child", "--nocapture"])
+            .env(KILLED, format!("{}|{at}", folder.path().display()))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("it starts");
+        let out = BufReader::new(child.stdout.take().expect("it is piped"));
+        let is_there = out
+            .lines()
+            .any(|line| line.is_ok_and(|line| line == "waiting"));
+        child.kill().expect("it is there");
+        child.wait().expect("it ends");
+        assert!(is_there, "{step:?} did not come");
+
+        let is_new = matches!(step, SaveStep::SyncFolder | SaveStep::LookBack);
+        let path = place.path("a.jsonl");
+        assert!(
+            read(&path) == if is_new { &*new } else { &*old },
+            "{step:?}"
+        );
+        let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+        let left = names(&server);
+        let is_left = !is_new && at >= 5;
+        assert_eq!(left.len(), 1 + usize::from(is_left), "{step:?}: {left:?}");
+        let mut page = Page::open(&server, &path.to_string_lossy());
+        page.add(set("0", json!(["n"]), "\"next\""));
+        page.save();
+        assert!(read(&path) == old.replacen('1', "\"next\"", 1), "{step:?}");
+        assert_eq!(names(&server), ["a.jsonl"], "{step:?}");
+    }
+}
