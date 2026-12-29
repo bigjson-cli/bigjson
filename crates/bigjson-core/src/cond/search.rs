@@ -452,8 +452,6 @@ impl<'a> Searches<'a> {
             self.quick -= most;
             return self.watch.go_on(most).then(|| search.regex.is_match(text));
         }
-        // The next one can be shorter; which way it goes must not depend on that.
-        self.quick = 0;
         match self.counted(search, facts, text) {
             Outcome::Match => Some(true),
             Outcome::NoMatch => Some(false),
@@ -1011,7 +1009,9 @@ mod tests {
         // The signal is heard, also when it was set before the first search.
         let cancel = Cancel::new();
         cancel.cancel();
-        assert_eq!(Searches::new(&cancel, most).is_match(search, &hard), None);
+        let fresh = Pattern::new(source, "").expect("it compiles").search;
+        assert_eq!(Searches::new(&cancel, most).is_match(&fresh, &hard), None);
+        assert!(fresh.facts.get().is_none(), "nothing is made any more");
     }
 
     /// Thousands of searches that take little are never counted by the most that they could.
