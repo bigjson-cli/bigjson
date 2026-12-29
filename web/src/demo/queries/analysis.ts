@@ -115,8 +115,8 @@ function needsWholeRecord(steps: readonly Step[]): boolean {
 const isRecord = (node: Node): boolean => node.type === 'name' && node.place === 0;
 
 /** Whether the name of the record stands alone in a condition, without a step behind it. */
-const asksForRecord = ({ names, reading }: Condition): boolean =>
-  [...reading.uses.alone].some((name) => names.get(name) === 0);
+const asksForRecord = ({ names, alone }: Condition): boolean =>
+  [...alone].some((name) => names.get(name) === 0);
 
 /** It calls itself only for the levels of the text. */
 function takesRecordApart(node: Node): boolean {

@@ -5,7 +5,7 @@ import * as exportDialog from '../../texts/export_dialog.ts';
 import * as exporting from '../../texts/exporting.ts';
 import * as queries from '../../texts/queries.ts';
 import type { Fields } from '../../transport.ts';
-import { FORMATS, Kept, testOf } from '../evaluate.ts';
+import { FORMATS, Kept } from '../evaluate.ts';
 import { Refusal } from '../handler.ts';
 import { QUERY_BYTES, QUERY_OUTPUT_BYTES, TESTED_BYTES } from '../limits.ts';
 import { utf8Length } from '../text.ts';
@@ -503,8 +503,7 @@ function buildFunction(
 type Ask = (value: Value, context: Context, at?: number) => boolean;
 
 /** @param search  a text alone looks at the text of the record, or at the value as an item */
-function buildCondition({ reading, names }: Condition, search: 'record' | 'item'): Ask {
-  const test = testOf(reading);
+function buildCondition({ test, names }: Condition, search: 'record' | 'item'): Ask {
   return (value, context, index) => {
     const { record, bytes, whole, budget } = context;
     try {
