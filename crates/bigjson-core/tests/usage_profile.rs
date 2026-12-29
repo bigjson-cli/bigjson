@@ -11,6 +11,7 @@ use bigjson_core::doc::Containers;
 use bigjson_core::formats::Format;
 use bigjson_core::jsonl::Lines;
 use bigjson_core::limits::{LISTED_MEMBERS_MAX, MIB, SAMPLE_AFTER_INDEX_UNDER_BYTES};
+use bigjson_core::overlay::Frozen;
 use bigjson_core::overlay::changes::{Action, NewChange};
 use bigjson_core::profile::{
     Field, Member, Numbers, Profile, Scalar, SeenType, SeenValue, profile, profile_of_table,
@@ -390,8 +391,7 @@ fn a_table_knows_the_single_changes_outside_of_a_sample() {
     file.change(&root, start(143), NewChange::Delete);
     file.new_record(&root, None, insert("{\"new\":1}"));
     let profile = of_table(&file);
-    // The bulk change is only seen where the sample is, as before.
-    assert_eq!(paths(&profile), ["n", "a", "b", "c", "new"]);
+    assert_eq!(paths(&profile), ["n", "a", "b", "c", "new", "bulk"]);
     assert_eq!((profile.sampled, profile.whole), (20_000, false));
     assert_eq!(paths(&now(&file)), ["n"]);
 
@@ -435,7 +435,7 @@ fn single_changes_of_a_list_in_a_record() {
 #[test]
 fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
     let text: String = (0..30_000)
-        .map(|n| format!("{{\"n\":\"{n:030}\"}}\n"))
+        .map(|n| format!("{{\"n\":{:05}}}\n", n + 10_000))
         .collect();
     let mut file = overlay_support::lines(&text);
     let root = file.root();
@@ -445,7 +445,7 @@ fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
         assert_eq!(paths(&of_table(&file)), expected, "{action:?}");
     };
     then(&some, set_all("reviewed", "true"), &["n", "reviewed"]);
-    // Nothing new in the record itself: `n` is a text, and it stays the same field.
+    // Nothing new in the record itself: `n` is a number, and it stays the same field.
     then(&some, set_all("n.x", "1"), &["n", "reviewed"]);
     then(
         &some,
@@ -479,9 +479,26 @@ fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
     assert!(file.undo());
     let expected = ["n", ".\"a\\\"b\"", "seen", "last"];
     assert_eq!(paths(&of_table(&file)), expected);
-    // The same in one chunk, and not in all of them.
+}
+
+/// The later one has the same records in one chunk of the file, and not in all of them.
+#[test]
+fn a_table_keeps_a_field_that_was_taken_out_in_one_chunk() {
+    let text: String = (0..30_000)
+        .map(|n| format!("{{\"n\":\"{n:0150}\"}}\n"))
+        .collect();
+    let mut file = overlay_support::lines(&text);
+    let root = file.root();
     assert!(overlay_support::chunks(&root).len() > 1);
     file.bulk(&root, &[140, 29_995], set_all("far", "1"));
-    file.bulk(&root, &[140], overlay_support::remove_all("far"));
-    assert_eq!(paths(&of_table(&file)).last().expect("a name"), "far");
+    // A set can end before the other one does.
+    let first = overlay_support::chunks(&root)[0];
+    let next = overlay_support::chunks(&root)[1];
+    let records = overlay_support::records(&root);
+    let in_first = records.iter().filter(|one| one.start < next.span.start);
+    let count = u32::try_from(in_first.count()).expect("small");
+    let set = Frozen::from_positions(vec![(first, count, vec![140])], Vec::new());
+    let made = file.try_bulk(&root, set, overlay_support::remove_all("far"));
+    assert!(made.expect("it is made").is_changed);
+    assert_eq!(paths(&of_table(&file)), ["n", "far"]);
 }
