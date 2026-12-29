@@ -1636,6 +1636,20 @@ fn a_tab_at_the_end_comes_to_what_is_above() {
             "8\n",
             &[("0", "0"), ("1", "0")],
         ),
+        // A new record that stands further up is not the nearest one.
+        (
+            "1\n2\n3",
+            vec![insert(Some("0"), "8"), delete("4")],
+            "1\n8\n2",
+            &[("0", "0"), ("2", "4"), ("4", "4")],
+        ),
+        // One that came with the change before.
+        (
+            "1\n2\n\n4",
+            vec![insert(Some("2"), "8"), delete("2"), delete("5")],
+            "1\n8\n",
+            &[("0", "0"), ("2", "2"), ("4", "2"), ("5", "2")],
+        ),
         // The empty line has got a text.
         (
             "1\n\n3",
@@ -2686,9 +2700,11 @@ fn what_comes_too_late_is_told_before_the_file_goes() {
             other.forget();
             let id = end.begin(&mut page);
             assert_eq!(page.tab.answer(id).get("ev"), None, "{what}");
-            // Once, or not at all.
-            clock.advance(Duration::from_secs(60));
-            wait_until("the look", || !clock.is_awaited());
+            // Once, or not at all. The new session can set a time of its own at any moment.
+            wait_until("the look", || {
+                clock.advance(Duration::from_secs(60));
+                !clock.is_awaited()
+            });
             for page in [&mut page, &mut other] {
                 let is_list = |message: &Value| {
                     message["ev"] == "files.updated" && message["files"] == json!([])
