@@ -242,9 +242,11 @@ impl Work<'_> {
         let stop = self.desk.stop();
         let first_of = |index| self.container.chunk(index).and_then(|chunk| chunk.first);
         let (first, behind) = (first_of(chunk.index), first_of(chunk.index + 1));
-        let count = first
-            .zip(behind)
-            .map(|(first, behind)| behind.saturating_sub(first));
+        let count = match first.zip(behind) {
+            // Numbers that go down would look like a chunk without a record.
+            Some((first, behind)) => Some(behind.checked_sub(first).ok_or(Error::Fault)?),
+            None => None,
+        };
         if count == Some(0) {
             // No record starts in it: a long line only goes on here.
             return Ok(changed.nothing());

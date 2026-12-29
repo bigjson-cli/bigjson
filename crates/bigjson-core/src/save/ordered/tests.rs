@@ -607,7 +607,8 @@ use changes::{Act, World};
 
 use super::now::Changed;
 use crate as base;
-use crate::container::{Chunk, Record, Walk};
+use crate::container::{Chunk, Chunks, Extent, Found, Progress, Record, SyntaxError, Walk, Walked};
+use crate::kind::ContainerKind;
 use crate::limits::LONG_RECORDS_AT_ONCE;
 use crate::overlay::{Inserted, Laid, Look, Marks, Now};
 use crate::source::ReadAt;
@@ -868,6 +869,12 @@ fn a_record_slightly_above_a_chunk_has_a_place_for_its_marks() {
         ("items, middle", of_items(middle), true),
         ("items, last", of_items(last), true),
         ("items, border", of_items(border), false),
+        // More than 5 MiB, and the middle lies in a short one.
+        (
+            "items, not in the middle",
+            of_items([slightly(9), slightly(0), slightly(0)].join(",")),
+            true,
+        ),
         ("items, ordinary", of_items(quoted), false),
     ] {
         container.index(&Cancel::new()).expect("it reads");
@@ -1192,4 +1199,101 @@ fn growth_behind_a_long_changed_record() {
 
 fn copy_of<'a>(work: &Work<'a>) -> Work<'a> {
     Work { ..*work }
+}
+
+/// A container whose chunks begin with lower numbers the further they are.
+struct Backwards(Arc<dyn Container>);
+
+impl Container for Backwards {
+    fn kind(&self) -> ContainerKind {
+        self.0.kind()
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        self.0.bytes()
+    }
+
+    fn extent(&self) -> Extent {
+        self.0.extent()
+    }
+
+    fn progress(&self) -> Progress {
+        self.0.progress()
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        self.0.syntax_error()
+    }
+
+    fn focus(&self, offset: u64) {
+        self.0.focus(offset);
+    }
+
+    fn index(&self, cancel: &Cancel) -> Result<(), Error> {
+        self.0.index(cancel)
+    }
+
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
+        self.0.records(query, cancel)
+    }
+
+    fn chunks(&self) -> Chunks {
+        self.0.chunks()
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        let chunk = self.0.chunk(index)?;
+        Some(Chunk {
+            first: Some(1_000 - index),
+            ..chunk
+        })
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        self.0.chunk_at(offset)
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        self.0.walk(chunk, how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        self.0.pick(chunk, positions, cancel)
+    }
+}
+
+/// Numbers that go down are no chunk without a record: its changes would be left out without
+/// a word.
+#[test]
+fn numbers_that_go_down_are_a_fault() {
+    let file = vec![text(1 << 20); 9].join(&b'\n');
+    let lines: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+    lines.index(&Cancel::new()).expect("it reads");
+    let laid = World::new(&lines).act([Act::Set(0, text(1))]).laid;
+    let container: Arc<dyn Container> = Arc::new(Backwards(lines));
+    let work = Ordered {
+        container: &container,
+        laid: &laid,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        frame: &Frame {
+            lead: b"",
+            ..frame()
+        },
+        threads: NonZeroUsize::MIN,
+        progress: &mut |_| (),
+        before_finish: &mut || Ok(()),
+    };
+    let done = export_made(work, To::Stream(&mut Vec::new()), &Cancel::new());
+    assert!(matches!(done, Err(Error::Fault)), "{done:?}");
 }
