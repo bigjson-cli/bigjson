@@ -331,7 +331,8 @@ test('the panel says where a step comes from and where it goes, each a button', 
   const [, comes, goes] = /Comes from([\s\S]*?)Goes on to([\s\S]*?)<\/nav>/.exec(panel);
   assert.deepEqual(part(comes, /data-goto="([^"]*)"/g), ['off', 'old']);
   assert.deepEqual(part(goes, /data-goto="([^"]*)"/g), ['off', 'old']);
-  assert.match(comes, /<button type="button" class="goto" data-goto="old"><b>No<\/b> Is the bulb old\?<\/button>/);
+  assert.match(comes, /<button type="button" class="goto" data-goto="old">Is the bulb old\? → No<\/button>/);
+  assert.match(goes, /<button type="button" class="goto" data-goto="off">Switch off → Off<\/button>/);
 });
 
 test('no backtick of a map is shown, and a block of the command line has its option as title', () => {

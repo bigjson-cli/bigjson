@@ -169,7 +169,9 @@ function ways(flow, node) {
   const names = new Map(flow.nodes.map((n) => [n.id, n.name]));
   const listed = (title, end, other) => {
     const found = flow.edges.filter((edge) => edge[end] === node.id && names.has(edge[other]));
-    const items = found.map((edge) => `<li><button type="button" class="goto" data-goto="${escape(edge[other])}"><b>${rich(edge.label)}</b> ${rich(names.get(edge[other]))}</button></li>`);
+    // Read in the direction of the flow: the step it comes from first, the step it goes to last.
+    const parts = (edge) => (end === 'to' ? [names.get(edge.from), edge.label] : [edge.label, names.get(edge.to)]);
+    const items = found.map((edge) => `<li><button type="button" class="goto" data-goto="${escape(edge[other])}">${parts(edge).map(rich).join(' → ')}</button></li>`);
     return `<h3>${title}</h3>${items.length ? `<ul>${items.join('')}</ul>` : '<p class="facts">Nothing</p>'}`;
   };
   return `<nav class="ways">${listed('Comes from', 'to', 'from')}${listed('Goes on to', 'from', 'to')}</nav>`;
