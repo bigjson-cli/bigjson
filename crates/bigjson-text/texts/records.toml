@@ -15,3 +15,13 @@ text = "These records are not open."
 kind = "error"
 code = "not_open"
 text = "No file is open."
+
+[numbered]
+kind = "label"
+where = "the name of a record in the breadcrumb"
+text = "record {number:number}"
+
+[unnumbered]
+kind = "label"
+where = "the name of a record in the breadcrumb, when its number is not known"
+text = "record"

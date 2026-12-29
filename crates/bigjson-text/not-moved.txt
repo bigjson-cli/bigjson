@@ -41,14 +41,12 @@
 26 web/src/demo/sessions.ts
 22 web/src/demo/stages.ts
 2 web/src/dom.ts
-1 web/src/files.ts
 39 web/src/help.ts
 54 web/src/indexpanel.ts
 52 web/src/layout.ts
 2 web/src/lines.ts
 14 web/src/openfiles.ts
 1 web/src/panels.ts
-1 web/src/paths.ts
 5 web/src/render.ts
 27 web/src/rowactions.ts
 2 web/src/scrollbar.ts
