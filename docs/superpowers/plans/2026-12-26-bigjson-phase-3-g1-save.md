@@ -61,6 +61,15 @@ Tests in `tests/saving.rs`, inputs and results as in the phase plan unless said 
 - [x] `a_panic_before_the_new_file_is_shown`, `a_panic_when_the_new_file_is_shown`, `a_panic_in_the_answer`, `a_tab_that_never_rests`
 - [x] beside the code: `a_save_of_a_state_that_is_gone`, `a_change_of_the_session_stands_in_no_line`, `a_slow_look_does_not_find_our_own_save`, `the_progress_of_a_save_is_one_event_in_line`; the notes of places in `files/save/places.rs`
 
+## After the review
+
+Each test was seen failing first.
+
+- [x] An empty line is a record without a byte: `empty_lines_keep_their_places`, `a_tab_at_the_end_comes_to_what_is_above`, `an_empty_line_stays_before_what_is_put_behind_it`; the model of the places has files with empty lines
+- [x] The step that closes a file looks at the old one first, for at most 50 ms, and `save.late` comes before the file goes: `what_comes_too_late_is_told_before_the_file_goes`, `a_look_that_hangs_holds_up_no_end`, `a_late_write_is_told_once`; `a_lost_file_stays_in_its_session` has a late line. What comes after that, or from a disk that answers later, is only in the log: no tab has the file
+- [x] `growth_is_no_proof_of_another_change`, `a_save_that_never_began_is_not_told`
+- [x] The gap that stays is in the comment of `save` in the core: a file that another program renames into place between the last look and our rename vanishes, and nobody is told
+
 ## Measured
 
 On 4 processors, with the release program, the file in memory.
