@@ -19,7 +19,6 @@
 7 crates/bigjson/src/session/saved.rs
 4 crates/bigjson/src/session/switch.rs
 8 crates/bigjson/src/session/tab.rs
-79 web/src/bulk.ts
 2 web/src/completion.ts
 18 web/src/dataview.ts
 7 web/src/demo/fieldindexes.ts

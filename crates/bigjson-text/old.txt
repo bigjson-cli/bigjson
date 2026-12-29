@@ -23,6 +23,11 @@ dropping.copy_stopped
 dropping.not_found
 dropping.refused
 dropping.several_fit
+export_dialog.no_space_download
+export_dialog.not_written
+export_dialog.queries_empty
+export_dialog.so_far
+export_dialog.some_fields_note
 exporting.file_name
 files.no_permission
 files.setting_not_stored

@@ -8,6 +8,7 @@ pub mod copies;
 pub mod demo;
 pub mod dropping;
 pub mod editing;
+pub mod export_dialog;
 pub mod exporting;
 pub mod files;
 pub mod filter_bar;
