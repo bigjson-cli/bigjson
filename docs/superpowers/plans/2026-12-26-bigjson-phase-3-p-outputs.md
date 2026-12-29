@@ -39,8 +39,8 @@
 - [x] `a_filter_and_the_text_are_of_one_state`: a filter that finds a record by its new value; the export writes the new value. Seen to fail first
 - [x] `an_export_has_the_changes`, `an_export_keeps_the_state_it_began_with`, `an_export_never_writes_over_an_open_file`, `the_command_knows_no_changes`: inputs and results as in the plan
 - [x] added: `a_preview_is_the_beginning_of_an_export_with_changes`, all formats, with a filter and without; `a_preview_leaves_out_what_is_broken_now`, `a_mended_record_is_exported`, `a_file_that_changes_under_an_export_with_changes`
-- [x] added: `a_record_with_too_many_changes_ends_an_export`: `too_large`, its sentence, no file
-- [x] added: `what_cannot_be_tested_is_counted_as_it_looks`
+- [x] added in `session/export.rs`, with stand-ins for a million changes in one record, which take minutes to make: `a_record_with_too_many_changes_ends_an_export`: `too_large`, its sentence, no file; `each_record_that_cannot_be_tested_is_counted_as_it_looks`
+- [x] added: `what_cannot_be_tested_is_counted_as_it_looks`, `a_preview_does_not_look_at_deleted_records`
 - [x] Commit `feat: export records with pending changes`
 
 ### 2. The preview of a bulk change (`session/bulk.rs`)
