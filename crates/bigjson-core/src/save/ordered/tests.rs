@@ -10,7 +10,7 @@ use proptest::prelude::*;
 
 use super::desk::{Desk, Next};
 use super::work::Work;
-use super::{Choice, Counted, Made, Maker, Ordered, To, export_made};
+use super::{Choice, Counted, First, Made, Maker, Ordered, To, export_made, first_of_rows};
 use crate::cancel::Cancel;
 use crate::container::{Container, Direction, End, LongRecords, Place, Query, Use};
 use crate::doc::Containers;
@@ -20,6 +20,7 @@ use crate::jsonl::Lines;
 use crate::pass::property_tests::{File, conditions, document_file, lines_file};
 use crate::pass::test_support::*;
 use crate::pass::{Answered, Candidate, Passes, RecordTest};
+use crate::rows::every_row;
 use crate::scan::{decode_string, validate};
 use crate::table::Frame;
 
@@ -1296,4 +1297,53 @@ fn numbers_that_go_down_are_a_fault() {
     };
     let done = export_made(work, To::Stream(&mut Vec::new()), &Cancel::new());
     assert!(matches!(done, Err(Error::Fault)), "{done:?}");
+}
+
+/// A preview has a place for a long record, also for one with changes, and none for the others.
+#[test]
+fn a_long_record_of_a_preview_has_a_place() {
+    const MB: usize = 1 << 20;
+    let file = [text(9), text(5 * MB), text(17 * MB), text(9)].join(&b'\n');
+    let lines: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+    lines.index(&Cancel::new()).expect("it reads");
+    let laid = World::new(&lines).act([Act::Set(3, text(6 * MB))]).laid;
+    let held: Mutex<Vec<(u64, usize, bool)>> = Mutex::default();
+    let maker = Watches {
+        told: |record: &Candidate<'_>| {
+            let (alone, long) = &*super::preview::ROOM;
+            lock(&held).push((record.bytes, long.taken(), alone.try_lock().is_err()));
+        },
+        output: 1,
+    };
+    let mut rows = every_row(Arc::clone(&lines), Arc::clone(&laid));
+    let most = First {
+        records: 9,
+        outputs: 9,
+        bytes: 99,
+    };
+    let frame = Frame {
+        lead: b"",
+        ..frame()
+    };
+    let made = first_of_rows(
+        &*lines,
+        &*laid,
+        &mut *rows,
+        &maker,
+        &frame,
+        most,
+        &Cancel::new(),
+    );
+    assert_eq!(made.expect("it reads").looked, 4);
+    let [mb5, mb6, mb17] = [5, 6, 17].map(|size| (size * MB) as u64);
+    // No other test makes a preview of a long record in this process.
+    assert_eq!(
+        *lock(&held),
+        [
+            (9, 0, false),
+            (mb5, 1, false),
+            (mb17, 1, true),
+            (mb6, 1, false)
+        ]
+    );
 }

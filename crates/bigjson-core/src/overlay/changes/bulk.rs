@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::cancel::Cancel;
 use crate::container::{
-    Chunk, Container, Direction, LongRecords, Place as At, Query, Record, Walk,
+    Chunk, Container, Direction, LongRecords, Place as At, Query, Record, Walk, room_for,
 };
 use crate::error::Error;
 use crate::limits::{
@@ -354,7 +354,7 @@ pub(super) fn size_with(size: u64, splices: &[Splice]) -> u64 {
 /// The text with these splices.
 pub(super) fn text_with(text: &[u8], splices: &[Splice]) -> Vec<u8> {
     let size = size_with(text.len() as u64, splices);
-    let mut new = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    let mut new = Vec::with_capacity(room_for(usize::try_from(size).unwrap_or(0)));
     let mut at = 0;
     for splice in splices {
         let span = splice.span.range();
