@@ -1652,11 +1652,11 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('#viewport').focus();
     await page.keyboard.press('ArrowDown');
 
-    /** From the first element on, until the focus comes back to it or leaves the page. */
-    const walk = async (atLeast: number) => {
+    /** From the first element on, until the focus comes back to it. */
+    const walk = async (atLeast: number, key = 'Tab') => {
       const seen: Stop[] = [];
       for (let step = 0; step < STOPS_MAX; step++) {
-        await page.keyboard.press('Tab');
+        await page.keyboard.press(key);
         const stop = await stopOf(page);
         // Between the last stop and the first one the focus is on the browser itself.
         if (!stop) continue;
@@ -1666,7 +1666,7 @@ for (const theme of ['dark', 'light'] as const) {
       expect(seen.length, 'stops').toBeGreaterThan(atLeast);
       expect(seen.length, 'stops').toBeLessThan(STOPS_MAX);
       expect(seen.filter(({ isOutlined }) => !isOutlined).map(({ what }) => what)).toEqual([]);
-      return seen.map(({ what }) => what).join('\n');
+      return seen.map(({ what }) => what);
     };
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
     await page.locator('#toggle-side').focus();
@@ -1681,9 +1681,30 @@ for (const theme of ['dark', 'light'] as const) {
       '#viewport',
       '#st-position',
     ]) {
-      expect(stops).toContain(part);
+      expect(stops.join('\n')).toContain(part);
     }
-    expect(stops).toContain(records.copyValue);
+    expect(stops.join('\n')).toContain(records.copyValue);
+    // In a menu, by its own keys; beside a popover and the drawer, which do not hold the focus.
+    await sessionButton(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(item(page, sessions.renameAsk)).toBeFocused();
+    expect((await walk(4, 'ArrowDown')).join()).toContain(sessions.storage);
+    await page.keyboard.press('Escape');
+    await button(page, filterBar.recentFilters).focus();
+    await page.keyboard.press('Enter');
+    await expect(popover(page).locator('button.item').first()).toBeFocused();
+    const beside = (await walk(40)).join();
+    for (const name of [filterBar.star, filterBar.clearHistory]) expect(beside).toContain(name);
+    await page.keyboard.press('Escape');
+    await expect(popover(page)).toHaveCount(0);
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('i');
+    await expect(drawer(page).getByRole('button', { name: common.close })).toBeFocused();
+    const withDrawer = (await walk(40)).join();
+    for (const name of [indexPanel.rebuildAll, sessions.storage]) expect(withDrawer).toContain(name);
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('i');
+    await expect(drawer(page)).toBeHidden();
     // In the dialogs, which keep the focus.
     await page.locator('#viewport').focus();
     await page.keyboard.press('Shift+S');
