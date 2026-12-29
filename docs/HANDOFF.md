@@ -15,7 +15,8 @@ Written 2026-12-27 (UTC), in place of the one of 2026-12-25 (`git show c3c885d:d
 | 4 Schema check | 1 of 14 | s1, the reference with 927 cases. The rest comes after phase 3 |
 | 5 Hardening | 16 of 25 | part one but l and j: sa, sb, a, b, c1, c2, d1, d2, e, f, g, h1, h2, i1, i2, k. Part two comes after phases 3 and 4 |
 | Language | 7 of 14 | l0, l1, l2, l3a, l3b, l4a, l5a, and the first round of l3c |
-| **Generate data** | not planned yet | **The next item, asked for by the owner on 2026-12-29.** See "What comes next" |
+| **One filter syntax** | planned | Wanted by the owner on 2026-12-29, before the first release. See "What comes next" |
+| Generate records | design only | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192 |
 
 **No release from this `main`.** The page offers editing, and the server side is not whole: views do not follow changes yet (f2), nothing can be saved (g1), and `force` says yes to every question (q). The last `main` whose page shows nothing of editing is `ceebb56`: it is the one to build from if somebody wants to use the viewer, the filter, sessions, indexes, stages and exports now.
 
@@ -29,6 +30,14 @@ Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes
 
 ## What comes next
 
+**The first release comes first (the owner, 2026-12-29).** Version 0.2.0 has everything but editing, which stays hidden until it can save. Nothing of phase 3 after k, and nothing of phase 4, is merged before the commit of the release is fixed. Before it come:
+
+1. **One filter syntax**, in the filter bar and in queries: `docs/superpowers/specs/2026-12-29-bigjson-one-filter-syntax-design.md` and the plan of the same date. Its packages meet on `claude/one-syntax` and come to `main` in one pull request.
+2. Editing hidden, the checks of the release (r of phase 5), j of phase 5, and l4b and l5b of the language plan.
+3. The tag, the paid run on other systems and publishing: each only with a word of the owner of its own.
+
+The table below shows the state at the pause of 2026-12-27.
+
 **Free to start now, side by side** (models are those of the plans; no two share a file):
 
 | Package | Model | Why now |
@@ -41,9 +50,9 @@ Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes
 | l3c, round 2 | Sonnet, reviewed on Opus | the files named in the notes |
 | "An export clears the leftovers of its own target" | Opus | approved by the owner on 2026-12-26 ("Accept all three"), in no plan: `crates/bigjson/src/export.rs` and `Clear` in `crates/bigjson-core/src/save/target.rs`. Before l3c touches `target.rs`, and not beside p of phase 3 |
 
-**The next item of the roadmap: generate data.** The owner on 2026-12-29: "next item in the roadmap is automatically generate data base on current fields (user can select fields that are being existed)". bigjson makes new records from the fields that the open file has, and the user picks which of these fields to use. It goes after phase 3 and before phase 4. First a short design, which the owner approves; then a plan; nothing is built before that. What is there to build on: the field profile (`crates/bigjson-core/src/profile.rs`) knows each field's types, share of records, common values, range of numbers and format; the writers of exports; the field list and the export dialog of the page.
+**Generate records is on hold.** The owner asked for it on 2026-12-29, approved the screens, and then said "not now" to the written design. Do not ask again; it goes on when they come back to it.
 
-**Then:** f2 (after r) → p (f2, e) and g1 (f2) → g2 and q (g1) → j. That closes phase 3. Generating data comes next (above). Phase 4 follows by its map, after one session has tried its seams again in code. j of phase 5 closes part one after l; part two (m, n, o, p, q, r, z) comes after phase 4. l5b after l3c; then l6a with l6d, l6b, and l7 at the end.
+**Then:** f2 (after r) → p (f2, e) and g1 (f2) → g2 and q (g1) → j. That closes phase 3. Phase 4 follows by its map, after one session has tried its seams again in code. j of phase 5 closes part one after l; part two (m, n, o, p, q, r, z) comes after phase 4. l5b after l3c; then l6a with l6d, l6b, and l7 at the end.
 
 - **What each package must be told** stands in `docs/superpowers/plans/2026-12-27-bigjson-notes-for-later-packages.md`. Read its lines before the brief is written.
 
