@@ -250,7 +250,22 @@ impl Hub {
         self.tabs.iter().any(|tab| tab.has_export())
     }
 
-    /// Stops the exports and closes all files. Until [`end_switch`](Self::end_switch),
+    /// Whether a step of changes is on its way in some tab.
+    pub(super) fn has_step(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.has_step())
+    }
+
+    /// Stops the saves that can still be stopped, also those whose tab is gone. For the moment in
+    /// which all files are closed.
+    fn stop_saves(&self) {
+        for file in &self.files {
+            if let Some(save) = file.pending_now().saving {
+                save.cancel();
+            }
+        }
+    }
+
+    /// Stops the exports, saves and steps, and closes all files. Until [`end_switch`](Self::end_switch),
     /// the pages are told nothing.
     pub(super) fn begin_switch(&mut self) -> Result<Vec<Gone>, Failure> {
         if self.is_stopped {
@@ -259,7 +274,9 @@ impl Hub {
         // Before the files: an export of a closed file would say that it is not open.
         for tab in &self.tabs {
             tab.stop_exports();
+            tab.stop_steps();
         }
+        self.stop_saves();
         self.switches += 1;
         self.is_switching = true;
         let files = std::mem::take(&mut self.files);
@@ -478,6 +495,7 @@ impl Hub {
 
     pub(super) fn stop(&mut self) -> AllGone {
         self.is_stopped = true;
+        self.stop_saves();
         for file in &self.files {
             file.close();
         }

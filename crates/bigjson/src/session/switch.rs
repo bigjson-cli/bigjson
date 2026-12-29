@@ -10,11 +10,11 @@ use bigjson_text::sessions;
 
 use super::requests::{Context, prefs};
 use super::saved::Current;
-use super::tab::Kind;
+use super::tab::{Kind, Tab};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::indexes::field_bytes_in;
-use crate::files::{Files, Histories, lock};
+use crate::files::{Files, Histories, Loss, NotLeft, lock};
 use crate::pipe::Notices;
 use crate::prefs::starred as marked;
 use crate::protocol::{
@@ -40,6 +40,8 @@ pub(crate) struct Sessions {
     pub turn: tokio::sync::Mutex<()>,
     /// Those that were opened here.
     opened: Mutex<Vec<Weak<Locked>>>,
+    /// The last question of each tab that nobody has answered yet.
+    asked: Mutex<Vec<(Weak<Tab>, Loss)>>,
     let_go_max: Duration,
 }
 
@@ -51,6 +53,7 @@ impl Sessions {
             notices,
             turn: tokio::sync::Mutex::default(),
             opened: Mutex::default(),
+            asked: Mutex::default(),
             let_go_max: hooks.let_go_max.unwrap_or(LET_GO_MAX),
         }
     }
@@ -69,6 +72,22 @@ impl Sessions {
         opened.retain(|locked| locked.strong_count() > 0);
         opened.push(Arc::downgrade(current.locked()));
         Arc::new(current)
+    }
+
+    /// What a request of this tab says yes to. `force` answers the question that the tab was
+    /// asked last, and no other.
+    fn yes_of(&self, tab: &Arc<Tab>, force: bool) -> Loss {
+        let asked = lock(&self.asked);
+        let asked = asked.iter().find(|(of, _)| is_tab(of, tab));
+        let asked = asked.filter(|_| force).map(|(_, loss)| loss.clone());
+        asked.unwrap_or_else(|| Loss::from(force))
+    }
+
+    /// Notes what the tab is asked now. `None`: it has its answer.
+    fn note_question(&self, tab: &Arc<Tab>, question: Option<Loss>) {
+        let mut asked = lock(&self.asked);
+        asked.retain(|(of, _)| of.strong_count() > 0 && !is_tab(of, tab));
+        asked.extend(question.map(|loss| (Arc::downgrade(tab), loss)));
     }
 
     /// Whether the session was open here, and somebody still holds it.
@@ -155,6 +174,10 @@ impl Sessions {
     }
 }
 
+fn is_tab(weak: &Weak<Tab>, tab: &Arc<Tab>) -> bool {
+    std::ptr::eq(weak.as_ptr(), Arc::as_ptr(tab))
+}
+
 /// No other bigjson has the session, so this is not `session_busy`.
 fn still_held() -> Failure {
     Failure::said(ErrorCode::ReadFailed, sessions::STILL_HELD.clone())
@@ -185,10 +208,14 @@ impl Context {
         work.run(&work.sessions, move || job(&app)).await?
     }
 
-    /// Runs a job that opens another session. It gets what answers the request.
+    /// Runs a job that opens another session. It gets what the user has said yes to, and what
+    /// answers the request.
     async fn in_turn(
         &self,
-        job: impl FnOnce(&App, &dyn Fn(Option<OpenSession>)) -> Result<(), Failure> + Send + 'static,
+        force: bool,
+        job: impl FnOnce(&App, &Loss, &dyn Fn(Option<OpenSession>)) -> Result<(), NotLeft>
+        + Send
+        + 'static,
     ) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Open).await;
         let _one = self.app.sessions.turn.lock().await;
@@ -196,8 +223,19 @@ impl Context {
         let call = Arc::clone(&self.call);
         let work = &self.app.work;
         let job = move || {
-            job(&app, &|session| {
+            let sessions = &app.sessions;
+            let done = job(&app, &sessions.yes_of(&tab, force), &|session| {
+                sessions.note_question(&tab, None);
                 tab.answer(&call, &SessionOpenAnswer { session });
+            });
+            done.map_err(|reason| match reason {
+                NotLeft::Failed(failure) => failure,
+                // Noted before the tab hears it, and can say yes.
+                NotLeft::Asked(loss) => {
+                    let question = loss.question();
+                    sessions.note_question(&tab, Some(*loss));
+                    question
+                }
             })
         };
         work.run(&work.switches, job).await?
@@ -272,14 +310,14 @@ pub(super) async fn delete(context: &Context, request: SessionDelete) -> Result<
 /// `session.open`.
 pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), Failure> {
     let SessionOpen { id, force } = request;
-    let switch = context.in_turn(move |app, answer| {
+    let switch = context.in_turn(force, move |app, yes, answer| {
         let (files, sessions) = (&app.files, &app.sessions);
         if files.saved().map(|open| open.id().clone()) == id {
             // Without a word to the others: nothing has changed.
             answer(files.session_in(&files.hub()));
             return Ok(());
         }
-        if !force && let Some(reason) = files.reason_to_ask() {
+        if let Err(reason) = files.may_leave(yes) {
             if let Some(id) = &id {
                 sessions.look_at(id, files)?;
             }
@@ -289,7 +327,7 @@ pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), 
         let next = id.map(|id| sessions.ask(&id, files, |saved| saved.open(&id)));
         let next = next.transpose()?;
         let next = next.map(|locked| sessions.current(locked, &app.hooks));
-        files.switch_to(next.as_ref(), force, answer)
+        files.switch_to(next.as_ref(), yes, answer)
     });
     switch.await
 }
@@ -299,11 +337,11 @@ pub(super) async fn create(context: &Context, request: SessionCreate) -> Result<
     let SessionCreate { name, files, force } = request;
     // Set when the tab goes, as for the opening of a file.
     let cancel = context.call.cancel.clone();
-    let create = context.in_turn(move |app, answer| {
+    let create = context.in_turn(force, move |app, yes, answer| {
         let name = checked_name(&name)?;
         match files {
-            SessionFiles::None => create_empty(app, &name, force, answer),
-            SessionFiles::Current => create_from_open(app, &name, force, &cancel, answer),
+            SessionFiles::None => create_empty(app, &name, yes, answer),
+            SessionFiles::Current => create_from_open(app, &name, yes, &cancel, answer),
         }
     });
     create.await
@@ -313,11 +351,11 @@ pub(super) async fn create(context: &Context, request: SessionCreate) -> Result<
 fn create_empty(
     app: &App,
     name: &str,
-    force: bool,
+    yes: &Loss,
     answer: &dyn Fn(Option<OpenSession>),
-) -> Result<(), Failure> {
+) -> Result<(), NotLeft> {
     let (files, sessions) = (&app.files, &app.sessions);
-    if !force && let Some(reason) = files.reason_to_ask() {
+    if let Err(reason) = files.may_leave(yes) {
         sessions.check_free(name)?;
         return Err(reason);
     }
@@ -329,7 +367,7 @@ fn create_empty(
     };
     let next = sessions.current(sessions.saved.create(name, state)?, &app.hooks);
     let id = next.locked().id().clone();
-    let switched = files.switch_to(Some(&next), force, answer);
+    let switched = files.switch_to(Some(&next), yes, answer);
     if switched.is_err() {
         drop(next);
         sessions.unmake(&id);
@@ -341,16 +379,16 @@ fn create_empty(
 fn create_from_open(
     app: &App,
     name: &str,
-    force: bool,
+    yes: &Loss,
     cancel: &Cancel,
     answer: &dyn Fn(Option<OpenSession>),
-) -> Result<(), Failure> {
+) -> Result<(), NotLeft> {
     let (files, sessions) = (&app.files, &app.sessions);
     let histories = starred(app);
     // It has its name from the start, so nobody else can take it.
     let next = sessions.current(sessions.saved.create(name, State::default())?, &app.hooks);
     let id = next.locked().id().clone();
-    let made = files.make_from_open(&next, histories, force, cancel, answer);
+    let made = files.make_from_open(&next, histories, yes, cancel, answer);
     if made.is_err() {
         drop(next);
         sessions.unmake(&id);

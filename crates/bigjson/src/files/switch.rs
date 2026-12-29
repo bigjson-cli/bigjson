@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
 use bigjson_core::source::SourceFile;
-use bigjson_text::{Text, sessions};
+use bigjson_text::sessions;
 
 use super::pending::STEP_PAUSE;
 use super::restore::{InSession, Seat, StandIn};
@@ -32,6 +32,9 @@ use crate::protocol::{
 };
 use crate::saved_sessions::{FileKey, FilePlace, NamedContainer, Origin, SavedFile, State};
 use crate::session::saved::Current;
+pub(crate) use loss::{Loss, NotLeft};
+
+mod loss;
 
 /// How long the threads that index closed files may take to end. They stop as soon as
 /// they look at their signal, unless the disk does not answer.
@@ -39,6 +42,9 @@ const INDEX_END_MAX: Duration = Duration::from_secs(2);
 
 /// Files whose indexes are handed over at the same time.
 const KEEPERS: usize = 8;
+
+/// How long a switch waits for changes that are on their way. Then it asks.
+const STEP_WAIT_MAX: Duration = Duration::from_millis(500);
 
 /// What a new session starts with.
 #[derive(Clone, Debug, Default)]
@@ -87,45 +93,59 @@ impl Files {
         }
     }
 
-    /// Why the user has to be asked before the open files are closed for another
-    /// session: `busy`. When the open session cannot be written either, it says that, too:
-    /// the user is asked once. Blocks.
-    pub(crate) fn reason_to_ask(&self) -> Option<Failure> {
-        let reason = self.reason_in(&self.hub())?;
-        Some(self.with_unsaved(reason, &sessions::LOSE_BOTH))
+    /// Whether the open files may be closed for another session, when the user has said yes to
+    /// `known`. Waits a moment for changes that are on their way. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// [`NotLeft::Asked`]: something would be lost that is not in `known`. The question is about
+    /// all of it, so that the user is asked once.
+    pub(crate) fn may_leave(&self, known: &Loss) -> Result<(), NotLeft> {
+        let until = Instant::now() + STEP_WAIT_MAX;
+        loop {
+            let loss = self.loss_in(&self.hub());
+            // A change that a page has sent before the switch is seen by it. Most take
+            // milliseconds; one that takes longer is a reason to ask.
+            if known.is_changing || !loss.is_changing || Instant::now() >= until {
+                return self.may_lose(loss, known);
+            }
+            std::thread::sleep(STEP_PAUSE);
+        }
     }
 
-    /// Asks about both when the open session cannot be written.
-    fn with_unsaved(&self, reason: Failure, question: &Text) -> Failure {
-        let Some(unsaved) = self.unsaved() else {
-            return reason;
-        };
-        // Without its own question.
-        let first = reason.message.split_once(". ");
-        let first = first.map_or(reason.message.as_str(), |(first, _)| first);
-        let both = sessions::and_unsaved(first, question, &unsaved);
-        Failure::said(reason.code, both)
+    /// Asks when `known` does not cover `loss`, or when the open session cannot be written.
+    fn may_lose(&self, mut loss: Loss, known: &Loss) -> Result<(), NotLeft> {
+        // This can wait for the disk. Who has said yes to it already need not.
+        if known.unsaved.is_none() || !known.covers(&loss) {
+            loss.unsaved = self.unsaved();
+        }
+        if known.covers(&loss) {
+            Ok(())
+        } else {
+            Err(NotLeft::Asked(Box::new(loss)))
+        }
     }
 
-    fn reason_in(&self, hub: &Hub) -> Option<Failure> {
-        let busy = |question: &Text| Some(Failure::said(ErrorCode::Busy, question.clone()));
-        if let Some(question) = super::pending::question_for(hub) {
-            return Some(Failure::said(ErrorCode::Busy, question));
+    /// What would be lost if all files were closed now, but for the state of the session: that
+    /// is on the disk, and the caller holds the hub.
+    fn loss_in(&self, hub: &Hub) -> Loss {
+        let is_input_open = self.is_arriving(hub);
+        Loss {
+            is_exporting: hub.has_export(),
+            is_input_open,
+            is_piped_lost: !is_input_open && self.has_piped_in_no_session(hub),
+            ..Loss::of_changes(hub)
         }
-        if hub.has_export() {
-            return busy(&sessions::EXPORT_RUNNING);
-        }
-        if self.is_arriving(hub) {
-            return busy(&sessions::INPUT_OPEN);
-        }
+    }
+
+    /// Whether what was piped in goes with its file.
+    fn has_piped_in_no_session(&self, hub: &Hub) -> bool {
         let own = &self.shared.own_copy;
-        let path = own.needed()?;
-        let is_here = hub.file_at(path).is_some_and(|file| file.key().is_some());
-        // It can also lie in the session that was open before.
-        if is_here || own.place.get().is_some_and(Place::is_kept) {
-            return None;
-        }
-        busy(&sessions::PIPED_IN_NO_SESSION)
+        own.needed().is_some_and(|path| {
+            let is_here = hub.file_at(path).is_some_and(|file| file.key().is_some());
+            // It can also lie in the session that was open before.
+            !is_here && !own.place.get().is_some_and(Place::is_kept)
+        })
     }
 
     /// Whether standard input still comes, or cannot be shown yet.
@@ -138,35 +158,32 @@ impl Files {
 
     /// Closes all files, lets the open session go, and opens the files of `next`, or
     /// none. `answer` is called when they are open or missing, before the pages are told.
-    /// Blocks.
+    /// `known` is what the user has said yes to: a save that runs is stopped then. Blocks.
     ///
     /// # Errors
     ///
-    /// `busy`, unless `force` is set: something would be cut off or lost, also because the
-    /// open session cannot be written. Nothing has changed then.
+    /// [`NotLeft::Asked`]: something else would be cut off or lost. Nothing has changed then.
     pub(crate) fn switch_to(
         &self,
         next: Option<&Arc<Current>>,
-        force: bool,
+        known: impl Into<Loss>,
         answer: impl FnOnce(Option<OpenSession>),
-    ) -> Result<(), Failure> {
+    ) -> Result<(), NotLeft> {
+        let known = known.into();
         let _one = self.one_change();
-        if !force {
+        let (left, gone) = loop {
             // First, because it can wait for the disk.
-            if let Some(reason) = self.reason_to_ask() {
-                return Err(reason);
-            }
-            self.save_to_leave()?;
-        }
-        let (left, gone) = {
+            self.may_leave(&known)?;
             let _alone = self.alone();
             let mut hub = self.hub();
-            if !force && let Some(reason) = self.reason_in(&hub) {
-                return Err(reason);
+            // A step is shown under the hub, and a save takes its new file in there. So what
+            // has come since is seen now, or never comes.
+            if !known.covers(&self.loss_in(&hub)) {
+                continue;
             }
             let gone = hub.begin_switch()?;
             self.shared.access.open_copies(None);
-            (lock(&self.shared.session).take(), gone)
+            break (lock(&self.shared.session).take(), gone);
         };
         let between = Between(self);
         // The reading ends. A copy that a session names stays.
@@ -204,20 +221,9 @@ impl Files {
         Ok(())
     }
 
-    /// Writes the open session, as long as it is still open and the user can say no.
-    ///
-    /// # Errors
-    ///
-    /// `busy`: what has changed since it was written last would be lost.
-    fn save_to_leave(&self) -> Result<(), Failure> {
-        self.unsaved().map_or(Ok(()), |unsaved| {
-            let question = sessions::unsaved_switch(unsaved);
-            Err(Failure::said(ErrorCode::Busy, question))
-        })
-    }
-
-    /// Writes the open session, and says why that fails: "session a cannot be saved: …".
-    /// The page knows the question by " cannot be saved: ".
+    /// Writes the open session, as long as it is still open and the user can say no, and says
+    /// why that fails: "session a cannot be saved: …". What has changed since it was written
+    /// last would be lost.
     fn unsaved(&self) -> Option<String> {
         let current = self.current()?;
         let failure = current.write_to_leave(self).err()?;
@@ -270,30 +276,33 @@ impl Files {
     /// Makes `next`, which is new and empty, from the open files, and from those that the
     /// open session misses. No file is closed. `histories` are the filters and the
     /// queries that it starts with, and `answer` is called when it is open, before the
-    /// pages are told. Blocks.
+    /// pages are told. `known` is what the user has said yes to. Blocks.
     ///
     /// # Errors
     ///
-    /// `busy` while standard input arrives, unless `force` is set: then that file is not
-    /// in the session. Also when the open session cannot be written: with `force`, what
-    /// has changed in it is lost. `cancelled`, `no_space`, `write_failed`, `read_failed`. Then
+    /// [`NotLeft::Asked`] while standard input arrives: with a yes, that file is not in the
+    /// session. Also when the open session cannot be written: with a yes, what has changed in
+    /// it is lost. `cancelled`, `no_space`, `write_failed`, `read_failed`. Then
     /// nothing has changed, and `next` is of no use.
     pub(crate) fn make_from_open(
         &self,
         next: &Arc<Current>,
         histories: Histories,
-        force: bool,
+        known: impl Into<Loss>,
         cancel: &Cancel,
         answer: impl FnOnce(Option<OpenSession>),
-    ) -> Result<(), Failure> {
+    ) -> Result<(), NotLeft> {
+        let known = known.into();
         let _one = self.one_change();
-        if !force && self.is_arriving(&self.hub()) {
-            let reason = Failure::said(ErrorCode::Busy, sessions::DATA_STILL_COMING.clone());
-            return Err(self.with_unsaved(reason, &sessions::GO_ON_AND_LOSE));
-        }
-        if !force {
-            self.save_to_leave()?;
-        }
+        let loss = {
+            let hub = self.hub();
+            Loss {
+                switches: Some(hub.switches()),
+                is_left_out: self.is_arriving(&hub),
+                ..Loss::default()
+            }
+        };
+        self.may_lose(loss, &known)?;
         let mut making = Making::new(histories);
         let mut answer = Some(answer);
         loop {
@@ -317,7 +326,7 @@ impl Files {
                 }
             }
             if cancel.is_cancelled() {
-                return Err(Error::Cancelled.into());
+                return Err(Failure::from(Error::Cancelled).into());
             }
             // A writing of the session before that has begun would put an index back into
             // its folder.
