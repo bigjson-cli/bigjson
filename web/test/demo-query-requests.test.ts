@@ -961,6 +961,19 @@ describe('the offers of a filter, as in the program', () => {
     expect(inserted(text)).toEqual(expected);
   });
 
+  it('the items of the item begin with a dot, and no position is offered', () => {
+    const lists = [field('[].id', ['integer']), field('[]."a b"', ['integer'])];
+    const labels = (text: string) =>
+      complete(text, text.length, { fields: lists, whole: true, kind: 'list' })
+        .filter(({ kind }) => kind === 'field')
+        .map(({ label }) => label);
+    expect(labels('')).toEqual(['.[].id', '.[]."a b"']);
+    expect(labels('i')).toEqual(['.[].id']);
+    for (const text of ['json(level)[', 'json(level).a[', 'level[', '$record[', '.[']) {
+      expect(found(text), text).toEqual([]);
+    }
+  });
+
   it('the operators of a finished path', () => {
     const number = ['==', '!=', '>', '>=', '<', '<=', 'in', 'is', '== null'];
     for (const text of ['.and', 'user.id', 'items[0].parts[-1].size', 'any(items, any(parts, size']) {
@@ -1095,6 +1108,21 @@ describe('the offers inside of a condition', () => {
       '$record.level == "info"',
     ]);
     expect(putIn('$.map(r => ({a: r.level})).filter(a == ', 'value', 1)).toEqual(['a == "info"']);
+  });
+
+  it('a name and a field of the same name, and a name that is a word of the language', () => {
+    const profile = profileOf(...['l[].price', 'a'].map((path) => field(path, ['string'])));
+    const fieldsAt = (text: string) =>
+      offersOf(text, profile)
+        .filter(({ kind }) => kind === 'field')
+        .map(({ insert }) => insert);
+    const inner = '$.map(price => price.l.filter(';
+    expect(fieldsAt(`${inner}pr`)).toEqual(['price ', '.price ']);
+    expect(fieldsAt(`${inner}.pr`)).toEqual(['.price ']);
+    expect(fieldsAt(`${inner}price`)).toEqual([]);
+    expect(fieldsAt('$.map(r => r.l.filter(pr')).toEqual(['price ']);
+    // Without its dot `and` is no name there.
+    expect(fieldsAt('$.map(and => and.l.filter(')).toEqual(['price ']);
   });
 
   it('the fields behind a name stand in the order of the profile', () => {

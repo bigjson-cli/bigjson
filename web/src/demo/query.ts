@@ -1212,7 +1212,8 @@ function placeOf(before: Lexeme[], names: ReadonlySet<string>): Place {
     const isValue = VALUE_CALLS.has(callClosedAtEnd(before));
     return isValue ? { name: 'operator', subject: null } : { name: 'connector' };
   }
-  if (isCompared(before)) return { name: 'connector' };
+  // A position is typed after `[`, and none is offered.
+  if (isCompared(before) || isPunct(last, '[')) return { name: 'connector' };
   const subject = subjectAtEnd(before, names);
   // A `$` name that does not exist is still the left side of a test.
   const isLeft = subject || last.type === 'meta' || isBehindJson(before);
@@ -1399,19 +1400,28 @@ function typedRoot({ typed, shapes }: Cursor): string {
   return shapes.has(start) ? start : HERE;
 }
 
+/** A field with its path from a place, and the first step of that. */
+type Reached = { path: string; first: FieldStep; field: KnownField };
+
 /** The fields that can be named behind a beginning, with their paths from there. */
-function fieldsFrom(at: Cursor, root: string): { path: string; field: KnownField }[] {
+function fieldsFrom(at: Cursor, root: string): Reached[] {
   const { shape, way } = fromRoot(at, root);
   // The members of an object can have the same fields: each path is there once.
-  const found = new Map<string, KnownField>();
+  const found = new Map<string, Reached>();
   for (const { steps, field } of shape) {
     const rest = behindWay(steps, way);
     // Inside of a call only the members of the items are offered.
     if (!rest || rest.length === 0 || (way.length > 0 && rest[0] === EACH)) continue;
     const path = way.length > 0 ? pathOfSteps(rest) : field.path;
-    if (!found.has(path)) found.set(path, field);
+    if (!found.has(path)) found.set(path, { path, first: rest[0] as FieldStep, field });
   }
-  return Array.from(found, ([path, field]) => ({ path, field }));
+  return [...found.values()];
+}
+
+/** Whether a word is read as a name. A word of the language, such as `and`, stays that. */
+function isOneName(word: string): boolean {
+  const [token, ...others] = tokenize(word);
+  return token?.type === 'field' && others.length === 0;
 }
 
 /** Fields, functions and `$` names. Behind `$record.` and a name of the query only fields. */
@@ -1426,14 +1436,17 @@ function operands(at: Cursor, space: string): Offer[] {
     const lower = path.toLowerCase();
     return lower !== needle && lower !== written && lower.split('.').concat(lower).some(starts);
   });
+  /** Without its dot a path would be a name of the query, or begin with a bracket. */
+  const ofItem = (path: string, first: FieldStep) =>
+    first === EACH || inside?.names.some(({ name }) => name === first) ? `.${path}` : path;
   // Those that start with the typed text come before those with a later part that does.
   const offered = [
     ...fields.filter(({ path }) => starts(path)),
     ...fields.filter(({ path }) => !starts(path)),
   ]
     // not a text: a path as it is written
-    .map(({ path, field }): Offer => {
-      const label = behindPath(start, path);
+    .map(({ path, first, field }): Offer => {
+      const label = root === HERE ? ofItem(path, first) : behindPath(start, path);
       const detail = field.detail ?? `${badgeOf(field)} · ${shareOf(field.presence, profile)}`;
       return { label, insert: label + space, kind: 'field', detail };
     });
@@ -1441,7 +1454,7 @@ function operands(at: Cursor, space: string): Offer[] {
 
   // A dot at the start says that no name is meant.
   const names = (written.startsWith('.') ? [] : (inside?.names ?? []))
-    .filter(({ name }) => starts(name) && name.toLowerCase() !== needle)
+    .filter(({ name }) => starts(name) && name.toLowerCase() !== needle && isOneName(name))
     .map(({ name, detail }): Offer => ({ label: name, insert: name + space, kind: 'field', detail }));
   const functions = Object.entries(FUNCTIONS).filter(([name]) => starts(name));
   const isOffered: Record<string, boolean> = {

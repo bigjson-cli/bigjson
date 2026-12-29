@@ -760,7 +760,7 @@ function completeInside(
     ...{ from, place: isStep ? 'step' : 'method', isRecord: isStep && reader.isOfFile },
     ...{ names: [...names.values()], record: ofRecord, ...wholeOf(value) },
   };
-  const fields = inside.isRecord ? inside.record : fieldsOf(value, names);
+  const fields = inside.isRecord ? inside.record : fieldsOf(value);
   return completeCondition(text, text.length, { fields, kind, whole: profile?.whole ?? false }, inside).slice(
     0,
     OFFERS,
@@ -782,14 +782,13 @@ function fieldOf(path: string, of: Known | null): KnownField {
   };
 }
 
-/** The fields below a value, as in a profile. `names`: a field that has one of them begins with a dot. */
-function fieldsOf(of: Known | null, names: ReadonlyMap<string, unknown> = new Map()): KnownField[] {
+/** The fields below a value, as in a profile. */
+function fieldsOf(of: Known | null): KnownField[] {
   const fields: KnownField[] = [];
   const follow = (known: Known | null, path: string) => {
     for (const [name, inner] of known?.members ?? []) {
       const step = pathText([name]);
-      const isHidden = path === '' && names.has(name);
-      const way = isHidden || (path !== '' && !step.startsWith('.')) ? `${path}.${step}` : path + step;
+      const way = path !== '' && !step.startsWith('.') ? `${path}.${step}` : path + step;
       fields.push(fieldOf(way, inner));
       follow(inner, way);
     }
