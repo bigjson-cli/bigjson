@@ -85,6 +85,7 @@ session_damaged | "the name of a copy is not one of bigjson" | text sessions.for
 session_damaged | "the key of a file is not one of bigjson" | text sessions.foreign_key
 session_damaged | "a file has no path, or two" | text sessions.no_path_or_two
 session_damaged | "it does not say where a file came from" | text sessions.no_origin
+session_damaged | "an object" | text sessions.an_object
 no_session | "No session is open. Save the open files as a session first." | text sessions.none_open
 busy | "The session {name} is open" | text sessions.is_open
 busy | "{file} has pending changes. Discard them and switch?" | text editing.discard_and_switch
@@ -95,15 +96,21 @@ busy | "Standard input is still open. Stop reading it and switch?" | text sessio
 busy | "What was piped in is in no session. Delete it and switch?" | text sessions.piped_in_no_session
 busy | "The {unsaved}. Switch and lose what changed?" | text sessions.unsaved_switch
 busy | "{first}, and the {unsaved}. {question:text}" | text sessions.and_unsaved
+busy | "Switch, and lose both?" | text sessions.lose_both
+busy | "Go on without it, and lose what changed?" | text sessions.go_on_and_lose
 busy | "Data is still coming through the pipe. Save without it?" | text sessions.data_still_coming
 bad_name | "A name has 1 to {max:plain} characters, without / and \" | text sessions.name_length
 exists | "There is a session {name} already" | text sessions.name_taken
 too_large | "The session has no room for this name. Remove a file or a starred filter first." | text sessions.no_room_for_name
+too_large | "a session has room for {max:plain} MiB" | text sessions.room_in_mib
+too_large | "a session has room for {max:plain} values" | text sessions.room_in_values
+too_large | "a session has at most {max:plain} files" | text sessions.too_many_files
 too_large | "The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson." | text sessions.no_room_for_stages
 too_large | "The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson." | text sessions.no_room_for_stages
 too_large | "The session does not remember {name}: {reason:text}" | text sessions.not_remembered
 write_failed | "The session does not remember {name}: {reason:text}" | text sessions.not_remembered
 write_failed | "The session cannot be saved: {reason:system}" | text sessions.not_saved
+write_failed | "its path is not valid UTF-8" | text sessions.path_not_utf8
 write_failed | "its filters and queries with a star take too much room" | text sessions.stars_too_large
 write_failed | "its folder for copies is a link or a file" | text sessions.copies_is_no_folder
 write_failed | "The session cannot be saved: it has no folder for copies" | text sessions.no_folder_for_copies
@@ -118,6 +125,7 @@ read_failed | "This session was open here just now, and something still reads it
 read_failed | "The system lets bigjson open no more files" | text files.no_handles
 cancelled | "Another session was opened" | text sessions.another_opened
 cancelled | "Another session was opened meanwhile, so this file was not opened" | text sessions.opened_meanwhile
+cancelled | "This was cancelled" | text files.stopped
 outside_root | "Not opened: somebody else made this session" | text files.made_by_another
 outside_root | "Not opened: a link leads out of the project now" | text files.link_leads_out
 internal | "The folder {path} cannot be used for sessions: {error:system}" | text sessions.folder_unusable
@@ -126,7 +134,12 @@ internal | "it is a link or a file" | text sessions.link_or_file
 internal | "Too many requests of this tab are waiting" | text sessions.too_many_requests
 internal | "The secret for your sessions, {path}, cannot be used: {reason:system}" | text terminal.secret_unusable
 internal | "it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else." | text terminal.secret_damaged
+internal | "The session does not remember {name}: {reason:text}" | text sessions.not_remembered
+internal | "its path is not a full one" | text sessions.path_not_full
+internal | "it is not a copy of bigjson" | text sessions.not_own_copy
+internal | "it has no key of its own" | text sessions.no_own_key
 bad_request | "`path` is there only with `move`, which is for one file" | text sessions.path_only_with_move
+bad_request | "This query is too long" | text queries.too_long
 
 ## transitions
 
@@ -189,8 +202,8 @@ fn: server::prepare; server::open_session; saved_sessions::SavedSessions::create
 look: the list of --sessions
 g1 * bad_name | the name has 1 to 64 characters, without a control character, `/` and `\` | --session | text sessions.name_length | fn cli::session_name
 g2 is_given internal | the folder of --session-dir is there, or can be made | sessions | text sessions.folder_unusable | fn saved_sessions::SavedSessions::with
-g3 * cli | the sources give at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
-g4 * cli | the sources give at most 500 files | the sources of the command line | text terminal.too_many_files | fn server::prepare
+g3 * - | the sources give at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
+g4 * - | the sources give at most 500 files | the sources of the command line | text terminal.too_many_files | fn server::prepare
 g5 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 g6 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
 g7 * write_failed | the folder of the session can be written | new; session | text sessions.not_saved | fn saved_sessions::SavedSessions::build
@@ -260,8 +273,8 @@ fn: server::prepare; server::open_session; saved_sessions::SavedSessions::find; 
 look: the list of --sessions
 g1 * bad_name | the name has 1 to 64 characters, without a control character, `/` and `\` | --session | text sessions.name_length | fn cli::session_name
 g2 is_given internal | the folder of --session-dir is there, or can be made | sessions | text sessions.folder_unusable | fn saved_sessions::SavedSessions::with
-g3 * cli | the sources give at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
-g4 * cli | the sources give at most 500 files | the sources of the command line | text terminal.too_many_files | fn server::prepare
+g3 * - | the sources give at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
+g4 * - | the sources give at most 500 files | the sources of the command line | text terminal.too_many_files | fn server::prepare
 g5 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 g6 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
 g7 * session_damaged | its state can be read | state | text sessions.cannot_be_read | fn saved_sessions::SavedSessions::load
@@ -386,7 +399,7 @@ look: the row is gone, when the list is read again
 
 ## actions
 
-### A-1 free,open,elsewhere,damaged "All sessions…"
+### A-1 none "All sessions…"
 actor: person
 api: session.list
 perm: any
@@ -396,7 +409,7 @@ fn: session::switch::list; session::switch::Sessions::list; saved_sessions::Save
 read: session.list [folder, sessions]
 g1 * internal | the folder of sessions is a real folder that can be read; one that is not there counts as empty | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 
-### A-2 free,elsewhere,damaged
+### A-2 none
 actor: command line
 api: --sessions
 perm: any
@@ -554,7 +567,7 @@ fn: files::Files::take_out_now; files::restore::Files::forget; session::saved::C
 w: state.files=<without the file and its places>; indexes=<deleted after that>; copies=<the same>
 ev: files.updated
 
-### A-13 free,open "Clear"
+### A-13 none "Clear"
 actor: person
 api: storage.clear
 perm: any
@@ -566,7 +579,7 @@ look: the size in this row
 g1 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 w: indexes=<all of a free session not used for 30 days, else those of files that it does not have any more>
 
-### A-14 free,elsewhere,damaged
+### A-14 none
 actor: system
 when: the program starts, with a session or without one
 fn: saved_sessions::SavedSessions::remove_leftovers
