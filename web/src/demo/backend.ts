@@ -1,5 +1,6 @@
 import type { Backend } from '../backend.ts';
 import { RequestError } from '../client.ts';
+import * as demo from '../texts/demo.ts';
 import { DemoServer } from './server.ts';
 import { createDemoTransport } from './transport.ts';
 
@@ -8,7 +9,7 @@ export function demoBackend(server: DemoServer = new DemoServer()): Backend {
   return {
     connect: () => createDemoTransport(server),
     upload: async () => {
-      throw new RequestError('upload', 'The demo server keeps no copies.');
+      throw new RequestError('upload', demo.noCopies);
     },
   };
 }

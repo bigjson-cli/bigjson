@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import type { Stage, StageId } from '../src/protocol/index.ts';
 import { belowOf, chainOf, counterpartOf, labelOf, rowsOf, wayTo } from '../src/stages.ts';
+import * as stageTexts from '../src/texts/stages.ts';
 
 const stage = (id: StageId, parent: StageId | null, text: string, more: Partial<Stage> = {}): Stage => ({
   ...{ id, text },
@@ -79,10 +80,16 @@ it('a stage has a label', () => {
   expect([label(1), label(1, true)]).toEqual(['errors', 'errors']);
   expect([label(2), label(2, true)]).toEqual(['service == "pay"', 'service == "pay"']);
   // A rest: in the chain, and in the tree below its counterpart.
-  expect([label(5), label(5, true)]).toEqual(['the rest of timeouts', 'the rest']);
+  expect([label(5), label(5, true)]).toEqual([stageTexts.restOf('timeouts'), stageTexts.theRest]);
   expect([label(7), label(7, true)]).toEqual(['small', 'small']);
   // Its counterpart has no name, or is gone.
   const unnamed = [stage(1, null, 'a'), stage(2, null, 'a', rest), stage(3, null, 'b', rest)];
-  expect([label(2, false, unnamed), label(2, true, unnamed)]).toEqual(['the rest of a', 'the rest']);
-  expect([label(3, false, unnamed), label(3, true, unnamed)]).toEqual(['the rest of b', 'the rest of b']);
+  expect([label(2, false, unnamed), label(2, true, unnamed)]).toEqual([
+    stageTexts.restOf('a'),
+    stageTexts.theRest,
+  ]);
+  expect([label(3, false, unnamed), label(3, true, unnamed)]).toEqual([
+    stageTexts.restOf('b'),
+    stageTexts.restOf('b'),
+  ]);
 });

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import { pickFile } from '../src/openfiles.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
@@ -49,13 +50,13 @@ it('folders, files, selection', async () => {
   row('shop').click();
   await until(() => names().includes('events-2026-12.jsonl'), 'the files');
   expect(primary().disabled).toBe(true);
-  expect(primary().textContent).toBe('Open file');
+  expect(primary().textContent).toBe(sidebar.openFile);
   row('events-2026-12.jsonl').click();
   row('events-2026-11.jsonl').click();
-  expect(primary().textContent).toBe('Open 2 files');
+  expect(primary().textContent).toBe(sidebar.openCount(2));
   crumb('var').click();
   await until(() => names().join() === 'log', 'the folder around');
-  expect(primary().textContent).toBe('Open 2 files');
+  expect(primary().textContent).toBe(sidebar.openCount(2));
   expect(backend.requests('fs.list').at(-1)).toMatchObject({ path: '/var', all: false });
 });
 
@@ -79,7 +80,7 @@ it('a typed file selects it', async () => {
   row('events-2026-11.jsonl').click();
   type('/data/exports/users.jsonl');
   await until(() => selected().join() === 'users.jsonl', 'the file');
-  expect(primary().textContent).toBe('Open file');
+  expect(primary().textContent).toBe(sidebar.openFile);
 });
 
 it('all files', async () => {
@@ -263,6 +264,27 @@ it('the breadcrumb of a Windows drive', async () => {
   const { crumbs, steps } = await browseAt('C:\\a\\b');
   expect(crumbs().textContent).toBe('C:\\a\\b');
   expect(steps()).toEqual(['C:\\', 'a', 'b']);
+});
+
+// A number of the dialog stands as it is, without a comma.
+it('a thousand entries of a cut list, and a thousand chosen files are counted', async () => {
+  const entries = Array.from({ length: 1_000 }, (_, n) => ({
+    name: `${n}.json`,
+    kind: 'file' as const,
+    size: 1,
+    mtime: null,
+  }));
+  await openPage({ samples: [events] }, (backend) => {
+    backend.reply = ({ op }) =>
+      op === 'fs.list' ? { path: '/d', parent: null, entries, cut: true } : undefined;
+  });
+  $('open-files').click();
+  await until(() => rows().length === 1_000, 'the files');
+  expect(dialog()?.querySelector('.browser-note')?.textContent).toBe(
+    'Only the first 1000 entries are shown.',
+  );
+  // A thousand clicks would mark a thousand rows each, so the message of the button is asked.
+  expect(sidebar.openCount(1_000)).toBe('Open 1000 files');
 });
 
 // `Find it…` of a missing file starts in the folder where that file was.

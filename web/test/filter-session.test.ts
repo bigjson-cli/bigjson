@@ -7,6 +7,7 @@ import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place } from '../src/files.ts';
 import { applyFilter } from '../src/filterbar.ts';
 import type { Stage } from '../src/protocol/index.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -569,8 +570,8 @@ it('what is typed while a filter is applied stays', async () => {
 });
 
 describe('a filter that got lost says so', () => {
-  const LOST = 'The filter was not applied: the connection to bigjson was lost.';
-  const AGAIN = 'The filter was not applied, because the records were opened again. Press Enter to apply it.';
+  const LOST = filterBar.notAppliedLost;
+  const AGAIN = filterBar.notAppliedReopened;
   const held = async () => {
     const shown = await show();
     await shown.session.setFilter('odd == true');
@@ -617,21 +618,18 @@ describe('a filter that got lost says so', () => {
 
   it('and a filter that was to be removed is told as that', async () => {
     const { session, client, backend, file } = await held();
-    const NOT_REMOVED = 'The filter was not removed';
     backend.reply = (message) => (message.op === 'view.open' ? 'hold' : undefined);
     const lost = session.setFilter(' ');
     await session.reload(file(0));
     backend.release();
     expect(await lost).toBe(false);
-    expect(session.notice).toBe(
-      `${NOT_REMOVED}, because the records were opened again. Press Enter to remove it.`,
-    );
+    expect(session.notice).toBe(filterBar.notRemovedReopened);
     expect(session.place).toMatchObject({ filter: { text: 'odd == true' }, isDraft: true, refused: null });
     await until(() => Boolean(session.place?.windows), 'the view');
     backend.lose();
     expect(client.state).toBe('reconnecting');
     expect(await session.setFilter('')).toBe(false);
-    expect(session.notice).toBe(`${NOT_REMOVED}: the connection to bigjson was lost.`);
+    expect(session.notice).toBe(filterBar.notRemovedLost);
   });
 
   it('but not when there was none to remove', async () => {

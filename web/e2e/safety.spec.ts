@@ -1,7 +1,10 @@
 // A file is not to be trusted: whatever it holds is shown as text.
+
 import { rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as queries from '../src/texts/queries.ts';
 import {
   dialog,
   expect,
@@ -170,10 +173,10 @@ test('names in a preview are text', async ({ page, run }, testInfo) => {
   const preview = box.getByRole('region', { name: 'Preview' });
   // The records as they are, and a table whose columns are the names of the file.
   await expect(preview).toContainText(line);
-  await box.getByRole('combobox', { name: 'Format' }).selectOption('tsv');
+  await box.getByRole('combobox', { name: exportTexts.formatLabel }).selectOption('tsv');
   await expect(preview).toContainText(`${IMAGE}\tplain\t${SCRIPT}\n${SCRIPT}\t${IMAGE}\t`);
   // In the query: its coloured copy, the completion list, an error, and the history.
-  await box.getByRole('button', { name: 'Start from the fields' }).click();
+  await box.getByRole('button', { name: queries.startFromFields }).click();
   const field = box.getByRole('combobox', { name: 'Query' });
   await expect(field).toHaveValue(/onerror/);
   await expect(box.locator('.query-copy')).toContainText(IMAGE);

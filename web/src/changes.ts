@@ -19,6 +19,7 @@ import type {
   SaveProgress,
   ValuePath,
 } from './protocol/index.ts';
+import { data } from './text.ts';
 import * as editing from './texts/editing.ts';
 import type { Fields, Op } from './transport.ts';
 
@@ -74,7 +75,7 @@ export interface ChangeHost {
 }
 
 const asError = (error: unknown): RequestError =>
-  error instanceof RequestError ? error : new RequestError('internal', String(error));
+  error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
 
 /** A save that this tab has asked for. */
 interface Saving {

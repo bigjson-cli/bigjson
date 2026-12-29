@@ -21,6 +21,7 @@ export function pathInside(
 const WORD = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 /** Words of the filter language: as a name they need a dot before them. */
 const RESERVED = new Set(
+  // not a text: the words of the filter language
   'and or not in is contains icontains startswith endswith matches true false null'.split(' '),
 );
 

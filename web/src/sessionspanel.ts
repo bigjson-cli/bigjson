@@ -8,6 +8,7 @@ import { type MenuItem, openDialog, openMenu, toast } from './layers.ts';
 import type { SessionId, SessionInfo, SessionState } from './protocol/index.ts';
 import { sentence } from './saveas.ts';
 import type { Session } from './session.ts';
+import { data } from './text.ts';
 import * as pending from './texts/pending.ts';
 
 /** A session's name has so many characters at most: design spec, section 14a. */
@@ -43,7 +44,7 @@ export const STATES: Record<SessionState, string> = {
 };
 
 const asError = (error: unknown): RequestError =>
-  error instanceof RequestError ? error : new RequestError('internal', String(error));
+  error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
 
 // ------------------------------------------------------------------- switching
 

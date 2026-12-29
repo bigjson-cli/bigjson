@@ -10,6 +10,7 @@ import { $ } from '../src/dom.ts';
 import { resetLayers } from '../src/layers.ts';
 import type { SessionInfo } from '../src/protocol/index.ts';
 import { lastUsed, switchTo } from '../src/sessionspanel.ts';
+import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
@@ -743,7 +744,7 @@ describe.each([
     dialog()?.close();
     backend.lose();
     await until(() => toasts() !== '', 'the reason');
-    expect(toasts()).toBe('The connection to bigjson was lost.');
+    expect(toasts()).toBe(common.connectionLost);
   });
 
   // ------------------------------------------------------------- the dialog `Sessions`

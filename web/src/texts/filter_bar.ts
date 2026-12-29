@@ -124,6 +124,18 @@ export const nameInObject: Text = /* @__PURE__ */ made(`the name, in an object`)
 /** help: none of these */
 export const noneOfThese: Text = /* @__PURE__ */ made(`none of these`);
 
+/** error: The filter was not applied: the connection to bigjson was lost. */
+export const notAppliedLost: Text = /* @__PURE__ */ made(`The filter was not applied: the connection to bigjson was lost.`);
+
+/** error: The filter was not applied, because the records were opened again. Press Enter to apply it. */
+export const notAppliedReopened: Text = /* @__PURE__ */ made(`The filter was not applied, because the records were opened again. Press Enter to apply it.`);
+
+/** error: The filter was not removed: the connection to bigjson was lost. */
+export const notRemovedLost: Text = /* @__PURE__ */ made(`The filter was not removed: the connection to bigjson was lost.`);
+
+/** error: The filter was not removed, because the records were opened again. Press Enter to remove it. */
+export const notRemovedReopened: Text = /* @__PURE__ */ made(`The filter was not removed, because the records were opened again. Press Enter to remove it.`);
+
 /** help: numbers, with spaces around the minus */
 export const numbersWithMinus: Text = /* @__PURE__ */ made(`numbers, with spaces around the minus`);
 

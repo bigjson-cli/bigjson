@@ -1,8 +1,12 @@
 // Named sessions with the real program: what comes back, who may open what, and that
 // all of it works in two tabs, by keyboard and in a narrow window.
+
 import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as pending from '../src/texts/pending.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
 import {
   count,
   dialog,
@@ -21,6 +25,7 @@ import {
   test,
   zoomIntoOrders,
 } from './page.ts';
+
 import { generate, large, type Program } from './program.ts';
 
 const hundredThousand = () => generate('events.jsonl', { records: 100_000 });
@@ -113,7 +118,7 @@ test('switches in two tabs', async ({ page, context, run }, testInfo) => {
     await expect(tab.locator('#files .file')).toHaveCount(1);
     await expect(record(tab, '1')).toContainText('"first"');
   }
-  await expect(toast(other, 'Session first was opened in another tab')).toBeVisible();
+  await expect(toast(other, statusBar.sessionElsewhere('first'))).toBeVisible();
   await expect(toast(page, 'in another tab')).toHaveCount(0);
 });
 
@@ -151,8 +156,8 @@ test('finds a file that has moved', async ({ page, run }, testInfo) => {
   await expect(page.locator('#empty')).toContainText('None of the files of this session could be opened');
   await missing(page).locator('.missing-open').click();
   await page.getByRole('menuitem', { name: 'Find it…' }).click();
-  await page.getByRole('combobox', { name: 'Path' }).fill(after);
-  const open = page.getByRole('button', { name: 'Open file', exact: true });
+  await page.getByRole('combobox', { name: pending.path }).fill(after);
+  const open = page.getByRole('button', { name: sidebar.openFile, exact: true });
   await expect(open).toBeEnabled();
   await open.click();
   await expect(page.locator('#file-name')).toHaveText('moved.jsonl');

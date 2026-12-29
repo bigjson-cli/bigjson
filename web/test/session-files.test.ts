@@ -11,6 +11,7 @@ import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry } from '../src/indexpanel.ts';
 import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
@@ -156,7 +157,10 @@ describe.each([
     await until(() => primary().disabled === false, 'the selection');
     // Only one can be picked.
     type(pathOf(events));
-    await until(() => primary().textContent === 'Open file' && primary().disabled === false, 'the other one');
+    await until(
+      () => primary().textContent === sidebar.openFile && primary().disabled === false,
+      'the other one',
+    );
     expect(dialog()?.querySelectorAll('[aria-selected="true"]')).toHaveLength(1);
     primary().click();
     await until(() => dialog() === undefined, 'the dialog to close');
@@ -234,8 +238,8 @@ describe.each([
     path.dispatchEvent(new Event('input'));
     await until(() => primary().disabled === false, 'the selection');
     primary().click();
-    await until(() => (dialog()?.textContent ?? '').includes('still opening this file'), 'the reason');
-    expect([backend.count('session.mend'), title()]).toEqual([1, 'Open files']);
+    await until(() => (dialog()?.textContent ?? '').includes(sidebar.stillOpening), 'the reason');
+    expect([backend.count('session.mend'), title()]).toEqual([1, sidebar.openTitle]);
   });
 
   it('a double press on a session of the empty screen opens it once', async () => {
