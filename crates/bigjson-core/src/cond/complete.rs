@@ -401,6 +401,8 @@ fn place(before: &[Lexeme], names: &[KnownName<'_>]) -> Place {
         },
         _ => match subject_at_end(before, names) {
             _ if is_compared(before) => Place::Connector,
+            // A position is typed here, and none is offered.
+            _ if matches!(last.kind, Lexical::Punctuation('[')) => Place::Connector,
             subject if is_behind_json(before) => Place::Operator(subject),
             // A `$` name that does not exist is still the left side of a test.
             Subject::Other if !matches!(last.kind, Lexical::Meta(_)) => Place::Connector,
@@ -723,6 +725,11 @@ fn behind<'p>(path: &'p [FieldStep], way: &[Way]) -> Option<&'p [FieldStep]> {
     leads.then_some(rest)
 }
 
+/// Whether a word is read as a name. A word of the language, such as `and`, stays that.
+fn is_one_name(word: &str) -> bool {
+    matches!(&tokens_without_patterns(word)[..], [token] if matches!(token.kind, Lexical::Field(_)))
+}
+
 /// A path as it is written behind something else: `$record.a`, `r."a b"`, `r[]`.
 fn written_behind(start: &str, path: &str) -> String {
     let dot = if path.starts_with(['.', '[']) {
@@ -794,10 +801,13 @@ impl<'a> Cursor<'a> {
                 continue;
             }
             let detail = about.detail(is_whole);
-            let label = if root == Root::Here {
-                label
-            } else {
-                written_behind(start, &label)
+            let label = match root {
+                // Without its dot it would be the name.
+                Root::Here if self.is_behind_a_name(path) => written_behind("", &label),
+                // The items of the item: a path does not begin with a bracket.
+                Root::Here if label.starts_with('[') => format!(".{label}"),
+                Root::Here => label,
+                _ => written_behind(start, &label),
             };
             let offer = self.offer(
                 CompletionKind::Field,
@@ -840,6 +850,14 @@ impl<'a> Cursor<'a> {
         offers
     }
 
+    /// Whether a path of the item begins with a word that is a name here.
+    fn is_behind_a_name(&self, path: &[FieldStep]) -> bool {
+        let Some(FieldStep::Key(first)) = path.first() else {
+            return false;
+        };
+        self.around.names.iter().any(|known| known.name == first)
+    }
+
     /// The names with a `$` that can stand here: each with what is put in behind it, and
     /// its detail.
     fn dollar_names<'s>(&self, space: &'s str) -> Vec<(&'static str, &'s str, &'static str)> {
@@ -871,7 +889,10 @@ impl<'a> Cursor<'a> {
         let names = self.around.names.iter();
         let names = names.filter(|known| {
             let lower = known.name.to_lowercase();
-            seen.insert(known.name) && lower.starts_with(needle) && lower != needle
+            seen.insert(known.name)
+                && lower.starts_with(needle)
+                && lower != needle
+                && is_one_name(known.name)
         });
         let offer = |known: &KnownName<'_>| {
             let insert = format!("{}{space}", known.name);
@@ -1249,6 +1270,10 @@ fn operator_detail(operator: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cond::lexer::tokens;
+    use crate::cond::parser::{Around as ParserAround, parse_within};
+    use crate::cond::stand_in::day_exists;
+    use crate::cond::tree::{Origin, Tree};
     use crate::profile::{Numbers, SeenValue};
 
     fn key(name: &str) -> FieldStep {
@@ -1697,6 +1722,220 @@ mod tests {
         }
         // A path that touches no call.
         assert_eq!(labels("exists(level) .ok "), ["==", "!=", "is", "== null"]);
+    }
+
+    /// Whatever is offered can be put in: what comes of it is read, and a field and a name
+    /// are what their details say. So the names here are those of fields, words of the
+    /// language, and texts that are no words.
+    #[test]
+    fn every_offer_is_read_as_what_it_says() {
+        const WORDS: [&str; 22] = [
+            "x", "price", "and", "OR", "not", "in", "is", "contains", "matches", "true", "null",
+            "len", "any", "json", "string", "date", "record", "index", "é", "a b", "$record",
+            "q\"\\",
+        ];
+        let key = |name: &str| FieldStep::Key(name.to_owned());
+        // The detail is the path itself.
+        let note = |root: &str, path: &[FieldStep]| -> &'static str {
+            Box::leak(format!("{root}{path:?}").into_boxed_str())
+        };
+        let shape = |root: &str, starts: &[Vec<FieldStep>]| {
+            let mut fields = Vec::new();
+            for start in starts {
+                for word in WORDS {
+                    let path = [&start[..], &[key(word)]].concat();
+                    let about = About::Detail(note(root, &path));
+                    fields.push((Cow::Owned(path), about));
+                }
+            }
+            Shape::Fields {
+                fields,
+                is_whole: true,
+            }
+        };
+        let each = FieldStep::Each;
+        let value = shape(
+            "Item",
+            &[vec![], vec![key("x")], vec![key("l"), each.clone()]],
+        );
+        let list = shape("Item", &[vec![each.clone()], vec![each.clone(), key("x")]]);
+        let record = shape(
+            "Record",
+            &[vec![], vec![each.clone()], vec![key("l"), each]],
+        );
+        // A query cannot have the last two as names.
+        let words = &WORDS[..WORDS.len() - 3];
+        let names = words.iter().enumerate().map(|(place, name)| KnownName {
+            name,
+            detail: note(&format!("Name({place})"), &[]),
+            value: shape(&format!("Name({place})"), &[vec![]]),
+        });
+        let names: Vec<_> = names.collect();
+
+        let place = |looks| ParserAround {
+            names: if looks == Looks::Item { words } else { &[] },
+            has_value: looks != Looks::Record,
+            is_item: looks == Looks::Item,
+        };
+        let read = |text: &str, looks| {
+            let end = (text.len(), text.len());
+            parse_within(text, &tokens(text), end, place(looks), day_exists)
+        };
+        let mut seen = 0;
+        let mut faults = Vec::new();
+        for (looks, value) in [
+            (Looks::Record, &value),
+            (Looks::Value, &value),
+            (Looks::Item, &value),
+            (Looks::Item, &list),
+        ] {
+            let around = Surroundings {
+                looks,
+                value: value.clone(),
+                record: record.clone(),
+                names: if looks == Looks::Item {
+                    names.clone()
+                } else {
+                    Vec::new()
+                },
+                container: ContainerKind::Object,
+            };
+            for (before, after) in [
+                ("", ""),
+                ("not ", ""),
+                ("1 + ", ""),
+                ("exists(", ")"),
+                ("any(.l, ", ")"),
+                ("any(x, ", ")"),
+                ("sum($record.l, ", ") > 1"),
+                ("any(.l[*], any(.x, ", "))"),
+                ("json(.x).a == 1 and ", ""),
+                ("any(.l, $index + ", ")"),
+            ] {
+                let mut typed = vec!["", ".", "x", ".x", "p", ".pr", "a", ".a", "$", "$record."];
+                typed.extend([
+                    "$record.x",
+                    "$record.\"a",
+                    "x.",
+                    "x.p",
+                    "price.i",
+                    "x == 1 and .",
+                    "[",
+                    ".[",
+                ]);
+                typed.extend(["x[", "json(.x)[", "json(.x).a[", "json(.x).", "json(.x) "]);
+                typed.extend([
+                    "x ",
+                    ".x ",
+                    "$record.x ",
+                    ". ",
+                    "x == $record.p",
+                    "x == x.p",
+                    "x is ",
+                ]);
+                for typed in typed {
+                    let text = format!("{before}{typed}");
+                    for offer in complete_within(&text, &around) {
+                        let units: Vec<u16> = text.encode_utf16().collect();
+                        let kept = String::from_utf16(&units[..offer.replace.start]);
+                        let filled = kept.expect("whole characters") + &offer.insert;
+                        let end = match offer.kind {
+                            CompletionKind::Field | CompletionKind::Type => "",
+                            CompletionKind::Record if offer.insert.ends_with('.') => "a",
+                            CompletionKind::Function if offer.label.contains(", ") => ".a, .a)",
+                            CompletionKind::Function => ".a)",
+                            CompletionKind::Operator => match offer.label.as_str() {
+                                "in" => "[1]",
+                                "is" => "string",
+                                "matches" => "/a/",
+                                "== null" => "",
+                                _ => "1",
+                            },
+                            _ => "",
+                        };
+                        // Only a path stands in `exists`.
+                        let is_path = offer.kind == CompletionKind::Field && !typed.contains(' ');
+                        if before == "exists(" && !is_path {
+                            continue;
+                        }
+                        let whole = format!("{filled}{end}{after}");
+                        if let Err(mistake) = read(&whole, looks) {
+                            faults.push(format!(
+                                "{text}| offers {}: {whole}: {}",
+                                offer.label, mistake.message
+                            ));
+                            continue;
+                        }
+                        seen += 1;
+                        if offer.kind != CompletionKind::Field {
+                            continue;
+                        }
+                        // Behind the comma of a call, so that `$record` is another path.
+                        let alone = format!("any(.l, {})", offer.insert);
+                        let tree = read(&alone, looks).expect("it was read above");
+                        let Tree::Call(_, arguments) = tree else {
+                            panic!("{alone} is a call");
+                        };
+                        let Tree::Path(origin, steps) = &arguments[1] else {
+                            panic!("{text}| offers {}, which is no path", offer.label);
+                        };
+                        let detail = &offer.detail;
+                        // In a call the path in the detail has that of the items before it.
+                        let steps = format!("{steps:?}");
+                        let is_same = detail.ends_with(&steps[1..]);
+                        let is_there = match origin {
+                            Origin::Item => !detail.starts_with("Name"),
+                            origin => detail.starts_with(&format!("{origin:?}[")),
+                        };
+                        if !(is_same && is_there) {
+                            faults.push(format!("{text}| offers {}: {detail}", offer.label));
+                        }
+                    }
+                }
+            }
+        }
+        let first: Vec<_> = faults.iter().take(20).collect();
+        assert!(faults.is_empty(), "{} of {seen}: {first:#?}", faults.len());
+        assert!(seen > 10_000, "{seen}");
+    }
+
+    #[test]
+    fn a_name_and_a_field_of_the_same_name() {
+        let shape = |name: &str| Shape::Fields {
+            fields: vec![(vec![key(name)].into(), About::Detail("num"))],
+            is_whole: true,
+        };
+        let known = |name, value| KnownName {
+            name,
+            detail: "record",
+            value,
+        };
+        let mut around = Surroundings {
+            looks: Looks::Item,
+            value: shape("price"),
+            record: Shape::Nothing,
+            names: vec![known("price", shape("a")), known("and", shape("a"))],
+            container: ContainerKind::List,
+        };
+        let inserts = |around: &Surroundings<'_>, text: &str| -> Vec<String> {
+            let offers = complete_within(text, around).into_iter();
+            let fields = offers.filter(|offer| offer.kind != CompletionKind::Function);
+            fields.map(|offer| offer.insert).collect()
+        };
+        assert_eq!(inserts(&around, "pr"), ["price ", ".price "]);
+        assert_eq!(inserts(&around, ".pr"), [".price "]);
+        assert_eq!(inserts(&around, ".price"), Vec::<String>::new());
+        assert_eq!(inserts(&around, "any(l, pr"), ["price "]);
+        assert_eq!(
+            inserts(&around, "an"),
+            Vec::<String>::new(),
+            "`and` is no name here"
+        );
+        around.names.clear();
+        assert_eq!(inserts(&around, "pr"), ["price "]);
+        for text in ["json(p)[", "json(p).a[", "price[", "$record[", ".["] {
+            assert_eq!(inserts(&around, text), Vec::<String>::new(), "{text}");
+        }
     }
 
     #[test]
