@@ -142,6 +142,9 @@ export function checkLicences(packages, expected) {
 			problems.push(`${platform}: THIRD-PARTY.txt is missing or is not that of these sources`);
 		}
 	}
+	if (platforms.length === 0) {
+		problems.push("there is no package of a platform");
+	}
 	return judged(problems, `${platforms.length} platforms`);
 }
 
@@ -192,9 +195,17 @@ export function checkContents(packages, root) {
 	const problems = [];
 	const say = (entry, problem) => problems.push(`${entry.manifest.name}: ${problem}`);
 	const read = (file) => readFileSync(path.join(root, file));
-	const main = packages.filter(({ manifest }) => manifest.name === JSON.parse(read("npm/names.json")).package);
+	const known = JSON.parse(read("npm/names.json"));
+	const main = packages.filter(({ manifest }) => manifest.name === known.package);
+	const others = Object.keys(TARGETS).map((name) => `${known.platformScope}/${name}`);
 	if (main.length !== 1) {
 		problems.push(`there are ${main.length} main packages`);
+	}
+	for (const name of Object.keys(TARGETS)) {
+		const count = packages.filter(({ platform }) => platform === name).length;
+		if (count > 1) {
+			problems.push(`there are ${count} packages for ${name}`);
+		}
 	}
 	for (const entry of packages) {
 		const { manifest, platform } = entry;
@@ -227,16 +238,35 @@ export function checkContents(packages, root) {
 		if (manifest.scripts !== undefined) {
 			say(entry, "it runs scripts when it is installed");
 		}
+		if (manifest.private !== undefined) {
+			say(entry, "npm publishes no private package");
+		}
+		const needing = ["dependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"];
+		for (const field of isMain ? needing : [...needing, "optionalDependencies"]) {
+			if (manifest[field] !== undefined) {
+				say(entry, `it needs other packages (${field})`);
+			}
+		}
 		const command = isMain ? "bin/bigjson.js" : programOf(platform);
 		const mode = entry.entries.find(({ name }) => name === command)?.mode;
 		if (mode !== undefined && (mode & 0o111) !== 0o111) {
 			say(entry, `${command} cannot be run by everybody (mode ${mode.toString(8)})`);
 		}
 		if (isMain) {
-			if (Object.keys(manifest.optionalDependencies ?? {}).length !== Object.keys(TARGETS).length) {
-				say(entry, "it does not name the packages of all platforms");
+			const named = Object.keys(manifest.optionalDependencies ?? {});
+			for (const name of others.filter((name) => !named.includes(name))) {
+				say(entry, `it does not name ${name}`);
+			}
+			for (const name of named.filter((name) => !others.includes(name))) {
+				say(entry, `it names ${name}, which is no platform of ours`);
+			}
+			if (JSON.stringify(manifest.bin) !== '{"bigjson":"bin/bigjson.js"}') {
+				say(entry, "it does not give the command bigjson");
 			}
 			continue;
+		}
+		if (manifest.bin !== undefined) {
+			say(entry, "it gives a command, which only the main package does");
 		}
 		if (`${manifest.os}-${manifest.cpu}` !== platform) {
 			say(entry, `it says that it is for ${manifest.os}-${manifest.cpu}`);
@@ -260,22 +290,31 @@ export function checkContents(packages, root) {
 }
 
 export function checkSize(packages) {
-	const problems = packages
-		.filter(({ bytes }) => bytes.length > PACKAGE_MAX_BYTES)
-		.map(({ manifest, bytes }) => `${manifest.name} has ${bytes.length} bytes, above 10 MB`);
+	const problems = packages.length === 0 ? ["there is no package"] : [];
+	for (const { manifest, bytes } of packages) {
+		if (bytes.length > PACKAGE_MAX_BYTES) {
+			problems.push(`${manifest.name} has ${bytes.length} bytes, above 10 MB`);
+		}
+		if (bytes.length === 0) {
+			problems.push(`${manifest.name} is empty`);
+		}
+	}
 	const largest = Math.max(0, ...packages.map(({ bytes }) => bytes.length));
 	return judged(problems, `the largest has ${largest} bytes`);
 }
 
 // What must not leave this machine. A name that is also a usual word would be
 // found everywhere: those are looked for in paths only.
-export function secretsOfThisMachine() {
-	const words = [userInfo().username, hostname()];
+export function secretsOfThisMachine({
+	folders = [ROOT, homedir()],
+	words = [userInfo().username, hostname()],
+	networks = networkInterfaces(),
+} = {}) {
 	const usual = ["root", "runner", "user", "admin", "localhost"];
 	return {
-		folders: [ROOT.replace(/[\\/]$/, ""), homedir()].filter((folder) => folder.length > 1),
+		folders: folders.map((folder) => folder.replace(/[\\/]$/, "")).filter((folder) => folder !== ""),
 		words: words.filter((word) => word.length > 3 && !usual.includes(word.toLowerCase())),
-		addresses: Object.values(networkInterfaces())
+		addresses: Object.values(networks)
 			.flat()
 			.filter(({ internal }) => !internal)
 			.map(({ address }) => address),
@@ -283,44 +322,60 @@ export function secretsOfThisMachine() {
 }
 
 // Home folders and build folders of any machine: a program is not always built
-// on the one that checks it.
+// on the one that checks it. A separator can be doubled, as in JSON, and Windows
+// does not tell capitals from small letters.
+const NAME = "[\\w.\\-\\u00a1-\\ufffc]+";
 const FOLDERS = [
-	/\/(?:home|Users)\/[\w.-]+/g,
-	/\/root\/[\w.-]+/g,
-	/[A-Za-z]:[\\/]Users[\\/][\w.-]+/g,
-	/[A-Za-z]:[\\/]a[\\/][\w.-]+[\\/]/g,
+	new RegExp(`[\\\\/]+(?:home|root)[\\\\/]+${NAME}`, "g"),
+	// With a drive before it, it is the next one.
+	new RegExp(`(?<![A-Za-z]:[\\\\/]*)[\\\\/]+Users[\\\\/]+${NAME}`, "g"),
+	new RegExp(`[a-z]:[\\\\/]+Users[\\\\/]+${NAME}`, "gi"),
+	new RegExp(`[a-z]:[\\\\/]+a[\\\\/]+${NAME}(?=[\\\\/])`, "gi"),
 ];
 
 // Everybody knows the folders of GitHub's machines: they are untidy and no secret.
 // `release.yml` takes them out, and nobody pays for another run when one is left.
-const GITHUBS = /^((\/home\/runner|\/Users\/runner|[A-Z]:[\\/]Users[\\/]runneradmin)(?![\w.-])|[A-Z]:[\\/]a[\\/])/;
+const GITHUBS = [/^\/(home|Users)\/runner(\/|$)/, /^[a-z]:\/Users\/runneradmin(\/|$)/i, /^[a-z]:\/a\//i];
+
+// What a file says: as it stands, and as Windows writes texts, with two bytes for
+// a letter, which can begin at an even or at an odd place.
+const readings = (data) => [data.toString("utf8"), data.toString("utf16le"), data.subarray(1).toString("utf16le")];
 
 export function checkSecrets(packages, { folders, words, addresses }) {
-	const problems = [];
+	const problems = packages.length === 0 ? ["there is no package"] : [];
 	const known = [];
 	const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const patterns = [
 		...FOLDERS,
 		// `/root` alone is a usual word too: Windows' explorer has `/separate/root,/select`.
-		...folders.filter((folder) => folder !== "/root").map((folder) => new RegExp(escaped(folder), "g")),
+		...folders
+			.filter((folder) => folder !== "/root")
+			.map((folder) => {
+				const parts = folder.split(/[\\/]+/).map(escaped);
+				return new RegExp(parts.join("[\\\\/]+"), /^[a-z]:/i.test(folder) ? "gi" : "g");
+			}),
 		...[...words, ...addresses].map((word) => new RegExp(`(?<![\\w.])${escaped(word)}(?![\\w])`, "g")),
 	];
 	for (const { manifest, entries } of packages) {
+		if (!entries.some(({ data }) => data.length > 0)) {
+			problems.push(`${manifest.name} holds nothing`);
+		}
 		for (const { name, data } of entries) {
-			const text = data.toString("latin1");
 			const found = new Map();
-			for (const pattern of patterns) {
-				for (const [match] of text.matchAll(pattern)) {
-					found.set(match, (found.get(match) ?? 0) + 1);
+			for (const text of readings(data)) {
+				for (const pattern of patterns) {
+					for (const [match] of text.matchAll(pattern)) {
+						const shown = match.replace(/[\\/]+/g, "/");
+						found.set(shown, (found.get(shown) ?? 0) + 1);
+					}
 				}
 			}
-			// `/home/x` says nothing beside `/home/x/.cargo`.
-			const longest = [...found].filter(
-				([match]) => ![...found.keys()].some((other) => other !== match && other.startsWith(match)),
-			);
-			for (const [match, count] of longest) {
-				const list = GITHUBS.test(match) ? known : problems;
-				list.push(`${manifest.name}: ${name} holds ${match} (${count} times)`);
+			// `/home/x` says nothing beside `/home/x/work`.
+			const all = [...found.keys()];
+			const longest = [...found].filter(([shown]) => !all.some((other) => other.startsWith(`${shown}/`)));
+			for (const [shown, count] of longest) {
+				const list = GITHUBS.some((pattern) => pattern.test(shown)) ? known : problems;
+				list.push(`${manifest.name}: ${name} holds ${shown} (${count} times)`);
 			}
 		}
 	}
@@ -525,16 +580,16 @@ async function check(dir) {
 	console.log('Nothing failed. The rows with "look" are for a person.');
 }
 
-async function writeLicences(dir) {
-	const problems = [];
-	for (const platform of Object.keys(TARGETS)) {
-		const { text, problems: found } = thirdParty(platform);
-		problems.push(...found.map((problem) => `${platform}: ${problem}`));
-		await mkdir(path.join(dir, platform), { recursive: true });
-		writeFileSync(path.join(dir, platform, "THIRD-PARTY.txt"), text);
-	}
+// Writes nothing when anything is wrong.
+export async function writeLicences(dir, expected = thirdParty) {
+	const all = Object.keys(TARGETS).map((platform) => ({ platform, ...expected(platform) }));
+	const problems = all.flatMap(({ platform, problems: found }) => found.map((problem) => `${platform}: ${problem}`));
 	if (problems.length > 0) {
 		throw new Error(problems.join("\n"));
+	}
+	for (const { platform, text } of all) {
+		await mkdir(path.join(dir, platform), { recursive: true });
+		writeFileSync(path.join(dir, platform, "THIRD-PARTY.txt"), text);
 	}
 }
 

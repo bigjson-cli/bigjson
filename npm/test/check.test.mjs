@@ -2,8 +2,8 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { networkInterfaces, tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,9 @@ import {
 	kindOf,
 	passed,
 	readPackages,
+	secretsOfThisMachine,
 	sourceVersions,
+	writeLicences,
 } from "../check.mjs";
 import { ROOT, TARGETS } from "../licences.mjs";
 
@@ -104,6 +106,7 @@ function packages() {
 		{
 			name: NAME,
 			version: "1.2.3",
+			bin: { bigjson: "bin/bigjson.js" },
 			optionalDependencies: Object.fromEntries(names.map((name) => [name, "1.2.3"])),
 		},
 		{
@@ -211,6 +214,7 @@ test("the versions of the repository are read from all places", (t) => {
 test("licences", () => {
 	const expected = (platform) => ({ text: `licences of ${platform}\n`, problems: [] });
 	assert.equal(checkLicences(packages(), expected).result, "ok");
+	failed(checkLicences(packages().slice(0, 1), expected), /no package of a platform/);
 	const problems = (platform) => ({ ...expected(platform), problems: ["x has the licence GPL"] });
 	failed(checkLicences(packages(), problems), /linux-x64: x has the licence GPL/);
 	const old = packages();
@@ -272,8 +276,49 @@ test("contents", () => {
 			(all) => {
 				delete all[MAIN].manifest.optionalDependencies["@bigjson/linux-x64"];
 			},
-			/does not name the packages of all platforms/,
+			/does not name @bigjson\/linux-x64/,
 		],
+		[
+			(all) => {
+				const names = all[MAIN].manifest.optionalDependencies;
+				delete names["@bigjson/win32-x64"];
+				names["@bigjson/win32-x86"] = "1.2.3";
+			},
+			/does not name @bigjson\/win32-x64[\s\S]*names @bigjson\/win32-x86, which is no platform of ours/,
+		],
+		[
+			(all) => {
+				all[WINDOWS].manifest.optionalDependencies = { other: "1" };
+			},
+			/win32-x64: it needs other packages \(optionalDependencies\)/,
+		],
+		...[MAIN, WINDOWS].flatMap((at) =>
+			["dependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"].map((field) => [
+				(all) => {
+					all[at].manifest[field] = { other: "1" };
+				},
+				new RegExp(`it needs other packages \\(${field}\\)`),
+			]),
+		),
+		[(all) => all.push(all[WINDOWS]), /there are 2 packages for win32-x64/],
+		...[undefined, "bin/bigjson.js", { other: "bin/bigjson.js" }, { bigjson: "bin/texts.js" }].map((bin) => [
+			(all) => {
+				all[MAIN].manifest.bin = bin;
+			},
+			/cli: it does not give the command bigjson/,
+		]),
+		[
+			(all) => {
+				all[LINUX].manifest.bin = { bigjson: "bigjson" };
+			},
+			/linux-x64: it gives a command/,
+		],
+		...[MAIN, LINUX].map((at) => [
+			(all) => {
+				all[at].manifest.private = true;
+			},
+			/npm publishes no private package/,
+		]),
 		[
 			(all) => {
 				all[LINUX].manifest.name = "@bigjson/linux-mips";
@@ -305,10 +350,13 @@ test("size", () => {
 	assert.equal(checkSize(all).result, "ok");
 	all[2].bytes = Buffer.alloc(10_000_001);
 	failed(checkSize(all), /darwin-x64 has 10000001 bytes/);
+	failed(checkSize([]), /there is no package/);
+	all[2].bytes = Buffer.alloc(0);
+	failed(checkSize(all), /darwin-x64 is empty/);
 });
 
 test("secrets", () => {
-	const machine = { folders: ["/srv/build", "/root"], words: ["somebody"], addresses: ["192.0.2.7"] };
+	const machine = { folders: ["/srv/build", "/root", "E:\\srv\\a"], words: ["somebody"], addresses: ["192.0.2.7"] };
 	const holding = (text) => {
 		const all = packages();
 		entry(all[3], "bigjson").data = Buffer.concat([PROGRAMS["linux-x64"], Buffer.from(`\0${text}\0`)]);
@@ -329,7 +377,18 @@ test("secrets", () => {
 		["/home/abc/.cargo/x.rs", /linux-x64: bigjson holds \/home\/abc \(1 times\)/],
 		["/Users/abc/x", /holds \/Users\/abc/],
 		["/root/.cargo/x and /root/.cargo/y", /holds \/root\/\.cargo \(2 times\)/],
-		["C:\\Users\\abc\\x", /holds C:\\Users\\abc/],
+		["C:\\Users\\abc\\x", /holds C:\/Users\/abc /],
+		["C:\\\\Users\\\\abc\\\\x", /holds C:\/Users\/abc /],
+		["c:/users/abc/x", /holds c:\/users\/abc /],
+		["E:\\srv\\a\\x", /holds E:\/srv\/a /],
+		["e:/SRV/a/x", /holds e:\/SRV\/a /],
+		["/home/\u00e9milie/x", /holds \/home\/\u00e9milie /],
+		["/home/\u5c0f\u660e", /holds \/home\/\u5c0f\u660e /],
+		// One is no part of the other, though it begins like it.
+		["/home/run/x /home/runner/x", /holds \/home\/run \(/],
+		["/home/ab/x /home/abc/x", /holds \/home\/ab \([\s\S]*holds \/home\/abc \(/],
+		["file:/home/abc/x", /holds \/home\/abc /],
+		["file:/Users/abc/x", /holds e:\/Users\/abc /],
 		["/home/runners/x", /holds \/home\/runners/],
 		["/srv/build/x", /holds \/srv\/build/],
 		["by somebody.", /holds somebody/],
@@ -343,6 +402,28 @@ test("secrets", () => {
 		assert.equal(passed([row]), true);
 	}
 	failed(holding("/home/runner/x /home/abc/x"), /\/home\/abc[\s\S]*\/home\/runner/);
+	// As Windows writes texts, at an even and at an odd place.
+	for (const before of ["", "x"]) {
+		for (const [text, said] of [
+			["C:\\Users\\abc\\x", /holds C:\/Users\/abc \(1 times\)/],
+			["C:\\Users\\\u5c0f", /holds C:\/Users\/\u5c0f /],
+			["by somebody.", /holds somebody/],
+		]) {
+			const all = packages();
+			entry(all[5], "bigjson.exe").data = Buffer.concat([
+				PROGRAMS["win32-x64"],
+				Buffer.from(before),
+				Buffer.from(`\0${text}\0more`, "utf16le"),
+			]);
+			failed(checkSecrets(all, machine), said);
+		}
+	}
+	// Texts that lie behind each other are no longer one.
+	assert.equal(holding("/home/runner\0abc").result, "look");
+	failed(checkSecrets([], machine), /there is no package/);
+	const empty = packages();
+	empty[3].entries = [];
+	failed(checkSecrets(empty, machine), /linux-x64 holds nothing/);
 	// What is a part of something longer is not said twice.
 	machine.folders.push("/home/abc/build");
 	assert.deepEqual(holding("/home/abc/build/x").lines, ["@bigjson/linux-x64: bigjson holds /home/abc/build (1 times)"]);
@@ -532,6 +613,42 @@ test("the packages of a folder are read", async (t) => {
 		["@bigjson/linux-x64", "linux-x64"],
 		["@other/linux-x64", undefined],
 	]);
+});
+
+test("what is a secret of this machine", () => {
+	const told = secretsOfThisMachine({
+		folders: ["/srv/build/", "/", "C:\\work\\"],
+		words: ["somebody", "Runner", "root", "abc"],
+		networks: { lo: [{ address: "127.0.0.1", internal: true }], eth0: [{ address: "192.0.2.7", internal: false }] },
+	});
+	assert.deepEqual(told, { folders: ["/srv/build", "C:\\work"], words: ["somebody"], addresses: ["192.0.2.7"] });
+	const { folders } = secretsOfThisMachine();
+	assert.ok(folders.includes(path.resolve(ROOT)));
+	assert.ok(folders.includes(homedir()));
+});
+
+test("licences with a problem are not written in silence", async (t) => {
+	const into = path.join(folder(t), "in");
+	await writeLicences(into, (platform) => ({ text: platform, problems: [] }));
+	for (const platform of Object.keys(TARGETS)) {
+		assert.equal(readFileSync(path.join(into, platform, "THIRD-PARTY.txt"), "utf8"), platform);
+	}
+	const other = path.join(folder(t), "in");
+	const bad = (platform) => ({ text: "", problems: platform === "win32-x64" ? ["x has the licence GPL"] : [] });
+	await assert.rejects(writeLicences(other, bad), /^Error: win32-x64: x has the licence GPL$/);
+	// Nobody can take the others for whole.
+	assert.equal(existsSync(other), false);
+});
+
+test("the command fails when a row fails", (t) => {
+	const root = folder(t);
+	mkdirSync(path.join(root, "a"));
+	writeFileSync(path.join(root, "a/package.json"), '{"name":"@other/a","version":"9.9.9"}');
+	const run = spawnSync(process.execPath, [script, "--packages", root], { encoding: "utf8" });
+	assert.match(run.stdout, /^FAILED +versions/m);
+	assert.match(run.stdout, /^FAILED +contents/m);
+	assert.match(run.stderr, /not ready/);
+	assert.equal(run.status, 1);
 });
 
 test("the command fails without packages", (t) => {

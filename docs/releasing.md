@@ -33,16 +33,7 @@ npm can take packages from GitHub without a password ("trusted publishing"). Tha
 - **The first version** goes up from your own computer, by hand: step 8. The files are those that GitHub has built and tested.
 - **Every later version** goes up from GitHub, after you have done [this once](#later-versions-trusted-publishing).
 
-### 4. The environment `npm` and the variable `NPM_PUBLISH` (5 minutes)
-
-On GitHub, in the repository:
-
-1. **Settings → Environments → New environment** → name `npm` → **Configure environment**.
-2. Tick **Required reviewers**, add yourself, leave "Prevent self-review" off, **Save protection rules**. A public repository has this on every plan, a private one only with GitHub Enterprise. **So while the repository is private, nobody is asked before a version is published: the variable `NPM_PUBLISH` and the tag are the only gates.** Whoever may push a tag may then publish.
-3. Under **Deployment branches and tags** choose **Selected branches and tags** and add the tag rule `v*`, if it is offered.
-4. **Do not make the variable yet.** Without `NPM_PUBLISH` the workflow publishes nothing, which is what the first version needs. Later: **Settings → Secrets and variables → Actions → Variables → New repository variable**, name `NPM_PUBLISH`, value `yes`.
-
-### 5. Decide whether the repository becomes public (10 minutes)
+### 4. Decide whether the repository becomes public (10 minutes)
 
 | | Public | Stays private |
 |---|---|---|
@@ -53,6 +44,15 @@ On GitHub, in the repository:
 | What everybody can read | all code, all plans, every branch, every commit with its name **and its mail address** | nothing |
 
 Advice: public, because the package names the address for faults. Look at the last row first: what was public once can be copied and does not come back. To do it: **Settings → General → Danger Zone → Change visibility**. It is best done before step 6.
+
+### 5. The environment `npm` and the variable `NPM_PUBLISH` (5 minutes)
+
+On GitHub, in the repository:
+
+1. **Settings → Environments → New environment** → name `npm` → **Configure environment**.
+2. Tick **Required reviewers**, add yourself, leave "Prevent self-review" off, **Save protection rules**. A public repository has this box on every plan, a private one only with GitHub Enterprise: that is why step 4 comes first. **So while the repository is private, nobody is asked before a version is published: the variable `NPM_PUBLISH` and the tag are the only gates.** Whoever may push a tag may then publish.
+3. Under **Deployment branches and tags** choose **Selected branches and tags** and add the tag rule `v*`, if it is offered.
+4. **Do not make the variable yet.** Without `NPM_PUBLISH` the workflow publishes nothing, which is what the first version needs. Later: **Settings → Secrets and variables → Actions → Variables → New repository variable**, name `NPM_PUBLISH`, value `yes`.
 
 ### 6. Tell the coordinator to go on, then start the run (2 minutes, and one to two hours of waiting)
 
@@ -77,7 +77,8 @@ If every build ran to its limit of 90 minutes, it would be about $15.
 
 ### 7. Look at the result (3 minutes)
 
-Open the job `assemble` → the step **Check the packages**. No row says `FAILED` or `not run`. The rows with `look` are for you: old measurements are expected there, see [below](#what-the-check-says). The row `versions` says `0.2.0`.
+1. **The commit.** At the top of the page of the run stands the commit that was built, in seven letters and digits. Click on it: the full hash must be the one that the coordinator gave you in step 6. If it is another one, **stop**: somebody has merged meanwhile, and these packages are not the ones that were looked at. Tell the coordinator.
+2. Open the job `assemble` → the step **Check the packages**. No row says `FAILED` or `not run`. The rows with `look` are for you: old measurements are expected there, see [below](#what-the-check-says). The row `versions` says `0.2.0`.
 
 ### 8. Publish the first version by hand (10 minutes, and twice up to 15 of waiting)
 
@@ -112,7 +113,7 @@ Open the job `assemble` → the step **Check the packages**. No row says `FAILED
 A tag `v…` starts the workflow once more, which would cost another $4 for nothing. So:
 
 1. **Actions → Release → `…` → Disable workflow.**
-2. `git tag v0.2.0 <the hash of step 6> && git push origin v0.2.0`
+2. `git tag v0.2.0 <the hash of steps 6 and 7> && git push origin v0.2.0`
 3. **Enable workflow** in the same place.
 
 Then tell the coordinator that it is out.
@@ -128,9 +129,9 @@ Once, for each of the six packages, on npm: the package → **Settings → Trust
 | Workflow filename | `release.yml` |
 | Environment name | `npm` |
 
-Then make the variable `NPM_PUBLISH` of step 4. Publishing like this needs npm 11.5.1 and Node 22.14 or later. The workflow takes Node 24, which brings one that is new enough **(not checked)**.
+Then make the variable `NPM_PUBLISH` of step 5. Publishing like this needs npm 11.5.1 and Node 22.14 or later. The workflow takes Node 24, which brings one that is new enough **(not checked)**.
 
-From then on a version is: the coordinator raises it, you push the tag, GitHub builds, tests and checks, you approve `publish` on the page of the run, and it goes up. In a private repository nobody asks: the tag alone publishes. The order is: the platforms first, `@bigjson/cli` last. No run by hand is needed before, but it is wise after large changes.
+From then on a version is: the coordinator raises it, you push the tag, GitHub builds, tests and checks, you approve `publish` on the page of the run, and it goes up. In a private repository nobody asks: the tag alone publishes. Before you push it or approve, compare the commit as in step 7. The order is: the platforms first, then the workflow waits until npm shows all five, for 30 minutes at most, and `@bigjson/cli` last. No run by hand is needed before, but it is wise after large changes.
 
 ## For the coordinator
 
@@ -143,7 +144,7 @@ From then on a version is: the coordinator raises it, you push the tag, GitHub b
 | No fault is open that the release must not have | coordinator | `docs/HANDOFF.md`, "Held faults" |
 | The tests pass on macOS and Windows | GitHub | step 6 |
 | The packages are right | `node npm/check.mjs`, here and in the run | step 7 |
-| The owner may publish in the scope; public or private (question d of the design spec) | owner | steps 1 and 5 |
+| The owner may publish in the scope; public or private (question d of the design spec) | owner | steps 1 and 4 |
 | 15 minutes with a screen reader | owner | before 1.0; not needed for 0.2.0 |
 
 ### Raise the version
@@ -227,8 +228,9 @@ It stays there, and everybody who installs it sees the sentence. `npm deprecate 
 - By hand: publish only the missing files, one command for each. The loop of step 8 would stop at the first file that is there already ("cannot publish over the previously published versions"), which is harmless.
 - From GitHub: **Re-run failed jobs does not help here**, for the same reason. Download `packages`, and publish what is missing by hand: the platforms first, `@bigjson/cli` last.
 - `@bigjson/cli` goes last, so nobody notices the gap: the old version still works, and before the first one there is nothing to install.
+- The step **Wait until npm shows the platform packages** has given up after 30 minutes: it names the packages that npm does not show yet. Wait until their pages are there, and then publish `@bigjson/cli` by hand, as in step 8.
 - When the 7 days are over, the files are gone. Then a new run and a new patch version for all six.
 
-**npm does not find a package that was just published.** Wait 15 minutes and look at its page: npm is still looking through it. This holds for all six. If it takes longer, a person at npm may be looking at it: read your mail from npm, and do not publish again or raise the version. While a platform package is held, do not publish `@bigjson/cli`. If that is out already, as it is after the workflow, it says on that system that there is no program, and installing it again later mends it. `npm deprecate` and `npm unpublish` do not work on the held version until it is through.
+**npm does not find a package that was just published.** Wait 15 minutes and look at its page: npm is still looking through it. This holds for all six. If it takes longer, a person at npm may be looking at it: read your mail from npm, and do not publish again or raise the version. While a platform package is held, do not publish `@bigjson/cli`: on that system it would find no program. `npm deprecate` and `npm unpublish` do not work on the held version until it is through.
 
 **All six are out, and it does not start on one system.** `npm deprecate`, mend, and a patch version for all six. The packages of one version belong together: there is no way to renew a single one.
