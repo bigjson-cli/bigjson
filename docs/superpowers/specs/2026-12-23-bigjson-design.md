@@ -670,33 +670,33 @@ While a save runs, the file can be read and scrolled, and changes to it are refu
 
 ## 11a. Export with a query
 
-**Approved by the owner on 2026-12-25.** He decided: a language of bigjson's own that looks like JavaScript; it stands beside the filter bar and does not replace it; `filter`, `map` and `flatMap` over the records, each record by itself; a setting for values that are not there; broken records are left out; JSONL, JSON, CSV and TSV. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below.
+**Approved by the owner on 2026-12-25.** He decided: a language of bigjson's own that looks like JavaScript; it does not replace the filter bar; `filter`, `map` and `flatMap` over the records, each record by itself; a setting for values that are not there; broken records are left out; JSONL, JSON, CSV and TSV. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below. **On 2026-12-29 he changed one point:** a query asks whether to keep something in the language of the filter bar, by the design [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md). The example and the decisions below say it as it is now.
 
 An export so far writes whole records ([section 11](#11-save)). With a **query** it writes what the query makes of each record: some of its fields, under other names, in another structure, or one output for each item of a list in it.
 
 ```js
-$.filter(r => r.level == "error" && r.orders.some(o => o.total > 0))
+$.filter(level == "error" and any(orders, total > 0))
  .map(r => ({
    time: r.ts,
    who: { id: r.user.id, name: r.user.name ?? "unknown" },
-   big: r.orders.filter(o => o.total > 100).map(o => o.id)
+   big: r.orders.filter(total > 100).map(o => o.id)
  }))
 ```
 
 ### What a query is
 
 - `$` is the records of the view: the container on the screen, after the filter of the filter bar, in the order of the file, with pending changes applied (phase 3). A member of an object container is its value; its name is `$key`.
-- After `$` come steps, any number in any order: `.filter(f)`, `.map(f)`, `.flatMap(f)`. `$` alone exports as section 11 does.
-- **`filter`** keeps a record when `f` gives `true`. **Decision (owner):** only `true` keeps it; a number, a text or a value that is not there does not, unlike JavaScript.
+- After `$` come steps, any number in any order: `.filter(condition)`, `.map(f)`, `.flatMap(f)`. `$` alone exports as section 11 does.
+- **`filter`** keeps a record when the condition is true for it. **Decision (owner, 2026-12-29):** the condition is one of Conditions, the language of the filter bar, and means the same there and here. It stands also in the methods `filter`, `some`, `every` and `find` of a list, where it looks at the item. Before, a function stood there, and only `true` kept.
 - **`map`** writes what `f` gives, one output for a record.
 - **`flatMap`** writes one output for each item when `f` gives a list, and one output otherwise.
-- A step sees what the step before it gave. Each `f` takes one name: `r => …`.
+- A step sees what the step before it gave. Each `f` takes one name: `r => …`. In a condition `$record` is the record of the file, in every step.
 - **Each record by itself. Decision:** no step sees another record, the number of outputs so far, the time or chance. So a query gives the same output each time, the pass can work on chunks in any order, and an export can be stopped and takes no memory that grows with the file. Sorting, grouping and totals over all records are not in this version ([section 21](#21-later)).
-- **Beside the filter bar. Decision:** the filter bar keeps its language and is applied first, with its speed-ups and field indexes. A `filter` step of the query is tested record by record, without indexes. So the coarse choice belongs in the bar.
+- **One language for filters. Decision (owner, 2026-12-29):** Conditions decide in the filter bar, in stages, in bulk changes, behind `--filter` and inside of a query; `r => …` stays for shaping. This replaces the decision "Beside the filter bar". The bar is applied first, with its speed-ups and field indexes. A `filter` step of the query is tested record by record, without indexes. So the coarse choice still belongs in the bar.
 
 ### The language inside `f`
 
-It is defined in a **Queries reference** with a cases file, as Conditions are; package s of phase 2y writes both. In outline:
+`f` is the function of `map`, `flatMap` and `reduce`. What a condition can say is in the [Conditions reference](2026-12-23-bigjson-conditions-reference.md). The language of a query is defined in a **Queries reference** with a cases file, as Conditions are; package s of phase 2y writes both. In outline:
 
 | | What there is |
 |---|---|
@@ -711,8 +711,9 @@ It is defined in a **Queries reference** with a cases file, as Conditions are; p
 
 **Where it differs from JavaScript. Decisions:**
 
-- **It always ends.** There are no statements, no names that are set, no loops, and no `function`. An arrow function stands only as the argument of one of the methods above: it is no value, so it cannot be kept, handed on or called, and nothing can call itself.
+- **It always ends.** There are no statements, no names that are set, no loops, and no `function`. An arrow function stands only as the argument of `map`, `flatMap` and `reduce`: it is no value, so it cannot be kept, handed on or called, and nothing can call itself.
 - **Nothing fails half way.** Reading a member of something that is not an object, or an item that is not there, gives a value that is *not there* (`undefined`), never an error. A query that parses runs over every record.
+- **What is not there equals nothing,** not even another value that is not there, as in Conditions. The word `undefined` asks for it: `r.a == undefined`.
 - **Nothing is converted silently.** `"1" == 1` is false, `1 + "a"` is not there. `Number` and `String` convert on request.
 - **Numbers are exact as in Conditions:** integers in 64 bits. A number that is only copied is written with the digits it has in the file: `1.0` stays `1.0`.
 - **Objects keep the order of their members** as in the file.
@@ -759,7 +760,7 @@ The query is read once before the pass. The scanner picks only the fields that t
 
 ### In the page
 
-The export dialog gets a field for the query, of several lines. It colours the text, completes field names from the profile after `r.` and the methods after a value, and shows an error with line and column. Below it, a **preview** shows the first outputs as they will be written, and follows the typing. Recent queries are kept and can be starred, as filters are; in a session they belong to it. **Decision (owner):** the query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file. In a session it is kept with the place. The button that opens the dialog is there for every list, not only for a filtered one. Without a filter the new file is suggested as `events.export.jsonl`, with one as `events.filtered.jsonl`, each with the ending of its format; the same for a download. The UI reference gets a section for the dialog.
+The export dialog gets a field for the query, of several lines. It colours the text, completes field names from the profile after `r.` and in a condition, and the methods after a value, and shows an error with line and column. Below it, a **preview** shows the first outputs as they will be written, and follows the typing. Recent queries are kept and can be starred, as filters are; in a session they belong to it. **Decision (owner):** the query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file. In a session it is kept with the place. The button that opens the dialog is there for every list, not only for a filtered one. Without a filter the new file is suggested as `events.export.jsonl`, with one as `events.filtered.jsonl`, each with the ending of its format; the same for a download. The UI reference gets a section for the dialog.
 
 ### On the command line
 
