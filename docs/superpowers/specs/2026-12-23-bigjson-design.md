@@ -391,7 +391,7 @@ UI                                      server                     pass threads
  | <------------------- view.count, done  | <------ last chunk ------- |
 ```
 
-A kept result holds the matches, and for each chunk its density and a few numbers. Its memory, without the filter itself, is at most 1 bit per record, 256 KiB, and about 200 bytes for each 4 MiB of the container. The current result and up to 2 earlier ones of the same container are kept, within 256 MB (256,000,000 bytes) for all files together. **Decisions:** earlier results are dropped first, oldest first; results in use are always kept, even if they alone pass that size. An earlier result is reused only if no change was made since. Passes of several tabs take turns, chunk by chunk.
+A kept result holds the matches, and for each chunk its density and a few numbers. Its memory, without the filter itself, is at most 1 bit per record, 256 KiB, and about 200 bytes for each 4 MiB of the container. Over chunks with pending changes it is up to 4 bits per record. The current result and up to 2 earlier ones of the same container are kept, within 256 MB (256,000,000 bytes) for all files together. **Decisions:** earlier results are dropped first, oldest first; results in use are always kept, even if they alone pass that size. An earlier result is reused only if no change was made since. Passes of several tabs take turns, chunk by chunk.
 
 There are no search or count limits. A search for the next match runs until it finds one or reaches the end of the file. It shows how many records were checked and can be cancelled. Cancelling a count stops the pass; windows then test only the chunks they need.
 
@@ -579,6 +579,8 @@ Rules:
 - **Nested containers.** A change belongs to the bytes it touches, not to the container it was made in. So an item edited in a zoomed list also looks edited from the record around it, and the other way round.
 - **Decision:** when a pending change replaces or deletes a value, a container inside that value closes. The UI goes to the nearest container that is still there. A value that exists only in memory (inserted, duplicated or replaced) cannot be zoomed into until Save.
 - **Object containers. Decision:** insert and duplicate are not offered, because a new member needs a name. Set, rename, raw edit, delete and bulk changes are.
+- **A change whose target is gone.** When the value or the record that a change belongs to is no longer there, because an earlier change was reverted or a later one took it away, the change rests: it stays in the list and does nothing, and Save leaves it out. **Decision:** the Changes drawer marks such a change.
+- **Drafts. Decision:** an open editor of a new record stays open, with its text, when another tab deletes the record beside it and saves. The new record then goes to the nearest place that is still there. An editor of a record that is gone closes, and the page says that the text is lost.
 - **Sizes. Decision:** a raw edit is offered for records up to 1 MiB, a duplicate up to 16 MiB. Larger records can still be edited value by value.
 
 ### Spacing of a raw edit
@@ -602,7 +604,7 @@ A bulk change is an action plus its frozen set: the records that matched the app
 | rename | Renames the member in place. Another member that already has the new name is removed. |
 | delete | Marks the record deleted |
 
-When a name occurs more than once in an object, set changes the last member with it, remove takes out all of them, and rename renames all of them, each in its place.
+When a name occurs more than once in an object, set changes the last member with it, remove takes out all of them, and rename renames all of them, each in its place. **Decision:** a rename of a single member on the screen is another matter: only the member that was clicked gets the new name.
 
 A path with `[]`, such as `items[].price`, applies to each item. An added member takes the spacing of the member before it. These rules are the preview's. Set, remove and rename leave broken records as they are; delete works on them.
 
@@ -899,9 +901,10 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `stages.text` | `within` | `text` | 2z |
 | `storage.get` | | `folder`, `cache`, `copies`, `sessions`, `fieldIndexes`, `fieldIndexesMax`, `unused` | 2x |
 | `storage.clear` | `what`: `cache`, `copies` or `unused` | `freed` | 2x |
-| `change.add` | `file`, `change` | `seq`, `id?` (of a new record) | 3 |
+| `change.add` | `file`, `change`, `rev?` | `seq`, `id?` (of a new record) | 3 |
 | `change.undo`, `change.redo`, `change.discard` | `file` | empty | 3 |
-| `change.revert` | `file`, `seq` | empty | 3 |
+| `change.revert` | `file`, `seq`, `rev?` | empty | 3 |
+| `container.find` | `file`, `container`, `record`, `path` (as the record looks now), `rev?` | `container` (the path in the file) | 3 |
 | `change.list` | `file` | `changes`, `undoable`, `redoable` | 3 |
 | `changes.export` | `file` | `download` | 3 |
 | `bulk.preview` | `view`, `action` | `count`, `complete`, `samples` (`id`, `number`, `before`, `after`) | 3 |
@@ -1009,14 +1012,16 @@ A change in `change.add`. `path` in a single change is a list of keys and positi
 | `kind` | Fields |
 |---|---|
 | `set` | `container`, `id`, `path`, `text` |
-| `rename` | `container`, `id`, `path`, `to`; an empty `path` renames the member itself, in an object container |
+| `rename` | `container`, `id`, `path`, `to`, `nth?`; an empty `path` renames the member itself, in an object container. `nth` says which of the members with this name is meant, from 1 in the order of the text; without it all of them are renamed |
 | `replace` | `container`, `id`, `text` |
 | `insert` | `container`, `after` (an id, or `null` for the start), `text` |
 | `duplicate` | `container`, `id` |
 | `delete` | `container`, `id` |
 | `bulk` | `view`, `action`: `{op: "set", path, text}`, `{op: "remove", path}`, `{op: "rename", path, to}` or `{op: "delete"}` |
 
-An entry in `change.list` has `seq`, `kind`, and what the Changes drawer shows: `container`, `id`, `number`, `path`, `before`, `after` (each cut after 400 characters), and for a bulk change `action`, `where` (the filter text, or the schema check) and `count`. For an inserted record, `number` is that of the record it follows.
+**`rev`** in `change.add`, `change.revert` and `container.find` is the `rev` of the answer in which the page saw the record or the change. If the file was read again or saved since, the answer is `not_open`, so that an edit never reaches another record that has the same id now. A step that was made since does not matter.
+
+An entry in `change.list` has `rests: true` when the target of the change is gone (section 10). It has `seq`, `kind`, and what the Changes drawer shows: `container`, `id`, `number`, `path`, `before`, `after` (each cut after 400 characters), and for a bulk change `action`, `where` (the filter text, or the schema check) and `count`. For an inserted record, `number` is that of the record it follows.
 
 ### Events
 
@@ -1508,12 +1513,13 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | `file.open` to the first window, JSONL of any size | under 100 ms |
 | A jump with the scrollbar | under 200 ms |
 | A window while scrolling | within 30 ms |
-| Indexing | limited by the disk; at least 1 GB a second on an NVMe SSD |
+| Indexing a JSONL file | limited by the disk; at least 1 GB a second on an NVMe SSD |
+| Indexing a single JSON document | at least 0.5 GB a second on one core |
 | A filter pass, condition on two fields | at least 300 MB a second per core |
 | Memory while filtering a 100 GB JSONL file, without the system's file cache | under 300 MB |
 | Memory while field indexes are built, without the system's file cache | under 300 MB on 4 cores; at most 5 MB for each thread and field |
 | Building one field index | at least half as fast as a filter on that field without an index |
-| A filter that indexes answer alone, for each GB of the file | under 100 ms on 4 cores |
+| A filter that indexes answer alone, for each GB of the file | under 100 ms on 4 cores for a value or a range; under 300 ms for a text search over values that are all different |
 | Opening a session with a 10 GB file that has not changed, to the first window | under 200 ms |
 
 ## 19. Phases
@@ -1995,3 +2001,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 8, 12, 14a, 15, 19, 21 | One filter for a container | Section 8b and phase 2z: stages, a tree of filters on filters | The owner asked for it and approved it on 2026-12-25 |
 | 4, 11a, 12, 14a, 17, 18, 20 | Section 11a left open what the plan of phase 2y decided | The modules `query` and `table`; where the last query is kept; names of new files; the guard in detail; `--no-guard`, `--excel`; the preview's `end`; the history of queries; the code `query`; the limits | The owner took every default of the plan on 2026-12-25 |
 | 8, 20 | Nothing about long records that are held at the same time, about records with very many values in the profile, and about the length of a default in a query | At most 4 records above 4 MiB for the filters and the profile together, and for each export; the first 100,000 values of a record; 256 KiB | Phase 5 measured what these cost without a limit, and the owner took its plan on 2026-12-26 |
+| 8, 10, 12, 18 | A rename always renames all members with the name; nothing about changes whose target is gone, about the draft of a new record, or about an edit that crosses a reload; one target for indexing and one for filters that indexes answer; 1 bit per record for kept results | Only the clicked member; a mark; the draft stays; `rev`, `nth` and `rests`; targets by kind; up to 4 bits over chunks with changes | The owner took the advice on the open decisions of the hand-off on 2026-12-29 |
