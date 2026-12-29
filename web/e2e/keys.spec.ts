@@ -277,7 +277,7 @@ test('every shortcut', async ({ page, run }) => {
   });
 
   const input = query(page);
-  const list = page.getByRole('listbox', { name: 'Completions' });
+  const list = page.getByRole('listbox', { name: layout.completions });
   const applied = 'status == "paid"';
 
   await test.step('/ focuses the filter', async () => {

@@ -5,6 +5,7 @@ import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, trunc
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import {
@@ -87,7 +88,7 @@ test('a typed condition is applied by Enter', async ({ page, run }) => {
   await page.keyboard.type('latency_ms > 500');
   // With the answer for the last letter the list has nothing to offer, and is gone.
   await answered(page, '500');
-  await expect(page.getByRole('listbox', { name: 'Completions' })).toBeHidden();
+  await expect(page.getByRole('listbox', { name: layout.completions })).toBeHidden();
   await page.keyboard.press('Enter');
   await matches(page);
   await expect(query(page)).toBeFocused();
