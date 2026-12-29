@@ -117,6 +117,8 @@ export interface StartOptions {
   port?: number | null;
   /** Further options of the command line, such as `--read-only`. */
   args?: string[];
+  /** Further variables of its environment. */
+  env?: Record<string, string>;
 }
 
 /** What `bigjson export` has written, and how it ended. */
@@ -163,7 +165,7 @@ export async function startProgram(options: StartOptions): Promise<Program> {
   const args = ['--no-open', ...(port === null ? [] : ['--port', String(port)]), ...more, ...files];
   const child = spawn(PROGRAM, args, {
     cwd,
-    env: { ...process.env, BIGJSON_DATA_DIR: join(data, 'data') },
+    env: { ...process.env, BIGJSON_DATA_DIR: join(data, 'data'), ...options.env },
     stdio: [options.piped ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
   // It may end before it has read everything.

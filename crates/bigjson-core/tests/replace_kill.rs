@@ -376,7 +376,7 @@ fn only_our_leftovers_go() {
     let stay = [
         ".a.jsonl.bigjson-1.tmp",
         ".a.jsonl.bigjson-0123456789abcdef.tmp.bak",
-        ".a.jsonl.bigjson-0123456789ABCDEF.tmp",
+        ".a.jsonl.bigjson-ABCDEFABCDEFABCD.tmp",
         ".a.jsonl.bigjson-0123456789abcdeg.tmp",
         ".b.jsonl.bigjson-0123456789abcdef.tmp",
         "a.jsonl.bigjson-0123456789abcdef.tmp",

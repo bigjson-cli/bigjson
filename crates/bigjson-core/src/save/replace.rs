@@ -528,7 +528,9 @@ mod tests {
     #[cfg(unix)]
     use std::cell::Cell;
     use std::cell::RefCell;
-    use std::fs::{File, OpenOptions, TryLockError};
+    #[cfg(unix)]
+    use std::fs::TryLockError;
+    use std::fs::{File, OpenOptions};
     use std::io::{Seek, SeekFrom, Write};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicU32;
@@ -688,6 +690,8 @@ mod tests {
     }
 
     /// Some network drives know no locks. Then nobody can tell whether a file is in use.
+    /// On Windows no lock is asked for: a file in use cannot be opened there.
+    #[cfg(unix)]
     #[test]
     fn a_lock_that_cannot_be_had() {
         let (folder, path) = some_file(b"1\n");

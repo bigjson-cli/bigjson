@@ -161,6 +161,19 @@ describe('the reader', () => {
     });
   });
 
+  it('knows a day that does not exist, and a sign alone, inside of a query too', () => {
+    expect(errorOf(() => read('$.filter(ts == 2026-02-30)'))).toEqual({
+      message: filters.notARealDate('2026-02-30'),
+      start: 15,
+      end: 25,
+    });
+    expect(errorOf(() => read('$.filter(a[-] == 1)'))).toEqual({
+      message: filters.expectedPosition,
+      start: 11,
+      end: 12,
+    });
+  });
+
   it('wants the parenthesis, at the end', () => {
     expect(errorOf(() => read('$.filter(a == 1'))).toEqual({
       message: filters.missing(')'),
@@ -250,6 +263,20 @@ describe('the test', () => {
   it('takes the values of names as they are kept', () => {
     const r = new Kept(RECORD);
     expect(run('. < r.limit', { value: '4', search: 'item', name: () => r }, ['r'])).toBe(true);
+  });
+
+  it('throws for a value that is too deep for the browser, and does not answer false', () => {
+    const deep = `${'['.repeat(100_000)}${']'.repeat(100_000)}`;
+    const value = `{"a":${deep},"b":${deep}}`;
+    expect(() => run('a == b', { value, search: 'item' })).toThrow(RangeError);
+  });
+
+  it('answers a condition of two hundred levels', () => {
+    const condition = `${'any(., '.repeat(199)}. == 1${')'.repeat(199)}`;
+    const value = `${'['.repeat(199)}1${']'.repeat(199)}`;
+    expect(run(condition, { value, search: 'item' })).toBe(true);
+    const calls = `${'len('.repeat(199)}a${')'.repeat(199)} == 1`;
+    expect(run(calls, { value: '{"a":"x"}', search: 'item' })).toBe(false);
   });
 
   it('spends the steps of the caller, and its limit is not a false', () => {

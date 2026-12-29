@@ -112,7 +112,11 @@ export interface Look {
   budget?: Spend;
 }
 
-/** The test of a condition that `readCondition` has read. A limit of the budget is thrown. */
+/**
+ * The test of a condition that `readCondition` has read. A limit of the budget is thrown, and
+ * so is a `RangeError` for a value that is too deep for the browser: the record then counts
+ * as failed, and is not left out without a word.
+ */
 export function testOf({ tree }: Reading): (look: Look) => boolean {
   const run = build(tree, []);
   const isOrdered = has(tree, needsOrder);
@@ -132,25 +136,19 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
         return whole.value;
       },
     };
-    try {
-      const value = read(look.value);
-      const context: Context = {
-        record,
-        value,
-        isItem: look.search === 'item',
-        index: look.index,
-        names: (name) => {
-          if (!names.has(name)) names.set(name, read(look.name?.(name)));
-          return names.get(name);
-        },
-        budget,
-      };
-      return isTruthy(run(context));
-    } catch (error) {
-      // What cannot be worked out is false. A limit of the budget is another error.
-      if (error instanceof RangeError) return false;
-      throw error;
-    }
+    const value = read(look.value);
+    const context: Context = {
+      record,
+      value,
+      isItem: look.search === 'item',
+      index: look.index,
+      names: (name) => {
+        if (!names.has(name)) names.set(name, read(look.name?.(name)));
+        return names.get(name);
+      },
+      budget,
+    };
+    return isTruthy(run(context));
   };
 }
 
@@ -248,6 +246,7 @@ class Fan {
 }
 
 /** The result of a calculation without a result. Every test on it is false. */
+// not a text: the name of a symbol, for a debugger
 const NO_NUMBER = Symbol('no number');
 
 const some = (value: unknown, test: (one: unknown) => boolean): boolean =>
@@ -530,6 +529,8 @@ function toNumber(value: unknown, budget: Spend): unknown {
 function toText(value: unknown, budget: Spend): unknown {
   if (typeof value === 'string') return value;
   if (value === undefined || value instanceof Moment || value instanceof RegExp) return undefined;
+  // One that is too large for a double, such as `1e400`, is missing, as in the program.
+  if (typeof value === 'number' && !Number.isFinite(value)) return undefined;
   const text = typeof value === 'number' ? String(value) : JSON.stringify(value);
   budget.make(text.length);
   return text;
@@ -708,6 +709,11 @@ function buildNode(node: Node, marks: Highlight[]): Run {
       };
     }
     case 'negate': {
+      // A sign before a number is a part of it, also of one that is too large.
+      if (node.item.type === 'literal' && typeof node.item.value === 'number') {
+        const written = -node.item.value;
+        return () => written;
+      }
       const item = operand(node.item);
       return (context) => map(item(context), (one) => (typeof one === 'number' ? finite(-one) : NO_NUMBER));
     }

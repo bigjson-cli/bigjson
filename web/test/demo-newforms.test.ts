@@ -171,6 +171,9 @@ describe('number, text and json', () => {
     ['text(a) == "true" and text(b) == "null"', '{"a":true,"b":null}', true],
     ['text(a) == "{\\"b\\":[1]}"', '{"a":{"b":[1]}}', true],
     ['type(text(none)) == "missing"', '{}', true],
+    ['text(1e400) == "Infinity"', '{}', false],
+    ['type(text(1e400)) == "missing" and type(text(-1e400)) == "missing"', '{}', true],
+    ['-1e400 < a', '{"a":0}', true],
     ['type(number(2026-12-15)) == "missing" and type(text(/x/)) == "missing"', '{}', true],
     ['type(number(a + 1)) == "missing"', '{}', false],
     ['json(p).status == 500', '{"p":"{\\"status\\":500}"}', true],
@@ -207,6 +210,42 @@ describe('number, text and json', () => {
   it('names the functions in their order', () => {
     expect(errorOf('su(a) == 1').message).toBe(filters.unknownFunctionMeant('sum', 'su'));
     expect(errorOf('jsn(a) == 1').message).toBe(filters.unknownFunctionMeant('json', 'jsn'));
+  });
+});
+
+describe('a date literal', () => {
+  it.each(['2026-02-30', '2026-02-29', '2100-02-29', '2026-04-31', '2026-06-31T10:00Z'])(
+    '%s does not exist',
+    (date) => {
+      expect(errorOf(`ts == ${date}`)).toEqual({
+        message: filters.notARealDate(date),
+        start: 6,
+        end: 6 + date.length,
+      });
+    },
+  );
+
+  it.each(['2028-02-29', '2000-02-29', '2026-04-30', '2026-12-31T24:00'])('%s exists', (date) => {
+    expect(() => compile(`ts == ${date}`)).not.toThrow();
+  });
+});
+
+describe('a `-` without a position', () => {
+  it.each<[string, number, number]>([
+    ['a[-] == 1', 2, 3],
+    ['a[-x] == 1', 2, 3],
+    ['a[-1.5] == 1', 2, 6],
+    ['a[1.5] == 1', 2, 5],
+    ['a[x] == 1', 2, 3],
+  ])('%s marks what the program marks', (condition, start, end) => {
+    expect(errorOf(condition)).toEqual({ message: filters.expectedPosition, start, end });
+  });
+
+  it.each<[string, number, number]>([
+    ['a in [-]', 6, 7],
+    ['a in [-b]', 6, 7],
+  ])('%s marks the sign in a list', (condition, start, end) => {
+    expect(errorOf(condition)).toEqual({ message: filters.expectedValueInList, start, end });
   });
 });
 
