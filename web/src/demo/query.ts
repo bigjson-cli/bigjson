@@ -18,7 +18,7 @@
 // 11. Patterns have the syntax of the browser, with look-around and back-references.
 // 12. The flags are `i m s u v d`; `g` and `y` are ignored, and `x` is an error.
 // 13. In patterns a character is a UTF-16 unit, and `\d` and `\w` are ASCII.
-// 14. There is one message for every wrong pattern.
+// 14. There is one message for every wrong pattern, but for a flag that neither knows.
 // 15. A pattern or a date without quotes that is used as a value is an object or a
 //     boolean, not missing.
 // 16. A text search in an item that is missing makes the whole condition false.
@@ -43,8 +43,10 @@ import type {
   ValueType,
   ViewKind,
 } from '../protocol/index.ts';
+import type { Text } from '../text.ts';
+import * as filterBar from '../texts/filter_bar.ts';
+import * as filters from '../texts/filters.ts';
 import { CONDITION_DEPTH, CONDITION_PATTERN_MAX_BYTES } from './limits.ts';
-import { TOO_LARGE } from './queries/pattern.ts';
 import { utf8Length } from './text.ts';
 
 const KINDS = (
@@ -56,23 +58,23 @@ export type FunctionName =
   'exists' | 'missing' | 'len' | 'type' | 'lower' | 'upper' | 'any' | 'all' | 'count';
 type Argument = 'path' | 'value' | 'array' | 'condition';
 
-const FUNCTIONS: Record<FunctionName, { args: Argument[]; detail: string }> = {
-  exists: { args: ['path'], detail: 'the field is present' },
-  missing: { args: ['path'], detail: 'the field is absent' },
-  len: { args: ['value'], detail: 'length of text, array, object' },
-  type: { args: ['value'], detail: 'JSON type name' },
-  lower: { args: ['value'], detail: 'text in lower case' },
-  upper: { args: ['value'], detail: 'text in upper case' },
-  any: { args: ['array', 'condition'], detail: 'some element passes' },
-  all: { args: ['array', 'condition'], detail: 'every element passes' },
-  count: { args: ['array', 'condition'], detail: 'how many elements pass' },
+const FUNCTIONS: Record<FunctionName, { args: Argument[]; detail: Text }> = {
+  exists: { args: ['path'], detail: filters.fieldPresent },
+  missing: { args: ['path'], detail: filters.fieldAbsent },
+  len: { args: ['value'], detail: filters.lengthOf },
+  type: { args: ['value'], detail: filters.jsonTypeName },
+  lower: { args: ['value'], detail: filters.lowerCase },
+  upper: { args: ['value'], detail: filters.upperCase },
+  any: { args: ['array', 'condition'], detail: filters.someElement },
+  all: { args: ['array', 'condition'], detail: filters.everyElement },
+  count: { args: ['array', 'condition'], detail: filters.howManyElements },
 };
 const META_DETAIL = {
-  $line: 'record number',
-  $bytes: 'size of the record',
-  $valid: 'false for broken lines',
-  $raw: 'the raw text',
-  $key: 'name of the member',
+  $line: filterBar.recordNumber,
+  $bytes: filterBar.sizeOfRecord,
+  $valid: filters.falseForBroken,
+  $raw: filterBar.rawText,
+  $key: filters.memberName,
 };
 const META_FIELDS = Object.keys(META_DETAIL);
 const TEXT_OPS = ['contains', 'icontains', 'startswith', 'endswith', 'matches'];
@@ -109,7 +111,7 @@ interface Lexeme extends Token {
   value: string | number | boolean | null;
   pattern?: Pattern;
   /** Only of an `error`. */
-  problem?: string;
+  problem?: Text;
   /** Of an `error`: it is about a regular expression. */
   isOfPattern?: boolean;
 }
@@ -128,7 +130,7 @@ function matchAt(pattern: RegExp, text: string, at: number): string {
   return pattern.exec(text)?.[0] ?? '';
 }
 
-const problem = (end: number, message: string): Read => ({ type: 'error', end, value: '', problem: message });
+const problem = (end: number, message: Text): Read => ({ type: 'error', end, value: '', problem: message });
 
 /** Where a text in quotes that starts at `at` ends, or -1 when it never does. */
 function endOfText(text: string, at: number): number {
@@ -141,13 +143,13 @@ function endOfText(text: string, at: number): number {
 
 function readText(text: string, at: number): Read {
   const end = endOfText(text, at);
-  if (end < 0) return problem(text.length, 'Missing closing quote');
+  if (end < 0) return problem(text.length, filters.missingQuote);
   let body = text.slice(at + 1, end - 1).replaceAll('\t', '\\t');
   if (text[at] === "'") body = body.replace(/\\'|"/g, (hit) => (hit === '"' ? '\\"' : "'"));
   try {
     return { type: 'string', end, value: JSON.parse(`"${body}"`) as string };
   } catch {
-    return problem(end, 'This text has an escape that JSON does not allow');
+    return problem(end, filters.badEscape);
   }
 }
 
@@ -162,8 +164,6 @@ function endOfPattern(text: string, at: number): number {
   }
   return -1;
 }
-
-const BAD_PATTERN = 'This regular expression is not valid';
 
 /** The longest expression of plain characters and `|` alone: PLAIN_PATTERN_MAX_BYTES in `cond/pattern.rs`. */
 const PLAIN_PATTERN_BYTES = 256 * 1024;
@@ -183,29 +183,34 @@ export function isPlain(source: string): boolean {
   return true;
 }
 
+/** Those of the browser, and `x`, which the program knows. */
+const FLAGS = 'dgimsuvxy';
+
 /** Whether an expression, without its slashes and flags, is refused for its length. */
 function isTooLong(source: string): boolean {
   const length = utf8Length(source);
   return length > PLAIN_PATTERN_BYTES || (length > CONDITION_PATTERN_MAX_BYTES && !isPlain(source));
 }
 
-const badPattern = (end: number, message: string): Read => ({ ...problem(end, message), isOfPattern: true });
+const badPattern = (end: number, message: Text): Read => ({ ...problem(end, message), isOfPattern: true });
 
 function readPattern(text: string, at: number): Read {
   const bodyEnd = endOfPattern(text, at);
-  if (bodyEnd < 0) return problem(text.length, 'Missing closing "/"');
+  if (bodyEnd < 0) return problem(text.length, filters.missingSlash);
   let end = bodyEnd;
   while (/[a-z]/i.test(text[end] ?? '')) end += 1;
   const pattern = text.slice(at + 1, bodyEnd - 1);
   const flags = text.slice(bodyEnd, end);
   // Before the flags, and before the browser reads it.
-  if (isTooLong(pattern)) return badPattern(end, TOO_LARGE);
+  if (isTooLong(pattern)) return badPattern(end, filters.patternTooLarge);
+  const unknown = [...flags].find((flag) => !FLAGS.includes(flag));
+  if (unknown) return badPattern(end, filters.flagNotSupported(unknown));
   try {
     // With `g` and `y` it would remember a place from one record to the next.
     const test = new RegExp(pattern, flags.replace(/[gy]/g, ''));
     return { type: 'regex', end, value: '', pattern: { test, typed: { kind: 'pattern', pattern, flags } } };
   } catch {
-    return badPattern(end, BAD_PATTERN);
+    return badPattern(end, filters.patternNotValid);
   }
 }
 
@@ -247,7 +252,7 @@ function readToken(text: string, at: number, before: readonly Lexeme[]): Read {
     return { end: at + word.length, ...classify(word, before, at, text) };
   }
   const symbol = matchAt(SYMBOL, text, at);
-  if (!symbol) return problem(at + 1, `Unexpected "${char}"`);
+  if (!symbol) return problem(at + 1, filters.unexpected(char));
   const end = at + symbol.length;
   const asWord = SYMBOL_WORDS[symbol];
   if (asWord) return { type: 'keyword', end, value: asWord };
@@ -323,14 +328,13 @@ function distance(a: string, b: string): number {
   return row[b.length] as number;
 }
 
-/** ` Did you mean "len"?` when a known word is close, otherwise nothing. */
-export function hint(word: string, known: readonly string[]): string {
+/** The known word that is close to a wrong one. */
+function nearest(word: string, known: readonly string[]): string | undefined {
   const [best] = known
     .map((name) => ({ name, edits: distance(word, name) }))
     .toSorted((a, b) => a.edits - b.edits);
-  if (best && best.edits <= 2 && best.edits < best.name.length) return ` Did you mean "${best.name}"?`;
-  const start = known.find((name) => name.length > 2 && word.startsWith(name));
-  return start ? ` Did you mean "${start}"?` : '';
+  if (best && best.edits <= 2 && best.edits < best.name.length) return best.name;
+  return known.find((name) => name.length > 2 && word.startsWith(name));
 }
 
 const LITERALS = new Set<TokenKind>(['string', 'number', 'bool', 'null', 'date']);
@@ -346,8 +350,7 @@ class Parser {
     this.#tokens = tokenize(text);
     const bad = this.#tokens.find(({ type }) => type === 'error');
     if (!bad) return;
-    const message = bad.problem ?? '';
-    throw new QueryError(message, bad.start, bad.end, bad.isOfPattern ? 'regex' : 'filter');
+    throw new QueryError(bad.problem ?? '', bad.start, bad.end, bad.isOfPattern ? 'regex' : 'filter');
   }
 
   parse(): Node {
@@ -378,18 +381,18 @@ class Parser {
   }
 
   /** Fails at a token, or at the end of the text when there is none. */
-  #fail(message: string, token = this.#token): never {
+  #fail(message: Text, token = this.#token): never {
     const end = this.#text.trimEnd().length;
     throw new QueryError(message, token?.start ?? end, token?.end ?? end);
   }
 
   #expect(value: string): void {
-    if (!this.#take('punct', value)) this.#fail(`Missing "${value}"`);
+    if (!this.#take('punct', value)) this.#fail(filters.missing(value));
   }
 
   /** Reads what stands one level deeper. `token` is what opens the level. */
   #inside<T>(token: Lexeme, read: () => T): T {
-    if (this.#depth === CONDITION_DEPTH) this.#fail('This condition is nested too deeply', token);
+    if (this.#depth === CONDITION_DEPTH) this.#fail(filters.nestedTooDeeply, token);
     this.#depth += 1;
     const found = read();
     this.#depth -= 1;
@@ -399,7 +402,7 @@ class Parser {
   #failLeftover(tree: Node): never {
     const token = this.#token as Lexeme;
     const found = this.#source(token);
-    if (found === ')') this.#fail('This ")" has no matching "("');
+    if (found === ')') this.#fail(filters.unmatchedParenthesis);
     let last = tree;
     for (;;) {
       if (last.type === 'or' || last.type === 'and') last = last.items.at(-1) as Node;
@@ -408,9 +411,11 @@ class Parser {
     }
     if (token.type === 'field' && last.type === 'truthy') {
       const known = ['in', 'is', 'and', 'or', ...TEXT_OPS];
-      this.#fail(`Unknown operator "${found}".${hint(found.toLowerCase(), known)}`);
+      const meant = nearest(found.toLowerCase(), known);
+      this.#fail(meant ? filters.unknownOperatorMeant(meant, found) : filters.unknownOperator(found));
     }
-    this.#fail(`Expected "and" or "or" before ${/^["']/.test(found) ? found : `"${found}"`}`);
+    const isQuoted = /^["']/.test(found);
+    this.#fail(isQuoted ? filters.expectedAndOrBefore(found) : filters.expectedAndOrBeforeQuoted(found));
   }
 
   // ----------------------------------------------------------- conditions
@@ -455,10 +460,10 @@ class Parser {
     const at = this.#token;
     const right = this.#operand();
     if (op === 'matches' && right.type !== 'regex') {
-      this.#fail('"matches" needs a pattern such as /time ?out/i', at);
+      this.#fail(filters.matchesNeedsPattern, at);
     }
     if (op !== 'matches' && right.type === 'regex') {
-      this.#fail(`"${op}" needs text, use "matches" for a pattern`, at);
+      this.#fail(filters.needsTextNotPattern(op), at);
     }
     return { type: 'text', op, left, right };
   }
@@ -466,19 +471,23 @@ class Parser {
   #kindTest(left: Node): Node {
     const isNegated = Boolean(this.#take('keyword', 'not'));
     const token = this.#take('kind');
-    if (!token) this.#fail(`Expected a type or format after "${isNegated ? 'is not' : 'is'}"`);
+    if (!token)
+      this.#fail(filters.expectedKindAfter(isNegated ? 'is not' : 'is')); // not a text: an operator
     const kind = String(token.value);
-    if (!KINDS.includes(kind)) this.#fail(`Unknown type "${kind}".${hint(kind, KINDS)}`, token);
+    if (!KINDS.includes(kind)) {
+      const meant = nearest(kind, KINDS);
+      this.#fail(meant ? filters.unknownTypeMeant(meant, kind) : filters.unknownType(kind), token);
+    }
     return { type: 'is', isNegated, left, kind };
   }
 
   #list(): Literal[] {
-    if (!this.#take('punct', '[')) this.#fail('Expected a list such as ["a", "b"] after "in"');
+    if (!this.#take('punct', '[')) this.#fail(filters.expectedList);
     const values: Literal[] = [];
     if (this.#take('punct', ']')) return values;
     do {
       const token = this.#token;
-      if (!token || !LITERALS.has(token.type)) this.#fail('Expected a value in the list');
+      if (!token || !LITERALS.has(token.type)) this.#fail(filters.expectedValueInList);
       this.#at += 1;
       values.push(this.#literal(token));
     } while (this.#take('punct', ','));
@@ -489,7 +498,7 @@ class Parser {
   #literal(token: Lexeme): Literal {
     if (token.type !== 'date') return token.value;
     const moment = new Moment(String(token.value));
-    if (Number.isNaN(moment.ms)) this.#fail(`"${token.value}" is not a real date`, token);
+    if (Number.isNaN(moment.ms)) this.#fail(filters.notARealDate(String(token.value)), token);
     return moment;
   }
 
@@ -506,7 +515,7 @@ class Parser {
     if (token?.type === 'func') return this.#call(token);
     if (token?.type === 'meta') {
       if (!META_FIELDS.includes(String(token.value))) {
-        this.#fail(`Unknown field "${this.#source(token)}". Use ${META_FIELDS.join(', ')}`);
+        this.#fail(filters.unknownField(META_FIELDS.join(', '), this.#source(token)));
       }
       this.#at += 1;
       return { type: 'meta', name: String(token.value).slice(1) as MetaName };
@@ -520,7 +529,7 @@ class Parser {
     }
     const previous = this.#tokens[this.#at - 1];
     return this.#fail(
-      previous ? `Expected a value after "${this.#source(previous)}"` : 'Expected a field or a value',
+      previous ? filters.expectedValueAfter(this.#source(previous)) : filters.expectedFieldOrValue,
     );
   }
 
@@ -528,7 +537,12 @@ class Parser {
     this.#at += 1;
     const written = String(token.value);
     if (!Object.hasOwn(FUNCTIONS, written)) {
-      this.#fail(`Unknown function "${this.#source(token)}".${hint(written, Object.keys(FUNCTIONS))}`, token);
+      const meant = nearest(written, Object.keys(FUNCTIONS));
+      const source = this.#source(token);
+      this.#fail(
+        meant ? filters.unknownFunctionMeant(meant, source) : filters.unknownFunction(source),
+        token,
+      );
     }
     const name = written as FunctionName;
     const wanted = FUNCTIONS[name].args;
@@ -541,7 +555,7 @@ class Parser {
     });
     this.#expect(')');
     if (args.length !== wanted.length)
-      this.#fail(`"${name}" is written ${name}(${wanted.join(', ')})`, token);
+      this.#fail(filters.functionSignature(name, `${name}(${wanted.join(', ')})`), token);
     return { type: 'call', name, args: args.map((arg, i) => this.#argument(arg, wanted[i], token)) };
   }
 
@@ -552,7 +566,8 @@ class Parser {
     if (node.type === 'truthy') value = node.item;
     else if (node.type === 'search' && typeof node.for === 'string')
       value = { type: 'literal', value: node.for };
-    if (wanted === 'path' && value.type !== 'path') this.#fail(`"${token.value}" needs a field name`, token);
+    if (wanted === 'path' && value.type !== 'path')
+      this.#fail(filters.needsFieldName(String(token.value)), token);
     return value;
   }
 
@@ -571,7 +586,7 @@ class Parser {
       if (this.#token?.start !== end) return steps;
       if (this.#is('dot')) {
         const name = this.#nameFollowsDot();
-        if (!name) this.#fail('Expected a field name after "."');
+        if (!name) this.#fail(filters.expectedFieldName);
         this.#at += 2;
         steps.push(String(name.value));
       } else if (this.#take('punct', '[')) {
@@ -597,7 +612,7 @@ class Parser {
     }
     const position = this.#take('number');
     if (!position || !Number.isInteger(position.value)) {
-      this.#fail('Expected a position such as [0], or [*]', position ?? this.#token);
+      this.#fail(filters.expectedPosition, position ?? this.#token);
     }
     this.#expect(']');
     return position.value as number;
@@ -616,29 +631,29 @@ const PATH_TOKENS = new Set<TokenKind>(['field', 'dot', 'meta', 'func', 'keyword
 const VALUE_TOKENS = new Set<TokenKind>(['string', 'number', 'bool', 'null', 'date', 'regex', 'kind']);
 const VALUE_CALLS = new Set<unknown>(['len', 'type', 'lower', 'upper', 'count']);
 const ELEMENT_CALLS = new Set<unknown>(['any', 'all', 'count']);
-const OPERATOR_DETAIL: Record<string, string> = {
-  '==': 'equals',
-  '!=': 'is not',
-  '>': 'greater than',
-  '>=': 'at least',
-  '<': 'less than',
-  '<=': 'at most',
-  in: 'is one of',
-  contains: 'holds',
-  startswith: 'begins with',
-  endswith: 'ends with',
-  matches: 'regular expression',
-  is: 'type or format',
-  '== null': 'is null',
+const OPERATOR_DETAIL: Record<string, Text> = {
+  '==': filterBar.equals,
+  '!=': filters.opIsNot,
+  '>': filters.opGreater,
+  '>=': filters.opAtLeast,
+  '<': filters.opLess,
+  '<=': filters.opAtMost,
+  in: filters.opIsOneOf,
+  contains: filters.opHolds,
+  startswith: filters.opBeginsWith,
+  endswith: filters.opEndsWith,
+  matches: filterBar.regularExpression,
+  is: filters.opTypeOrFormat,
+  '== null': filters.opIsNull,
 };
-const BADGES: Record<ValueType, string> = {
-  string: 'str',
-  number: 'num',
-  integer: 'int',
-  boolean: 'bool',
-  null: 'null',
-  array: 'arr',
-  object: 'obj',
+const BADGES: Record<ValueType, Text> = {
+  string: filters.typeStr,
+  number: filters.typeNum,
+  integer: filters.typeInt,
+  boolean: filters.typeBool,
+  null: filters.typeNull,
+  array: filters.typeArr,
+  object: filters.typeObj,
 };
 
 type Offer = Omit<Completion, 'from' | 'to'>;
@@ -810,7 +825,7 @@ function offersFor(place: Place, typed: string, scope: string, profile: Known, i
         .filter((word) => needle !== '' && goesOn(word))
         .map((word) => ({
           ...{ label: word, insert: `${word} `, kind: 'operator' as const },
-          detail: word === 'and' ? 'both must pass' : 'either may pass',
+          detail: word === 'and' ? filters.bothMustPass : filters.eitherMayPass,
         }));
     case 'kind':
       return KINDS.filter(goesOn).map((kind) => ({ label: kind, insert: kind, kind: 'type', detail: '' }));
@@ -898,8 +913,8 @@ function valuesFor(
 ): { value: string; detail: string }[] {
   if (path === '$valid') {
     return [
-      { value: 'false', detail: 'broken lines' },
-      { value: 'true', detail: 'readable records' },
+      { value: 'false', detail: filterBar.brokenLines },
+      { value: 'true', detail: filters.readableRecords },
     ];
   }
   if (!field || op === 'matches') return [];
@@ -907,10 +922,10 @@ function valuesFor(
   if (field.numbers && values.length === 0 && !typed) {
     const { min, median, p95, max } = field.numbers;
     values.push(
-      { value: min, detail: 'minimum' },
-      { value: median, detail: 'median' },
-      { value: p95, detail: 'p95' },
-      { value: max, detail: 'maximum' },
+      { value: min, detail: filters.minimum },
+      { value: median, detail: filters.median },
+      { value: p95, detail: filters.p95 },
+      { value: max, detail: filters.maximum },
     );
   }
   const onlyTexts = op !== undefined && TEXT_OPS.includes(op);
@@ -920,7 +935,7 @@ function valuesFor(
 /** Three letters for the type; `mix` when there is more than one beside `null`. */
 function badgeOf({ types }: Field): string {
   const real = types.filter(({ type }) => type !== 'null');
-  if (real.length > 1) return 'mix';
+  if (real.length > 1) return filters.typeMix;
   const type = (real[0] ?? types[0])?.type;
   return type ? BADGES[type] : '';
 }
