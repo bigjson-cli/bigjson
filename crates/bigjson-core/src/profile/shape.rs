@@ -55,21 +55,56 @@ impl Shape {
     /// fields first: the schema then says nothing about them.
     #[must_use]
     pub fn to_schema(&self, most: usize) -> Inferred {
-        let _ = most;
+        let all = self.nodes.len();
+        let mut found = self.text(all, most).map(|text| (all, text));
+        if found.is_none() {
+            // The longest run of nodes that has room: each one more only makes the text
+            // longer, so it is found by halving.
+            let (mut low, mut high) = (0, all);
+            while low < high {
+                let end = low + (high - low) / 2;
+                match self.text(end, most) {
+                    Some(text) => {
+                        found = Some((end, text));
+                        low = end + 1;
+                    }
+                    None => high = end,
+                }
+            }
+        }
+        let (end, text) = found.unwrap_or_default();
+        Inferred {
+            // Not even `$schema` has room: no JSON is that short.
+            is_partly: self.is_partly || end < all || text.is_empty(),
+            text,
+        }
+    }
+
+    /// The schema of the nodes before `end`. `None` when it is longer than `most`: then it is
+    /// given up as soon as that is seen.
+    fn text(&self, end: usize, most: usize) -> Option<String> {
         let mut text = String::from(HEAD);
-        if !self.nodes.is_empty() {
-            self.write(0, self.nodes.len(), 1, false, &mut text);
+        if end > 0 {
+            self.write(0, (end, most), 1, false, &mut text);
         }
         text.push_str("\n}");
-        Inferred {
-            text,
-            is_partly: self.is_partly,
-        }
+        (text.len() <= most).then_some(text)
     }
 
     /// Writes the keywords of the node `at` on lines of their own, each at `depth`, and of
     /// the nodes only those before `end`. `is_first`: nothing stands in the object yet.
-    fn write(&self, at: usize, end: usize, depth: usize, is_first: bool, out: &mut String) {
+    /// Nothing more is written when the text is longer than `most`.
+    fn write(
+        &self,
+        at: usize,
+        (end, most): (usize, usize),
+        depth: usize,
+        is_first: bool,
+        out: &mut String,
+    ) {
+        if out.len() > most {
+            return;
+        }
         let node = &self.nodes[at];
         let keyword = |out: &mut String, name: &str| {
             if !is_first || !out.ends_with('{') {
@@ -106,7 +141,7 @@ impl Shape {
                 line(out, depth + 1);
                 out.push_str(&quoted(self.name(child)));
                 out.push_str(": {");
-                self.write(child, end, depth + 2, true, out);
+                self.write(child, (end, most), depth + 2, true, out);
                 line(out, depth + 1);
                 out.push('}');
             }
@@ -124,7 +159,7 @@ impl Shape {
         if let Some(items) = node.items.filter(|&items| items < end) {
             keyword(out, "items");
             out.push('{');
-            self.write(items, end, depth + 1, true, out);
+            self.write(items, (end, most), depth + 1, true, out);
             line(out, depth);
             out.push('}');
         }
