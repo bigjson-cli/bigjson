@@ -2,12 +2,13 @@
 // Queries in the requests of the demo server: the editor, exports, previews and the history.
 import { afterEach, describe, expect, it } from 'vitest';
 import { SAMPLE_FILES, type SampleFile, type SampleMember, type SampleRecord } from '../src/demo/data.ts';
+import { compile } from '../src/demo/evaluate.ts';
 import { analyzeQuery, type Profile, queryFromFields } from '../src/demo/queries/analysis.ts';
 import { QueryError } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
 import { type ExportSettings, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
-import { complete } from '../src/demo/query.ts';
+import { complete, tokenize } from '../src/demo/query.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { Completion, ContainerPath, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
 import * as exportDialog from '../src/texts/export_dialog.ts';
@@ -924,6 +925,70 @@ describe('the offers of the program', () => {
   });
 });
 
+describe('the offers of a filter, as in the program', () => {
+  const top = [{ value: '"x"', share: 1 }];
+  const fields = [
+    ...[field('level', ['string'], { top }), field('."user-agent"', ['string'], { top })],
+    ...[field('.and', ['integer']), field('user', ['object']), field('user."x-y"', ['boolean'])],
+    ...[field('user.id', ['integer']), field('items', ['array']), field('items[]."b c"', ['string'])],
+    ...[field('items[].parts', ['array']), field('items[].parts[].size', ['integer'])],
+  ];
+  const found = (text: string) => complete(text, text.length, { fields, whole: true, kind: 'list' });
+  const inserted = (text: string) => found(text).map((offer) => taken(text, offer));
+  const ofKind = (text: string, kind: Completion['kind']) =>
+    found(text)
+      .filter((offer) => offer.kind === kind)
+      .map((offer) => taken(text, offer).trimEnd());
+
+  it.each<[string, string[]]>([
+    // A name in quotes that is being typed is a part of its path.
+    ['."us', ['."user-agent" ']],
+    ['any(items, $record."u', ['any(items, $record."user-agent" ']],
+    ['user."x', ['user."x-y" ']],
+    ['any(items, ."b', ['any(items, ."b c" ']],
+    ['items[*].pa', ['items[].parts ', 'items[].parts[].size ']],
+    ['."user-agent" == ', ['."user-agent" == "x"']],
+    // Behind an open bracket nothing fits.
+    ...['.[', 'items[', 'items[*', 'any(items[', '$record['].map((text): [string, string[]] => [text, []]),
+    // The values of `items[*].parts` are lists, which have no fields.
+    ['any(items[*].parts, si', []],
+    ['any(items, any(parts, si', ['any(items, any(parts, size ']],
+    ['any(items, any($record.items, any(parts, si', ['any(items, any($record.items, any(parts, size ']],
+    ['any(items, $record', ['any(items, $record.']],
+    // Behind the bracket of a call a space would be in the way.
+    ['len($record.le', ['len($record.level']],
+  ])('at `%s`', (text, expected) => {
+    expect(inserted(text)).toEqual(expected);
+  });
+
+  it('the operators of a finished path', () => {
+    const number = ['==', '!=', '>', '>=', '<', '<=', 'in', 'is', '== null'];
+    for (const text of ['.and', 'user.id', 'items[0].parts[-1].size', 'any(items, any(parts, size']) {
+      expect(ofKind(text, 'operator'), text).toEqual(number.map((op) => `${text} ${op}`));
+      expect(ofKind(`${text} `, 'operator'), text).toEqual(number.map((op) => `${text} ${op}`));
+    }
+    expect(ofKind('user."x-y"', 'operator')).toEqual(
+      ['==', '!=', 'is', '== null'].map((op) => `user."x-y" ${op}`),
+    );
+  });
+
+  it('a character outside of the first plane is one', () => {
+    expect(tokenize('a 😀 b').map(({ start, end, type }) => [start, end, type])).toEqual([
+      ...[
+        [0, 1, 'field'],
+        [2, 4, 'error'],
+        [5, 6, 'field'],
+      ],
+    ]);
+    expect(() => compile('a 😀')).toThrow(filters.unexpected('😀'));
+    expect(analyzeQuery('$.filter(a 😀)', 0, 'list', false, null).error).toEqual({
+      start: 11,
+      end: 13,
+      message: queries.unexpected('😀'),
+    });
+  });
+});
+
 describe('the offers inside of a condition', () => {
   /** What the filter bar offers for a text, on the same fields. */
   const inBar = (text: string, kind: ViewKind = 'list') => complete(text, text.length, { ...RECORDS, kind });
@@ -1035,7 +1100,7 @@ describe('the offers inside of a condition', () => {
   it('fields behind a name whose path begins with a dot or a bracket', () => {
     const top = [{ value: '"x"', share: 1 }];
     const profile = profileOf(
-      ...['."user-agent"', '.and', '[].id'].map((path) => field(path, ['string'], { top })),
+      ...['[].id', '."user-agent"', '.and'].map((path) => field(path, ['string'], { top })),
     );
     const start = '$.map(r => r.l.some(';
     const found = (text: string, kind: Completion['kind']) =>
@@ -1047,7 +1112,9 @@ describe('the offers inside of a condition', () => {
             .trimEnd(),
         );
     for (const name of ['r', '$record']) {
-      expect(found(`${name}.`, 'field')).toEqual([`${name}."user-agent"`, `${name}.and`]);
+      expect(found(`${name}.`, 'field')).toEqual([
+        ...[`${name}[].id`, `${name}."user-agent"`, `${name}.and`],
+      ]);
       // As in the filter bar, an open bracket is no typed part.
       expect(found(`${name}[`, 'field')).toEqual([]);
       for (const path of ['."user-agent"', '.and', '[].id']) {
