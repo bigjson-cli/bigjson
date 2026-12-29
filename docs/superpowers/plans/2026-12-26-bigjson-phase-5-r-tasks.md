@@ -17,32 +17,32 @@
 
 ## Task 1: Windows and macOS, as far as Linux can see
 
-- [ ] Clippy with all tests for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`
-- [ ] Read the tests; mend those that cannot hold there, each with its reason; list what may be a real fault
-- [ ] Commits `test: …` / `fix: …`
+- [x] Clippy with all tests for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`
+- [x] Read the tests; mend those that cannot hold there, each with its reason; list what may be a real fault
+- [x] Commits `test: …` / `fix: …`
 
 ## Task 2: the licences
 
-- [ ] `npm/licences.mjs` with its tests: terms with `OR`, `AND`, `/`, parentheses; an unknown one fails
-- [ ] `cargo xtask npm` puts the file into each platform package
-- [ ] Commit `feat: put the licences of others into each platform package`
+- [x] `npm/licences.mjs` with its tests: terms with `OR`, `AND`, `/`, parentheses; an unknown one fails
+- [x] `cargo xtask npm` puts the file into each platform package
+- [x] Commit `feat: put the licences of others into each platform package`
 
 ## Task 3: the check
 
-- [ ] `npm/check.mjs` and `npm/test/check.test.mjs`: each check fails on a folder that was made wrong for it
-- [ ] Commit `feat: check the packages before a release`
+- [x] `npm/check.mjs` and `npm/test/check.test.mjs`: each check fails on a folder that was made wrong for it
+- [x] Commit `feat: check the packages before a release`
 
 ## Task 4: the workflow
 
-- [ ] The paths of the build machine go out of the programs; the check runs before `smoke`
-- [ ] Every step that Linux can run, by hand
-- [ ] Commit `chore: check the packages in the release run`
+- [x] The paths of the build machine go out of the programs; the check runs before `smoke`
+- [x] Every step that Linux can run, by hand
+- [x] Commit `chore: check the packages in the release run`
 
 ## Task 5: the document
 
-- [ ] `docs/releasing.md`
-- [ ] Commit `docs: say how a release is made`
+- [x] `docs/releasing.md`
+- [x] Commit `docs: say how a release is made`
 
 ## Task 6: end
 
-- [ ] each guard taken out once; join `main`; all checks; one push; the report
+- [x] each guard taken out once; join `main`; all checks; one push; the report
