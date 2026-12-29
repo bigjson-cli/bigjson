@@ -113,6 +113,8 @@ The last number is from two measurements: 242 to 251 MB here, and 254 to 316 MB 
 
 **Where the memory of long records comes from.** With an allocator that gives large pieces back at once, two bulk changes and a query need 158 MB. The rest is not in use: a bulk change reads the record and makes its new text in memory of its own, and the C library of Linux keeps freed pieces up to 32 MiB for each thread. More threads keep more. Such a text now asks for a piece above that size, as the places for long records do. Before, two bulk changes and a query took 284 to 391 MB. What is left are the outputs of the threads.
 
+**The columns of a table** of 300,000 records of 940 bytes: without a change the first preview takes 110 ms and an export 265 ms, as before. After one change the next preview takes 129 ms, and each one after it 1 ms.
+
 **The list of 100,000 changes** with 1,000 characters each: 111 MB in 0.3 s, and 1 MB more memory while it is written.
 
 ## The previews of the demo server and the program
