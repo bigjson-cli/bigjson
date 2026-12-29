@@ -317,9 +317,12 @@ fn main() {
     }
     let name = "three fields, changed";
     if picked.is_none_or(|picked| name.contains(picked.as_str())) {
+        let (_, format, query) = QUERIES
+            .into_iter()
+            .find(|(of, ..)| *of == "three fields")
+            .expect("it is one of them");
         let laid = changed(&file);
         for &threads in &all_threads {
-            let (_, format, query) = QUERIES[0];
             show(name, threads, &|to| {
                 made((&file, &laid), (query, format), threads, to)
             });
