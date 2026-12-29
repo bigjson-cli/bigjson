@@ -92,23 +92,12 @@ describe('the cut', () => {
     expect(found.tokens.at(-1)?.end).toBe(found.close);
   });
 
-  it('asks the caller about each pattern, in turn, in the place of the limit of a condition', () => {
-    const asked: string[] = [];
-    const text = '$.filter(a matches /x/ and b matches /yy/g)';
-    const found = cut(text, 9, (body) => {
-      asked.push(body);
-      return body === 'yy' ? filters.patternTooLarge : null;
-    });
-    expect(asked).toEqual(['x', 'yy']);
-    expect(found.problem).toMatchObject({
-      message: filters.patternTooLarge,
-      start: 37,
-      end: 42,
-      code: 'regex',
-    });
+  it('refuses a pattern that is too long for a condition', () => {
     const long = `$.filter(a matches /${'a.'.repeat(5_000)}/)`;
-    expect(cut(long, 9).problem?.message).toBe(filters.patternTooLarge);
-    expect(cut(long, 9, () => null).problem?.message).not.toBe(filters.patternTooLarge);
+    expect(cut(long, 9).problem).toMatchObject({
+      ...{ message: filters.patternTooLarge, code: 'regex' },
+      ...{ start: 19, end: long.length - 1 },
+    });
   });
 
   it('has no close when the call is not closed', () => {

@@ -218,13 +218,7 @@ function isTooLong(source: string): boolean {
 
 const badPattern = (end: number, message: Text): Read => ({ ...problem(end, message), isOfPattern: true });
 
-/** What a caller refuses a pattern for, by its body as written. `null`: it takes it. */
-export type PatternLimit = (body: string) => Text | null;
-
-/** The limit of a condition. */
-const ofCondition: PatternLimit = (body) => (isTooLong(body) ? filters.patternTooLarge : null);
-
-function readPattern(text: string, at: number, limit: PatternLimit): Read {
+function readPattern(text: string, at: number): Read {
   const bodyEnd = endOfPattern(text, at);
   if (bodyEnd < 0) return problem(text.length, filters.missingSlash);
   let end = bodyEnd;
@@ -232,8 +226,7 @@ function readPattern(text: string, at: number, limit: PatternLimit): Read {
   const pattern = text.slice(at + 1, bodyEnd - 1);
   const flags = text.slice(bodyEnd, end);
   // Before the flags, and before the browser reads it.
-  const refusal = limit(pattern);
-  if (refusal !== null) return badPattern(end, refusal);
+  if (isTooLong(pattern)) return badPattern(end, filters.patternTooLarge);
   const unknown = [...flags].find((flag) => !FLAGS.includes(flag));
   if (unknown) return badPattern(end, filters.flagNotSupported(unknown));
   try {
@@ -285,10 +278,10 @@ function endsOperand(last: Lexeme | undefined): boolean {
   }
 }
 
-function readToken(text: string, at: number, before: readonly Lexeme[], limit: PatternLimit): Read {
+function readToken(text: string, at: number, before: readonly Lexeme[]): Read {
   const char = text[at] as string;
   if (char === '"' || char === "'") return readText(text, at);
-  if (char === '/' && !endsOperand(before.at(-1))) return readPattern(text, at, limit);
+  if (char === '/' && !endsOperand(before.at(-1))) return readPattern(text, at);
   if (char === '$') {
     const name = matchAt(META, text, at);
     return { type: 'meta', end: at + name.length, value: name.toLowerCase() };
@@ -346,12 +339,7 @@ function readHyphen(text: string, at: number, tokens: Lexeme[]): Lexeme {
 }
 
 /** Cuts from a place on, until `isLast` says so of a token, which is not kept. */
-function lex(
-  text: string,
-  from: number,
-  isLast: (token: Lexeme) => boolean,
-  limit: PatternLimit = ofCondition,
-): Lexeme[] {
+function lex(text: string, from: number, isLast: (token: Lexeme) => boolean): Lexeme[] {
   const tokens: Lexeme[] = [];
   for (let at = from; at < text.length; ) {
     const space = matchAt(SPACE, text, at);
@@ -362,7 +350,7 @@ function lex(
     const token =
       text[at] === '-' && at > from && isWordBefore(text, at)
         ? readHyphen(text, at, tokens)
-        : { ...readToken(text, at, tokens, limit), start: at };
+        : { ...readToken(text, at, tokens), start: at };
     if (isLast(token)) break;
     tokens.push(token);
     at = token.end;
@@ -394,11 +382,8 @@ export interface Cut {
 const NAME = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
 const ARROW = new RegExp(String.raw`(\s*)(?:${NAME}|\(\s*${NAME}(?:\s*,\s*${NAME})*\s*\))\s*=>`, 'uy');
 
-/**
- * Cuts the condition that begins at `from`, behind the `(` of a call, up to its `)`. `limit`
- * takes the place of that of a condition for its patterns, and is asked for each in turn.
- */
-export function cut(text: string, from: number, limit?: PatternLimit): Cut {
+/** Cuts the condition that begins at `from`, behind the `(` of a call, up to its `)`. */
+export function cut(text: string, from: number): Cut {
   let depth = 0;
   let close: number | null = null;
   const closes = ({ type, value, start }: Lexeme) => {
@@ -409,7 +394,7 @@ export function cut(text: string, from: number, limit?: PatternLimit): Cut {
     depth -= 1;
     return close !== null;
   };
-  const tokens = lex(text, from, closes, limit);
+  const tokens = lex(text, from, closes);
   const bad = tokens.find(({ type }) => type === 'error');
   ARROW.lastIndex = from;
   const found = ARROW.exec(text);

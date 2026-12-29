@@ -147,7 +147,7 @@ test('shows where a query is wrong', async ({ page, run }) => {
 });
 
 test('keeps queries in a session', async ({ page, run }, testInfo) => {
-  const query = '$.filter(r => r.level == "error")\n .map(r => ({time: r.ts}))';
+  const query = '$.filter(level == "error")\n .map(r => ({time: r.ts}))';
   const files = [twoThousand()];
   const first = await run({ files });
   await openPage(page, first);
@@ -160,7 +160,7 @@ test('keeps queries in a session', async ({ page, run }, testInfo) => {
   // Written, before the program ends.
   await expect
     .poll(() => JSON.stringify(savedSessions(first).get('work')?.view.places ?? []))
-    .toContain('$.filter(r');
+    .toContain('$.filter(l');
   await first.stop();
 
   const second = await run({ args: ['--session', 'work'] });
