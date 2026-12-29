@@ -748,7 +748,7 @@ describe.each([
     dialog()?.close();
     backend.lose();
     await until(() => toasts() !== '', 'the reason');
-    expect(toasts()).toBe('The connection to bigjson was lost.');
+    expect(toasts()).toBe(common.connectionLost);
   });
 
   // ------------------------------------------------------------- the dialog `Sessions`

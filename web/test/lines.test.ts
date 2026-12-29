@@ -16,6 +16,7 @@ import {
   stateOf,
 } from '../src/lines.ts';
 import type { Outline, ValuePath, ViewRecord } from '../src/protocol/index.ts';
+import { told } from '../src/text.ts';
 import type { Opened } from '../src/windows.ts';
 import { connect } from './connect.ts';
 
@@ -243,7 +244,7 @@ describe('a large record', () => {
   });
 
   it('a text that cannot be read', () => {
-    const error = new RequestError('read_failed', 'The file cannot be read: gone.');
+    const error = new RequestError('read_failed', told('The file cannot be read: gone.'));
     const lines = linesOf(large, { texts: { '[]': { state: 'failed', error } } });
     expect(lines).toMatchObject([{ kind: 'open' }, { kind: 'waiting', reason: error.message }]);
   });
@@ -303,7 +304,7 @@ describe('long texts', () => {
     expect(linesOf(start, { folds, texts: { '[]': whole(all) } })).toMatchObject([{ text: all, rest: 0 }]);
     expect(kinds(linesOf(start, { folds, texts: { '[]': { state: 'pending' } } }))).toBe('value waiting');
     // After a failure it can be asked for again.
-    const error = new RequestError('read_failed', 'gone');
+    const error = new RequestError('read_failed', told('gone'));
     const failed = linesOf(start, { folds, texts: { '[]': { state: 'failed', error } } });
     expect(failed).toMatchObject([{ action: 'more' }, { reason: 'gone' }]);
   });

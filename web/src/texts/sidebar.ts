@@ -7,6 +7,9 @@ import { made, type Text } from '../text.ts';
 /** reader: About {field} */
 export const about = (field: string): Text => made(`About ${field}`);
 
+/** label: All files */
+export const allFiles: Text = /* @__PURE__ */ made(`All files`);
+
 /** label: arr */
 export const badgeArray: Text = /* @__PURE__ */ made(`arr`);
 
@@ -76,11 +79,20 @@ export const countIndexesAndAfter = (after: Text, count: number, size: number): 
 /** hint: The file stays as it is. */
 export const fileStays: Text = /* @__PURE__ */ made(`The file stays as it is.`);
 
+/** reader: Files */
+export const files: Text = /* @__PURE__ */ made(`Files`);
+
 /** warning: {sentence:text} The files stay as they are. */
 export const filesStay = (sentence: Text): Text => made(`${sentence} The files stay as they are.`);
 
 /** action: Find it… */
 export const findIt: Text = /* @__PURE__ */ made(`Find it…`);
+
+/** hint: Only the first {count:plain} entries are shown. */
+export const firstEntries = (count: number): Text => made(`Only the first ${count} entries are shown.`);
+
+/** reader: Folder */
+export const folder: Text = /* @__PURE__ */ made(`Folder`);
 
 /** label: In numbers */
 export const inNumbers: Text = /* @__PURE__ */ made(`In numbers`);
@@ -99,6 +111,9 @@ export const indexesOfFile = (size: number): Text => made(`Its indexes (${format
 
 /** warning: The indexes of {count:number} of them ({size:bytes}) are deleted. */
 export const indexesOfSome = (count: number, size: number): Text => made(`The indexes of ${formatCount(count)} of them (${formatBytes(size)}) are deleted.`);
+
+/** label: JSON files */
+export const jsonFiles: Text = /* @__PURE__ */ made(`JSON files`);
 
 /** hint: {share} look like {kind} */
 export const lookLike = (kind: string, share: string): Text => made(`${share} look like ${kind}`);
@@ -127,6 +142,15 @@ export const notFound: Text = /* @__PURE__ */ made(`not found`);
 /** status: not opened: somebody else made this session */
 export const notOpened: Text = /* @__PURE__ */ made(`not opened: somebody else made this session`);
 
+/** action: Open {count:plain} files */
+export const openCount = (count: number): Text => made(`Open ${count} files`);
+
+/** action: Open file */
+export const openFile: Text = /* @__PURE__ */ made(`Open file`);
+
+/** title: Open files */
+export const openTitle: Text = /* @__PURE__ */ made(`Open files`);
+
 /** hint: The other file stays on the disk as it is. */
 export const otherStays: Text = /* @__PURE__ */ made(`The other file stays on the disk as it is.`);
 
@@ -141,6 +165,9 @@ export const p95: Text = /* @__PURE__ */ made(`p95`);
 
 /** hint: Only a part of the fields is listed. */
 export const partly: Text = /* @__PURE__ */ made(`Only a part of the fields is listed.`);
+
+/** label: Recent */
+export const recent: Text = /* @__PURE__ */ made(`Recent`);
 
 /** status: {count:text} records · {size:bytes} */
 export const recordsAndSize = (count: Text, size: number): Text => made(`${count} records · ${formatBytes(size)}`);
@@ -180,3 +207,6 @@ export const topValues: Text = /* @__PURE__ */ made(`Top values`);
 
 /** label: Types seen */
 export const typesSeen: Text = /* @__PURE__ */ made(`Types seen`);
+
+/** reader: Which files */
+export const whichFiles: Text = /* @__PURE__ */ made(`Which files`);

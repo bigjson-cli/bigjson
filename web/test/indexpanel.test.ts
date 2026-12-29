@@ -532,7 +532,7 @@ describe.each([
     press('Enter', input());
     backend.lose();
     await until(() => notices.length === 5, 'the loss');
-    expect(notices[4]).toBe('The connection to bigjson was lost.');
+    expect(notices[4]).toBe(common.connectionLost);
     expect(drawer().querySelector('button:disabled, input:disabled')).toBeNull();
     expect(session.indexes).not.toBeNull();
   });

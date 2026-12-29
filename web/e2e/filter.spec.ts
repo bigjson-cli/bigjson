@@ -1,8 +1,11 @@
 // Filtering with the real program: typing, the count, the marks, searching, the
 // strip and the history, and what the reviews of the server found.
+
 import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as pending from '../src/texts/pending.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import {
   answered,
   applyTyped,
@@ -49,8 +52,8 @@ const skipElsewhere = () =>
 /** Opens the Open dialog of a loaded page and opens a file from the disk, not from the memory. */
 async function openFromDisk(page: Page, path: string): Promise<void> {
   await page.locator('#empty-open').click();
-  await page.getByRole('combobox', { name: 'Path' }).fill(path);
-  const open = page.getByRole('button', { name: 'Open file', exact: true });
+  await page.getByRole('combobox', { name: pending.path }).fill(path);
+  const open = page.getByRole('button', { name: sidebar.openFile, exact: true });
   await expect(open).toBeEnabled();
   dropFromMemory(path);
   await open.click();

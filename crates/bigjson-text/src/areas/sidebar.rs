@@ -11,6 +11,9 @@ use crate::{Text, format};
 /// reader: About {field}
 pub fn about(field: impl Display) -> Text { Text::made(format!("About {field}")) }
 
+/// label: All files
+pub static ALL_FILES: Text = Text::fixed("All files");
+
 /// label: arr
 pub static BADGE_ARRAY: Text = Text::fixed("arr");
 
@@ -80,11 +83,20 @@ pub fn count_indexes_and_after(after: &Text, count: u64, size: u64) -> Text { le
 /// hint: The file stays as it is.
 pub static FILE_STAYS: Text = Text::fixed("The file stays as it is.");
 
+/// reader: Files
+pub static FILES: Text = Text::fixed("Files");
+
 /// warning: {sentence:text} The files stay as they are.
 pub fn files_stay(sentence: &Text) -> Text { Text::made(format!("{sentence} The files stay as they are.")) }
 
 /// action: Find it…
 pub static FIND_IT: Text = Text::fixed("Find it…");
+
+/// hint: Only the first {count:plain} entries are shown.
+pub fn first_entries(count: u64) -> Text { Text::made(format!("Only the first {count} entries are shown.")) }
+
+/// reader: Folder
+pub static FOLDER: Text = Text::fixed("Folder");
 
 /// label: In numbers
 pub static IN_NUMBERS: Text = Text::fixed("In numbers");
@@ -103,6 +115,9 @@ pub fn indexes_of_file(size: u64) -> Text { let size = format::bytes(size); Text
 
 /// warning: The indexes of {count:number} of them ({size:bytes}) are deleted.
 pub fn indexes_of_some(count: u64, size: u64) -> Text { let count = format::number(count); let size = format::bytes(size); Text::made(format!("The indexes of {count} of them ({size}) are deleted.")) }
+
+/// label: JSON files
+pub static JSON_FILES: Text = Text::fixed("JSON files");
 
 /// hint: {share} look like {kind}
 pub fn look_like(kind: impl Display, share: impl Display) -> Text { Text::made(format!("{share} look like {kind}")) }
@@ -131,6 +146,15 @@ pub static NOT_FOUND: Text = Text::fixed("not found");
 /// status: not opened: somebody else made this session
 pub static NOT_OPENED: Text = Text::fixed("not opened: somebody else made this session");
 
+/// action: Open {count:plain} files
+pub fn open_count(count: u64) -> Text { Text::made(format!("Open {count} files")) }
+
+/// action: Open file
+pub static OPEN_FILE: Text = Text::fixed("Open file");
+
+/// title: Open files
+pub static OPEN_TITLE: Text = Text::fixed("Open files");
+
 /// hint: The other file stays on the disk as it is.
 pub static OTHER_STAYS: Text = Text::fixed("The other file stays on the disk as it is.");
 
@@ -145,6 +169,9 @@ pub static P95: Text = Text::fixed("p95");
 
 /// hint: Only a part of the fields is listed.
 pub static PARTLY: Text = Text::fixed("Only a part of the fields is listed.");
+
+/// label: Recent
+pub static RECENT: Text = Text::fixed("Recent");
 
 /// status: {count:text} records · {size:bytes}
 pub fn records_and_size(count: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("{count} records · {size}")) }
@@ -184,3 +211,6 @@ pub static TOP_VALUES: Text = Text::fixed("Top values");
 
 /// label: Types seen
 pub static TYPES_SEEN: Text = Text::fixed("Types seen");
+
+/// reader: Which files
+pub static WHICH_FILES: Text = Text::fixed("Which files");

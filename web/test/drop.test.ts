@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { RequestError } from '../src/client.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
+import { told } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as dropping from '../src/texts/dropping.ts';
 import { failure, until } from './backend.ts';
@@ -173,7 +174,7 @@ it('a copy', async () => {
   expect(openFiles).toHaveBeenCalledExactlyOnceWith([ORDERS]);
 
   backend.upload = async () => {
-    throw new RequestError('upload', 'The disk is full.');
+    throw new RequestError('upload', told('The disk is full.'));
   };
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
@@ -229,7 +230,7 @@ it('a fault of the page while a copy is made is logged, not shown', async () => 
   const log = silent();
   const { backend, notices } = await watched([]);
   backend.upload = async () => {
-    throw new RequestError('bad_request', SECRET);
+    throw new RequestError('bad_request', told(SECRET));
   };
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
@@ -304,7 +305,7 @@ it('the focus stays in the dialog while a copy is made and when it fails', async
   let fail = () => {};
   backend.upload = () =>
     new Promise((_, reject) => {
-      fail = () => reject(new RequestError('upload', 'The disk is full.'));
+      fail = () => reject(new RequestError('upload', told('The disk is full.')));
     });
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');

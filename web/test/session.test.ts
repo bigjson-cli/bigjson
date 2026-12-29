@@ -18,11 +18,15 @@ import type {
   ValuePath,
 } from '../src/protocol/index.ts';
 import { type ExportSettings, type GoTarget, Session } from '../src/session.ts';
+import { told } from '../src/text.ts';
+import * as recordTexts from '../src/texts/records.ts';
+import * as stageTexts from '../src/texts/stages.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 
 const [events, orders, users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
-const PART_GONE = 'This part of the file is gone.';
+const PART_GONE = recordTexts.partGone;
 
 const clients: Client[] = [];
 beforeEach(() => {
@@ -166,10 +170,10 @@ it('zoom goes through every level', async () => {
   const id = await recordAt(session, 0);
   session.zoomIn(line(id, ['lines'], 'folded'));
   await isOpen(session);
-  expect(labels(session)).toEqual(['orders.json', 'orders', 'record 1', 'lines']);
+  expect(labels(session)).toEqual(['orders.json', 'orders', recordTexts.numbered(1), 'lines']);
   expect(session.place?.path.slice(1)).toEqual([0, 'lines']);
   for (const expected of [
-    ['orders.json', 'orders', 'record 1'],
+    ['orders.json', 'orders', recordTexts.numbered(1)],
     ['orders.json', 'orders'],
     ['orders.json'],
   ]) {
@@ -183,7 +187,7 @@ it('zoom goes through every level', async () => {
 
   const first = await recordAt(session, 0);
   session.zoomIn(line(first));
-  expect(session.notice).toBe('Only an array or an object can be opened on its own.');
+  expect(session.notice).toBe(recordTexts.onlyContainer);
   expect(session.place?.path).toEqual([]);
 });
 
@@ -209,7 +213,7 @@ describe('a container that is gone', () => {
   });
 });
 
-const NOT_READ_YET = 'This part is shown as soon as the file has been read so far.';
+const NOT_READ_YET = recordTexts.notReadYet;
 /** A small document whose list starts after 41% of it. */
 const LATE: SampleFile = {
   ...{ dir: '/', name: 'late.json', kind: 'json', sizeLabel: '' },
@@ -310,7 +314,7 @@ describe('a list that the index has not reached', () => {
     for (let at = 0; at < 4; at++) await step(true);
     await isOpen(session);
     expect(session.place).toMatchObject(isAtTop);
-    expect(notices.at(-1)).toBe('The stages of this list are gone: the file has changed.');
+    expect(notices.at(-1)).toBe(stageTexts.fileChanged);
   });
 
   it('goes to the top when its stage is deleted while it waits', async () => {
@@ -358,7 +362,7 @@ describe('a list that the index has not reached', () => {
 });
 
 describe('a list whose stages a message had no room for', () => {
-  const STAGE_GONE = 'The stage that was shown here was deleted in another tab';
+  const STAGE_GONE = stageTexts.shownGone;
   const FIRST = { id: 1, text: 'total > 1' };
   const SECOND = { id: 2, text: 'total > 4' };
   const isAtTop = { stage: null, anchor: null, fraction: 0, filter: null, windows: expect.anything() };
@@ -1159,7 +1163,7 @@ describe('copying', () => {
     const state = clipboard();
     await session.copyValue(first, [], 'json');
     expect(state.text).toBe(inFile);
-    expect(session.notice).toBe('Copied');
+    expect(session.notice).toBe(statusBar.copied);
     await session.copyValue(first, ['s'], 'json');
     expect(state.text).toBe('"a\\"b"');
     expect(backend.requests('record.get')).toMatchObject([{ full: true }, { full: true, path: ['s'] }]);
@@ -1194,7 +1198,7 @@ describe('copying', () => {
     backend.release();
     await again;
     expect(older).toEqual({ text: 'a"b', calls: ['writeText'] });
-    expect(session.notice).toBe('Copied');
+    expect(session.notice).toBe(statusBar.copied);
   });
 
   it('copying can fail', async () => {
@@ -1209,7 +1213,7 @@ describe('copying', () => {
     await session.copyText('x');
     vi.stubGlobal('navigator', {}); // a page that is not on localhost has no clipboard
     await session.copyText('x');
-    const byBrowser = 'The browser did not allow copying';
+    const byBrowser = recordTexts.copyRefused;
     expect(notices).toEqual([refused, byBrowser, byBrowser, byBrowser]);
   });
 
@@ -1224,14 +1228,14 @@ describe('copying', () => {
     await copied;
     expect(state.text).toBe('a == 1');
     const tooLong = 'This chain is too long for one filter';
-    const byBrowser = 'The browser did not allow copying';
+    const byBrowser = recordTexts.copyRefused;
     for (const takesPromise of [true, false]) {
       clipboard({ takesPromise });
-      await session.copyText(Promise.reject(new RequestError('filter', tooLong)));
+      await session.copyText(Promise.reject(new RequestError('filter', told(tooLong))));
       clipboard({ takesPromise, refuses: true });
       await session.copyText(Promise.resolve('x'));
     }
-    expect(notices).toEqual(['Copied', tooLong, byBrowser, tooLong, byBrowser]);
+    expect(notices).toEqual([statusBar.copied, tooLong, byBrowser, tooLong, byBrowser]);
   });
 });
 

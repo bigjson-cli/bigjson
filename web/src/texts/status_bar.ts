@@ -4,6 +4,9 @@
 import { formatCount, formatPercent, formatSeconds, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
+/** notification: Copied */
+export const copied: Text = /* @__PURE__ */ made(`Copied`);
+
 /** status: counted in {elapsed:seconds} */
 export const countedIn = (elapsed: number): Text => made(`counted in ${formatSeconds(elapsed)}`);
 
@@ -78,6 +81,9 @@ export const recordAt = (number: number, share: number): Text => made(`record ${
 
 /** status: {count:record} */
 export const records = (count: number): Text => made(`${plural(count, 'record', 'records')}`);
+
+/** notification: Session {name} was opened in another tab */
+export const sessionElsewhere = (name: string): Text => made(`Session ${name} was opened in another tab`);
 
 /** status: counting stopped at {share:percent0} */
 export const stoppedAt = (share: number): Text => made(`counting stopped at ${formatPercent(share, 0)}`);

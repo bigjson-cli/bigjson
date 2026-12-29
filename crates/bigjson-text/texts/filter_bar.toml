@@ -266,3 +266,19 @@ text = "Editing "
 kind = "status"
 where = "behind the name of the stage that is edited"
 text = " · Enter changes it, Esc leaves it"
+
+[not_applied_lost]
+kind = "error"
+text = "The filter was not applied: the connection to bigjson was lost."
+
+[not_removed_lost]
+kind = "error"
+text = "The filter was not removed: the connection to bigjson was lost."
+
+[not_applied_reopened]
+kind = "error"
+text = "The filter was not applied, because the records were opened again. Press Enter to apply it."
+
+[not_removed_reopened]
+kind = "error"
+text = "The filter was not removed, because the records were opened again. Press Enter to remove it."

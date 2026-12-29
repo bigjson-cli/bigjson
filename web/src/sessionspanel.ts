@@ -48,7 +48,7 @@ export const STATES: Record<SessionState, Text | ''> = {
 };
 
 const asError = (error: unknown): RequestError =>
-  error instanceof RequestError ? error : new RequestError('internal', String(error));
+  error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
 
 // ------------------------------------------------------------------- switching
 

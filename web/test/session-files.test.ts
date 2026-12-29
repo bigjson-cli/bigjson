@@ -161,7 +161,10 @@ describe.each([
     await until(() => primary().disabled === false, 'the selection');
     // Only one can be picked.
     type(pathOf(events));
-    await until(() => primary().textContent === 'Open file' && primary().disabled === false, 'the other one');
+    await until(
+      () => primary().textContent === texts.openFile && primary().disabled === false,
+      'the other one',
+    );
     expect(dialog()?.querySelectorAll('[aria-selected="true"]')).toHaveLength(1);
     primary().click();
     await until(() => dialog() === undefined, 'the dialog to close');
@@ -240,7 +243,7 @@ describe.each([
     await until(() => primary().disabled === false, 'the selection');
     primary().click();
     await until(() => (dialog()?.textContent ?? '').includes(texts.stillOpening), 'the reason');
-    expect([backend.count('session.mend'), title()]).toEqual([1, 'Open files']);
+    expect([backend.count('session.mend'), title()]).toEqual([1, texts.openTitle]);
   });
 
   it('a double press on a session of the empty screen opens it once', async () => {
