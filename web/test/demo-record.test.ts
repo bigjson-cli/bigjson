@@ -4,6 +4,7 @@ import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { utf8Length } from '../src/demo/text.ts';
 import type { Outline, RecordGet, RecordGetAnswer, ViewRecord } from '../src/protocol/index.ts';
+import * as files from '../src/texts/files.ts';
 import { connect, type TestTab } from './connect.ts';
 
 const KIB = 1024;
@@ -116,8 +117,7 @@ it('a copy has a limit', async () => {
   const answer = await get(2, { full: true });
   expect(textOf(answer)?.trimEnd()).toBe(RECORDS[2]?.text);
   const refused = await get(4, { full: true }).catch((error) => error);
-  expect(refused).toMatchObject({ code: 'too_large' });
-  expect(refused.message).toMatch(/17 MiB.*16 MiB/);
+  expect(refused).toMatchObject({ code: 'too_large', message: files.tooLarge(17 * MIB + 2, 16 * MIB) });
 });
 
 it('cancel stops a record', async () => {

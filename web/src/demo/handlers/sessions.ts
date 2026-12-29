@@ -1,3 +1,4 @@
+import * as terminal from '../../texts/terminal.ts';
 import { type Call, type Handlers, Refusal } from '../handler.ts';
 
 /** Tells every tab about the files and the open session, after the answer. */
@@ -15,7 +16,10 @@ export default {
 
   'session.open': ({ session, force = false }, call) => {
     const { sessions } = call.server;
-    if (session === undefined) throw new Refusal('bad_request', 'missing field `session`');
+    if (session === undefined) {
+      // not a text: the words of the library with which the program reads a message
+      throw new Refusal('bad_request', terminal.messageUnreadable('missing field `session`'));
+    }
     if (sessions.open(session, force, call.tab)) tellAll(call);
     return { session: sessions.opened };
   },
