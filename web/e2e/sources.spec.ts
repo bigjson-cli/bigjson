@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
+import * as layout from '../src/texts/layout.ts';
 import { expect, openPage, record, screen, test } from './page.ts';
 
 /** Writes files with one line each, which holds the name. */
@@ -114,7 +115,7 @@ test('files of a folder are closed and joined by others', async ({ page, run }, 
   await page.locator('#files .file .close').nth(4).focus();
   await page.keyboard.press('Enter');
   await expect(names(page)).toHaveCount(99);
-  const search = page.getByRole('searchbox', { name: 'Find a file' });
+  const search = page.getByRole('searchbox', { name: layout.findFile });
   await search.fill('F7');
   await expect(names(page).filter({ visible: true })).toHaveCount(10);
   await search.fill('f77');

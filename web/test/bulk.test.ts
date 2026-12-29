@@ -17,6 +17,7 @@ import { labelOf } from '../src/stages.ts';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as queries from '../src/texts/queries.ts';
 import * as saving from '../src/texts/saving.ts';
@@ -138,7 +139,7 @@ async function exporting(options: Options = {}) {
 it('the button waits for a match', async () => {
   const { session, dialogs, dialog, count, click } = await exporting({ isCounting: true });
   const isOff = () => ($('bulk-edit') as HTMLButtonElement).disabled;
-  expect($('bulk-edit').textContent).toBe('Export…');
+  expect($('bulk-edit').textContent).toBe(layout.exportButton);
   expect([isOff(), dialogs().length]).toEqual([false, 1]);
   expect(dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
   await click(common.cancel);

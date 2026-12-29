@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import { expect, query as filter, filterBy, matches, openPage, test, zoomIntoOrders } from './page.ts';
 import { generate, runExport } from './program.ts';
@@ -97,7 +98,7 @@ function writeEvents(testInfo: TestInfo): string {
 
 // ------------------------------------------------------------------------------------------ the page
 
-const tree = (page: Page): Locator => page.getByRole('tree', { name: 'Stages' });
+const tree = (page: Page): Locator => page.getByRole('tree', { name: layout.stages });
 /** The row of the stage on the screen. */
 const current = (page: Page): Locator => tree(page).locator('[role="treeitem"][aria-current="true"]');
 const shown = (page: Page): Locator => current(page).locator('.label');
@@ -112,7 +113,7 @@ async function countOfStage(page: Page): Promise<number> {
 /** Makes a filter the next stage, and waits until that is on the screen. */
 async function narrow(page: Page, text: string): Promise<number> {
   await filter(page).fill(text);
-  await page.getByRole('button', { name: 'Next stage' }).click();
+  await page.getByRole('button', { name: layout.nextStage }).click();
   await expect(shown(page)).toHaveText(text);
   await expect(filter(page)).toHaveValue('');
   return countOfStage(page);
@@ -168,7 +169,7 @@ const format = (page: Page): Locator => dialog(page).getByRole('combobox', { nam
 const below = (page: Page): Locator => dialog(page).locator('.preview-status');
 
 async function openExport(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('button', { name: layout.exportButton }).click();
   await expect(dialog(page)).toBeVisible();
 }
 
@@ -355,7 +356,7 @@ test('a query goes from stage to stage', async ({ page, run }, testInfo) => {
   const pay = await check('pay', [{ filter: ERRORS }, { filter: PAY }], true);
 
   await page
-    .getByRole('navigation', { name: 'Stages' })
+    .getByRole('navigation', { name: layout.stages })
     .getByRole('button', { name: /^level == "error"/ })
     .click();
   await expect(shown(page)).toHaveText(ERRORS.text);

@@ -14,6 +14,7 @@ import {
 import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as stageTexts from '../src/texts/stages.ts';
@@ -40,7 +41,7 @@ import { generate, large, type Program, type StartOptions } from './program.ts';
 const events = () => generate('events.jsonl', { records: 2_000 });
 const IN_SESSION = ['--session', 'work'];
 
-const tree = (page: Page) => page.getByRole('tree', { name: 'Stages' });
+const tree = (page: Page) => page.getByRole('tree', { name: layout.stages });
 const stages = (page: Page) => tree(page).getByRole('treeitem');
 /** A row of the tree, by its whole label. The top is `All records`. */
 const stage = (page: Page, label: string): Locator =>
@@ -49,11 +50,11 @@ const stage = (page: Page, label: string): Locator =>
 const shown = (page: Page) => tree(page).locator('[aria-current="true"] .label');
 const labels = (page: Page) => stages(page).locator('.label').allTextContents();
 
-const chain = (page: Page) => page.getByRole('navigation', { name: 'Stages' });
+const chain = (page: Page) => page.getByRole('navigation', { name: layout.stages });
 /** The labels of the chain, without their counts. */
 const way = (page: Page) => chain(page).locator('.chain-part .label').allTextContents();
 
-const nextStage = (page: Page) => page.getByRole('button', { name: 'Next stage' });
+const nextStage = (page: Page) => page.getByRole('button', { name: layout.nextStage });
 const toast = (page: Page, text: string | RegExp) => page.locator('.toast').filter({ hasText: text });
 
 /** The number of records that the tree says, once it is known. */
@@ -711,7 +712,7 @@ test('exports the stage', async ({ page, run }, testInfo) => {
   const lines = readFileSync(events(), 'utf8').split('\n').filter(Boolean);
   const exported = async (name: string, filter?: string) => {
     if (filter) await filterBy(page, filter);
-    await page.getByRole('button', { name: 'Export…' }).click();
+    await page.getByRole('button', { name: layout.exportButton }).click();
     const own = dialog(page, exportTexts.titleMatching);
     await expect(own.locator('.stage-line')).toHaveText(
       `In All records › ${stageTexts.restOf('level == "info"')} › latency_ms > 100 or $valid == false`,
@@ -808,7 +809,7 @@ test('names and filters are text', async ({ page, run }, testInfo) => {
   await query(page).press('Escape');
   await choose(page, stage(page, named), 'The rest');
   await expect(chain(page).locator('.chain-part').last()).toContainText(stageTexts.restOf(named));
-  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('button', { name: layout.exportButton }).click();
   await expect(page.locator('.stage-line')).toContainText(named);
   await page.keyboard.press('Escape');
 

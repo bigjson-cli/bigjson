@@ -11,6 +11,7 @@ import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry } from '../src/indexpanel.ts';
 import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -448,7 +449,7 @@ describe.each([
     expect(big()).toBe('None of the files of this session could be opened');
     await session.openSession(null);
     await settle();
-    expect(big()).toBe('Drop JSON or JSONL files here');
+    expect(big()).toBe(layout.dropHere);
   });
 
   it('the empty screen goes on', async () => {

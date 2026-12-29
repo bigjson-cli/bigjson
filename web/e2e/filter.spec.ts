@@ -4,6 +4,7 @@
 import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import {
@@ -319,7 +320,7 @@ test('keeps the history', async ({ page, run }) => {
   await matches(page);
   await filterBy(page, 'status >= 500');
   await matches(page);
-  const list = page.getByRole('dialog', { name: 'Recent filters' });
+  const list = page.getByRole('dialog', { name: filterBar.recentFilters });
   const entries = list.locator('button.item .text');
   await page.locator('#filter-history').click();
   await expect(entries).toHaveText(['status >= 500', 'level == "error"', 'Clear history']);
@@ -505,7 +506,7 @@ for (const before of ['', 'level == "warn"']) {
     expect(await screen(page)).toEqual(shown);
     expect((await count(page).textContent()) ?? '').toBe(counted);
     await page.locator('#filter-history').click();
-    const entries = page.getByRole('dialog', { name: 'Recent filters' }).locator('button.item .text');
+    const entries = page.getByRole('dialog', { name: filterBar.recentFilters }).locator('button.item .text');
     await expect(entries).toHaveText(before ? [before, 'Clear history'] : []);
   });
 }

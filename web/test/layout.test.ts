@@ -26,6 +26,7 @@ import { mountStatusBar } from '../src/statusbar.ts';
 import { mountStorage } from '../src/storagepanel.ts';
 import { data } from '../src/text.ts';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import { mountTopbar } from '../src/topbar.ts';
 
@@ -124,7 +125,10 @@ describe('the layout', () => {
 
   it('the button for the export waits', () => {
     buildLayout(document.body);
-    expect(document.getElementById('bulk-edit')).toMatchObject({ textContent: 'Export…', disabled: true });
+    expect(document.getElementById('bulk-edit')).toMatchObject({
+      textContent: layout.exportButton,
+      disabled: true,
+    });
     for (const id of ['st-filter', 'filter-error', 'count-progress', 'filter-clear']) {
       expect(document.getElementById(id), id).toMatchObject({ hidden: true });
     }
@@ -148,11 +152,11 @@ describe('the layout', () => {
     buildLayout(document.body);
     const at = (id: string) => document.getElementById(id) as HTMLElement;
     for (const id of ['stage-chain', 'stages-panel']) expect(at(id), id).toMatchObject({ hidden: true });
-    expect(at('next-stage')).toMatchObject({ textContent: 'Next stage', disabled: true, type: 'button' });
+    expect(at('next-stage')).toMatchObject({ textContent: layout.nextStage, disabled: true, type: 'button' });
     expect(at('next-stage').nextElementSibling?.id).toBe('bulk-edit');
     expect(at('next-stage').previousElementSibling?.id).toBe('query-box');
     const chain = at('stage-chain');
-    expect([chain.tagName, chain.getAttribute('aria-label')]).toEqual(['NAV', 'Stages']);
+    expect([chain.tagName, chain.getAttribute('aria-label')]).toEqual(['NAV', layout.stages]);
     expect(chain.parentElement?.className).toBe('filterbar');
     expect(chain.nextElementSibling?.className).toBe('filter-row');
     expect(at('stages-panel').nextElementSibling?.classList.contains('fields-head')).toBe(true);
