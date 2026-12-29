@@ -4,10 +4,10 @@ Plan: [one filter syntax](2026-12-29-bigjson-one-filter-syntax.md), sections 2.2
 
 ## Tasks
 
-- [ ] 1. The seam: arithmetic (needed by `sum` and by conditions in a query), cut, read, test.
-- [ ] 2. `$record`, `$index`, `$name`, `.[…]`, `sum number text json`, steps behind `json(…)`, objects in `any all count sum`.
-- [ ] 3. `passes.ts`, `fieldindexes.ts`, `overlay.ts`, `stages.ts`: each new form, with a test.
-- [ ] 4. Completion (D 2.7).
+- [x] 1. The seam: arithmetic (needed by `sum` and by conditions in a query), cut, read, test.
+- [x] 2. `$record`, `$index`, `$name`, `.[…]`, `sum number text json`, steps behind `json(…)`, objects in `any all count sum`.
+- [x] 3. `passes.ts`, `fieldindexes.ts`, `overlay.ts`, `stages.ts`: each new form, with a test.
+- [x] 4. Completion (D 2.7).
 - [ ] 5. The new messages of package r1, when pushed; the cases of package ref, when they arrive.
 
 ## Decisions

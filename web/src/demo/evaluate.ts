@@ -56,7 +56,7 @@ export function compile(text: string): Condition {
   const run = build(tree, highlights);
   const isOrdered = has(tree, needsOrder);
   const unread = {
-    broken: buildUnread(tree, (node) => node.type === 'path'),
+    broken: buildUnread(tree, isPathOfRecord),
     large: buildUnread(tree, isUnknownOfLarge),
   };
   return {
@@ -70,26 +70,30 @@ export function compile(text: string): Condition {
   };
 }
 
-/** The JSON of a value that many looks share. It is read, and counted, once. */
+/**
+ * The JSON of a value that several looks share. It is parsed, and counted, once: again only
+ * when a later condition needs the order of names.
+ */
 export class Kept {
-  readonly #json: string;
-  #read: { value: unknown; isOrdered: boolean } | undefined;
+  readonly json: string;
+  #parsed: { value: unknown } | undefined;
+  #isOrdered = false;
 
   constructor(json: string) {
-    this.#json = json;
+    this.json = json;
   }
 
-  /** `isOrdered`: the order of the names matters. */
-  value(isOrdered: boolean, budget: Spend): unknown {
-    if (!this.#read) {
-      budget.read(this.#json.length);
-      this.#read = { value: JSON.parse(this.#json) as unknown, isOrdered: false };
+  read(isOrdered: boolean, budget: Spend): unknown {
+    if (!this.#parsed) {
+      budget.read(this.json.length);
+      this.#parsed = { value: parseValue(this.json, isOrdered) };
+      this.#isOrdered = isOrdered;
+    } else if (isOrdered && !this.#isOrdered) {
+      budget.read(this.json.length);
+      noteOrder(this.#parsed.value, this.json);
+      this.#isOrdered = true;
     }
-    if (isOrdered && !this.#read.isOrdered) {
-      noteOrder(this.#read.value, this.#json);
-      this.#read.isOrdered = true;
-    }
-    return this.#read.value;
+    return this.#parsed.value;
   }
 }
 
@@ -99,7 +103,7 @@ export interface Look {
   value: string | Kept | undefined;
   /** Whether a text alone looks at this text, or searches the value as an item of `any`. */
   search: 'record' | 'item';
-  /** The record of the file. It is a valid one. */
+  /** The record of the file. It is a valid one. `value`: its JSON, so that it is parsed once. */
   record: Pick<Tested, 'line' | 'bytes' | 'raw' | 'key'> & { value?: Kept };
   /** In a method: the position in the list. */
   index?: number;
@@ -113,28 +117,11 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
   const run = build(tree, []);
   const isOrdered = has(tree, needsOrder);
   return (look) => {
-    /** What the budget has thrown, which is no result of the condition. */
-    let stopped: { error: unknown } | undefined;
-    const counted = (count: () => void) => {
-      try {
-        count();
-      } catch (error) {
-        stopped = { error };
-        throw error;
-      }
-    };
-    const { budget: given = FREE } = look;
-    const budget: Spend = {
-      spend: (steps) => counted(() => given.spend(steps)),
-      read: (bytes) => counted(() => given.read(bytes)),
-      make: (bytes) => counted(() => given.make(bytes)),
-    };
-    const read = (json: string | Kept | undefined): unknown => {
-      if (json === undefined) return undefined;
-      if (json instanceof Kept) return json.value(isOrdered, budget);
-      budget.read(json.length);
-      return parseValue(json, isOrdered);
-    };
+    const { budget = FREE } = look;
+    const read = (json: string | Kept | undefined): unknown =>
+      json === undefined
+        ? undefined
+        : (typeof json === 'string' ? new Kept(json) : json).read(isOrdered, budget);
     const names = new Map<string, unknown>();
     let whole: { value: unknown } | undefined;
     const record: Tested = {
@@ -158,12 +145,9 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
         },
         budget,
       };
-      const result = isTruthy(run(context));
-      if (stopped) throw stopped.error;
-      return result;
+      return isTruthy(run(context));
     } catch (error) {
-      if (stopped) throw stopped.error;
-      // What cannot be worked out is false.
+      // What cannot be worked out is false. A limit of the budget is another error.
       if (error instanceof RangeError) return false;
       throw error;
     }
@@ -196,7 +180,8 @@ const needsOrder = (node: Node) =>
 
 /** A name that could be moved: digits alone, also written with escapes. */
 const MOVABLE = /"(?:0|[1-9]\d*)"\s*:|\\u003\d/;
-const PIECE = /"(?:[^"\\]|\\.)*"|[{}[\],]|[^\s{}[\]:,"]+/g;
+// A text is matched in runs: one choice for each character would pile up on a long one.
+const PIECE = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\],]|[^\s{}[\]:,"]+/g;
 
 /** Notes the order of the names of each object of `value`, which `text` is the JSON of. */
 function noteOrder(value: unknown, text: string): void {
@@ -550,17 +535,16 @@ function toText(value: unknown, budget: Spend): unknown {
   return text;
 }
 
-const jsonIn =
-  (isOrdered: boolean) =>
-  (value: unknown, budget: Spend): unknown => {
-    if (typeof value !== 'string') return undefined;
-    budget.read(value.length);
-    try {
-      return parseValue(value, isOrdered);
-    } catch {
-      return undefined;
-    }
-  };
+function parsedJson(value: unknown, budget: Spend): unknown {
+  if (typeof value !== 'string') return undefined;
+  budget.read(value.length);
+  try {
+    // Whoever uses it may count positions, so the order of its names is noted.
+    return parseValue(value, true);
+  } catch {
+    return undefined;
+  }
+}
 
 const changeText =
   (change: (text: string) => string) =>
@@ -707,7 +691,7 @@ function buildNode(node: Node, marks: Highlight[]): Run {
       };
     }
     case 'call': {
-      if (node.name === 'json') return each(operand(node.args[0] as Node), jsonIn(has(node, needsOrder)));
+      if (node.name === 'json') return each(operand(node.args[0] as Node), parsedJson);
       // The first argument of these is a value; the second of `any`, `all` and `count` is a test.
       const isTest = (at: number) => at === 1 && ['any', 'all', 'count'].includes(node.name);
       const [first, second] = node.args.map((arg, at) => (isTest(at) ? inside(arg) : operand(arg)));
@@ -773,9 +757,13 @@ function buildNode(node: Node, marks: Highlight[]): Run {
 // A broken record has no fields, so a test that reads one says nothing about it,
 // not even `missing`. It is `null`, and stays so through `not`.
 
+/** The steps behind `json(…)` read nothing of the record: what stands in its argument does. */
+const isPathOfRecord = (node: Node) =>
+  node.type === 'path' && !(typeof node.base === 'object' && 'json' in node.base);
+
 /** A record that is too large has only its place, its size and its name. */
 const isUnknownOfLarge = (node: Node) =>
-  node.type === 'path' ||
+  isPathOfRecord(node) ||
   node.type === 'search' ||
   (node.type === 'meta' && (node.name === 'raw' || node.name === 'valid'));
 
