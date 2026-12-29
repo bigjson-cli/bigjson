@@ -963,6 +963,8 @@ fn to_text<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
             return value.read::<O>(watch);
         }
         Val::Missing | Val::Moment(_) => return Val::Missing,
+        // One in the condition that is too large for a double. A calculation has none.
+        Val::Number(number) if !number.as_double().is_finite() => return Val::Missing,
         Val::Number(number) => number.to_json(),
         Val::Boolean(value) => value.to_string(),
         Val::Null => ValueKind::Null.name().to_owned(),
@@ -1120,6 +1122,10 @@ mod tests {
                 // Too large as a text, but not as a number.
                 ("type(number(s[4])) == \"missing\"", true),
                 ("number(n) == n and number(n) is integer", true),
+                (
+                    "type(text(1e400)) == \"missing\" and text(n) == \"1e400\"",
+                    true,
+                ),
                 // As it is written, also through both.
                 (
                     "text(number(w)) == \"10e-1\" and text(number(s[0])) == \"12.5\"",

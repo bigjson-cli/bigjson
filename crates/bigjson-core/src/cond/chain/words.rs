@@ -185,6 +185,9 @@ fn test(literal: &BoxedStrategy<String>) -> BoxedStrategy<String> {
         0..3_u8,
     );
     let on_field = prop_oneof![
+        // A record without the literal is skipped.
+        4 => (owned(&PATHS), literal.clone())
+            .prop_map(|(path, literal)| format!("{path} == {literal}")),
         12 => (value.clone(), comparison(), literal.clone())
             .prop_map(|(value, operator, literal)| format!("{value} {operator} {literal}")),
         2 => (literal.clone(), comparison(), value.clone())
