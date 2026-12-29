@@ -7,7 +7,7 @@ use memchr::memmem::Finder;
 
 use super::MetaField;
 use super::lexer::Comparison;
-use super::tree::{Literal, TextTest, Tree};
+use super::tree::{Literal, Origin, TextTest, Tree};
 
 /// The most texts of which one must stand in the record. It has to be looked
 /// through for each of them, so with many of them a test costs no more.
@@ -86,7 +86,8 @@ fn groups(tree: &Tree) -> Vec<Vec<&str>> {
 fn is_in_the_record(operand: &Tree) -> bool {
     match operand {
         Tree::Group(inner) => inner.is_value() && is_in_the_record(inner),
-        Tree::Path(_) | Tree::Meta(MetaField::Raw) => true,
+        // What `json` makes of a text need not stand in the record as it is.
+        Tree::Path(Origin::Item | Origin::Record, _) | Tree::Meta(MetaField::Raw) => true,
         _ => false,
     }
 }

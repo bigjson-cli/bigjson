@@ -16,7 +16,7 @@ use super::outside::Outside;
 use super::value::Val;
 use super::watch::Watch;
 use crate::kind::ValueKind;
-use crate::path::FieldStep;
+use crate::path::{FieldStep, PathStep};
 
 /// How many values are held of the one side while the other side is gone
 /// through, so that the other side need not be read again for each of them. This
@@ -35,6 +35,8 @@ pub(super) enum Values<'a> {
     /// A fan, with a function applied to each value.
     Changed(Box<Values<'a>>, Change<'a>),
     Calculated(Calculation<'a>),
+    /// Steps into each value of a fan. All that they lead to is one fan.
+    Inside(Box<Values<'a>>, &'a [FieldStep]),
 }
 
 /// A function of one value. It gets the watch because it can scan a text.
@@ -50,6 +52,14 @@ impl<'a> Values<'a> {
         }
     }
 
+    /// What steps into each value lead to.
+    pub(super) fn walk<O: Outside>(self, steps: &'a [FieldStep], watch: &'a Watch<'a>) -> Self {
+        match self {
+            Self::One(value) => walk::<O>(value, steps, watch),
+            fan => Self::Inside(Box::new(fan), steps),
+        }
+    }
+
     /// The values one after the other. They may end early when the signal is set.
     pub(super) fn iter<O: Outside>(&self, watch: &'a Watch<'a>) -> Iter<'_, Val<'a>> {
         match self {
@@ -61,13 +71,23 @@ impl<'a> Values<'a> {
             Self::Calculated(calculation) => {
                 Box::new(Results::<O>::new(calculation, HELD, watch).map(calculated))
             }
+            Self::Inside(fan, steps) => {
+                let steps = *steps;
+                let inside = move |value| -> Iter<'a, Val<'a>> {
+                    match follow::<O>(value, steps, watch) {
+                        (value, None) => Box::new(iter::once(value)),
+                        (array, Some(rest)) => Box::new(Walk::<O>::new(&array, rest, watch)),
+                    }
+                };
+                Box::new(fan.iter::<O>(watch).flat_map(inside))
+            }
         }
     }
 
     pub(super) fn some<O: Outside>(
         &self,
         watch: &'a Watch<'a>,
-        test: impl Fn(&Val<'a>) -> bool,
+        mut test: impl FnMut(&Val<'a>) -> bool,
     ) -> bool {
         match self {
             Self::One(value) => test(value),
@@ -169,6 +189,18 @@ pub(super) fn inside<'a, O: Outside>(
     follow::<O>(value, steps, watch).0
 }
 
+/// The same for steps that a picker takes.
+pub(super) fn follow_picked<'a, O: Outside>(
+    value: Val<'a>,
+    steps: &[PathStep],
+    watch: &'a Watch<'a>,
+) -> Val<'a> {
+    steps.iter().fold(value, |value, step| match step {
+        PathStep::Key(name) => member::<O>(&value, name, watch),
+        PathStep::Position(at) => item::<O>(&value, usize::try_from(*at).ok(), watch),
+    })
+}
+
 /// Follows steps up to the first `[*]` on an array. The steps after it are given
 /// back with the array.
 fn follow<'a, 's, O: Outside>(
@@ -179,7 +211,7 @@ fn follow<'a, 's, O: Outside>(
     while let Some((step, rest)) = steps.split_first() {
         steps = rest;
         value = match step {
-            FieldStep::Each if matches!(value, Val::Json(ValueKind::Array, _)) => {
+            FieldStep::Each if value.kind() == Some(ValueKind::Array) => {
                 return (value, Some(rest));
             }
             FieldStep::Each => nothing(&value),
@@ -242,32 +274,42 @@ fn nothing<'a>(value: &Val<'a>) -> Val<'a> {
 }
 
 fn step_into<'a, O: Outside>(value: &Val<'a>, step: &FieldStep, watch: &'a Watch<'a>) -> Val<'a> {
-    let found = match (step, value) {
-        (FieldStep::Key(name), Val::Json(ValueKind::Object, json)) => {
-            let is_named = |key: &[u8]| {
-                // Most names have no escape, so they need not be decoded.
-                let inner = &key[1..key.len() - 1];
-                inner == name.as_bytes() && !inner.contains(&b'\\')
-                    || inner.contains(&b'\\') && O::decode(key) == *name
-            };
-            O::children(json, watch)
-                .filter(|child| child.key.is_some_and(|key| is_named(&json[key.range()])))
-                .last()
-                .map(|child| Val::Json(child.value.kind, &json[child.value.span.range()]))
-        }
-        (FieldStep::Position(at), array) => {
+    match step {
+        FieldStep::Key(name) => member::<O>(value, name, watch),
+        FieldStep::Position(at) => {
             let from_start = match usize::try_from(*at) {
                 Ok(at) => Some(at),
                 // From the end. The items are counted, not kept.
-                Err(_) => array.items::<O>(watch).and_then(|items| {
+                Err(_) => value.items::<O>(watch).and_then(|items| {
                     let from_end = usize::try_from(at.unsigned_abs()).ok()?;
                     items.count().checked_sub(from_end)
                 }),
             };
-            from_start.and_then(|at| array.items::<O>(watch)?.nth(at))
+            item::<O>(value, from_start, watch)
         }
-        _ => None,
+        FieldStep::Each => nothing(value),
+    }
+}
+
+fn member<'a, O: Outside>(value: &Val<'a>, name: &str, watch: &'a Watch<'a>) -> Val<'a> {
+    let Some((ValueKind::Object, json)) = value.json() else {
+        return nothing(value);
     };
+    let is_named = |key: &[u8]| {
+        // Most names have no escape, so they need not be decoded.
+        let inner = &key[1..key.len() - 1];
+        inner == name.as_bytes() && !inner.contains(&b'\\')
+            || inner.contains(&b'\\') && O::decode(key) == *name
+    };
+    O::children(json, watch)
+        .filter(|child| child.key.is_some_and(|key| is_named(&json[key.range()])))
+        .last()
+        .map_or(Val::Missing, |child| value.part(child.value))
+}
+
+/// The item at a position from the start.
+fn item<'a, O: Outside>(value: &Val<'a>, at: Option<usize>, watch: &'a Watch<'a>) -> Val<'a> {
+    let found = at.and_then(|at| value.items::<O>(watch)?.nth(at));
     found.unwrap_or_else(|| nothing(value))
 }
 
