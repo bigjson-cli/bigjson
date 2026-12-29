@@ -49,12 +49,13 @@ test("it ends when each package shows this version", async (t) => {
 	const { code, said, asked } = await wait(
 		t,
 		(name, times) => {
-			if (name === "@bigjson/linux-x64" && times < 4) {
+			if (name === "@bigjson/linux-x64" && times < 5) {
 				// Not there, only the old one, and a registry that is not well.
 				return [
 					[404, "{}"],
 					[200, { versions: { "1.2.2": {} } }],
-					[500, "no JSON"],
+					[200, "no JSON"],
+					[500, shown[1]],
 				][times - 1];
 			}
 			return shown;
@@ -62,7 +63,7 @@ test("it ends when each package shows this version", async (t) => {
 		20,
 	);
 	assert.equal(code, 0, said);
-	assert.equal(asked.get("@bigjson/linux-x64"), 4);
+	assert.equal(asked.get("@bigjson/linux-x64"), 5);
 	assert.deepEqual([...asked.keys()].sort(), platformPackages().sort());
 	// Whoever was seen is not asked for again.
 	assert.equal(asked.get("@bigjson/win32-x64"), 1);
