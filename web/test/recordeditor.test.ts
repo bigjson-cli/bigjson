@@ -31,6 +31,7 @@ afterEach(() => {
 
 const FIRST = '{"level":"error","n":12,"user":{"id":7},"tags":["a",1]}';
 const TEXTS = [FIRST, ...Array.from({ length: 99 }, (_, n) => `{"n":${n},"level":"info"}`)];
+const NEW = '{\n  \n}';
 
 /** A document that is an object with these members. The records of `fileOf` are padded with spaces. */
 const documentOf = (members: Record<string, string>): SampleFile => ({
@@ -382,6 +383,78 @@ describe('hostile and unusual texts', () => {
     const page = await show([deep]);
     await page.openOn(0);
     expect(page.area().value).toBe(deep);
+  });
+});
+
+describe('a record is inserted', () => {
+  it('below, with the new record as the current line', async () => {
+    const page = await show();
+    const id = page.id(0);
+    page.editing.insertBelow(page.line(0));
+    await settle();
+    expect(page.area().value).toBe(NEW);
+    expect(page.area().selectionStart).toBe(4);
+    expect(document.activeElement).toBe(page.area());
+    expect(page.box()?.textContent).toContain('new');
+    expect(page.apply().disabled).toBe(false);
+    // The record stays, and the new one stands below it.
+    expect(page.textOf(0)).toContain('"level":"error"');
+    expect(page.rows()[1]?.contains(page.box())).toBe(true);
+    await page.type('{"added": 1}');
+    await page.press('Apply');
+    expect(page.changes()).toEqual([{ kind: 'insert', container: [], after: id, text: '{"added":1}' }]);
+    expect(page.current()).toContain('added');
+    expect(page.textOf(1)).toContain('added');
+    expect(document.activeElement).toBe(page.viewport);
+  });
+
+  it('above the first record', async () => {
+    const page = await show();
+    page.editing.insertAbove(page.line(0));
+    await settle();
+    expect(page.rows()[0]?.contains(page.box())).toBe(true);
+    await page.type('{"first": 1}');
+    await page.press('Apply');
+    expect(page.changes()[0]).toMatchObject({ kind: 'insert', after: null });
+    expect(page.textOf(0)).toContain('first');
+    expect(page.current()).toContain('first');
+  });
+
+  it('into an empty file', async () => {
+    const page = await show([]);
+    page.editor.insert(null, false);
+    await until(() => page.box() !== null, 'the editor');
+    await settle();
+    await page.press('Apply');
+    expect(page.changes()[0]).toMatchObject({ kind: 'insert', after: null, text: '{}' });
+    expect(page.box()).toBeNull();
+    // The demo server fails on a window of an empty file (`demo/containers.ts`), so the new
+    // record is looked for in the list below.
+    expect(page.session.active?.pending.count).toBe(1);
+  });
+
+  it('into an empty list', async () => {
+    const page = await show(documentOf({ list: '[]' }));
+    page.session.zoomTo([page.id(0)], 'list');
+    await until(
+      () => page.session.place?.path.length === 1 && Boolean(page.session.place?.windows),
+      'the list',
+    );
+    await settle();
+    page.editor.insert(null, false);
+    await until(() => page.box() !== null, 'the editor');
+    await settle();
+    await page.press('Apply');
+    await until(() => page.textOf(0) === '{}', 'the new record');
+  });
+
+  it('Esc goes back to the record before it', async () => {
+    const page = await show();
+    page.editing.insertBelow(page.line(2));
+    await settle();
+    await page.key('Escape');
+    expect(page.changes()).toEqual([]);
+    expect(page.current()).toContain('"n":1');
   });
 });
 

@@ -37,6 +37,7 @@ const MANY_LINES = 22;
 const FAULT_SHOWN = 90;
 /** An indented text longer than so many times the limit of a change stays as it is. */
 const GROWTH = 4;
+const NEW_RECORD = '{\n  \n}';
 /** Where the cursor stands in `NEW_RECORD`: at the end of the blank line. */
 const NEW_CURSOR = 4;
 
@@ -331,7 +332,9 @@ export function mountRecordEditor(session: Session): RecordEditor {
 
   return {
     open: (line) => void open(line),
-    insert: () => {},
+    insert(line, before) {
+      show(before || !line ? null : line.id, NEW_RECORD, true);
+    },
     element() {
       sync();
       return root;
