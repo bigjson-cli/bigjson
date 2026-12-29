@@ -10,6 +10,9 @@ export const apply: Text = /* @__PURE__ */ made(`Apply`);
 /** reader: New key */
 export const newKey: Text = /* @__PURE__ */ made(`New key`);
 
+/** error: This change cannot be made. Your text stays here. */
+export const notMade: Text = /* @__PURE__ */ made(`This change cannot be made. Your text stays here.`);
+
 /** reader: Record as JSON */
 export const recordAsJson: Text = /* @__PURE__ */ made(`Record as JSON`);
 

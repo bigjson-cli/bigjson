@@ -723,6 +723,138 @@ describe('what happens meanwhile', () => {
   });
 });
 
+describe('a text that comes late', () => {
+  const held = (page: Awaited<ReturnType<typeof show>>) => {
+    page.backend.reply = (message) => (message.op === 'record.get' && message.full ? 'hold' : undefined);
+  };
+
+  it.each(['this tab', 'another tab'])('opens nothing after %s has read the file again', async (who) => {
+    const page = await show();
+    held(page);
+    page.editing.editRecord(page.line(0));
+    await settle();
+    page.backend.reply = () => undefined;
+    const fields = { file: page.file, drop: 1_000_000 };
+    if (who === 'this tab') await page.session.client.request('file.reload', fields);
+    else await page.other.ask('file.reload', fields);
+    await until(() => page.rows().length > 0, 'the rows');
+    await settle();
+    page.backend.release();
+    await settle();
+    expect(page.box()).toBeNull();
+  });
+
+  it('does not take the place of a new record that is being written', async () => {
+    const page = await show();
+    held(page);
+    page.viewport.focus();
+    page.editing.editRecord(page.line(0));
+    await settle();
+    page.editing.insertBelow(page.line(2));
+    await settle();
+    await page.type('{"typed":1}');
+    // Back where the focus was when the text was asked for.
+    page.viewport.focus();
+    page.backend.release();
+    await settle();
+    expect(page.area().value).toBe('{"typed":1}');
+  });
+
+  it('does not take the focus from a field into which the user types', async () => {
+    const page = await show();
+    held(page);
+    page.editing.editRecord(page.line(0));
+    await settle();
+    const elsewhere = document.body.appendChild(document.createElement('input'));
+    elsewhere.focus();
+    page.backend.release();
+    await settle();
+    expect(page.box()).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('an unchanged Apply of a second record undoes no change of another tab', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.press('Cancel');
+    await page.openOn(1);
+    await page.fromOther({
+      kind: 'set',
+      container: [],
+      id: page.backend.requests('record.get').at(-1)?.record as RecordId,
+      path: ['n'],
+      text: '77',
+    });
+    await page.press('Apply');
+    expect(page.changes()).toEqual([]);
+    expect(page.textOf(1)).toContain('77');
+  });
+
+  it('the answer to Apply leaves the focus in another file where it is', async () => {
+    const page = await show();
+    const [, second] = page.session.files;
+    await page.openOn(0);
+    await page.type('{"mine":1}');
+    page.backend.reply = (message) => (message.op === 'change.add' ? 'hold' : undefined);
+    await page.press('Apply');
+    page.session.activate(second as FileTab);
+    await until(() => page.textOf(0).includes('other'), 'the other file');
+    const elsewhere = document.body.appendChild(document.createElement('input'));
+    elsewhere.focus();
+    page.backend.release();
+    await settle();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+});
+
+describe('a text of many lines', () => {
+  /** A list of so many numbers has two lines more than numbers once it is indented. */
+  const numbers = (count: number) => `[${'0,'.repeat(count - 1)}0]`;
+
+  it.each([
+    ['10,000 lines are indented', 9_998, 10_000],
+    ['one line more stays as it is', 9_999, 1],
+  ])('%s', async (_, count, lines) => {
+    const page = await show(documentOf({ a: numbers(count) }));
+    await page.openOn(0);
+    expect(page.area().value.split('\n')).toHaveLength(lines);
+  });
+
+  it('a record that has more lines already is shown in one', async () => {
+    const page = await show(documentOf({ a: numbers(10_001).replaceAll(',', ',\n') }));
+    await page.openOn(0);
+    expect(page.area().value).toBe(numbers(10_001));
+  });
+});
+
+describe('a lone surrogate', () => {
+  it('typed as it is, is sent as its escape', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type('{"a":"\ud800x\udc00","b":"\ud83d\ude00"}');
+    await page.press('Apply');
+    expect(page.changes()[0]).toMatchObject({ text: '{"a":"\\ud800x\\udc00","b":"\ud83d\ude00"}' });
+  });
+
+  it('counts with its escape against the limit', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type(`"${'a'.repeat(LIMIT - 6)}\ud800"`);
+    expect(page.apply().disabled).toBe(true);
+  });
+
+  it('a refusal that nothing tells has a sentence of its own, never an older one', async () => {
+    const page = await show();
+    page.session.tell('An older sentence.');
+    await page.openOn(0);
+    await page.type('{"mine":1}');
+    page.backend.reply = (message) =>
+      message.op === 'change.add' ? { ev: 'error', code: 'bad_request', message: 'x' } : undefined;
+    await page.press('Apply');
+    expect(page.refusal()).toBe(recordEditor.notMade);
+  });
+});
+
 describe('a key gets a new name', () => {
   const popover = () => document.querySelector<HTMLElement>('.popover');
   const input = () => popover()?.querySelector<HTMLInputElement>('input') as HTMLInputElement;
@@ -811,12 +943,12 @@ describe('a key gets a new name', () => {
     expect(changesOf(page)).toEqual([[['a'], 'z']]);
   });
 
-  it('a name with a line break is not changed by looking at it', async () => {
+  it('a name with a line break is changed in the JSON editor', async () => {
     const page = await show(['{"a\\nb":1}']);
     await rename(page, 0, ['a\nb']);
-    await page.key('Enter', {}, input());
-    expect(page.changes()).toEqual([]);
-    expect(await page.recordText(0)).toBe('{"a\\nb":1}');
+    await until(() => page.box() !== null, 'the editor');
+    expect(popover()).toBeNull();
+    expect(page.area().value).toBe('{\n  "a\\nb": 1\n}');
   });
 
   it('a hostile name is text', async () => {
@@ -845,6 +977,87 @@ describe('a key gets a new name', () => {
     await until(() => popover() === null, 'no field');
     expect(page.notices).toContain(editing.draftLost);
     expect(page.changes()).toEqual([]);
+  });
+
+  const held = (page: Page) => {
+    page.backend.reply = (message) => (message.op === 'change.add' ? 'hold' : undefined);
+  };
+
+  it('a reload by another tab closes the field with a word', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    await page.other.ask('file.reload', { file: page.file, drop: 1_000_000 });
+    await until(() => popover() === null, 'no field');
+    expect(page.notices).toContain(editing.draftLost);
+  });
+
+  async function reconnect(page: Page, meanwhile: () => Promise<unknown> = async () => {}) {
+    page.backend.lose();
+    await meanwhile();
+    await until(() => page.session.client.state === 'open', 'the connection');
+    await until(() => page.rows().length > 0, 'the rows');
+    await settle();
+  }
+
+  it('a reload after the connection came back closes it', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    await reconnect(page);
+    expect(popover()).not.toBeNull();
+    await page.other.ask('file.reload', { file: page.file, drop: 1_000_000 });
+    await until(() => popover() === null, 'no field');
+  });
+
+  it('a save while the connection was lost closes it', async () => {
+    const page = await show();
+    await page.fromOther({ kind: 'insert', container: [], after: null, text: '{"first":1}' });
+    await rename(page, 1, ['level']);
+    await reconnect(page, () => page.other.ask('save', { file: page.file }));
+    await until(() => popover() === null, 'no field');
+  });
+
+  it('a second Enter while the name is on its way sends nothing', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    held(page);
+    await enter(page, 'severity');
+    expect(input().readOnly).toBe(true);
+    await page.key('Enter', {}, input());
+    expect(page.changes()).toHaveLength(1);
+    page.backend.release();
+    await settle();
+  });
+
+  it('Enter that composes or repeats sends nothing', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    input().value = 'severity';
+    await page.key('Enter', { isComposing: true }, input());
+    await page.key('Enter', { repeat: true }, input());
+    expect(page.changes()).toEqual([]);
+  });
+
+  it('an answer after the field was closed leaves the focus where it is', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    held(page);
+    await enter(page, 'severity');
+    await page.press('Cancel', popover() as HTMLElement);
+    const elsewhere = document.body.appendChild(document.createElement('input'));
+    elsewhere.focus();
+    page.backend.release();
+    await settle();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('a refusal that nothing tells has a sentence of its own, never an older one', async () => {
+    const page = await show();
+    page.session.tell('An older sentence.');
+    await rename(page, 0, ['level']);
+    page.backend.reply = (message) =>
+      message.op === 'change.add' ? { ev: 'error', code: 'bad_request', message: 'x' } : undefined;
+    await enter(page, 'severity');
+    expect(note()).toBe(recordEditor.notMade);
   });
 
   it('a lost connection keeps the field', async () => {

@@ -155,3 +155,31 @@ test('a key gets a new name', async ({ page }) => {
   await expect(rows(page).nth(2).locator('.code')).toContainText('"count": 12');
   await expect(page.locator('#viewport')).toBeFocused();
 });
+
+test('in a low window `Apply` and the cursor can be seen', async ({ page }) => {
+  // As a window of 1280 × 720 at 200 %.
+  await page.setViewportSize({ width: 640, height: 360 });
+  await openDemo(page);
+  await edit(page);
+  await area(page).fill(`[\n${'  1,\n'.repeat(40)}  2\n]`);
+  await area(page).press('Control+End');
+  await page.keyboard.type(' ');
+  const view = page.locator('#viewport');
+  const inView = async (locator: ReturnType<Page['locator']>) => {
+    const [outer, inner] = [await view.boundingBox(), await locator.boundingBox()];
+    if (!outer || !inner) return false;
+    return inner.y >= outer.y && inner.y + inner.height <= outer.y + outer.height;
+  };
+  // The text area is on the screen as a whole, and scrolled to its end, where the cursor is.
+  await expect.poll(() => inView(area(page))).toBe(true);
+  const below = await area(page).evaluate((el: HTMLTextAreaElement) => {
+    return el.scrollHeight - el.clientHeight - el.scrollTop;
+  });
+  // Less than a part of a line is missing below it.
+  expect(below).toBeLessThan(6);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  const apply = page.getByRole('button', { name: 'Apply' });
+  await expect(apply).toBeFocused();
+  await expect.poll(() => inView(apply)).toBe(true);
+});

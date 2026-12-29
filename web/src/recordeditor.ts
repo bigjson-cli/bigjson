@@ -13,7 +13,7 @@ import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
 import type { Change, RecordId, ValuePath } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { shownText } from './stagebar.ts';
-import { data, told } from './text.ts';
+import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as files from './texts/files.ts';
@@ -37,6 +37,8 @@ const MANY_LINES = 22;
 const FAULT_SHOWN = 90;
 /** An indented text longer than so many times the limit of a change stays as it is. */
 const GROWTH = 4;
+/** Nor is a text indented to more lines: the browser lays out all of them, with each key. */
+const INDENT_LINES = 10_000;
 const NEW_RECORD = '{\n  \n}';
 /** Where the cursor stands in `NEW_RECORD`: at the end of the blank line. */
 const NEW_CURSOR = 4;
@@ -44,13 +46,20 @@ const NEW_CURSOR = 4;
 const encoder = new TextEncoder();
 const bytesOf = (text: string): number => encoder.encode(text).length;
 
-/** A valid text indented by two. A text that would grow beyond `cap` characters stays as it is. */
+/**
+ * A valid text indented by two. One that would grow beyond `cap` characters, or have too many
+ * lines, stays as it is; has it too many lines as it is, it is shown in one.
+ */
 function indented(text: string, cap: number): string {
   let out = '';
+  let lines = 1;
   let depth = 0;
   /** A bracket was opened, and nothing stands in it yet. */
   let isEmpty = false;
-  const line = () => `\n${'  '.repeat(depth)}`;
+  const line = () => {
+    lines += 1;
+    return `\n${'  '.repeat(depth)}`;
+  };
   for (const { kind, text: token } of tokensOf(text)) {
     if (kind === 'space') continue;
     if (kind === 'close') {
@@ -63,16 +72,21 @@ function indented(text: string, cap: number): string {
     out += kind === 'colon' ? ': ' : token;
     if (kind === 'open') depth += 1;
     else if (kind === 'comma') out += line();
-    if (out.length > cap) return text;
+    if (out.length > cap || lines > INDENT_LINES) {
+      return text.split('\n').length > INDENT_LINES ? compact(text) : text;
+    }
   }
   return out;
 }
 
-/** A valid text without the space outside its strings. */
+/** Half of a surrogate pair, which the program reads only as an escape. */
+const LONE = /\p{Surrogate}/gu;
+
+/** A valid text without the space outside its strings, as it can be sent. */
 function compact(text: string): string {
   const parts: string[] = [];
   for (const token of tokensOf(text)) if (token.kind !== 'space') parts.push(token.text);
-  return parts.join('');
+  return parts.join('').replace(LONE, (half) => `\\u${half.charCodeAt(0).toString(16)}`);
 }
 
 /** What is wrong with a text; `null`: it is JSON. */
@@ -143,7 +157,9 @@ export function mountRecordEditor(session: Session): RecordEditor {
     let fault = faultOf(text);
     let said = fault === null ? recordEditor.validJson : editing.notJson(data(shownText(fault, FAULT_SHOWN)));
     // The indent does not count; most texts are short enough with it.
-    if (fault === null && text.length * 3 > limit() && bytesOf(text) > limit()) {
+    const isLong = text.length * 3 > limit() && bytesOf(text) > limit();
+    // An escape is longer than what it stands for.
+    if (fault === null && (isLong || text.search(LONE) >= 0)) {
       const bytes = bytesOf(compact(text));
       if (bytes > limit()) fault = said = files.tooLarge(bytes, limit());
     }
@@ -228,6 +244,17 @@ export function mountRecordEditor(session: Session): RecordEditor {
     });
   }
 
+  /** Adds the change. `said`: what was told meanwhile, never a sentence from before. */
+  async function add(change: Change, pin?: LineRef): Promise<{ made: RecordId | null; said: Text }> {
+    let notice = '';
+    const stop = session.on('notice', () => {
+      notice = session.notice ?? '';
+    });
+    const made = await changes.add(change, pin);
+    stop();
+    return { made, said: notice ? told(notice) : recordEditor.notMade };
+  }
+
   async function apply(): Promise<void> {
     const { place } = session;
     const editor = place?.editor;
@@ -248,14 +275,14 @@ export function mountRecordEditor(session: Session): RecordEditor {
     area.readOnly = true;
     applyButton.disabled = true;
     refusal.hidden = true;
-    const made = await changes.add(change, id === null ? undefined : recordLine(id));
+    const { made, said } = await add(change, id === null ? undefined : recordLine(id));
     isSending = false;
     area.readOnly = false;
     check();
     if (own !== opened) return;
     if (made === null) {
-      // It was told just now, and stays here until the text changes.
-      say(refusal, told(session.notice ?? ''));
+      // It stays here until the text changes.
+      say(refusal, said);
       refusal.hidden = false;
       return;
     }
@@ -299,14 +326,17 @@ export function mountRecordEditor(session: Session): RecordEditor {
     }
     const own = Symbol('record');
     wanted = own;
-    const { folds, path: container, file } = place;
+    const { windows, path: container, file } = place;
+    const before = document.activeElement;
     const fields = { file: file.info.id, container, record: line.id, full: true };
     const answer = await client.request('record.get', fields).catch((error: Error) => {
       session.tell(error.message);
       return null;
     });
-    // The user can have gone elsewhere meanwhile, or begun something else.
-    if (!answer || wanted !== own || session.place !== place || place.folds !== folds) return;
+    // The user can have gone elsewhere meanwhile, or begun something else. After a save or a
+    // reload there is another view, and the id can lead to another record.
+    const isHere = session.place === place && place.windows === windows && wanted === own;
+    if (!answer || !isHere || document.activeElement !== before) return;
     if (answer.bytes > limit()) {
       tooLarge(answer.bytes);
       return;
@@ -336,13 +366,16 @@ export function mountRecordEditor(session: Session): RecordEditor {
     const name = path.length === 0 ? record?.key : path.at(-1);
     const row = session.view.elementOf(line);
     if (!place || !record || typeof name !== 'string' || !row) return;
+    // A field of one line would lose the line breaks of such a name.
+    if (/[\r\n]/.test(name)) {
+      void open(line);
+      return;
+    }
     const input = h('input.new-key', {
       ...{ type: 'text', spellcheck: false, autocomplete: 'off', autocapitalize: 'off' },
       'aria-label': recordEditor.newKey,
     });
     input.value = name;
-    // A line break cannot stand in this field, so what it holds at first is compared.
-    const before = input.value;
     const note = h('p.form-note.bad', { role: 'alert', hidden: true });
     const confirm = h('button.btn.primary', { type: 'button', onclick: () => void send() }, common.rename);
     const close = h('button.btn', { type: 'button', onclick: () => popover.close() }, common.cancel);
@@ -369,19 +402,19 @@ export function mountRecordEditor(session: Session): RecordEditor {
     async function send(): Promise<void> {
       if (naming !== own || input.readOnly) return;
       const to = input.value;
-      if (to === before) {
+      if (to === name) {
         done();
         return;
       }
       input.readOnly = true;
       confirm.disabled = true;
       const change: Change = { kind: 'rename', container: own.place.path, id: line.id, path, to };
-      const made = await changes.add(change, line);
+      const { made, said } = await add(change, line);
       input.readOnly = false;
       confirm.disabled = false;
       if (naming !== own) return;
       if (made === null) {
-        say(note, told(session.notice ?? ''));
+        say(note, said);
         note.hidden = false;
         return;
       }

@@ -14,6 +14,9 @@ pub static APPLY: Text = Text::fixed("Apply");
 /// reader: New key
 pub static NEW_KEY: Text = Text::fixed("New key");
 
+/// error: This change cannot be made. Your text stays here.
+pub static NOT_MADE: Text = Text::fixed("This change cannot be made. Your text stays here.");
+
 /// reader: Record as JSON
 pub static RECORD_AS_JSON: Text = Text::fixed("Record as JSON");
 

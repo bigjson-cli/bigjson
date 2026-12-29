@@ -33,6 +33,8 @@
 }
 .record-text {
   width: 100%;
+  /* In a low window, as at 200 %, the buttons below it must be on the screen. */
+  max-height: max(66px, calc(100dvh - 300px));
   padding: 0 8px;
   resize: none;
   border: 0;

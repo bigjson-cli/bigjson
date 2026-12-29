@@ -29,3 +29,9 @@ text = "Rename key"
 kind = "reader"
 where = "the field of that popover"
 text = "New key"
+
+[not_made]
+kind = "error"
+code = "bad_request"
+where = "below the text or the new key, when a change fails and nothing says why"
+text = "This change cannot be made. Your text stays here."
