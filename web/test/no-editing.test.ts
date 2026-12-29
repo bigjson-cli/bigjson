@@ -38,6 +38,10 @@ vi.mock('../src/texts/saving.ts', async (real) =>
 vi.mock('../src/texts/pending.ts', async (real) =>
   marked('pending', await real(), (name) => name !== 'path' && name !== 'replace'),
 );
+// Of dropped files only what speaks of changes.
+vi.mock('../src/texts/dropping.ts', async (real) =>
+  marked('dropping', await real(), (name) => name === 'copyNote'),
+);
 vi.mock('../src/texts/help_dialog.ts', async (real) => {
   const keys = ['edit', 'editCurrent', 'editValue', 'doubleClick', 'applyValue', 'leaveValue'];
   return marked('help_dialog', await real(), (name) =>
@@ -178,6 +182,15 @@ async function walk(editing: boolean) {
   );
   await leave();
 
+  // A file that is dropped and not found on the disk.
+  const dropped = new Event('drop', { bubbles: true, cancelable: true });
+  const files = [new File(['{}'], 'elsewhere.jsonl', { lastModified: 1 })];
+  Object.defineProperty(dropped, 'dataTransfer', { value: { types: ['Files'], files } });
+  window.dispatchEvent(dropped);
+  await until(() => document.querySelector('dialog.dropped input') !== null, 'the field for the path');
+  await page.look();
+  await leave();
+
   const written = ['change.add', 'change.undo', 'change.redo', 'change.discard', 'save', 'save.as'] as const;
   const asked = written.filter((op) => page.backend.requests(op).length > 0);
   return { ...page, menu, help, isBulkShown, asked, said: page.seen.join('\n') };
@@ -235,6 +248,7 @@ describe('a page without editing', () => {
       'help_dialog.edit',
       'help_dialog.editValue',
       'pending.save',
+      'dropping.copyNote',
     ]) {
       expect(found).toContain(`⟦${name}⟧`);
     }

@@ -145,7 +145,9 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     // Otherwise the browser saves the page, also when nothing can be saved here.
     if (key === 's' && !shiftKey) return session.canEdit ? actions.save : () => {};
     // An input has an undo of its own.
-    if (isTyping(event.target) || !session.canEdit || !session.active) return null;
+    if (isTyping(event.target) || !session.active) return null;
+    // Without editing they do nothing: the browser would take back what was typed into a field before.
+    if (!session.canEdit) return key === 'z' || (key === 'y' && !shiftKey) ? () => {} : null;
     if (key === 'z') return () => void (shiftKey ? session.changes.redo() : session.changes.undo());
     return key === 'y' && !shiftKey ? () => void session.changes.redo() : null;
   }
