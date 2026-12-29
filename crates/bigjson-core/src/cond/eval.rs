@@ -1662,7 +1662,7 @@ mod tests {
     fn the_cases_of_the_reference() {
         let cases = include_str!("../../tests/conditions/cases.json");
         let cases: Vec<serde_json::Value> = serde_json::from_str(cases).expect("it is JSON");
-        assert_eq!(cases.len(), 501);
+        assert_eq!(cases.len(), 506);
         for case in cases {
             let text = |name: &str| case[name].as_str().expect("a text");
             let (condition, record) = (text("condition"), text("record"));
