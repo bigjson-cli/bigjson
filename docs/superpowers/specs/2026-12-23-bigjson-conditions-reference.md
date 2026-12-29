@@ -485,6 +485,7 @@ A string alone where a test is expected is a text search: `"connection reset"`, 
 - It is plain text: names of members, punctuation and numbers are found too.
 - The raw text has JSON escapes in it. A value with a line break holds the two characters `\n`, so `"a\nb"` does not find it; `m contains "a\nb"` does.
 - `"abc"` is the same as `$raw contains "abc"`, and `/abc/` the same as `$raw matches /abc/`, outside `any`, `all` and `count`.
+- **[product]** Inside `sum` the item is searched in the same way, when a string stands there as a test: `sum(items, "a" or "b")`. That gives a boolean, so it is of no use there. Over an object the item is the value of the member (14.11).
 
 **Highlighting.** Compiling also returns the texts to mark in the view (`textTerms`), in the order of the condition: every bare string (`ignoreCase: false`), every bare regular expression, the pattern of every `matches`, and the right side of `contains` (`ignoreCase: false`) and `icontains` (`ignoreCase: true`) when it is a string literal. Terms under `not` are included. `startswith` and `endswith` give none.
 
@@ -502,7 +503,7 @@ This holds for paths, `$` fields, functions, literals and parentheses. `count(it
 
 A record that is not valid JSON has no fields. A test that reads one cannot be answered, not even by `missing`. Its result is **unknown**.
 
-- Unknown is decided on the text of the condition, not on the data. A test is unknown when any path stands anywhere inside it: on either side, in a function argument, in the condition of `any`, `all` or `count`, or in parentheses. `.` is a path.
+- Unknown is decided on the text of the condition, not on the data. A test is unknown when any path stands anywhere inside it: on either side, in a function argument, in the condition of `any`, `all` or `count`, in the value of `sum`, or in parentheses. `.` is a path.
 - **[product]** `$record` is a path. `json(…)` is unknown only when a path stands in its argument: `missing(json($raw).level)` is answered, and true (14.13).
 - "Test" here is the smallest part between `and`, `or`, `not` and the parentheses around them.
 - At the end, unknown counts as false: the record is not shown.
@@ -681,7 +682,7 @@ Texts in `detail`:
 | `lower`, `upper` | text in lower case, text in upper case |
 | `any`, `all`, `count` | some element passes, every element passes, how many elements pass |
 | `$line`, `$bytes`, `$valid`, `$raw` | record number, size of the record, false for broken lines, the raw text |
-| `sum`, `number`, `text`, `json` **[product]** | adds up a value of each element, a text as a number, a value as text, the JSON inside a text |
+| `sum`, `number`, `text`, `json` **[product]** | a value of each item, added; a text as a number; a value as text; the JSON inside a text |
 | `$record`, `$index`, `$name` **[product]** | the whole record, position, from 0, name of the member |
 
 (The detail of `len` is "length of text, array, object", and that of `$index` "position, from 0".)
