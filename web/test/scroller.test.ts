@@ -9,7 +9,9 @@ import type { Editing } from '../src/editing.ts';
 import type { LineRef } from '../src/files.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import { Scroller, type Source } from '../src/scroller.ts';
+import { data } from '../src/text.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as recordTexts from '../src/texts/records.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -845,7 +847,7 @@ describe('when the server is slow or fails', () => {
     shown.wheel(195 * LINE);
     await until(() => shown.notes().length > 0);
     expect(performance.now() - start).toBeGreaterThan(149);
-    expect(shown.notes()).toEqual(['searching…']);
+    expect(shown.notes()).toEqual([recordTexts.searching]);
     shown.backend.release();
     await until(() => shown.notes().length === 0);
     expect(shown.rows().length).toBeGreaterThan(20);
@@ -1738,7 +1740,14 @@ it('a stopped search is not made again when the record on top is gone', async ()
     isEmpty: false,
     seek,
   } as unknown as Source;
-  const events = { frame() {}, current() {}, drag() {}, release() {}, tip: () => '', isOff: () => false };
+  const events = {
+    frame() {},
+    current() {},
+    drag() {},
+    release() {},
+    tip: () => data(''),
+    isOff: () => false,
+  };
   const scroller = new Scroller(document.createElement('div'), events);
   scroller.show(source, { anchor: { id: '1', line: 0, px: 0 }, fraction: 0, current: null }, false);
   state.stopped = true;

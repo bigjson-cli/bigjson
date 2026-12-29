@@ -14,8 +14,10 @@ import {
 import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import {
@@ -113,12 +115,12 @@ test('sorts a file by stages', async ({ page, run }) => {
   await test.step('the tree of the design spec', async () => {
     const errors = await narrow(page, 'level == "error"');
     expect(errors).toBeGreaterThan(20);
-    const top = await countOf(stage(page, 'All records'));
+    const top = await countOf(stage(page, filterBar.allRecords));
     expect(top).toBe(2_000);
     const ofApi = await narrow(page, 'service == "api"');
     const slow = await narrow(page, 'latency_ms > 100');
     expect(await way(page)).toEqual([
-      'All records',
+      filterBar.allRecords,
       'level == "error"',
       'service == "api"',
       'latency_ms > 100',
@@ -134,7 +136,7 @@ test('sorts a file by stages', async ({ page, run }) => {
     const ofAuth = await narrow(page, 'service == "auth"');
     expect(ofApi + ofAuth).toBeLessThanOrEqual(errors);
     expect(await labels(page)).toEqual([
-      'All records',
+      filterBar.allRecords,
       'level == "error"',
       'service == "api"',
       'latency_ms > 100',
@@ -147,7 +149,7 @@ test('sorts a file by stages', async ({ page, run }) => {
 
   await test.step('kind by kind, until nothing is left', async () => {
     let left = await countOf(stage(page, 'level == "error"'));
-    const all = await countOf(stage(page, 'All records'));
+    const all = await countOf(stage(page, filterBar.allRecords));
     await choose(page, stage(page, 'level == "error"'), 'The rest');
     await expect(shown(page)).toHaveText(stageTexts.theRest);
     const rest = stages(page).and(page.locator('[aria-current="true"]'));
@@ -164,9 +166,9 @@ test('sorts a file by stages', async ({ page, run }) => {
     }
     expect(left).toBe(0);
     const viewport = page.locator('#content');
-    await expect(viewport.getByText('No records are left at this stage')).toBeVisible();
+    await expect(viewport.getByText(records.noRecordsLeft)).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
-    await viewport.getByRole('button', { name: 'Back to the rest of level == "debug"' }).click();
+    await viewport.getByRole('button', { name: `${records.backTo}the rest of level == "debug"` }).click();
     await expect(shown(page)).toHaveText(stageTexts.theRest);
     // Two broken lines, and nothing else.
     await expect(rows(page)).toHaveCount(2);
@@ -204,7 +206,7 @@ test('does all of it by keyboard', async ({ page, run }) => {
     await press('Home');
     await expect(focused).toHaveAttribute('aria-label', /^All records, /);
     await press('Enter');
-    await expect(shown(page)).toHaveText('All records');
+    await expect(shown(page)).toHaveText(filterBar.allRecords);
     await expect(record(page, '1')).toBeVisible();
     await expect(focused).toHaveCount(1);
   });
@@ -257,7 +259,7 @@ test('does all of it by keyboard', async ({ page, run }) => {
     // It has the same records.
     await press('Home');
     await press('Enter');
-    await expect(shown(page)).toHaveText('All records');
+    await expect(shown(page)).toHaveText(filterBar.allRecords);
     await press('/');
     await query(page).fill(copy);
     await answered(page, ')');
@@ -327,7 +329,7 @@ test('a second tab follows', async ({ page, context, run }) => {
   await test.step('add', async () => {
     await expect(stages(other)).toHaveCount(3);
     // It stays where it is.
-    await expect(shown(other)).toHaveText('All records');
+    await expect(shown(other)).toHaveText(filterBar.allRecords);
     await expect(record(other, '1')).toBeVisible();
     // A tab behind another one draws a frame a second.
     await other.bringToFront();
@@ -376,7 +378,7 @@ test('comes back after a kill', async ({ page, run }) => {
       await chain(page)
         .getByRole('button', { name: /^All records/ })
         .click();
-      await expect(shown(page)).toHaveText('All records');
+      await expect(shown(page)).toHaveText(filterBar.allRecords);
     }
     for (let depth = 0; depth < 10; depth++)
       await narrow(page, `latency_ms >= ${depth} or $line == ${branch}`);
@@ -428,7 +430,7 @@ test('lives without a session', async ({ page, run }) => {
   await page.reload();
   await expect(record(page, '1')).toBeVisible();
   await expect(stages(page)).toHaveCount(3);
-  expect(await labels(page)).toEqual(['All records', 'level == "error"', 'latency_ms > 100']);
+  expect(await labels(page)).toEqual([filterBar.allRecords, 'level == "error"', 'latency_ms > 100']);
 
   const path = events();
   await page.locator('#files .file').hover();
@@ -472,7 +474,7 @@ test('keeps the stages of a list inside a file', async ({ page, run }) => {
   await pickSession(page, 'work');
   await expect(sessionButton(page)).toContainText('work');
   await expect(page.locator('#crumbs button')).toHaveCount(2);
-  expect(await labels(page)).toEqual(['All records', 'status == "paid"', 'total > 100']);
+  expect(await labels(page)).toEqual([filterBar.allRecords, 'status == "paid"', 'total > 100']);
   await expect(shown(page)).toHaveText('total > 100');
   expect(await countOf(stage(page, 'total > 100'))).toBe(found);
   await page.locator('#viewport').focus();
@@ -793,14 +795,14 @@ test('names and filters are text', async ({ page, run }, testInfo) => {
   await expect(chain(page).locator('.chain-part').last()).toHaveAttribute('title', filter);
   await narrow(page, 'n > 100');
   // Said on a button, where nothing is left.
-  await expect(page.getByRole('button', { name: `Back to ${filter}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: `${records.backTo}${filter}` })).toBeVisible();
   await choose(page, stage(page, filter), 'Rename…');
   const name = dialog(page, 'Rename the stage').getByRole('textbox', { name: 'Name' });
   await name.fill(`${script} & ${image}`.slice(0, 64));
   await page.keyboard.press('Enter');
   const named = `${script} & ${image}`.slice(0, 64);
   await expect(stage(page, named)).toHaveAttribute('title', filter);
-  expect(await way(page)).toEqual(['All records', named, 'n > 100']);
+  expect(await way(page)).toEqual([filterBar.allRecords, named, 'n > 100']);
   await choose(page, stage(page, named), 'Delete…');
   await expect(dialog(page, `Delete ${named}?`)).toBeVisible();
   await page.keyboard.press('Escape');

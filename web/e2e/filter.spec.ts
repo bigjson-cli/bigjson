@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import {
   answered,
@@ -52,6 +53,9 @@ const skipElsewhere = () =>
   );
 
 /** Opens the Open dialog of a loaded page and opens a file from the disk, not from the memory. */
+/** The note while a search runs; its group is the count. */
+const CHECKED = new RegExp(records.searchingChecked(7).replace('7', '([\\d,]+)'));
+
 async function openFromDisk(page: Page, path: string): Promise<void> {
   await page.locator('#empty-open').click();
   await page.getByRole('combobox', { name: pending.path }).fill(path);
@@ -137,7 +141,7 @@ test('finds one match at the end', async ({ page, run }) => {
     Object.assign(window, { seen });
     const look = () => {
       const view = document.querySelector('#viewport')?.textContent ?? '';
-      const searched = /searching… ([\d,]+) records checked/.exec(view)?.[1];
+      const searched = CHECKED.exec(view)?.[1];
       if (searched) seen.searched.add(searched);
       const status = document.querySelector('#st-count')?.textContent ?? '';
       if (status.startsWith('counting…')) seen.counting.add(status);
@@ -180,10 +184,10 @@ test('stops a search and a count', async ({ page, run }) => {
   await expect(page.locator('#count-progress')).toBeHidden();
   // The search too: no note says that it goes on, and nothing is dim.
   const viewport = page.locator('#viewport');
-  const searchOn = viewport.getByRole('button', { name: 'Search on' });
+  const searchOn = viewport.getByRole('button', { name: records.searchOn });
   await expect(searchOn).toBeVisible();
-  await expect(viewport).toContainText('search stopped');
-  await expect(viewport.getByText(/searching…/)).toBeHidden();
+  await expect(viewport).toContainText(records.searchStopped);
+  await expect(viewport.getByText(records.searching)).toBeHidden();
   await expect(viewport.locator('.flow.waiting')).toHaveCount(0);
   // What has to come after a window that would have been asked for by itself.
   const asked = windows;
@@ -211,7 +215,7 @@ test('Search on goes to where a stopped jump was going', async ({ page, run }) =
   await page.getByRole('textbox', { name: 'Go to record' }).fill('40%');
   await page.keyboard.press('Enter');
   await page.locator('#st-cancel').click();
-  const searchOn = page.getByRole('button', { name: 'Search on' });
+  const searchOn = page.getByRole('button', { name: records.searchOn });
   await expect(searchOn).toBeFocused();
   await expect(record(page, '1')).toBeVisible();
   await searchOn.click();

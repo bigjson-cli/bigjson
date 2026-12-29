@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as queries from '../src/texts/queries.ts';
 import { expect, filterBy, matches, openPage, saveAs, savedSessions, sessionButton, test } from './page.ts';
@@ -54,7 +55,7 @@ const eventsOf = (path: string) =>
 test('writes a query with completion', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   await openExport(page);
-  await expect(dialog(page)).toContainText('All records');
+  await expect(dialog(page)).toContainText(filterBar.allRecords);
   // Without a query the records are as they are.
   await expect(preview(page)).toContainText('"service":');
   await field(page).focus();

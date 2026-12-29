@@ -8,6 +8,7 @@ import type { FileTab, Place } from '../src/files.ts';
 import { applyFilter } from '../src/filterbar.ts';
 import type { Stage } from '../src/protocol/index.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as records from '../src/texts/records.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -457,7 +458,7 @@ describe('a fault', () => {
     await until(() => numbers()[0] === '2', 'the matches');
     const view = viewOf(session.place as Place);
     topics.length = 0;
-    backend.push({ ...failure('internal', 'Something went wrong while filtering'), view });
+    backend.push({ ...failure('internal', records.filterFailed), view });
     expect(session.place?.isBroken).toBe(true);
     // The data view tells it, not a message that goes away.
     expect(topics).toEqual(['filter']);
@@ -874,18 +875,18 @@ it('cancel stops the search too, and search on takes it up', async () => {
     backend.reply = ({ op }) =>
       op === 'view.window' ? { records: [], end: 'pending', checked: 100, rev: 0 } : undefined;
     expect(await session.setFilter('n == 499')).toBe(true);
-    await until(() => view().textContent?.includes('100 records checked') === true, 'the search');
+    await until(() => view().textContent?.includes(records.searchingChecked(100)) === true, 'the search');
     cancel().click();
-    await until(() => view().textContent?.includes('search stopped') === true, 'the line');
-    expect(view().textContent).toContain('search stopped · 100 records checked');
-    expect(view().textContent).not.toContain('searching…');
+    await until(() => view().textContent?.includes(records.searchStopped) === true, 'the line');
+    expect(view().textContent).toContain(records.searchStoppedChecked(100));
+    expect(view().textContent).not.toContain(records.searching);
     expect(view().querySelector('.flow.waiting')).toBeNull();
     expect(cancel().hidden).toBe(true);
     expect(backend.count('cancel')).toBeGreaterThanOrEqual(2); // the count, and the window
 
     backend.reply = () => undefined;
     const searchOn = [...view().querySelectorAll('button')].find(
-      ({ textContent }) => textContent === 'Search on',
+      ({ textContent }) => textContent === records.searchOn,
     );
     searchOn?.click();
     await until(() => {
@@ -978,7 +979,7 @@ describe('a stopped search', () => {
     shown.wheel(500 * LINE);
     await shown.stop();
     expect(shown.rows().length).toBeGreaterThan(0);
-    expect(line()?.textContent).toBe('search stopped · 100 records checkedSearch on');
+    expect(line()?.textContent).toBe(`${records.searchStoppedChecked(100)}${records.searchOn}`);
     // It has room of its own: the rows are in the view, and it is not.
     expect(shown.host.contains(line())).toBe(false);
     expect(shown.host.nextElementSibling).toBe(line());
@@ -999,7 +1000,7 @@ describe('a stopped search', () => {
     await settle();
     shown.session.stopCount();
     const button = () =>
-      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === 'Search on');
+      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === records.searchOn);
     await until(() => button() !== undefined, 'the message');
     shown.backend.reply = () => undefined;
     shown.backend.sent.length = 0;
@@ -1052,7 +1053,7 @@ describe('a stopped search', () => {
   it('is told by its line alone, not by a note that it goes on', async () => {
     const shown = await searching('n >= 0');
     shown.wheel(500 * LINE);
-    await until(() => shown.notes().some((note) => note.startsWith('searching…')), 'the note');
+    await until(() => shown.notes().some((note) => note.startsWith(records.searching)), 'the note');
     await shown.stop();
     await settle();
     expect(shown.notes()).toEqual([]);
@@ -1091,7 +1092,7 @@ describe('a stopped search', () => {
     await settle();
     session.stopCount();
     const button = () =>
-      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === 'Search on');
+      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === records.searchOn);
     await until(() => button() !== undefined, 'the message');
     backend.reply = () => undefined;
     backend.sent.length = 0;
@@ -1118,7 +1119,7 @@ it('Cancel is offered while a search runs after the count is done, and hands the
     await until(() => !cancel().hidden, 'the button');
     cancel().focus();
     cancel().click();
-    await until(() => document.activeElement?.textContent === 'Search on', 'the focus');
+    await until(() => document.activeElement?.textContent === records.searchOn, 'the focus');
   } finally {
     session.client.close();
   }
