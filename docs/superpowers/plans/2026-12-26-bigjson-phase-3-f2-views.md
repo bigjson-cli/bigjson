@@ -31,33 +31,63 @@
 
 ## Task 1: windows, counts
 
-- [ ] `tests/changed_views.rs`: `each_kind_is_seen`, `two_tabs_see_the_same_records`, `a_window_that_waits_goes_on`, `one_edit_never_restarts_a_count`, `one_edit_after_a_bulk_change`, `a_stage_and_its_rest_follow`, `an_index_still_answers`, `growth_with_changes`: inputs and results as in the plan
-- [ ] `tests/windows.rs`: `a_rewritten_file_says_changed`
-- [ ] added: `windows_equal_those_of_a_new_view`: random steps of three tabs with filters, lists and stages; each window is compared with that of a view that is opened anew at the same `rev`, and with a model
-- [ ] added: `a_window_starts_at_a_new_record`, `a_row_that_is_gone_leads_to_its_neighbour`, `a_place_leads_to_a_row_with_a_filter`: ids, fractions and numbers, both directions
-- [ ] added: `what_is_kept_ends_with_discard`, `a_step_while_a_view_is_opened`, `a_stopped_count_is_put_right`, `a_record_is_opened_as_it_looks_now`
-- [ ] Commit `feat: keep views right after a change`
+- [x] `tests/changed_views.rs`: `each_kind_is_seen`, `two_tabs_see_the_same_records`, `a_window_that_waits_goes_on`, `one_edit_never_restarts_a_count`, `one_edit_after_a_bulk_change`, `a_stage_and_its_rest_follow`, `an_index_still_answers`, `growth_with_changes`: inputs and results as in the plan
+- [x] `tests/windows.rs`: `a_rewritten_file_says_changed`
+- [x] added: `windows_equal_those_of_a_new_view`: random steps of three tabs with filters, lists and stages; each window is compared with that of a view that is opened anew at the same `rev`, and with a model
+- [x] added: `a_window_starts_at_a_new_record`: ids, fractions and numbers, both directions, with a filter and without; `a_row_that_is_gone_leads_to_its_neighbour`, `long_ways_fit_into_a_window`
+- [x] added: `what_is_kept_ends_with_discard`, `a_step_while_a_view_is_opened`, `a_stopped_count_is_put_right`, `a_record_is_opened_as_it_looks_now`
+- [x] Commit `feat: keep views right after a change`
 
 ## Task 2: bulk changes
 
-- [ ] `a_bulk_change_needs_the_whole_count`, `a_view_that_is_behind_cannot_bulk`, `a_million_records_change_at_once`, `hostile_views`: as in the plan
-- [ ] added: `a_bulk_change_says_where`, `a_bulk_change_that_cannot_be_read`, `bulk_changes_count_what_a_model_counts`: random bulk changes, each count and window against a model
-- [ ] added: `a_burst_of_steps_starves_no_count`: 1,000 steps, 1 ms apart, while a count runs; the count goes on, and the old states are gone afterwards
-- [ ] added: `nothing_hangs`: many tabs with steps, windows, openings and closings at once
-- [ ] Commit `feat: take bulk changes`
+- [x] `a_bulk_change_needs_the_whole_count`, `a_view_that_is_behind_cannot_bulk`, `a_million_records_change_at_once`, `hostile_views`: as in the plan
+- [x] added: `a_bulk_change_says_where`, also of a bulk change that cannot be read or is too large; `bulk_changes_count_what_a_model_counts`: random bulk changes, each count and window against a model
+- [x] added: `a_burst_of_steps_starves_no_count`: 1,000 steps, 1 ms apart, while a count runs; the count goes on. `a_count_is_told_between_steps`, and beside the filter itself `a_page_hears_something_between_steps`
+- [x] added: `nothing_hangs`: many tabs with steps, windows, openings and closings at once
+- [x] Commit `feat: take bulk changes`
 
 ## Task 3: an export and a save
 
-- [ ] `an_export_goes_on_over_a_save`; `an_export_ends_with_its_file` stays
-- [ ] Commit `feat: let an export outlive a save`
+- [x] `an_export_goes_on_over_a_save`; `an_export_ends_with_its_file` stays
+- [x] Commit `feat: let an export outlive a save`
 
 ## Task 4: long records
 
-- [ ] One room in `laid.rs`; measured with and without it
-- [ ] Commit `perf: hold few long records while changes are looked at`
+- [x] One room in `laid.rs`; measured with and without it
+- [x] Commit `perf: hold few long records while changes are looked at`
 
 ## End
 
-- [ ] Take each guard out once and see a test fail
-- [ ] The events, their order and numbers beside those of the demo server
+- [x] Take each guard out once and see a test fail
+- [x] The events, their order and numbers beside those of the demo server
 - [ ] After r is merged: the merge of `origin/main`, all checks, one push, the report
+
+## Measured
+
+On 4 processors, with a release build unless it says something else.
+
+- **A bulk change over 1,000,000 records:** the counts of 4 views that are open are done after 5.5 to 7.8 seconds, about 1.3 seconds for each view. No memory stays behind for it.
+- **One edit in a file with 1,000,000 records:** each view reads one block of 512 KB, and two of them when a bulk change is there. The step itself reads 0.8 MB, and 5.5 MB with a bulk change on the record.
+- **A thousand steps, one each millisecond, while a count runs:** the count gets to its end while they go on.
+- **Long records in `marks`** (one bulk change, only the marks; peak of memory, then time). One room for all of them is what stays, since the time is lost only with records of some 10 MB:
+
+| Records | Threads | Each thread on its own | One room |
+|---|---|---|---|
+| 20 of 60 MB | 4 | 254 MB, 0.69 s | 147 MB, 2.38 s |
+| 20 of 60 MB | 15 | 932 MB, 0.71 s | 189 MB, 2.40 s |
+| 80 of 14 MB | 4 | 237 MB | 136 MB, the same time |
+| 300 of 3 MB | 4 | 84 MB | 81 MB, the same time |
+
+- **The whole pass over the 20 records of 60 MB:** 389 MB before and 262 to 285 MB after with 4 threads, 921 MB before and 334 to 364 MB after with 15, where it takes 2.6 to 2.9 seconds in place of 1.5. A pass without any change needs 147 to 193 MB.
+- **Guards:** 35 were taken out one by one, and each time a test failed.
+
+## Beside the demo server
+
+18 steps with their answers, events, counts and windows were compared, by a test that is not kept. All were the same but for these:
+
+- A new record that never matched is listed as `kept` by the demo server and not by the program.
+- A window that starts at a new record that is gone: `bad_id` there, the neighbour here.
+- Reverting the only change ends `kept` here and not there.
+- A step that touches nothing in the list of a view: one more count here, none there.
+- After a large change the demo server tells a count that is not done at once. The program tells the first one when it has looked at something.
+- The words of `bad_request` for a bulk change without a filter.
