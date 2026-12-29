@@ -129,6 +129,13 @@ export const editorLine = (id: RecordId, isNew: boolean): Line =>
   new Line(id, ROOT, 'editor', isNew ? 'n' : '');
 
 /**
+ * Which of several values with the same path a line shows: see `LineRef.key`. On the one line of a
+ * closed record nobody can tell, so it counts as the first.
+ */
+export const occurrenceOf = ({ key, path }: LineRef): number =>
+  Number(/^#(\d+)/.exec(key.slice(keyOf(path).length))?.[1] ?? 1);
+
+/**
  * Index of the line with this key, or of the nearest line around it that is there.
  * Keys are long in a deep record, so only those of lines on the path are built.
  */

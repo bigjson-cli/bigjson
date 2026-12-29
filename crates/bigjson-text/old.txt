@@ -95,12 +95,6 @@ queries.unknown_method
 queries.unknown_name
 queries.unknown_name_hyphen
 queries.unknown_type
-reader.folded
-reader.folded_items
-reader.folded_keys
-reader.unfolded
-reader.unfolded_items
-reader.unfolded_keys
 records.about
 records.no_file_open
 records.not_open

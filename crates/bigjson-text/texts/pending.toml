@@ -73,6 +73,11 @@ kind = "hint"
 where = "the title of a change in the drawer, which is a button"
 text = "Go to this record"
 
+[rests]
+kind = "hint"
+where = "in the drawer, below a change that does nothing any more"
+text = "Its value or record is gone. Save leaves this change out."
+
 [revert_change]
 kind = "reader"
 where = "the button beside a change"

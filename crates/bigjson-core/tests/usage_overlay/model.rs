@@ -130,6 +130,16 @@ impl Child {
 }
 
 impl Children {
+    /// The place of one of the members with a name, from 1.
+    fn nth(&self, name: &str, nth: u64) -> Option<usize> {
+        let mut all = self.all.iter().enumerate();
+        let has = |(_, child): &(usize, &Child)| {
+            child.is_shown() && child.name().as_deref() == Some(name)
+        };
+        let index = usize::try_from(nth.checked_sub(1)?).ok()?;
+        all.by_ref().filter(has).nth(index).map(|(place, _)| place)
+    }
+
     /// The text between the brackets.
     pub fn text(&self) -> String {
         let (shown, tail) = self.rendered();
@@ -506,7 +516,8 @@ pub type List = Option<u64>;
 #[derive(Clone, Debug)]
 pub enum Doing {
     Set(Vec<PathStep>, String),
-    Rename(Vec<PathStep>, String),
+    /// Only one of the members with the name, from 1; `None`: all of them.
+    Rename(Vec<PathStep>, String, Option<u64>),
     Replace(String),
     /// The number and the text of the new record.
     Insert(u64, String),
@@ -771,11 +782,14 @@ impl Model {
         if list.all[place].state == State::Deleted {
             return Err(Not::Deleted);
         }
-        if let (Doing::Rename(path, to), true) = (&change.doing, list.is_object)
+        if let (Doing::Rename(path, to, nth), true) = (&change.doing, list.is_object)
             && path.is_empty()
         {
             let from = list.all[place].name().ok_or(Not::NoRecord)?;
-            rename(list, &from, to)?;
+            if how == How::First && nth.is_some_and(|nth| list.nth(&from, nth) != Some(place)) {
+                return Err(Not::NoRecord);
+            }
+            rename(list, &from, to, Some(place))?;
             return Ok(None);
         }
         let child = &mut list.all[place];
@@ -815,14 +829,23 @@ impl Model {
                 let which = child.node.name_here(&names).ok_or(Not::NoRecord)?;
                 put(child.node.find(which).ok_or(Not::NoRecord)?, text, true)
             }
-            Doing::Rename(path, to) => {
-                let names = value(path)?;
+            Doing::Rename(path, to, nth) => {
+                let mut names = value(path)?;
+                if let (Some(nth), How::First) = (nth, how) {
+                    let owner = child.node.owner_of(names[0]).ok_or(Not::NoRecord)?;
+                    let Some(PathStep::Key(from)) = path.last() else {
+                        return Err(Not::NoRecord);
+                    };
+                    let place = owner.nth(from, *nth).ok_or(Not::NoRecord)?;
+                    names = owner.all[place].node.names.clone();
+                }
                 let which = child.node.name_here(&names).ok_or(Not::NoRecord)?;
                 let owner = child.node.owner_of(which).ok_or(Not::NoRecord)?;
                 let mut all = owner.all.iter();
-                let from = all.find(|child| child.is_shown() && child.node.is(which));
-                let from = from.and_then(Child::name).ok_or(Not::NoRecord)?;
-                rename(owner, &from, to)?;
+                let place = all.position(|child| child.is_shown() && child.node.is(which));
+                let place = place.ok_or(Not::NoRecord)?;
+                let from = owner.all[place].name().ok_or(Not::NoRecord)?;
+                rename(owner, &from, to, nth.map(|_| place))?;
                 Ok(Some(names))
             }
             Doing::Replace(text) => put(&mut child.node, text, is_valid),
@@ -1047,7 +1070,8 @@ impl Children {
     }
 }
 
-fn rename(object: &mut Children, from: &str, to: &str) -> Result<(), Not> {
+/// All members with one name get another one, or only the one at a place.
+fn rename(object: &mut Children, from: &str, to: &str, only: Option<usize>) -> Result<(), Not> {
     if from == to {
         return Err(Not::Same);
     }
@@ -1060,8 +1084,10 @@ fn rename(object: &mut Children, from: &str, to: &str) -> Result<(), Not> {
     {
         return Err(Not::NameTaken);
     }
-    for child in object.all.iter_mut().filter(shown()) {
-        if child.name().as_deref() == Some(from)
+    for (place, child) in object.all.iter_mut().enumerate() {
+        if child.is_shown()
+            && child.name().as_deref() == Some(from)
+            && only.is_none_or(|only| only == place)
             && let Some((literal, _)) = &mut child.name
         {
             *literal = format!("\"{to}\"");
@@ -1091,6 +1117,49 @@ impl Steps {
             let _ = model.make(change, how);
         }
         model
+    }
+
+    /// The numbers of the changes whose value or record is not there. `now`: the file with all
+    /// changes.
+    pub fn resting(&self, now: &Model) -> Vec<u64> {
+        let is_made = |number: u64| {
+            let is_it =
+                |change: &Change| matches!(change.doing, Doing::Insert(own, _) if own == number);
+            self.changes.iter().any(is_it)
+        };
+        let is_there = |change: &Change| {
+            let Some((children, false)) = now.list(change.list) else {
+                return false;
+            };
+            let child = |id: Id| {
+                children.all.iter().find(|child| match (id, child.state) {
+                    (Id::File(start), State::There) => child.start == Some(start),
+                    (Id::New(number), State::New(own)) => number == own,
+                    _ => false,
+                })
+            };
+            match (&change.doing, change.record) {
+                (Doing::Delete, _) => true,
+                (Doing::Bulk(ids, Act::Delete), _) => ids.iter().any(|id| match id {
+                    Id::File(_) => true,
+                    Id::New(number) => is_made(*number),
+                }),
+                (Doing::Bulk(ids, _), _) => ids.iter().any(|id| child(*id).is_some()),
+                (Doing::Insert(number, _) | Doing::Duplicate(number), _) => {
+                    child(Id::New(*number)).is_some()
+                }
+                (_, None) => false,
+                (doing, Some(record)) => child(record).is_some_and(|child| match doing {
+                    Doing::Set(path, _) | Doing::Rename(path, ..) if !path.is_empty() => {
+                        let names = change.which.as_deref().unwrap_or_default();
+                        child.node.clone().name_here(names).is_some()
+                    }
+                    _ => true,
+                }),
+            }
+        };
+        let resting = self.changes.iter().filter(|change| !is_there(change));
+        resting.map(|change| change.seq).collect()
     }
 
     pub fn revert(&mut self, seq: u64) {
@@ -1146,6 +1215,33 @@ pub fn file(chance: &mut Chance, is_document: bool) -> String {
         if !is_last || text.ends_with('\n') || chance.below(2) == 0 {
             text += line_end;
         }
+    }
+    text
+}
+
+/// One or two objects, as lines or as a document that is one of them, in which few names stand
+/// for many members.
+pub fn doubled(chance: &mut Chance, is_document: bool) -> String {
+    let mut text = String::new();
+    for line in 0..if is_document { 1 } else { 1 + chance.below(2) } {
+        if line > 0 {
+            text.push('\n');
+        }
+        text.push('{');
+        for at in 0..2 + chance.below(5) {
+            if at > 0 {
+                text.push(',');
+            }
+            text += &format!("\"{}\":", chance.of(&["a", "a", "b", "\\u0061", "c"]));
+            text += chance.of(&[
+                "1",
+                "null",
+                "\"\"",
+                "{\"a\":1,\"a\":2}",
+                "[{\"a\":3,\"b\":4,\"a\":5}]",
+            ]);
+        }
+        text.push('}');
     }
     text
 }

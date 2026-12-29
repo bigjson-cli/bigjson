@@ -405,9 +405,18 @@ export function mountRowActions(session: Session): void {
         run(line);
       },
     });
+    const rename = () => {
+      const now = windows()?.record(line.id);
+      // Of a record that is cut the text tells nothing of the names behind the cut: there it has to
+      // be the same answer that brought it, and nothing newer may be known.
+      const isSeen = !now?.cut || (!windows()?.isOutdated && windows()?.seenRev(line.id) === line.rev);
+      // Which of several members with one name was clicked is known only of the text of before.
+      if (now?.text === record.text && isSeen) rows.rename(line, path);
+      else session.tell(editing.valueGone);
+    };
     return [
       item(editing.editRecord, !isDeleted && !isLazy, rows.editRecord),
-      item(editing.renameKey, !isDeleted && hasKey, () => rows.rename(line, path)),
+      item(editing.renameKey, !isDeleted && hasKey, rename),
       ...(isAtStart(line.id) ? [item(editing.insertAbove, !isInObject, rows.insertAbove)] : []),
       item(editing.insertBelow, !isInObject, rows.insertBelow),
       item(editing.duplicateRecord, !isInObject && !isBroken && !isDeleted, rows.duplicate),
@@ -444,10 +453,24 @@ export function mountRowActions(session: Session): void {
     return record ? isFilled(record.text, path, record.cut) : false;
   }
 
+  /** Which of the values with the same path was picked in a closed record: their order is that of the text. */
+  function nthPicked(): number {
+    const { element, at } = picked ?? {};
+    const row = element?.closest('.row');
+    if (!row || at === undefined) return 1;
+    // A list or an object has a part for each of its brackets.
+    const isStart = (part: HTMLElement) =>
+      part.dataset.path === element?.dataset.path && !['}', ']'].includes(part.textContent ?? '');
+    const before = partsOf(row).slice(0, at + 1);
+    return Math.max(1, before.filter(isStart).length);
+  }
+
   more.onclick = () => {
-    const line = target;
     const view = windows()?.view;
-    if (!line || !view) return;
+    if (!target || !view) return;
+    const isPicked = target.kind === 'compact' && picked?.line.id === target.id;
+    // Kept as it is now: while the menu is open, the file can be read again or saved.
+    const line = { ...session.changes.seen(target), ...(isPicked && { nth: nthPicked() }) };
     const path = pathOf(line);
     // A member of an object is itself a field; a record of a list has no path.
     const key = view.kind === 'object' ? windows()?.record(line.id)?.key : undefined;
@@ -479,6 +502,7 @@ export function mountRowActions(session: Session): void {
         key: path === line.path ? line.key : keyOf(path),
         path,
         kind: line.kind,
+        ...(line.rev !== undefined && { rev: line.rev }),
       };
       views.push({ label: 'Zoom in', run: () => session.zoomIn(zoomed) });
     }

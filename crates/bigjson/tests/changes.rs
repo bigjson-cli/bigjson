@@ -126,8 +126,9 @@ fn text_of(text: &Text) -> &str {
 #[test]
 fn each_kind_goes_round() {
     // A change, the id of the record that it makes, the records that it touches, and what the
-    // list says of it, but for its number.
-    type Case = (Value, Option<&'static str>, Value, Value);
+    // list says of it, but for its number. At last the changes before it whose value or record
+    // it takes away.
+    type Case = (Value, Option<&'static str>, Value, Value, Vec<usize>);
     let lines: Vec<Case> = vec![
         (
             set("8", json!(["n"]), "5"),
@@ -135,6 +136,7 @@ fn each_kind_goes_round() {
             json!(["8"]),
             json!({ "kind": "set", "container": [], "id": "8", "number": 2, "path": ["n"],
                 "before": "2", "after": "5" }),
+            vec![],
         ),
         (
             json!({ "kind": "rename", "container": [], "id": "8", "path": ["n"], "to": "\"m" }),
@@ -142,6 +144,7 @@ fn each_kind_goes_round() {
             json!(["8"]),
             json!({ "kind": "rename", "container": [], "id": "8", "number": 2, "path": ["n"],
                 "before": "n", "after": "\"m" }),
+            vec![],
         ),
         (
             json!({ "kind": "replace", "container": [], "id": "0", "text": "[1, 2]" }),
@@ -149,12 +152,14 @@ fn each_kind_goes_round() {
             json!(["0"]),
             json!({ "kind": "replace", "container": [], "id": "0", "number": 1,
                 "before": "{\"n\":1}", "after": "[1,2]" }),
+            vec![],
         ),
         (
             insert(Some("0"), "7"),
             Some("0+1"),
             json!(["0+1"]),
             json!({ "kind": "insert", "container": [], "id": "0+1", "number": 1, "after": "7" }),
+            vec![],
         ),
         (
             insert(None, "8"),
@@ -162,6 +167,7 @@ fn each_kind_goes_round() {
             json!(["start+2"]),
             json!({ "kind": "insert", "container": [], "id": "start+2", "number": null,
                 "after": "8" }),
+            vec![],
         ),
         (
             json!({ "kind": "duplicate", "container": [], "id": "8" }),
@@ -169,6 +175,7 @@ fn each_kind_goes_round() {
             json!(["8+3"]),
             json!({ "kind": "duplicate", "container": [], "id": "8+3", "number": 2,
                 "after": "{\"\\\"m\":5}" }),
+            vec![],
         ),
         // An empty way is the whole record.
         (
@@ -177,12 +184,14 @@ fn each_kind_goes_round() {
             json!(["8+3"]),
             json!({ "kind": "replace", "container": [], "id": "8+3", "number": 2,
                 "before": "{\"\\\"m\":5}", "after": "true" }),
+            vec![],
         ),
         (
             delete("8"),
             None,
             json!(["8"]),
             json!({ "kind": "delete", "container": [], "id": "8", "number": 2 }),
+            vec![1, 2],
         ),
     ];
     let document: Vec<Case> = vec![
@@ -192,18 +201,21 @@ fn each_kind_goes_round() {
             json!(["1"]),
             json!({ "kind": "set", "container": [], "id": "1", "number": 1, "path": ["n"],
                 "before": "1", "after": "5" }),
+            vec![],
         ),
         (
             insert(Some("9"), "7"),
             Some("9+1"),
             json!(["9+1"]),
             json!({ "kind": "insert", "container": [], "id": "9+1", "number": 2, "after": "7" }),
+            vec![],
         ),
         (
             delete("9"),
             None,
             json!(["9"]),
             json!({ "kind": "delete", "container": [], "id": "9", "number": 2 }),
+            vec![],
         ),
     ];
     let object: Vec<Case> = vec![
@@ -213,6 +225,7 @@ fn each_kind_goes_round() {
             json!(["1"]),
             json!({ "kind": "rename", "container": [], "id": "1", "number": 1, "path": [],
                 "before": "a", "after": "c" }),
+            vec![],
         ),
         (
             json!({ "kind": "set", "container": ["7", "b"], "id": "17", "path": ["x"],
@@ -221,6 +234,7 @@ fn each_kind_goes_round() {
             json!(["7"]),
             json!({ "kind": "set", "container": ["7", "b"], "id": "17", "number": 1,
                 "path": ["x"], "before": "1", "after": "0" }),
+            vec![],
         ),
         (
             json!({ "kind": "replace", "container": ["7"], "id": "12", "text": "1" }),
@@ -228,12 +242,14 @@ fn each_kind_goes_round() {
             json!(["7"]),
             json!({ "kind": "replace", "container": ["7"], "id": "12", "number": 1,
                 "before": "[{\"x\":0}]", "after": "1" }),
+            vec![2],
         ),
         (
             delete("7"),
             None,
             json!(["7"]),
             json!({ "kind": "delete", "container": [], "id": "7", "number": 2 }),
+            vec![2, 3],
         ),
     ];
     let files = [
@@ -245,8 +261,8 @@ fn each_kind_goes_round() {
     let server = Server::new();
     for (name, content, cases) in files {
         let mut page = Page::new(&server, name, content);
-        let mut entries = Vec::new();
-        for (seq, (change, id, touched, entry)) in (1..).zip(cases) {
+        let mut entries: Vec<Value> = Vec::new();
+        for (seq, (change, id, touched, entry, resting)) in (1..).zip(cases) {
             let answer = page.add(change.clone());
             assert_eq!(answer["seq"], seq, "{change}");
             assert_eq!(answer.get("id").and_then(Value::as_str), id, "{change}");
@@ -262,6 +278,9 @@ fn each_kind_goes_round() {
                 assert_eq!(shown.expect("it is open")["pending"], 1);
             }
             assert_eq!(page.events(), [Value::Null; 0], "{change}");
+            for at in resting {
+                entries[at - 1]["rests"] = true.into();
+            }
             let mut entry = entry;
             entry["seq"] = seq.into();
             entries.push(entry);
@@ -995,6 +1014,225 @@ fn find_gives_the_path_in_the_file() {
     assert_eq!(new, "container_gone");
 }
 
+/// The clicked one of doubled names, by which of them it is; a member on the screen by its id.
+#[test]
+fn one_member_is_renamed() {
+    let server = Server::new();
+    let mut page = Page::new(&server, "a.jsonl", "{\"a\":1,\"a\":2,\"a\":3}\n");
+    let rename = |nth: Value| {
+        let mut change = json!({ "kind": "rename", "container": [], "id": "0", "path": ["a"],
+            "to": "b" });
+        if !nth.is_null() {
+            change["nth"] = nth;
+        }
+        change
+    };
+    for nth in [0, 4] {
+        assert_eq!(page.refused(rename(json!(nth)))["code"], "bad_id");
+    }
+    assert_eq!(page.refused(rename(json!(-1)))["code"], "bad_request");
+    // A copy says how the record looks.
+    let text = |page: &mut Page| {
+        page.add(json!({ "kind": "duplicate", "container": [], "id": "0" }));
+        let list = page.list();
+        page.step("change.undo");
+        let last = list["changes"].as_array().and_then(|all| all.last());
+        last.expect("the copy")["after"].clone()
+    };
+    page.add(rename(json!(2)));
+    assert_eq!(text(&mut page), "{\"a\":1,\"b\":2,\"a\":3}");
+    page.step("change.undo");
+    page.add(rename(Value::Null));
+    assert_eq!(text(&mut page), "{\"b\":1,\"b\":2,\"b\":3}");
+
+    let mut page = Page::new(&server, "a.json", "{\"a\":1,\"a\":2}");
+    let rename = |id: &str, to: &str| json!({ "kind": "rename", "container": [], "id": id, "path": [], "to": to });
+    page.add(rename("7", "b"));
+    assert_eq!(page.refused(rename("1", "b"))["code"], "exists");
+    page.add(rename("1", "c"));
+    assert_eq!(page.list()["changes"][1]["before"], "a");
+}
+
+/// The page sends the number of the state in which it has seen the record. A step does not
+/// matter; a state from before the file was read again does, also with a view of the new one.
+#[test]
+fn a_request_tells_what_the_page_has_seen() {
+    let server = Server::new();
+    let mut page = Page::new(&server, "a.jsonl", "[1]\n[2]\n");
+    let id = page.file["id"].clone();
+    let seen = page.list()["rev"].clone();
+    let with = |rev: &Value, mut fields: Value| {
+        fields["file"] = id.clone();
+        if !rev.is_null() {
+            fields["rev"] = rev.clone();
+        }
+        fields
+    };
+    let change = || json!({ "change": delete("0") });
+    let find = || json!({ "container": [], "record": "4", "path": [] });
+    let mut other = server.tab();
+    other.view(&page.file);
+    let theirs = with(&Value::Null, json!({ "change": insert(None, "7") }));
+    let seq = other.ask("change.add", theirs)["seq"].clone();
+    page.tab.ask("change.add", with(&seen, change()));
+    page.tab.ask("container.find", with(&seen, find()));
+    page.tab
+        .ask("change.revert", with(&seen, json!({ "seq": seq })));
+
+    let list = page.list();
+    let (old, before) = (list["rev"].clone(), list["changes"][0]["seq"].clone());
+    other.ask("file.reload", with(&Value::Null, json!({ "drop": old })));
+    page.tab.view(&page.file);
+    let now = page.list()["rev"].clone();
+    assert!(now.as_u64() > old.as_u64());
+    for rev in [&seen, &old] {
+        for (op, fields) in [
+            ("change.add", change()),
+            ("container.find", find()),
+            ("change.revert", json!({ "seq": before })),
+            // Before anybody looks whether the list is there.
+            (
+                "container.find",
+                json!({ "container": ["99"], "record": "0", "path": [] }),
+            ),
+        ] {
+            let refused = page.tab.refused(op, with(rev, fields));
+            assert_eq!(refused, "not_open", "{op} of {rev}");
+        }
+    }
+    assert_eq!(page.list()["changes"], json!([]));
+    // A page that does not say it is taken as before, and one that does can go on.
+    page.tab.ask("container.find", with(&Value::Null, find()));
+    page.tab.ask("container.find", with(&now, find()));
+    page.tab.ask("change.add", with(&Value::Null, change()));
+    page.tab.ask("change.undo", page.of_file());
+    let seq = page.tab.ask("change.add", with(&now, change()))["seq"].clone();
+    page.tab
+        .ask("change.revert", with(&now, json!({ "seq": seq })));
+}
+
+/// Two tabs and lines of equal length: when one has the file read again, each id leads to
+/// another record. What the other tab asks for reaches the record that it has seen, or none.
+#[test]
+fn nothing_reaches_another_record_over_a_reload() {
+    const HISTORIES: u64 = 1_000;
+    const LINE: u64 = 21;
+    let server = Server::new();
+    let line = |n: u64| format!("{{\"k\":{n},\"l\":[0]}}\n");
+    let content = |first: u64| (0..4).map(|n| line(first + n)).collect::<String>();
+    assert_eq!(line(100_000).len() as u64, LINE);
+    let mut first = 100_000;
+    let mut page = Page::new(&server, "a.jsonl", content(first));
+    let id = page.file["id"].clone();
+    let mut other = server.tab();
+    other.view(&page.file);
+    let (mut done, mut refused, mut reloads) = (0_u64, 0_u64, 0_u64);
+    for seed in 1..=HISTORIES {
+        let mut chance = Chance(0x9e37_79b9 * seed);
+        // What this tab has seen: which record had an id, and which change was about it.
+        let mut records: Vec<(String, u64, Value)> = Vec::new();
+        let mut entries: Vec<(Value, u64, Value)> = Vec::new();
+        for _ in 0..12 {
+            match chance.below(10) {
+                0 | 1 => {
+                    let view = page.tab.view(&page.file);
+                    let answer = page.tab.window(&view, json!({ "fraction": 0 }), 1, 100);
+                    for record in answer["records"].as_array().expect("a list") {
+                        let text = record["text"].as_str().expect("a text");
+                        let text: Value = serde_json::from_str(text).expect("JSON");
+                        let own = record["id"].as_str().expect("an id").to_owned();
+                        let name = text["k"].as_u64().expect("its number");
+                        records.push((own, name, answer["rev"].clone()));
+                    }
+                }
+                2 => {
+                    let list = page.list();
+                    for entry in list["changes"].as_array().expect("a list") {
+                        let at: u64 = entry["id"]
+                            .as_str()
+                            .and_then(|id| id.parse().ok())
+                            .expect("a record of the file");
+                        let name = first + at / LINE;
+                        entries.push((entry["seq"].clone(), name, list["rev"].clone()));
+                    }
+                }
+                3 | 4 => {
+                    first = 100_000 + chance.below(1_000);
+                    std::fs::write(server.path("a.jsonl"), content(first)).expect("written");
+                    let rev = other.ask("change.list", page.of_file())["rev"].clone();
+                    other.ask("file.reload", json!({ "file": id, "drop": rev }));
+                    other.view(&page.file);
+                    reloads += 1;
+                }
+                5 => {
+                    let at = (LINE * chance.below(4)).to_string();
+                    let change = set(&at, json!(["l"]), &chance.below(99).to_string());
+                    other.ask("change.add", json!({ "file": id, "change": change }));
+                }
+                6 | 7 if !records.is_empty() => {
+                    let at = chance.below(records.len() as u64) as usize;
+                    let (own, name, rev) = records[at].clone();
+                    let change = set(&own, json!(["l"]), &(100 + chance.below(99)).to_string());
+                    let fields = json!({ "file": id, "change": change, "rev": rev });
+                    let sent = page.tab.send("change.add", fields);
+                    let answer = page.tab.answer(sent);
+                    if answer.get("code").is_none() {
+                        let there = first + own.parse::<u64>().expect("an offset") / LINE;
+                        assert_eq!(there, name, "seed {seed}: an edit");
+                        done += 1;
+                    } else {
+                        assert_eq!(answer["code"], "not_open", "seed {seed}");
+                        refused += 1;
+                    }
+                }
+                8 if !entries.is_empty() => {
+                    let at = chance.below(entries.len() as u64) as usize;
+                    let (seq, name, rev) = entries.swap_remove(at);
+                    let before = page.list();
+                    let fields = json!({ "file": id, "seq": seq, "rev": rev });
+                    let sent = page.tab.send("change.revert", fields);
+                    let answer = page.tab.answer(sent);
+                    if answer.get("code").is_none() {
+                        let all = before["changes"].as_array().expect("a list");
+                        let own = all.iter().find(|entry| entry["seq"] == seq);
+                        let own = own.expect("it was there")["id"].as_str();
+                        let at: u64 = own.expect("an id").parse().expect("an offset");
+                        assert_eq!(first + at / LINE, name, "seed {seed}: a revert");
+                        done += 1;
+                    } else {
+                        // It can have been taken back already.
+                        let code = answer["code"].as_str().expect("a code");
+                        assert!(["not_open", "change_refused"].contains(&code), "{code}");
+                        refused += 1;
+                    }
+                }
+                _ if !records.is_empty() => {
+                    let at = chance.below(records.len() as u64) as usize;
+                    let (own, name, rev) = records[at].clone();
+                    let fields = json!({ "file": id, "container": [], "record": own,
+                        "path": [], "rev": rev });
+                    let sent = page.tab.send("container.find", fields);
+                    let answer = page.tab.answer(sent);
+                    if answer.get("code").is_none() {
+                        assert_eq!(answer["container"], json!([own]));
+                        let there = first + own.parse::<u64>().expect("an offset") / LINE;
+                        assert_eq!(there, name, "seed {seed}: a zoom");
+                        done += 1;
+                    } else {
+                        assert_eq!(answer["code"], "not_open", "seed {seed}");
+                        refused += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        page.tab.waiting.clear();
+        other.waiting.clear();
+    }
+    println!("{done} done, {refused} refused, {reloads} times read again");
+    assert!(done > HISTORIES && refused > HISTORIES / 2 && reloads > HISTORIES);
+}
+
 /// The bytes that the changes were made for are not there any more.
 #[test]
 fn a_file_that_was_changed_in_place_takes_no_change() {
@@ -1344,6 +1582,59 @@ fn a_step_ends_with_its_tab() {
         assert_eq!(seen, (&json!(1), Some(1)), "{end:?}");
         assert_eq!(other.ask("change.add", change)["seq"], 2, "{end:?}");
     }
+}
+
+/// Which changes rest is worked out from the file, and that can take seconds.
+#[test]
+fn a_long_look_at_the_list_holds_up_no_step() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        rests_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    page.add(delete("0"));
+    page.events();
+    let mut other = server.tab();
+    other.view(&page.file);
+
+    let list = page.tab.send("change.list", page.of_file());
+    wait_until("the look", || gate.waiting() == 1);
+    // Another tab goes on, and this one, too.
+    let change = json!({ "file": page.file["id"], "change": delete("2") });
+    assert_eq!(other.ask("change.add", change)["seq"], 2);
+    page.tab.ask("change.undo", page.of_file());
+    page.tab.ask("change.undo", page.of_file());
+    // Only one thread looks at a file, however many ask.
+    let second = other.send("change.list", page.of_file());
+    let summary = other.ask(
+        "view.open",
+        json!({ "file": page.file["id"], "container": [], "spec": null }),
+    );
+    assert_eq!(summary.get("code"), None);
+    assert_eq!(gate.waiting(), 1);
+    gate.open();
+    // It is the list of the moment in which it was read, with the number of that moment.
+    let list = page.tab.answer(list);
+    assert_eq!(
+        (&list["rev"], &list["undoable"], &list["redoable"]),
+        (&1.into(), &true.into(), &false.into())
+    );
+    assert_eq!(list["changes"].as_array().map(Vec::len), Some(1));
+    let second = other.answer(second);
+    assert_eq!(
+        (&second["rev"], &second["changes"]),
+        (&4.into(), &json!([]))
+    );
+
+    // It ends with its tab, and the next one comes to its turn.
+    gate.close();
+    page.tab.send("change.list", page.of_file());
+    wait_until("the look of the tab", || gate.waiting() == 1);
+    drop(page);
+    wait_until("its end", || gate.waiting() == 0);
 }
 
 #[test]

@@ -49,6 +49,10 @@ export interface LineRef {
   key: string;
   path: ValuePath;
   kind: LineKind;
+  /** The change state in which the user has seen it, when that was noted: see `Windows.seenRev`. */
+  rev?: number;
+  /** Which of the members with the last name of a path was meant, from 1, when there can be several. */
+  nth?: number;
 }
 
 /** The place on screen. `line` counts the lines of the record from 0. */
@@ -215,6 +219,10 @@ class Folds extends FoldState {
   }
 }
 
+/** So many records above a new one are followed, in case that those next to it go. */
+const MOST_ABOVE = 100;
+const NONE_ABOVE = { of: null, ids: [], isAll: false };
+
 /** What names a list in the breadcrumb. */
 interface Label {
   readonly text: string;
@@ -281,6 +289,8 @@ export class TabPlace implements Place {
   refused: Refused | null = null;
   count: ViewCount | null = null;
   editor: Editor | null = null;
+  /** The records above one behind which a new one is being written, the nearest first. */
+  #above: { of: RecordId | null; ids: readonly RecordId[]; isAll: boolean } = NONE_ABOVE;
   isBroken = false;
   /** Of a container inside the file. */
   #indexed: number | null = null;
@@ -352,10 +362,27 @@ export class TabPlace implements Place {
     Object.assign(this, { stage, anchor, fraction, editing: null, current: null, draft: '', refused: null });
   }
 
+  /**
+   * See `Windows.above`. With those that were seen before: the rows can begin at the screen again,
+   * and the record itself can be gone by now.
+   */
+  get above(): { readonly ids: readonly RecordId[]; readonly isAll: boolean } {
+    const { editor, windows } = this;
+    if (!editor?.isNew || !editor.id) return NONE_ABOVE;
+    const { id: of } = editor;
+    const now = windows?.above(of, MOST_ABOVE);
+    const before = this.#above.of === of ? this.#above : NONE_ABOVE;
+    if (!now) return before;
+    const ids = [...new Set([...now.ids, ...before.ids])];
+    const isAll = now.isAll || (before.isAll && ids.length <= MOST_ABOVE);
+    this.#above = { of, ids: ids.slice(0, MOST_ABOVE), isAll };
+    return this.#above;
+  }
+
   /** The records whose new ids are wanted after a save. The most important ones come first. */
   kept(): RecordId[] {
     const lists = this.path.length > 0 ? [] : this.file.places.map(({ path }) => path[0]);
-    const all = [this.editor?.id, ...lists, this.current?.id, ...this.folds.ids];
+    const all = [this.editor?.id, ...this.above.ids, ...lists, this.current?.id, ...this.folds.ids];
     return [...new Set(all.flatMap((id) => (id ? [String(id)] : [])))];
   }
 
@@ -380,7 +407,7 @@ export class TabPlace implements Place {
   moveTo(anchors: readonly SavedAnchor[]): void {
     const saved = this.anchorIn(anchors);
     const ids = idsOf(saved);
-    const { anchor, current, editor } = this;
+    const { anchor, current, editor, above } = this;
     const at = anchor && ids.get(anchor.id);
     if (anchor && at !== undefined && at !== null) {
       this.anchor = { ...anchor, id: at };
@@ -396,7 +423,14 @@ export class TabPlace implements Place {
     this.current = current && line ? { ...current, id: line } : null;
     this.folds = this.folds.movedTo(ids);
     // Before the first record is there still.
-    const id = editor?.id ? ids.get(editor.id) : editor?.id;
+    let id = editor?.id ? ids.get(editor.id) : editor?.id;
+    if (editor?.isNew && saved) {
+      const left = above.ids.flatMap((one) => ids.get(one) ?? []);
+      // The nearest record above that is left, or else the one beside the top of the screen.
+      if (id === undefined) id = left.shift() ?? (above.isAll ? null : saved.anchor);
+      // The next save can come before the user looks here again.
+      if (id) this.#above = { of: id, ids: left, isAll: above.isAll };
+    }
     this.editor = editor && id !== undefined ? { ...editor, id } : null;
     for (const [stage, { fraction }] of this.left) this.left.set(stage, { anchor: null, fraction });
   }

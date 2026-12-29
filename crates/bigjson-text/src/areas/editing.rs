@@ -32,8 +32,14 @@ pub fn discard_all_and_switch(file: impl Display, others: u64) -> Text { let is_
 /// question: {file} has pending changes. Discard them and switch?
 pub fn discard_and_switch(file: impl Display) -> Text { Text::made(format!("{file} has pending changes. Discard them and switch?")) }
 
-/// notification: The record that you were editing is gone. Your text for it is lost.
-pub static DRAFT_LOST: Text = Text::fixed("The record that you were editing is gone. Your text for it is lost.");
+/// notification: The record that you were editing is gone, and your text for it is lost
+pub static DRAFT_GONE: Text = Text::fixed("The record that you were editing is gone, and your text for it is lost");
+
+/// notification: Another list was opened, and your text for a record is lost
+pub static DRAFT_LEFT: Text = Text::fixed("Another list was opened, and your text for a record is lost");
+
+/// notification: The file was saved or read again, and your text for a record is lost
+pub static DRAFT_LOST: Text = Text::fixed("The file was saved or read again, and your text for a record is lost");
 
 /// action: Duplicate record
 pub static DUPLICATE_RECORD: Text = Text::fixed("Duplicate record");
@@ -77,8 +83,8 @@ pub static NEW_VALUE: Text = Text::fixed("New value as JSON");
 /// part: no longer matches
 pub static NO_LONGER_MATCHES: Text = Text::fixed("no longer matches");
 
-/// error: There is no room for more pending changes. Save, or discard some.
-pub static NO_ROOM: Text = Text::fixed("There is no room for more pending changes. Save, or discard some.");
+/// error: There is no room for more pending changes. Save, or undo some.
+pub static NO_ROOM: Text = Text::fixed("There is no room for more pending changes. Save, or undo some.");
 
 /// error: This change is no longer pending
 pub static NO_SUCH_CHANGE: Text = Text::fixed("This change is no longer pending");

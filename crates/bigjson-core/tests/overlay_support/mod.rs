@@ -74,6 +74,16 @@ pub fn rename(path: &[PathStep], to: &str) -> NewChange {
     NewChange::Rename {
         path: path.to_vec(),
         to: to.to_owned(),
+        nth: None,
+    }
+}
+
+/// Only one of the members with this name, from 1.
+pub fn rename_nth(path: &[PathStep], to: &str, nth: u64) -> NewChange {
+    NewChange::Rename {
+        path: path.to_vec(),
+        to: to.to_owned(),
+        nth: Some(nth),
     }
 }
 
@@ -197,7 +207,13 @@ impl Opened {
         applied.seq.expect("it has a number")
     }
 
-    /// The same for a new record, and gives its id.
+    /// The same for a new record that is there.
+    pub fn change_new(&mut self, at: &Place, record: RecordId, change: NewChange) -> u64 {
+        let applied = self.add(at, Some(record), change);
+        applied.expect("the change is made").seq.expect("a number")
+    }
+
+    /// Makes a new record, and gives its id.
     pub fn new_record(
         &mut self,
         at: &Place,
