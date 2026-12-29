@@ -68,6 +68,7 @@ Each test was seen failing first.
 - [x] An empty line is a record without a byte: `empty_lines_keep_their_places`, `a_tab_at_the_end_comes_to_what_is_above`, `an_empty_line_stays_before_what_is_put_behind_it`; the model of the places has files with empty lines
 - [x] The step that closes a file looks at the old one first, for at most 50 ms, and `save.late` comes before the file goes: `what_comes_too_late_is_told_before_the_file_goes`, `a_look_that_hangs_holds_up_no_end`, `a_late_write_is_told_once`; `a_lost_file_stays_in_its_session` has a late line. What comes after that, or from a disk that answers later, is only in the log: no tab has the file
 - [x] `growth_is_no_proof_of_another_change`, `a_save_that_never_began_is_not_told`
+- [x] Second look: `the_shared_thread_does_not_close_a_file_that_was_just_saved`, and two more cases of `a_tab_at_the_end_comes_to_what_is_above`: new records further up, and those of the change before
 - [x] The gap that stays is in the comment of `save` in the core: a file that another program renames into place between the last look and our rename vanishes, and nobody is told
 
 ## Measured

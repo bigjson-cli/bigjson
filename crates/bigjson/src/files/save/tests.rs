@@ -195,6 +195,32 @@ fn a_late_write_is_told_once() {
     files.stop();
 }
 
+/// Files are closed on a thread that all requests share. It does not wait for the disk.
+#[test]
+fn the_shared_thread_does_not_close_a_file_that_was_just_saved() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let files = files_in(folder.path(), Hooks::default());
+    let path = folder.path().join("a.jsonl");
+    std::fs::write(&path, "1\n").expect("it is written");
+    let file = files.open(&path, None).expect("it opens");
+    let source = Arc::clone(&lock(&file.disk).source);
+    let late = Late::of(&file, &source, None, None).expect("it can be looked at");
+    let late = files.note_late(late);
+    let close = || {
+        let gone = files.try_to_take_out(file.id(), None, || ());
+        gone.expect("it is open").map(|gone| files.closed(gone))
+    };
+    assert!(close().is_none(), "it has waited for the disk");
+    assert!(files.get(file.id()).is_ok());
+    // Somebody has looked.
+    drop(late);
+    assert!(close().is_some());
+    assert!(files.get(file.id()).is_err());
+    files.stop();
+}
+
 /// A path that a save gives a new file belongs to nobody else.
 #[test]
 fn a_path_is_taken_once() {
