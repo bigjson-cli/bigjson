@@ -87,6 +87,9 @@ impl Job {
             (None, Some(known)) if past.goes_on => known.matched_so_far(),
             (None, _) => Arc::default(),
         };
+        // For the count, which reads nothing.
+        self.laid.inserted(&self.cancel)?;
+        self.laid.deleted();
         let mut new = self.test_all(&*self.laid, before.as_ref().or(known))?;
         let still = new.matches().filter(|id| once.contains(id)).count();
         new.has_kept = still < once.len();
@@ -95,7 +98,7 @@ impl Job {
     }
 
     fn test_all(&self, laid: &dyn Laid, known: Option<&New>) -> Result<New, Error> {
-        let inserted = laid.inserted();
+        let inserted = laid.inserted(&self.cancel)?;
         let known: HashMap<RecordId, &(Inserted, Said)> = match known {
             Some(known) if !inserted.is_empty() => {
                 known.records.iter().map(|one| (one.0.id, one)).collect()

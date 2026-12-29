@@ -10,7 +10,7 @@ use crate::rows::place::{Lead, behind, index_of, lead};
 use crate::rows::{FoundRows, Row, RowOf, RowPlace, RowQuery};
 
 pub(super) fn rows(over: Over<'_>, query: &RowQuery) -> Result<FoundRows, Error> {
-    let inserted = over.laid.inserted();
+    let inserted = over.laid.inserted(over.cancel)?;
     if query.count == 0 {
         if let RowPlace::New(id) = query.from {
             index_of(inserted, id)?;
@@ -22,7 +22,7 @@ pub(super) fn rows(over: Over<'_>, query: &RowQuery) -> Result<FoundRows, Error>
     }
     let mut found = match query.from {
         RowPlace::File(from) if inserted.is_empty() => {
-            let window = Window::new(over, query);
+            let window = Window::new(over, inserted, query);
             let found = window.ask(from, query.inclusive)?;
             FoundRows {
                 rows: found.records.into_iter().map(file_row).collect(),
@@ -34,7 +34,7 @@ pub(super) fn rows(over: Over<'_>, query: &RowQuery) -> Result<FoundRows, Error>
                 rows: Vec::new(),
                 end: End::Pending,
             },
-            Some(lead) => Window::new(over, query).with_new(lead)?,
+            Some(lead) => Window::new(over, inserted, query).with_new(lead)?,
         },
     };
     if !over.laid.is_empty() {
@@ -73,10 +73,10 @@ struct Window<'a> {
 }
 
 impl<'a> Window<'a> {
-    fn new(over: Over<'a>, query: &'a RowQuery) -> Self {
+    fn new(over: Over<'a>, inserted: &'a [Inserted], query: &'a RowQuery) -> Self {
         Self {
             over,
-            inserted: over.laid.inserted(),
+            inserted,
             query,
             rows: Vec::new(),
         }

@@ -221,11 +221,22 @@ pub trait Laid: Send + Sync {
     /// [`CURRENT_SPLICES_MAX`](crate::limits::CURRENT_SPLICES_MAX) changes.
     fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error>;
 
-    /// The records that are not in the file, in their order on the screen.
-    fn inserted(&self) -> &[Inserted];
+    /// The records that are not in the file, in their order on the screen. Whether they are
+    /// there can hang on a bulk change over a record around them, which is read for it once.
+    ///
+    /// # Errors
+    ///
+    /// As [`marks`](Self::marks).
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error>;
 
     /// How many records of the file are marked deleted.
     fn deleted(&self) -> u64;
+
+    /// Whether [`inserted`](Self::inserted) and [`deleted`](Self::deleted) answer without
+    /// reading the file. Reads nothing itself, so it can be asked under a lock.
+    fn is_known(&self) -> bool {
+        true
+    }
 }
 
 /// The records of a container that are not the same at two moments: touched, let go or
@@ -263,8 +274,8 @@ impl Laid for Untouched {
         Ok(None)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        &[]
+    fn inserted(&self, _cancel: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&[])
     }
 
     fn deleted(&self) -> u64 {
@@ -394,7 +405,7 @@ mod tests {
             let now = laid.now(&record, look, &cancel);
             assert!(now.expect("it reads nothing").is_none());
         }
-        assert_eq!(laid.inserted(), []);
+        assert_eq!(laid.inserted(&cancel).expect("it reads nothing"), []);
         assert_eq!(laid.deleted(), 0);
     }
 

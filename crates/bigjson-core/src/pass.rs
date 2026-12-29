@@ -545,16 +545,23 @@ impl Filtered {
 
     /// What is known so far, of the records as they look now: `total`, `checked` and
     /// `matched` count the new ones too, and not those that are marked deleted.
+    ///
+    /// It reads nothing. So `total` can be missing until a thread has read the record around
+    /// the container ([`Laid::is_known`]).
     pub fn count(&self) -> Count {
         let asked = guarded(|| {
             let extent = self.container.extent().span;
-            let (new, deleted) = (self.laid.inserted().len() as u64, self.laid.deleted());
-            (extent, self.container.progress(), new, deleted)
+            // Whoever asks can hold a lock, so nothing is read. The pass finds it out.
+            let known = self.laid.is_known().then(|| {
+                let new = self.laid.inserted(&Cancel::new()).ok()?;
+                Some((new.len() as u64, self.laid.deleted()))
+            });
+            (extent, self.container.progress(), known.flatten())
         });
         self.with(|pass| {
-            let (extent, progress, inserted, deleted) = asked.unwrap_or_else(|| {
+            let (extent, progress, known) = asked.unwrap_or_else(|| {
                 pass.fault();
-                (Span::new(0, 0), Progress::default(), 0, 0)
+                (Span::new(0, 0), Progress::default(), None)
             });
             pass.refresh(&*self.container);
             let tally = pass.tally;
@@ -562,10 +569,11 @@ impl Filtered {
             let new = pass.new_records().map(|new| &**new);
             let of_new = |number: fn(&New) -> u64| new.map_or(0, number);
             let checked = tally.checked + of_new(New::count);
-            let total = if progress.done {
-                Some(progress.records.saturating_sub(deleted) + inserted)
-            } else {
-                done.then_some(checked)
+            let total = match known {
+                Some((inserted, deleted)) if progress.done => {
+                    Some(progress.records.saturating_sub(deleted) + inserted)
+                }
+                _ => done.then_some(checked),
             };
             // File sizes are below 2^53, so this is exact.
             let part = |bytes: u64| (bytes as f64 / extent.len().max(1) as f64).min(1.0);

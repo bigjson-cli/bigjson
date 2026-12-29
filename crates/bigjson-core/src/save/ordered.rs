@@ -269,7 +269,7 @@ pub(super) fn made_through<O: Output>(
         before_finish,
     } = work;
     let extent = container.extent().span;
-    let changed = Changed::of(&**laid);
+    let changed = Changed::of(&**laid, cancel)?;
     let desk = Desk::new(threads.get(), cancel);
     let filter_needs_number = match choice {
         Choice::Every => false,

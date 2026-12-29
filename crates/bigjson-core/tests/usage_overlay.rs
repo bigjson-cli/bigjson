@@ -212,7 +212,8 @@ fn new_ones(overlay: &Arc<Overlay>, at: &Place) -> Vec<(String, String)> {
         assert_eq!(after, new.after);
         (new.id.to_string(), written(&new.text.to_vec()))
     };
-    laid.inserted().iter().map(one).collect()
+    let all = laid.inserted(&Cancel::new()).expect("it reads");
+    all.iter().map(one).collect()
 }
 
 fn records(at: &Place) -> Vec<Record> {
@@ -295,7 +296,7 @@ fn seen(overlay: &Arc<Overlay>, at: &Place) -> Vec<Seen> {
     );
     if laid.is_empty() {
         assert!(all.iter().all(|(mark, _)| mark.is_none()));
-        assert!(laid.inserted().is_empty());
+        assert!(laid.inserted(&Cancel::new()).expect("it reads").is_empty());
     }
     all
 }

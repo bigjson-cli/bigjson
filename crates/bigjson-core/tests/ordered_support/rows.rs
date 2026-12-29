@@ -48,8 +48,8 @@ impl Laid for Elsewhere {
         Ok(None)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        &[]
+    fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&[])
     }
 
     fn deleted(&self) -> u64 {
@@ -78,7 +78,8 @@ pub fn shown(container: &dyn Container, laid: &dyn Laid) -> Vec<Shown> {
     let bytes = container.bytes();
     let read = |text: &dyn ReadAt, span| text.read_span(span).expect("it reads");
     let new_after = |after: Option<u64>| {
-        let new = laid.inserted().iter().filter(move |new| new.after == after);
+        let new = laid.inserted(&cancel).expect("it reads");
+        let new = new.iter().filter(move |new| new.after == after);
         new.map(|new| Shown {
             row: Row {
                 of: RowOf::New(new.clone()),

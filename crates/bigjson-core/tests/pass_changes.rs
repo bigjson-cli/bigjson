@@ -691,8 +691,8 @@ impl Laid for Faulty {
         }
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        self.inner.inserted()
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
+        self.inner.inserted(cancel)
     }
 
     fn deleted(&self) -> u64 {
@@ -900,8 +900,8 @@ impl Laid for Meeting {
         self.inner.now(record, look, cancel)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        self.inner.inserted()
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
+        self.inner.inserted(cancel)
     }
 
     fn deleted(&self) -> u64 {

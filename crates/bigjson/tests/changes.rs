@@ -1947,9 +1947,9 @@ fn a_page_can_name_anything() {
     }
     assert_eq!(page.events(), [Value::Null; 0]);
     assert_eq!(page.list()["rev"], 0);
-    // Until b2 and f2 have written it.
+    // It counts nothing, so there is no set.
     let view = page.tab.view(&page.file);
-    assert_eq!(page.refused(bulk(&view))["code"], "internal");
+    assert_eq!(page.refused(bulk(&view))["code"], "bad_request");
 }
 
 /// Each of two lists has fewer than the most, and both together more.
