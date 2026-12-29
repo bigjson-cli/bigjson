@@ -130,8 +130,12 @@ impl Page {
         list
     }
 
+    /// Saves. A document is indexed again after that, and a list in it can be opened only then,
+    /// so this waits for it.
     fn save(&mut self) -> Value {
-        self.tab.ask("save", self.of_file())
+        let answer = self.tab.ask("save", self.of_file());
+        self.wait_for_index();
+        answer
     }
 
     fn send_save(&mut self) -> u64 {
@@ -175,7 +179,7 @@ impl Page {
             let id = self.tab.send("view.window", fields);
             let (more, last) = self.tab.whole_window(id);
             rows.extend(more);
-            if last["end"] != "more" {
+            if last["end"] == "end" || rows.is_empty() {
                 return rows;
             }
             from = json!({ "id": rows.last().expect("there are more")["id"] });
@@ -279,9 +283,8 @@ fn a_saved_value_is_in_the_file() {
     let events = |page: &mut Page| -> Vec<Value> {
         page.tab.ask("hello", json!({}));
         let all = page.tab.waiting.drain(..);
-        let is_other = |event: &Value| {
-            event["ev"] == "index.progress" || event["ev"] == "profile.ready"
-        };
+        let is_other =
+            |event: &Value| event["ev"] == "index.progress" || event["ev"] == "profile.ready";
         all.filter(|event| !is_other(event)).collect()
     };
     let begin = json!({ "ev": "save.progress", "file": page.file["id"], "written": 0,
@@ -973,4 +976,918 @@ fn windows_says_no() {
     );
     assert_eq!(page.texts(), ["2"]);
     assert_eq!(read(&server.path("a.jsonl")), "1\n");
+}
+
+// ------------------------------------------------------------------ the places
+
+/// Numbers without any order, the same ones in each run.
+struct Chance(u64);
+
+impl Chance {
+    fn next(&mut self, below: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % below.max(1) as u64) as usize
+    }
+}
+
+/// A record on the screen. No two have the same number.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    id: String,
+    n: u64,
+    is_deleted: bool,
+    is_new: bool,
+}
+
+/// Where the records of a test lie.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shape {
+    Lines,
+    /// With `\r\n`, a byte-order mark and no end of the last line.
+    OddLines,
+    Array,
+    Pretty,
+    Object,
+    /// In a line among others.
+    InLine,
+    /// In a member of a document.
+    InDocument,
+}
+
+const SHAPES: [Shape; 7] = [
+    Shape::Lines,
+    Shape::OddLines,
+    Shape::Array,
+    Shape::Pretty,
+    Shape::Object,
+    Shape::InLine,
+    Shape::InDocument,
+];
+
+impl Shape {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Lines | Self::OddLines | Self::InLine => "a.jsonl",
+            _ => "a.json",
+        }
+    }
+
+    fn content(self, count: u64) -> String {
+        let all = |between: &str| {
+            let rows: Vec<String> = (1..=count).map(|n| format!("{{\"n\":{n}}}")).collect();
+            rows.join(between)
+        };
+        match self {
+            Self::Lines => format!("{}\n", all("\n")),
+            Self::OddLines => format!("\u{feff}{}", all("\r\n")),
+            Self::Array => format!("[{}]", all(",")),
+            Self::Pretty => format!("[\n  {}\n]\n", all(",\n  ")),
+            Self::Object => {
+                let rows = (1..=count).map(|n| format!("\"k{n}\": {{\"n\":{n}}}"));
+                format!("{{{}}}", rows.collect::<Vec<_>>().join(", "))
+            }
+            Self::InLine => {
+                format!(
+                    "[0]\n[0,0]\n{{\"a\":0,\"items\":[{}]}}\n[0,0,0]\n",
+                    all(", ")
+                )
+            }
+            Self::InDocument => format!("{{\"a\":[0],\"items\":[{}],\"b\":0}}", all(",")),
+        }
+    }
+
+    /// The way to the records in a file with this content.
+    fn container(self, content: &str) -> Value {
+        match self {
+            Self::InLine => {
+                let at = content.find("{\"a\"").expect("it is there");
+                json!([at.to_string(), "items"])
+            }
+            Self::InDocument => {
+                json!([content.find("\"items\"").expect("it is there").to_string()])
+            }
+            _ => json!([]),
+        }
+    }
+
+    /// Changes something beside the records. Whether their list is gone by it.
+    fn change_around(self, page: &mut Page, container: &Value, chance: &mut Chance) -> bool {
+        match (self, chance.next(8)) {
+            (Self::InLine, 0) => {
+                page.add(insert(None, "[1,2,3]"));
+            }
+            (Self::InLine, 1) => {
+                // The first line, whatever it is.
+                let view = page.view(json!([]));
+                let first = page.rows(&view)[0].clone();
+                let is_there = first["id"] != container[0] && first["state"] != "deleted";
+                if is_there {
+                    page.add(delete(first["id"].as_str().expect("an id")));
+                }
+            }
+            (Self::InLine, 2) => {
+                let id = container[0].as_str().expect("an id");
+                page.add(set(id, json!(["a"]), &chance.next(100_000).to_string()));
+            }
+            (Self::InLine | Self::InDocument, 3) if chance.next(3) == 0 => {
+                page.add(delete(container[0].as_str().expect("an id")));
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+struct Model {
+    rows: Vec<Row>,
+    last: u64,
+}
+
+impl Model {
+    fn new(count: u64, rows: &[Value]) -> Self {
+        let rows = rows.iter().zip(1..=count).map(|(row, n)| Row {
+            id: row["id"].as_str().expect("an id").to_owned(),
+            n,
+            is_deleted: false,
+            is_new: false,
+        });
+        Self {
+            rows: rows.collect(),
+            last: count,
+        }
+    }
+
+    fn alive(&self) -> Vec<usize> {
+        let is_alive = |at: &usize| !self.rows[*at].is_deleted;
+        (0..self.rows.len()).filter(is_alive).collect()
+    }
+
+    fn step(&mut self, page: &mut Page, shape: Shape, container: &Value, chance: &mut Chance) {
+        let alive = self.alive();
+        let Some(&at) = alive.get(chance.next(alive.len())) else {
+            return;
+        };
+        let id = self.rows[at].id.clone();
+        self.last += 1;
+        let new = self.last;
+        // As long as the old one, or not.
+        let text = format!("{{\"n\":{new}}}{}", " ".repeat(chance.next(3)));
+        match chance.next(9) {
+            0..=1 => {
+                page.add(set_in(
+                    container.clone(),
+                    &id,
+                    json!(["n"]),
+                    &new.to_string(),
+                ));
+                self.rows[at].n = new;
+            }
+            2 => {
+                page.add(
+                    json!({ "kind": "replace", "container": container, "id": id, "text": text }),
+                );
+                self.rows[at].n = new;
+            }
+            3..=4 if shape != Shape::Object => {
+                let is_top = chance.next(5) == 0;
+                let after = (!is_top).then_some(id);
+                let answer = page.add(json!({ "kind": "insert", "container": container,
+                    "after": after, "text": text }));
+                let row = Row {
+                    id: answer["id"].as_str().expect("an id").to_owned(),
+                    n: new,
+                    is_deleted: false,
+                    is_new: true,
+                };
+                self.rows.insert(if is_top { 0 } else { at + 1 }, row);
+            }
+            3..=4 => {
+                page.add(
+                    json!({ "kind": "rename", "container": container, "id": id, "path": [],
+                    "to": format!("k{new}") }),
+                );
+            }
+            5..=6 => {
+                page.add(json!({ "kind": "delete", "container": container, "id": id }));
+                self.delete(|row| row.id == id);
+            }
+            7 => {
+                // Many side by side, or nearly.
+                let most = self.rows[at].n;
+                let view =
+                    page.tab
+                        .filter_in(&page.file, container.clone(), &format!("n <= {most}"));
+                page.tab.counted(&view);
+                page.add(
+                    json!({ "kind": "bulk", "view": view["id"], "action": { "op": "delete" } }),
+                );
+                self.delete(|row| row.n <= most);
+            }
+            _ => {
+                let view = page.tab.filter_in(&page.file, container.clone(), "n > 0");
+                page.tab.counted(&view);
+                let action = json!({ "op": "set", "path": "more", "text": format!("[{new}]") });
+                page.add(json!({ "kind": "bulk", "view": view["id"], "action": action }));
+            }
+        }
+    }
+
+    fn delete(&mut self, which: impl Fn(&Row) -> bool) {
+        // A new one was in no file, so nothing of it stays.
+        self.rows.retain(|row| !(row.is_new && which(row)));
+        for row in &mut self.rows {
+            row.is_deleted |= which(row);
+        }
+    }
+
+    /// The number of the record to which a tab comes that was at one of these.
+    fn beside(&self, at: usize) -> Option<u64> {
+        let is_left = |row: &&Row| !row.is_deleted;
+        let below = self.rows[at..].iter().find(is_left);
+        let near = below.or_else(|| self.rows[..at].iter().rev().find(is_left));
+        near.map(|row| row.n)
+    }
+}
+
+fn number_in(row: &Value) -> u64 {
+    let text = row["text"].as_str().expect("a text");
+    let value: Value = serde_json::from_str(text).expect("JSON");
+    value["n"].as_u64().expect("a number")
+}
+
+/// Random changes, and the places of three tabs after each save, against the new file.
+#[test]
+fn places_after_a_save_are_those_of_a_model() {
+    let server = server(Hooks::default());
+    let seeds = std::env::var("BIGJSON_TEST_SEEDS").ok();
+    let seeds: u64 = seeds.map_or(6, |seeds| seeds.parse().expect("a number"));
+    for seed in 0..seeds {
+        for shape in SHAPES {
+            let name = format!("{seed}-{shape:?}/{}", shape.name());
+            random_places(&server, &name, shape, seed);
+        }
+    }
+}
+
+fn random_places(server: &Server, name: &str, shape: Shape, seed: u64) {
+    let mut chance = Chance(seed * 1_000 + shape as u64);
+    let count = [1, 3, 30][chance.next(3)];
+    let content = shape.content(count);
+    let mut container = shape.container(&content);
+    let mut page = Page::new(server, name, content);
+    let first = page.view(container.clone());
+    let mut model = Model::new(count, &page.rows(&first));
+    for round in 0..3 {
+        let what = format!("{shape:?}, seed {seed}, round {round}");
+        let mut is_gone = false;
+        for _ in 0..chance.next(9) + 1 {
+            is_gone = shape.change_around(&mut page, &container, &mut chance);
+            if is_gone {
+                break;
+            }
+            model.step(&mut page, shape, &container, &mut chance);
+        }
+        let all: Vec<&str> = model.rows.iter().map(|row| &*row.id).collect();
+        let mut views = Vec::new();
+        for _ in 0..if is_gone { 0 } else { 4 } {
+            let view = page.view(container.clone());
+            let at = (!all.is_empty()).then(|| chance.next(all.len()));
+            let hint = json!({ "view": view["id"], "anchor": at.map(|at| all[at]), "keep": all });
+            page.tab.ask("view.hint", hint);
+            views.push((view["id"].clone(), at));
+        }
+        let answer = page.save();
+        let end = page.end_of_save();
+        assert_eq!(end["anchors"], answer["anchors"], "{what}");
+        let anchors = answer["anchors"].as_array().expect("a list").clone();
+        if is_gone {
+            let is_null = anchors
+                .iter()
+                .filter(|anchor| anchor["container"].is_null());
+            assert!(is_null.count() > 0, "{what}: {anchors:?}");
+            return;
+        }
+        let of = |view: &Value| {
+            let mut anchors = anchors.iter();
+            anchors
+                .find(|anchor| anchor["view"] == *view)
+                .expect("one for each view")
+        };
+        container = of(&views[0].0)["container"].clone();
+        let new = read(&server.path(name));
+        assert_eq!(container, shape.container(&new), "{what}");
+        let view = page.view(container.clone());
+        let rows = page.rows(&view);
+        let left: Vec<&Row> = model.rows.iter().filter(|row| !row.is_deleted).collect();
+        let numbers: Vec<u64> = rows.iter().map(number_in).collect();
+        assert_eq!(
+            numbers,
+            left.iter().map(|row| row.n).collect::<Vec<_>>(),
+            "{what}: {new}"
+        );
+        let ids: serde_json::Map<String, Value> = left
+            .iter()
+            .zip(&rows)
+            .map(|(row, new)| (row.id.clone(), new["id"].clone()))
+            .collect();
+        for (view, at) in &views {
+            let anchor = of(view);
+            assert_eq!(anchor["ids"], Value::Object(ids.clone()), "{what}: {new}");
+            let near = at.and_then(|at| model.beside(at));
+            let near = near.map(|n| {
+                rows.iter()
+                    .find(|row| number_in(row) == n)
+                    .expect("it is there")
+            });
+            assert_eq!(
+                anchor["anchor"],
+                near.map_or(Value::Null, |row| row["id"].clone()),
+                "{what}: at {at:?} of {:?}: {new}",
+                model.rows
+            );
+        }
+        model.rows = left
+            .iter()
+            .zip(&rows)
+            .map(|(row, new)| Row {
+                id: new["id"].as_str().expect("an id").to_owned(),
+                is_new: false,
+                ..Row::clone(row)
+            })
+            .collect();
+    }
+}
+
+#[test]
+fn anchors_find_the_same_record() {
+    let server = server(Hooks::default());
+    let content: String = (0..1_100)
+        .map(|n| format!("{{\"n\":{n},\"items\":[{n},1]}}\n"))
+        .collect();
+    let mut page = Page::new(&server, "a.jsonl", &content);
+    let top = page.view(json!([]));
+    let ids: Vec<String> = page
+        .rows(&top)
+        .iter()
+        .map(|row| row["id"].as_str().expect("an id").to_owned())
+        .collect();
+    let in_line = |at: usize| json!([ids[at], "items"]);
+    let (kept, changed, gone) = (in_line(700), in_line(800), in_line(900));
+    let lists = [&kept, &changed, &gone].map(|list| page.view(list.clone()));
+    let item = page.rows(&lists[0])[1]["id"].clone();
+    page.tab.ask(
+        "view.hint",
+        json!({ "view": lists[0]["id"], "anchor": item, "keep": [item] }),
+    );
+    // Before it, inside of it, and the record itself.
+    page.add(insert(None, "0"));
+    page.add(delete(&ids[1]));
+    page.add(set(&ids[2], json!(["n"]), "\"longer than before\""));
+    page.add(json!({ "kind": "rename", "container": [], "id": ids[800], "path": ["items"], "to": "list" }));
+    page.add(set(&ids[900], json!(["items"]), "null"));
+    page.add(delete(&ids[500]));
+    let mut keep = ids[100..1_099].to_vec();
+    // One that nobody can have.
+    keep.push("+".into());
+    assert_eq!(keep.len(), 1_000);
+    page.tab.ask(
+        "view.hint",
+        json!({ "view": top["id"], "anchor": ids[500], "keep": keep }),
+    );
+    let answer = page.save();
+    let of = |view: &Value| {
+        let mut anchors = answer["anchors"].as_array().expect("a list").iter();
+        anchors
+            .find(|anchor| anchor["view"] == view["id"])
+            .expect("one for each view")
+    };
+    let view = page.view(json!([]));
+    let rows = page.rows(&view);
+    let new_id = |n: usize| {
+        let row = rows.iter().find(|row| {
+            row["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(&format!("{{\"n\":{n},")))
+        });
+        row.expect("it is there")["id"].clone()
+    };
+    let shown = of(&top);
+    assert_eq!(shown["anchor"], new_id(501));
+    let new = shown["ids"].as_object().expect("an object");
+    assert_eq!(new.len(), 998);
+    for at in (100..1_099).filter(|at| *at != 500) {
+        assert_eq!(new[&ids[at]], new_id(at));
+    }
+    let shown = of(&lists[0]);
+    assert_eq!(shown["container"], json!([new_id(700), "items"]));
+    let list = page.view(shown["container"].clone());
+    let row = page.rows(&list)[1]["id"].clone();
+    assert_eq!(
+        (&shown["anchor"], &shown["ids"]),
+        (&row, &json!({ item.as_str().expect("an id"): row }))
+    );
+    assert_eq!(of(&lists[1])["container"], json!([new_id(800), "list"]));
+    assert_eq!(
+        *of(&lists[2]),
+        json!({ "view": lists[2]["id"], "container": null, "anchor": null, "ids": {} })
+    );
+}
+
+/// The other tabs say where they are when they hear of the save, and the user goes on.
+#[test]
+fn a_hint_during_a_save_counts() {
+    for step in [SaveStep::Sync, SaveStep::Rename] {
+        let gate = Gate::new();
+        let _open = OpenAtEnd(gate.clone());
+        let server = server(Hooks {
+            save_watch: held_at(step, &gate),
+            ..Hooks::default()
+        });
+        let mut page = Page::new(&server, "a.jsonl", "1\n2\n3\n4\n");
+        let mut other = page.beside(&server);
+        let old = other.view(json!([]));
+        other.tab.ask(
+            "view.hint",
+            json!({ "view": old["id"], "anchor": "2", "keep": ["2"] }),
+        );
+        page.add(set("0", json!([]), "111"));
+        page.add(delete("4"));
+        let id = page.send_save();
+        wait_until("the save", || gate.waiting() == 1);
+        other.tab.ask(
+            "view.hint",
+            json!({ "view": old["id"], "anchor": "4", "keep": ["0", "4", "6"] }),
+        );
+        let new = other.view(json!([]));
+        other.tab.ask(
+            "view.hint",
+            json!({ "view": new["id"], "anchor": "2", "keep": [] }),
+        );
+        gate.open();
+        page.tab.answer(id);
+        let mut anchors = other.end_of_save()["anchors"]
+            .as_array()
+            .expect("a list")
+            .clone();
+        anchors.retain(|anchor| [&old["id"], &new["id"]].contains(&&anchor["view"]));
+        assert_eq!(
+            anchors,
+            [
+                json!({ "view": new["id"], "container": [], "anchor": "4", "ids": {} }),
+                json!({ "view": old["id"], "container": [], "anchor": "6", "ids": { "0": "0", "6": "6" } }),
+            ],
+            "{step:?}"
+        );
+    }
+}
+
+#[test]
+fn stages_follow_a_save() {
+    let content = "{\"a\":[1,2],\"b\":[3],\"c\":[4],\"d\":0}";
+    for args in [&[][..], &["--session", "s"]] {
+        let hooks = support::indexes::any_size(quiet(Hooks::default()));
+        let place = Place::new();
+        let path = place.write("a.json", content);
+        let server = place.start_with(args, hooks);
+        let mut page = Page::open(&server, &path);
+        let member = |content: &str, name: &str| {
+            let at = content.find(&format!("\"{name}\"")).expect("it is there");
+            json!([at.to_string()])
+        };
+        let get = |page: &mut Page, container: Value| -> Vec<String> {
+            let fields = json!({ "file": page.file["id"], "container": container });
+            let stages = page.tab.ask("stages.get", fields)["stages"].take();
+            let texts = stages.as_array().expect("a list").iter();
+            texts
+                .map(|stage| stage["text"].as_str().expect("a text").to_owned())
+                .collect()
+        };
+        for (name, text) in [
+            ("a", "$bytes > 1"),
+            ("b", "$bytes > 2"),
+            ("c", "$bytes > 3"),
+        ] {
+            let fields = json!({ "file": page.file["id"], "container": member(content, name),
+                "change": { "kind": "add", "text": text } });
+            page.tab.ask("stages.change", fields);
+        }
+        page.add(set(
+            &member(content, "a")[0].as_str().expect("an id").to_owned(),
+            json!([0]),
+            "1000",
+        ));
+        page.add(json!({ "kind": "rename", "container": [], "id": member(content, "b")[0], "path": [], "to": "bb" }));
+        page.add(delete(member(content, "c")[0].as_str().expect("an id")));
+        if !args.is_empty() {
+            let places: Vec<Value> = ["a", "b", "c"]
+                .map(|name| {
+                    json!({ "file": path, "container": member(content, name), "fraction": 0.5,
+                        "anchor": { "id": "6", "line": 0, "px": 0 } })
+                })
+                .into();
+            let view = json!({ "active": path, "places": places });
+            page.tab.ask("session.save", json!({ "view": view }));
+        }
+        page.save();
+        let new = read(&server.path("a.json"));
+        assert_eq!(new, "{\"a\":[1000,2],\"bb\":[3],\"d\":0}");
+        assert_eq!(
+            get(&mut page, member(&new, "a")),
+            ["$bytes > 1"],
+            "{args:?}"
+        );
+        assert_eq!(
+            get(&mut page, member(&new, "bb")),
+            ["$bytes > 2"],
+            "{args:?}"
+        );
+        let old = member(content, "c");
+        assert!(get(&mut page, old).is_empty(), "{args:?}");
+        if args.is_empty() {
+            continue;
+        }
+        // What the session has on the disk is the same.
+        drop(page);
+        let place = server.stop();
+        let places = support::session::state(&place)["view"]["places"].take();
+        let places = places.as_array().expect("a list").iter();
+        let places: Vec<_> = places
+            .map(|place| {
+                assert_eq!(
+                    (&place["fraction"], place.get("anchor")),
+                    (&json!(0.5), None)
+                );
+                place["container"].clone()
+            })
+            .collect();
+        assert_eq!(places, [member(&new, "a"), member(&new, "bb")]);
+        let server = place.start_with(args, support::indexes::any_size(quiet(Hooks::default())));
+        let (tab, hello) = server.greeted_tab();
+        let mut page = Page {
+            tab,
+            file: hello["files"][0].clone(),
+        };
+        page.wait_for_index();
+        assert_eq!(get(&mut page, member(&new, "a")), ["$bytes > 1"]);
+        assert_eq!(get(&mut page, member(&new, "bb")), ["$bytes > 2"]);
+    }
+}
+
+/// Two states of a file that have the same size, time and ends, and one that looks as if the
+/// file had only grown.
+#[test]
+fn an_index_of_the_old_file_is_not_believed() {
+    let level = |level: &str| {
+        format!(
+            "{{\"level\":\"{level}\",\"pad\":\"{}\"}}\n",
+            "-".repeat(1_000)
+        )
+    };
+    let line = level("aaaa").len();
+    for grows in [false, true] {
+        let time: Arc<Mutex<Option<SystemTime>>> = Arc::default();
+        let (known, folder) = (Arc::clone(&time), Arc::new(Mutex::new(None)));
+        let of_file = Arc::clone(&folder);
+        let hooks = support::indexes::any_size(quiet(Hooks {
+            // The new file gets the time of the old one before anybody looks at it.
+            save_watch: watch(move |step| {
+                if step == SaveStep::Reopen {
+                    let folder: Option<std::path::PathBuf> =
+                        of_file.lock().expect("no panic").clone();
+                    let entries = fs::read_dir(folder.expect("it is known"))?.flatten();
+                    let mut names = entries.map(|entry| entry.path());
+                    let new = names.find(|path| path.extension().is_some_and(|end| end == "tmp"));
+                    let new = fs::OpenOptions::new()
+                        .write(true)
+                        .open(new.expect("it is there"))?;
+                    new.set_modified(known.lock().expect("no panic").expect("it is known"))?;
+                }
+                Ok(())
+            }),
+            ..Hooks::default()
+        }));
+        let place = Place::new();
+        let path = place.write("a.jsonl", level("aaaa").repeat(400));
+        let server = place.start_with(&["--session", "s"], hooks.clone());
+        *folder.lock().expect("no panic") = server.path("a.jsonl").parent().map(Path::to_path_buf);
+        let facts = fs::metadata(server.path("a.jsonl")).expect("a file");
+        *time.lock().expect("no panic") = facts.modified().ok();
+        let mut page = Page::open(&server, &path);
+        support::indexes::index(&mut page.tab, &page.file, &["level"]);
+        let asked = "level == \"bbbb\"";
+        let view = page.tab.filter(&page.file, asked);
+        assert_eq!(page.tab.counted(&view)["matched"], 0);
+        for at in 150..250 {
+            page.add(set(&(at * line).to_string(), json!(["level"]), "\"bbbb\""));
+        }
+        if grows {
+            page.add(insert(
+                Some(&(399 * line).to_string()),
+                "{\"level\":\"bbbb\"}",
+            ));
+        }
+        let matched = 100 + u64::from(grows);
+        let mut answer = page.save();
+        assert_eq!(answer["file"]["size"] == 400 * line, !grows);
+        for is_ready in [false, true] {
+            if is_ready {
+                support::indexes::ready(&mut page.tab, &page.file, &json!([]));
+            }
+            let view = page.tab.filter(&page.file, asked);
+            assert_eq!(
+                page.tab.counted(&view)["matched"],
+                matched,
+                "{grows}, {is_ready}"
+            );
+        }
+        // Nor does the next bigjson believe one.
+        drop(page);
+        let server = server.stop().start_with(&["--session", "s"], hooks);
+        let mut tab = server.tab();
+        let file = answer["file"].take();
+        let hello = tab.ask("hello", json!({}));
+        assert_eq!(hello["files"][0]["path"], file["path"]);
+        support::indexes::ready(&mut tab, &hello["files"][0], &json!([]));
+        let view = tab.filter(&hello["files"][0], asked);
+        assert_eq!(tab.counted(&view)["matched"], matched, "{grows}");
+    }
+}
+
+/// The page counts on it: an editor that is open over a save knows the next number.
+#[test]
+fn the_state_after_a_save_begins_one_higher() {
+    let faults = Arc::new(AtomicUsize::new(0));
+    let server = server(Hooks {
+        saved_faults: Some(Arc::clone(&faults)),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    let (mut rev, mut last) = (0, 0);
+    let now = |page: &mut Page| page.list()["rev"].as_u64().expect("a number");
+    for round in 0..6 {
+        page.view(json!([]));
+        for _ in 0..=round {
+            let seq = page.add(set("0", json!([]), &(round + 5).to_string()))["seq"]
+                .as_u64()
+                .expect("a number");
+            page.add(set("0", json!([]), "1"));
+            assert!(seq > last, "{seq} after {last}");
+            last = seq + 1;
+            rev += 2;
+            assert_eq!(now(&mut page), rev);
+        }
+        // Also when the new file had to be read again.
+        faults.store(round % 2, Ordering::SeqCst);
+        page.save();
+        rev += 1;
+        assert_eq!(now(&mut page), rev);
+        // One that was read again begins above it, too.
+        if round % 3 == 0 {
+            page.tab.ask("file.reload", page.of_file());
+            page.wait_for_index();
+            let new = now(&mut page);
+            assert!(new > rev);
+            rev = new;
+        }
+        // What the page has seen before the save is not there any more.
+        page.view(json!([]));
+        let fields =
+            json!({ "file": page.file["id"], "change": set("0", json!([]), "3"), "rev": rev - 1 });
+        assert_eq!(code(&page.failure("change.add", fields)), "not_open");
+    }
+}
+
+/// Somebody rescues what a crash has left: it is opened, changed, saved in its place, and
+/// written onto the file that it was meant for.
+#[test]
+fn a_leftover_that_was_saved_stays() {
+    const LEFT: &str = ".b.jsonl.bigjson-0123456789abcdef.tmp";
+    let server = server(Hooks::default());
+    server.write("b.jsonl", "old\n");
+    let mut page = Page::new(&server, LEFT, "1\n");
+    page.add(set("0", json!([]), "2"));
+    page.save();
+    let view = page.view(json!([]));
+    let to = server.path("b.jsonl");
+    let export = json!({ "view": view["id"], "format": "jsonl", "path": to, "overwrite": true });
+    page.tab.ask("export", export);
+    assert_eq!(names(&server), [LEFT, "b.jsonl"]);
+    assert_eq!(
+        (read(&to), read(&server.path(LEFT))),
+        ("2\n".into(), "2\n".into())
+    );
+}
+
+/// What names no view goes on during a save. After it, an id leads to what is there now.
+#[test]
+fn what_is_asked_during_a_save() {
+    let (gate, profiles) = (Gate::new(), Gate::new());
+    let _open = (OpenAtEnd(gate.clone()), OpenAtEnd(profiles.clone()));
+    let clock = Clock::new();
+    let hold = profiles.clone();
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Rename, &gate),
+        clock: Some(clock.clone()),
+        profile: Some(Arc::new(move |_, cancel| {
+            hold.wait(cancel);
+            Ok(Profile::default())
+        })),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "{\"a\":[1]}\n{\"a\":[2]}\n3\n");
+    page.add(set("10", json!(["a", 0]), "22222"));
+    let id = page.send_save();
+    wait_until("the rename", || gate.waiting() == 1);
+    let get = |id: &str| json!({ "file": 1, "container": [], "record": id });
+    let during = page.tab.ask("record.get", get("10"));
+    assert_eq!(
+        (&during["text"], &during["rev"]),
+        (&json!("{\"a\":[22222]}"), &json!(1))
+    );
+    let find = json!({ "file": 1, "container": [], "record": "10", "path": ["a"] });
+    assert_eq!(
+        page.tab.ask("container.find", find.clone())["container"],
+        json!(["10", "a"])
+    );
+    // The first profile waits, and nobody ends it.
+    let profile = page
+        .tab
+        .send("profile.get", json!({ "file": 1, "container": [] }));
+    wait_until("the profile", || profiles.waiting() == 1);
+    gate.open();
+    assert_eq!(page.tab.answer(id).get("ev"), None);
+    // The same bytes, in the new file.
+    let after = page.tab.ask("record.get", get("10"));
+    assert_eq!(
+        (&after["text"], &after["rev"]),
+        (&json!("{\"a\":[22222]}"), &json!(2))
+    );
+    // No record starts there any more.
+    assert_eq!(code(&page.failure("record.get", get("20"))), "bad_id");
+    assert_eq!(page.tab.ask("record.get", get("24"))["text"], "3");
+    // The page has no view of the new state yet, so what it says is about the old one.
+    assert_eq!(
+        code(&page.failure("container.find", find.clone())),
+        "not_open"
+    );
+    page.view(json!([]));
+    assert_eq!(
+        page.tab.ask("container.find", find)["container"],
+        json!(["10", "a"])
+    );
+    // Nobody but this request holds the old file.
+    wait_until("the last look", || clock.is_awaited());
+    clock.advance(Duration::from_secs(10));
+    profiles.open();
+    let profile = page.tab.answer(profile);
+    assert_eq!(profile.get("ev"), None, "{profile}");
+}
+
+/// The files of the writer's first test: odd ones, long ones, and a broken one.
+#[test]
+fn the_real_edits_are_written() {
+    let long = format!("{{\"n\":7,\"long\":\"{}\"}}", "x".repeat(70 << 20));
+    let odd = " {\"n\" : 1.0e2, \"n\":2}\t\r\n\r\n{\"broken\": \n\"\\u00e9\u{1f600}\"\n[ ]\n";
+    let lines = format!("{odd}{long}\r\n{{\"n\":8,\"m\":[1,{{\"k\":null}}]}}\n9");
+    let pretty = "{\n  \"a\": [\n    1,\n    {\"n\": 2}\n  ],\n  \"b\": {},\n  \"c\": 3\n}\n\n";
+    let broken = "[{\"n\":1}, {\"n\":2},\n {\"n\":3}, }oh, {\"n\":4}]";
+    let server = server(Hooks::default());
+    let at = |text: &str, what: &str| text.find(what).expect("it is there").to_string();
+
+    let mut page = Page::new(&server, "a.jsonl", &lines);
+    let (first, last) = (at(&lines, " {\"n\""), (lines.len() - 1).to_string());
+    let (eight, seven) = (at(&lines, "{\"n\":8"), at(&lines, "{\"n\":7"));
+    let empty = at(&lines, "[ ]");
+    page.add(set(&seven, json!(["n"]), "70"));
+    page.add(
+        json!({ "kind": "rename", "container": [], "id": eight, "path": ["n"], "to": "\u{e9}" }),
+    );
+    page.add(set(&eight, json!(["m", 1, "k"]), "[true, 1]"));
+    page.add(
+        json!({ "kind": "replace", "container": [], "id": at(&lines, "{\"broken"), "text": "{ }" }),
+    );
+    page.add(insert(Some(&last), "10"));
+    page.add(json!({ "kind": "duplicate", "container": [], "id": empty }));
+    page.add(delete(&first));
+    page.save();
+    let expected = lines
+        .replacen(" {\"n\" : 1.0e2, \"n\":2}\t\r\n", "", 1)
+        .replacen("{\"broken\": ", "{}", 1)
+        .replacen("[ ]\n", "[ ]\n[ ]\n", 1)
+        .replacen("{\"n\":7,", "{\"n\":70,", 1)
+        .replacen("{\"n\":8,", "{\"\u{e9}\":8,", 1)
+        .replacen("null", "[true,1]", 1)
+        + "\n10";
+    let new = read(&server.path("a.jsonl"));
+    assert!(new == expected, "{:?}", new.replace('x', ""));
+
+    let mut page = Page::new(&server, "b.json", pretty);
+    let (a, c) = (at(pretty, "\"a\""), at(pretty, "\"c\""));
+    page.add(set_in(
+        json!([a]),
+        &at(pretty, "{\"n\""),
+        json!(["n"]),
+        "[3]",
+    ));
+    page.add(json!({ "kind": "insert", "container": [a], "after": null, "text": "\"new\"" }));
+    page.add(delete(&c));
+    page.save();
+    let expected =
+        "{\n  \"a\": [\n    \"new\",\n    1,\n    {\"n\": [3]}\n  ],\n  \"b\": {}\n}\n\n";
+    assert_eq!(read(&server.path("b.json")), expected);
+
+    let mut page = Page::new(&server, "c.json", broken);
+    page.add(set(&at(broken, "{\"n\":2"), json!(["n"]), "20"));
+    page.add(delete(&at(broken, "{\"n\":1")));
+    page.save();
+    assert_eq!(
+        read(&server.path("c.json")),
+        "[{\"n\":20},\n {\"n\":3}, }oh, {\"n\":4}]"
+    );
+}
+
+/// **Acceptance 3**, the save. In the program itself, so that nothing but it is measured.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_million_records_are_saved() {
+    use std::fmt::Write;
+    use std::io::{BufRead, BufReader};
+
+    use support::program::Program;
+
+    const LINES: u64 = 1_000_000;
+    let place = Place::new();
+    let mut content = String::new();
+    for n in 1..=LINES {
+        writeln!(content, "{{\"n\":{n},\"user\":{{\"plan\":\"free\"}}}}")
+            .expect("a text takes all");
+    }
+    let path = place.write("a.jsonl", content);
+    let program = Program::start(place, &[]);
+    let mut tab = program.greeted_tab().0;
+    let file = tab.open(&path);
+    tab.indexed(&file);
+    let mut page = Page { tab, file };
+    let most = |what: &str| {
+        let facts = fs::read_to_string(format!("/proc/{}/status", program.child.id()));
+        let facts = facts.expect("it runs");
+        let line = facts.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+        let number = line
+            .expect("the fact")
+            .split_whitespace()
+            .next()
+            .expect("a number");
+        let most = number.parse::<u64>().expect("a number") >> 10;
+        println!("{most} MiB at most {what}");
+        most
+    };
+    let view = page.tab.filter(&page.file, "n > 0");
+    assert_eq!(page.tab.counted(&view)["matched"], LINES);
+    let action = json!({ "op": "set", "path": "user.plan", "text": "\"professional\"" });
+    page.add(json!({ "kind": "bulk", "view": view["id"], "action": action }));
+    assert_eq!(page.tab.counted(&view)["matched"], LINES);
+    most("with the change");
+    let ids: Vec<Value> = {
+        let window = support::tab::window(&view, json!({ "number": 500_000 }), 1, 100);
+        let id = page.tab.send("view.window", json!({ "from": { "fraction": 0.5 }, "view": window["view"], "dir": 1, "count": 100, "inclusive": true }));
+        let rows = page.tab.whole_window(id).0;
+        rows.iter().map(|row| row["id"].clone()).collect()
+    };
+    let old = page.tab.ask(
+        "record.get",
+        json!({ "file": page.file["id"], "container": [], "record": ids[7] }),
+    );
+    page.tab.ask(
+        "view.hint",
+        json!({ "view": view["id"], "anchor": ids[7], "keep": ids }),
+    );
+    let begun = std::time::Instant::now();
+    let answer = page.save();
+    println!("saved in {:?}", begun.elapsed());
+    assert!(most("with the save") < 300);
+    let anchor = &answer["anchors"][0];
+    assert_eq!(
+        anchor["ids"].as_object().map(serde_json::Map::len),
+        Some(100)
+    );
+    let new = page.tab.ask(
+        "record.get",
+        json!({ "file": page.file["id"], "container": [], "record": anchor["anchor"] }),
+    );
+    assert_eq!(new["text"], old["text"]);
+    // Read by somebody else.
+    let file = fs::File::open(&path).expect("a file");
+    let mut count = 0;
+    for (line, n) in BufReader::new(file).lines().zip(1..) {
+        let line: Value = serde_json::from_str(&line.expect("a line")).expect("JSON");
+        assert_eq!(line, json!({ "n": n, "user": { "plan": "professional" } }));
+        count = n;
+    }
+    assert_eq!(count, LINES);
+    let view = page.tab.filter(&page.file, "user.plan == \"professional\"");
+    assert_eq!(page.tab.counted(&view)["matched"], LINES);
 }
