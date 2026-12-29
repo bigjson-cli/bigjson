@@ -54,6 +54,9 @@ filters.some_element
 filters.unknown_function
 filters.unknown_operator
 filters.unknown_type
+help_dialog.add_condition_with_and
+help_dialog.indexes
+help_dialog.tree_of_stages
 indexes.file_is_small
 indexes.file_not_in_session
 indexes.not_in_a_session
