@@ -41,7 +41,6 @@
 22 web/src/demo/stages.ts
 2 web/src/dom.ts
 39 web/src/help.ts
-52 web/src/indexpanel.ts
 52 web/src/layout.ts
 2 web/src/lines.ts
 1 web/src/panels.ts
@@ -49,6 +48,4 @@
 27 web/src/rowactions.ts
 2 web/src/scrollbar.ts
 3 web/src/scroller.ts
-102 web/src/sessionspanel.ts
-81 web/src/sidebar.ts
 37 web/src/stagespanel.ts
