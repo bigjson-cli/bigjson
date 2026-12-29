@@ -16,6 +16,7 @@ use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
     RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
 };
+use bigjson_text::terminal;
 use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::sync::oneshot::error::TryRecvError;
@@ -71,7 +72,7 @@ impl Reader {
     }
 
     pub fn refuse_binary(&self) {
-        let failure = bad_request("it is not text");
+        let failure = bad_request(terminal::MESSAGE_NOT_TEXT.as_str());
         self.tab.push_failure(None, &failure);
     }
 
@@ -615,8 +616,7 @@ impl Context {
         let view = files.hub().view(&self.tab, request.view)?;
         let keep = request.keep.as_ref();
         if keep.is_some_and(|keep| keep.len() > KEPT_IDS_MAX) {
-            // not a text: no page of bigjson sends this
-            return Err(bad_request("`keep` has too many ids"));
+            return Err(bad_request(terminal::TOO_MANY_KEPT_IDS.as_str()));
         }
         {
             let mut hinted = lock(&view.hinted);

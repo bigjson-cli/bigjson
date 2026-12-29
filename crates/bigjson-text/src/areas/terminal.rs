@@ -143,6 +143,9 @@ pub fn joined_to_option(option: impl Display) -> Text { Text::made(format!("a te
 /// warning: {path} is {kind:text}, so {effect:text}.
 pub fn left_alone(effect: &Text, kind: &Text, path: impl Display) -> Text { Text::made(format!("{path} is {kind}, so {effect}.")) }
 
+/// reason: it is not text
+pub static MESSAGE_NOT_TEXT: Text = Text::fixed("it is not text");
+
 /// error: The message cannot be read: {reason:system}
 pub fn message_unreadable(reason: impl Display) -> Text { Text::made(format!("The message cannot be read: {reason}")) }
 
@@ -241,6 +244,9 @@ pub static SERVER_STOPPED: Text = Text::fixed("bigjson has stopped.");
 
 /// error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list.
 pub fn too_many_files(max: u64) -> Text { Text::made(format!("These are more than {max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.")) }
+
+/// reason: `keep` has too many ids
+pub static TOO_MANY_KEPT_IDS: Text = Text::fixed("`keep` has too many ids");
 
 /// part: an unknown place
 pub static UNKNOWN_PLACE: Text = Text::fixed("an unknown place");

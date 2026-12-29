@@ -328,3 +328,13 @@ text = "The system gives no random numbers: {error:system}"
 kind = "error"
 code = "internal"
 text = "The address cannot be used: {error:system}. Choose another with --host or --port."
+
+[message_not_text]
+kind = "reason"
+where = "behind `The message cannot be read:`"
+text = "it is not text"
+
+[too_many_kept_ids]
+kind = "reason"
+where = "behind `The message cannot be read:`"
+text = "`keep` has too many ids"
