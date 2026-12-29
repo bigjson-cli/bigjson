@@ -1128,6 +1128,41 @@ mod tests {
         });
     }
 
+    /// A pass finds another file, and nobody watches the folder. So the disk is asked at once.
+    #[test]
+    fn a_pass_that_finds_another_file_has_it_looked_at() {
+        in_runtime(async {
+            let gate = PassGate::new();
+            let place = Place::with(Some(gate.clone()));
+            place
+                .tab
+                .is_greeted
+                .store(true, std::sync::atomic::Ordering::Release);
+            let call = place.call();
+            let view = place.view(&call, ". > 1").await;
+            let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
+            place.files.start(&place.file);
+            let until = Instant::now() + PATIENCE;
+            while !view.track.progress().done || view.track.job().is_being_indexed() {
+                assert!(Instant::now() < until, "the index does not end");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            place.drain();
+            std::fs::write(place.file.path(), "5\n").expect("it is written");
+            gate.open();
+            follow_count(&place.files, &place.tab, &view);
+            let until = Instant::now() + PATIENCE;
+            let changed = loop {
+                if let Some(changed) = events(&place, "file.changed").pop() {
+                    break changed;
+                }
+                assert!(Instant::now() < until, "nobody has looked at the disk");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            };
+            assert_eq!(changed["what"], "changed");
+        });
+    }
+
     /// It is not added, and not dropped under the lock of the hub.
     #[test]
     fn a_view_of_a_request_that_has_ended_is_given_back() {
