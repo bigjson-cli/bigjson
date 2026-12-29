@@ -12,7 +12,7 @@ use super::got::{Got, Held};
 use super::read::{each_item, is_list};
 use super::work::{Res, Work};
 use crate::cond::inside::{self, follow};
-use crate::cond::{Content, MetaField, Subject, Val};
+use crate::cond::{Content, Subject, Val};
 use crate::kind::ValueKind;
 use crate::query::Value;
 use crate::query::tree::{Condition, Keep};
@@ -27,7 +27,6 @@ impl<'a> Run<'_, 'a> {
         self.with_picked(condition, |found| {
             let watch = self.work.watch();
             let asked = condition.inner.on(self.subject(), found, &[], watch);
-            self.reads_the_text(condition)?;
             let mut json = None;
             let is_kept = match value {
                 None => asked.keeps_record(),
@@ -67,7 +66,6 @@ impl<'a> Run<'_, 'a> {
                 .inner
                 .on(self.subject(), found, &of_names, work.watch());
             each_item(&got, work, &mut |at, item| {
-                self.reads_the_text(condition)?;
                 let mut json = None;
                 let is_true = asked.keeps(inside::Value {
                     value: &looked_at(item, &mut json, work)?,
@@ -113,14 +111,6 @@ impl<'a> Run<'_, 'a> {
             number: self.record.number,
             key: self.record.key,
         }
-    }
-
-    /// Counts what a search in the text of the record reads beyond the part that `cond` counts.
-    fn reads_the_text(&self, condition: &Condition) -> Res<()> {
-        if condition.inner.meta().contains(&MetaField::Raw) {
-            self.work.read_beyond(self.text.len())?;
-        }
-        Ok(())
     }
 
     /// Hands on what the picker has found for a condition.
@@ -184,7 +174,7 @@ impl<'a> Run<'_, 'a> {
             let value = match made.iter().find(|(known, _)| *known == name) {
                 Some((_, json)) => json_of(json),
                 None => match names.get(name).held {
-                    Held::Ref(value) => as_it_is(value, self.work)?,
+                    Held::Ref(value) => as_it_is(value),
                     // Only a value that is not there is not held by the name.
                     Held::Own(_) => Val::Missing,
                 },
@@ -206,7 +196,7 @@ fn looked_at<'v>(
         *json = work.json(value)?;
         return Ok(json.as_deref().map_or(Val::Missing, json_of));
     }
-    as_it_is(value, work)
+    Ok(as_it_is(value))
 }
 
 /// A list or an object that was written.
@@ -220,20 +210,14 @@ fn json_of(json: &str) -> Val<'_> {
 }
 
 /// A value that is no made list and no made object.
-fn as_it_is<'v>(value: &'v Value<'_>, work: &Work<'_>) -> Res<Val<'v>> {
-    Ok(match value {
+fn as_it_is<'v>(value: &'v Value<'_>) -> Val<'v> {
+    match value {
         Value::Null => Val::Null,
         Value::Boolean(value) => Val::Boolean(*value),
         // As its JSON says it: a fraction that a double does not have is not written.
         Value::Number(number) => as_calculated(*number).map_or(Val::Missing, Val::Number),
-        Value::Text(text) => {
-            work.read_beyond(text.len())?;
-            Val::Text(Cow::Borrowed(text))
-        }
-        Value::Json(kind, raw) => {
-            work.read_beyond(raw.bytes().len())?;
-            Val::Json(*kind, raw.bytes())
-        }
+        Value::Text(text) => Val::Text(Cow::Borrowed(text)),
+        Value::Json(kind, raw) => Val::Json(*kind, raw.bytes()),
         Value::Missing | Value::List(_) | Value::Object(_) => Val::Missing,
-    })
+    }
 }
