@@ -38,6 +38,7 @@ import type {
   ViewRecord,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
+import * as sessions from '../src/texts/sessions.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { fileOf } from './view.ts';
@@ -1647,27 +1648,31 @@ describe('drop is asked for', () => {
     expect((await tab.ask('hello', {})).files).toEqual([]);
   });
 
-  it('one question after the other', async () => {
+  it('every reason at once, in one question', async () => {
     const { tab } = start([lines()], { sessions: [SESSION], exporting: true });
     const leave = (force = false) => tab.ask('session.open', { session: null, force });
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
-    await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
-    // That yes was for the changes. They are still there.
-    const EXPORT = refusal('busy', 'An export is running.');
-    await expect(leave(true)).rejects.toEqual(EXPORT);
-    expect((await tab.ask('hello', {})).files[0]?.pending).toBe(1);
-    // A change since then is a new question, but the one about the export was answered.
+    const BOTH = refusal(
+      'busy',
+      `test.jsonl has pending changes. Discard them and switch?\n${sessions.exportRunning}`,
+    );
+    await expect(leave()).rejects.toEqual(BOTH);
+    // A change since then is a new question.
     await add(tab, { kind: 'insert', container: [], after: null, text: '2' });
-    await expect(leave(true)).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
+    await expect(leave(true)).rejects.toEqual(BOTH);
+    expect((await tab.ask('hello', {})).files[0]?.pending).toBe(2);
     expect((await leave(true)).session).toBeNull();
   });
 
-  it('and each only once', async () => {
-    const { tab } = start([lines()], { sessions: [SESSION], exporting: true });
+  it('a yes about changes does not stop an export that has begun since', async () => {
+    const { server, tab } = start([lines()], { sessions: [SESSION] });
     const leave = (force = false) => tab.ask('session.open', { session: null, force });
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
     await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
-    await expect(leave(true)).rejects.toEqual(refusal('busy', 'An export is running.'));
+    server.sessions.isExporting = true;
+    await expect(leave(true)).rejects.toEqual(
+      refusal('busy', expect.stringContaining(sessions.exportRunning)),
+    );
     expect((await leave(true)).session).toBeNull();
   });
 });

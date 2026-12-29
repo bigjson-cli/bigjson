@@ -242,6 +242,8 @@ fn walk(
     let codes: Vec<(PathBuf, String)> = paths
         .iter()
         .filter(|path| path.is_file())
+        // A font holds no words to read, and is no text.
+        .filter(|path| path.extension().is_none_or(|end| end != "woff2"))
         .map(|path| (path.clone(), read(path)))
         .collect();
     for (path, code) in &codes {

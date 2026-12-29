@@ -25,7 +25,7 @@ fn root() -> PathBuf {
         .to_path_buf()
 }
 
-/// A temporary folder with `in/<platform>/<binary>` for these platforms.
+/// A temporary folder with `in/<platform>/<binary>` and the licences for these platforms.
 fn binaries(platforms: &[&str]) -> TempDir {
     let folder = TempDir::new().unwrap();
     for (platform, binary, _, _) in PLATFORMS {
@@ -33,6 +33,11 @@ fn binaries(platforms: &[&str]) -> TempDir {
             let into = folder.path().join("in").join(platform);
             fs::create_dir_all(&into).unwrap();
             fs::write(into.join(binary), format!("binary of {platform}\n")).unwrap();
+            fs::write(
+                into.join("THIRD-PARTY.txt"),
+                format!("licences of {platform}\n"),
+            )
+            .unwrap();
         }
     }
     folder
@@ -122,13 +127,13 @@ fn six_packages_are_written() {
 }
 
 #[test]
-fn a_platform_package_holds_only_its_binary() {
+fn a_platform_package_holds_its_binary_and_the_licences() {
     let folder = all_binaries();
     assembled(folder.path(), &[]);
     let (_, scope) = names();
     for (platform, binary, os, cpu) in PLATFORMS {
         let package = folder.path().join("out").join(platform);
-        let mut expected = ["LICENSE", binary, "package.json"];
+        let mut expected = ["LICENSE", "THIRD-PARTY.txt", binary, "package.json"];
         expected.sort_unstable();
         assert_eq!(entries(&package), expected);
         let manifest = manifest(folder.path(), platform);
@@ -138,6 +143,10 @@ fn a_platform_package_holds_only_its_binary() {
         assert_eq!(
             fs::read_to_string(package.join(binary)).unwrap(),
             format!("binary of {platform}\n")
+        );
+        assert_eq!(
+            fs::read_to_string(package.join("THIRD-PARTY.txt")).unwrap(),
+            format!("licences of {platform}\n")
         );
         #[cfg(unix)]
         {
@@ -209,6 +218,18 @@ fn a_missing_binary_is_named() {
     assert_eq!(output.status.code(), Some(1));
     let message = String::from_utf8_lossy(&output.stderr);
     assert!(message.contains("linux-arm64"), "{message}");
+    assert!(entries(&folder.path().join("out")).is_empty());
+}
+
+#[test]
+fn missing_licences_are_named() {
+    let folder = all_binaries();
+    fs::remove_file(folder.path().join("in/win32-x64/THIRD-PARTY.txt")).unwrap();
+    let output = xtask_npm(folder.path(), &[]);
+    assert_eq!(output.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("win32-x64"), "{message}");
+    assert!(message.contains("--write-licences"), "{message}");
     assert!(entries(&folder.path().join("out")).is_empty());
 }
 

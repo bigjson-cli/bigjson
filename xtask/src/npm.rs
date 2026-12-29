@@ -15,7 +15,8 @@ use platform::Platform;
 /// Options of `cargo xtask npm`.
 #[derive(clap::Args)]
 pub struct Args {
-    /// The folder with `<platform>/bigjson` (`bigjson.exe` for Windows)
+    /// The folder with `<platform>/bigjson` (`bigjson.exe` for Windows) and
+    /// `<platform>/THIRD-PARTY.txt`
     #[arg(long, value_name = "DIR")]
     binaries: PathBuf,
     /// The folder in which the package folders are written

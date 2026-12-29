@@ -854,6 +854,10 @@ run: string,
  */
 readOnly: boolean, 
 /**
+ * Whether the page offers editing. With `--read-only` there is none either way.
+ */
+editing: boolean, 
+/**
  * The folders given with `--root`. Empty when there is no such limit.
  */
 roots: Array<string>, limits: Limits, 

@@ -454,11 +454,19 @@ fn a_pipe_is_no_target() {
 #[cfg(unix)]
 #[test]
 fn a_download_that_breaks_off_shows_no_path_of_ours() {
-    let (gate, server, mut tab, file, _opened) = held(4);
+    let gate = Gate::new();
+    let hooks = Hooks {
+        flush_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenAtEnd(gate.clone());
     let view = tab.filter(&file, "n > 0");
     let id = tab.send("export", json!({ "view": view["id"], "format": "jsonl" }));
     let downloads = server.place.folders().downloads();
-    wait_until("the export", || names_or_none(&downloads) == 1);
+    // Behind its last record. One that has only just made its file would make another when
+    // that is gone, and the download would be whole.
+    wait_until("the export", || gate.waiting() == 1);
     fs::remove_file(downloads.join(&names(&downloads)[0])).expect("it is deleted");
     gate.open();
     let error = tab.answer(id);

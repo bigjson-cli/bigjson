@@ -389,6 +389,8 @@ fn what_is_being_built_stays_for_a_day() {
     let young = fs::File::options().write(true).open(young).expect("a file");
     let day = Duration::from_secs(24 * 60 * 60);
     young.set_modified(SystemTime::now() + day).expect("a time");
+    // Windows can tell the time to its folder when it is closed.
+    drop(young);
     start_after(day + Duration::from_secs(60 * 60));
     assert_eq!(new(), [".new-12345678", ".new-87654321", ".new-mine"]);
     assert_eq!(names_in(&folder.join(".new-87654321")), ["notes.txt"]);

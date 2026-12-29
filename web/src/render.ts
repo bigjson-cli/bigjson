@@ -10,7 +10,7 @@ import { pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.t
 import { type Action, closedTokens, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import type { LineOfMarks, Marks } from './marks.ts';
 import type { RecordState, ViewRecord } from './protocol/index.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as records from './texts/records.ts';
 import * as sidebar from './texts/sidebar.ts';
@@ -44,7 +44,7 @@ export function renderLine(
   row.className = `row k-${line.kind}`;
   if (record?.state === 'deleted' && line.kind !== 'syntax-error') row.classList.add('deleted');
   row.append(gutter(line, record, isFirst), code(line, wrap, putter(marks)));
-  if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, told(line.reason)));
+  if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, line.reason));
   if (isFirst && record?.kept) {
     row.append(h('span.stray', { title: editing.staysListed }, editing.noLongerMatches));
   }
@@ -134,11 +134,11 @@ function content(line: Line, wrap: boolean, put: Put): HTMLElement[] {
     case 'raw':
       return [put(h('span.raw'), text, isCut ? '…' : '')];
     case 'waiting':
-      return [line.reason === undefined ? note(data(text)) : h('span.fault', {}, told(line.reason))];
+      return [line.reason === undefined ? note(records.reading) : h('span.fault', {}, line.reason)];
     case 'more':
-      return [button('zoom', data(text))];
+      return [button('zoom', records.zoomToSeeAll)];
     case 'syntax-error':
-      return [h('span.fault', {}, told(line.reason ?? ''))];
+      return [h('span.fault', {}, line.reason ?? data(''))]; // not a text: nothing
     // Drawn by the data view, which has the editor.
     case 'editor':
     case 'gone':

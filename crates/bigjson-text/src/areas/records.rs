@@ -14,6 +14,18 @@ pub fn about(number: u64) -> Text { let number = format::number(number); Text::m
 /// action: Back to 
 pub static BACK_TO: Text = Text::fixed("Back to ");
 
+/// part: clears the filter
+pub static CLEARS_FILTER: Text = Text::fixed("clears the filter");
+
+/// empty: Click on a value in the record to filter by it.
+pub static CLICK_VALUE: Text = Text::fixed("Click on a value in the record to filter by it.");
+
+/// action: Copy path
+pub static COPY_PATH: Text = Text::fixed("Copy path");
+
+/// action: Copy record as JSON
+pub static COPY_RECORD: Text = Text::fixed("Copy record as JSON");
+
 /// error: The browser did not allow copying
 pub static COPY_REFUSED: Text = Text::fixed("The browser did not allow copying");
 
@@ -23,11 +35,17 @@ pub static COPY_VALUE: Text = Text::fixed("Copy value");
 /// part: {count:text} · {size:bytes}
 pub fn count_and_size(count: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("{count} · {size}")) }
 
+/// reader: Filter by this
+pub static FILTER_BY_THIS: Text = Text::fixed("Filter by this");
+
 /// part: {count:item}
 pub fn item_count(count: u64) -> Text { let count = format::counted(count, "item", "items"); Text::made(count) }
 
 /// part: {count:key}
 pub fn key_count(count: u64) -> Text { let count = format::counted(count, "key", "keys"); Text::made(count) }
+
+/// reader: Actions for this line
+pub static LINE_ACTIONS: Text = Text::fixed("Actions for this line");
 
 /// part: … +{size:bytes}
 pub fn more_bytes(size: u64) -> Text { let size = format::bytes(size); Text::made(format!("… +{size}")) }
@@ -59,6 +77,9 @@ pub static ONLY_CONTAINER: Text = Text::fixed("Only an array or an object can be
 /// error: This part of the file is gone.
 pub static PART_GONE: Text = Text::fixed("This part of the file is gone.");
 
+/// part: reading…
+pub static READING: Text = Text::fixed("reading…");
+
 /// status: reading the file…
 pub static READING_FILE: Text = Text::fixed("reading the file…");
 
@@ -80,11 +101,26 @@ pub static SEARCHING: Text = Text::fixed("searching…");
 /// status: searching… {count:number} records checked
 pub fn searching_checked(count: u64) -> Text { let count = format::number(count); Text::made(format!("searching… {count} records checked")) }
 
+/// action: Show in context
+pub static SHOW_IN_CONTEXT: Text = Text::fixed("Show in context");
+
 /// action: Show more
 pub static SHOW_MORE: Text = Text::fixed("Show more");
+
+/// part: shows the stage above
+pub static STAGE_ABOVE: Text = Text::fixed("shows the stage above");
+
+/// error: Syntax error at byte {offset:number}: {reason}
+pub fn syntax_error(offset: u64, reason: impl Display) -> Text { let offset = format::number(offset); Text::made(format!("Syntax error at byte {offset}: {reason}")) }
 
 /// action: Unfold fully
 pub static UNFOLD_FULLY: Text = Text::fixed("Unfold fully");
 
 /// label: record
 pub static UNNUMBERED: Text = Text::fixed("record");
+
+/// error: Zoom in to copy from this list
+pub static ZOOM_TO_COPY: Text = Text::fixed("Zoom in to copy from this list");
+
+/// action: Zoom in to see all
+pub static ZOOM_TO_SEE_ALL: Text = Text::fixed("Zoom in to see all");

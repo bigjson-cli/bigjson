@@ -107,7 +107,7 @@ fn sizes_count_both_kinds() {
     write(&folder.join("identity"), 600_000);
     write(&folder.join("notes.txt"), 600_000);
     write(&folder.join("0123456789abcde.index"), 600_000);
-    write(&folder.join("0123456789ABCDEF.index"), 600_000);
+    write(&folder.join("ABCDEFABCDEFABCD.index"), 600_000);
     write(&folder.join("notes").join("records.data"), 600_000);
     assert_eq!(sizes(&folder), (21, 54_300));
 
@@ -554,7 +554,7 @@ fn clearing_leaves_what_is_not_ours() {
     let others = [
         "notes.txt",
         "0123456789abcdef.txt",
-        "0123456789ABCDEF.index",
+        "ABCDEFABCDEFABCD.index",
         "notes/records.data",
         "fedcba9876543210/notes.txt",
     ];

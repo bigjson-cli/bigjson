@@ -317,6 +317,7 @@ it('with `--read-only` nothing is asked for', async () => {
     changes.discard(),
     changes.revert(1),
     changes.restore('0'),
+    changes.addBulk(one.place, { op: 'delete' }),
   ]);
   await changes.save(one);
   expect([sent(), notices]).toEqual([[], []]);
@@ -326,6 +327,26 @@ it('with `--read-only` nothing is asked for', async () => {
   one.place.windows?.hintNow();
   expect(backend.requests('view.hint').every(({ keep }) => keep === undefined)).toBe(true);
   expect(one.place.kept()).toEqual(['0']);
+});
+
+it('where no editing is offered, a connection that comes back is not asked about changes', async () => {
+  const { client, backend, one, sent } = await show();
+  one.place.anchor = { id: '0', line: 0, px: 0 };
+  const [connect] = [backend.connect];
+  backend.connect = () => {
+    const transport = connect.call(backend);
+    const { onMessage } = transport;
+    transport.onMessage = (listener) =>
+      onMessage.call(transport, (message) =>
+        listener('limits' in message ? { ...message, editing: false } : message),
+      );
+    return transport;
+  };
+  backend.lose();
+  await until(() => client.state === 'reconnecting', 'the loss');
+  await until(() => client.state === 'open', 'the connection');
+  await settle();
+  expect(sent()).not.toContain('change.list');
 });
 
 it('the line of a change keeps its place once', async () => {

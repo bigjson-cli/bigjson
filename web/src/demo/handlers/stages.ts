@@ -1,3 +1,4 @@
+import * as texts from '../../texts/stages.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import { checkChain, conditionOf, joinedText, noFilter } from '../stages.ts';
 import { follow } from './view.ts';
@@ -31,7 +32,7 @@ export default {
       conditionOf(text, []);
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
-      throw new Refusal('filter', 'This chain is too long for one filter');
+      throw new Refusal('filter', texts.tooLongForOneFilter);
     }
     return { text };
   },
