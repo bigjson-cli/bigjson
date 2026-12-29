@@ -275,6 +275,22 @@ impl Files {
         };
         let new = entry(current, &key, &file.path, file.given.kind);
         Self::moves_to(current, old, (&new, seat.as_deref()), moved);
+        if seat.is_some_and(|seat| seat.has_left()) {
+            self.forget_replaced(current, &new);
+        }
+    }
+
+    /// The new file was closed before it came into the session. One that the session misses at
+    /// this path was replaced all the same, and the next start would open the new one for it.
+    fn forget_replaced(&self, current: &Current, new: &SavedFile) {
+        // Whoever opens the path comes into the hub first and then into the session. So one that
+        // is not here now puts itself there after this.
+        let hub = self.hub();
+        if hub.file_at(&current.path_of(&new.place)).is_none() {
+            let files = current.locked().state().files.into_iter();
+            let replaced = files.filter(|file| file.place == new.place);
+            current.take_out(&replaced.map(|file| file.key).collect::<Vec<_>>());
+        }
     }
 
     /// The same when nobody can read the new file: it is missing in the session. Gives its

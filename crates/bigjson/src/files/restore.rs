@@ -69,6 +69,11 @@ impl Seat {
             has_left: AtomicBool::new(false),
         })
     }
+
+    /// Whether the file was closed.
+    pub fn has_left(&self) -> bool {
+        self.has_left.load(Ordering::Acquire)
+    }
 }
 
 /// What binds a file to the session.
@@ -859,7 +864,7 @@ impl Files {
         let mut gone: Vec<FileKey> = Vec::new();
         current.locked().change(|state| {
             // In here: who closes it notes that first, and then takes it out of the state.
-            if new_seat.is_some_and(|seat| seat.has_left.load(Ordering::Acquire)) {
+            if new_seat.is_some_and(Seat::has_left) {
                 return;
             }
             let is_before = |file: &SavedFile| Some(&file.key) == before.as_ref();

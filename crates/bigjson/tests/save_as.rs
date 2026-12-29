@@ -1923,6 +1923,103 @@ fn a_file_that_is_closed_right_after() {
     }
 }
 
+/// The same when the session misses a file at the path of the new one. That one was replaced, so
+/// it goes, too, and the next start does not open the new file in its place. When the user has
+/// opened the new file again, it stays.
+#[test]
+fn a_missing_file_that_was_replaced_goes() {
+    for is_opened_again in [false, true] {
+        let place = Place::new();
+        let paths = ["a.jsonl", "b.jsonl"].map(|name| place.write(name, "1\n2\n"));
+        let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+        let mut tab = server.tab();
+        paths.iter().for_each(|path| drop(tab.open(path)));
+        drop(tab);
+        let place = server.stop();
+        fs::remove_file(&paths[1]).expect("it goes");
+        let gate = Gate::new();
+        let _open = OpenAtEnd(gate.clone());
+        let hooks = quiet(Hooks {
+            swap: held_behind(&gate),
+            ..Hooks::default()
+        });
+        let server = place.start_with(&["--session", "s"], hooks);
+        let (tab, hello) = server.greeted_tab();
+        assert_eq!(missing(&hello["session"]).len(), 1);
+        let mut page = Page::at(tab, hello["files"][0].clone());
+        let id = page.send("b.jsonl", false);
+        assert_eq!(page.tab.answer(id).get("ev"), None);
+        wait_until("the end of the save", || gate.waiting() == 1);
+        page.tab.ask("file.close", page.of_file());
+        if is_opened_again {
+            page.tab.open(&paths[1]);
+        }
+        gate.open();
+        hello_that(&mut page.tab, "the end of the missing file", |hello| {
+            hello["session"]["missing"] == json!([])
+        });
+        drop(page);
+        let place = server.stop();
+        let expected: &[&str] = if is_opened_again { &["b.jsonl"] } else { &[] };
+        assert_eq!(names_in(&support::session::state(&place)), expected);
+        let hello = place
+            .start_with(&["--session", "s"], quiet(Hooks::default()))
+            .greeted_tab()
+            .1;
+        assert_eq!(support::session::open(&hello), expected);
+    }
+}
+
+/// A file without a change is saved under another name, and the user leaves the session. That
+/// would cut the save off, so they are asked. A yes stops it, and without one it ends.
+#[test]
+fn leaving_asks_for_a_save_as_without_changes() {
+    for is_yes in [true, false] {
+        let gate = Gate::new();
+        let _open = OpenAtEnd(gate.clone());
+        let place = Place::new();
+        let path = place.write("a.jsonl", "1\n2\n");
+        let hooks = quiet(Hooks {
+            save_watch: held_at(SaveStep::Write(0), &gate),
+            ..Hooks::default()
+        });
+        let server = place.start_with(&["--session", "s"], hooks);
+        let mut page = Page::of(server.tab(), &path);
+        assert_eq!(page.pending(), 0);
+        let before = facts(Path::new(&path));
+        let id = page.send("b.jsonl", false);
+        wait_until("the save", || gate.waiting() == 1);
+        let mut other = server.tab();
+        let leave = other.send("session.open", json!({ "session": null }));
+        let asked = other.answer(leave);
+        let question = "a.jsonl is being saved. Stop the save and switch?";
+        assert_eq!(
+            (&asked["code"], &asked["message"]),
+            (&json!("busy"), &json!(question))
+        );
+        // The question has stopped nothing.
+        assert_eq!(gate.waiting(), 1);
+        if is_yes {
+            other.ask("session.open", json!({ "session": null, "force": true }));
+            gate.open();
+            assert_eq!(page.error(id).0, "not_open");
+            wait_until("the end of the save", || names(&server) == ["a.jsonl"]);
+        } else {
+            gate.open();
+            page.saved(id);
+            assert_eq!(names(&server), ["a.jsonl", "b.jsonl"]);
+            assert_eq!(read(&server.path("b.jsonl")), "1\n2\n");
+            // Nothing is lost any more, so nobody is asked.
+            other.ask("session.open", json!({ "session": null }));
+        }
+        assert_eq!(facts(Path::new(&path)), before);
+        drop((page, other));
+        let place = server.stop();
+        let expected = if is_yes { "a.jsonl" } else { "b.jsonl" };
+        assert_eq!(names_in(&support::session::state(&place)), [expected]);
+    }
+}
+
 /// The name of the new file can speak for another kind than that of the old one.
 #[test]
 fn the_kind_stays() {

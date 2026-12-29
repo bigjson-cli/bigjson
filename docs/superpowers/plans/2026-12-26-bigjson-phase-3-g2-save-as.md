@@ -83,3 +83,5 @@ With the release program on 4 processors, a file of about 45 MB with one changed
 - [x] A folder that is moved away during the save is told as the system tells it (one line in `CORE/src/save/target.rs`): `a_folder_that_goes_away_during_the_save`, `a_new_file_that_is_gone`
 - [x] Guards that had no test: `a_target_that_becomes_a_link`, `no_folder_of_ours_is_for_the_user`, `nothing_more_is_kept_of_a_file_that_has_moved`
 - [x] Join `claude/p3-g1-save` with `main` in it; all checks; one push
+- [x] A missing file that was replaced goes, too, when the new one is closed at once: `a_missing_file_that_was_replaced_goes`
+- [x] Join `claude/p3-q-quitting` and `main`, with a test for both packages: `leaving_asks_for_a_save_as_without_changes`
