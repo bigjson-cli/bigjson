@@ -6,15 +6,15 @@ Branch `claude/lang-l4b-page-3`, start `0fdd0438`. Files: `web/src/{indexpanel,s
 
 For each file, in the order `indexpanel.ts`, `sessionspanel.ts`, `sidebar.ts`:
 
-- [ ] Write the texts into the area, with every letter as it is; `cargo texts`.
-- [ ] Change the code to the strict doors. The tests pass unchanged. Commit `refactor: take the texts of <file> from the catalogue`.
-- [ ] Name the messages in the tests. Commit `test: name the texts of <file> by their message`.
+- [x] Write the texts into the area, with every letter as it is; `cargo texts`.
+- [x] Change the code to the strict doors. The tests pass unchanged. Commit `refactor: take the texts of <file> from the catalogue`.
+- [x] Name the messages in the tests. Commit `test: name the texts of <file> by their message`.
 
 At the end:
 
-- [ ] Take the lines of the three files out of `not-moved.txt` (`cargo not-moved`), mark what is no text, fill `old.txt`.
-- [ ] Compare every text before and after by a script; read `moved.mjs`.
-- [ ] Merge `origin/main`, all checks, one push.
+- [x] Take the lines of the three files out of `not-moved.txt` (`cargo not-moved`), mark what is no text, fill `old.txt`.
+- [x] Compare every text before and after by a script; read `moved.mjs`.
+- [x] Merge `origin/main`, all checks, one push.
 
 ## Decisions
 
@@ -22,5 +22,6 @@ At the end:
 - **States of a session** are messages: `STATES` becomes `Record<SessionState, Text | ''>`. `storagepanel.ts` and `topbar.ts` still compile.
 - **Parts of a sentence** (`lastUsed`, the breadcrumb, the copy of standard input) stay as they are.
 - **Counts** of time are units (`minute`, `hour`, `day`, `week`); a sentence with a count has `one` and `other`.
+- **A choice with no number** ("Keep the open file") is a message of its own: the generator writes a form without a value as `format!`, which Clippy refuses.
 - **Sizes** of the index panel stay a string of its own and go in as data (decision 7 of the plan).
 - **Filters** that the field card offers (`exists(x)`, `x is not null`, `x == 1`) are syntax: `data`.
