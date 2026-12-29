@@ -7,6 +7,7 @@ import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place } from '../src/files.ts';
 import { applyFilter } from '../src/filterbar.ts';
 import type { Stage } from '../src/protocol/index.ts';
+import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as records from '../src/texts/records.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
@@ -458,7 +459,7 @@ describe('a fault', () => {
     await until(() => numbers()[0] === '2', 'the matches');
     const view = viewOf(session.place as Place);
     topics.length = 0;
-    backend.push({ ...failure('internal', records.filterFailed), view });
+    backend.push({ ...failure('internal', filesTexts.fault), view });
     expect(session.place?.isBroken).toBe(true);
     // The data view tells it, not a message that goes away.
     expect(topics).toEqual(['filter']);

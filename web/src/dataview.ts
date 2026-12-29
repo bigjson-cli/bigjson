@@ -16,6 +16,7 @@ import type { DataView, GoTarget, Session } from './session.ts';
 import { shownLabel } from './stagebar.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
+import * as files from './texts/files.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as layout from './texts/layout.ts';
 import * as records from './texts/records.ts';
@@ -470,7 +471,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   function tellNothing(): void {
     if (session.place?.isBroken) {
-      tellInstead(records.filterFailed, common.tryAgain, () => session.tryAgain());
+      tellInstead(files.fault, common.tryAgain, () => session.tryAgain());
     } else if (place === session.place && scroller.nothing === 'stopped') {
       tellInstead(stoppedSaid, records.searchOn, resume);
     } else if (place === session.place && hasNoMatch()) {

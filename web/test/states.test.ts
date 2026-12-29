@@ -7,6 +7,7 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, Stepper } from '../src/demo/server.ts';
 import type { Change, ViewCount } from '../src/protocol/index.ts';
 import * as common from '../src/texts/common.ts';
+import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as records from '../src/texts/records.ts';
@@ -406,8 +407,8 @@ it('a fault offers to try again', async () => {
   await session.setFilter('even == true');
   await until(() => numbers()[1] === '3', 'the matches');
   const id = session.place?.windows?.view.id;
-  backend.push({ ...failure('internal', records.filterFailed), view: id });
-  expect(said()).toBe(records.filterFailed);
+  backend.push({ ...failure('internal', filesTexts.fault), view: id });
+  expect(said()).toBe(filesTexts.fault);
   expect(view.waiting).toBe(true); // no keys and no actions for the rows behind it
   await press(common.tryAgain);
   await until(() => said() === null, 'the new view');

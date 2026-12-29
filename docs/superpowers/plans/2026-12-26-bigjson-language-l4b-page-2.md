@@ -38,3 +38,10 @@ Joined pieces that stay joined, for l6a: `records.back_to` and the name of a sta
 `stages.delete_before` with the name and `?`, `layout.or_run` with the command,
 `stages.gone_then_file_stays`, and `filter_bar.rest_of` or the words of `labelOf`, which pass
 through `data` in `stagespanel.ts`, `bulk.ts` and `stagebar.ts`.
+
+For l6a, pieces of a sentence and no whole texts: `stages.count_not_known` (behind a comma, so of
+the kind `part`), `stages.delete_before`, `stages.below_one` and `stages.below_many`. `Rename…`
+and `Open files` stand in several messages and change together.
+
+For l7: at `panels.ts:42` `told(message)` carries sentences of the page itself too, because
+`session.notice` is typed `string`.

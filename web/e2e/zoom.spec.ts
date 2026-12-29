@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import * as records from '../src/texts/records.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import { expect, openPage, record, rows, screen, test, wheel, zoomIntoOrders } from './page.ts';
 import { generate } from './program.ts';
@@ -144,7 +145,7 @@ test('shows where a document breaks, and reopens it as lines', async ({ page, ru
   await openPage(page, await run({ files: [path] }));
   await expect(record(page, '2')).toContainText('"second":2');
   await expect(rows(page).locator('.fault')).toContainText(/offset|unexpected/i);
-  await page.getByRole('button', { name: records.reopenJsonl }).click();
+  await page.getByRole('button', { name: sidebar.reopenJsonl }).click();
   await expect(page.locator('#st-records')).toHaveText('5 records');
   await expect(record(page, '4')).toContainText('nonsense');
 });

@@ -147,10 +147,8 @@ sidebar.take_out_of_session
 stages.below_many
 stages.below_one
 stages.chain_too_deep
-stages.count_not_known
 stages.delete_before
 stages.file_changed
-stages.file_stays
 stages.gone_then_file_stays
 stages.rest_of
 stages.the_rest

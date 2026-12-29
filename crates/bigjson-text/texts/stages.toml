@@ -89,14 +89,9 @@ text = "The stage {label:apart} was deleted in another tab"
 # The tree in the sidebar, `stagespanel.ts`.
 
 [count_not_known]
-kind = "reader"
+kind = "part"
 where = "the name of a row in the tree, before it is counted"
 text = "count not known"
-
-[record_count]
-kind = "reader"
-where = "the name of a row in the tree"
-text = "{count:record}"
 
 [row_name]
 kind = "reader"
@@ -120,11 +115,6 @@ text = "The stage below it is deleted too."
 kind = "warning"
 where = "the same with more below"
 text = "The {count:number} stages below it are deleted too."
-
-[file_stays]
-kind = "hint"
-where = "the dialog that deletes a stage"
-text = "The file stays as it is."
 
 [gone_then_file_stays]
 kind = "warning"

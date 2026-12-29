@@ -20,7 +20,7 @@ pub fn chain_too_deep(max: u64) -> Text { Text::made(format!("A chain has at mos
 /// action: Copy as one filter
 pub static COPY_AS_FILTER: Text = Text::fixed("Copy as one filter");
 
-/// reader: count not known
+/// part: count not known
 pub static COUNT_NOT_KNOWN: Text = Text::fixed("count not known");
 
 /// action: Delete…
@@ -43,9 +43,6 @@ pub static EDITED_ELSEWHERE: Text = Text::fixed("The filter of this stage was ch
 
 /// notification: The stages of this list are gone: the file has changed.
 pub static FILE_CHANGED: Text = Text::fixed("The stages of this list are gone: the file has changed.");
-
-/// hint: The file stays as it is.
-pub static FILE_STAYS: Text = Text::fixed("The file stays as it is.");
 
 /// error: The filters of these stages are too long together. Delete some stages first.
 pub static FILTERS_TOO_LONG: Text = Text::fixed("The filters of these stages are too long together. Delete some stages first.");
@@ -70,9 +67,6 @@ pub static NO_MORE_IDS: Text = Text::fixed("This list cannot have more stages. C
 
 /// error: This file cannot have stages in more lists. Close it and open it again.
 pub static NO_MORE_LISTS: Text = Text::fixed("This file cannot have stages in more lists. Close it and open it again.");
-
-/// reader: {count:record}
-pub fn record_count(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(count) }
 
 /// action: Rename…
 pub static RENAME_ACTION: Text = Text::fixed("Rename…");

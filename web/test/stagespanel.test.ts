@@ -8,6 +8,7 @@ import type { StageChange } from '../src/protocol/index.ts';
 import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as stageTexts from '../src/texts/stages.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
 import { failure } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
@@ -129,7 +130,7 @@ describe('the tree', () => {
   it('a row has its label and its count', async () => {
     const { rows, row, session } = await show();
     expect(rows()[0]?.getAttribute('aria-label')).toBe(
-      stageTexts.rowName(stageTexts.recordCount(100), filterBar.allRecords),
+      stageTexts.rowName(statusBar.records(100), filterBar.allRecords),
     );
     expect(row('errors').getAttribute('aria-label')).toBe(
       stageTexts.rowName(stageTexts.countNotKnown, 'errors'),
@@ -138,7 +139,7 @@ describe('the tree', () => {
     await session.stages.show(1);
     await settle();
     expect(row('errors').getAttribute('aria-label')).toBe(
-      stageTexts.rowName(stageTexts.recordCount(50), 'errors'),
+      stageTexts.rowName(statusBar.records(50), 'errors'),
     );
     expect(row('errors').querySelector('.count')?.textContent).toBe('50');
     expect(row('errors').title).toBe('level == "error"');

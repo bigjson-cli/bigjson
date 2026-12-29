@@ -12,7 +12,9 @@ import { belowOf, chainOf, rowsOf, type Shown, wayTo } from './stages.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as filterBar from './texts/filter_bar.ts';
+import * as sidebar from './texts/sidebar.ts';
 import * as texts from './texts/stages.ts';
+import * as statusBar from './texts/status_bar.ts';
 import { NARROW } from './topbar.ts';
 
 /** So much of a label and of a filter goes into an element: a filter can have 1 MiB. */
@@ -167,7 +169,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     if (!element) return;
     const count = session.stages.countOf(place, stage);
     write(element.count, count === null ? filterBar.countUnknown : data(formatCount(count)));
-    const known = count === null ? texts.countNotKnown : texts.recordCount(count);
+    const known = count === null ? texts.countNotKnown : statusBar.records(count);
     sayAs(element.row, 'aria-label', texts.rowName(known, element.label.textContent ?? ''));
   }
 
@@ -419,7 +421,7 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     const tell = () => {
       const count = belowOf(place.stages, id).length;
       const gone = count === 1 ? texts.belowOne : texts.belowMany(count);
-      write(said, count === 0 ? texts.fileStays : texts.goneThenFileStays(gone));
+      write(said, count === 0 ? sidebar.fileStays : texts.goneThenFileStays(gone));
     };
     tell();
     const label = shownLabel(place.stages, stage, LABEL_SHOWN);

@@ -85,11 +85,6 @@ kind = "hint"
 where = "beside the thumb of the scrollbar while it is dragged"
 text = "record {number} · {share}"
 
-[filter_failed]
-kind = "error"
-where = "in place of the records"
-text = "Something went wrong while filtering"
-
 [no_match]
 kind = "empty"
 text = "No record matches the filter"
@@ -105,11 +100,6 @@ where = "before the name of the stage above"
 text = "Back to "
 
 # The rows of the records, `render.ts`.
-
-[reopen_jsonl]
-kind = "action"
-where = "on a syntax error of a JSON file"
-text = "Reopen as JSONL"
 
 [show_more]
 kind = "action"

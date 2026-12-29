@@ -13,6 +13,7 @@ import type { RecordState, ViewRecord } from './protocol/index.ts';
 import { data, type Text, told } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as records from './texts/records.ts';
+import * as sidebar from './texts/sidebar.ts';
 
 /** Guides further to the right than this are outside every view. */
 const MOST_GUIDES = 100;
@@ -150,7 +151,7 @@ function remarks(line: Line): HTMLElement[] {
   const { kind, size, bytes, isList, action, rest } = line;
   if (kind === 'syntax-error') {
     const context = h('span.raw.context', {}, data(line.text));
-    return action === 'reopen' ? [button('reopen', records.reopenJsonl), context] : [context];
+    return action === 'reopen' ? [button('reopen', sidebar.reopenJsonl), context] : [context];
   }
   if (action === 'more') return [note(records.moreBytes(rest)), button('more', records.showMore)];
   if (rest > 0) return [note(records.moreBytes(rest))]; // the rest is on its way

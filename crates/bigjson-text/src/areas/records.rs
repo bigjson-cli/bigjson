@@ -23,9 +23,6 @@ pub static COPY_VALUE: Text = Text::fixed("Copy value");
 /// part: {count:text} · {size:bytes}
 pub fn count_and_size(count: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("{count} · {size}")) }
 
-/// error: Something went wrong while filtering
-pub static FILTER_FAILED: Text = Text::fixed("Something went wrong while filtering");
-
 /// part: {count:item}
 pub fn item_count(count: u64) -> Text { let count = format::counted(count, "item", "items"); Text::made(count) }
 
@@ -64,9 +61,6 @@ pub static PART_GONE: Text = Text::fixed("This part of the file is gone.");
 
 /// status: reading the file…
 pub static READING_FILE: Text = Text::fixed("reading the file…");
-
-/// action: Reopen as JSONL
-pub static REOPEN_JSONL: Text = Text::fixed("Reopen as JSONL");
 
 /// hint: record {number} · {share}
 pub fn scroll_tip(number: impl Display, share: impl Display) -> Text { Text::made(format!("record {number} · {share}")) }

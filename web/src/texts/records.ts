@@ -19,9 +19,6 @@ export const copyValue: Text = /* @__PURE__ */ made(`Copy value`);
 /** part: {count:text} · {size:bytes} */
 export const countAndSize = (count: Text, size: number): Text => made(`${count} · ${formatBytes(size)}`);
 
-/** error: Something went wrong while filtering */
-export const filterFailed: Text = /* @__PURE__ */ made(`Something went wrong while filtering`);
-
 /** part: {count:item} */
 export const itemCount = (count: number): Text => made(`${plural(count, 'item', 'items')}`);
 
@@ -60,9 +57,6 @@ export const partGone: Text = /* @__PURE__ */ made(`This part of the file is gon
 
 /** status: reading the file… */
 export const readingFile: Text = /* @__PURE__ */ made(`reading the file…`);
-
-/** action: Reopen as JSONL */
-export const reopenJsonl: Text = /* @__PURE__ */ made(`Reopen as JSONL`);
 
 /** hint: record {number} · {share} */
 export const scrollTip = (number: string, share: string): Text => made(`record ${number} · ${share}`);

@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatCount, plural } from '../format.ts';
+import { formatCount } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** warning: The {count:number} stages below it are deleted too. */
@@ -16,7 +16,7 @@ export const chainTooDeep = (max: number): Text => made(`A chain has at most ${m
 /** action: Copy as one filter */
 export const copyAsFilter: Text = /* @__PURE__ */ made(`Copy as one filter`);
 
-/** reader: count not known */
+/** part: count not known */
 export const countNotKnown: Text = /* @__PURE__ */ made(`count not known`);
 
 /** action: Delete… */
@@ -39,9 +39,6 @@ export const editedElsewhere: Text = /* @__PURE__ */ made(`The filter of this st
 
 /** notification: The stages of this list are gone: the file has changed. */
 export const fileChanged: Text = /* @__PURE__ */ made(`The stages of this list are gone: the file has changed.`);
-
-/** hint: The file stays as it is. */
-export const fileStays: Text = /* @__PURE__ */ made(`The file stays as it is.`);
 
 /** error: The filters of these stages are too long together. Delete some stages first. */
 export const filtersTooLong: Text = /* @__PURE__ */ made(`The filters of these stages are too long together. Delete some stages first.`);
@@ -66,9 +63,6 @@ export const noMoreIds: Text = /* @__PURE__ */ made(`This list cannot have more 
 
 /** error: This file cannot have stages in more lists. Close it and open it again. */
 export const noMoreLists: Text = /* @__PURE__ */ made(`This file cannot have stages in more lists. Close it and open it again.`);
-
-/** reader: {count:record} */
-export const recordCount = (count: number): Text => made(`${plural(count, 'record', 'records')}`);
 
 /** action: Rename… */
 export const renameAction: Text = /* @__PURE__ */ made(`Rename…`);

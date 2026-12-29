@@ -6,8 +6,8 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { RequestMessage } from '../src/protocol/index.ts';
+import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
-import * as records from '../src/texts/records.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import { until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
@@ -519,7 +519,7 @@ it('a count that broke is not shown as running', async () => {
   await session.setFilter('n > 5');
   await until(() => text('filter-summary') === filterBar.soFar(0), 'the first count');
   const view = session.place?.windows?.view.id;
-  backend.push({ ev: 'error', code: 'internal', message: records.filterFailed, view });
+  backend.push({ ev: 'error', code: 'internal', message: filesTexts.fault, view });
   await until(() => session.place?.isBroken === true, 'the fault');
   expect(text('filter-summary')).toBe('');
 });
