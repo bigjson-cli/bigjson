@@ -23,22 +23,30 @@ use super::tab::Tab;
 /// A temporary folder with `files` in it, where bigjson is started, and `data`
 /// beside it.
 pub struct Place {
-    folder: TempDir,
+    _folder: TempDir,
+    /// Canonical, and as the server shows it: macOS has its temporary files behind a link,
+    /// and Windows gives a short name for theirs.
+    path: PathBuf,
 }
 
 impl Place {
     pub fn new() -> Self {
         let folder = tempfile::tempdir().expect("a temporary folder");
-        fs::create_dir(folder.path().join("files")).expect("a folder");
-        Self { folder }
+        let path = fs::canonicalize(folder.path()).expect("it is there");
+        let path = PathBuf::from(shown_path(&path));
+        fs::create_dir(path.join("files")).expect("a folder");
+        Self {
+            _folder: folder,
+            path,
+        }
     }
 
     pub fn folders(&self) -> Folders {
-        Folders::under(&self.data(), &self.folder.path().join("files"))
+        Folders::under(&self.data(), &self.path.join("files"))
     }
 
     pub fn data(&self) -> PathBuf {
-        self.folder.path().join("data")
+        self.path.join("data")
     }
 
     /// Canonical, below the folder in which bigjson is started.

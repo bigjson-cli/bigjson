@@ -90,7 +90,7 @@ text = "nothing in it is used or deleted, and exports cannot be downloaded"
 
 [about]
 kind = "help"
-text = "View, filter and edit very large JSON and JSONL files in the browser"
+text = "View, filter and export very large JSON and JSONL files in the browser"
 
 [after_help]
 kind = "help"
@@ -106,7 +106,7 @@ text = "Do not open the browser"
 
 [help_read_only]
 kind = "help"
-text = "No editing and no saving"
+text = "Never write to your files. An export can only be downloaded"
 
 [help_root]
 kind = "help"

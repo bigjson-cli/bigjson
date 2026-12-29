@@ -1,13 +1,14 @@
 # Builds bigjson for five platforms, assembles the npm packages, tries them and,
 # only when the owner has allowed it, publishes them.
 #
-# It starts by hand and on a tag v*. One run costs about $3 while the repository
+# It starts by hand and on a tag v*. One run costs about $4 while the repository
 # is private, most of it for the two macOS systems (an estimate). The two Linux
 # builds first install musl-tools, which costs little beside that.
 #
 # Publishing needs all of these, which only the owner sets up: the repository
 # variable NPM_PUBLISH with the value yes, a tag v<version>, the environment
-# npm with a required approval, and trusted publishing for each package on npm.
+# npm (with a required approval, which a private repository has only with GitHub
+# Enterprise), and trusted publishing for each package on npm.
 name: Release
 
 on:
@@ -80,7 +81,6 @@ jobs:
       run:
         shell: bash
     env:
-      RUSTFLAGS: ${{ matrix.rustflags }}
       # A test that needs the page fails when the program holds none, one that
       # needs Node when there is none, and one that starts the program when it is
       # not built.
@@ -100,7 +100,19 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.target }}
 
-      # After the toolchain: the compiler version is part of the cache key.
+      # Otherwise each message of a fault in a crate names the home folder here.
+      - name: Keep the folders of this machine out of the program
+        run: |
+          crates=${CARGO_HOME:-$HOME/.cargo}
+          if [ "$RUNNER_OS" = Windows ]; then
+            crates=$(cygpath --windows "$crates")
+          fi
+          echo "RUSTFLAGS=$FLAGS --remap-path-prefix=$crates=cargo" >> "$GITHUB_ENV"
+        env:
+          FLAGS: ${{ matrix.rustflags }}
+
+      # After the toolchain: the compiler version and its flags are part of the
+      # cache key.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
@@ -114,7 +126,12 @@ jobs:
           sudo apt-get install -y musl-tools
 
       - name: Test
-        run: cargo test --workspace --release --target ${{ matrix.target }}
+        run: |
+          # Some tests open 500 files at once. macOS allows 256 at first.
+          if [ "$RUNNER_OS" = macOS ]; then
+            ulimit -n 10240
+          fi
+          cargo test --workspace --release --no-fail-fast --target ${{ matrix.target }}
 
       - name: Build
         run: cargo build --release -p bigjson --target ${{ matrix.target }}
@@ -163,6 +180,9 @@ jobs:
           path: target/npm-in
           merge-multiple: true
 
+      - name: Write the licences of others
+        run: node npm/check.mjs --write-licences target/npm-in
+
       - name: Assemble the packages
         run: cargo xtask npm --binaries target/npm-in --out target/npm
 
@@ -175,6 +195,13 @@ jobs:
             if [ "$folder" = target/npm/bigjson/ ]; then into=main; fi
             npm pack "./$folder" --pack-destination "target/npm-tgz/$into"
           done
+
+      # Ubuntu lets no program make a network of its own unless it is told to. One
+      # check starts bigjson without a network.
+      - name: Check the packages
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          node npm/check.mjs --packages target/npm-tgz
 
       - uses: actions/upload-artifact@v7
         with:

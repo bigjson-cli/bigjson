@@ -385,7 +385,7 @@ fn only_leftovers_of_this_target_go() {
         // 15 and 17 digits, capital letters, a letter that is no digit.
         ".a.jsonl.bigjson-0123456789abcde.tmp",
         ".a.jsonl.bigjson-0123456789abcdef0.tmp",
-        ".a.jsonl.bigjson-0123456789ABCDEF.tmp",
+        ".a.jsonl.bigjson-ABCDEFABCDEFABCD.tmp",
         ".a.jsonl.bigjson-0123456789abcdeg.tmp",
         // More before or behind it, or something else.
         "a.jsonl.bigjson-0123456789abcdef.tmp",
