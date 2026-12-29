@@ -81,6 +81,15 @@ it('a sure match opens', async () => {
   await until(() => dialog() === null, 'the dialog to close');
 });
 
+it('where no editing is offered, the copy is not said to take changes', async () => {
+  const { session } = await start([]);
+  Object.assign(session.client.hello as object, { editing: false });
+  drag('drop', [file()]);
+  await until(() => pathField() !== null, 'the field for the path');
+  expect(shown()).toContain(dropping.notFound);
+  expect(shown()).not.toContain(dropping.copyNote);
+});
+
 it('both hashes of a short file', async () => {
   const { backend } = await start([]);
   drag('drop', [file('0123456789', 'short.json')]);

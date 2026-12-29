@@ -1,8 +1,8 @@
 # One filter syntax: design
 
-Date: 2026-12-29. **Approved by the owner on that day**, from a table of examples. The points marked **[filled in]** settle what the examples left open. It replaces the decision "Beside the filter bar" of the [design document](2026-12-23-bigjson-design.md), section 11a.
+Date: 2026-12-29. **Approved by the owner on that day**, from a table of examples. **Built** in the program and in the demo by the [plan](../plans/2026-12-29-bigjson-one-filter-syntax.md) of the same date. The points marked **[filled in]** settle what the examples left open. It replaces the decision "Beside the filter bar" of the [design document](2026-12-23-bigjson-design.md), section 11a.
 
-"Conditions" is the [Conditions reference](2026-12-23-bigjson-conditions-reference.md), "Queries" the [Queries reference](2026-12-25-bigjson-queries-reference.md). Package `ref` of the [plan](../plans/2026-12-29-bigjson-one-filter-syntax.md) writes these rules into both. Until then this document wins over them.
+"Conditions" is the [Conditions reference](2026-12-23-bigjson-conditions-reference.md), "Queries" the [Queries reference](2026-12-25-bigjson-queries-reference.md). Package `ref` of the [plan](../plans/2026-12-29-bigjson-one-filter-syntax.md) has written these rules into both. What had to be settled on the way is in section 7.
 
 ## 1. What it is
 
@@ -75,7 +75,7 @@ They go over the values of its members: `any(prices, . > 100)`. A name that occu
 - **Functions**, in the order of messages, hints and completion: `exists missing len type lower upper any all count sum number text json`.
 - **`$` names**, in the same places: `$line $bytes $valid $raw $key $record $index $name`. The message for an unknown one lists all eight.
 - **Completion** offers `$record.`, `$index` and, over an object, `$name` only inside of the four functions. Behind `$record.` come the fields of the record, behind `json(…).` nothing. Over an object the fields of its members are offered as those of the items of a list are.
-- **Details in completion:** `$record` "the whole record", `$index` "position, from 0", `$name` "name of the member", `sum` "adds up a value of each element", `number` "a text as a number", `text` "a value as text", `json` "the JSON inside a text".
+- **Details in completion:** `$record` "the whole record", `$index` "position, from 0", `$name` "name of the member", `sum` "a value of each item, added", `number` "a text as a number", `text` "a value as text", `json` "the JSON inside a text".
 - **Speed.** A filter that uses none of this is as fast as before. What reads fields ahead of the test has to know that `$record.user` reads `user` of the record. Where a field index cannot answer one of the new forms, the record is read.
 
 Everything else in Conditions stays, among it the three rules that the owner has approved for both places: a missing value equals nothing, not even another missing one; a value alone means "there, and not null or false"; a calculation without a result fails every test on it.
@@ -96,7 +96,7 @@ They keep what the condition is true for. What the methods give for a value that
 
 - It begins behind the `(` and ends at the `)` that closes it. In between, the text is read as Conditions, 2, does: its texts, dates, patterns and `$` names, and no comments. There is no `,` behind it.
 - The place is known from the tokens alone: a word `filter`, `some`, `every` or `find` behind a `.` or `?.` and before a `(`.
-- `=>` tells the old form. When the text begins with a name, or with names in `( )`, and `=>` follows, the error is `Write only the condition, such as .filter(level == "error")`, with the word that was typed in place of `filter`. The span runs from the first name, or from the `(` around the names, to the end of the `=>`. It counts as an error of a token at that place, so it goes before what is wrong behind it.
+- `=>` tells the old form. When the text begins with a name, or with names in `( )`, and `=>` follows, the error is `Write only the filter, such as .filter(level == "error")`, with the word that was typed in place of `filter`. When only one name stands there, also in `( )`, the error is `Write only the filter, without r =>: level for r.level, and . for r`, with that name. The span runs from the first name, or from the `(` around the names, to the end of the `=>`. It counts as an error of a token at that place, so it goes before what is wrong behind it.
 - Every other error has the message of Conditions, with its place counted in the whole query. Of all tokens that cannot be read, in the query and in its conditions, the leftmost is the error, as before.
 - What the reader of a condition finds "at the end" it finds at the `)` here: `$.filter(a >)` is `Expected a value after ">"` at the `)`. A quote or a pattern that is not closed takes the rest of the query with it. Without the `)` the error is `Missing ")"` at the end of the query.
 - `$.filter()` is `Expected a field or a value` at the `)`.
@@ -151,3 +151,23 @@ Cutting and joining texts (`slice`, `split`, `replaceAll`, `trim`, one text made
 
 - A `filter` step at the start of a query does not use field indexes. The filter bar and `--filter` do.
 - Old filters with `r => …` are not turned into the new form by the program. Nothing with them was ever released.
+
+## 7. Settled while the references were written **[filled in]**
+
+Package `ref` tried the rules against both references and the program. These points were open, or two rules could not both hold. The references have each at the place in brackets, and there they win over the sections above.
+
+1. **What the shared run leaves out** (section 4, point 3). Two kinds more: texts that begin like the old form, because `a => 5` has a message of Conditions in the bar and one of its own in a query; and conditions beyond a limit that only queries have. (Conditions, 17.1)
+2. **The places of errors** in the shared run: an error at the end stands at the `)`, and what is not closed runs to the end of the query; every other place is the same plus 9. (Conditions, 17.1)
+3. **Patterns in a condition of a query** have the limits and messages of queries: 16 in the whole query and 8 KiB each. In the bar 100 stay allowed. (Queries, 11 and 14)
+4. **Without the `)`** (section 3.2) the error of the condition itself counts first: `$.filter(a >` is `Expected a value after ">"`, as `$.map(r => r.a >` is. `Missing ")"` is the error when the condition is whole. (Queries, 6.3)
+5. **The `)` that closes** is found by counting `( )` alone: `$.filter(a[1)` is `Missing "]"` at the `)`. (Queries, 6.3)
+6. **The old form:** every word counts as a name, also a keyword; `( )` without a name is none. (Queries, 6.3)
+7. **`json(…)` without steps** is a path for `exists` and `missing` too. On a broken record a test with `json` is unknown only when a path stands in its argument, so `missing(json($raw).level)` is answered. "No number" goes through the steps behind it. (Conditions, 14.13)
+8. **`text` of a calculated number, a number of a `$` name and one in the condition** is written as queries write calculated numbers: `text(1.0)` is `"1"`. (Conditions, 14.13)
+9. **"Inside"** for `$index` and `$name` is everything behind the first `,` of the call, and the error comes before the arguments are counted. Its message has the name in lower case, however it was typed. (Conditions, 14.10)
+10. **The values of names** around a condition are looked at as JSON when they are made, as the item is. (Queries, 6.4)
+11. **The word `undefined`** asks only when it stands there itself, not when a value turns out to be not there. (Queries, 6)
+12. **`whole`** is not set by `$record`, `$raw` and text search. (Queries, 14.3)
+13. **Completion:** `$index` has the operators of `$line`, `$name` those of `$key`; in a query `$record.` is offered wherever `.` is not the record, and `$index` everywhere in a method. (Conditions, 13; Queries, 15.3)
+14. **Cases for Node:** an engine cannot run a condition, so no case with one has `js: true`. (Queries, 17.1)
+15. **The words of two texts** follow the dictionary of the product: "filter" for what a person writes, and "item" for one value of a list. (Conditions, 13; Queries, 6.3)

@@ -232,7 +232,9 @@ impl File {
             }
             for file in std::fs::read_dir(folder).expect("it reads") {
                 let file = file.expect("it reads");
-                let bytes = file.metadata().expect("it is there").len();
+                // Not that of the entry: on Windows the folder can be late with it.
+                let bytes = std::fs::metadata(file.path());
+                let bytes = bytes.expect("it is there").len();
                 sizes.0 += bytes;
                 if file.file_name().to_string_lossy().starts_with("records") {
                     sizes.1 += bytes;

@@ -101,6 +101,7 @@ it('a folder on the command line', async () => {
             version: '',
             run: 'r',
             readOnly: false,
+            editing: true,
             roots: [],
             limits: {
               windowRecords: 200,

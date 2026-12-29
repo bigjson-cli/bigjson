@@ -15,7 +15,7 @@ Written 2026-12-27 (UTC), in place of the one of 2026-12-25 (`git show c3c885d:d
 | 4 Schema check | 1 of 14 | s1, the reference with 927 cases. The rest comes after phase 3 |
 | 5 Hardening | 16 of 25 | part one but l and j: sa, sb, a, b, c1, c2, d1, d2, e, f, g, h1, h2, i1, i2, k. Part two comes after phases 3 and 4 |
 | Language | 7 of 14 | l0, l1, l2, l3a, l3b, l4a, l5a, and the first round of l3c |
-| **One filter syntax** | planned | Wanted by the owner on 2026-12-29, before the first release. See "What comes next" |
+| **One filter syntax** | built, on `claude/one-syntax` | All packages are joined. The two reviews and the pull request to `main` come next. See "What comes next" |
 | Generate records | design only | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192 |
 
 **No release from this `main`.** The page offers editing, and the server side is not whole: views do not follow changes yet (f2), nothing can be saved (g1), and `force` says yes to every question (q). The last `main` whose page shows nothing of editing is `ceebb56`: it is the one to build from if somebody wants to use the viewer, the filter, sessions, indexes, stages and exports now.
@@ -32,7 +32,9 @@ Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes
 
 **The first release comes first (the owner, 2026-12-29).** Version 0.2.0 has everything but editing, which stays hidden until it can save. Nothing more of phases 3 and 4 is merged before the commit of the release is fixed. Before it come:
 
-1. **One filter syntax**, in the filter bar and in queries: `docs/superpowers/specs/2026-12-29-bigjson-one-filter-syntax-design.md` and the plan of the same date. Its packages meet on `claude/one-syntax` and come to `main` in one pull request.
+1. **One filter syntax**, in the filter bar and in queries: `docs/superpowers/specs/2026-12-29-bigjson-one-filter-syntax-design.md` and the plan of the same date. Its packages meet on `claude/one-syntax` and come to `main` in one pull request. Built in both engines; what is open are the reviews.
+   - **One set of cases proves it.** `crates/bigjson-core/tests/one_syntax.rs` and `web/test/one-syntax.test.ts` run every case of Conditions in a query too, and hold a list of what is left out, with reasons. `web/contract/queries.test.ts` compares program and demo: results, messages with their places, colours, and completion by one list.
+   - **More random conditions:** `PROPTEST_CASES=6000` for `one_syntax` and `queries_property`, `BIGJSON_RANDOM=20` for `web/test/one-syntax.test.ts` and `web/test/demo-query-conditions.test.ts`.
 2. Editing hidden, the checks of the release (r of phase 5), j of phase 5, and l4b and l5b of the language plan.
 3. The tag, the paid run on other systems and publishing: each only with a word of the owner of its own.
 
@@ -116,7 +118,7 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 
 **Last run of all checks**, on `b3f87c6`: 2,626 Rust tests passed, 0 failed, 3 ignored; text tools 31; page 2,991; contract 46; end to end in Chromium 115; builds, formatting, type check and lints clean.
 
-**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`; web `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
+**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`, `edits_can_be_stopped`, `memory_stays_within_its_limit`, `a_program_that_ends_badly_is_told`; web `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`, `random steps keep a sound tree`, and the two of `filterbar` about Escape; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
 
 ## Rules of the owner (in force)
 

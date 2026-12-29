@@ -156,7 +156,8 @@ pub fn field_files(folder: &Path) -> Vec<(PathBuf, u64)> {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let path = entry.path();
             // One can go while it is looked at.
-            let Ok(facts) = entry.metadata() else {
+            // On Windows the folder can be late with the size.
+            let Ok(facts) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
             if facts.is_dir() {

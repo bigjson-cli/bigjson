@@ -1,14 +1,23 @@
-//! `conditions`: a chain of conditions against its links and against its copy as one text.
+//! `conditions`: a chain of conditions against its links and against its copy as one text, and
+//! each condition against the same one inside of a query.
 //!
 //! The input is the texts of the links, split at byte 0. A link that begins with `!` is a
 //! rest.
 
+use std::sync::Arc;
+
+use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{
     ChainError, Condition, ConditionError, Content, Link, Subject, analyze, compile, compile_chain,
     joined_text,
 };
 use bigjson_core::kind::ContainerKind;
-use bigjson_core::limits::TESTED_RECORD_MAX_BYTES;
+use bigjson_core::limits::{QUERY_PATTERNS_MAX, TESTED_RECORD_MAX_BYTES};
+use bigjson_core::pass::Candidate;
+use bigjson_core::query::{self, Outputs};
+use bigjson_core::save::{Made, Maker};
+use bigjson_core::scan::validate;
+use bigjson_core::table::{Form, Format, Missing};
 
 /// A sentence of the oracle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,12 +35,16 @@ pub enum Conditions {
     Refused,
     /// A chain with a link that does not compile is refused at that link.
     Broken,
+    /// A query reads what the filter bar reads.
+    Query,
+    /// And keeps the same records.
+    Step,
 }
 
 /// The eight records: valid, broken, empty, not UTF-8, too large.
 const RECORDS: [Subject<'static>; 8] = [
     record(
-        br#"{"a":1,"b":"x","c":[1,2,3],"level":"error","msg":"timeout out","items":[{"price":2,"qty":3}],"when":"2026-12-15T08:00:00Z"}"#,
+        br#"{"a":1,"b":"x","c":[1,2,3],"level":"error","msg":"timeout out","items":[{"price":2,"qty":3}],"when":"2026-12-15T08:00:00Z","p":"{\"a\":[1,{\"b\":2}]}"}"#,
         Some(1),
         None,
     ),
@@ -172,8 +185,49 @@ fn one(text: &str, fault: Option<Conditions>) -> Result<Condition, ConditionErro
     }
     if let Ok(condition) = &compiled {
         cannot_match(condition, fault);
+        in_a_query(text, condition, fault);
     }
     compiled
+}
+
+/// What a filter says in the filter bar, it says in `$.filter(…)`.
+fn in_a_query(text: &str, condition: &Condition, fault: Option<Conditions>) {
+    // Only a query has this limit, and a regular expression stands between two `/`.
+    if text.matches('/').count() > 2 * QUERY_PATTERNS_MAX {
+        return;
+    }
+    let read = query::compile(&format!("$.filter({text})"))
+        .ok()
+        .filter(|_| fault != Some(Conditions::Query));
+    let read = read.unwrap_or_else(|| panic!("a query reads what the filter bar reads: {text:?}"));
+    let form = Form::new(Format::Jsonl, Missing::Omit, Vec::new());
+    let outputs = Outputs::new(Arc::new(read), form);
+    for subject in &RECORDS {
+        let Content::Text(record) = subject.content else {
+            continue;
+        };
+        if validate(record).is_err() {
+            continue;
+        }
+        let candidate = Candidate {
+            text: Some(record),
+            bytes: record.len() as u64,
+            number: subject.number,
+            key: subject.key,
+        };
+        let mut out = Vec::new();
+        let made = outputs.make(&candidate, &mut out, &Cancel::new());
+        // Only a query has a limit of work.
+        if !matches!(made, Ok(Made::Outputs(_))) {
+            continue;
+        }
+        let is_kept = condition.test(subject).is_true() != (fault == Some(Conditions::Step));
+        assert_eq!(
+            is_kept,
+            !out.is_empty(),
+            "a query keeps the same records: {text:?} on {subject:?}"
+        );
+    }
 }
 
 fn cannot_match(condition: &Condition, fault: Option<Conditions>) {

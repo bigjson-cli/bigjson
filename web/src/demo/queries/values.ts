@@ -890,6 +890,14 @@ export function jsonText(value: Value, budget: Budget): Text | undefined {
   return text;
 }
 
+/** The JSON of a value for a condition. What stands in the record is not written anew. */
+export function jsonFor(value: Value, budget: Budget): string | undefined {
+  if (value instanceof Written) return value.source.text;
+  if (value instanceof WrittenText || value instanceof WrittenNumber) return value.written;
+  if (value instanceof WrittenWord) return String(value.value);
+  return jsonText(value, budget)?.text;
+}
+
 /**
  * The steps for going over a value to write it: its items and members, those of a shared part as
  * often as a text has them, and the JSON in it that is handed on, with its white space.

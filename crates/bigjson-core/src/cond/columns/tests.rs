@@ -6,8 +6,10 @@ use super::{Plan, field_path};
 use crate::cancel::Cancel;
 use crate::column::Column;
 use crate::cond::facts::facts;
+use crate::cond::lexer::tokens;
 use crate::cond::needs::Needs;
-use crate::cond::outside::Core;
+use crate::cond::outside::{Core, Outside as _};
+use crate::cond::parser::{Around, parse_within};
 use crate::cond::program::program;
 use crate::cond::tree::Tree;
 use crate::cond::{Condition, ConditionError, compile, parse};
@@ -65,9 +67,20 @@ fn what_an_index_serves() {
         ("1 == 2 or -(level + 1) in [3]", 0),
         ("not missing(user.a.b[3][*].c)", 2),
         ("level", 0),
+        ("$record.level == \"a\"", 0),
+        ("sum(tags, . + $index) > 1", 1),
+        ("any(user, $name == \"a\")", 2),
+        ("json(level).a == 1", 0),
+        ("any(json(level), b == 1)", 0),
+        ("text(level) == \"1\"", 0),
+        ("any(tags, . == $record.tags[0])", 1),
+        // Only the record inside of the call is read.
+        ("any(text(5), . == $record.user)", 2),
     ] {
         assert_eq!(served(text, "level tags user"), Some(vec![field]), "{text}");
     }
+    let of_record = "any(tags, . == $record.level) or sum(tags, len($record.user)) > 1";
+    assert_eq!(served(of_record, "level tags user"), Some(vec![0, 1, 2]));
     let both = served("user.id == 1 and $line > 3 or level", "level tags user");
     assert_eq!(both, Some(vec![0, 2]), "going up");
 }
@@ -91,6 +104,13 @@ fn what_no_index_serves() {
         "level == $raw",
         "any(tags, $raw contains \"a\")",
         "any(tags, $key == \"a\")",
+        // `$record` inside of a call is the record, and not the item.
+        "any(tags, . == $record.msg)",
+        "sum(tags, $record.msg) == 1",
+        "any(tags, any(., . == $record.msg))",
+        "any(tags, len($record) == 1)",
+        "json($raw).level == 1",
+        "any(tags, json($record.msg).level == 1)",
         "(\"a\") == true and (level == 1 and \"a\") == true",
     ] {
         assert_eq!(served(text, "level tags user"), None, "{text}");
@@ -107,6 +127,25 @@ fn what_no_index_serves() {
             .plan(&[each, last])
             .is_none()
     );
+}
+
+/// A condition inside of a query can read a name, of which no index knows anything.
+#[test]
+fn a_name_of_a_query_is_no_field() {
+    let served = |text: &str| {
+        let around = Around {
+            names: &["r"],
+            ..Around::default()
+        };
+        let end = (text.len(), text.len());
+        let tree = parse_within(text, &tokens(text), end, around, Core::DAY_EXISTS);
+        let tree = tree.unwrap_or_else(|mistake| panic!("{text}: {}", mistake.message));
+        super::plan::plan(&program::<Core>(&tree), &fields("a r")).map(|plan| plan.fields)
+    };
+    assert_eq!(served("a == .r"), Some(vec![0, 1]));
+    for text in ["a == r", "a == r.r", "any(a, . == r.r)"] {
+        assert_eq!(served(text), None, "{text}");
+    }
 }
 
 #[test]
@@ -202,6 +241,9 @@ fn a_path_is_read_as_the_field_list_writes_it() {
         "a[",
         "len(a)",
         "$line",
+        "$record",
+        "$record.a",
+        "json(a).b",
         "a and b",
         "-a",
         "a[1.5]",
@@ -274,6 +316,33 @@ fn a_broken_record_is_unknown_and_not_missing() {
         decided("a == 1 or \"a\"", &chunk),
         (vec![2], vec![0, 1, 3, 4, 5])
     );
+}
+
+/// What a call reads of the record comes from an index too, and never from the item.
+#[test]
+fn a_call_that_reads_the_record() {
+    let texts = [
+        r#"{"items":[{"owner":"x"},{"owner":"y"}],"user":"y"}"#,
+        r#"{"items":[{"owner":"x","user":"x"}],"user":"z"}"#,
+        r#"{"items":{"p":{"owner":"z"}},"user":"z"}"#,
+        r#"{"items":[{"owner":null}]}"#,
+        r#"{"items":[{"#,
+    ];
+    let same = "any(items, owner == $record.user)";
+    let chunk = TestChunk::of(&texts, "items user");
+    assert_eq!(decided(same, &chunk), (vec![0, 2], vec![]));
+    let named = "any(items, $name == \"p\" and $record.user == \"z\")";
+    assert_eq!(decided(named, &chunk), (vec![2], vec![]));
+    let sum = "sum(items, len($record.user)) == 2 and $line > 0";
+    assert_eq!(decided(sum, &chunk), (vec![0], vec![]));
+
+    // One index alone cannot tell.
+    for by in ["items", "user"] {
+        let chunk = TestChunk::of(&texts, by);
+        assert!(chunk.decide(&condition(same)).is_none(), "{by}");
+        let or = format!("{same} or exists({by}.none)");
+        assert_eq!(decided(&or, &chunk), (vec![], vec![0, 1, 2, 3]), "{by}");
+    }
 }
 
 #[test]
@@ -405,6 +474,11 @@ fn a_summary_speaks_only_of_the_field_itself() {
         ("level", "\"A\"", "\"B\"", "lower(level) == \"a\""),
         ("x", "\"abc\"", "1", "len(x) > 2"),
         ("x", "5", "1", "x + 1 > 5"),
+        ("x", "\"5\"", "\"y\"", "number(x) == 5"),
+        ("x", "5", "1", "text(x) == \"5\""),
+        ("x", "\"5\"", "\"y\"", "json(x) == 5"),
+        ("x", "\"{\\\"a\\\":5}\"", "\"y\"", "json(x).a == 5"),
+        ("x", "[2,3]", "1", "sum(x, .) == 5"),
         (
             "ts",
             "\"2026-12-15T00:00Z\"",

@@ -2,14 +2,23 @@
 // The generated outputs (Queries reference, "The cases"): queries, and what a JavaScript
 // engine makes of them. Both implementations of the language are compared with them.
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import {
+  type Asked,
+  CONDITION_PARTS,
+  conditionOf,
+  functionOf,
+  type Operand,
+  type Test,
+} from './queries/conditions.ts';
+import { outputsWithConditions, runWithConditions } from './queries/engine.ts';
 import {
   byHand,
   differenceOf,
+  fileOf,
   GENERATED,
+  type GeneratedCase,
   generateCases,
-  generateFile,
   generateRecords,
   partsOf,
   SEED,
@@ -35,6 +44,44 @@ const PARTS = [
   ...['Math.abs', 'Math.min', 'Math.max', 'Number', 'String'],
 ];
 
+/** What conditions have, but for `"text"` and the like, which stand in `CONDITION_PARTS` too. */
+const OF_CONDITIONS = [
+  ...[
+    '==',
+    '!=',
+    '<',
+    '<=',
+    '>',
+    '>=',
+    'in',
+    'not in',
+    'is',
+    'is not',
+    'contains',
+    'icontains',
+    'startswith',
+  ],
+  ...['endswith', 'matches', 'and', 'or', 'not', 'exists', 'missing', 'len', 'type', 'lower', 'upper', 'any'],
+  ...[
+    'all',
+    'count',
+    'sum',
+    'number',
+    'text',
+    'json',
+    'json().a',
+    '+',
+    '-',
+    '*',
+    '/',
+    '%',
+    '-x',
+    '[*]',
+    '.[0]',
+  ],
+  ...['r.a', '.r', '$record', '$index', '$index of a method', '$name', 'items of an object', 'no number'],
+].map((part) => `c ${part}`);
+
 /** All names and values inside a value, itself too. */
 function* inside(value: unknown): Generator<unknown> {
   yield value;
@@ -49,10 +96,14 @@ function* inside(value: unknown): Generator<unknown> {
 describe('the generator', () => {
   it('the generator uses every part of the language', () => {
     // What was worked out, and not what the text looks like: `.filter(` is also a step.
-    const used = cases.map(({ query }) => partsOf(query, records));
-    const rare = PARTS.map((part) => [part, used.filter((parts) => parts.has(part)).length] as const);
+    const used = cases.map(({ js }) => partsOf(js, records));
+    expect(OF_CONDITIONS.filter((part) => !CONDITION_PARTS.includes(part))).toEqual([]);
+    const rare = [...PARTS, ...CONDITION_PARTS].map(
+      (part) => [part, used.filter((parts) => parts.has(part)).length] as const,
+    );
     expect(rare.filter(([, count]) => count < 5)).toEqual([]);
-    // `is`, `$line`, `$key` and `$bytes` are nothing that the check knows: it refuses them.
+    // Outside of conditions `is`, `$line`, `$key` and `$bytes` are nothing that the check knows.
+    expect(cases.filter(({ query, js }) => query !== js).length).toBeGreaterThanOrEqual(200);
     expect(cases).toHaveLength(400);
     expect(new Set(cases.map(({ query }) => query)).size).toBe(400);
   });
@@ -70,12 +121,12 @@ describe('the generator', () => {
   it(
     'the queries have no difference in them',
     () => {
-      for (const { query } of cases) {
+      for (const { query, js } of cases) {
         expect(query).not.toMatch(/__proto__|constructor|toString/);
         expect(query).not.toMatch(/[\ud800-\udfff]/);
         const numbers = query.match(/(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [];
         expect(numbers.filter((number) => Number(number) > 2 ** 53)).toEqual([]);
-        expect(differenceOf(query, records), query).toBeNull();
+        expect(differenceOf(js, records), query).toBeNull();
       }
     },
     LONG,
@@ -108,21 +159,183 @@ describe('the generator', () => {
       expect(byHand).toHaveLength(40);
       for (const seed of [SEED, 1, 2, 3, 4, 5]) {
         const made = generateCases(seed, 40, generateRecords(seed));
-        expect(made.map(({ query }) => query)).toEqual(byHand);
+        expect(made.map(({ query, js }) => ({ query, js }))).toEqual(byHand);
       }
     },
     LONG,
   );
 });
 
+describe('the two writers of a condition', () => {
+  const path = (...steps: (string | number)[]): Operand => ({ is: 'path', from: 'item', steps });
+  const value = (one: string | number | boolean | null): Extract<Operand, { is: 'literal' }> => ({
+    ...{ is: 'literal', value: one },
+  });
+  const compare = (left: Operand, op: string, right: Operand): Test => ({ is: 'compare', op, left, right });
+  const sum = (left: Operand, sign: '+' | '*' | '/', right: Operand): Operand => ({
+    ...{ is: 'sign', sign, left, right },
+  });
+  const none = sum(path('a'), '/', value(0));
+  const RECORD =
+    '{"a":2,"n":null,"f":false,"s":"Ab 1","l":[1,"x",null],"o":{"x":3,"y":4},"j":"{\\"k\\":[7]}","r":5}';
+
+  /** Each with the condition that comes of it, and what the Conditions reference says of `RECORD`. */
+  const examples: [test: Test, text: string, holds: boolean][] = [
+    // 4, 5.1, 5.2: what is not there, `null`, and values of two types.
+    [compare(path('no'), '==', path('no')), 'no == no', false],
+    [compare(path('no'), '!=', path('no')), 'no != no', true],
+    [compare(path('n'), '==', value(null)), 'n == null', true],
+    [compare(path('no'), '==', value(null)), 'no == null', false],
+    [compare(path('n'), '>=', value(null)), 'n >= null', false],
+    [compare(path('a'), '==', value('2')), 'a == "2"', false],
+    [compare(path('a'), '<', value('3')), 'a < "3"', false],
+    [compare(path('f'), '!=', value(0)), 'f != 0', true],
+    // 10
+    [{ is: 'alone', value: path('n') }, 'n', false],
+    [{ is: 'alone', value: path('f') }, 'f', false],
+    [{ is: 'alone', value: value(0) }, '0', true],
+    [{ is: 'alone', value: sum(path('a'), '*', value(0)) }, 'a * 0', true],
+    // 14.1: a calculation without a result.
+    [compare(none, '!=', value(1)), 'a / 0 != 1', false],
+    [{ is: 'not', test: compare(none, '==', value(1)) }, 'not a / 0 == 1', true],
+    [{ is: 'not in', left: none, list: [value(1)] }, 'a / 0 not in [1]', false],
+    [{ is: 'is not', left: none, kind: 'string' }, 'a / 0 is not string', false],
+    [compare(sum(path('s'), '+', value('x')), '!=', value(1)), 's + "x" != 1', false],
+    [
+      compare({ is: 'function', name: 'type', value: none }, '==', value('missing')),
+      'type(a / 0) == "missing"',
+      false,
+    ],
+    // 5.4, 5.8, 7.2
+    [{ is: 'in', left: path('no'), list: [value(null)] }, 'no in [null]', false],
+    [{ is: 'not in', left: path('no'), list: [value(-1)] }, 'no not in [-1]', true],
+    [{ is: 'is not', left: path('no'), kind: 'null' }, 'no is not null', true],
+    [{ is: 'missing', path: path('n') }, 'missing(n)', false],
+    [{ is: 'exists', path: path('l', 9) }, 'exists(l[9])', false],
+    [compare({ is: 'function', name: 'len', value: path('a') }, '!=', value(1)), 'len(a) != 1', true],
+    [{ is: 'all', items: path('no'), test: { is: 'alone', value: path() } }, 'all(no, .)', false],
+    [{ is: 'any', items: path('l'), test: { is: 'search', text: 'x' } }, 'any(l, "x")', true],
+    [{ is: 'any', items: path('o'), test: { is: 'search', text: 'x' } }, 'any(o, "x")', false],
+    // 7.3
+    [compare({ is: 'path', from: 'item', steps: ['l', '[*]'] }, '!=', value(1)), 'l[*] != 1', true],
+    [
+      { is: 'not in', left: { is: 'path', from: 'item', steps: ['l', '[*]'] }, list: [value(1)] },
+      'l[*] not in [1]',
+      false,
+    ],
+    // 14.9 to 14.14
+    [
+      {
+        is: 'any',
+        items: path('l'),
+        test: compare({ is: 'path', from: 'record', steps: ['a'] }, '==', value(2)),
+      },
+      'any(l, $record.a == 2)',
+      true,
+    ],
+    [
+      {
+        ...{ is: 'any', items: path('o') },
+        test: {
+          is: 'and',
+          tests: [
+            compare({ is: 'meta', name: 'name' }, '==', value('y')),
+            compare({ is: 'meta', name: 'index' }, '==', value(1)),
+          ],
+        },
+      },
+      'any(o, $name == "y" and $index == 1)',
+      true,
+    ],
+    [compare({ is: 'sum', items: path('o'), value: path() }, '==', value(7)), 'sum(o, .) == 7', true],
+    [compare({ is: 'sum', items: path('l'), value: path() }, '!=', value(7)), 'sum(l, .) != 7', false],
+    [compare({ is: 'sum', items: path('no'), value: path() }, '!=', value(7)), 'sum(no, .) != 7', true],
+    [
+      compare({ is: 'path', from: { json: path('j') }, steps: ['k', 0] }, '==', value(7)),
+      'json(j).k[0] == 7',
+      true,
+    ],
+    [{ is: 'missing', path: { is: 'path', from: { json: path('s') }, steps: [] } }, 'missing(json(s))', true],
+    [
+      compare({ is: 'function', name: 'number', value: value(' 5 ') }, '==', value(5)),
+      'number(" 5 ") == 5',
+      true,
+    ],
+    [compare({ is: 'function', name: 'number', value: path('n') }, '==', value(0)), 'number(n) == 0', false],
+    [
+      compare({ is: 'function', name: 'text', value: path('l') }, '==', value('[1,"x",null]')),
+      String.raw`text(l) == "[1,\"x\",null]"`,
+      true,
+    ],
+    // How strongly the parts hold together, and names.
+    [
+      {
+        is: 'and',
+        tests: [
+          {
+            is: 'or',
+            tests: [
+              { is: 'alone', value: path('f') },
+              { is: 'alone', value: path('a') },
+            ],
+          },
+          { is: 'alone', value: path('f') },
+        ],
+      },
+      '(f or a) and f',
+      false,
+    ],
+    [compare(sum(sum(path('a'), '+', value(1)), '*', value(2)), '==', value(6)), '(a + 1) * 2 == 6', true],
+    [compare(path('and'), '==', path('x-y')), '.and == ."x-y"', false],
+    [
+      compare({ is: 'literal', value: `it's "a"`, quote: "'" }, '==', path('s')),
+      String.raw`'it\'s "a"' == s`,
+      false,
+    ],
+  ];
+
+  it.each(examples)('%j', (test, text, holds) => {
+    const asked: Asked = { test, place: 'record', names: [] };
+    expect(conditionOf(asked)).toBe(text);
+    expect(runWithConditions(`$.filter(${functionOf(asked)}).map(r => 1)`, [RECORD])).toBe(
+      holds ? '1\n' : '',
+    );
+  });
+
+  it('the names around a condition', () => {
+    const named: Operand = { is: 'path', from: { name: 'r' }, steps: ['r'] };
+    const test = compare(path('r'), '<', named);
+    const asked: Asked = { test, place: 'method', names: ['r'] };
+    expect(conditionOf(asked)).toBe('.r < r.r');
+    const js = `$.map(r => [{r: 4}, {r: 5}].filter(${functionOf(asked)}).length)`;
+    expect(runWithConditions(js, [RECORD])).toBe('1\n');
+  });
+
+  it('what a condition makes odd is refused', () => {
+    const js = (test: Test) => `$.filter(${functionOf({ test, place: 'record', names: [] })})`;
+    const isOdd = (test: Test, record: string) => differenceOf(js(test), [record]) !== null;
+    const big = sum(path('a'), '+', value(1));
+    expect(isOdd(compare(big, '==', value(1)), '{"a":9007199254740991}')).toBe(true);
+    expect(isOdd(compare(big, '==', value(1)), '{"a":1}')).toBe(false);
+    const lower: Operand = { is: 'function', name: 'lower', value: path('a') };
+    expect(isOdd(compare(lower, '==', value('')), '{"a":"ΟΔΟΣ"}')).toBe(true);
+    expect(isOdd({ is: 'matches', left: path('a'), pattern: '/^\\w$/' }, '{"a":"é"}')).toBe(true);
+    const json: Operand = { is: 'function', name: 'json', value: path('a') };
+    expect(isOdd({ is: 'is', left: json, kind: 'number' }, '{"a":"1.0"}')).toBe(true);
+    expect(isOdd({ is: 'exists', path: { is: 'path', from: { json: none }, steps: [] } }, '{"a":1}')).toBe(
+      true,
+    );
+  });
+});
+
 describe('the check', () => {
   // The rows of the table "Where it differs from JavaScript", in its order.
   const differences: [row: string, query: string, record: string][] = [
-    ['only true is a yes', '$.filter(r => r.a)', '{"a":1}'],
-    ['only true is a yes', '$.map(r => r.a.filter(x => x))', '{"a":[1]}'],
-    ['only true is a yes', '$.map(r => r.a.some(x => x))', '{"a":["x"]}'],
-    ['only true is a yes', '$.map(r => r.a.every(x => x))', '{"a":[1]}'],
-    ['only true is a yes', '$.map(r => r.a.find(x => x))', '{"a":[1]}'],
+    ['a condition, and no function', '$.filter(r => r.a)', '{"a":1}'],
+    ['a condition, and no function', '$.map(r => r.a.filter(x => x))', '{"a":[1]}'],
+    ['a condition, and no function', '$.map(r => r.a.some(x => x))', '{"a":["x"]}'],
+    ['a condition, and no function', '$.map(r => r.a.every(x => x))', '{"a":[1]}'],
+    ['a condition, and no function', '$.map(r => r.a.find(x => x))', '{"a":[1]}'],
     ['== converts', '$.map(r => r.a == 1)', '{"a":"1"}'],
     ['== converts', '$.map(r => r.a == undefined)', '{"a":null}'],
     ['lists by content', '$.map(r => r.a == r.a)', '{"a":[1]}'],
@@ -326,9 +539,9 @@ describe('the file', () => {
     'the generated outputs are those of the engine',
     () => {
       // Not `toBe`: the difference of two such texts takes a minute to print.
-      expect(file === generateFile(), 'run `node test/queries/generate.ts` in web/').toBe(true);
+      expect(file === fileOf(records, cases), 'run `node test/queries/generate.ts` in web/').toBe(true);
       const read = JSON.parse(file) as unknown;
-      expect(read).toEqual({ records, cases });
+      expect(read).toEqual({ records, cases: cases.map(({ query, expect }) => ({ query, expect })) });
       // One record and one case on each line.
       expect(file.split('\n')).toHaveLength(40 + 400 + 5);
     },
@@ -349,7 +562,7 @@ describe('the file', () => {
         }
       };
       for (const text of read.records) look(text, null);
-      for (const { query, expect: lines } of read.cases) {
+      for (const [at, { query, expect: lines }] of read.cases.entries()) {
         expect(lines === '' || lines.endsWith('\n')).toBe(true);
         for (const line of lines.split('\n').slice(0, -1)) look(line, query);
         // `JSON.stringify` writes `null` for what is no number. So the values are looked at
@@ -359,15 +572,9 @@ describe('the file', () => {
           seen.push(value);
           return JSON.stringify(value);
         };
-        const outputs: unknown = runInNewContext(
-          `(${query}\n)`,
-          {
-            $: read.records.map((text): unknown => JSON.parse(text)),
-            JSON: { parse: JSON.parse, stringify },
-          },
-          { timeout: 10_000 },
-        );
-        seen.push(outputs);
+        const { js } = cases[at] as GeneratedCase;
+        expect(cases[at]?.query).toBe(query);
+        seen.push(outputsWithConditions(js, read.records, { JSON: { parse: JSON.parse, stringify } }));
         for (const value of inside(seen)) {
           if (typeof value === 'number' && !Number.isFinite(value)) wrong.push([query, value]);
         }

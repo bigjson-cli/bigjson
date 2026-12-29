@@ -1,22 +1,22 @@
 # bigjson
 
 bigjson opens JSON and JSONL files of any size in a web UI on your own computer.
-Records can be filtered by conditions, checked against a JSON Schema, and edited
-one at a time or in bulk. It is one Rust program.
+Records can be viewed, filtered and exported. It is one Rust program.
 
 ## State
 
-In development. Version 0.1, the read-only viewer, the filter and export of version
-0.2, sessions, field indexes, stages and exports with a query are built but not published
-yet: there is nothing to install from npm.
-To run it, build it as under "For contributors".
+In development. Built: the viewer, the filter, export, also with a query, sessions,
+field indexes and stages. Editing and the schema check are being built.
+
+Nothing is published yet: there is nothing to install from npm. To run it, build it
+as under "For contributors".
 
 ## Start
 
 Once it is published:
 
 ```sh
-npx bigjson [OPTIONS] [FILES]...
+npx @bigjson/cli [OPTIONS] [FILES]...
 ```
 
 From a build of this repository:
@@ -50,7 +50,7 @@ kubectl logs -f my-pod | bigjson --from-pipe    # what another program writes
 
 ## Filter and export
 
-Press `/`, type a condition and press `Enter`. While the list of completions is
+Press `/`, type a filter and press `Enter`. While the list of completions is
 open, `Enter` takes the chosen one, and a second `Enter` applies the filter.
 
 ```text
@@ -63,9 +63,85 @@ missing(trace_id)
 The status bar shows the matches as they are counted; `Cancel` there stops the
 count and the search. `Search on`, or scrolling on, starts the search again from
 the same place. The two buttons beside the input show your recent filters and the
-syntax, and the suggested conditions below can be clicked (Shift-click adds one
-with `and`). The [conditions reference](docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
+syntax, and the suggested filters below can be clicked (Shift-click adds one
+with `and`).
+
+### The filter language
+
+There is one language for filters. It is the same in the filter bar, in a stage,
+after `--filter`, and in the `filter`, `some`, `every` and `find` of a
+[query](#export-with-a-query).
+
+| Write | It keeps a record when |
+|---|---|
+| `level == "error"` `status != 200` | the value is, or is not, this one; a missing value equals nothing, so `!=` keeps it |
+| `latency_ms > 500` `ts >= 2026-12-15` | it is larger or smaller (`>` `>=` `<` `<=`); a date needs no quotes |
+| `level == "error" and latency_ms > 500` | both pass; `or`, `not` and `( )` work too |
+| `status in [500, 502]` `service not in ["auth"]` | the value is, or is not, one of the list |
+| `msg contains "timed out"` | the text holds this; also `icontains` (ignores case), `startswith`, `endswith` |
+| `msg matches /time(d)? ?out/i` | the text matches the regular expression |
+| `"connection reset"` `/time(d)? ?out/i` | the text stands anywhere in the record |
+| `user.plan` | the value is there and not `null` or `false` |
+| `exists(trace_id)` `missing(trace_id)` | the field is there, or is not |
+| `email is email` `latency_ms is not number` | the value is of this type or format: `string`, `integer`, `uuid`, `date-time`, `url`, `json` and more |
+| `items[0].sku == "A1"` `tags[-1] == "beta"` | one item of a list; `[-1]` is the last one |
+| `items[*].price > 100` | some item passes |
+| `any(pairs, .[0] == "a" and .[1] > 1)` | the items of an item that is a list itself |
+| `."user-agent" contains "curl"` | the key has characters such as `-`: write it in quotes after a `.` |
+| `end_ms - start_ms > 1000` `total != price * qty` | calculating with `+ - * / %`; put spaces around `-` |
+| `len(tags) > 1` `lower(name) == "ann"` `type(tags) == "array"` | the length, the text in lower case (also `upper`), the type |
+| `any(items, price > 100 and qty >= 2)` `all(items, price > 0)` | one item passes, or every item; inside, paths start at the item |
+| `count(items, qty > 1) >= 2` `sum(items, price * qty) > 200` | how many items pass, or what they add up to |
+| `any(env, $name == "HOME")` `any(prices, . > 100)` | `any`, `all`, `count` and `sum` also go over the values of an object; `$name` is the key |
+| `all(steps, no == $index + 1)` | `$index` is the position of the item, from 0 |
+| `any(items, owner == $record.user)` | `$record` is the record, also inside of `any` |
+| `number(amount) > 100` `text(code) startswith "5"` | a text that holds a number as a number, or a value as text |
+| `json(payload).status == 500` | the JSON inside a text |
+| `$line <= 2` `$bytes > 500` | the number of the record, and its size in bytes |
+| `$valid == false` `$raw contains "retry"` | the record is broken; its text as it stands in the file |
+| `$key startswith "user_"` | the key of the record, in an object |
+
+A value that is not there never equals anything, a calculation without a number fails
+every test on it, and nothing is converted by itself: `"5" == 5` is false. The
+[filter reference](docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
 describes the whole language.
+
+**Two that surprise.**
+
+- `.filter(Boolean)` looks for a field with the name `Boolean` and so keeps nothing;
+  write `.filter(.)` to keep the values that are there and not `null` or `false`.
+- As a step, `.filter(r.level == "error")` looks for a field with the name `r` and so
+  keeps nothing; write `.filter(level == "error")`. In a method the name of a function
+  around it is known: in `r.items.filter(r.level == "error")` the `r` is the record,
+  not the item.
+
+**Three habits from JavaScript** mean something else, without any message, in the filter
+bar and in a step `$.filter(…)`:
+
+| Not | But |
+|---|---|
+| `r.status == 200` | `status == 200`: fields stand alone |
+| `trace_id != undefined` | `exists(trace_id)` |
+| `tags.length > 1` | `len(tags) > 1` |
+
+In a method the item itself is `.`: write `r.tags.some(. == "beta")`, not
+`r.tags.some(t == "beta")`, which looks for a field `t` and finds nothing.
+
+**What a filter cannot say:** cut or join texts (`slice`, `split`, `replaceAll`,
+`trim`, one text made of two fields), round a number, look up a key whose name stands
+in another value, and `? :`. In the filter bar `matches` and ranges cover most of
+it: `ts >= 2026-12-15 and ts < 2026-12-16`. In a [query](#export-with-a-query), a
+`map` before the filter makes the value, and a `map` behind it gives the record back
+again:
+
+```js
+$.map(r => ({record: r, day: r.ts.slice(0, 10)})).filter(day == "2026-12-15").map(x => x.record)
+$.map(r => ({record: r, s: Math.round(r.latency_ms / 1000)})).filter(s >= 2).map(x => x.record)
+$.map(r => ({record: r, price: r.prices[r.currency]})).filter(price > 100).map(x => x.record)
+$.map(r => ({record: r, max: r.plan == "pro" ? 1000 : 100})).filter(record.used > max).map(x => x.record)
+```
+
+### Export
 
 `Export…` writes the records of the list on the screen, or those that match the filter,
 to a path, or downloads them: as JSONL, a JSON array, CSV or TSV. JSONL without a
@@ -75,16 +151,19 @@ them out and says how many. With `--read-only` there is only the download.
 ## Export with a query
 
 A query says what to write of each record: some of its fields, under other names, in
-another structure, or one output for each item of a list. It looks like JavaScript:
+another structure, or one output for each item of a list. It looks like JavaScript, and
+where it chooses it takes a [filter](#the-filter-language):
 
 ```js
-$.filter(r => r.level == "error" && r.latency_ms > 500)
+$.filter(level == "error" and latency_ms > 500)
  .map(r => ({
    time: r.ts,
    who: { id: r.user.id, plan: r.user.plan ?? "unknown" },
    skus: (r.items ?? []).map(i => i.sku)
  }))
 ```
+
+Three habits from JavaScript mean something else in a filter: see [the filter language](#the-filter-language).
 
 In the page the dialog of `Export…` has a field for it, which completes the names of your
 fields and shows the first outputs while you type. `Start from the fields` writes a first
@@ -97,6 +176,7 @@ query, and the clock beside it has the queries that you used.
 ```sh
 bigjson export events.jsonl --filter 'level == "error"' -o errors.jsonl
 bigjson export events.jsonl --query '$.map(r => ({time: r.ts, who: r.user.id}))' | head
+bigjson export events.jsonl --query '$.filter(level == "error").map(r => r.user.id)'
 bigjson export events.jsonl --query-file report.query --excel -o report.csv
 bigjson export orders.json --in orders --format tsv > orders.tsv
 kubectl logs my-pod | bigjson export - --as jsonl --filter 'status >= 500' > failed.jsonl
@@ -118,11 +198,11 @@ kubectl logs my-pod | bigjson export - --as jsonl --filter 'status >= 500' > fai
 ### The language
 
 `$` stands for the records of the list after the filter. Behind it come steps, as many
-as you like, each with a function of one record:
+as you like. Each works on one record:
 
 | | |
 |---|---|
-| `.filter(r => …)` | keeps a record when the function gives `true`, and only then |
+| `.filter(level == "error")` | keeps a record when the [filter](#the-filter-language) is true for it |
 | `.map(r => …)` | writes what the function gives |
 | `.flatMap(r => …)` | writes each item of the list that it gives |
 | Values | `1.5` `"text"` `` `${r.a} and ${r.b}` `` `true` `null` `[a, ...list]` `{name: a, short, ...object}` |
@@ -130,7 +210,7 @@ as you like, each with a function of one record:
 | Calculating | `+ - * / %`, and `+` for two texts |
 | Comparing | `== != < <= > >=`, `"name" in r` |
 | Choosing | `&&` `\|\|` `!` `c ? a : b`, and `a ?? b` when `a` is missing or `null` |
-| Lists | `map filter flatMap some every find includes slice at concat join reduce length` |
+| Lists | `map flatMap reduce` with a function; `filter some every find` with a filter; `includes slice at concat join length` |
 | Texts | `includes startsWith endsWith toLowerCase toUpperCase trim slice at split replaceAll padStart length` |
 | Patterns | `/time(d)? out/i.test(r.msg)` |
 | Objects | `Object.keys` `Object.values` `Object.entries` `Object.fromEntries` |
@@ -138,7 +218,17 @@ as you like, each with a function of one record:
 | Numbers | `Math.floor ceil round trunc abs min max` |
 | Kinds | `Array.isArray(x)`, `is(x, "date-time")` and the other kinds of the filter |
 | The record | `$line` `$bytes`, and `$key`, its name in an object |
-| Comments | `// to the end of the line` and `/* between */` |
+| Comments | `// to the end of the line` and `/* between */`; not inside of a filter |
+
+**A filter inside of a query** looks at what it stands on: the record in a `filter` step,
+what the step before gave after a `map`, and the item in `r.items.filter(price > 100)`.
+The names of the functions around it can be used in it, as in
+`r.items.filter(price > r.limit)`, and `$record` is the record of the file everywhere.
+`filter`, `some`, `every` and `find` take no function:
+
+```js
+$.map(r => ({id: r.id, dear: r.items.filter(price > r.limit).map(i => i.sku)}))
+```
 
 The [queries reference](docs/superpowers/specs/2026-12-25-bigjson-queries-reference.md)
 describes all of it, with examples.
@@ -146,7 +236,8 @@ describes all of it, with examples.
 **What differs from JavaScript.** Nothing fails half way: a member that is not there, a
 calculation without a result or a method on the wrong kind of value gives a value that is
 *not there*, and the rest goes on. Nothing is converted by itself: `"1" == 1` is false, and
-`1 + "a"` is not there. `==` compares lists and objects by their content. Whole numbers are
+`1 + "a"` is not there. A value that is not there equals nothing, not even another one.
+`==` compares lists and objects by their content. Whole numbers are
 exact up to 64 bits, and a number that is only handed on keeps its digits: `1.0` stays
 `1.0`. A character is a whole one, so `"😀".length` is 1. Each record is worked on by itself:
 no query can sort, count or add up over all of them.
@@ -374,6 +465,8 @@ cargo xtask gen --dataset events --size 1GiB
 
 It prints where it wrote the file and what is in it. `cargo xtask gen --help`
 lists the options.
+
+`BIGJSON_EDITING=yes bigjson …` shows the editing in the page, which is not finished: it cannot save yet.
 
 ## Documents
 

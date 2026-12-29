@@ -14,6 +14,15 @@
 )]
 #[path = "../src/drive.rs"]
 mod drive;
+#[allow(dead_code, reason = "a part is enough here")]
+#[path = "../src/generate/random.rs"]
+mod random;
+mod generate {
+    pub(crate) use super::random;
+}
+#[allow(dead_code, reason = "a part is enough here")]
+#[path = "../src/measure/page.rs"]
+mod page;
 
 use std::cell::Cell;
 use std::ffi::OsStr;
@@ -28,6 +37,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use drive::{Driven, Failed};
+use page::Page;
 use serde_json::{Value, json};
 
 /// How long a test waits for one thing. Reached only when something is wrong.
@@ -898,4 +908,103 @@ fn a_file_that_stays_in_memory_is_told() {
     let path = folder.path().join("file");
     fs::write(&path, "x").unwrap();
     assert!(!drive::drop_from_memory(&path));
+}
+
+// ------------------------------------------- answers that `measure` does not believe
+
+/// A page over a server that gives the first of these after the first request, and so on, each
+/// with the number of its request.
+fn with_answers(answers: Vec<Value>, test: impl FnOnce(&mut Page) + Send + 'static) {
+    let play = move |mut stream: TcpStream| {
+        for mut answer in answers {
+            answer["re"] = message(&mut stream)["id"].take();
+            say(&mut stream, &answer);
+        }
+        let _ = stream.read(&mut [0]);
+    };
+    with_server(play, |stage| test(&mut Page::over(stage.start().unwrap())));
+}
+
+/// Fewer records are read faster.
+#[test]
+fn a_window_with_too_few_records_is_no_window() {
+    let records = |count: u64| json!({ "records": (0..count).collect::<Vec<_>>(), "end": null });
+    with_answers(vec![records(3), records(200)], |page| {
+        let view = json!({ "id": 1 });
+        let said = refused(page.window(&view, json!({ "fraction": 0 })));
+        assert_eq!(said, "a window has only 3 records");
+        assert!(page.window(&view, json!({ "fraction": 0 })).is_ok());
+    });
+}
+
+#[test]
+fn a_count_of_a_part_is_no_count() {
+    for (last, is_whole) in [
+        (json!({ "checked": 9, "total": 9, "skipped": 0 }), true),
+        (json!({ "checked": 8, "total": 9, "skipped": 0 }), false),
+        (json!({ "checked": 9, "total": 9, "skipped": 1 }), false),
+    ] {
+        let play = move |mut stream: TcpStream| {
+            let id = message(&mut stream)["id"].take();
+            say(&mut stream, &json!({ "re": id, "view": { "id": 7 } }));
+            let mut count = json!({ "ev": "view.count", "view": 7, "matched": 3, "done": true });
+            for (name, value) in last.as_object().unwrap() {
+                count[name] = value.clone();
+            }
+            say(&mut stream, &count);
+            let _ = stream.read(&mut [0]);
+        };
+        with_server(play, move |stage| {
+            let mut page = Page::over(stage.start().unwrap());
+            let file = json!({ "id": 1 });
+            let counting = page.filter(&file, &json!([]), page::filter("a == 1"));
+            assert_eq!(page.finish(&counting.unwrap()).is_ok(), is_whole);
+        });
+    }
+}
+
+/// `measure` waits for these itself, and not with `ask`.
+#[test]
+fn a_refused_export_is_no_export() {
+    let refusal = json!({ "ev": "error", "code": "write_failed", "message": "The disk is full." });
+    with_answers(vec![refusal], |page| {
+        let said = refused(page.export(&json!({ "id": 1 }), Path::new("out"), None));
+        assert!(said.contains("The disk is full."), "{said}");
+    });
+}
+
+#[test]
+fn an_index_that_failed_is_no_index() {
+    for (state, is_ready) in [("ready", true), ("failed", false), ("stopped", false)] {
+        let play = move |mut stream: TcpStream| {
+            let fields = json!([{ "path": "a", "state": state, "message": "no" }]);
+            say(
+                &mut stream,
+                &json!({ "ev": "index.updated", "fields": fields }),
+            );
+            let _ = stream.read(&mut [0]);
+        };
+        with_server(play, move |stage| {
+            let mut page = Page::over(stage.start().unwrap());
+            assert_eq!(page.wait_for_field(0, "a").is_ok(), is_ready, "{state}");
+        });
+    }
+}
+
+#[test]
+fn a_program_that_ends_badly_is_told() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let mut stream = greet(&listener);
+        let _ = stream.read(&mut [0]);
+    });
+    let script = format!(
+        "trap 'exit 3' INT TERM\necho 'http://{address}/?t=secret'\nwhile :; do sleep 0.05; done"
+    );
+    with_script(&script, |stage| {
+        let page = Page::over(stage.start().unwrap());
+        let said = refused(page.stop());
+        assert!(said.starts_with("the program ended with "), "{said}");
+    });
 }
