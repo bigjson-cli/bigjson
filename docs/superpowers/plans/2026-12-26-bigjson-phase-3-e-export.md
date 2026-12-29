@@ -16,6 +16,7 @@
 - **A new record is tested by the export itself**, with the test of the choice, on the thread that makes it. `Filtered::new_rows` would say the same, and would do all of them on one thread. `cannot_match` is asked for no text that a change has brought.
 - **A changed record that is long in the file, above 2 MiB, is read when the walk is over**, as in the pass: a walk has a place among the long records while it shows one, and whoever has a place must not ask for another. The outputs have to stay in order, so the walk ends there, and the rest of the chunk is read one by one with `Container::records`. A walk that began anew behind each such record would read a chunk of 64 long items 64 times.
 - **The place comes before the question how a record looks now**: a bulk change reads the whole record for that, into memory of its own. When the text of now needs more than the text in the file, the place goes back first.
+- **So does the question what is touched in a chunk.** With bulk changes `Laid::marks` reads the whole chunk, into a room of its own for each call. Without a place 15 threads had 15 long records in memory, and 3 threads 3 of 64 MiB. So a chunk that can have a long record is asked with a place in the room of the export. `Container::records` tells where the last line of the chunk ends at most.
 - **More than 1,000,000 places of changes in a record.** With a maker, and in a preview, it counts as failed, as a record that is too large does. An export without a query has no such number: it ends with `too_large`, and says nothing wrong.
 - **`first_failed` is a number**, and a new record has none. So it is the number of the first record of the file that failed.
 - **`export_rows` and `first_of_rows` leave out rows that are only kept or marked deleted**, although `RowsInOrder` promises to give none.
@@ -28,34 +29,35 @@
 
 ### 1. Records with their changes (`save/records.rs`, `save/ordered.rs`)
 
-- [ ] `an_untouched_file_gives_the_same_bytes`: the property test of exports without a query, and the cases of `queries.rs`, through the new functions: the same bytes and counts
-- [ ] `deleted_records_are_left_out`, `kept_records_are_left_out`, `new_records_stand_at_their_places`, `an_edited_broken_record`: inputs and results as in the plan, for `export_rows` and `export_made`
-- [ ] added: `a_large_changed_record_is_written_in_pieces`: above 1 MiB and above 64 MiB; to a file and to a stream; a broken one is taken back
-- [ ] added: `a_record_with_too_many_changes`: an export of rows ends with `too_large`, a maker counts it as failed
-- [ ] Commit `feat: export records with their changes`
+- [x] `an_untouched_file_gives_the_same_bytes`: the property test of exports without a query, and the cases of `queries.rs`, through the new functions: the same bytes and counts
+- [x] `deleted_records_are_left_out`, `kept_records_are_left_out`, `new_records_stand_at_their_places`, `an_edited_broken_record`: inputs and results as in the plan, for `export_rows` and `export_made`
+- [x] added: `a_large_changed_record_is_written_in_pieces`: above 1 MiB and above 64 MiB; to a file and to a stream; a broken one is taken back
+- [x] added: `a_record_with_too_many_changes`: an export of rows ends with `too_large`, a maker counts it as failed
+- [x] added: `an_export_of_rows_can_be_stopped`, `a_large_changed_row_is_not_read_at_once`
+- [x] Commit `feat: export records with their changes, and run a query over them`: one for tasks 1 and 2, because both build on the same look at a record, and half of it does not compile without warnings
 
 ### 2. A query over pending changes (`save/ordered/{work,now,preview}.rs`)
 
-- [ ] `a_query_reads_the_text_of_now`, `outputs_are_the_same_on_every_number_of_threads`, `the_preview_is_the_start_of_the_export`: as in the plan
-- [ ] added: `every_choice_sees_the_changes`: random files, changes, filters, chunks, threads, a pass that knows all, half or nothing, and a test that answers for whole chunks, against a plain loop
-- [ ] added: `an_empty_list_has_new_records`, `what_a_test_passes_over_is_tested_when_it_changed`, `a_renamed_member_has_its_new_name`
-- [ ] added in `ordered/tests.rs`: `a_long_changed_record_has_a_place`, `threads_that_wait_before_a_changed_record_have_no_place`, `a_chunk_of_long_changed_records_is_read_once`
-- [ ] Commit `feat: run a query over pending changes`
+- [x] `a_query_reads_the_text_of_now`, `outputs_are_the_same_on_every_number_of_threads`, `the_preview_is_the_start_of_the_export`: as in the plan
+- [x] added: `every_choice_sees_the_changes`: random files, changes, filters, chunks, threads, a pass that knows all, half or nothing, and a test that answers for whole chunks, against a plain loop
+- [x] added: `an_empty_list_has_new_records`, `what_a_test_passes_over_is_tested_when_it_changed`, `a_renamed_member_has_its_new_name`
+- [x] added in `ordered/tests.rs`: `a_long_changed_record_has_a_place`, `threads_that_wait_before_a_changed_record_have_no_place`, `a_chunk_of_long_changed_records_is_read_once`, `the_last_line_of_a_file_can_be_long`, `growth_behind_a_long_changed_record`, `a_changed_record_never_waits_for_a_second_place`, `a_record_that_is_not_read_has_no_place`, `nothing_is_asked_without_changes`
+- [x] added: `long_changed_records_stand_in_their_order`, `the_rest_of_a_chunk_is_found_by_its_records`, `a_changed_member_with_a_long_name`, `memory_stays_bounded_with_changes`
 
 ### 3. The profile (`profile.rs`, `profile/members.rs`)
 
-- [ ] `the_profile_counts_what_is_there`: as in the plan, with the real list of changes
-- [ ] added: `the_profile_is_that_of_the_saved_file`: random changes, against the profile of the file as it would be saved
-- [ ] added: `the_members_are_those_of_now`, `a_changed_record_of_a_profile_has_a_place`
-- [ ] Commit `feat: take the profile of records with their changes`
+- [x] `the_profile_counts_what_is_there`: as in the plan, with the real list of changes
+- [x] added: `the_profile_is_that_of_the_saved_file`: random changes, against the profile of the file as it would be saved
+- [x] added: `the_members_are_those_of_now`, `a_changed_record_of_a_profile_has_a_place`, `a_changed_record_of_a_profile_waits_for_no_second_place`, `more_new_records_than_a_sample_has`, `long_records_are_sampled_as_they_look`, `a_text_above_the_limit_is_only_counted`, `no_more_members_than_are_listed`, `a_member_with_too_many_changes`
+- [x] Commit `feat: take the profile of records with their changes`
 
 ### 4. Memory and speed
 
-- [ ] `memory_stays_within_its_limit`: records of 64 MiB, touched and not, in a process of its own
-- [ ] `benches/{export,query}.rs` and `benches/profile.rs`, before and after, in turns; new lines in the first two for a file with changes
+- [x] `memory_stays_within_its_limit`: records of 64 MiB, touched and not, in a process of its own
+- [x] `benches/{export,query}.rs` and `benches/profile.rs`, before and after, in turns; new lines in the first two for a file with changes
 
 ## End
 
-- [ ] c1's tests unchanged; the guard of each new wait, walk and read taken out once
-- [ ] Each other guard out once, and a test that fails
-- [ ] All checks, the merge of `origin/main`, all checks again, one push, the report
+- [x] c1's tests unchanged; the guard of each new wait, walk and read taken out once
+- [x] Each other guard out once, and a test that fails
+- [x] All checks, the merge of `origin/main`, all checks again, one push, the report
