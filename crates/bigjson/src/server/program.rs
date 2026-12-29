@@ -64,7 +64,7 @@ pub(super) fn run(mut options: Options) -> ExitCode {
     }
     let runtime = match runtime() {
         Ok(runtime) => runtime,
-        Err(error) => return fail(&format!("bigjson cannot start: {error}")),
+        Err(error) => return fail(&terminal::cannot_start(error)),
     };
     let code = runtime.block_on(serve(options, folders));
     runtime.shutdown_timeout(END_TIME_MAX);
@@ -75,8 +75,8 @@ pub(super) fn run(mut options: Options) -> ExitCode {
 pub(crate) fn hide_panics() {
     std::panic::set_hook(Box::new(|panic| {
         let place = panic.location().map(ToString::to_string);
-        let place = place.unwrap_or_else(|| "an unknown place".to_owned());
-        complain(format!("Something went wrong inside bigjson, at {place}."));
+        let place = place.map_or_else(|| terminal::UNKNOWN_PLACE.clone(), Text::data);
+        say_problem(&terminal::fault_at(&place));
     }));
 }
 
@@ -100,7 +100,7 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
     // cut off the clean end.
     let mut interrupted = match Interrupts::listen() {
         Ok(interrupts) => interrupts,
-        Err(error) => return fail(&format!("bigjson cannot start: {error}")),
+        Err(error) => return fail(&terminal::cannot_start(error)),
     };
     let opens_browser = !options.no_open;
     let is_open_host = options.host.is_some_and(|host| !host.is_loopback());
@@ -120,10 +120,7 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
     };
     running.failures().iter().for_each(complain);
     if is_open_host {
-        complain(
-            "Warning: anyone on the network who has the link can reach the files, \
-             and the connection is not encrypted.",
-        );
+        say_problem(&terminal::OPEN_TO_NETWORK);
     }
     announce(&running, opens_browser);
     loop {
@@ -143,7 +140,7 @@ fn announce(running: &Running, opens_browser: bool) {
         let _ = writeln!(out, "{url}");
     }
     if out.is_terminal() {
-        let _ = writeln!(out, "Press Ctrl+C to stop bigjson.");
+        let _ = writeln!(out, "{}", terminal::PRESS_TO_STOP);
     }
     let _ = out.flush();
     drop(out);
@@ -153,7 +150,7 @@ fn announce(running: &Running, opens_browser: bool) {
         // Starting a program can take a while. Nobody waits for it.
         std::thread::spawn(move || {
             if open_browser(&url).is_err() {
-                let _ = writeln!(io::stdout(), "Open this link in your browser: {url}");
+                let _ = writeln!(io::stdout(), "{}", terminal::open_the_link(url));
             }
         });
     }

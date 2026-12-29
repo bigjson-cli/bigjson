@@ -28,6 +28,7 @@ use bigjson_core::save::{
 use bigjson_core::span::Span;
 use bigjson_core::table::{Form, Format, Frame, Missing};
 use bigjson_core::truth::Truth;
+use bigjson_text::{Text, export_dialog, exporting};
 
 use crate::failure::Failure;
 use crate::files::{Files, Track, Waiter, threads};
@@ -129,15 +130,15 @@ impl Settings {
     ///
     /// `bad_request` when it is no JSON.
     pub fn missing(&self) -> Result<Missing, Failure> {
-        let refused = |message: &str| Err(Failure::new(ErrorCode::BadRequest, message));
+        let refused = |text: &Text| Err(Failure::said(ErrorCode::BadRequest, text.clone()));
         match &self.missing {
             MissingValue::Omit => Ok(Missing::Omit),
             MissingValue::Value(json) if json.len() > MISSING_MAX_BYTES => {
-                refused("This value is too long")
+                refused(&exporting::VALUE_TOO_LONG)
             }
             MissingValue::Value(json) => match Missing::write(json) {
                 Some(missing) => Ok(missing),
-                None => refused("The value must be JSON: text needs double quotes"),
+                None => refused(&export_dialog::NOT_JSON),
             },
         }
     }

@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use bigjson_core::overlay::changes::Applied;
 
 use super::save::Hinted;
-use super::{File, Track, lock, not_open};
+use super::{File, NotOpen, Track, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::{
     ContainerPath, ErrorCode, FileId, FilesUpdated, OpenFile, ServerEvent, View as ShownView,
@@ -125,7 +125,7 @@ impl Hub {
 
     pub fn file(&self, id: FileId) -> Result<Arc<File>, Failure> {
         let file = self.files.iter().find(|file| file.id == id);
-        file.cloned().ok_or_else(|| not_open("file"))
+        file.cloned().ok_or_else(|| not_open(NotOpen::File))
     }
 
     pub fn files(&self) -> &[Arc<File>] {
@@ -143,7 +143,9 @@ impl Hub {
     /// Takes a file out and ends its views.
     pub fn remove_file(&mut self, id: FileId) -> Result<Gone, Failure> {
         let at = self.files.iter().position(|file| file.id == id);
-        let file = self.files.remove(at.ok_or_else(|| not_open("file"))?);
+        let file = self
+            .files
+            .remove(at.ok_or_else(|| not_open(NotOpen::File))?);
         Ok(self.end_file(file, false))
     }
 
@@ -151,7 +153,7 @@ impl Hub {
     /// end.
     pub fn replace_file(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
         let old = self.files.iter_mut().find(|file| file.id == new.id);
-        let old = old.ok_or_else(|| not_open("file"))?;
+        let old = old.ok_or_else(|| not_open(NotOpen::File))?;
         let old = std::mem::replace(old, new);
         Ok(self.end_file(old, true))
     }
@@ -179,7 +181,7 @@ impl Hub {
     #[allow(dead_code, reason = "package g1 calls it")]
     pub fn replace_saved(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
         let old = self.files.iter_mut().find(|file| file.id == new.id);
-        let old = old.ok_or_else(|| not_open("file"))?;
+        let old = old.ok_or_else(|| not_open(NotOpen::File))?;
         let old = std::mem::replace(old, new);
         // Nothing new is opened on it. The work on its containers ends with the last one who
         // holds them.
@@ -406,7 +408,7 @@ impl Hub {
     pub fn new_view(&mut self, tab: &Tab, file: &File) -> Result<ViewId, Failure> {
         // Closed or read again since the request came.
         if self.is_stopped || file.is_closed() {
-            return Err(not_open("file"));
+            return Err(not_open(NotOpen::File));
         }
         let views = self.views.values().filter(|view| view.tab == tab.id);
         if views.count() >= VIEWS_PER_TAB_MAX {
@@ -426,7 +428,7 @@ impl Hub {
     /// A view of this tab. That of another one is as good as none.
     pub fn view(&self, tab: &Tab, id: ViewId) -> Result<Arc<View>, Failure> {
         let view = self.views.get(&id).filter(|view| view.tab == tab.id);
-        view.cloned().ok_or_else(|| not_open("list"))
+        view.cloned().ok_or_else(|| not_open(NotOpen::List))
     }
 
     /// The views of a tab that this request has opened. A page gives each request

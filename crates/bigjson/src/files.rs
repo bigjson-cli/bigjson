@@ -1488,15 +1488,22 @@ fn another_session() -> Failure {
     Failure::said(ErrorCode::Cancelled, sessions::OPENED_MEANWHILE.clone())
 }
 
+/// What a request names and is not there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NotOpen {
+    File,
+    List,
+    Tab,
+}
+
 /// For a request that names a file or a view that is not there.
-pub(crate) fn not_open(what: &str) -> Failure {
+pub(crate) fn not_open(what: NotOpen) -> Failure {
     let text = match what {
-        "file" => texts::FILE_NOT_OPEN.clone(),
-        "list" => texts::LIST_NOT_OPEN.clone(),
-        "tab" => texts::TAB_NOT_OPEN.clone(),
-        other => texts::not_open(other),
+        NotOpen::File => &texts::FILE_NOT_OPEN,
+        NotOpen::List => &texts::LIST_NOT_OPEN,
+        NotOpen::Tab => &texts::TAB_NOT_OPEN,
     };
-    Failure::said(ErrorCode::NotOpen, text)
+    Failure::said(ErrorCode::NotOpen, text.clone())
 }
 
 #[cfg(test)]

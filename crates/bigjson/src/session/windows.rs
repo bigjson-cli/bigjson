@@ -23,7 +23,7 @@ use super::requests::Context;
 use super::tab::{Holder, Kind};
 use crate::failure::Failure;
 use crate::files::convert::{document_error, message_bytes, place_of, row_place, view_record};
-use crate::files::{File, Moment, Track, View, Waiter, not_open};
+use crate::files::{File, Moment, NotOpen, Track, View, Waiter, not_open};
 use crate::protocol::{
     self, DocumentError, RecordId, ServerEvent, ViewId, ViewRecord, ViewRecords, ViewWindow,
     ViewWindowAnswer, WindowEnd, WindowFrom,
@@ -308,7 +308,7 @@ async fn matching_records(
             }
         };
         // Its view has ended, and with it this request.
-        changed.await.map_err(|_| not_open("list"))?;
+        changed.await.map_err(|_| not_open(NotOpen::List))?;
     }
 }
 

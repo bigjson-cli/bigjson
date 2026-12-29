@@ -30,7 +30,7 @@ use crate::failure::Failure;
 use crate::files::conditions::{ChunkEnd, List, Placed, Room, Slot};
 use crate::files::indexes::Reader;
 use crate::files::pending::PendingNow;
-use crate::files::{File, Files, InUse, Moment, Track, View, is_walking, lock, not_open};
+use crate::files::{File, Files, InUse, Moment, NotOpen, Track, View, is_walking, lock, not_open};
 use crate::protocol::{
     BulkAction, BulkWhere, ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId,
 };
@@ -860,7 +860,7 @@ pub(super) fn bulk_step(
     let action = action_of(action)?;
     let place = (&*view.file, &view.track);
     let counting = || Failure::said(ErrorCode::Counting, editing::STILL_COUNTING.clone());
-    let files = view.file.files().ok_or_else(|| not_open("file"))?;
+    let files = view.file.files().ok_or_else(|| not_open(NotOpen::File))?;
     let (held, _) = filter
         .counted(&files, place, cancel)?
         .ok_or_else(counting)?;

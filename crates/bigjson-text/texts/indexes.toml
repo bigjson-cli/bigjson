@@ -47,3 +47,38 @@ text = "the state of the indexed file was not saved yet"
 [folder_taken]
 kind = "reason"
 text = "a link or a file is in the place of its folder"
+
+[not_a_field]
+kind = "error"
+code = "index_refused"
+text = "`{field}` cannot be indexed as a field"
+
+[too_large_for_file]
+kind = "error"
+code = "index_refused"
+text = "An index on `{field}` would take more than half as much space as the file"
+
+[no_room]
+kind = "error"
+code = "index_refused"
+text = "All indexes on fields together take {used} of the {max} that they may take. Delete some of them to make room."
+
+[old_not_deleted]
+kind = "error"
+where = "why a file cannot have indexes"
+text = "The old indexes of this file cannot be deleted"
+
+[other_copy]
+kind = "error"
+where = "why a file cannot have indexes"
+text = "The copy in the session is another one. Reload the file first."
+
+[session_not_written]
+kind = "error"
+where = "why a file cannot have indexes"
+text = "What the session knows of this file cannot be written"
+
+[not_built_again]
+kind = "error"
+code = "write_failed"
+text = "The old indexes of this file cannot be deleted, so they are not built again"

@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bigjson_text::indexes;
+
 use super::Room;
 use crate::error::Error;
 
@@ -30,12 +32,7 @@ impl Room {
             .used
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, more);
         taken.map(|_| ()).map_err(|used| Error::IndexRefused {
-            reason: format!(
-                "All indexes on fields together take {} of the {} that they may take. \
-                 Delete some of them to make room.",
-                in_short(used),
-                in_short(self.max)
-            ),
+            reason: indexes::no_room(in_short(self.max), in_short(used)),
         })
     }
 

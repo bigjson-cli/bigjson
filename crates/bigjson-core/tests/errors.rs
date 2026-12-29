@@ -105,7 +105,7 @@ fn every_error_has_its_code_and_its_sentence() {
         ),
         (
             Error::IndexRefused {
-                reason: "The index on level would save too little.".to_owned(),
+                reason: Text::data("The index on level would save too little."),
             },
             "index_refused",
             "The index on level would save too little.",

@@ -29,7 +29,7 @@ use tokio::time::{Instant, sleep_until};
 use super::{Filter, Held, Shown, view_count};
 use crate::failure::Failure;
 use crate::files::pending::PendingNow;
-use crate::files::{Between, File, Files, Moment, Track, View, between, lock, not_open};
+use crate::files::{Between, File, Files, Moment, NotOpen, Track, View, between, lock, not_open};
 use crate::protocol::{ViewCount, ViewId};
 
 /// The least time between two passes of a view that is still counting.
@@ -366,7 +366,7 @@ impl Filter {
         loop {
             let (pass, rev) = {
                 let at = lock(&self.at);
-                let at = at.as_ref().ok_or_else(|| not_open("list"))?;
+                let at = at.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
                 if at.moment.overlay.is_none() {
                     return Ok(Reached::Newest);
                 }
@@ -406,7 +406,7 @@ impl Filter {
         // Without the lock: what a pass drops can be much.
         let (pass, before, is_quiet, sender) = {
             let at = lock(&self.at);
-            let at = at.as_ref().ok_or_else(|| not_open("list"))?;
+            let at = at.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
             (
                 Arc::clone(&at.held.pass),
                 at.moment.overlay.clone().ok_or(Error::Fault)?,
@@ -427,7 +427,7 @@ impl Filter {
         let next = Arc::new(next);
         let old = {
             let mut at = lock(&self.at);
-            let at = at.as_mut().ok_or_else(|| not_open("list"))?;
+            let at = at.as_mut().ok_or_else(|| not_open(NotOpen::List))?;
             at.has_news = has_news;
             at.was_done = was_done;
             (
@@ -470,7 +470,7 @@ impl Filter {
     /// `not_open` when the view has ended.
     pub(crate) fn now(&self) -> Result<Shown, Failure> {
         let at = lock(&self.at);
-        let at = at.as_ref().ok_or_else(|| not_open("list"))?;
+        let at = at.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
         Ok((at.held.clone(), at.moment.clone()))
     }
 
@@ -513,7 +513,7 @@ impl Filter {
     pub(super) fn count(&self, view: ViewId) -> Result<Seen, Failure> {
         let (pass, rev, is_quiet) = {
             let at = lock(&self.at);
-            let at = at.as_ref().ok_or_else(|| not_open("list"))?;
+            let at = at.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
             // Before the count: the news come behind it.
             (Arc::clone(&at.held.pass), at.moment.rev, at.is_quiet())
         };
