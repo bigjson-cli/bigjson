@@ -8,7 +8,7 @@ use std::time::Duration;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::overlay::changes::{NewChange, Step};
 
-use super::super::pending::STEP_PAUSE;
+use super::super::pending::{STEP_PAUSE, hold_steps};
 use super::super::{File, Files};
 use crate::browse::Access;
 use crate::failure::Failure;
@@ -109,5 +109,46 @@ fn a_change_of_the_session_stands_in_no_line() {
         }
         drop(held);
     });
+    files.stop();
+}
+
+/// The save has found the file, and waits for its steps, when another state takes its place.
+#[test]
+fn a_save_of_a_state_that_is_gone() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let files = files_in(folder.path(), Hooks::default());
+    let path = folder.path().join("a.jsonl");
+    std::fs::write(&path, "1\n").expect("it is written");
+    let old = files.open(&path, None).expect("it opens");
+    change_first(&files, &old, "2");
+    let new = files.read_again(old.id(), None, &Cancel::new());
+    let new = new.expect("it is read").file;
+    std::thread::scope(|scope| {
+        let steps = hold_steps(&old);
+        let save = scope.spawn(|| {
+            let mut ended = None;
+            let answer = |end: Result<&super::Saved, &Failure>| {
+                ended = Some(end.map(|_| ()).map_err(|failure| failure.code));
+            };
+            files.save_file(old.id(), false, || (), answer, &Cancel::new());
+            ended
+        });
+        // Either it waits by now, or it finds the new state at once.
+        std::thread::sleep(20 * STEP_PAUSE);
+        new.goes_on_after(&old);
+        drop(
+            files
+                .hub()
+                .replace_file(Arc::clone(&new))
+                .expect("it is open"),
+        );
+        drop(steps);
+        let ended = save.join().expect("no panic");
+        // Nothing is pending in the state that everybody sees.
+        assert_eq!(ended, Some(Ok(())));
+    });
+    assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
     files.stop();
 }

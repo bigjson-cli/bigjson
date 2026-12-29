@@ -17,16 +17,12 @@ use bigjson_core::record::RecordId as Id;
 use super::super::restore::shown_container;
 use super::super::{File, Hub, View, convert, lock};
 use super::Hinted;
-use super::places::{Change, Fate, Places};
+use super::places::{Fate, Places};
 use crate::protocol::{Anchor, ContainerPath, RecordId, ViewId};
 
 /// Most ids that the views of one tab get together. A page has a few views, and each asks for
 /// a thousand at most; this is for one that is not ours.
 const TAB_IDS_MAX: usize = 50_000;
-
-/// Between a record that is gone and one that is left stand at most so many that are gone, too:
-/// all that go side by side are one change.
-const STEPS_MAX: usize = 100;
 
 /// Everything that is known of the new places.
 pub(super) struct Moves<'a> {
@@ -189,69 +185,35 @@ impl<'a> Moves<'a> {
             } => start,
             Id::Inserted { after: None, .. } => view.track.extent().span.start,
         };
-        let mut change = match self.places.of(start) {
+        // All that go side by side are one change. What is beside that is left.
+        let change = match self.places.of(start) {
             Fate::At(now) => return Ok(Some(shown(now))),
             Fate::Unknown => return Ok(None),
             Fate::Gone(change) => change,
         };
-        let first = change;
         let after = |id: &Id| match id {
             Id::Inserted { after, .. } => *after,
             Id::File(start) => Some(*start),
         };
-        // Below: a new one in its place, or the next one that is left.
-        let news = self.places.records_of(&first);
-        if let Some((_, now)) = news.iter().find(|(id, _)| after(id) >= Some(start)) {
+        let left = |neighbour: Option<u64>| neighbour.and_then(|it| self.place_of(Id::File(it)));
+        let news = self.places.records_of(&change);
+        let below = news.iter().find(|(id, _)| after(id) >= Some(start));
+        let above = news.iter().rev().find(|(id, _)| after(id) < Some(start));
+        if let Some((_, now)) = below {
             return Ok(Some(shown(*now)));
         }
-        for _ in 0..STEPS_MAX {
-            let end = change.old.end;
-            let next = self.record(view, Place::Offset(end), Direction::Forward, true)?;
-            // Without one behind it, this is the last record.
-            let Some(next) = next.filter(|next| *next >= end) else {
-                break;
-            };
-            match self.places.of(next) {
-                Fate::At(now) => return Ok(Some(shown(now))),
-                Fate::Unknown => return Ok(None),
-                Fate::Gone(next) => change = next,
-            }
+        // Without a record behind the change this gives the last one, which went with it.
+        let next = Place::Offset(change.old.end);
+        if let Some(now) = left(self.record(view, next, Direction::Forward, true)?) {
+            return Ok(Some(shown(now)));
         }
-        // Above.
-        if let Some((_, now)) = news.iter().rev().find(|(id, _)| after(id) < Some(start)) {
+        if let Some((_, now)) = above {
             return Ok(Some(shown(*now)));
         }
-        self.above(view, first)
-    }
-
-    /// The new id of the last record that is left before a change.
-    fn above(&self, view: &View, mut change: Change) -> Result<Option<RecordId>, Error> {
-        for _ in 0..STEPS_MAX {
-            // It is the first one that went with the change, whatever goes with it.
-            let from = Place::Offset(change.old.start);
-            let before = self.record(view, from, Direction::Backward, false)?;
-            if let Some(now) = self.last_new_behind(view, before)? {
-                return Ok(Some(now));
-            }
-            let Some(before) = before else {
-                return Ok(None);
-            };
-            match self.places.of(before) {
-                Fate::At(now) => return Ok(Some(shown(now))),
-                Fate::Unknown => return Ok(None),
-                Fate::Gone(other) => change = other,
-            }
-        }
-        Ok(None)
-    }
-
-    /// The last new record that stands behind one of the file, or before all.
-    fn last_new_behind(&self, view: &View, after: Option<u64>) -> Result<Option<RecordId>, Error> {
-        let laid = self.overlay.over(&File::place(&view.track));
-        let new = laid.inserted(&Cancel::new())?;
-        let mut new = new.iter().rev().filter(|new| new.after == after);
-        let now = new.find_map(|new| self.records.get(&new.id));
-        Ok(now.map(|now| shown(*now)))
+        // The first record that went, whatever went with it.
+        let first = Place::Offset(change.old.start);
+        let before = left(self.record(view, first, Direction::Backward, false)?);
+        Ok(before.map(shown))
     }
 
     /// Where a neighbour starts in the old file.

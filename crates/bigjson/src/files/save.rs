@@ -272,9 +272,6 @@ impl Files {
                 continue;
             }
             noted();
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled.into());
-            }
             if now.count == 0 {
                 return self.save_nothing(&file, saving, told, answer);
             }
@@ -402,12 +399,11 @@ impl Files {
         let mut last_moment = || {
             let step = self.in_one_step();
             let steps = file.steps_of_save();
-            let refused = if cancel.is_cancelled() {
-                Some(Error::Cancelled.into())
-            } else if !self.is_open_state(file) {
-                Some(not_open(super::NotOpen::File))
-            } else {
+            // Whether somebody has stopped it, the writer asks itself after this.
+            let refused = if self.is_open_state(file) {
                 self.no_place_to_save(file)
+            } else {
+                Some(not_open(super::NotOpen::File))
             };
             if refused.is_some() {
                 refusal = refused;
@@ -623,7 +619,8 @@ impl Files {
                 // What is kept is about the old bytes. The identity does not always say so: a
                 // save can change neither size nor time nor the ends, or look like growth.
                 is_anew: true,
-                rev: old.rev() + 1,
+                // It goes on after the old one when it takes its place.
+                rev: 0,
                 handle,
             };
             self.file_of(reading, written.source, written.lines, &Cancel::new())
@@ -688,8 +685,8 @@ impl Files {
         }
         let mut rounds = 0;
         let mut hub = loop {
-            if let Some(called) = &self.hooks().before_swap {
-                called();
+            if let Some(called) = &self.hooks().swap {
+                called(false);
             }
             let hub = self.hub();
             let missing = moves.missing(&hub);
@@ -721,6 +718,10 @@ impl Files {
         };
         tell(&hub, &saved);
         hub.tell_files();
+        drop(hub);
+        if let Some(called) = &self.hooks().swap {
+            called(true);
+        }
         Ok(Some(gone))
     }
 

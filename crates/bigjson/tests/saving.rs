@@ -64,6 +64,8 @@ fn server(hooks: Hooks) -> Server {
 struct Page {
     tab: Tab,
     file: Value,
+    /// Whether a save that was refused was told as one that runs.
+    was_told: bool,
 }
 
 impl Page {
@@ -76,7 +78,11 @@ impl Page {
         let mut tab = server.tab();
         let file = tab.open(path);
         tab.view(&file);
-        let mut page = Self { tab, file };
+        let mut page = Self {
+            tab,
+            file,
+            was_told: false,
+        };
         page.wait_for_index();
         page.forget();
         page
@@ -89,6 +95,7 @@ impl Page {
         let mut page = Self {
             tab,
             file: self.file.clone(),
+            was_told: false,
         };
         page.forget();
         page
@@ -956,6 +963,9 @@ fn a_disk_that_hangs() {
     assert_eq!(other.rows(&shown).len(), 10);
     let filter = other.tab.filter(&page.file, "n > 5");
     assert_eq!(other.tab.counted(&filter)["matched"], 6);
+    leaving.settle();
+    let is_there = |message: &Value| message["re"] == switch;
+    assert!(!leaving.waiting.iter().any(is_there), "it did not wait");
     gate.open();
     assert_eq!(page.tab.answer(id).get("ev"), None);
     assert_eq!(leaving.answer(switch).get("ev"), None);
@@ -1345,6 +1355,9 @@ fn anchors_find_the_same_record() {
         "view.hint",
         json!({ "view": lists[0]["id"], "anchor": item, "keep": [item] }),
     );
+    let in_gone = page.rows(&lists[2])[0]["id"].clone();
+    let hint = json!({ "view": lists[2]["id"], "anchor": in_gone, "keep": [ids[3]] });
+    page.tab.ask("view.hint", hint);
     // Before it, inside of it, and the record itself.
     page.add(insert(None, "0"));
     page.add(delete(&ids[1]));
@@ -1532,11 +1545,22 @@ fn stages_follow_a_save() {
         let mut page = Page {
             tab,
             file: hello["files"][0].clone(),
+            was_told: false,
         };
         page.wait_for_index();
+        // Nobody has asked for them yet, so only the session knows them.
+        page.view(json!([]));
+        page.add(insert_member_value(&member(&new, "d")));
+        page.save();
+        let new = read(&server.path("a.json"));
+        assert_eq!(new, "{\"a\":[1000,2],\"bb\":[3],\"d\":\"new\"}");
         assert_eq!(get(&mut page, member(&new, "a")), ["$bytes > 1"]);
         assert_eq!(get(&mut page, member(&new, "bb")), ["$bytes > 2"]);
     }
+}
+
+fn insert_member_value(member: &Value) -> Value {
+    set(member[0].as_str().expect("an id"), json!([]), "\"new\"")
 }
 
 /// Two states of a file that have the same size, time and ends, and one that looks as if the
@@ -1833,7 +1857,11 @@ fn a_million_records_are_saved() {
     let mut tab = program.greeted_tab().0;
     let file = tab.open(&path);
     tab.indexed(&file);
-    let mut page = Page { tab, file };
+    let mut page = Page {
+        tab,
+        file,
+        was_told: false,
+    };
     let most = |what: &str| {
         let facts = fs::read_to_string(format!("/proc/{}/status", program.child.id()));
         let facts = facts.expect("it runs");
@@ -1922,6 +1950,8 @@ impl Page {
         self.forget();
         let id = self.tab.send("save", fields);
         let error = self.error(id);
+        let is_told = |message: &Value| message["ev"] == "save.progress";
+        self.was_told = self.tab.waiting.iter().any(is_told);
         let is_news = |message: &&Value| message["ev"] == "file.changed";
         (error, self.tab.waiting.iter().find(is_news).cloned())
     }
@@ -1966,6 +1996,7 @@ fn a_changed_file_is_not_saved() {
                 ("changed", &json!(files::CHANGED.as_str()))
             );
             assert_eq!(fs::read(&path).ok(), theirs);
+            assert!(!page.was_told, "nothing was written");
             // The page reads in it whether Save as is offered, so it comes first. Once.
             if fields.get("force").is_none() {
                 let expected = json!({ "ev": "file.changed", "file": page.file["id"],
@@ -2577,7 +2608,7 @@ fn a_panic_before_the_new_file_is_shown() {
     let is_next = Arc::new(AtomicUsize::new(0));
     let panics = Arc::clone(&is_next);
     let server = server(Hooks {
-        before_swap: Some(Arc::new(move || {
+        swap: Some(Arc::new(move |_| {
             let is_it = panics.swap(0, Ordering::SeqCst) == 1;
             assert!(!is_it, "a panic that the test wants");
         })),
@@ -2609,8 +2640,10 @@ fn a_tab_that_never_rests() {
     let tab: Arc<Mutex<Option<(Tab, Value, usize)>>> = Arc::default();
     let restless = Arc::clone(&tab);
     let server = server(Hooks {
-        before_swap: Some(Arc::new(move || {
-            if let Some((tab, view, count)) = &mut *restless.lock().expect("no panic") {
+        swap: Some(Arc::new(move |has_happened| {
+            if let Some((tab, view, count)) = &mut *restless.lock().expect("no panic")
+                && !has_happened
+            {
                 *count += 1;
                 let anchor = ["0", "2"][*count % 2];
                 tab.ask("view.hint", json!({ "view": view["id"], "anchor": anchor }));
@@ -2637,4 +2670,50 @@ fn a_tab_that_never_rests() {
         json!({ "view": view["id"], "container": [],
         "anchor": null, "ids": {} })
     );
+}
+
+/// The other way round: the tabs have heard of the end, and hear nothing more.
+#[test]
+fn a_panic_when_the_new_file_is_shown() {
+    let server = server(Hooks {
+        swap: Some(Arc::new(|has_happened| {
+            assert!(!has_happened, "a panic that the test wants")
+        })),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    page.add(set("0", json!([]), "3"));
+    let answer = page.tab.ask("save", page.of_file());
+    assert_eq!(page.end_of_save()["anchors"], answer["anchors"]);
+    page.tab.settle();
+    let is_told = |message: &Value| message["ev"] == "save.progress" && message["done"] == true;
+    assert!(!page.tab.waiting.iter().any(is_told), "it is told twice");
+    assert_eq!(page.texts(), ["3", "2"]);
+}
+
+/// The user leaves for another session, whatever is lost, while a file is written.
+#[test]
+fn a_file_that_is_closed_while_it_is_saved() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let place = Place::new();
+    let path = place.write("a.jsonl", "1\n");
+    let server = place.start_with(
+        &["--session", "s"],
+        quiet(Hooks {
+            save_watch: held_at(SaveStep::Write(0), &gate),
+            ..Hooks::default()
+        }),
+    );
+    let mut page = Page::open(&server, &path);
+    page.add(set("0", json!([]), "2"));
+    let id = page.send_save();
+    wait_until("the save", || gate.waiting() == 1);
+    let mut other = server.tab();
+    other.ask("session.open", json!({ "session": null, "force": true }));
+    gate.open();
+    assert_eq!(code(&page.error(id)), "not_open");
+    assert_eq!(page.end_of_save()["failed"], true);
+    assert_eq!(read(&server.path("a.jsonl")), "1\n");
+    assert_eq!(names(&server), ["a.jsonl"]);
 }

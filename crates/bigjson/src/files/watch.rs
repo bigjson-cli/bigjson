@@ -502,6 +502,8 @@ mod tests {
     use std::io::Write;
     use std::time::{Instant, SystemTime};
 
+    use bigjson_core::cancel::Cancel;
+
     use super::*;
     use crate::browse::Access;
     use crate::folders::Folders;
@@ -589,6 +591,50 @@ mod tests {
             );
         }
         assert!(grown(PATIENCE), "it does not go on after the step");
+        files.stop();
+    }
+
+    /// The look begins before the save, and is so slow that it finds the file of the save.
+    #[test]
+    fn a_slow_look_does_not_find_our_own_save() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        files.set_own_copy(&path, Place::default());
+        let file = files.open(&path, None).expect("it opens");
+        let mut saving = None;
+        let mut steps = None;
+        files.write_own_copy(&path, || {
+            files.check(&file);
+            // It waits for the end of this before it compares.
+            std::thread::sleep(Duration::from_millis(100));
+            let begun = file.begin_save(&Cancel::new()).expect("none runs");
+            saving = Some(begun.1);
+            steps = Some(file.steps_of_save());
+            let new = path.with_extension("new");
+            std::fs::write(&new, "the new file\n").expect("it is written");
+            std::fs::rename(&new, &path).expect("it takes the name");
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(lock(&file.disk).told, None);
+        // It is in the hub now.
+        file.is_closed.store(true, Ordering::Release);
+        drop((steps, saving));
+        let until = Instant::now() + PATIENCE;
+        while lock(&file.disk).look != Look::Idle {
+            assert!(Instant::now() < until, "the look does not end");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(lock(&file.disk).told, None);
         files.stop();
     }
 }
