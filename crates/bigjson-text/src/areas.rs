@@ -21,6 +21,7 @@ pub mod paths;
 pub mod pending;
 pub mod queries;
 pub mod reader;
+pub mod record_editor;
 pub mod records;
 pub mod saving;
 pub mod sessions;
