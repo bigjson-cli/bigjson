@@ -2398,6 +2398,94 @@ fn a_file_that_grows_is_asked_about() {
     assert_eq!(read(&path), "1\n2\n3\n4\n5\n");
 }
 
+/// With growth, what the writer finds is no proof that something else has changed: the file is not
+/// given up, and the next save tries again.
+#[test]
+fn growth_is_no_proof_of_another_change() {
+    let line = "{\"n\":1000}\n";
+    let content = line.repeat(40_000);
+    let path: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::default();
+    let of_file = Arc::clone(&path);
+    let server = server(Hooks {
+        save_watch: watch(move |step| {
+            if step == SaveStep::Sync
+                && let Some(path) = of_file.lock().expect("no panic").take()
+            {
+                change_quietly(&path, 20_000 * line.len() as u64 + 5, "7777");
+                append(&path, "{\"n\":3000}\n");
+            }
+            Ok(())
+        }),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", &content);
+    page.add(set("0", json!(["n"]), "5"));
+    let file = server.path("a.jsonl");
+    *path.lock().expect("no panic") = Some(file.clone());
+    let (error, told) = page.refused_save(page.forced());
+    assert_eq!(code(&error), "changed");
+    assert!(
+        told.is_none_or(|told| told["what"] != "changed"),
+        "it is given up"
+    );
+    // Changes go on, and so does the save.
+    page.add(set("11", json!(["n"]), "6"));
+    page.tab.ask("save", page.forced());
+    let new = read(&file);
+    assert!(new.starts_with("{\"n\":5}\n{\"n\":6}\n"));
+    assert!(new.ends_with("{\"n\":3000}\n"));
+    assert_eq!(new.matches("7777").count(), 1, "their bytes stay");
+}
+
+/// A save that was refused before it began has no end either: the pages would take it for the end
+/// of one that they know.
+#[test]
+fn a_save_that_never_began_is_not_told() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    gate.open();
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Write(0), &gate),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    let mut other = page.beside(&server);
+    let path = server.path("a.jsonl");
+    page.add(set("0", json!([]), "3"));
+    let refused = |page: &mut Page, other: &mut Page, fields: Value, why: &str| {
+        for page in [&mut *page, &mut *other] {
+            page.forget();
+        }
+        let id = page.tab.send("save", fields);
+        assert_eq!(code(&page.error(id)), why);
+        // Were it told, then behind the answer.
+        for page in [page, other] {
+            page.tab.settle();
+            page.tab.listen(Duration::from_millis(50));
+            let is_told = |message: &Value| message["ev"] == "save.progress";
+            assert!(!page.tab.waiting.iter().any(is_told), "{why}");
+        }
+    };
+    refused(&mut page, &mut other, json!({ "file": 1_000 }), "not_open");
+    // The end of the other one would be told too early.
+    gate.close();
+    let id = page.send_save();
+    wait_until("the save", || gate.waiting() == 1);
+    let fields = page.of_file();
+    refused(&mut page, &mut other, fields, "saving");
+    append(&path, "4\n");
+    gate.open();
+    assert_eq!(code(&page.error(id)), "busy");
+    for page in [&mut page, &mut other] {
+        assert_eq!(page.end_of_save()["failed"], true);
+    }
+    let fields = page.of_file();
+    refused(&mut page, &mut other, fields, "busy");
+    fs::write(&path, "5\n").expect("it is written");
+    let fields = page.forced();
+    refused(&mut page, &mut other, fields, "changed");
+}
+
 /// A document, and a file whose last line goes on.
 #[test]
 fn growth_that_does_not_fit_the_changes() {
