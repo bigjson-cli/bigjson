@@ -244,13 +244,15 @@ export function mountRecordEditor(session: Session): RecordEditor {
     });
   }
 
-  /** Adds the change. `said`: what was told meanwhile, never a sentence from before. */
-  async function add(change: Change, pin?: LineRef): Promise<{ made: RecordId | null; said: Text }> {
+  /** Makes a change. `said`: what was told meanwhile, never a sentence from before. */
+  async function make(
+    change: () => Promise<RecordId | null>,
+  ): Promise<{ made: RecordId | null; said: Text }> {
     let notice = '';
     const stop = session.on('notice', () => {
       notice = session.notice ?? '';
     });
-    const made = await changes.add(change, pin);
+    const made = await change();
     stop();
     return { made, said: notice ? told(notice) : recordEditor.notMade };
   }
@@ -275,7 +277,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     area.readOnly = true;
     applyButton.disabled = true;
     refusal.hidden = true;
-    const { made, said } = await add(change, id === null ? undefined : recordLine(id));
+    const { made, said } = await make(() => changes.add(change, id === null ? undefined : recordLine(id)));
     isSending = false;
     area.readOnly = false;
     check();
@@ -408,8 +410,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
       }
       input.readOnly = true;
       confirm.disabled = true;
-      const change: Change = { kind: 'rename', container: own.place.path, id: line.id, path, to };
-      const { made, said } = await add(change, line);
+      const { made, said } = await make(() => changes.rename(line, path, to));
       input.readOnly = false;
       confirm.disabled = false;
       if (naming !== own) return;

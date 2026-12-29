@@ -18,6 +18,7 @@ import { Session } from '../src/session.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as files from '../src/texts/files.ts';
 import * as recordEditor from '../src/texts/record_editor.ts';
+import type { Windows } from '../src/windows.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { closePages } from './panels-page.ts';
@@ -568,7 +569,7 @@ describe('the draft survives', () => {
     await page.type('{"x":2}');
     await page.step('change.undo');
     await until(() => page.box() === null, 'no editor');
-    expect(page.notices).toContain(editing.draftLost);
+    expect(page.notices).toContain(editing.draftGone);
     expect(document.activeElement).toBe(page.viewport);
   });
 });
@@ -931,16 +932,31 @@ describe('a key gets a new name', () => {
     expect(page.changes()).toEqual([]);
   });
 
-  it('on the second of two equal names, sends one rename', async () => {
+  it('of two members with one name only the one that was clicked', async () => {
     const page = await show(['{"a":1,"b":2,"a":3}']);
     page.session.foldAll(true, 9);
     await until(() => page.rows().length > 1, 'the lines');
     await settle();
-    const second = page.rows().findIndex((row) => row.textContent?.includes('"a": 3'));
-    const line = await rename(page, 0, ['a'], second);
+    const rowOf = (text: string) => page.rows().findIndex((row) => row.textContent?.includes(text));
+    const line = await rename(page, 0, ['a'], rowOf('"a": 3'));
     expect(line.key.endsWith('#2')).toBe(true);
     await enter(page, 'z');
-    expect(changesOf(page)).toEqual([[['a'], 'z']]);
+    expect(page.changes()).toMatchObject([{ path: ['a'], to: 'z', nth: 2 }]);
+    expect([rowOf('"a": 1'), rowOf('"z": 3')].every((row) => row > 0)).toBe(true);
+    // It is the only one with its name now.
+    await rename(page, 0, ['z'], rowOf('"z": 3'));
+    await enter(page, 'y');
+    expect(page.changes()[1]).toMatchObject({ path: ['z'], to: 'y' });
+    expect(page.changes()[1]).not.toHaveProperty('nth');
+    expect(rowOf('"y": 3')).toBeGreaterThan(0);
+  });
+
+  it('the server is told when the record was seen', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    vi.spyOn(page.session.place?.windows as Windows, 'seenRev').mockReturnValue(31);
+    await enter(page, 'severity');
+    expect(page.backend.requests('change.add')).toMatchObject([{ rev: 0 }]);
   });
 
   it('a name with a line break is changed in the JSON editor', async () => {
