@@ -525,7 +525,9 @@ impl Work<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    #[cfg(unix)]
+    use std::cell::Cell;
+    use std::cell::RefCell;
     use std::fs::{File, OpenOptions, TryLockError};
     use std::io::{Seek, SeekFrom, Write};
     use std::path::PathBuf;
@@ -824,8 +826,10 @@ mod tests {
     }
 
     /// A clock that goes on every half second, as if the file system kept no more.
+    #[cfg(unix)]
     const COARSE: Duration = Duration::from_millis(500);
 
+    #[cfg(unix)]
     fn coarse() -> System {
         fn round(time: Duration) -> Duration {
             let more = time.subsec_nanos() % COARSE.subsec_nanos();
@@ -847,8 +851,10 @@ mod tests {
     }
 
     /// Does something before the steps of a save.
+    #[cfg(unix)]
     struct Acts<F>(F);
 
+    #[cfg(unix)]
     impl<F: Fn(SaveStep) + Send + Sync> SaveWatch for Acts<F> {
         fn before(&self, step: SaveStep) -> io::Result<()> {
             (self.0)(step);
@@ -857,6 +863,7 @@ mod tests {
     }
 
     /// Bytes of the same length, and the time put back: only the time of the entry tells it.
+    #[cfg(unix)]
     fn change_quietly(path: &Path, at: u64) {
         let mut file = OpenOptions::new().write(true).open(path).expect("a file");
         let time = file.metadata().and_then(|facts| facts.modified());
@@ -865,6 +872,7 @@ mod tests {
         file.set_modified(time.expect("a time")).expect("a time");
     }
 
+    #[cfg(unix)]
     fn add_a_line(path: &Path) {
         let file = OpenOptions::new().append(true).open(path);
         let written = file.and_then(|mut file| file.write_all(b"2\n"));

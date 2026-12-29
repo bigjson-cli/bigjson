@@ -10,6 +10,7 @@ use bigjson::browse::{Access, Browser, shown_name};
 use bigjson::folders::Folders;
 use bigjson::protocol::ErrorCode;
 use bigjson_core::limits::COPY_NAME_MAX_BYTES;
+#[cfg(unix)]
 use bigjson_text::copies;
 use tempfile::TempDir;
 

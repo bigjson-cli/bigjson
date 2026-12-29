@@ -15,7 +15,9 @@ use std::time::Instant;
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
-use bigjson_text::{copies, sessions, terminal};
+#[cfg(unix)]
+use bigjson_text::terminal;
+use bigjson_text::{copies, sessions};
 use serde_json::{Value, json};
 use support::http::send;
 use support::program::{Program, read_link, tab_at};

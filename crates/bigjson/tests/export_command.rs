@@ -14,7 +14,9 @@ use std::time::{Duration, Instant, SystemTime};
 use bigjson::cli;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
-use bigjson_text::{copies, filters, paths};
+#[cfg(unix)]
+use bigjson_text::copies;
+use bigjson_text::{filters, paths};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
@@ -24,9 +26,11 @@ use support::server::{
 };
 
 /// Works for more than a second on each line of [`slow_lines`], and gives nothing.
+#[cfg(unix)]
 const SLOW: &str = "$.map(r => r.map(x => r.map(y => r.map(z => 1).length).length).length)";
 
 /// The query never comes to the end of these.
+#[cfg(unix)]
 fn slow_lines() -> String {
     let items: Vec<String> = (0..300).map(|n| n.to_string()).collect();
     format!("[{}]\n", items.join(",")).repeat(10_000)
