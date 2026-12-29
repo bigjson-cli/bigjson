@@ -38,7 +38,7 @@ actor: person
 api: lamp.switch
 perm: not --read-only
 who: any tab
-screen: the list of lamps
+screen: the `Lamps` list
 fn: lamps::request; lamps::Lamps::switch_on
 read: lamp.list [name, state]
 look: the word behind the name
@@ -69,13 +69,13 @@ actor: person
 api: lamp.rename
 perm: any
 fn: lamps::Lamps::rename
-g1 * not_found | the lamp is still there | LampInfo.name | text - | fn lamps::Lamps::find
+g1 * page | the lamp is still in the list | LampInfo.name | text - | fn lampspanel#ask
 
 ### A-2 none "Name a lamp"
 actor: command line
 api: --lamp
 fn: lamps::request
-g1 * - | a name is given | --lamp | text lamps.burnt | fn lamps::request
+g1 * cli | a name is given | --lamp | text lamps.burnt | fn lamps::request
 
 ## rules
 R-1 | a name has at most 8 characters | fn lamps::checked

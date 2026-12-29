@@ -22,8 +22,15 @@ main((words) => {
   const facts = factsOf(source);
   const errors = checkData(options.root, facts, maps, flows);
   const written = existsSync(join(options.root, PAGE)) ? readFileSync(join(options.root, PAGE), 'utf8') : null;
-  const wanted = flows.some((flow) => flow.data) ? build({ root: options.root, source, facts, maps, flows }) : null;
-  if (wanted !== written) {
+  let wanted = null;
+  let built = true;
+  try {
+    if (flows.some((flow) => flow.data)) wanted = build({ root: options.root, source, facts, maps, flows });
+  } catch (error) {
+    built = false;
+    errors.push({ file: PAGE, line: 1, msg: `the page cannot be built: ${error.message}` });
+  }
+  if (built && wanted !== written) {
     const differ = written?.split('\n').findIndex((line, at) => line !== wanted?.split('\n')[at]) ?? 0;
     errors.push({ file: PAGE, line: Math.max(0, differ) + 1, msg: 'the page is not what the data gives: run page.mjs' });
   }

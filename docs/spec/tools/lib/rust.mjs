@@ -52,7 +52,9 @@ export function renamed(name, rule) {
 export function parseRust(text, modules = []) {
   const tokens = lexRust(text);
   const match = pairs(tokens);
-  const out = { functions: [], structs: [], enums: [], constants: [], impls: [] };
+  const out = { functions: [], structs: [], enums: [], constants: [], joins: [] };
+  /** The places of the tests, as [first token, last token]. */
+  const tests = [];
   const v = (i) => tokens[i]?.v;
 
   /** After `<`, the place behind the `>` that closes it. */
@@ -166,7 +168,9 @@ export function parseRust(text, modules = []) {
       const next = tokens[i + 1];
       if (isTest || (word === 'mod' && next?.v === 'tests')) {
         const at = bodyAt(i);
-        i = v(at) === '{' ? match[at] : at;
+        const end = v(at) === '{' ? match[at] : at;
+        tests.push([i, end]);
+        i = end;
         continue;
       }
       if (word === 'mod' && next?.t === 'id' && v(i + 2) === '{') {
@@ -236,5 +240,10 @@ export function parseRust(text, modules = []) {
     }
   }
   items(0, tokens.length, modules, null);
+  // The texts that are given to `.join("…")`, the names that are put onto a path.
+  for (let i = 1; i + 3 < tokens.length; i++) {
+    if (v(i) !== 'join' || v(i - 1) !== '.' || v(i + 1) !== '(' || tokens[i + 2].t !== 'str' || v(i + 3) !== ')') continue;
+    if (!tests.some(([from, to]) => i >= from && i <= to)) out.joins.push(unquote(v(i + 2)));
+  }
   return out;
 }

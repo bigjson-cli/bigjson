@@ -59,16 +59,6 @@ function requestsOf(text) {
   return requests;
 }
 
-/** The texts that are given to `.join("…")`. */
-function joined(text) {
-  const tokens = lexRust(text);
-  return tokens.flatMap((t, i) =>
-    t.v === 'join' && tokens[i - 1]?.v === '.' && tokens[i + 1]?.v === '(' && tokens[i + 2]?.t === 'str' && tokens[i + 3]?.v === ')'
-      ? [unquote(tokens[i + 2].v)]
-      : [],
-  );
-}
-
 const add = (map, key, values) => map.set(key, [...(map.get(key) ?? []), ...values]);
 
 export function factsOf(source) {
@@ -97,8 +87,7 @@ export function factsOf(source) {
       add(variants, e.name, e.variants);
     }
     for (const c of parsed.constants) constants.add(c.value);
-    // A name that is put onto a path where it stands.
-    for (const name of joined(text)) constants.add(name);
+    for (const name of parsed.joins) constants.add(name);
   }
   const fields = new Set([...types.values()].flat().map((f) => f.wire));
   for (const list of variants.values()) for (const v of list) words.add(v.wire);

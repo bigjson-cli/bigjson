@@ -67,6 +67,9 @@ test('a guard that shows nothing, and one with several texts', () => {
   assert.match(answer('step', 'lamps', 'A-1'), /text - \|.*\n {3}message: nothing is shown\n/);
   assert.match(answer('step', 'lamps', 'T-1'), /the page shows: "Switching on" \/ "On"\n/);
   assert.match(answer('code', 'lamps', 'Switching on'), /T-1 g2/);
+  // By each of its messages.
+  assert.match(answer('code', 'lamps', 'On'), /T-1 g2/);
+  assert.match(answer('code', 'lamps', 'Switch "Desk" on?'), /T-1 g2/);
 });
 
 test('a text is found in one feature and in all', () => {
