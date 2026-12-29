@@ -1032,6 +1032,30 @@ describe('the offers inside of a condition', () => {
     expect(putIn('$.map(r => ({a: r.level})).filter(a == ', 'value', 1)).toEqual(['a == "info"']);
   });
 
+  it('fields behind a name whose path begins with a dot or a bracket', () => {
+    const top = [{ value: '"x"', share: 1 }];
+    const profile = profileOf(
+      ...['."user-agent"', '.and', '[].id'].map((path) => field(path, ['string'], { top })),
+    );
+    const start = '$.map(r => r.l.some(';
+    const found = (text: string, kind: Completion['kind']) =>
+      offersOf(start + text, profile)
+        .filter((offer) => offer.kind === kind)
+        .map((offer) =>
+          taken(start + text, offer)
+            .slice(start.length)
+            .trimEnd(),
+        );
+    for (const name of ['r', '$record']) {
+      expect(found(`${name}.`, 'field')).toEqual([`${name}."user-agent"`, `${name}.and`]);
+      // As in the filter bar, an open bracket is no typed part.
+      expect(found(`${name}[`, 'field')).toEqual([]);
+      for (const path of ['."user-agent"', '.and', '[].id']) {
+        expect(found(`${name}${path} == `, 'value')).toEqual([`${name}${path} == "x"`]);
+      }
+    }
+  });
+
   it('an offer can be taken in a condition', () => {
     const texts = [
       '$.filter(level == "error" and any(items, qty > $record.latency_ms)).map(r => r.id)',
