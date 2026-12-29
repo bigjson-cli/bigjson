@@ -122,6 +122,8 @@ describe('the functions and the places', () => {
     for (const sign of ['+', '-', '*', '/', '%']) expect(at(`items ${sign} `)).toContain('user');
     expect(at('1 + items ')).toContain('==');
     expect(at('a == 1 + items ')).toEqual([]);
+    // Brackets that hold no step end no path.
+    for (const text of ['a[.] ', 'user in [.5] ', 'a[1.*] ']) expect([text, at(text)]).toEqual([text, []]);
   });
 });
 

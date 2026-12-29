@@ -231,6 +231,14 @@ describe('reading', () => {
       ['$.map(r => r.a || r.b && r.c ?? 1)', queries.elseNeedsParentheses('&&'), 29, 31],
       ['$.map(r => r.a ?? r.b && 1)', queries.elseNeedsParentheses('&&'), 22, 24],
       ['$.map(r => r.a ? 1 ?? 2 : r.b || 1 ?? 3)', queries.elseNeedsParentheses('||'), 35, 37],
+      // In a condition the sign belongs to a number, and `matches` takes a pattern and no more.
+      ['$.filter(n in [- x])', filters.expectedValueInList, 15, 16],
+      ['$.filter(a[-x])', filters.expectedPosition, 11, 12],
+      ['$.filter(a[-1.5])', filters.expectedPosition, 11, 15],
+      ['$.filter(a matches /x/ + "b")', filters.expectedAndOrBeforeQuoted('+'), 23, 24],
+      ['$.filter(a matches)', filters.expectedValueAfter('matches'), 18, 19],
+      // A word of a condition ends before a `$`, so this is no old form.
+      ['$.filter(r$index => r)', filters.expectedAndOrBeforeQuoted('$index'), 10, 16],
       // An operator word begins no value.
       ['$.map(r => r.a + in)', queries.expectedValueAfter('+'), 17, 19],
     ] as const;
