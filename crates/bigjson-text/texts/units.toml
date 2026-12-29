@@ -7,3 +7,7 @@ key = { one = "key", other = "keys" }
 member = { one = "member", other = "members" }
 change = { one = "pending change", other = "pending changes" }
 name = { one = "name", other = "names" }
+minute = { one = "minute", other = "minutes" }
+hour = { one = "hour", other = "hours" }
+day = { one = "day", other = "days" }
+week = { one = "week", other = "weeks" }
