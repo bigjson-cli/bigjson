@@ -24,6 +24,7 @@ use crate::kind::ValueKind;
 use crate::limits::{
     SCHEMA_MAX_BYTES, SCHEMA_PATTERN_MAX_BYTES, SCHEMA_PATTERNS_MAX, SCHEMA_PATTERNS_MAX_BYTES,
 };
+use crate::scan::text::is_name;
 
 // ------------------------------------------------------------------ the tree
 
@@ -1138,7 +1139,9 @@ impl<'t> Reader<'t> {
             let kids = self.tape.kids(of);
             if kids.clone().nth(LOOKED_THROUGH_MAX).is_none() {
                 note_lookups(kids.clone().count());
-                let is_named = |&kid: &ItemId| self.tape.name(self.text, kid) == step;
+                // It reads no name that is too long to be this one, so a few long names cost
+                // nothing for each of many references.
+                let is_named = |&kid: &ItemId| is_name(self.tape.key(self.text, kid), step);
                 return match position {
                     Some(position) => kids.clone().nth(position),
                     // The last one with this name.
