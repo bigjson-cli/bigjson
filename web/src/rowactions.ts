@@ -406,8 +406,12 @@ export function mountRowActions(session: Session): void {
       },
     });
     const rename = () => {
+      const now = windows()?.record(line.id);
+      // Of a record that is cut the text tells nothing of the names behind the cut: there it has to
+      // be the same answer that brought it, and nothing newer may be known.
+      const isSeen = !now?.cut || (!windows()?.isOutdated && windows()?.seenRev(line.id) === line.rev);
       // Which of several members with one name was clicked is known only of the text of before.
-      if (windows()?.record(line.id)?.text === record.text) rows.rename(line, path);
+      if (now?.text === record.text && isSeen) rows.rename(line, path);
       else session.tell(editing.valueGone);
     };
     return [

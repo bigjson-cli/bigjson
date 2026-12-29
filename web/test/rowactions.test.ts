@@ -993,6 +993,39 @@ it.each([
   expect([rename.mock.calls.length, notices]).toEqual(isOwn ? [0, [editing.valueGone]] : [1, []]);
 });
 
+it.each([
+  ['nothing', 1],
+  ['its rows are there', 0],
+  ['its rows are on their way', 0],
+])('the same of a name behind the cut of a long record: %s', async (how, times) => {
+  const long = `{"s":"${'x'.repeat(9_000)}","a":1,"a":2,"a":3}`;
+  const page = await withMenu(fileOf([long, '{"n":1}']));
+  const { session, rows, items, backend, notices } = page;
+  const rename = vi.spyOn(session.editors?.editor as RecordEditor, 'rename');
+  const id = page.id(0);
+  expect(session.place?.windows?.record(id)?.cut).toBe(true);
+  session.toggleFold(session.view.lineAt(rows()[0] as Element) as LineRef);
+  const rowOf = () => rows().findIndex((row) => row.textContent?.includes('"a": 2'));
+  await until(() => rowOf() > 0, 'the lines');
+  await settle();
+  await page.openMenu(rowOf(), ['a']);
+  const entry = items().find(({ textContent }) => textContent === editing.renameKey);
+  if (how.includes('way')) backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+  const other = connect(backend.server);
+  if (how !== 'nothing') {
+    const first = { kind: 'rename' as const, container: [], id, path: ['a'], to: 'mine', nth: 1 };
+    await other.ask('change.add', { file: 1, change: first });
+  }
+  await settle();
+  expect(session.place?.windows?.isOutdated).toBe(how.includes('way'));
+  entry?.click();
+  await settle();
+  other.transport.close();
+  expect(rename.mock.calls.length).toBe(times);
+  expect(notices).toEqual(times === 0 ? [editing.valueGone] : []);
+  if (times > 0) expect(rename.mock.lastCall).toEqual([expect.objectContaining({ id, nth: 2 }), ['a']]);
+});
+
 describe('the menu knows what is possible', () => {
   const ON = {
     [editing.editRecord]: true,
