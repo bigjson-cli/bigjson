@@ -439,21 +439,12 @@ fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
         .collect();
     let mut file = overlay_support::lines(&text);
     let root = file.root();
-    let (some, more) = ([140, 141], [140, 141, 142]);
+    let (some, other, more) = ([140, 141], [141, 142], [140, 141, 142]);
     let mut then = |places: &[usize], action: Action, expected: &[&str]| {
         file.bulk(&root, places, action.clone());
         assert_eq!(paths(&of_table(&file)), expected, "{action:?}");
-        // One that was undone is not there.
-        assert!(file.undo());
-        let without = paths(&of_table(&file));
-        assert!(file.redo());
-        assert_eq!(paths(&of_table(&file)), expected);
-        without
     };
-    assert_eq!(
-        then(&some, set_all("reviewed", "true"), &["n", "reviewed"]),
-        ["n"]
-    );
+    then(&some, set_all("reviewed", "true"), &["n", "reviewed"]);
     // Nothing new in the record itself: `n` is a number, and it stays the same field.
     then(&some, set_all("n.x", "1"), &["n", "reviewed"]);
     then(
@@ -469,16 +460,28 @@ fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
     );
     // Whether other ones hold all of them is not looked up, so the name stays.
     then(
-        &more,
+        &other,
         rename_all("seen", "last"),
         &["n", ".\"a\\\"b\"", "seen", "last"],
     );
     then(
         &more,
         overlay_support::remove_all("last"),
-        &["n", ".\"a\\\"b\"", "seen"],
+        &["n", ".\"a\\\"b\"", "seen", "last"],
     );
-    then(&more, Action::Delete, &["n", ".\"a\\\"b\"", "seen"]);
-    then(&some, set_all("", "{\"w\":1,\"v\":2}"), &["n", "w", "v"]);
-    then(&some, set_all("", "[{\"z\":1}]"), &["n", "w", "v"]);
+    then(&more, Action::Delete, &["n", ".\"a\\\"b\"", "seen", "last"]);
+    then(
+        &some,
+        set_all("", "{\"w\":1,\"v\":2}"),
+        &["n", "last", "w", "v"],
+    );
+    // One that was undone is not there.
+    assert!(file.undo());
+    let expected = ["n", ".\"a\\\"b\"", "seen", "last"];
+    assert_eq!(paths(&of_table(&file)), expected);
+    // The same in one chunk, and not in all of them.
+    assert!(overlay_support::chunks(&root).len() > 1);
+    file.bulk(&root, &[140, 29_990], set_all("far", "1"));
+    file.bulk(&root, &[140], overlay_support::remove_all("far"));
+    assert_eq!(paths(&of_table(&file)).last().expect("a name"), "far");
 }

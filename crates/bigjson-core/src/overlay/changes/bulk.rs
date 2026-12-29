@@ -114,7 +114,7 @@ impl Bulk {
         };
         let (own, before) = (&self.set, &earlier.set);
         is_taken
-            && (own.count, own.chunks.len()) == (before.count, before.chunks.len())
+            && own.chunks.len() == before.chunks.len()
             && own.inserted == before.inserted
             && own.chunks.iter().zip(&*before.chunks).all(is_same)
     }
