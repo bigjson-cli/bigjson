@@ -175,6 +175,39 @@ fn few_texts_are_an_enum() {
     assert_eq!(booleans, one_field(r#"{"type":"boolean"}"#));
 }
 
+/// A type that is left out takes its keywords with it.
+#[test]
+fn a_type_that_is_left_out_has_no_keywords() {
+    let rare = |value: &str| of_field(repeated("1", 99).chain([value.to_owned()]));
+    let integer = one_field(r#"{"type":"integer"}"#);
+    assert_eq!(rare(r#"{"x":1}"#), integer);
+    assert_eq!(rare("[1]"), integer);
+    // No `format` without `string`, whatever the one text is.
+    assert_eq!(rare(r#""ada@example.com""#), integer);
+}
+
+#[test]
+fn the_record_itself_gets_no_enum_after_a_long_number() {
+    let number = "1".repeat(5_000);
+    let records = repeated("\"a\"", 99).chain([number]);
+    assert_eq!(
+        schema_of(&of_records(records)),
+        expected(r#""type":"string""#)
+    );
+}
+
+#[test]
+fn only_three_formats_are_inferred() {
+    for text in ["\"https://example.com/N\"", "\"N\""] {
+        let values = (0..20).map(|n| text.replace('N', &n.to_string()));
+        assert_eq!(
+            of_field(values),
+            one_field(r#"{"type":"string"}"#),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn a_rare_number_does_not_take_the_enum_away() {
     // 100 numbers, all different, among 20,000 texts of two kinds: the field
@@ -209,6 +242,12 @@ fn a_rare_number_leaves_no_enum_of_too_many_texts() {
         let values = texts.chain(numbers.clone()).chain(many).chain([late]);
         assert_eq!(of_field(values), one_field(r#"{"type":"string"}"#));
     }
+    // A long text comes when there is room for more texts.
+    let long = format!("\"{}\"", "x".repeat(201));
+    let values = ["\"a\"".to_owned()].into_iter().chain(numbers.clone());
+    let values = values.chain(repeated("\"a\"", 19_000)).chain([long]);
+    assert_eq!(of_field(values), one_field(r#"{"type":"string"}"#));
+
     // And 13 that were seen before them.
     let texts = (0..19_000).map(|n| format!("\"t{}\"", n % 13));
     let values = texts

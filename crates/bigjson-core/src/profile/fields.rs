@@ -848,7 +848,6 @@ impl Tree {
             }
             let found = &self.nodes[node];
             let types = inferred_types(found);
-            let is_item = found.step == Some(FieldStep::Each);
             // A field that counted nothing, because its only value was left out later,
             // would have no type.
             let counted = |&child: &usize| self.nodes[child].total() > 0;
@@ -882,7 +881,8 @@ impl Tree {
             let around = self.nodes[found.parent].count(SeenType::Object);
             nodes.push(shape::Node {
                 name,
-                is_always: node != RECORD && !is_item && found.total() == around,
+                // Only read for a field with a name.
+                is_always: found.total() == around,
                 types,
                 texts,
                 format,
