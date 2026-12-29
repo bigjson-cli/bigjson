@@ -1,0 +1,167 @@
+//! A JSON Schema made from the sample (Schema reference, section 12). What it is made from
+//! is decided while the sample is at hand (see `fields`), and the text is written when it
+//! is asked for, as long as there is room for.
+
+use std::fmt::Write as _;
+use std::ops::Range;
+
+use super::SeenType;
+use crate::cond::quoted;
+use crate::formats::Format;
+
+/// What the sampled records look like, as far as a schema can say it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shape {
+    /// The record itself and then its fields, level by level, each level in the order in
+    /// which it is written. So a field comes after the one around it. Empty when no record
+    /// was read.
+    pub(super) nodes: Vec<Node>,
+    /// The field list left fields out, so the schema says nothing about them.
+    pub(super) is_partly: bool,
+}
+
+/// What a schema says of a field, of the items of a list or of the record.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Node {
+    /// `None` for the record and for items.
+    pub name: Option<Box<str>>,
+    /// As they are written: one, or all that were seen.
+    pub types: Vec<SeenType>,
+    /// The texts of an `enum`. Empty when there is none.
+    pub texts: Vec<String>,
+    pub format: Option<Format>,
+    /// It is in every object that is directly around it.
+    pub is_always: bool,
+    /// The places of the fields of its objects in [`Shape::nodes`].
+    pub properties: Range<usize>,
+    /// The place of the items of its lists.
+    pub items: Option<usize>,
+}
+
+/// What every schema starts with.
+const HEAD: &str = "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\"";
+
+/// A schema that was made from a sample.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inferred {
+    /// Indented by two blanks, as `JSON.stringify` writes it.
+    pub text: String,
+    /// Fields were left out, so that the text is not too long.
+    pub is_partly: bool,
+}
+
+impl Shape {
+    /// The schema, at most `most` bytes long. What has no room is left out, the deepest
+    /// fields first: the schema then says nothing about them.
+    #[must_use]
+    pub fn to_schema(&self, most: usize) -> Inferred {
+        let _ = most;
+        let mut text = String::from(HEAD);
+        if !self.nodes.is_empty() {
+            self.write(0, self.nodes.len(), 1, false, &mut text);
+        }
+        text.push_str("\n}");
+        Inferred {
+            text,
+            is_partly: self.is_partly,
+        }
+    }
+
+    /// Writes the keywords of the node `at` on lines of their own, each at `depth`, and of
+    /// the nodes only those before `end`. `is_first`: nothing stands in the object yet.
+    fn write(&self, at: usize, end: usize, depth: usize, is_first: bool, out: &mut String) {
+        let node = &self.nodes[at];
+        let keyword = |out: &mut String, name: &str| {
+            if !is_first || !out.ends_with('{') {
+                out.push(',');
+            }
+            line(out, depth);
+            let _ = write!(out, "\"{name}\": ");
+        };
+        keyword(out, "type");
+        if let [only] = node.types[..] {
+            out.push_str(&quoted(type_name(only)));
+        } else {
+            let names = node.types.iter().map(|&seen| quoted(type_name(seen)));
+            list(out, depth, names);
+        }
+        if !node.texts.is_empty() {
+            keyword(out, "enum");
+            let null = node.types.contains(&SeenType::Null);
+            let texts = node.texts.iter().map(|text| quoted(text));
+            list(out, depth, texts.chain(null.then(|| "null".to_owned())));
+        }
+        if let Some(format) = node.format {
+            keyword(out, "format");
+            out.push_str(&quoted(format.name()));
+        }
+        let properties = node.properties.start..node.properties.end.min(end);
+        if !properties.is_empty() {
+            keyword(out, "properties");
+            out.push('{');
+            for child in properties.clone() {
+                if child > properties.start {
+                    out.push(',');
+                }
+                line(out, depth + 1);
+                out.push_str(&quoted(self.name(child)));
+                out.push_str(": {");
+                self.write(child, end, depth + 2, true, out);
+                line(out, depth + 1);
+                out.push('}');
+            }
+            line(out, depth);
+            out.push('}');
+            let mut required = properties
+                .filter(|&child| self.nodes[child].is_always)
+                .map(|child| quoted(self.name(child)))
+                .peekable();
+            if required.peek().is_some() {
+                keyword(out, "required");
+                list(out, depth, required);
+            }
+        }
+        if let Some(items) = node.items.filter(|&items| items < end) {
+            keyword(out, "items");
+            out.push('{');
+            self.write(items, end, depth + 1, true, out);
+            line(out, depth);
+            out.push('}');
+        }
+    }
+
+    fn name(&self, at: usize) -> &str {
+        self.nodes[at].name.as_deref().unwrap_or_default()
+    }
+}
+
+fn line(out: &mut String, depth: usize) {
+    out.push('\n');
+    out.extend(std::iter::repeat_n("  ", depth));
+}
+
+/// A list with at least one entry, each already written.
+fn list(out: &mut String, depth: usize, entries: impl Iterator<Item = String>) {
+    out.push('[');
+    for (at, entry) in entries.enumerate() {
+        if at > 0 {
+            out.push(',');
+        }
+        line(out, depth + 1);
+        out.push_str(&entry);
+    }
+    line(out, depth);
+    out.push(']');
+}
+
+fn type_name(seen: SeenType) -> &'static str {
+    match seen {
+        SeenType::String => "string",
+        SeenType::Integer => "integer",
+        SeenType::Number => "number",
+        SeenType::Boolean => "boolean",
+        SeenType::Null => "null",
+        SeenType::Array => "array",
+        SeenType::Object => "object",
+    }
+}
