@@ -417,7 +417,6 @@ function mountFiles(session: Session, to: SidebarActions): void {
         indexed < 1
           ? statusBar.indexingPercent(share)
           : (building ?? texts.recordsAndSize(shortCount(found), info.size));
-      // A kind of file is its name; the dot only parts it from the state.
       say(row.info, data(`${info.kind.toUpperCase()} · ${state}`)); // not a text: the name of a kind of file
     }
   }
