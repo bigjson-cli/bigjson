@@ -29,15 +29,15 @@ The first lines are `# map: <feature>` and `release bigjson=<full commit>`. Then
 | objects | `<other object> \| <how it relates>` |
 | collections | `<name used in this map>=<file or folder on the disk, with <placeholders>>` |
 | statuses | `<code> "<label>" open` or `closed` |
-| kinds | `<code> "<label>" \| <what decides it>` |
+| kinds | `<code> "<label>" \| <what decides it>`; the code is a name of the code: a variant of an enum as it travels, or a field |
 | terms | `"<word on the screen>" \| <name in the code> \| <meaning>` |
 | codes | `<error code> \| "<message>" \| text <area>.<id>` |
 | transitions | blocks, see below |
 | actions | the same block with the id `A-<n>`: writes that keep the status, and reads that can be refused |
 | rules | `R-<n> \| <rule> \| fn <functions>` |
 | effects | `E-<n> \| <trigger> \| <effect, and on which other feature> \| fn <functions>` |
-| fields | `<collection or type>.<field> \| <type> \| <meaning>` |
-| events | `<event of the protocol> \| "<what the page shows, or nothing>" \| <when it is sent>` |
+| fields | `<collection or type>.<field> \| <type> \| <meaning>`; a field has the name under which it is written: serde's, `usedAt` |
+| events | `<event of the protocol> \| "<a message of the catalogue that the page shows>"` or `nothing` `\| <when it is sent>` |
 
 bigjson has no accounts, roles, permissions, web addresses for actions, or database. In their places stand:
 
@@ -60,7 +60,7 @@ read: session.list [id, name, state]
 look: the word behind the name in the list of sessions
 g1 * not_found | the session is still there | SessionInfo.id | text sessions.no_such_session | fn saved_sessions::SavedSessions::session_folder
 g2 …
-w: session.used_at=<now>
+w: session.usedAt=<now>
 ev: session.updated
 fx: closes the files that were open (files)
 ```
