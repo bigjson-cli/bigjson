@@ -274,13 +274,21 @@ test("size", () => {
 });
 
 test("secrets", () => {
-	const machine = { folders: ["/srv/build"], words: ["somebody"], addresses: ["192.0.2.7"] };
+	const machine = { folders: ["/srv/build", "/root"], words: ["somebody"], addresses: ["192.0.2.7"] };
 	const holding = (text) => {
 		const all = packages();
 		entry(all[3], "bigjson").data = Buffer.concat([PROGRAMS["linux-x64"], Buffer.from(`\0${text}\0`)]);
 		return checkSecrets(all, machine);
 	};
-	for (const fine of ["nothing", "/homepage/x", "nosomebody", "somebodyelse", "1192.0.2.7", "192.0.2.70"]) {
+	for (const fine of [
+		"nothing",
+		"/homepage/x",
+		"/separate/root,/select",
+		"nosomebody",
+		"somebodyelse",
+		"1192.0.2.7",
+		"192.0.2.70",
+	]) {
 		assert.equal(holding(fine).result, "ok", fine);
 	}
 	for (const [bad, said] of [

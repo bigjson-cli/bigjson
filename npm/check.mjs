@@ -285,7 +285,8 @@ export function checkSecrets(packages, { folders, words, addresses }) {
 	const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const patterns = [
 		...FOLDERS,
-		...folders.map((folder) => new RegExp(escaped(folder), "g")),
+		// `/root` alone is a usual word too: Windows' explorer has `/separate/root,/select`.
+		...folders.filter((folder) => folder !== "/root").map((folder) => new RegExp(escaped(folder), "g")),
 		...[...words, ...addresses].map((word) => new RegExp(`(?<![\\w.])${escaped(word)}(?![\\w])`, "g")),
 	];
 	for (const { manifest, entries } of packages) {
