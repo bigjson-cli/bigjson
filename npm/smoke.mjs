@@ -24,12 +24,14 @@ const PACKAGE_MAX_BYTES = 10_000_000;
 const TIME_MAX = 120_000;
 const windows = process.platform === "win32";
 
-// On Windows npm is a `.cmd` file, which only the shell can start.
+// On Windows npm is a `.cmd` file, which only the shell can start. Its name stands
+// without quotes: with them, the file would look for its own folder in the current one.
 function start(command, args, options) {
 	if (!windows) {
 		return spawn(command, args, options);
 	}
-	const line = [command, ...args].map((part) => `"${part}"`).join(" ");
+	const name = /^[\w.-]+$/.test(command) ? command : `"${command}"`;
+	const line = [name, ...args.map((part) => `"${part}"`)].join(" ");
 	return spawn(line, { ...options, shell: true });
 }
 
@@ -42,7 +44,8 @@ function end(child, signal) {
 	try {
 		process.kill(-child.pid, signal);
 	} catch (error) {
-		if (error.code !== "ESRCH") {
+		// macOS says EPERM of a group whose programs have all ended.
+		if (error.code !== "ESRCH" && error.code !== "EPERM") {
 			throw error;
 		}
 	}
@@ -116,7 +119,11 @@ export async function packPackages(dir, work) {
 	return Promise.all(
 		files.map(async (file) => {
 			const bytes = await readFile(file);
-			return { manifest: manifestOf(bytes), bytes };
+			try {
+				return { manifest: manifestOf(bytes), bytes };
+			} catch (error) {
+				throw new Error(`${file}: its package.json cannot be read: ${error.message}`);
+			}
 		}),
 	);
 }
@@ -256,7 +263,7 @@ async function smoke() {
 		}
 	} finally {
 		await registry?.close();
-		await rm(work, { recursive: true, force: true, maxRetries: 5 });
+		await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 	}
 }
 

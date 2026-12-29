@@ -12,6 +12,9 @@ use super::platform::Platform;
 /// The folder of the main package, also when its name has a scope.
 const MAIN_FOLDER: &str = "bigjson";
 
+/// The licences of what is in a program, written by `npm/check.mjs`.
+const LICENCES: &str = "THIRD-PARTY.txt";
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Returns the folders that were written. Everything that can be checked is
@@ -37,6 +40,20 @@ pub fn assemble(args: &Args) -> Result<Vec<PathBuf>, String> {
         return Err(format!("Missing binary: {}", missing.join(", ")));
     }
 
+    let missing: Vec<String> = platforms
+        .iter()
+        .map(|&platform| licences_in(&args.binaries, platform))
+        .filter(|path| !path.is_file())
+        .map(|path| path.display().to_string())
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "Missing licences of others: {}. This writes them: node npm/check.mjs --write-licences {}",
+            missing.join(", "),
+            args.binaries.display()
+        ));
+    }
+
     remove_old(&args.out, &names)?;
     let written = write(args, &names, &platforms);
     if written.is_err() {
@@ -48,6 +65,10 @@ pub fn assemble(args: &Args) -> Result<Vec<PathBuf>, String> {
 
 fn binary_in(binaries: &Path, platform: Platform) -> PathBuf {
     binaries.join(platform.name()).join(platform.binary())
+}
+
+fn licences_in(binaries: &Path, platform: Platform) -> PathBuf {
+    binaries.join(platform.name()).join(LICENCES)
 }
 
 /// Deletes the package folders of an earlier run. A folder with one of these
@@ -105,6 +126,10 @@ fn write(args: &Args, names: &Names, platforms: &[Platform]) -> Result<Vec<PathB
         create(&folder)?;
         write_manifest(&folder, platform_manifest(names, platform))?;
         copy(&licence, &folder.join("LICENSE"))?;
+        copy(
+            &licences_in(&args.binaries, platform),
+            &folder.join(LICENCES),
+        )?;
         let binary = folder.join(platform.binary());
         copy(&binary_in(&args.binaries, platform), &binary)?;
         executable(&binary)?;

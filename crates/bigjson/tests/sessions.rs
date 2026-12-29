@@ -515,6 +515,9 @@ fn copy_all(from: &Path, to: &Path) {
         let to = to.join(entry.file_name());
         if entry.path().is_dir() {
             copy_all(&entry.path(), &to);
+        } else if entry.file_name() == "lock" {
+            // It is empty, and locked: Windows lets nobody read it then.
+            fs::write(to, "").expect("it is written");
         } else {
             fs::copy(entry.path(), to).expect("it is copied");
         }
