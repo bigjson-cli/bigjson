@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bigjson::cli;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
-use bigjson_text::{copies, filters, paths};
+use bigjson_text::{copies, exporting, files, filters, json, paths, terminal};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
@@ -210,14 +210,18 @@ fn it_writes_to_standard_output() {
             ("tsv", "n\ts\n1\ta,b\n2\t'=x\n"),
         ] {
             let ended = export(&place, &[file, "--format", format]);
-            assert_eq!(ended.done("Wrote 2 records."), expected, "{file} {format}");
+            assert_eq!(
+                ended.done(exporting::wrote(2).as_str()),
+                expected,
+                "{file} {format}"
+            );
         }
     }
     let ended = export(
         &place,
         &["a.json", "--filter", "n == 2", "--query", "$.map(r => r.s)"],
     );
-    assert_eq!(ended.done("Wrote 1 record."), "\"=x\"\n");
+    assert_eq!(ended.done(exporting::wrote(1).as_str()), "\"=x\"\n");
     // Blank ones are none. The two switches say nothing about this format.
     let ended = export(
         &place,
@@ -233,7 +237,10 @@ fn it_writes_to_standard_output() {
             "--no-guard",
         ],
     );
-    assert_eq!(ended.done("Wrote 2 records."), read(&place, "a.jsonl"));
+    assert_eq!(
+        ended.done(exporting::wrote(2).as_str()),
+        read(&place, "a.jsonl")
+    );
 }
 
 /// Acceptance point 4 of phase 2y.
@@ -328,7 +335,7 @@ fn the_page_and_the_command_write_the_same() {
             assert!(ended.out == page, "{what}");
             let records = answer["records"].as_u64().expect("a number");
             let plain = ended.errors.replace(',', "");
-            let said = format!("Wrote {records} record");
+            let said = exporting::wrote(records).as_str().replace([',', '.'], "");
             assert!(plain.contains(&said), "{what}: {plain}");
 
             // The same into a file.
@@ -368,10 +375,10 @@ fn the_format_follows_the_name() {
         let mut args = vec!["a.jsonl", "-o", &name];
         args.extend(format.iter().flat_map(|format| ["--format", format]));
         let ended = export(&place, &args);
-        assert_eq!(ended.done("Wrote 1 record."), "");
+        assert_eq!(ended.done(exporting::wrote(1).as_str()), "");
         assert_eq!(read(&place, &name), expected, "{name} {format:?}");
     }
-    export(&place, &["a.jsonl", "-o", "csv"]).done("Wrote 1 record.");
+    export(&place, &["a.jsonl", "-o", "csv"]).done(exporting::wrote(1).as_str());
     assert_eq!(read(&place, "csv"), jsonl);
 }
 
@@ -404,9 +411,8 @@ fn a_list_inside_a_document() {
             ". > 2",
         ],
     );
-    assert_eq!(ended.done("Wrote 1 record."), "[2,3]\n");
-    let way = "--in: name the list by the way to it, such as orders, data.orders or \
-               .\"odd name\"";
+    assert_eq!(ended.done(exporting::wrote(1).as_str()), "[2,3]\n");
+    let way = exporting::IN_NAME.as_str();
     for (file, path, message) in [
         ("a.json", "orders[0]", way),
         ("a.json", "orders[]", way),
@@ -414,18 +420,14 @@ fn a_list_inside_a_document() {
         (
             "a.json",
             "nothing",
-            "--in: nothing leads to no list and no object in a.json",
+            exporting::in_nothing("nothing", "a.json").as_str(),
         ),
         (
             "a.json",
             "name",
-            "--in: name leads to no list and no object in a.json",
+            exporting::in_nothing("name", "a.json").as_str(),
         ),
-        (
-            "a.jsonl",
-            "orders",
-            "--in: a.jsonl has a record on each line. Only a JSON document has lists inside.",
-        ),
+        ("a.jsonl", "orders", exporting::in_lines("a.jsonl").as_str()),
     ] {
         let ended = export(&place, &[file, "--in", path]);
         assert_eq!(ended.refused(), (Some(2), message), "{path}");
@@ -439,7 +441,7 @@ fn a_list_at_the_end_of_a_large_document() {
     let members: String = (0..300_000).map(|n| format!("\"k{n}\":[{n}],")).collect();
     place.write("a.json", format!("{{{members}\"last\":[1,2]}}"));
     let ended = export(&place, &["a.json", "--in", "last"]);
-    assert_eq!(ended.done("Wrote 2 records."), "1\n2\n");
+    assert_eq!(ended.done(exporting::wrote(2).as_str()), "1\n2\n");
 }
 
 #[test]
@@ -457,7 +459,8 @@ fn what_is_wrong_is_told_with_its_place() {
     let unknown = "The fields of these records are not known. \
                    Write a query that ends in {…} with fixed names.";
     let unknown = format!("--query: {unknown}");
-    let look_around = format!("--filter: {} (line 1, column 11)", filters::LOOK_AROUND);
+    let look_around = format!("--filter: {}", filters::LOOK_AROUND);
+    let look_around = exporting::at_place(11, 1, look_around);
     for (args, message) in [
         (
             &["a.jsonl", "--filter", "a == 1 and"][..],
@@ -477,11 +480,11 @@ fn what_is_wrong_is_told_with_its_place() {
         ),
         (
             &["a.jsonl", "--query-file", "bytes.txt"],
-            "--query-file: bytes.txt is not UTF-8 text",
+            exporting::not_utf8_file("bytes.txt", "--query-file").as_str(),
         ),
         (
             &["a.jsonl", "--query-file", "long.txt"],
-            "--query-file: This query is too long",
+            exporting::too_long_query("--query-file").as_str(),
         ),
         (
             &["a.jsonl", "--missing", "nul"],
@@ -514,7 +517,7 @@ fn what_is_wrong_is_told_with_its_place() {
     let (code, said) = ended.refused();
     assert_eq!(code, Some(2));
     assert!(
-        said.starts_with("--query-file: none.txt cannot be read: "),
+        said.starts_with(exporting::unreadable_file("", "none.txt", "--query-file").as_str()),
         "{said}"
     );
     // It is told before the file is looked at.
@@ -556,21 +559,21 @@ fn an_existing_file_is_kept() {
     place.write("b.jsonl", "old");
     let to = |out: &str| export(&place, &["in/a.jsonl", "--filter", "n > 1", "-o", out]);
     let ended = to("b.jsonl");
-    let exists = "b.jsonl exists. Add --overwrite to replace it.";
-    assert_eq!(ended.refused(), (Some(1), exists));
+    let exists = exporting::add_overwrite(files::exists("b.jsonl"));
+    assert_eq!(ended.refused(), (Some(1), exists.as_str()));
     assert_eq!(read(&place, "b.jsonl"), "old");
     // Before standard input is read to its end.
     let mut waits = command(&place, &["-", "-o", "b.jsonl"]);
     let mut waits = start(waits.stdin(Stdio::piped()));
     let open = waits.child.stdin.take();
-    assert_eq!(waits.end().refused(), (Some(1), exists));
+    assert_eq!(waits.end().refused(), (Some(1), exists.as_str()));
     drop(open);
 
     let over = |out: &str| {
         let args = ["in/a.jsonl", "--filter", "n > 1", "--overwrite", "-o", out];
         export(&place, &args)
     };
-    assert_eq!(over("b.jsonl").done("Wrote 2 records."), "");
+    assert_eq!(over("b.jsonl").done(exporting::wrote(2).as_str()), "");
     assert_eq!(read(&place, "b.jsonl"), "{\"n\":2}\n{\"n\":3}\n");
 
     let mut same = vec!["in/a.jsonl", "in/../in/a.jsonl"];
@@ -584,7 +587,7 @@ fn an_existing_file_is_kept() {
     }
     for name in same {
         let last = name.rsplit('/').next().expect("a name");
-        let message = format!("{last} is the file that is read. Choose another name.");
+        let message = exporting::out_is_input(last);
         for ended in [to(name), over(name)] {
             assert_eq!(ended.refused(), (Some(1), message.as_str()), "{name}");
         }
@@ -601,14 +604,13 @@ fn an_existing_file_is_kept() {
     };
     let mut onto_itself = command(&place, &["in/a.jsonl"]);
     let ended = start(onto_itself.stdout(appended(&place))).end();
-    let message = "Standard output goes to a.jsonl, which is the file that is read. \
-                   Choose another one.";
-    assert_eq!(ended.refused(), (Some(1), message));
+    let message = exporting::stdout_is_input("a.jsonl");
+    assert_eq!(ended.refused(), (Some(1), message.as_str()));
     let input = fs::File::open(place.path("in/a.jsonl")).expect("a file");
     let mut onto_input = command(&place, &["-", "--overwrite", "-o", "in/a.jsonl"]);
     let ended = start(onto_input.stdin(input)).end();
-    let message = "a.jsonl is the file that is read. Choose another name.";
-    assert_eq!(ended.refused(), (Some(1), message));
+    let message = exporting::out_is_input("a.jsonl");
+    assert_eq!(ended.refused(), (Some(1), message.as_str()));
     assert_eq!(read(&place, "in/a.jsonl"), content);
 }
 
@@ -619,22 +621,16 @@ fn a_target_that_cannot_be_written() {
     place.write("folder/b.jsonl", "1\n");
     let deep = format!("{}b.jsonl", "x/".repeat(2_500));
     let [none, a_file] = ["none", "a.jsonl"].map(paths::not_a_folder);
+    let folder = files::is_folder("folder");
+    let null = exporting::out_not_regular("null");
     for (out, code, message) in [
-        ("folder", 1, "folder is a folder"),
+        ("folder", 1, folder.as_str()),
         ("none/b.jsonl", 1, none.as_str()),
         ("a.jsonl/b.jsonl", 1, a_file.as_str()),
         (&deep, 1, "The path is too long"),
-        (
-            "-",
-            2,
-            "--out: the export goes to standard output without --out.",
-        ),
+        ("-", 2, exporting::OUT_DASH.as_str()),
         #[cfg(unix)]
-        (
-            "/dev/null",
-            1,
-            "null is not a regular file, so it cannot be replaced.",
-        ),
+        ("/dev/null", 1, null.as_str()),
     ] {
         for extra in [&[][..], &["--overwrite"]] {
             let ended = export(&place, &[&["a.jsonl", "-o", out], extra].concat());
@@ -643,7 +639,7 @@ fn a_target_that_cannot_be_written() {
             assert!(said.starts_with(message), "{out}: {said}");
         }
     }
-    export(&place, &["a.jsonl", "-o", "./-"]).done("Wrote 1 record.");
+    export(&place, &["a.jsonl", "-o", "./-"]).done(exporting::wrote(1).as_str());
     assert_eq!(names(&place.path("")), ["-", "a.jsonl", "folder"]);
 }
 
@@ -668,12 +664,11 @@ fn a_link_to_no_regular_file_is_not_replaced() {
     for (link, to) in links {
         for extra in [&[][..], &["--overwrite"]] {
             let ended = export(&place, &[&["a.jsonl", "-o", link], extra].concat());
-            let hint = if ["stdout", "chain"].contains(&link) {
-                " To write to standard output, leave --out away."
+            let said = if ["stdout", "chain"].contains(&link) {
+                exporting::out_not_regular_stdout(link)
             } else {
-                ""
+                exporting::out_not_regular(link)
             };
-            let said = format!("{link} is not a regular file, so it cannot be replaced.{hint}");
             assert_eq!(ended.refused(), (Some(1), said.as_str()));
             assert_eq!(
                 fs::read_link(place.path(link)).expect("a link"),
@@ -685,15 +680,14 @@ fn a_link_to_no_regular_file_is_not_replaced() {
     let gone = tempfile::tempfile().expect("a file without a name");
     let mut to_gone = command(&place, &["a.jsonl", "-o", "stdout", "--overwrite"]);
     let ended = start(to_gone.stdout(gone)).end();
-    let said = "stdout leads to a file that has no name any more, so it cannot be replaced. \
-                To write to standard output, leave --out away.";
-    assert_eq!(ended.refused(), (Some(1), said));
+    let said = exporting::out_nameless_stdout("stdout");
+    assert_eq!(ended.refused(), (Some(1), said.as_str()));
     let link = fs::read_link(place.path("stdout")).expect("a link");
     assert_eq!(link, Path::new("/proc/self/fd/1"));
     // One that leads nowhere is replaced itself, as in the page.
     std::os::unix::fs::symlink("none", place.path("nowhere")).expect("a link");
     let ended = export(&place, &["a.jsonl", "-o", "nowhere", "--overwrite"]);
-    ended.done("Wrote 1 record.");
+    ended.done(exporting::wrote(1).as_str());
     assert_eq!(read(&place, "nowhere"), "1\n");
 }
 
@@ -705,7 +699,7 @@ fn a_file_that_cannot_be_read() {
     let long = "x".repeat(5_000);
     for (file, message) in [
         ("none.jsonl", "No file at none.jsonl"),
-        ("folder", "folder is a folder"),
+        ("folder", files::is_folder("folder").as_str()),
         ("a.txt", "This file is UTF-16. bigjson reads UTF-8 only."),
         (&long, "The path is too long"),
     ] {
@@ -727,17 +721,21 @@ fn broken_and_failed_records_are_told() {
     let good = "{\"l\":[1]}\n";
     place.write("a.jsonl", format!("{good}{{\n\n{large}]\n{good}"));
     let ended = export(&place, &["a.jsonl", "--query", endless]);
-    let said = "Wrote 2 records. Left out 3 broken ones and 1 that is too large or took too much \
-                work: it is record 4.";
+    let [broken, large] = [exporting::left_broken(3), exporting::left_large_from(1, 4)];
+    let said = exporting::wrote_left_out_both(&broken, 2, &large);
+    let said = said.as_str();
     assert_eq!(ended.done(said), "[0,0]\n[0,0]\n");
     place.write("b.jsonl", format!("{good}{large}{large}"));
     let ended = export(&place, &["b.jsonl", "--query", endless]);
-    let said = "Wrote 1 record. Left out 2 that are too large or took too much work: \
-                the first is record 2.";
+    let said = exporting::wrote_left_out(1, &exporting::left_large_from(2, 2));
+    let said = said.as_str();
     assert_eq!(ended.done(said), "[0,0]\n");
     // Without a query section 11 holds.
     let ended = export(&place, &["a.jsonl"]);
-    assert_eq!(ended.done("Wrote 6 records."), read(&place, "a.jsonl"));
+    assert_eq!(
+        ended.done(exporting::wrote(6).as_str()),
+        read(&place, "a.jsonl")
+    );
 }
 
 /// Whoever reads the code of a script's step must not take the part for the whole. What was
@@ -747,11 +745,14 @@ fn a_document_that_breaks_off() {
     let place = Place::new();
     let content = "[{\"a\":1},{\"a\":2},{\"a\"";
     place.write("a.json", content);
-    let said = "Wrote 2 records.\nThe document is broken at offset 21: the value is not \
-                complete. What follows there is missing.";
+    let said = format!(
+        "{}\n{}",
+        exporting::wrote(2),
+        exporting::document_broken(21, &json::INCOMPLETE)
+    );
     let records = "{\"a\":1}\n{\"a\":2}\n";
     let told = |ended: &Ended| (ended.code, ended.errors.trim_end().to_owned());
-    let expected = (Some(1), said.to_owned());
+    let expected = (Some(1), said);
     for query in ["", "$.map(r => ({a: r.a}))"] {
         for filter in ["", "a > 0"] {
             let args = ["--query", query, "--filter", filter];
@@ -790,18 +791,19 @@ fn a_whole_document_ends_well() {
     for query in ["", "$.map(r => ({a: r.a}))"] {
         let ended = export(&place, &["a.json", "--query", query]);
         let records = "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n";
-        assert_eq!(ended.done("Wrote 3 records."), records);
+        assert_eq!(ended.done(exporting::wrote(3).as_str()), records);
         let ended = export(
             &place,
             &["a.json", "--query", query, "--overwrite", "-o", "b.jsonl"],
         );
-        assert_eq!(ended.done("Wrote 3 records."), "");
+        assert_eq!(ended.done(exporting::wrote(3).as_str()), "");
         assert_eq!(read(&place, "b.jsonl"), records);
     }
     // A broken line of a file of lines is a record that is left out, as before.
     place.write("a.jsonl", "1\n{\n2\n");
     let ended = export(&place, &["a.jsonl", "--query", "$.map(r => r)"]);
-    let said = "Wrote 2 records. Left out 1 broken one.";
+    let said = exporting::wrote_left_out(2, &exporting::left_broken(1));
+    let said = said.as_str();
     assert_eq!(ended.done(said), "1\n2\n");
 }
 
@@ -812,10 +814,19 @@ fn a_table_from_a_sample_says_so() {
     place.write("all.jsonl", numbered_lines(9));
     place.write("many.jsonl", numbered_lines(most * 3));
     let to = |file: &str| export(&place, &[file, "--format", "csv"]);
-    assert_eq!(to("all.jsonl").done("Wrote 9 records.").lines().count(), 10);
-    let said = "The columns are the fields of a sample. Name them with --query to be sure.\n\
-                Wrote 60,000 records.";
-    let lines = to("many.jsonl").done(said).lines().count();
+    assert_eq!(
+        to("all.jsonl")
+            .done(exporting::wrote(9).as_str())
+            .lines()
+            .count(),
+        10
+    );
+    let said = format!(
+        "{}\n{}",
+        exporting::COLUMNS_SAMPLED,
+        exporting::wrote(60_000)
+    );
+    let lines = to("many.jsonl").done(&said).lines().count();
     assert_eq!(lines as u64, most * 3 + 1);
 }
 
@@ -878,7 +889,7 @@ fn it_starts_no_server() {
     #[cfg(target_os = "linux")]
     assert_eq!(ports_of(export.child.id()), Vec::<String>::new());
     drop(pipe);
-    export.end().done("Wrote 1 record.");
+    export.end().done(exporting::wrote(1).as_str());
     // No key, no preferences with recent files, no sessions.
     assert_eq!(names(&place.data()), ["cache"]);
     assert!(is_empty(&copies));
@@ -1046,8 +1057,8 @@ fn a_record_that_is_too_large_to_be_tested_is_told() {
                 &server.place,
                 &["a.jsonl", "--filter", filter, "--format", format],
             );
-            let said = "Wrote 2 records. Left out 1 that is too large or took too much work: \
-                        it is record 2.";
+            let said = exporting::wrote_left_out(2, &exporting::left_large_from(1, 2));
+            let said = said.as_str();
             assert_eq!(ended.done(said), read(&server.place, "page"));
         }
     }
@@ -1124,8 +1135,8 @@ fn line_numbers_wait_for_the_index() {
             let ended = held_export(&place, "line_numbers_wait_for_the_index", &args);
             let what = format!("{file} {filter:?}: {}", ended.errors);
             assert_eq!(ended.code, Some(0), "{what}");
-            let said = format!("Wrote {} records.", count / step);
-            assert_eq!(ended.errors.trim_end(), said, "{what}");
+            let said = exporting::wrote((count / step) as u64);
+            assert_eq!(ended.errors.trim_end(), said.as_str(), "{what}");
             let numbers = (step..=count).step_by(step);
             let expected: String = numbers.map(|n| format!("[{n},{n}]\n")).collect();
             assert_eq!(read(&place, "b.jsonl"), expected, "{what}");
@@ -1150,7 +1161,7 @@ fn the_index_is_kept_and_used() {
             "$.filter(r => $line == 1).map(r => $line)",
         ];
         let ended = export(&place, &[&args, extra].concat());
-        assert_eq!(ended.done("Wrote 1 record."), "1\n");
+        assert_eq!(ended.done(exporting::wrote(1).as_str()), "1\n");
     };
     sum(&["--no-cache"]);
     assert_eq!(cached(&place), Vec::<PathBuf>::new());
@@ -1173,7 +1184,9 @@ fn the_index_is_kept_and_used() {
     // Nobody reads a copy again.
     let input = fs::File::open(place.path("a.jsonl")).expect("a file");
     let mut piped = command(&place, &["-", "--filter", "$line == 0"]);
-    start(piped.stdin(input)).end().done("Wrote 0 records.");
+    start(piped.stdin(input))
+        .end()
+        .done(exporting::wrote(0).as_str());
     assert_eq!(cached(&place), index);
 }
 
@@ -1192,7 +1205,7 @@ fn standard_input_is_exported() {
             "{\"a\":[1,2]}",
             &["--in", "a", "--filter", ". > 1"],
             "2\n",
-            "Wrote 1 record.",
+            exporting::wrote(1).as_str(),
         ),
         ("", &[], "", "Wrote 0 records."),
         ("", &["--format", "json"], "[]\n", "Wrote 0 records."),
@@ -1200,7 +1213,7 @@ fn standard_input_is_exported() {
             "",
             &["--query", "$.map(r => ({a: r.a}))", "--format", "csv"],
             "a\r\n",
-            "Wrote 0 records.",
+            exporting::wrote(0).as_str(),
         ),
     ] {
         let ended = fed(&place, &[&["-"], args].concat(), input.as_bytes());
@@ -1209,7 +1222,7 @@ fn standard_input_is_exported() {
     }
     let lines = numbered_lines(200_000);
     let ended = fed(&place, &["-"], lines.as_bytes());
-    assert!(ended.done("Wrote 200,000 records.") == lines);
+    assert!(ended.done(exporting::wrote(200_000).as_str()) == lines);
 
     // A pipe that is slow: nothing is written before it ends.
     let mut slow = start(command(&place, &["-", "-o", "b.jsonl"]).stdin(Stdio::piped()));
@@ -1225,7 +1238,7 @@ fn standard_input_is_exported() {
         assert!(!place.path("b.jsonl").exists());
     }
     drop(pipe);
-    slow.end().done("Wrote 2 records.");
+    slow.end().done(exporting::wrote(2).as_str());
     assert_eq!(read(&place, "b.jsonl"), "{\"a\":1}\n{\"a\":2}\n");
     assert!(is_empty(&copies));
 }
@@ -1258,7 +1271,7 @@ fn only_a_copy_that_a_crash_has_left_is_deleted() {
     lock.lock().expect("nobody has it");
     let mut stays = names(&copies);
     stays.retain(|name| !name.starts_with("left"));
-    fed(&place, &["-"], b"1\n").done("Wrote 1 record.");
+    fed(&place, &["-"], b"1\n").done(exporting::wrote(1).as_str());
     assert_eq!(names(&copies), stays);
 }
 
@@ -1285,7 +1298,7 @@ fn a_writer_that_is_killed_ends_the_input() {
         entries.into_iter().any(has_two)
     });
     writer.child.kill().expect("it runs");
-    assert_eq!(export.end().done("Wrote 2 records."), "1\n2\n");
+    assert_eq!(export.end().done(exporting::wrote(2).as_str()), "1\n2\n");
     assert!(is_empty(&copies));
 }
 
@@ -1325,8 +1338,7 @@ fn a_terminal_is_no_input() {
         return;
     };
     let ended = export.end();
-    let said = "Nothing is piped into bigjson. For example: \
-                kubectl logs my-pod | bigjson export - --query '…'";
+    let said = terminal::NOTHING_PIPED_EXPORT.as_str();
     assert_eq!((ended.code, ended.out().trim_end()), (Some(2), said));
     assert!(is_empty(&place.data()));
 }
@@ -1375,7 +1387,8 @@ fn a_full_disk() {
             let full = fs::OpenOptions::new().write(true).open("/dev/full");
             let mut export = command(&place, &[file, "--query", query]);
             let ended = start(export.stdout(full.expect("a full disk"))).end();
-            let said = "There is not enough space for standard output";
+            let said = files::no_space(exporting::STANDARD_OUTPUT.as_str());
+            let said = said.as_str();
             assert_eq!(ended.refused(), (Some(1), said));
         }
     }
@@ -1433,14 +1446,14 @@ fn an_export_survives_its_terminal() {
         assert_eq!(ignores_hangup(&process), starts_with == nohup);
         if is_ended {
             let ended = export.stopped_by(signal);
-            let said = "Stopped. Nothing was written.";
+            let said = exporting::STOPPED_NOTHING.as_str();
             assert_eq!(ended.refused(), (Some(1), said), "{signal}");
             assert!(is_empty(&place.path("")), "{signal}");
         } else {
             export.signal(signal);
             pipe.write_all(b"2\n").expect("it goes on");
             drop(pipe);
-            assert_eq!(export.end().done("Wrote 2 records."), "");
+            assert_eq!(export.end().done(exporting::wrote(2).as_str()), "");
             assert_eq!(read(&place, "b.jsonl"), "1\n2\n");
         }
         assert!(is_empty(&copies), "{signal}");
@@ -1469,8 +1482,8 @@ fn a_signal_leaves_nothing() {
         let copies = place.folders().copies;
         wait_until("the copy", || !is_empty(&copies));
         let said = match out {
-            Some(_) => "Stopped. Nothing was written.",
-            None => "Stopped.",
+            Some(_) => exporting::STOPPED_NOTHING.as_str(),
+            None => exporting::STOPPED_UNSAID.as_str(),
         };
         assert_eq!(
             export.stopped_by(signal).refused(),
@@ -1497,7 +1510,7 @@ fn a_signal_while_it_writes() {
                 .iter()
                 .any(|name| name.ends_with(".tmp"))
         });
-        let said = "Stopped. Nothing was written.";
+        let said = exporting::STOPPED_NOTHING.as_str();
         assert_eq!(export.stopped_by("INT").refused(), (Some(1), said));
         assert_eq!(names(&place.path("")), before);
         assert_eq!(read(&place, "old.jsonl"), "old");
@@ -1524,7 +1537,11 @@ fn a_signal_ends_it_when_nobody_reads() {
             reader.read_exact(&mut [0]).expect("it writes");
             let ended = running.stopped_by("INT");
             assert_eq!(ended.code, Some(1));
-            let said = if is_shared { "" } else { "Stopped.\n" };
+            let said = if is_shared {
+                String::new()
+            } else {
+                format!("{}\n", exporting::STOPPED_UNSAID)
+            };
             assert_eq!(ended.errors, said);
         }
     }

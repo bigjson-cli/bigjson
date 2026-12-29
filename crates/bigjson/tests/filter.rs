@@ -16,7 +16,7 @@ use bigjson_core::limits::{
     TESTED_RECORD_MAX_BYTES,
 };
 use bigjson_core::profile::Profile;
-use bigjson_text::filters;
+use bigjson_text::{files, filters, terminal};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, any_size, errors_in, field_files, fields, gated, index, listed, log, logs, of,
@@ -317,10 +317,7 @@ fn a_schema_view_is_refused() {
     let error = tab.answer(id);
     assert_eq!(
         (&error["code"], &error["message"]),
-        (
-            &json!("internal"),
-            &json!("This version of bigjson cannot do this yet.")
-        )
+        (&json!("internal"), &json!(terminal::NOT_YET.as_str()))
     );
 }
 
@@ -1000,7 +997,7 @@ fn closing_a_tab_ends_its_passes() {
 
 #[test]
 fn a_fault_is_told_and_the_server_goes_on() {
-    const MESSAGE: &str = "Something went wrong while filtering";
+    let message = files::FAULT.as_str();
     let hooks = Hooks {
         pass_fault: true,
         ..Hooks::default()
@@ -1011,14 +1008,14 @@ fn a_fault_is_told_and_the_server_goes_on() {
     let error = tab.event("error");
     assert_eq!(
         error,
-        json!({ "ev": "error", "code": "internal", "message": MESSAGE, "view": view["id"] })
+        json!({ "ev": "error", "code": "internal", "message": message, "view": view["id"] })
     );
     assert_stopped_once(&mut tab, &view);
     let id = tab.send("view.window", window(&view, start(), 1, 1));
     let error = tab.answer(id);
     assert_eq!(
         (&error["code"], &error["message"]),
-        (&json!("internal"), &json!(MESSAGE))
+        (&json!("internal"), &json!(message))
     );
     let answer = tab.window(&all, start(), 1, 200);
     assert_eq!(each(&answer, "at").len(), 30);

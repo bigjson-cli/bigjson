@@ -2,6 +2,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as queries from '../src/texts/queries.ts';
 import {
   dialog,
   expect,
@@ -173,7 +174,7 @@ test('names in a preview are text', async ({ page, run }, testInfo) => {
   await box.getByRole('combobox', { name: 'Format' }).selectOption('tsv');
   await expect(preview).toContainText(`${IMAGE}\tplain\t${SCRIPT}\n${SCRIPT}\t${IMAGE}\t`);
   // In the query: its coloured copy, the completion list, an error, and the history.
-  await box.getByRole('button', { name: 'Start from the fields' }).click();
+  await box.getByRole('button', { name: queries.startFromFields }).click();
   const field = box.getByRole('combobox', { name: 'Query' });
   await expect(field).toHaveValue(/onerror/);
   await expect(box.locator('.query-copy')).toContainText(IMAGE);

@@ -3,13 +3,14 @@
 // the query, its preview, tables, and the history of queries.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
+import * as queries from '../src/texts/queries.ts';
 import { expect, filterBy, matches, openPage, saveAs, savedSessions, sessionButton, test } from './page.ts';
 import { dropFromMemory, generate } from './program.ts';
 
 const twoThousand = () => generate('events.jsonl', { records: 2_000 });
 const large = () => generate('events.jsonl', { size: '2GiB' });
 
-const START = 'Start from the fields';
+const START = queries.startFromFields;
 
 const dialog = (page: Page): Locator => page.getByRole('dialog', { name: /^Export (matching )?records$/ });
 const field = (page: Page): Locator => dialog(page).getByRole('combobox', { name: 'Query' });

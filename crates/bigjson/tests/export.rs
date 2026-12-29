@@ -14,6 +14,7 @@ use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, load, planned_expor
 use bigjson_core::limits::MIB;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
+use bigjson_text::{exporting, saving};
 use serde_json::{Value, json};
 use support::indexes::{LOGS_PER_CHUNK, gated, index, logs, pass_threads, with_logs};
 use support::server::{
@@ -225,10 +226,7 @@ fn an_existing_file_needs_a_word() {
 fn assert_open_here(tab: &mut Tab, fields: Value, name: &str) {
     let (code, message) = failure(tab, fields);
     assert_eq!(code, "write_failed");
-    assert_eq!(
-        message,
-        format!("{name} is open here. Choose another name.")
-    );
+    assert_eq!(message, saving::target_is_open(name).to_string());
 }
 
 #[test]
@@ -315,10 +313,7 @@ fn a_file_that_is_opened_meanwhile_is_not_replaced() {
     gate.open();
     let error = tab.answer(id);
     assert_eq!(error["code"], "write_failed", "{error}");
-    assert_eq!(
-        error["message"],
-        "b.jsonl is open here. Choose another name."
-    );
+    assert_eq!(error["message"], saving::target_is_open("b.jsonl").as_str());
     assert_eq!(names(&server.path("out")), ["b.jsonl"]);
     assert_eq!(
         fs::read(server.path("out/b.jsonl")).expect("a file"),
@@ -335,16 +330,21 @@ fn an_export_as_a_download() {
         (
             &view,
             "jsonl",
-            "my.data.filtered.jsonl",
+            exporting::name_filtered("jsonl", "my.data").as_str(),
             "{\"n\":8}\n{\"n\":9}\n",
         ),
         (
             &view,
             "json",
-            "my.data.filtered.json",
+            exporting::name_filtered("json", "my.data").as_str(),
             "[\n{\"n\":8},\n{\"n\":9}\n]\n",
         ),
-        (&all, "jsonl", "my.data.export.jsonl", &numbered_lines(9)),
+        (
+            &all,
+            "jsonl",
+            exporting::name_export("jsonl", "my.data").as_str(),
+            &numbered_lines(9),
+        ),
     ] {
         let fields = json!({ "view": view["id"], "format": format });
         let answer = tab.ask("export", fields);
@@ -1052,10 +1052,7 @@ fn a_target_that_was_opened_is_kept() {
             gate.open();
             let error = tab.answer(id);
             assert_eq!(error["code"], "write_failed", "{error}");
-            assert_eq!(
-                error["message"],
-                "b.jsonl is open here. Choose another name."
-            );
+            assert_eq!(error["message"], saving::target_is_open("b.jsonl").as_str());
             assert_eq!(names(&server.path("out")), ["b.jsonl"]);
             let kept = fs::read(server.path("out/b.jsonl")).expect("a file");
             assert_eq!(kept, b"1\n");
