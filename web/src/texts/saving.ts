@@ -31,6 +31,9 @@ export const ownName: Text = /* @__PURE__ */ made(`This is the file that you are
 /** error: {file} is still being written to. What is added after the save is lost if that program keeps the file open. */
 export const stillGrowing = (file: string): Text => made(`${file} is still being written to. What is added after the save is lost if that program keeps the file open.`);
 
+/** error: bigjson keeps its own files in this folder and deletes some of them. Choose another folder. */
+export const targetInOwnFolder: Text = /* @__PURE__ */ made(`bigjson keeps its own files in this folder and deletes some of them. Choose another folder.`);
+
 /** error: {file} is open here. Choose another name. */
 export const targetIsOpen = (file: string): Text => made(`${file} is open here. Choose another name.`);
 

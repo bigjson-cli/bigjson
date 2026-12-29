@@ -35,6 +35,9 @@ pub static OWN_NAME: Text = Text::fixed("This is the file that you are saving. C
 /// error: {file} is still being written to. What is added after the save is lost if that program keeps the file open.
 pub fn still_growing(file: impl Display) -> Text { Text::made(format!("{file} is still being written to. What is added after the save is lost if that program keeps the file open.")) }
 
+/// error: bigjson keeps its own files in this folder and deletes some of them. Choose another folder.
+pub static TARGET_IN_OWN_FOLDER: Text = Text::fixed("bigjson keeps its own files in this folder and deletes some of them. Choose another folder.");
+
 /// error: {file} is open here. Choose another name.
 pub fn target_is_open(file: impl Display) -> Text { Text::made(format!("{file} is open here. Choose another name.")) }
 

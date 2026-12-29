@@ -271,6 +271,12 @@ impl File {
         lock(&self.disk).told == Some((FileChange::Changed, false))
     }
 
+    /// Whether the open handle does not read the bytes any more that were opened, wherever the
+    /// file is now, as far as was noticed: then no copy of it can be written.
+    pub(super) fn has_lost_its_bytes(&self) -> bool {
+        matches!(lock(&self.disk).told, Some((_, false)))
+    }
+
     /// Whether it is another file on the disk now, or none, as far as was noticed.
     pub(super) fn is_known_lost(&self) -> bool {
         lock(&self.disk).told.is_some()

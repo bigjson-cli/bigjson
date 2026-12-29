@@ -25,11 +25,6 @@ pub type BeforeRequest = dyn Fn(&str) + Send + Sync;
 /// Called while a step is prepared, with what stops it.
 pub type Prepare = dyn Fn(&Cancel) + Send + Sync;
 
-/// Called with the name of a request, with what stops it, and with what lets the next request
-/// of its file begin. When it returns, the request is answered: with `cancelled` when it was
-/// stopped.
-pub type Stub = dyn Fn(&str, &Cancel, &dyn Fn()) + Send + Sync;
-
 /// Stands in for `bigjson_core::profile::profile`.
 pub type MakeProfile = dyn Fn(&dyn Container, &Cancel) -> Result<Profile, Error> + Send + Sync;
 
@@ -114,9 +109,6 @@ pub struct Hooks {
     /// The changes of a list are known, and nobody looks which of them rest before this gate is
     /// open.
     pub rests_gate: Option<Gate>,
-    /// In the place of a request whose handler is not written yet. It goes with the last of
-    /// them.
-    pub stub: Option<Arc<Stub>>,
     /// So many bytes the pending changes of all files may take together.
     pub pending_max: Option<u64>,
     /// Sees each step of a save.

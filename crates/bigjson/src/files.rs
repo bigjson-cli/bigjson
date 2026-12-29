@@ -415,11 +415,16 @@ impl Files {
             if let Some(added) = self.try_to_add(&path, kind, origin, cancel)? {
                 return Ok(added);
             }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled.into());
+            }
+            // A save can be giving this path a new file, on a disk that takes long.
+            thread::sleep(STEP_PAUSE);
         }
     }
 
-    /// `None`: a session was made from the open files meanwhile. This one belongs to it,
-    /// too, so it has to be opened anew.
+    /// `None`: it has to be opened anew. A session was made from the open files meanwhile, and
+    /// this one belongs to it, too. Or a save is just giving the path a new file.
     fn try_to_add(
         &self,
         path: &Path,
@@ -434,6 +439,9 @@ impl Files {
             }
             if let Some(file) = hub.file_at(path) {
                 return Ok(Some((file, false)));
+            }
+            if hub.is_taken(path) {
+                return Ok(None);
             }
             // Once for all steps: they are about one session.
             (hub.new_file_id(), hub.switches(), self.current())
@@ -508,6 +516,9 @@ impl Files {
         // Another tab can have opened it meanwhile.
         if let Some(file) = hub.file_at(path) {
             return Ok(Some((file, false)));
+        }
+        if hub.is_taken(path) {
+            return Ok(None);
         }
         hub.add_file(Arc::clone(&file))?;
         // Only a message to the watcher. Under the lock, so that it comes before
@@ -1020,10 +1031,14 @@ impl Files {
     /// Whether a path leads to a file that is open here, under whatever name. The
     /// system is asked, not the names: a hard link has a name of its own. Blocks.
     ///
-    /// An open file that is gone from its path is no such file.
+    /// An open file that is gone from its path is no such file. A path to which a save is just
+    /// giving a new file counts.
     pub(crate) fn is_open_at(&self, path: &Path) -> bool {
         // Opening a pipe would wait for the one who writes to it.
         let is_file = |path: &Path| std::fs::metadata(path).is_ok_and(|facts| facts.is_file());
+        if self.hub().is_taken(path) {
+            return true;
+        }
         is_file(path)
             && self.paths().iter().any(|open| {
                 // The system may refuse to open one that it has under this name.

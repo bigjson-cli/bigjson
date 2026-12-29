@@ -20,7 +20,7 @@
 //! pass under `steps` waits for somebody who needs nothing of him.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -49,6 +49,8 @@ pub(crate) struct Hub {
     views: HashMap<ViewId, Arc<View>>,
     /// The stages of the containers that some tab has shown.
     pub trees: Trees,
+    /// Paths to which a Save as is just giving a new file: see [`take_path`](Self::take_path).
+    taken: Vec<PathBuf>,
     last_file: u64,
     last_view: u64,
     last_tab: u64,
@@ -133,10 +135,33 @@ impl Hub {
         &self.files
     }
 
+    /// Keeps a path for the new file that a Save as is about to give this name. Until
+    /// [`give_path_back`](Self::give_path_back) nobody else opens or takes it: what was read
+    /// there before is gone by then. `false`: another file is open there, or somebody else has
+    /// the path.
+    pub(super) fn take_path(&mut self, path: &Path, by: FileId) -> bool {
+        let is_open = self.files.iter().any(|it| it.path == path && it.id != by);
+        if is_open || self.is_taken(path) {
+            return false;
+        }
+        self.taken.push(path.to_owned());
+        true
+    }
+
+    pub(super) fn is_taken(&self, path: &Path) -> bool {
+        self.taken.iter().any(|taken| taken == path)
+    }
+
+    pub(super) fn give_path_back(&mut self, path: &Path) {
+        self.taken.retain(|taken| taken != path);
+    }
+
+    /// The caller has looked whether the path is [taken](Self::is_taken).
     pub(super) fn add_file(&mut self, file: Arc<File>) -> Result<(), Failure> {
         if self.is_stopped {
             return Err(stopped());
         }
+        debug_assert!(!self.is_taken(&file.path), "a save has this path");
         self.files.push(file);
         Ok(())
     }

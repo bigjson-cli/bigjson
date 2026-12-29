@@ -572,7 +572,6 @@ fn the_requests_of_this_phase_answer() {
     for (op, fields) in [
         ("changes.export", json!({ "file": id })),
         ("bulk.preview", json!({ "view": 1, "action": action })),
-        ("save.as", json!({ "file": id, "path": "b.jsonl" })),
         // This one is of phase 4.
         ("schema.infer", json!({ "file": id, "container": [] })),
     ] {

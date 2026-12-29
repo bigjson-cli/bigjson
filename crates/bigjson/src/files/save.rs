@@ -19,10 +19,13 @@
 //! From then on the changes are in the file, whatever happens. So nothing that goes wrong is a
 //! failure of the save, and the old state never comes back with its changes. When the new file
 //! cannot be taken in, it is read from its path; when that fails, too, it is closed.
+//!
+//! Save as goes the same way with another [`Goal`]: see [`save_as`](super::save_as).
 
 use std::cell::Cell;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLockReadGuard};
 use std::time::{Duration, Instant};
@@ -32,7 +35,7 @@ use bigjson_core::error::Error;
 use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
 use bigjson_core::overlay::changes::Overlay;
 use bigjson_core::save::{
-    LastLook, NewContent, SaveHow, SaveStep, SaveWatch, Unwatched, Written, save,
+    LastLook, NewContent, SaveHow, SaveStep, SaveWatch, Unwatched, Written, save, save_as,
 };
 use bigjson_core::source::SourceFile;
 use bigjson_text::saving as texts;
@@ -40,6 +43,7 @@ use bigjson_text::saving as texts;
 use super::hub::Gone;
 use super::pending::{NoStep, PendingNow, Saving, saving};
 use super::restore::{Moved, no_handles};
+use super::save_as::{Taken, Target, kind_to_name};
 use super::{File, FileHandle, Files, ReadAgain, Reading, lock, not_open, threads};
 use crate::browse::shown_path;
 use crate::failure::Failure;
@@ -108,6 +112,15 @@ struct Told {
     end: Cell<bool>,
 }
 
+/// Where a save writes to.
+pub(super) enum Goal {
+    /// `force`: also when the file has grown since it was opened.
+    InPlace {
+        force: bool,
+    },
+    As(Target),
+}
+
 /// Held from the last moment of a save until the new file is in the hub.
 struct Held<'a> {
     _step: RwLockReadGuard<'a, ()>,
@@ -124,6 +137,8 @@ struct Named<'a> {
     written: Option<Written>,
     places: Places,
     handle: Option<FileHandle>,
+    /// Its new path, when it has another one.
+    taken: Option<Taken<'a>>,
 }
 
 /// Tells who watches a save, and knows whether the file has its name.
@@ -229,9 +244,21 @@ impl Files {
         answer: impl FnOnce(Result<&Saved, &Failure>),
         cancel: &Cancel,
     ) {
+        self.save_to(id, &Goal::InPlace { force }, noted, answer, cancel);
+    }
+
+    /// [`save_file`](Self::save_file) with any goal.
+    pub(super) fn save_to(
+        &self,
+        id: FileId,
+        goal: &Goal,
+        noted: impl FnOnce(),
+        answer: impl FnOnce(Result<&Saved, &Failure>),
+        cancel: &Cancel,
+    ) {
         let told = Told::default();
         let mut answer = Some(answer);
-        let work = || self.save_noted(id, force, noted, &told, &mut answer, cancel);
+        let work = || self.save_noted(id, goal, noted, &told, &mut answer, cancel);
         let ended = catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(internal()));
         if let Err(failure) = ended {
             tracing::debug!("A file was not saved: {:?}", failure.code);
@@ -258,7 +285,7 @@ impl Files {
     fn save_noted(
         &self,
         id: FileId,
-        force: bool,
+        goal: &Goal,
         noted: impl FnOnce(),
         told: &Told,
         answer: &mut Option<impl FnOnce(Result<&Saved, &Failure>)>,
@@ -272,10 +299,11 @@ impl Files {
                 continue;
             }
             noted();
-            if now.count == 0 {
+            // Under another name the user wants a copy.
+            if now.count == 0 && matches!(goal, Goal::InPlace { .. }) {
                 return self.save_nothing(&file, saving, told, answer);
             }
-            let named = self.write(&file, &now, force, told, cancel);
+            let named = self.write(&file, &now, goal, told, cancel);
             // Not as long as `write` runs: the reason is told when the next save can begin.
             let (named, held) = named?;
             return self.take_saved_in(named, held, saving, told, answer);
@@ -365,11 +393,14 @@ impl Files {
         &'a self,
         file: &'a Arc<File>,
         now: &PendingNow,
-        force: bool,
+        goal: &Goal,
         told: &Told,
         cancel: &Cancel,
     ) -> Result<(Named<'a>, Held<'a>), Failure> {
-        self.may_be_saved(file, force)?;
+        match goal {
+            Goal::InPlace { force } => self.may_be_saved(file, *force)?,
+            Goal::As(target) => self.may_be_saved_as(file, &target.path)?,
+        }
         let handles = self.hooks().handles.as_ref();
         let handle = handles.map(|handles| handles.take().ok_or_else(no_handles));
         let handle = handle.transpose()?;
@@ -395,15 +426,20 @@ impl Files {
 
         let places = Mutex::new(Places::default());
         let mut held = None;
+        let mut taken = None;
         let mut refusal = None;
         let mut last_moment = || {
             let step = self.in_one_step();
             let steps = file.steps_of_save();
             // Whether somebody has stopped it, the writer asks itself after this.
-            let refused = if self.is_open_state(file) {
-                self.no_place_to_save(file)
-            } else {
-                Some(not_open(super::NotOpen::File))
+            let refused = match goal {
+                _ if !self.is_open_state(file) => Some(not_open(super::NotOpen::File)),
+                Goal::InPlace { .. } => self.no_place_to_save(file),
+                Goal::As(target) => {
+                    let looked = self.may_take(file, &target.path);
+                    let took = looked.and_then(|()| self.take(&target.path, file));
+                    took.map(|it| taken = Some(it)).err()
+                }
             };
             if refused.is_some() {
                 refusal = refused;
@@ -428,7 +464,9 @@ impl Files {
                 places: &places,
             }),
             size,
-            may_grow: force && file.lines.is_some() && !overlay.needs_last_record(),
+            may_grow: matches!(goal, Goal::InPlace { force: true })
+                && file.lines.is_some()
+                && !overlay.needs_last_record(),
             wanted: &[],
         };
         let how = SaveHow {
@@ -437,7 +475,14 @@ impl Files {
             watch: &watch,
             cancel,
         };
-        let ended = catch_unwind(AssertUnwindSafe(|| save(&file.path, new, how)));
+        let ended = catch_unwind(AssertUnwindSafe(|| match goal {
+            Goal::InPlace { .. } => save(&file.path, new, how),
+            Goal::As(Target { path, overwrite }) => {
+                // The path of the file itself is a target only when nothing is there.
+                let overwrite = *overwrite && *path != file.path;
+                save_as(path, overwrite, new, how)
+            }
+        }));
         let written = match ended {
             Ok(Ok(written)) => Ok(Some(written)),
             Ok(Err(error)) => Err(refusal.unwrap_or_else(|| error.into())),
@@ -457,6 +502,7 @@ impl Files {
                     written,
                     places,
                     handle,
+                    taken,
                 },
                 held,
             )),
@@ -464,7 +510,7 @@ impl Files {
             (Ok(_), None) => Err(internal()),
             (Err(failure), held) => {
                 drop(held);
-                Err(self.why_not_saved(file, force, grown, failure))
+                Err(self.why_not_saved(file, goal, grown, failure))
             }
         }
     }
@@ -474,15 +520,21 @@ impl Files {
     fn why_not_saved(
         &self,
         file: &Arc<File>,
-        force: bool,
+        goal: &Goal,
         grown: u64,
         failure: Failure,
     ) -> Failure {
         match failure.code {
             ErrorCode::Changed => {
                 self.look_now(file);
-                if let Err(failure) = self.has_not_changed(file, force) {
-                    return failure;
+                match goal {
+                    Goal::InPlace { force } => {
+                        if let Err(failure) = self.has_not_changed(file, *force) {
+                            return failure;
+                        }
+                    }
+                    Goal::As(_) if file.has_lost_its_bytes() => return failure,
+                    Goal::As(_) => {}
                 }
                 // Something in it is not as it was when the changes were made, and neither its
                 // size nor its time tells it. With growth it can also be that the writer took
@@ -502,22 +554,25 @@ impl Files {
     /// are told. The only error is that it was closed meanwhile.
     fn take_saved_in(
         &self,
-        named: Named<'_>,
+        mut named: Named<'_>,
         held: Held<'_>,
         saving: Saving<'_>,
         told: &Told,
         answer: &mut Option<impl FnOnce(Result<&Saved, &Failure>)>,
     ) -> Result<(), Failure> {
         let old = named.old;
+        // Nobody else opens the new path until the new file is in the hub.
+        let taken = named.taken.take();
+        let to = taken.as_ref().map(|taken| &*taken.path);
         let saving = Cell::new(Some(saving));
-        let work = || self.try_to_take_saved_in(named, held, &saving, told, answer);
+        let work = || self.try_to_take_saved_in((named, to), held, &saving, told, answer);
         match catch_unwind(AssertUnwindSafe(work)) {
             Ok(ended) => ended,
             // A fault of ours. The changes are in the file, so this must not end as a save that
             // has failed.
             Err(_) if told.end.get() => Ok(()),
             Err(_) if self.is_open_state(old) => {
-                self.close_saved(old, internal(), &saving, told, answer)
+                self.close_saved((old, to), internal(), &saving, told, answer)
             }
             Err(_) => {
                 let hub = self.hub();
@@ -534,7 +589,7 @@ impl Files {
 
     fn try_to_take_saved_in(
         &self,
-        named: Named<'_>,
+        (named, to): (Named<'_>, Option<&Path>),
         held: Held<'_>,
         saving: &Cell<Option<Saving<'_>>>,
         told: &Told,
@@ -547,10 +602,15 @@ impl Files {
             written,
             places,
             handle,
+            ..
         } = named;
-        let late = Late::of(old, &source, written.as_ref(), self.hooks().clock.clone());
+        let clock = self.hooks().clock.clone();
+        // Under another name nothing is lost: what comes late is in the old file.
+        let late = to
+            .is_none()
+            .then(|| Late::of(old, &source, written.as_ref(), clock));
         let mut moves = Moves::new(old, &overlay, places);
-        let made = written.map(|written| self.file_of_written(old, written, handle));
+        let made = written.map(|written| self.file_of_written((old, to), written, handle));
         let made = made.unwrap_or_else(|| Err(internal()));
         let mut held = Some(held);
         let mut read = match made {
@@ -560,9 +620,11 @@ impl Files {
                 // This looks for the session itself. No step, close or reload can come: the
                 // save still runs.
                 held = None;
-                match self.read_saved(old) {
+                match self.read_saved(old, to) {
                     Ok(read) => read,
-                    Err(failure) => return self.close_saved(old, failure, saving, told, answer),
+                    Err(failure) => {
+                        return self.close_saved((old, to), failure, saving, told, answer);
+                    }
                 }
             }
         };
@@ -574,41 +636,67 @@ impl Files {
             let mut swap = |hub: &super::Hub, saved: &Saved| {
                 self.tell_saved(hub, saved, told, answer);
             };
+            let session = read.session.clone();
+            // Until the state has the lists where they are now, too.
+            let turn = session.as_ref().map(|it| it.trees_turn());
             let ended = self.put_in_place(&mut moves, &read, saving, &mut swap)?;
             let Some(gone) = ended else {
                 // A session was made from the open files while this one was read.
+                drop(turn);
                 drop(now);
-                read = match self.read_saved(old) {
+                read = match self.read_saved(old, to) {
                     Ok(read) => read,
-                    Err(failure) => return self.close_saved(old, failure, saving, told, answer),
+                    Err(failure) => {
+                        return self.close_saved((old, to), failure, saving, told, answer);
+                    }
                 };
                 continue;
             };
             // Of those that nobody has looked for, nobody knows where they are.
             read.moved = Moved::to(moves.into_lists());
-            Self::remember_again(&read, None);
+            if to.is_some() {
+                self.remember_new(old, &read);
+            } else {
+                Self::remember_again(&read, None);
+            }
             if let Some(current) = &read.session {
                 Self::take_wanted(current, &read.file);
             }
+            drop(turn);
+            if to.is_some() {
+                self.tell_missing(&self.hub());
+            }
             drop(now);
+            let is_cut_off = to.is_some() && self.leave_old_path(old, &source);
             self.let_go_of_saved(gone);
             self.start_again(&read.file);
-            self.look_for_what_is_late(late);
+            self.look_for_what_is_late(late.flatten());
+            if is_cut_off {
+                self.tell_late(read.file.id);
+            }
             return Ok(());
         }
-        self.close_saved(old, internal(), saving, told, answer)
+        self.close_saved((old, to), internal(), saving, told, answer)
     }
 
     /// The new state of a file that the writer has left open. Blocks.
     fn file_of_written(
         &self,
-        old: &Arc<File>,
+        (old, to): (&Arc<File>, Option<&Path>),
         written: Written,
         handle: Option<FileHandle>,
     ) -> Result<ReadAgain, Failure> {
         let session = self.current();
         let make = || {
             self.saved_fault()?;
+            if let Some(path) = to {
+                let kind = kind_to_name(&written.source, path, old);
+                let reading = Reading {
+                    handle,
+                    ..Self::reading_of_new(old, path, kind, session.as_ref())
+                };
+                return self.file_of(reading, written.source, written.lines, &Cancel::new());
+            }
             let reading = Reading {
                 id: old.id,
                 path: &old.path,
@@ -635,10 +723,13 @@ impl Files {
     }
 
     /// The same by its path, as a reload does it. Blocks.
-    fn read_saved(&self, old: &Arc<File>) -> Result<ReadAgain, Failure> {
+    fn read_saved(&self, old: &Arc<File>, to: Option<&Path>) -> Result<ReadAgain, Failure> {
         let read = || {
             self.saved_fault()?;
-            self.read_again(old.id, None, &Cancel::new())
+            match to {
+                Some(path) => self.read_new(old, path),
+                None => self.read_again(old.id, None, &Cancel::new()),
+            }
         };
         catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| Err(internal()))
     }
@@ -655,8 +746,9 @@ impl Files {
     }
 
     /// The new state takes the place of the old one in the hub, and `tell` tells it, in one
-    /// step. The caller holds [`Held`], and calls [`Files::let_go_of_saved`] with what this
-    /// gives. `None`: another session is open than the one for which the file was read.
+    /// step. The caller holds [`Held`] and the turn for the trees of the session, and calls
+    /// [`Files::let_go_of_saved`] with what this gives. `None`: another session is open than the
+    /// one for which the file was read.
     ///
     /// # Errors
     ///
@@ -673,8 +765,6 @@ impl Files {
             return Ok(None);
         }
         let session = read.session.as_ref();
-        // Until the state has the lists where they are now, too.
-        let _turn = session.map(|it| it.trees_turn());
         let known = session.map(|it| it.trees_of(&shown_path(&old.path)));
         let known = known.unwrap_or_default();
         for list in lists_of(session, old)
@@ -712,6 +802,9 @@ impl Files {
         hub.trees.follow(file.id, |list| moves.list(list));
         hub.trees.is_all_known(file.id);
         self.forget_copies_of_others(&hub);
+        if file.path != old.path {
+            self.shared.watcher.watch(&file.path);
+        }
         let saved = Saved {
             file: Arc::clone(file),
             anchors,
@@ -729,7 +822,7 @@ impl Files {
     /// not come back, because its changes are in the file already.
     fn close_saved(
         &self,
-        old: &Arc<File>,
+        (old, to): (&Arc<File>, Option<&Path>),
         why: Failure,
         saving: &Cell<Option<Saving<'_>>>,
         told: &Told,
@@ -738,6 +831,10 @@ impl Files {
         tracing::warn!("A saved file is closed: {why}");
         // It stays in the session, from where it can be opened again.
         let known = self.current().zip(old.key()).and_then(|(current, key)| {
+            if let Some(path) = to {
+                let new = self.miss_new(&current, old, path)?;
+                return Some((current, new));
+            }
             let files = current.locked().state().files;
             let known = files.into_iter().find(|file| file.key == key)?;
             Some((current, known))

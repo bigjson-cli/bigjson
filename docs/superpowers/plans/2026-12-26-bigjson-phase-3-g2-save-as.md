@@ -13,10 +13,10 @@
 | Copy | Sentence |
 |---|---|
 | Piped data that still arrives | `This is a copy of piped data that is still arriving. Use Save as.` |
-| Piped data in no session | `This is a copy of piped data, and bigjson deletes it when it ends. Use Save as.` |
-| A dropped file in no session | `This is a copy of a dropped file, and bigjson deletes it after 7 days. Use Save as.` |
-| A dropped file in a session | `This is a copy of a dropped file, and closing the file deletes it. Use Save as.` |
-| A file of which the session has a copy of its own | `The session has a copy of its own, and bigjson deletes this one. Use Save as.` |
+| Piped data in no session | `This is a copy of piped data, and it is deleted when bigjson ends. Use Save as.` |
+| A dropped file in no session | `This is a copy of a dropped file, and it is deleted after 7 days. Use Save as.` |
+| A dropped file in a session | `This is a copy of a dropped file, and it is deleted when you close the file. Use Save as.` |
+| A file of which the session has a copy of its own | `This copy will be deleted, because the session has a copy of its own. Use Save as.` |
 | A file in another folder of bigjson, such as the copy of a session that is not open | `This file is in a folder of bigjson. Use Save as.` |
 
 ## Further decisions

@@ -62,3 +62,9 @@ kind = "error"
 code = "cannot_replace"
 where = "Save on Windows, until somebody has run its tests there"
 text = "Saving in place was never tried on Windows. Use Save as."
+
+[target_in_own_folder]
+kind = "error"
+code = "write_failed"
+where = "Save as into a folder where bigjson keeps its own files"
+text = "bigjson keeps its own files in this folder and deletes some of them. Choose another folder."
