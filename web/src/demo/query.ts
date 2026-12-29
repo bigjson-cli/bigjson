@@ -1139,7 +1139,9 @@ function joins(tokens: readonly Lexeme[], at: number): boolean {
     return previous.type === 'field' || isPunct(previous, ']') || previous.value === RECORD;
   }
   const isMinus = (token: Lexeme) => token.type === 'op' && token.value === '-';
-  if (isPunct(current, ']')) return /^[[*]$/.test(String(previous.value)) || previous.type === 'number';
+  if (isPunct(current, ']')) {
+    return isPunct(previous, '[') || isPunct(previous, '*') || previous.type === 'number';
+  }
   if (isPunct(current, '*') || isMinus(current)) return isPunct(previous, '[');
   if (current.type !== 'number') return previous.type === 'dot';
   return isPunct(previous, '[') || (isMinus(previous) && joins(tokens, at - 1));
