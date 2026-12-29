@@ -376,7 +376,7 @@ async function questions() {
   const live = await open(first);
   await live.locator('#files .file').filter({ hasText: 'stdin' }).waitFor();
   await pick(live, 'march import');
-  await dialog(live, 'Standard input is open').waitFor();
+  await dialog(live, 'Switch anyway?').waitFor();
   await take(live, 'ask-input');
   await finish(live, first);
 
@@ -394,7 +394,7 @@ async function questions() {
   program.input.end();
   await page.locator('#files .file').filter({ hasText: 'stdin' }).filter({ hasText: '4 records' }).waitFor();
   await pick(page, 'march import');
-  await dialog(page, 'Standard input is open').getByText('It cannot be opened again.').waitFor();
+  await dialog(page, 'Switch anyway?').getByText('What was piped in is in no session.').waitFor();
   await take(page, 'ask-piped');
   await finish(page, program);
 
@@ -428,7 +428,7 @@ async function questions() {
       }),
   );
   await pick(tab, 'march import');
-  await dialog(tab, 'An export is running').waitFor();
+  await dialog(tab, 'Switch anyway?').waitFor();
   await take(tab, 'ask-export');
   await finish(tab, second);
 }
