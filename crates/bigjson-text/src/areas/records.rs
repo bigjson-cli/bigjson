@@ -59,6 +59,9 @@ pub static ONLY_CONTAINER: Text = Text::fixed("Only an array or an object can be
 /// error: This part of the file is gone.
 pub static PART_GONE: Text = Text::fixed("This part of the file is gone.");
 
+/// part: reading…
+pub static READING: Text = Text::fixed("reading…");
+
 /// status: reading the file…
 pub static READING_FILE: Text = Text::fixed("reading the file…");
 
@@ -83,8 +86,14 @@ pub fn searching_checked(count: u64) -> Text { let count = format::number(count)
 /// action: Show more
 pub static SHOW_MORE: Text = Text::fixed("Show more");
 
+/// error: Syntax error at byte {offset:number}: {reason}
+pub fn syntax_error(offset: u64, reason: impl Display) -> Text { let offset = format::number(offset); Text::made(format!("Syntax error at byte {offset}: {reason}")) }
+
 /// action: Unfold fully
 pub static UNFOLD_FULLY: Text = Text::fixed("Unfold fully");
 
 /// label: record
 pub static UNNUMBERED: Text = Text::fixed("record");
+
+/// action: Zoom in to see all
+pub static ZOOM_TO_SEE_ALL: Text = Text::fixed("Zoom in to see all");

@@ -55,6 +55,9 @@ export const onlyContainer: Text = /* @__PURE__ */ made(`Only an array or an obj
 /** error: This part of the file is gone. */
 export const partGone: Text = /* @__PURE__ */ made(`This part of the file is gone.`);
 
+/** part: reading… */
+export const reading: Text = /* @__PURE__ */ made(`reading…`);
+
 /** status: reading the file… */
 export const readingFile: Text = /* @__PURE__ */ made(`reading the file…`);
 
@@ -79,8 +82,14 @@ export const searchingChecked = (count: number): Text => made(`searching… ${fo
 /** action: Show more */
 export const showMore: Text = /* @__PURE__ */ made(`Show more`);
 
+/** error: Syntax error at byte {offset:number}: {reason} */
+export const syntaxError = (offset: number, reason: string): Text => made(`Syntax error at byte ${formatCount(offset)}: ${reason}`);
+
 /** action: Unfold fully */
 export const unfoldFully: Text = /* @__PURE__ */ made(`Unfold fully`);
 
 /** label: record */
 export const unnumbered: Text = /* @__PURE__ */ made(`record`);
+
+/** action: Zoom in to see all */
+export const zoomToSeeAll: Text = /* @__PURE__ */ made(`Zoom in to see all`);

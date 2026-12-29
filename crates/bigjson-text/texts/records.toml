@@ -130,3 +130,20 @@ text = "{count:key}"
 kind = "part"
 where = "after a list or an object, with its bytes"
 text = "{count:text} · {size:bytes}"
+
+# The lines of the records, `lines.ts`.
+
+[syntax_error]
+kind = "error"
+where = "below the last record of a document that is broken"
+text = "Syntax error at byte {offset:number}: {reason}"
+
+[reading]
+kind = "part"
+where = "a line while a part of a record is read"
+text = "reading…"
+
+[zoom_to_see_all]
+kind = "action"
+where = "the last line of a value that is too large to be shown whole"
+text = "Zoom in to see all"
