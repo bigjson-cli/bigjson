@@ -60,6 +60,7 @@ export const notIndexed = (indexes: ContainerIndexes, fields: readonly string[])
 const TOKEN = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[\p{L}\p{N}_$]+|\S/gu;
 const PATTERN = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])*\/[a-z]*/y;
 /** After these words, in any case, no operand has ended. */
+// not a text: words of the filter language
 const KEYWORDS = new Set('and or not in is contains icontains startswith endswith matches'.split(' '));
 
 /** A filter without its texts and patterns. A name in quotes stays. */
@@ -123,7 +124,7 @@ function when(time: number): Text {
   const clock = `${two(date.getHours())}:${two(date.getMinutes())}`;
   if (name === day(new Date())) return texts.todayAt(clock);
   if (name === day(yesterday)) return texts.yesterdayAt(clock);
-  return data(`${name}, ${clock}`);
+  return data(`${name}, ${clock}`); // not a text: a date and a time
 }
 
 /** The second line of an index. `share` counts while it is being built. */

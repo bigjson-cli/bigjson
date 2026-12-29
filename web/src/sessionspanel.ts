@@ -270,7 +270,7 @@ function openForm(session: Session, { title, body, primary, destructive, send, e
 }
 
 /** `Name`, with what is wrong with it told at once. */
-function nameField(value: Text = data('')) {
+function nameField(value?: Text) {
   const input = h('input.text-input', {
     type: 'text',
     value,
@@ -382,7 +382,7 @@ function openNewSession(session: Session): void {
     input.value = value;
     return { input, label: h('label.choice', {}, input, text) };
   };
-  const kept = radio('current', data(''), true);
+  const kept = radio('current', texts.keepFiles(session.files.length), true);
   const empty = radio('none', texts.startEmpty, false);
   const choices = h('div.choices', {}, kept.label, empty.label);
   const question = h('p', { role: 'status', hidden: true }, texts.pipeQuestion);

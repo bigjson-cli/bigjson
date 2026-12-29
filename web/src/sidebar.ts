@@ -365,6 +365,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     // the last one.
     const own = active && lost === null ? rows.get(active)?.item : found && rows.get(found)?.item;
     const next = own && listed.includes(own) ? own : (listed[focused] ?? listed.at(-1));
+    // not a text: a selector
     (next?.querySelector<HTMLElement>('.open, .missing-open') ?? search).focus();
   }
 
@@ -417,7 +418,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
           ? statusBar.indexingPercent(share)
           : (building ?? texts.recordsAndSize(shortCount(found), info.size));
       // A kind of file is its name; the dot only parts it from the state.
-      say(row.info, data(`${info.kind.toUpperCase()} · ${state}`));
+      say(row.info, data(`${info.kind.toUpperCase()} · ${state}`)); // not a text: the name of a kind of file
     }
   }
 
@@ -459,7 +460,7 @@ function mountFields(session: Session): void {
     if (profile?.partly && !isObject) list.append(h('li.side-note', {}, texts.partly));
   }
 
-  function row(name: Text, badge: Text, share: Text, onclick: () => void): HTMLButtonElement {
+  function row(name: Text, badge: Text, share: Text | null, onclick: () => void): HTMLButtonElement {
     return h(
       'button.field',
       { type: 'button', onclick },
@@ -471,7 +472,7 @@ function mountFields(session: Session): void {
 
   function memberRow(member: Member, index: number): HTMLLIElement {
     const jump = () => session.goTo({ number: index + 1 });
-    return h('li', {}, row(data(member.key), BADGES[member.type], data(''), jump));
+    return h('li', {}, row(data(member.key), BADGES[member.type], null, jump));
   }
 
   function fieldRow(field: Field): HTMLLIElement {
@@ -480,7 +481,9 @@ function mountFields(session: Session): void {
     const exact = session.place?.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
-    const button = row(data(field.path), badge, data(share), () => insertPath(field.path));
+    const button = row(data(field.path), badge, share === '' ? null : data(share), () =>
+      insertPath(field.path),
+    );
     card.follow(button, field);
     return h('li', {}, button);
   }
@@ -608,7 +611,7 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
     h('div.fact', {}, h('span', {}, label), h('span.mono', {}, value));
   const section = (title: Text, parts: HTMLElement[]) =>
     parts.length > 0 ? [h('section', {}, h('h3', {}, title), ...parts)] : [];
-  const example = (text: string, of: Text) =>
+  const example = (text: string, of: Text | null) =>
     h(
       'button.example',
       {
@@ -640,14 +643,15 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
     const strings = field.types.find(({ type }) => type === 'string')?.share ?? 0;
     const sign = exact ? '' : '≈';
     const like = strings < 1 ? texts.stringsLookLike : texts.lookLike;
-    facts.push(h('p.form-note', {}, like(format.name, data(`${sign}${formatPercent(format.share)}`))));
+    const part = data(`${sign}${formatPercent(format.share)}`); // not a text: a sign and a number
+    facts.push(h('p.form-note', {}, like(format.name, part)));
   }
   const values = field.top
     .slice(0, CARD_VALUES)
     .map(({ value, share: of }) => example(`${field.path} == ${value}`, share(of)));
   const write = profile ? shareWriter(profile, totalOf(place)) : null;
   const conditions = conditionsOf(field, profile?.suggestions ?? []).map((each) =>
-    typeof each === 'string' ? example(each, data('')) : example(each.text, data(write?.(each) ?? '')),
+    typeof each === 'string' ? example(each, null) : example(each.text, data(write?.(each) ?? '')),
   );
   return [
     h('h2.mono', {}, data(field.path)),
