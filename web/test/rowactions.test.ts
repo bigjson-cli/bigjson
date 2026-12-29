@@ -17,8 +17,12 @@ import type { Change, ValuePath } from '../src/protocol/index.ts';
 import type { RecordEditor } from '../src/recordeditor.ts';
 import { isFilled } from '../src/rowactions.ts';
 import { Session } from '../src/session.ts';
+import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
+import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
+import * as suggestions from '../src/texts/suggestions.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
@@ -78,7 +82,7 @@ async function withRow(kind: LineKind = 'compact', options: { lines?: boolean; f
   };
   const group = () => document.querySelector('.row-actions:not([hidden])') as HTMLElement | null;
   const menu = () => {
-    button('More', group() as HTMLElement).click();
+    button(common.more, group() as HTMLElement).click();
     return [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
   };
   const entry = (label: string) =>
@@ -91,13 +95,13 @@ it('copy value, path and record', async () => {
   const copyValue = vi.spyOn(session, 'copyValue').mockResolvedValue();
   const copyText = vi.spyOn(session, 'copyText').mockResolvedValue();
   pick(['user', 'email']);
-  button('Copy value', group() as HTMLElement).click();
+  button(records.copyValue, group() as HTMLElement).click();
   expect(copyValue).toHaveBeenLastCalledWith(id, ['user', 'email'], 'value');
-  const path = entry('Copy path');
+  const path = entry(records.copyPath);
   expect(path.querySelector('.hint')?.textContent).toBe('user.email');
   path.click();
   expect(copyText).toHaveBeenCalledExactlyOnceWith('user.email');
-  entry('Copy record as JSON').click();
+  entry(records.copyRecord).click();
   expect(copyValue).toHaveBeenLastCalledWith(id, [], 'json');
   expect(copyValue).toHaveBeenCalledTimes(2);
 });
@@ -105,7 +109,7 @@ it('copy value, path and record', async () => {
 it('the whole record has no path', async () => {
   const { hover, entry } = await withRow();
   hover();
-  expect(entry('Copy path').disabled).toBe(true);
+  expect(entry(records.copyPath).disabled).toBe(true);
 });
 
 it('no rows, no actions', async () => {
@@ -121,7 +125,7 @@ it('a click on an action of the row picks nothing', async () => {
   pick(['n']);
   hover(fold);
   fold.click();
-  button('Copy value', group() as HTMLElement).click();
+  button(records.copyValue, group() as HTMLElement).click();
   expect(copyValue).toHaveBeenLastCalledWith(id, ['n'], 'value');
 });
 
@@ -131,8 +135,8 @@ it('zoom in', async () => {
   const offers = (path: ValuePath) => {
     pick(path);
     const items = menu();
-    const found = items.find((item) => item.textContent === 'Zoom in');
-    button('More').click(); // closes the menu
+    const found = items.find((item) => item.textContent === suggestions.zoomIn);
+    button(common.more).click(); // closes the menu
     return found;
   };
   const list = offers(['list']);
@@ -150,10 +154,10 @@ it('a list to zoom into is not copied', async () => {
   const { session, hover, group, entry } = await withRow('lazy');
   const copyValue = vi.spyOn(session, 'copyValue').mockResolvedValue();
   hover();
-  button('Copy value', group() as HTMLElement).click();
+  button(records.copyValue, group() as HTMLElement).click();
   expect(copyValue).not.toHaveBeenCalled();
-  expect(session.notice).toBe('Zoom in to copy from this list');
-  expect(entry('Copy record as JSON').disabled).toBe(true);
+  expect(session.notice).toBe(records.zoomToCopy);
+  expect(entry(records.copyRecord).disabled).toBe(true);
 });
 
 it('lines that are no values have no actions', async () => {
@@ -208,7 +212,7 @@ it('a press on an action does not reach the keys of the records', async () => {
   const keys = vi.fn();
   $('viewport').addEventListener('keydown', keys);
   hover();
-  const copy = button('Copy value', group() as HTMLElement);
+  const copy = button(records.copyValue, group() as HTMLElement);
   for (const key of [' ', 'Enter']) press(key, copy);
   expect(keys).not.toHaveBeenCalled();
   press('ArrowDown', copy);
@@ -220,9 +224,9 @@ it('in an object the path starts with the name of the member', async () => {
   const { session, hover, pick, entry } = await withRow('compact', { file });
   const copyText = vi.spyOn(session, 'copyText').mockResolvedValue();
   hover();
-  expect(entry('Copy path').querySelector('.hint')?.textContent).toBe('meta');
+  expect(entry(records.copyPath).querySelector('.hint')?.textContent).toBe('meta');
   pick(['user', 'email']);
-  entry('Copy path').click();
+  entry(records.copyPath).click();
   expect(copyText).toHaveBeenCalledExactlyOnceWith('meta.user.email');
 });
 
@@ -285,9 +289,9 @@ async function withRecords(file: SampleFile, options: DemoOptions = {}) {
   /** The conditions that are offered for what was picked. */
   const offered = async (row: number, path?: ValuePath) => {
     await pick(row, path);
-    button('Filter by this').click();
+    button(records.filterByThis).click();
     const texts = items().map(({ textContent }) => textContent);
-    button('Filter by this').click(); // closes it
+    button(records.filterByThis).click(); // closes it
     expect(items()).toEqual([]);
     return texts;
   };
@@ -325,7 +329,7 @@ it('the actions stand as in the preview', async () => {
   hover();
   const shown = [...(group()?.children ?? [])].filter((action) => !(action as HTMLElement).hidden);
   const names = shown.map((action) => action.getAttribute('aria-label'));
-  expect(names).toEqual(['Filter by this', 'Copy value', 'Edit', 'More']);
+  expect(names).toEqual([records.filterByThis, records.copyValue, editing.edit, common.more]);
 });
 
 it('filter by a broken line', async () => {
@@ -337,9 +341,9 @@ it('a click uses a condition, Shift adds it', async () => {
   const { session, pick, items } = await withRecords(fileOf(['{"n":1,"s":"a"}', '{"n":1,"s":"b"}']));
   const use = async (path: ValuePath, text: string, shiftKey: boolean) => {
     await pick(0, path);
-    button('Filter by this').click();
+    button(records.filterByThis).click();
     const title = document.querySelector('.popover .menu-title');
-    expect(title?.textContent).toBe('Click to use, Shift-click to add with "and"');
+    expect(title?.textContent).toBe(filterBar.clickToUse);
     const item = items().find(({ textContent }) => textContent === text);
     item?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey }));
     await until(() => session.place?.count?.done === true && !session.place.isDraft, 'the filter');
@@ -356,7 +360,7 @@ it('a click uses a condition, Shift adds it', async () => {
 it('the arrow keys walk the conditions', async () => {
   const { pick, items } = await withRecords(fileOf(['{"n":1}']));
   await pick(0, ['n']);
-  button('Filter by this').click();
+  button(records.filterByThis).click();
   expect(document.activeElement).toBe(items()[0]);
   press('ArrowDown');
   expect(document.activeElement).toBe(items()[1]);
@@ -449,9 +453,9 @@ it('show in context flashes', async () => {
     await pick(5);
     const line = session.view.lineAt(rows()[5] as Element) as LineRef;
     const place = y(line);
-    button('More', $('viewport')).click();
-    const entry = items().find((item) => item.textContent.startsWith('Show in context'));
-    expect(entry?.querySelector('.hint')?.textContent).toBe('clears the filter');
+    button(common.more, $('viewport')).click();
+    const entry = items().find((item) => item.textContent.startsWith(records.showInContext));
+    expect(entry?.querySelector('.hint')?.textContent).toBe(records.clearsFilter);
     vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
     entry?.click();
     await vi.advanceTimersByTimeAsync(100);
@@ -486,7 +490,7 @@ it('the menu unfolds all levels, and not a line inside', async () => {
   const { rows, pick, items } = await withRecords(fileOf(['{"a":{"b":{"c":1}}}', '5']));
   const open = async (row: number) => {
     await pick(row);
-    button('More', $('viewport')).click();
+    button(common.more, $('viewport')).click();
     return items().find(({ textContent }) => textContent === records.unfoldFully);
   };
   expect(await open(1)).toBeUndefined();
@@ -502,8 +506,10 @@ it('the menu unfolds all levels, and not a line inside', async () => {
 it('show in context needs a filter', async () => {
   const { pick, items } = await withRecords(numbered(5));
   await pick(0);
-  button('More', $('viewport')).click();
-  expect(items().map(({ textContent }) => textContent)).not.toContain('Show in contextclears the filter');
+  button(common.more, $('viewport')).click();
+  expect(items().map(({ textContent }) => textContent)).not.toContain(
+    `${records.showInContext}${records.clearsFilter}`,
+  );
 });
 
 it('a picked list behind the cut can be zoomed', async () => {
@@ -521,8 +527,8 @@ it('a picked list behind the cut can be zoomed', async () => {
     session.toggleLook('wrap'); // or the list would not be on the line
     await settle();
     await pick(0, ['list']);
-    button('More', $('viewport')).click();
-    const entry = items().find(({ textContent }) => textContent === 'Zoom in');
+    button(common.more, $('viewport')).click();
+    const entry = items().find(({ textContent }) => textContent === suggestions.zoomIn);
     expect(entry).toBeDefined();
     entry?.click();
     await until(() => session.place?.path.length === 2 && Boolean(session.place.windows), 'the list');
@@ -539,18 +545,18 @@ it('show in context shows the stage above when the bar is empty', async () => {
   const { session, rows, pick, items } = await withRecords(numbered(100));
   const open = async () => {
     await pick(1);
-    button('More', $('viewport')).click();
-    return items().find((item) => item.textContent.startsWith('Show in context'));
+    button(common.more, $('viewport')).click();
+    return items().find((item) => item.textContent.startsWith(records.showInContext));
   };
   const hint = async () => (await open())?.querySelector('.hint')?.textContent;
   await session.setFilter('odd == true');
   await session.stages.next();
   await settle();
-  expect(await hint()).toBe('shows the stage above');
+  expect(await hint()).toBe(records.stageAbove);
   // With a filter in the bar it is that which goes.
   await session.setFilter('n > 10');
   await settle();
-  expect(await hint()).toBe('clears the filter');
+  expect(await hint()).toBe(records.clearsFilter);
   await session.setFilter('');
   await settle();
   const entry = await open();
@@ -603,14 +609,14 @@ it('. and , go through the values of a closed record', async () => {
   // The three actions are about it.
   const copyValue = vi.spyOn(session, 'copyValue').mockResolvedValue();
   const id = session.place?.current?.id;
-  button('Copy value').click();
+  button(records.copyValue).click();
   expect(copyValue).toHaveBeenCalledExactlyOnceWith(id, ['b', 'c'], 'value');
-  button('Filter by this').click();
+  button(records.filterByThis).click();
   expect(items()[0]?.textContent).toBe('b.c == 2');
-  button('Filter by this').click();
-  button('More', $('viewport')).click();
+  button(records.filterByThis).click();
+  button(common.more, $('viewport')).click();
   expect(items()[0]?.querySelector('.hint')?.textContent).toBe('b.c');
-  button('More', $('viewport')).click();
+  button(common.more, $('viewport')).click();
 
   // Before the first value there is none either.
   for (let i = 0; i < 3; i++) await key(',');
@@ -692,7 +698,7 @@ it('a key takes the actions back from the row under the pointer', async () => {
   const copyValue = vi.spyOn(session, 'copyValue').mockResolvedValue();
   rows()[1]?.dispatchEvent(new Event('pointermove', { bubbles: true }));
   await key('.');
-  button('Copy value').click();
+  button(records.copyValue).click();
   expect(copyValue).toHaveBeenCalledExactlyOnceWith(session.place?.current?.id, ['a'], 'value');
 });
 
@@ -769,7 +775,7 @@ it('the pick goes with its record', async () => {
   const { session, key, picked } = await withKeys(['{"a":1}', '{"a":2}']);
   const copyValue = vi.spyOn(session, 'copyValue').mockResolvedValue();
   const copied = () => {
-    button('Copy value').click();
+    button(records.copyValue).click();
     return copyValue.mock.lastCall?.[1];
   };
   await key('.');
@@ -827,12 +833,12 @@ async function withMenu(file: SampleFile, options: DemoOptions = {}) {
   ]);
   const openMenu = async (row: number, path?: ValuePath) => {
     await pick(row, path);
-    button('More', $('viewport')).click();
+    button(common.more, $('viewport')).click();
   };
   const offers = async (row: number, path?: ValuePath) => {
     await openMenu(row, path);
     const all = items().filter(({ textContent }) => changing.has(textContent ?? ''));
-    button('More', $('viewport')).click(); // closes it
+    button(common.more, $('viewport')).click(); // closes it
     return Object.fromEntries(all.map(({ textContent, disabled }) => [textContent, !disabled]));
   };
   const choose = async (row: number, label: string, path?: ValuePath) => {
@@ -868,7 +874,7 @@ it('the menu keeps which value was picked, and when it was seen', async () => {
   ];
   const chosen = async (part: HTMLElement | undefined) => {
     part?.click();
-    button('More', $('viewport')).click();
+    button(common.more, $('viewport')).click();
     items()
       .find(({ textContent }) => textContent === editing.renameKey)
       ?.click();
@@ -890,9 +896,9 @@ it('the menu keeps which value was picked, and when it was seen', async () => {
 
   // The file is read again while the menu is open.
   first?.click();
-  button('More', $('viewport')).click();
+  button(common.more, $('viewport')).click();
   const remove = items().find(({ textContent }) => textContent === editing.deleteRecord);
-  const zoom = items().find(({ textContent }) => textContent === 'Zoom in');
+  const zoom = items().find(({ textContent }) => textContent === suggestions.zoomIn);
   expect(zoom).toBeUndefined();
   Object.assign(backend.server.file(1), { rev: 30 });
   backend.server.pending.forget(1);
@@ -913,7 +919,7 @@ describe('the server is told when the record was seen for which the menu was ope
   const isEdited = (page: Menu) =>
     page.change({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '[1]' });
   it.each([
-    ['Zoom in', isEdited, ['a'], 'container.find'],
+    [suggestions.zoomIn, isEdited, ['a'], 'container.find'],
     [editing.deleteRecord, isNew, undefined, 'change.revert'],
     [editing.restoreRecord, isMarked, undefined, 'change.revert'],
   ] as const)('%s', async (label, prepare, path, op) => {
@@ -990,7 +996,7 @@ it.each([
   entry?.click();
   await settle();
   // Nobody can say any more which of the three was meant.
-  expect([rename.mock.calls.length, notices]).toEqual(isOwn ? [0, [editing.valueGone]] : [1, []]);
+  expect([rename.mock.calls.length, notices]).toEqual(isOwn ? [0, [recordEditor.menuOutdated]] : [1, []]);
 });
 
 it.each([
@@ -1022,7 +1028,7 @@ it.each([
   await settle();
   other.transport.close();
   expect(rename.mock.calls.length).toBe(times);
-  expect(notices).toEqual(times === 0 ? [editing.valueGone] : []);
+  expect(notices).toEqual(times === 0 ? [recordEditor.menuOutdated] : []);
   if (times > 0) expect(rename.mock.lastCall).toEqual([expect.objectContaining({ id, nth: 2 }), ['a']]);
 });
 
@@ -1088,7 +1094,7 @@ describe('the menu knows what is possible', () => {
     expect(page.session.place?.current?.kind).toBe('compact');
     expect(await page.offers(1)).toEqual({ ...inObject, [editing.editRecord]: false });
     expect(page.session.place?.current?.kind).toBe('lazy');
-    button('Edit').click();
+    button(editing.edit).click();
     expect(page.notices).toEqual([editing.zoomToEdit]);
   });
 
@@ -1104,9 +1110,9 @@ describe('the menu knows what is possible', () => {
       ...{ [editing.editRecord]: false, [editing.duplicateRecord]: false, [editing.restoreRecord]: true },
     });
     expect((await page.offers(1, ['n']))[editing.renameKey]).toBe(false);
-    expect(page.buttons()).toEqual(['Copy value', 'Restore', 'More']);
+    expect(page.buttons()).toEqual([records.copyValue, editing.restore, common.more]);
     await page.pick(2);
-    expect(page.buttons()).toEqual(['Filter by this', 'Copy value', 'Edit', 'More']);
+    expect(page.buttons()).toEqual([records.filterByThis, records.copyValue, editing.edit, common.more]);
 
     await page.change({ kind: 'duplicate', container: [], id: page.id(2) });
     expect(await page.offers(3)).toEqual(ON);
@@ -1141,7 +1147,7 @@ describe('the menu knows what is possible', () => {
     const reader = await withMenu(numbered(50));
     vi.spyOn(reader.session, 'readOnly', 'get').mockReturnValue(true);
     expect(await reader.offers(0)).toEqual({});
-    expect(reader.buttons()).toEqual(['Filter by this', 'Copy value', 'More']);
+    expect(reader.buttons()).toEqual([records.filterByThis, records.copyValue, common.more]);
     const { editing: none, editor: closed } = reader.session.editors as Editors;
     const insert = vi.spyOn(closed, 'insert');
     none.insertBelow(line);
@@ -1327,7 +1333,7 @@ it('zoom into a changed record asks first', async () => {
   const { backend, session, change, choose, notices } = page;
   const asked = () => backend.requests('container.find');
   await change({ kind: 'rename', container: [], id: page.id(0), path: ['a'], to: 'c' });
-  await choose(0, 'Zoom in', ['c']);
+  await choose(0, suggestions.zoomIn, ['c']);
   await until(() => session.place?.path.length === 2, 'the list');
   expect(asked()).toMatchObject([{ record: '0', path: ['c'] }]);
   expect(session.place?.path).toEqual(['0', 'a']); // as it is called in the file
@@ -1335,10 +1341,10 @@ it('zoom into a changed record asks first', async () => {
   await settle();
 
   await change({ kind: 'set', container: [], id: page.id(0), path: ['b'], text: '[5,6]' });
-  await choose(0, 'Zoom in', ['b']);
+  await choose(0, suggestions.zoomIn, ['b']);
   expect([asked().length, session.place?.path, notices]).toEqual([2, [], [editing.notInTheFile]]);
   // One that nobody has changed is not asked about.
-  await choose(1, 'Zoom in', ['a']);
+  await choose(1, suggestions.zoomIn, ['a']);
   await until(() => session.place?.path.length === 2, 'the other list');
   expect(asked()).toHaveLength(2);
 });
