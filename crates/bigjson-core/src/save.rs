@@ -26,6 +26,7 @@ pub use self::ordered::{
 pub use self::replace::{
     LastLook, NewContent, SaveHow, SaveStep, SaveWatch, Unwatched, Written, save, save_as,
 };
+pub(crate) use self::target::keep;
 pub use self::target::{Left, delete_unfinished};
 
 /// Where an export gets its records from.
@@ -53,7 +54,8 @@ pub struct Exported {
 /// then takes the name. After an error the target is as before.
 ///
 /// Before that it deletes what earlier writers of the same target have left beside it and
-/// nobody writes any more. An export that may not write there deletes nothing.
+/// nobody writes any more, but not a file that a bigjson has open. An export that may not
+/// write there deletes nothing.
 ///
 /// - **[`FileKind::Jsonl`]:** the text of each record and a line end. A line
 ///   break inside a record of a document becomes a blank. Nothing else changes,

@@ -14,15 +14,20 @@ use bigjson_core::container::{Container, Record};
 use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::FileKind;
+use bigjson_core::overlay::{Edit, Edits};
 use bigjson_core::pass::Candidate;
 use bigjson_core::record::RecordNumber;
 use bigjson_core::save::{
-    Choice, Exported, Made, Maker, Matching, Ordered, To, export, export_made, export_to,
+    Choice, Exported, Made, Maker, Matching, NewContent, Ordered, SaveHow, To, Unwatched, export,
+    export_made, export_to, save_as,
 };
+use bigjson_core::source::SourceFile;
 use bigjson_core::table::Frame;
 use tempfile::TempDir;
 
-/// Tells the test that it is the child, and which file it writes.
+/// Tells the test that it is the child, and what to do: to export, or to have a file open.
+const TASK: &str = "BIGJSON_TEST_EXPORT_AS_CHILD";
+/// The file that the child writes, or has open.
 const FILE: &str = "BIGJSON_TEST_EXPORT_FILE";
 /// How long another process or thread may take for anything.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -79,9 +84,19 @@ fn export_with(
     cancel: &Cancel,
     between: impl FnMut(),
 ) -> Result<Exported, Error> {
+    export_from(&lines(), path, overwrite, cancel, between)
+}
+
+fn export_from(
+    lines: &Lines,
+    path: &Path,
+    overwrite: bool,
+    cancel: &Cancel,
+    between: impl FnMut(),
+) -> Result<Exported, Error> {
     let mut matches = TwoParts { given: 0, between };
     export(
-        &lines(),
+        lines,
         &mut matches,
         FileKind::Jsonl,
         path,
@@ -122,23 +137,34 @@ fn names(folder: &Path) -> Vec<String> {
 /// What the child does. In the test itself, nothing.
 #[test]
 fn as_child() {
-    let Some(path) = std::env::var_os(FILE) else {
+    let (Ok(task), Some(path)) = (std::env::var(TASK), std::env::var_os(FILE)) else {
         return;
     };
-    let done = export_with(Path::new(&path), true, &Cancel::new(), || {
+    let path = Path::new(&path);
+    let wait = || {
         println!("\nwaiting");
         let _ = io::stdin().read(&mut [0]);
-    });
-    done.expect("it is written");
+    };
+    if task == "open" {
+        let _source = SourceFile::open(path).expect("it opens");
+        wait();
+        return;
+    }
+    export_with(path, true, &Cancel::new(), wait).expect("it is written");
 }
 
-/// Another process that exports, and waits in the middle. It is killed when the test ends.
+/// Another process that exports and waits in the middle, or has a file open. It is killed when the test ends.
 struct Started(Child);
 
 impl Started {
     fn new(path: &Path) -> Self {
+        Self::with("export", path)
+    }
+
+    fn with(task: &str, path: &Path) -> Self {
         let child = Command::new(std::env::current_exe().expect("this program"))
             .args(["--exact", "as_child", "--nocapture"])
+            .env(TASK, task)
             .env(FILE, path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -171,7 +197,7 @@ impl Started {
         input.write_all(b"\n").expect("the child is there");
         for _ in 0..PATIENCE.as_millis() / 5 {
             if let Some(status) = self.0.try_wait().expect("it is ours") {
-                assert!(status.success(), "the export of the child has failed");
+                assert!(status.success(), "the child has failed");
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -431,6 +457,109 @@ fn an_export_that_is_cancelled_has_cleared() {
     assert!(matches!(ended, Err(Error::Cancelled)), "{ended:?}");
     assert_eq!(names(folder.path()), ["a.jsonl"]);
     assert_eq!(fs::read(&path).expect("a file"), b"old");
+}
+
+/// Somebody rescues what a crash has left: it is read, and written onto its own target.
+#[test]
+fn a_leftover_that_is_read_stays() {
+    let (folder, path) = some_folder();
+    let left = path.with_file_name(OURS);
+    fs::write(&left, content()).expect("it is written");
+    fs::write(&path, "old").expect("it is written");
+    let source = SourceFile::open(&left).expect("it opens");
+    let source = Lines::new(Arc::new(source), 0, None);
+    let cancel = Cancel::new();
+    let ended = export_from(&source, &path, true, &cancel, || cancel.cancel());
+    assert!(matches!(ended, Err(Error::Cancelled)), "{ended:?}");
+    assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
+    assert!(fs::read(&left).expect("a file") == content());
+    assert_eq!(fs::read(&path).expect("a file"), b"old");
+
+    // The new file can have less than the old one, so it stays also when all goes well, and
+    // when it is another file that is written.
+    let done = export_from(&source, &path, true, &Cancel::new(), || ());
+    done.expect("it is written");
+    export_over(&path);
+    assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
+
+    // Nobody reads it any more.
+    drop(source);
+    export_over(&path);
+    assert_eq!(names(folder.path()), ["a.jsonl"]);
+}
+
+#[test]
+fn a_leftover_that_another_process_has_open_stays() {
+    let (folder, path) = some_folder();
+    let left = write(&path, OURS);
+    let child = Started::with("open", &left);
+    export_over(&path);
+    assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
+    // Two can read it at once, and it stays until the last one closes it.
+    let source = SourceFile::open(&left).expect("it opens");
+    child.go_on();
+    export_over(&path);
+    assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
+    drop(source);
+    export_over(&path);
+    assert_eq!(names(folder.path()), ["a.jsonl"]);
+}
+
+/// Another program can lock its own files as it likes.
+#[cfg(unix)]
+#[test]
+fn a_file_with_another_name_gets_no_lock() {
+    let (_folder, path) = some_folder();
+    for (name, is_locked) in [
+        ("a.jsonl", false),
+        ("a.jsonl.bigjson-0123456789abcdef.tmp", false),
+        (".bigjson-0123456789abcdef.tmp", false),
+        (OURS, true),
+    ] {
+        let path = write(&path, name);
+        let source = SourceFile::open(&path).expect("it opens");
+        let other = fs::File::open(&path).expect("it opens");
+        assert_eq!(other.try_lock().is_err(), is_locked, "{name}");
+        drop(source);
+    }
+}
+
+#[test]
+fn save_as_keeps_the_leftover_that_it_reads() {
+    struct None;
+    impl Edits for None {
+        fn next(&mut self, _cancel: &Cancel) -> Result<Option<Edit>, Error> {
+            Ok(Option::None)
+        }
+    }
+
+    let (folder, path) = some_folder();
+    let left = path.with_file_name(OURS);
+    fs::write(&left, "1\n2\n").expect("it is written");
+    let source = SourceFile::open(&left).expect("it opens");
+    let save = |last_moment: &mut dyn FnMut() -> Result<(), Error>| {
+        let new = NewContent {
+            source: &source,
+            kind: FileKind::Jsonl,
+            edits: Box::new(None),
+            size: source.identity().size,
+            may_grow: false,
+            wanted: &[],
+        };
+        let how = SaveHow {
+            progress: &mut |_, _| (),
+            last_moment,
+            watch: &Unwatched,
+            cancel: &Cancel::new(),
+        };
+        save_as(&path, false, new, how).map(drop)
+    };
+    let ended = save(&mut || Err(Error::Cancelled));
+    assert!(matches!(ended, Err(Error::Cancelled)), "{ended:?}");
+    assert_eq!(names(folder.path()), [OURS]);
+    save(&mut || Ok(())).expect("it is saved");
+    assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
+    assert_eq!(fs::read(&path).expect("a file"), b"1\n2\n");
 }
 
 #[cfg(target_os = "linux")]

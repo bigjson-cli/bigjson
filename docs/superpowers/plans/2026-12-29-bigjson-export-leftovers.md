@@ -2,7 +2,7 @@
 
 Approved by the owner on 2026-12-26; in no other plan. The spec says it already (section 11, "Save as and export"): "Before it writes, an export removes temporary files that an earlier, ended export or save left beside its own target, as Save does."
 
-Files: `crates/bigjson-core/src/save.rs`, `crates/bigjson-core/tests/export_leftovers.rs`, this list. `save/target.rs` and `export.rs` of the program need no change.
+Files: `crates/bigjson-core/src/save.rs`, since the review also `save/target.rs` and `source.rs` there, `crates/bigjson-core/tests/export_leftovers.rs`, this list. `export.rs` of the program needs no change.
 
 ## Decisions
 
@@ -12,6 +12,7 @@ Files: `crates/bigjson-core/src/save.rs`, `crates/bigjson-core/tests/export_left
 - **Streams.** Standard output, a pipe and a preview are written through `To::Stream`, which does not come to `into_file`.
 - **Downloads** are files for the core: a new random name in the private folder for downloads. No earlier writer had that name, so nothing there can match. What a crash leaves there goes as before, by its age. A switch for this in `To` would change a seam and nothing that anybody sees.
 - **What cannot be deleted stays**, and `clear` gives no error that could stop an export.
+- **A leftover that somebody reads stays** (after the review). To open `.a.jsonl.bigjson-….tmp` and write it onto `a.jsonl` is how somebody rescues what a crash has left. On Linux and macOS `SourceFile::open` takes a shared lock of a file with such a name, so `clear`, also that of Save and Save as, does not get its own. On Windows `clear` leaves every file that is open, and a lock would stop its writer.
 
 ## Tasks
 
@@ -20,3 +21,4 @@ Files: `crates/bigjson-core/src/save.rs`, `crates/bigjson-core/tests/export_left
 - [x] Each guard taken out by hand once.
 - [x] By hand with the release program: `SIGKILL` in the middle of an export; the time beside 100,000 other files, before and after.
 - [x] All checks on the tree merged with `main`, one push, the report.
+- [x] After the review: a leftover that is read stays, with its tests; the checks and a push again.
