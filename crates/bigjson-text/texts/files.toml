@@ -85,11 +85,6 @@ kind = "error"
 code = "not_open"
 text = "This tab is not open"
 
-[not_open]
-kind = "error"
-code = "not_open"
-text = "This {what} is not open"
-
 [settings_unreadable]
 kind = "warning"
 text = "Your settings cannot be read, so the defaults are used: {reason:system}"

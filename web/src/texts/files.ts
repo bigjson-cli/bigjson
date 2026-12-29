@@ -60,9 +60,6 @@ export const noSpace = (path: string): Text => made(`There is not enough space f
 /** error: No file at {path} */
 export const notFound = (path: string): Text => made(`No file at ${path}`);
 
-/** error: This {what} is not open */
-export const notOpen = (what: string): Text => made(`This ${what} is not open`);
-
 /** reason: it is not a regular file */
 export const notRegular: Text = /* @__PURE__ */ made(`it is not a regular file`);
 

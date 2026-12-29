@@ -37,7 +37,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
 
 use super::track::{count_walks, key};
-use super::{File, Files, Track, WeakFiles, convert, lock, not_open};
+use super::{File, Files, NotOpen, Track, WeakFiles, convert, lock, not_open};
 use crate::failure::Failure;
 use crate::folders::is_real_folder;
 use crate::protocol::{
@@ -1857,7 +1857,7 @@ impl Files {
                 wanted.push(field);
             }
         }
-        let indexed = file.indexed(path).ok_or_else(|| not_open("file"))?;
+        let indexed = file.indexed(path).ok_or_else(|| not_open(NotOpen::File))?;
         {
             let _turn = lock(&indexed.turn);
             let new = {
@@ -1884,7 +1884,7 @@ impl Files {
             let _step = self.in_one_step();
             let (Some(current), Some(key)) = (self.current(), file.key()) else {
                 return Err(if self.current().is_some() {
-                    not_open("file")
+                    not_open(NotOpen::File)
                 } else {
                     no_session()
                 });
@@ -1892,7 +1892,7 @@ impl Files {
             {
                 let mut state = lock(&indexed.state);
                 if state.is_over || file.is_closed() {
-                    return Err(not_open("file"));
+                    return Err(not_open(NotOpen::File));
                 }
                 let mut is_any = false;
                 for field in &wanted {

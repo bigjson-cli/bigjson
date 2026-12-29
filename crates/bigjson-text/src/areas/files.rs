@@ -65,9 +65,6 @@ pub fn no_space(path: impl Display) -> Text { Text::made(format!("There is not e
 /// error: No file at {path}
 pub fn not_found(path: impl Display) -> Text { Text::made(format!("No file at {path}")) }
 
-/// error: This {what} is not open
-pub fn not_open(what: impl Display) -> Text { Text::made(format!("This {what} is not open")) }
-
 /// reason: it is not a regular file
 pub static NOT_REGULAR: Text = Text::fixed("it is not a regular file");
 
