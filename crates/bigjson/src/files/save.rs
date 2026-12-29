@@ -527,14 +527,10 @@ impl Files {
         match failure.code {
             ErrorCode::Changed => {
                 self.look_now(file);
-                match goal {
-                    Goal::InPlace { force } => {
-                        if let Err(failure) = self.has_not_changed(file, *force) {
-                            return failure;
-                        }
-                    }
-                    Goal::As(_) if file.has_lost_its_bytes() => return failure,
-                    Goal::As(_) => {}
+                if let Goal::InPlace { force } = goal
+                    && let Err(failure) = self.has_not_changed(file, *force)
+                {
+                    return failure;
                 }
                 // Something in it is not as it was when the changes were made, and neither its
                 // size nor its time tells it. With growth it can also be that the writer took
