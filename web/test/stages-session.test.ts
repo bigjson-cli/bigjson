@@ -1823,7 +1823,7 @@ describe('the bar holds what stands there, and nothing else', () => {
     await until(() => !place.opening, 'the end');
     await settle();
     expect(place).toMatchObject({ stage, draft: 'n < 400', isDraft: true });
-    expect(notices).toEqual(told.map((text) => expect.stringMatching(text)));
+    expect(notices).toEqual(told);
   });
 
   it('what is typed after a filter has come first', async () => {

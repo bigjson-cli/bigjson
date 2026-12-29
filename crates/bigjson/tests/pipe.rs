@@ -14,7 +14,7 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
 
-use bigjson_text::copies;
+use bigjson_text::{copies, files, terminal};
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
 use support::PATIENCE;
@@ -338,7 +338,11 @@ fn input_that_is_not_text_is_refused() {
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert_eq!(
         errors,
-        "This file is UTF-16. bigjson reads UTF-8 only.\nNone of the files can be opened."
+        format!(
+            "{}\n{}",
+            files::encoding("UTF-16"),
+            terminal::NO_FILE_OPENED
+        )
     );
     assert_eq!(copies(&place), [] as [PathBuf; 0]);
 }

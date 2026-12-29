@@ -192,7 +192,7 @@ pub enum Error {
     /// for it.
     IndexRefused {
         /// A whole sentence.
-        reason: String,
+        reason: Text,
     },
     /// A fault in the program ended a pass, or an export.
     Fault,
@@ -219,8 +219,7 @@ impl Error {
             Self::TooLittleSpace { needed, free } => saving::too_little_space(*free, *needed),
             Self::CannotReplace { reason } => reason.clone(),
             Self::Locked => saving::LOCKED.clone(),
-            // Its makers give a sentence as a `String` until l3c has moved them.
-            Self::IndexRefused { reason } => Text::data(reason),
+            Self::IndexRefused { reason } => reason.clone(),
             Self::Fault => files::FAULT.clone(),
         }
     }

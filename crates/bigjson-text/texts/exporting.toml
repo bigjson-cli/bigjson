@@ -39,3 +39,142 @@ text = "There is not enough space for the download"
 [name_taken]
 kind = "reason"
 text = "its name is taken"
+
+[standard_output]
+kind = "part"
+where = "an export that cannot be written to a stream: in the place of the path"
+text = "standard output"
+
+[name_filtered]
+kind = "label"
+where = "the name that a download of the records of a view starts with"
+text = "{stem}.filtered.{extension}"
+
+[name_export]
+kind = "label"
+where = "the name that a download of all records starts with"
+text = "{stem}.export.{extension}"
+
+[at_place]
+kind = "error"
+where = "bigjson export: an option whose text is refused"
+text = "{message} (line {line:plain}, column {column:plain})"
+
+[add_overwrite]
+kind = "error"
+code = "exists"
+text = "{sentence}. Add --overwrite to replace it."
+
+[stopped_complete]
+kind = "status"
+text = "Stopped, but the new file is complete."
+
+[stopped_unsaid]
+kind = "status"
+where = "bigjson export after a signal"
+text = "Stopped."
+
+[stopped_nothing]
+kind = "status"
+text = "Stopped. Nothing was written."
+
+[columns_sampled]
+kind = "hint"
+text = "The columns are the fields of a sample. Name them with --query to be sure."
+
+[document_broken]
+kind = "warning"
+text = "The document is broken at offset {offset:number}: {reason:text}. What follows there is missing."
+
+[wrote]
+kind = "notification"
+text = "Wrote {count:record}."
+
+[wrote_left_out]
+kind = "notification"
+text = "Wrote {count:record}. Left out {left:text}."
+
+[wrote_left_out_both]
+kind = "notification"
+text = "Wrote {count:record}. Left out {broken:text} and {large:text}."
+
+[left_broken]
+kind = "part"
+one = "{count:number} broken one"
+other = "{count:number} broken ones"
+
+[left_large]
+kind = "part"
+one = "{count:number} that is too large or took too much work"
+other = "{count:number} that are too large or took too much work"
+
+[left_large_from]
+kind = "part"
+by = "count"
+one = "{count:number} that is too large or took too much work: it is record {first:number}"
+other = "{count:number} that are too large or took too much work: the first is record {first:number}"
+
+[progress]
+kind = "status"
+text = "Exporting {percent:plain}%"
+
+[out_dash]
+kind = "error"
+text = "--out: the export goes to standard output without --out. A file of this name is given as ./-"
+
+[in_name]
+kind = "error"
+text = '--in: name the list by the way to it, such as orders, data.orders or ."odd name"'
+
+[unreadable_file]
+kind = "error"
+where = "bigjson export: a file of an option"
+text = "{option}: {name} cannot be read: {error:system}"
+
+[too_long_query]
+kind = "error"
+where = "bigjson export: a file of an option"
+text = "{option}: This query is too long"
+
+[not_utf8_file]
+kind = "error"
+where = "bigjson export: a file of an option"
+text = "{option}: {name} is not UTF-8 text"
+
+[in_lines]
+kind = "error"
+text = "--in: {name} has a record on each line. Only a JSON document has lists inside."
+
+[in_nothing]
+kind = "error"
+text = "--in: {given} leads to no list and no object in {name}"
+
+[stdout_is_input]
+kind = "error"
+text = "Standard output goes to {name}, which is the file that is read. Choose another one."
+
+[out_is_input]
+kind = "error"
+text = "{name} is the file that is read. Choose another name."
+
+[out_nameless]
+kind = "error"
+text = "{name} leads to a file that has no name any more, so it cannot be replaced."
+
+[out_nameless_stdout]
+kind = "error"
+text = "{name} leads to a file that has no name any more, so it cannot be replaced. To write to standard output, leave --out away."
+
+[out_not_regular]
+kind = "error"
+text = "{name} is not a regular file, so it cannot be replaced."
+
+[out_not_regular_stdout]
+kind = "error"
+text = "{name} is not a regular file, so it cannot be replaced. To write to standard output, leave --out away."
+
+[value_too_long]
+kind = "error"
+code = "bad_request"
+where = "the value that stands for one that is not there"
+text = "This value is too long"

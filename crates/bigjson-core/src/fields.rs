@@ -43,6 +43,8 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::SystemTime;
 
+use bigjson_text::indexes;
+
 use self::format::{NAMES_MAX, NAMES_MAX_BYTES, What, names};
 use self::part::{Part, Place, Step, lock};
 use crate::cond::{Condition, Plan, Reads};
@@ -202,7 +204,7 @@ impl FieldIndexes {
             .find(|field| indexed_field(field).as_ref() != Some(*field))
         {
             return Err(Error::IndexRefused {
-                reason: format!("`{field}` cannot be indexed as a field"),
+                reason: indexes::not_a_field(field),
             });
         }
         if self.place.folder.identity().is_none() {

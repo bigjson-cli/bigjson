@@ -25,7 +25,7 @@ use tokio::time::{Instant, sleep};
 use super::conditions::ChunkEnd;
 use super::passes::PassLinks;
 use super::profiles::ProfileState;
-use super::{File, Files, Shown, lock, not_open};
+use super::{File, Files, NotOpen, Shown, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::{
     ContainerPath, ErrorCode, ErrorReport, FileChange, FileChanged, FileId, IndexProgress,
@@ -583,7 +583,7 @@ async fn index(files: Files, job: Arc<Job>) {
             // The file has grown just now.
             Ok(()) if !job.container.progress().done && !job.cancel.is_cancelled() => continue,
             Ok(()) => None,
-            Err(_) if job.cancel.is_cancelled() => Some(not_open("file")),
+            Err(_) if job.cancel.is_cancelled() => Some(not_open(NotOpen::File)),
             Err(failure) => Some(failure),
         };
         run.is_running = false;
@@ -760,7 +760,7 @@ impl Waiter {
     pub async fn wait(&mut self, files: &Files) -> Result<(), Failure> {
         // Asked after `mark`: a cancel that comes later is news.
         if self.job.cancel.is_cancelled() {
-            return Err(not_open("file"));
+            return Err(not_open(NotOpen::File));
         }
         let failure = |job: &Job| lock(&job.index).failure.clone().map_or(Ok(()), Err);
         if self.has_waited {

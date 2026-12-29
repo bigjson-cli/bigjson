@@ -1,30 +1,31 @@
 // The drawer `Indexes`, for the container on the screen (UI reference 16), and what
 // the field card and the file row say about indexes.
 import { RequestError } from './client.ts';
-import { $, h, icon } from './dom.ts';
+import { $, icon } from './dom.ts';
+import { h, openDialog, openMenu, type StrictItem, say, sayAs } from './doors.ts';
 import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab, Place } from './files.ts';
 import { formatBytes } from './format.ts';
-import { closePopover, type Dialog, type MenuItem, openDialog, openMenu, type Popover } from './layers.ts';
+import { closePopover, type Dialog, type Popover } from './layers.ts';
 import type { ContainerIndexes, FieldIndexInfo, IndexInfo, IndexRefused } from './protocol/index.ts';
 import { dropChanges } from './saveas.ts';
 import type { Session } from './session.ts';
 import { conditionsOf } from './stages.ts';
-import { title } from './texts/index_panel.ts';
+import { data, type Text, told } from './text.ts';
+import * as common from './texts/common.ts';
+import * as texts from './texts/index_panel.ts';
+import * as indexTexts from './texts/indexes.ts';
+import * as sessionDialogs from './texts/session_dialogs.ts';
 
 /** Most indexed fields of one container: FIELD_INDEXES_MAX. */
 export const FIELDS_MAX = 16;
 
-const REASONS: Record<IndexRefused, string> = {
-  session: 'Indexes are kept in a session.',
-  small: 'This file is small: filters on it are fast without an index.',
-  inside: 'A list inside a record cannot be indexed. Go back to the file.',
+const REASONS: Record<IndexRefused, Text> = {
+  session: indexTexts.notInASession,
+  small: indexTexts.fileIsSmall,
+  inside: indexTexts.listInRecord,
 };
-const FULL = `${FIELDS_MAX} fields are indexed. Delete one to add another.`;
-const UNKNOWN = 'Nothing is known about the indexes yet.';
-const EXPLANATION =
-  'An index makes filters on its field fast, also when the file is larger than your memory. ' +
-  'Filters that search the whole record do not use it.';
+const FULL = indexTexts.tooMany(FIELDS_MAX);
 
 // ------------------------------------------------------------------ fields
 
@@ -59,6 +60,7 @@ export const notIndexed = (indexes: ContainerIndexes, fields: readonly string[])
 const TOKEN = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[\p{L}\p{N}_$]+|\S/gu;
 const PATTERN = /\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])*\/[a-z]*/y;
 /** After these words, in any case, no operand has ended. */
+// not a text: words of the filter language
 const KEYWORDS = new Set('and or not in is contains icontains startswith endswith matches'.split(' '));
 
 /** A filter without its texts and patterns. A name in quotes stays. */
@@ -112,28 +114,28 @@ const percent = (share: number): number => Math.floor(share * 100);
 const size = (bytes: number): string => formatBytes(bytes).replace(/\.0(?= )/, '');
 
 /** "today, 14:02", "yesterday, 09:30", or the date. */
-function when(time: number): string {
+function when(time: number): Text {
   const date = new Date(time);
   const two = (value: number) => String(value).padStart(2, '0');
   const day = (of: Date) => `${of.getFullYear()}-${two(of.getMonth() + 1)}-${two(of.getDate())}`;
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
-  let name = day(date);
-  if (name === day(new Date())) name = 'today';
-  else if (name === day(yesterday)) name = 'yesterday';
-  return `${name}, ${two(date.getHours())}:${two(date.getMinutes())}`;
+  const name = day(date);
+  const clock = `${two(date.getHours())}:${two(date.getMinutes())}`;
+  if (name === day(new Date())) return texts.todayAt(clock);
+  if (name === day(yesterday)) return texts.yesterdayAt(clock);
+  return data(`${name}, ${clock}`); // not a text: a date and a time
 }
 
 /** The second line of an index. `share` counts while it is being built. */
-function stateLine({ state, bytes, builtAt, message }: IndexInfo, share: number): string {
-  const taken = bytes > 0 ? size(bytes) : null;
-  const facts = (...parts: (string | null)[]) => parts.filter((part) => part !== null).join(' · ');
-  if (state === 'building') return facts(`building ${percent(share)}%`, taken);
-  if (state === 'ready') return facts('ready', taken, builtAt === null ? null : when(builtAt));
-  if (state === 'stopped') {
-    return `${facts(`stopped at ${percent(share)}%`, taken)}. The built part is used.`;
-  }
-  return message ?? 'The index could not be built.';
+function stateLine({ state, bytes, builtAt, message }: IndexInfo, share: number): Text {
+  const taken = bytes > 0 ? data(size(bytes)) : null;
+  // The facts are whole texts; the dots only part them.
+  const facts = (...parts: (Text | null)[]) => data(parts.filter((part) => part !== null).join(' · '));
+  if (state === 'building') return facts(texts.building(percent(share)), taken);
+  if (state === 'ready') return facts(texts.ready, taken, builtAt === null ? null : when(builtAt));
+  if (state === 'stopped') return texts.builtPartUsed(facts(texts.stoppedAt(percent(share)), taken));
+  return message == null ? texts.notBuilt : told(message);
 }
 
 // ------------------------------------------------------- for the sidebar
@@ -160,25 +162,25 @@ export function indexEntry(session: Session, path: string): HTMLElement | null {
   // `.` is the record itself, and a path that starts with a position names no field.
   if (!saved || !indexes || indexes.refused || path === '.' || path.startsWith('[')) return null;
   const index = indexOf(indexes, path);
-  if (index?.state === 'ready') return h('p.form-note.idx-entry', {}, 'Indexed');
+  if (index?.state === 'ready') return h('p.form-note.idx-entry', {}, texts.indexed);
   if (index?.state === 'building') {
-    return h('p.form-note.idx-entry', {}, `Indexing ${percent(index.share)}%`);
+    return h('p.form-note.idx-entry', {}, texts.indexingField(percent(index.share)));
   }
   return h(
     'button.btn.idx-entry',
     { type: 'button', onclick: () => indexPanel(session).add([path]) },
-    'Index this field',
+    texts.indexThisField,
   );
 }
 
 /** `indexing level 40%` for the row of a file. `null` when nothing is being built. */
-export function buildingText(_session: Session, file: FileTab): string | null {
+export function buildingText(_session: Session, file: FileTab): Text | null {
   // The index of the records comes first.
   if (file.indexed < 1) return null;
   const places: Place[] = [file.place, ...file.places];
   for (const place of places) {
     const field = place.indexes?.fields.find(({ state }) => state === 'building');
-    if (field) return `indexing ${field.path} ${percent(field.share)}%`;
+    if (field) return texts.indexingPath(field.path, percent(field.share));
   }
   return null;
 }
@@ -186,7 +188,7 @@ export function buildingText(_session: Session, file: FileTab): string | null {
 // --------------------------------------------------------------- the drawer
 
 /** A line with the state of one index, and its progress bar. */
-function progressOf(label: string) {
+function progressOf(label: Text) {
   const state = h('p.idx-state.form-note');
   const fill = h('i');
   const bar = h(
@@ -196,7 +198,7 @@ function progressOf(label: string) {
   );
   function show(index: IndexInfo, share = index.share): void {
     const line = stateLine(index, share);
-    if (state.textContent !== line) state.textContent = line;
+    if (state.textContent !== line) say(state, line);
     state.classList.toggle('bad', index.state === 'failed');
     bar.hidden = index.state !== 'building';
     bar.setAttribute('aria-valuenow', String(percent(share)));
@@ -244,12 +246,12 @@ export function mountIndexes(
   // ------------------------------------------------------------ the elements
 
   const fileName = h('p.idx-file');
-  const records = progressOf('Where each record starts');
+  const records = progressOf(texts.recordStarts);
   const recordsPart = h(
     'section.idx-records',
     {},
-    h('h3', {}, 'Records'),
-    h('p', {}, 'Where each record starts'),
+    h('h3', {}, texts.records),
+    h('p', {}, texts.recordStarts),
     records.state,
     records.bar,
   );
@@ -257,8 +259,8 @@ export function mountIndexes(
   const list = h('ul.idx-rows');
   const names = h('datalist', { id: 'idx-names' });
   const input = h('input.text-input.mono', {
-    'aria-label': 'Field to index',
-    placeholder: 'Field to index',
+    'aria-label': texts.fieldToIndex,
+    placeholder: texts.fieldToIndex,
     autocomplete: 'off',
     autocapitalize: 'off',
     spellcheck: false,
@@ -273,26 +275,35 @@ export function mountIndexes(
         add();
       },
     },
-    h('div.drawer-row', {}, input, h('button.btn', { type: 'submit' }, 'Add')),
+    h('div.drawer-row', {}, input, h('button.btn', { type: 'submit' }, texts.add)),
     note,
     names,
   );
   const reason = h('p');
-  const saveAs = h('button.btn', { type: 'button', onclick: () => to.saveAs() }, 'Save as session…');
+  const saveAs = h(
+    'button.btn',
+    { type: 'button', onclick: () => to.saveAs() },
+    sessionDialogs.saveAsSession,
+  );
   const refused = h('div.idx-refused.form-note', {}, reason, saveAs);
-  const fieldsPart = h('section.idx-fields', {}, h('div.idx-head', {}, h('h3', {}, 'Fields'), count), list);
+  const fieldsPart = h(
+    'section.idx-fields',
+    {},
+    h('div.idx-head', {}, h('h3', {}, texts.fields), count),
+    list,
+  );
   const status = h('p.idx-status', { role: 'status' });
 
-  const rebuild = h('button.btn', { type: 'button', onclick: () => ask() }, 'Rebuild all…');
+  const rebuild = h('button.btn', { type: 'button', onclick: () => ask() }, texts.rebuildAll);
   const usage = h('span.idx-usage.form-note');
   const closeButton = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: () => drawers.close(own) },
+    { type: 'button', 'aria-label': common.close, title: common.close, onclick: () => drawers.close(own) },
     icon('close'),
   );
   /** It stands in the drawer while this panel has it, and afterwards until another one comes. */
   const content = [
-    h('header', {}, h('h2', {}, title), h('span.grow'), closeButton),
+    h('header', {}, h('h2', {}, texts.title), h('span.grow'), closeButton),
     h(
       'div.drawer-body',
       {},
@@ -301,7 +312,7 @@ export function mountIndexes(
       fieldsPart,
       form,
       refused,
-      h('p.form-note.idx-explanation', {}, EXPLANATION),
+      h('p.form-note.idx-explanation', {}, texts.explanation),
       status,
     ),
     h(
@@ -312,7 +323,7 @@ export function mountIndexes(
         'div.idx-usage-row',
         {},
         usage,
-        h('button.idx-storage', { type: 'button', onclick: () => to.openStorage() }, 'Storage…'),
+        h('button.idx-storage', { type: 'button', onclick: () => to.openStorage() }, sessionDialogs.storage),
       ),
     ),
   ];
@@ -357,7 +368,7 @@ export function mountIndexes(
     const value = input.value.trim();
     const inside = listOf(value);
     note.hidden = !inside;
-    note.textContent = inside ? `${inside} is indexed: ${value} is a part of it.` : '';
+    say(note, inside ? texts.listIsIndexed(value, inside) : '');
   };
   input.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.isComposing) return;
@@ -375,18 +386,12 @@ export function mountIndexes(
       ask(lost, _, yes) {
         if (at !== key) return null;
         question = openDialog({
-          title: lost?.title ?? `Rebuild the indexes of ${active.info.name}?`,
-          body: h(
-            'div.form',
-            {},
-            h(
-              'p',
-              {},
-              'bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.',
-            ),
-            ...(lost?.texts ?? []),
-          ),
-          actions: [{ label: 'Cancel' }, { label: lost?.label ?? 'Rebuild', primary: true, run: yes }],
+          title: lost?.title ?? texts.rebuildTitle(active.info.name),
+          body: h('div.form', {}, h('p', {}, texts.rebuildText), ...(lost?.texts ?? [])),
+          actions: [
+            { label: common.cancel },
+            { label: lost?.label ?? texts.rebuild, primary: true, run: yes },
+          ],
           onClose: () => {
             question = null;
           },
@@ -411,31 +416,31 @@ export function mountIndexes(
     const here = (run: () => void) => () => {
       if (at === key) run();
     };
-    const items: (MenuItem | '-')[] = [];
+    const items: (StrictItem | '-')[] = [];
     if (index.state === 'building') {
-      items.push({ label: 'Stop', run: here(() => session.stopIndexes().catch(tell)) });
+      items.push({ label: texts.stop, run: here(() => session.stopIndexes().catch(tell)) });
     }
     if (index.state === 'stopped' || index.state === 'failed') {
-      items.push({ label: 'Go on', run: here(() => create([path])) });
+      items.push({ label: texts.goOn, run: here(() => create([path])) });
     }
     if (items.length > 0) items.push('-');
-    items.push({ label: 'Delete', run: here(() => session.deleteIndex([path]).catch(tell)) });
-    menu = openMenu(anchor, items, { align: 'right', label: `More for ${path}` });
+    items.push({ label: common.doDelete, run: here(() => session.deleteIndex([path]).catch(tell)) });
+    menu = openMenu(anchor, items, { align: 'right', label: texts.moreFor(path) });
     [...menu.el.querySelectorAll('button')].at(-1)?.classList.add('danger');
   }
 
   function makeRow(path: string): Row {
-    const progress = progressOf(path);
+    const progress = progressOf(data(path));
     const more = h(
       'button.icon-btn',
-      { type: 'button', 'aria-label': `More for ${path}`, title: 'More', 'aria-haspopup': 'menu' },
+      { type: 'button', 'aria-label': texts.moreFor(path), title: common.more, 'aria-haspopup': 'menu' },
       icon('more'),
     );
     more.onclick = () => openFieldMenu(more, path);
     const el = h(
       'li.idx-row',
       {},
-      h('div.idx-head', {}, h('span.idx-path.mono', {}, path), more),
+      h('div.idx-head', {}, h('span.idx-path.mono', {}, data(path)), more),
       progress.state,
       progress.bar,
     );
@@ -483,15 +488,15 @@ export function mountIndexes(
     const wanted = [...first, ...free.filter((path) => !first.includes(path))];
     const shown = [...names.children].map((option) => (option as HTMLOptionElement).value);
     if (JSON.stringify(shown) === JSON.stringify(wanted)) return;
-    names.replaceChildren(...wanted.map((value) => h('option', { value })));
+    names.replaceChildren(...wanted.map((value) => h('option', { value: data(value) })));
   }
 
   function showPanel(): void {
     const { active, place, indexes, saved } = session;
     if (!active || !place) return;
     const crumbs = place.crumbs.map(({ label }) => label).join(' › ');
-    fileName.textContent = crumbs;
-    fileName.title = active.info.path;
+    say(fileName, data(crumbs));
+    sayAs(fileName, 'title', data(active.info.path));
 
     recordsPart.hidden = !indexes;
     if (indexes) {
@@ -502,15 +507,15 @@ export function mountIndexes(
 
     const fields = indexes?.fields ?? [];
     fieldsPart.hidden = !indexes;
-    count.textContent = `${fields.length} of ${FIELDS_MAX}`;
+    say(count, texts.count(fields.length, FIELDS_MAX));
 
-    let why = indexes ? null : UNKNOWN;
+    let why = indexes ? null : texts.unknown;
     if (indexes?.refused) why = REASONS[indexes.refused];
     else if (fields.length >= FIELDS_MAX) why = FULL;
     const hadFocus = form.contains(document.activeElement) || refused.contains(document.activeElement);
     form.hidden = why !== null;
     refused.hidden = why === null;
-    reason.textContent = why ?? '';
+    say(reason, why ?? '');
     saveAs.hidden = indexes?.refused !== 'session';
     showRows(fields);
     if (indexes) showNames(indexes);
@@ -552,7 +557,7 @@ export function mountIndexes(
         writeUsage();
       },
       () => {
-        if (asked === request) usage.textContent = '';
+        if (asked === request) say(usage, '');
       },
     );
   }
@@ -560,7 +565,7 @@ export function mountIndexes(
   function writeUsage(): void {
     if (!used) return;
     const grown = Math.max(0, bytesHere() - used.here);
-    usage.textContent = `${size(used.all + grown)} of ${size(used.max)} used`;
+    say(usage, texts.used(size(used.max), size(used.all + grown)));
   }
 
   /** Says once that an index is ready, whether the drawer is open or not. */
@@ -569,11 +574,11 @@ export function mountIndexes(
     for (const { path, state } of session.indexes?.fields ?? []) {
       const id = `${key}${path}`;
       if (state === 'building') {
-        if (!awaited.has(id)) status.textContent = '';
+        if (!awaited.has(id)) say(status, '');
         awaited.add(id);
       } else if (state === 'ready' && awaited.delete(id)) ended.push(path);
     }
-    if (ended.length > 0) status.textContent = ended.map((path) => `${path} is indexed`).join(', ');
+    if (ended.length > 0) say(status, data(ended.map((path) => texts.isIndexed(path)).join(', ')));
   }
 
   // ------------------------------------------------------- without a session
@@ -626,10 +631,10 @@ export function mountIndexes(
   }
 
   const own: DrawerPanel = {
-    label: title,
+    label: texts.title,
     show() {
       drawer.replaceChildren(...content);
-      status.textContent = '';
+      say(status, '');
       counted = '';
       showPanel();
       focusFirst();
@@ -653,7 +658,7 @@ export function mountIndexes(
       rows.clear();
       input.value = '';
       note.hidden = true;
-      status.textContent = '';
+      say(status, '');
       if (hadFocus && !drawer.contains(document.activeElement)) closeButton.focus();
     }
     announce();

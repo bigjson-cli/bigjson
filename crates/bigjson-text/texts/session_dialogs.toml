@@ -1,0 +1,242 @@
+# The session button with its menu, and the dialogs of sessions.
+
+[save_as_session]
+kind = "action"
+where = "in the menu, and in the drawer `Indexes`"
+text = "Save as session…"
+
+[storage]
+kind = "action"
+where = "in the menu, and in the drawer `Indexes`"
+text = "Storage…"
+
+[now]
+kind = "status"
+where = "when a session was used last"
+text = "now"
+
+[minutes_ago]
+kind = "status"
+where = "the same"
+text = "{count:minute}"
+
+[hours_ago]
+kind = "status"
+where = "the same"
+text = "{count:hour}"
+
+[days_ago]
+kind = "status"
+where = "the same"
+text = "{count:day}"
+
+[weeks_ago]
+kind = "status"
+where = "the same"
+text = "{count:week}"
+
+[state_open]
+kind = "part"
+where = "the state of a session, in the lists and the menu"
+text = "open"
+
+[state_elsewhere]
+kind = "part"
+where = "the same"
+text = "open elsewhere"
+
+[state_damaged]
+kind = "part"
+where = "the same"
+text = "cannot be read"
+
+[pipe_question]
+kind = "question"
+where = "in Save as session and New session"
+text = "Data is still coming through the pipe. Save without it?"
+
+[reading_ends]
+kind = "warning"
+where = "before a switch"
+text = "Opening another session ends the reading."
+
+[input_deleted]
+kind = "warning"
+where = "the same"
+text = "What was piped in is deleted. It cannot be opened again."
+
+[not_savable]
+kind = "title"
+text = "The session cannot be saved"
+
+[input_open]
+kind = "title"
+text = "Standard input is open"
+
+[go_over]
+kind = "action"
+text = "Switch"
+
+[export_runs]
+kind = "title"
+text = "An export is running"
+
+[export_stops]
+kind = "warning"
+text = "Opening another session stops it."
+
+[stop_and_switch]
+kind = "action"
+text = "Stop it and switch"
+
+[left]
+kind = "notification"
+where = "after a session was left by force"
+text = "Left {name}."
+
+[left_saved]
+kind = "notification"
+text = "Left {name}. Everything in it is saved."
+
+[save_as_title]
+kind = "title"
+text = "Save as session"
+
+[remembers]
+kind = "hint"
+text = "Remembers the open files, their filters and places."
+
+[copying]
+kind = "status"
+text = "Copying {count:file}…"
+
+[was_saved]
+kind = "notification"
+text = "Session {name} was saved"
+
+[save_without]
+kind = "action"
+text = "Save without it"
+
+[start_empty]
+kind = "label"
+where = "a choice in New session"
+text = "Start empty"
+
+[keep_file]
+kind = "label"
+where = "the other choice, with one open file"
+text = "Keep the open file"
+
+[keep_files]
+kind = "label"
+where = "the other choice, with more"
+text = "Keep the {count:number} open files"
+
+[new_title]
+kind = "title"
+text = "New session"
+
+[new_session]
+kind = "action"
+text = "New session…"
+
+[rename_title]
+kind = "title"
+text = "Rename session"
+
+[renamed_to]
+kind = "notification"
+text = "Renamed to {name}"
+
+[copy_name]
+kind = "label"
+where = "the name that is offered for a duplicate"
+text = "{name} copy"
+
+[duplicate_title]
+kind = "title"
+text = "Duplicate session"
+
+[indexes_again]
+kind = "hint"
+text = "Indexes are built again when it is opened."
+
+[copies_of_pipe]
+kind = "warning"
+where = "before a session is deleted"
+one = "It also deletes {count:plain} copy of data that came through a pipe. There is no other copy."
+other = "It also deletes {count:plain} copies of data that came through a pipe. There is no other copy."
+
+[copies_maybe_of_pipe]
+kind = "warning"
+where = "the same"
+text = "It also deletes its copies. For data that came through a pipe there is no other copy."
+
+[delete_title]
+kind = "question"
+text = "Delete {name}?"
+
+[delete_text]
+kind = "warning"
+text = "This deletes the session, its filters, indexes and copies ({size:bytes}). Your files stay as they are."
+
+[deleted]
+kind = "notification"
+text = "Deleted {name}"
+
+[find]
+kind = "label"
+where = "the search of the dialog `Sessions`, and its placeholder"
+text = "Find a session"
+
+[leave_first]
+kind = "hint"
+where = "beside `Delete…` for the open session"
+text = "leave it first"
+
+[names_and_more]
+kind = "status"
+where = "the first files of a session, when it has more"
+text = "{names}, …"
+
+[no_sessions]
+kind = "empty"
+text = "No sessions yet. A session remembers files, filters, places and indexes."
+
+[no_match]
+kind = "empty"
+text = "No matching session"
+
+[no_session]
+kind = "label"
+where = "the session button"
+text = "No session"
+
+[session_named]
+kind = "reader"
+where = "the session button, for a reader"
+text = "Session: {name}"
+
+[opening]
+kind = "status"
+text = "Opening {name}…"
+
+[leave]
+kind = "action"
+text = "Leave the session"
+
+[session]
+kind = "reader"
+where = "the menu of the session button"
+text = "Session"
+
+[rename_ask]
+kind = "action"
+where = "in a menu, before the dialog"
+text = "Rename…"
+
+[duplicate_ask]
+kind = "action"
+where = "the same"
+text = "Duplicate…"
