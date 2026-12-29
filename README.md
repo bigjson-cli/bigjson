@@ -109,20 +109,23 @@ describes the whole language.
 **Two that surprise.**
 
 - `.filter(Boolean)` looks for a field with the name `Boolean` and so keeps nothing;
-  write `.filter(.)` to keep what is there and not `null` or `false`.
+  write `.filter(.)` to keep the values that are there and not `null` or `false`.
 - As a step, `.filter(r.level == "error")` looks for a field with the name `r` and so
   keeps nothing; write `.filter(level == "error")`. In a method the name of a function
   around it is known: in `r.items.filter(r.level == "error")` the `r` is the record,
   not the item.
 
 **Three habits from JavaScript** mean something else, without any message, in the filter
-bar and in a `filter` step:
+bar and in a step `$.filter(…)`:
 
 | Not | But |
 |---|---|
 | `r.status == 200` | `status == 200`: fields stand alone |
 | `trace_id != undefined` | `exists(trace_id)` |
 | `tags.length > 1` | `len(tags) > 1` |
+
+In a method the item itself is `.`: write `r.tags.some(. == "beta")`, not
+`r.tags.some(t == "beta")`, which looks for a field `t` and finds nothing.
 
 **What a filter cannot say:** cut or join texts (`slice`, `split`, `replaceAll`,
 `trim`, one text made of two fields), round a number, look up a key whose name stands

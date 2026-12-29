@@ -267,6 +267,27 @@ fn a_filter_in_a_method_is_as_the_readme_and_the_help_say() {
     assert_eq!(items("exists(a)"), "1");
     assert_eq!(items("tags.length > 1"), "0");
     assert_eq!(items("len(tags) > 1"), "1");
+    // The item itself is `.`, with the words of the README and of the help.
+    let paragraph = README.find("In a method the item itself is `.`").unwrap();
+    let written = codes(&README[paragraph..]);
+    let (right, wrong) = (written[1], written[2]);
+    let tags = |some: &str| {
+        let args = [
+            "-",
+            "--as",
+            "jsonl",
+            "--query",
+            &format!("$.map(r => {some})"),
+        ];
+        export(
+            folder.path(),
+            &args.map(str::to_owned),
+            r#"{"tags":["beta"]}"#,
+        )
+        .out
+    };
+    assert_eq!(tags(right), "true\n", "{right}");
+    assert_eq!(tags(wrong), "false\n", "{wrong}");
 }
 
 /// The words of a command line, as a shell cuts it where no word has a `\`.

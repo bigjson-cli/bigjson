@@ -201,7 +201,7 @@ text = "Into the card of a field and back"
 [query_filter_alone]
 kind = "help"
 where = "below the keys"
-text = 'Write .filter(.), not ".filter(Boolean)", to keep what is there and not null or false'
+text = 'Write .filter(.), not ".filter(Boolean)", to keep the values that are there and not null or false'
 
 [query_filter_name]
 kind = "help"
@@ -212,3 +212,8 @@ text = 'Write $.filter(level == "error"): "r.level" there looks for a field with
 kind = "help"
 where = "below the keys"
 text = 'Write exists(x), not "x != undefined", and len(tags), not "tags.length"'
+
+[query_item_itself]
+kind = "help"
+where = "below the keys"
+text = "In a method the item is \".\": write r.tags.some(. == \"beta\"), not \"t == 'beta'\""

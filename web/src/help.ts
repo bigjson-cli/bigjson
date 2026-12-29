@@ -100,6 +100,7 @@ function openHelp(canEdit: boolean): void {
       h('p', {}, helpDialog.queryFilterAlone),
       h('p', {}, helpDialog.queryFilterName),
       h('p', {}, helpDialog.queryFunctions),
+      h('p', {}, helpDialog.queryItemItself),
     ),
     actions: [{ label: common.close, primary: true }],
   });
