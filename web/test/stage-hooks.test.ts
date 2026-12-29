@@ -8,6 +8,7 @@ import { conditionOf } from '../src/demo/stages.ts';
 import type { TabPlace } from '../src/files.ts';
 import type { SessionPlace, SessionStage, Stage } from '../src/protocol/index.ts';
 import type { StageHost } from '../src/stages.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
 import { failure, until } from './backend.ts';
 import { noteChains } from './chains.ts';
 import { connect, settle } from './connect.ts';
@@ -216,7 +217,7 @@ it('a stage that is chosen while a filter is on its way takes its place', async 
   // The same stage again: the text still stands in the bar, and was not applied.
   await instead(1);
   expect(place).toMatchObject({ stage: 1, draft: 'n < 50', isDraft: true, filter: { text: '' } });
-  expect(session.notice).toMatch(/^The filter was not applied, because the records were opened again/);
+  expect(session.notice).toBe(filterBar.notAppliedReopened);
 });
 
 it('each count is told', async () => {

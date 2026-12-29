@@ -7,6 +7,7 @@ import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { RequestMessage } from '../src/protocol/index.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
 import { until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -623,11 +624,11 @@ it('a notice that is not about the filter is not its refusal', async () => {
   backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
   type('level == "x"');
   press('Enter', input());
-  session.tell('Copied');
+  session.tell(statusBar.copied);
   await new Promise((resolve) => setTimeout(resolve));
   backend.lose();
   await settle();
-  expect(message()).not.toBe('Copied');
+  expect(message()).not.toBe(statusBar.copied);
 });
 
 it('the coloured copy follows the scrolling of the input', async () => {
@@ -671,7 +672,7 @@ it('a slow history does not take the focus from who goes on', async () => {
 // ------------------------------------------------------ the line or the toast
 
 const holdViews = ({ op }: RequestMessage) => (op === 'view.open' ? 'hold' : undefined);
-const LOST = 'The filter was not applied: the connection to bigjson was lost.';
+const LOST = filterBar.notAppliedLost;
 
 it('a lost filter is told under the input alone', async () => {
   const { backend } = await page([few()]);
@@ -715,8 +716,8 @@ it('another notice is a toast while a filter is applied', async () => {
   backend.reply = holdViews;
   type('level == "x"');
   press('Enter', input());
-  session.tell('Copied');
-  await until(() => toasts().includes('Copied'), 'the toast');
+  session.tell(statusBar.copied);
+  await until(() => toasts().includes(statusBar.copied), 'the toast');
 });
 
 it('an old message goes once the new text is applied, before its answer', async () => {
@@ -737,7 +738,7 @@ it('a notice of an earlier turn is not the reason', async () => {
   backend.reply = holdViews;
   type('level == "x"');
   press('Enter', input());
-  session.tell('Copied');
+  session.tell(statusBar.copied);
   await new Promise((resolve) => setTimeout(resolve));
   // "Show in context" takes the place of the filter on its way, which then ends without a
   // word. Its answer is on the way before the other view is asked for, which stays held.
@@ -751,8 +752,8 @@ it('a notice of an earlier turn is not the reason', async () => {
 
 it('a notice outside an application is a toast at once', async () => {
   const { session } = await page([few()]);
-  session.tell('Copied');
-  expect(toasts()).toEqual(['Copied']);
+  session.tell(statusBar.copied);
+  expect(toasts()).toEqual([statusBar.copied]);
 });
 
 it('a refusal about no place names no column', async () => {

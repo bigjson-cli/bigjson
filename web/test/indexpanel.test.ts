@@ -7,6 +7,7 @@ import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry, indexPanel, mentions } from '../src/indexpanel.ts';
 import type { FieldIndexInfo, IndexInfo, IndexState } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
+import * as common from '../src/texts/common.ts';
 import * as pending from '../src/texts/pending.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
@@ -538,7 +539,7 @@ describe.each([
     press('Enter', input());
     backend.lose();
     await until(() => notices.length === 5, 'the loss');
-    expect(notices[4]).toBe('The connection to bigjson was lost.');
+    expect(notices[4]).toBe(common.connectionLost);
     expect(drawer().querySelector('button:disabled, input:disabled')).toBeNull();
     expect(session.indexes).not.toBeNull();
   });

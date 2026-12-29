@@ -1,6 +1,7 @@
 // Zooming into a list of a document and back, and the actions of a row.
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import * as statusBar from '../src/texts/status_bar.ts';
 import { expect, openPage, record, rows, screen, test, wheel, zoomIntoOrders } from './page.ts';
 import { generate } from './program.ts';
 
@@ -66,7 +67,7 @@ test('row actions', async ({ page, run, browserName }) => {
   const copied = async (what: string) => {
     expected.push(what);
     if (copies) await expect.poll(copies).toEqual(expected);
-    await expect(toast).toHaveText('Copied');
+    await expect(toast).toHaveText(statusBar.copied);
     // A toast that is there swallows the next one with the same words.
     await expect(toast).toHaveCount(0);
   };
@@ -103,7 +104,7 @@ test('row actions', async ({ page, run, browserName }) => {
     await page.keyboard.press(next);
     await expect(actions.getByRole('button', { name: 'Copy value' })).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(toast).toHaveText('Copied');
+    await expect(toast).toHaveText(statusBar.copied);
     if (copies) await expect.poll(async () => (await copies()).length).toBe(4);
   });
   await test.step('Zoom in', async () => {

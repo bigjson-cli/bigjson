@@ -14,6 +14,9 @@ pub static CANCEL: Text = Text::fixed("Cancel");
 /// action: Close
 pub static CLOSE: Text = Text::fixed("Close");
 
+/// error: The connection to bigjson was lost.
+pub static CONNECTION_LOST: Text = Text::fixed("The connection to bigjson was lost.");
+
 /// action: Create
 pub static CREATE: Text = Text::fixed("Create");
 
@@ -34,6 +37,9 @@ pub static NAME: Text = Text::fixed("Name");
 
 /// action: Rename
 pub static RENAME: Text = Text::fixed("Rename");
+
+/// error: The request was stopped.
+pub static REQUEST_STOPPED: Text = Text::fixed("The request was stopped.");
 
 /// action: Save
 pub static SAVE: Text = Text::fixed("Save");

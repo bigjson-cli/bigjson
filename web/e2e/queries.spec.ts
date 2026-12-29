@@ -1,8 +1,11 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the texts are queries
 // Exports with a query (design spec, section 11a), in the page of the real program: the field for
 // the query, its preview, tables, and the history of queries.
+
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
+import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as queries from '../src/texts/queries.ts';
 import { expect, filterBy, matches, openPage, saveAs, savedSessions, sessionButton, test } from './page.ts';
 import { dropFromMemory, generate } from './program.ts';
@@ -12,15 +15,17 @@ const large = () => generate('events.jsonl', { size: '2GiB' });
 
 const START = queries.startFromFields;
 
-const dialog = (page: Page): Locator => page.getByRole('dialog', { name: /^Export (matching )?records$/ });
+const dialog = (page: Page): Locator =>
+  page.getByRole('dialog', { name: new RegExp(`^(${exportTexts.title}|${exportTexts.titleMatching})$`) });
 const field = (page: Page): Locator => dialog(page).getByRole('combobox', { name: 'Query' });
 const error = (page: Page): Locator => dialog(page).locator('.query-error');
-const preview = (page: Page): Locator => dialog(page).getByRole('region', { name: 'Preview' });
+const preview = (page: Page): Locator => dialog(page).getByRole('region', { name: exportTexts.preview });
 const below = (page: Page): Locator => dialog(page).locator('.preview-status');
-const format = (page: Page): Locator => dialog(page).getByRole('combobox', { name: 'Format' });
+const format = (page: Page): Locator => dialog(page).getByRole('combobox', { name: exportTexts.formatLabel });
 const button = (page: Page, name: string): Locator => dialog(page).getByRole('button', { name, exact: true });
 const completions = (page: Page): Locator => dialog(page).getByRole('listbox').getByRole('option');
-const told = (page: Page): Locator => page.getByText(/^Exported \d/);
+const told = (page: Page): Locator =>
+  page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`));
 
 async function openExport(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Export…' }).click();
@@ -28,7 +33,7 @@ async function openExport(page: Page): Promise<void> {
 }
 
 const writeTo = (page: Page, path: string): Promise<void> =>
-  dialog(page).getByRole('textbox', { name: 'Write to' }).fill(path);
+  dialog(page).getByRole('textbox', { name: exportTexts.writeTo }).fill(path);
 
 /** Waits until the server has said of this very text what its last word is. */
 async function coloured(page: Page, lastWord: string): Promise<void> {
@@ -72,7 +77,7 @@ test('writes a query with completion', async ({ page, run }, testInfo) => {
   await page.keyboard.press('ControlOrMeta+Enter');
   const broken = 2_000 - events.length;
   await expect(told(page)).toContainText(
-    `Exported ${events.length.toLocaleString('en-US')} records to ${path}, ${broken} broken records left out`,
+    exportTexts.exported(events.length) + exportTexts.exportedTo(path) + exportTexts.exportedBroken(broken),
   );
   expect(linesOf(path)).toEqual(outputs);
 });
@@ -93,13 +98,15 @@ test('exports a table for a spreadsheet', async ({ page, run }, testInfo) => {
   await expect(field(page)).toHaveValue(written);
 
   await format(page).selectOption('csv');
-  await expect(dialog(page).getByRole('textbox', { name: 'Write to' })).toHaveValue(/events\.filtered\.csv$/);
+  await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toHaveValue(
+    /events\.filtered\.csv$/,
+  );
   await expect(preview(page)).toContainText(/^ts,level,service,/);
-  await dialog(page).getByRole('checkbox', { name: 'For Excel' }).check();
+  await dialog(page).getByRole('checkbox', { name: exportTexts.forExcel }).check();
   const path = testInfo.outputPath('errors.csv');
   await writeTo(page, path);
-  await button(page, 'Export').click();
-  await expect(told(page)).toContainText(`Exported ${found.toLocaleString('en-US')} records to ${path}`);
+  await button(page, exportTexts.doExport).click();
+  await expect(told(page)).toContainText(exportTexts.exported(found) + exportTexts.exportedTo(path));
   const bytes = readFileSync(path);
   expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   const rows = bytes.subarray(3).toString().split('\r\n');
@@ -116,25 +123,25 @@ test('shows where a query is wrong', async ({ page, run }) => {
   const query = (name: string) => `$.map(r => ({\n  level: ${name}.level\n}))`;
   await field(page).fill(query('r'));
   await expect(preview(page)).toContainText('{"level":"info"}');
-  await expect(button(page, 'Export')).toBeEnabled();
+  await expect(button(page, exportTexts.doExport)).toBeEnabled();
   await field(page).fill(query('x'));
   await expect(error(page)).toHaveText('Unknown name "x". (line 2, column 10)');
   await expect(dialog(page).locator('.query-copy .wrong')).toHaveText('x');
-  await expect(button(page, 'Export')).toBeDisabled();
-  await expect(button(page, 'Download')).toBeDisabled();
+  await expect(button(page, exportTexts.doExport)).toBeDisabled();
+  await expect(button(page, common.download)).toBeDisabled();
   // The last good preview stays, dimmed.
   await expect(preview(page)).toHaveClass(/stale/);
   await expect(preview(page)).toContainText('{"level":"info"}');
   await field(page).fill(query('r'));
   await expect(error(page)).toBeHidden();
-  await expect(button(page, 'Export')).toBeEnabled();
+  await expect(button(page, exportTexts.doExport)).toBeEnabled();
   // A table needs columns.
   await field(page).fill('$.map(r => r.level)');
   await format(page).selectOption('tsv');
   await expect(error(page)).toHaveText(
     'A table needs a query that ends in {…} with fixed names. (line 1, column 3)',
   );
-  await expect(button(page, 'Export')).toBeDisabled();
+  await expect(button(page, exportTexts.doExport)).toBeDisabled();
 });
 
 test('keeps queries in a session', async ({ page, run }, testInfo) => {
@@ -146,7 +153,7 @@ test('keeps queries in a session', async ({ page, run }, testInfo) => {
   await openExport(page);
   await field(page).fill(query);
   await writeTo(page, testInfo.outputPath('times.jsonl'));
-  await button(page, 'Export').click();
+  await button(page, exportTexts.doExport).click();
   await expect(told(page)).toBeVisible();
   // Written, before the program ends.
   await expect
@@ -160,8 +167,8 @@ test('keeps queries in a session', async ({ page, run }, testInfo) => {
   await openExport(page);
   await expect(field(page)).toHaveValue(query);
   await field(page).fill('');
-  await button(page, 'Recent queries').click();
-  const recent = dialog(page).getByRole('dialog', { name: 'Recent queries' });
+  await button(page, exportTexts.recentQueries).click();
+  const recent = dialog(page).getByRole('dialog', { name: exportTexts.recentQueries });
   await recent.getByRole('button', { name: /^\$\.filter/ }).click();
   await expect(field(page)).toHaveValue(query);
   await expect(preview(page)).toContainText('{"time":"2026-');
@@ -180,12 +187,12 @@ test('stops an export with a query', async ({ page, run }, testInfo) => {
   const path = testInfo.outputPath('stopped.jsonl');
   await writeTo(page, path);
   if (process.platform === 'linux') dropFromMemory(input);
-  await button(page, 'Export').click();
-  await expect(dialog(page)).toContainText('Exporting…');
+  await button(page, exportTexts.doExport).click();
+  await expect(dialog(page)).toContainText(exportTexts.exporting);
   // It has begun to write.
   const inFolder = () => readdirSync(testInfo.outputPath('.')).filter((name) => name.includes('stopped'));
   await expect.poll(inFolder).toHaveLength(1);
-  await button(page, 'Cancel').click();
+  await button(page, common.cancel).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect.poll(inFolder).toEqual([]);
   expect(existsSync(path)).toBe(false);
@@ -197,34 +204,34 @@ test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   const press = (key: string) => page.keyboard.press(key);
   await page.getByRole('button', { name: 'Export…' }).focus();
   await press('Enter');
-  await expect(dialog(page).getByRole('textbox', { name: 'Write to' })).toBeFocused();
+  await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toBeFocused();
   await format(page).focus();
   // The first letter chooses in a list of any browser and system.
   await page.keyboard.type('CSV');
   await expect(format(page)).toHaveValue('csv');
   await dialog(page).getByRole('combobox', { name: 'Values that are not there' }).focus();
   await page.keyboard.type('Write this');
-  const value = dialog(page).getByRole('textbox', { name: 'Value to write' });
+  const value = dialog(page).getByRole('textbox', { name: exportTexts.valueToWrite });
   await value.focus();
   await page.keyboard.type('"-"');
-  await expect(button(page, 'Export')).toBeEnabled();
+  await expect(button(page, exportTexts.doExport)).toBeEnabled();
 
   // From the top each control is reached, in the order of the dialog, and nothing holds the focus.
   await dialog(page).getByRole('button', { name: 'Close' }).focus();
   const order = [
     button(page, START),
-    button(page, 'Recent queries'),
+    button(page, exportTexts.recentQueries),
     field(page),
     format(page),
     dialog(page).getByRole('combobox', { name: 'Values that are not there' }),
     value,
-    dialog(page).getByRole('checkbox', { name: 'Write texts as they are' }),
-    dialog(page).getByRole('checkbox', { name: 'For Excel' }),
+    dialog(page).getByRole('checkbox', { name: exportTexts.asTheyAre }),
+    dialog(page).getByRole('checkbox', { name: exportTexts.forExcel }),
     preview(page),
-    dialog(page).getByRole('textbox', { name: 'Write to' }),
-    button(page, 'Cancel'),
-    button(page, 'Download'),
-    button(page, 'Export'),
+    dialog(page).getByRole('textbox', { name: exportTexts.writeTo }),
+    button(page, common.cancel),
+    button(page, common.download),
+    button(page, exportTexts.doExport),
   ];
   // Safari leaves buttons out unless the user asks for them, with this key.
   const next = testInfo.project.name === 'webkit' ? 'Alt+Tab' : 'Tab';
@@ -254,11 +261,11 @@ test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   await expect(field(page)).toHaveValue('$.map(r => ({level: r.level,\nlate: r.latency_ms}))');
   await press(next);
   await expect(format(page)).toBeFocused();
-  await dialog(page).getByRole('checkbox', { name: 'Write texts as they are' }).focus();
+  await dialog(page).getByRole('checkbox', { name: exportTexts.asTheyAre }).focus();
   await press('Space');
   await expect(preview(page)).toContainText(/^level,late\r?\n/);
   const path = testInfo.outputPath('keys.csv');
-  await dialog(page).getByRole('textbox', { name: 'Write to' }).focus();
+  await dialog(page).getByRole('textbox', { name: exportTexts.writeTo }).focus();
   await press('ControlOrMeta+a');
   await page.keyboard.type(path);
   await press('ControlOrMeta+Enter');
@@ -269,9 +276,9 @@ test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   await page.getByRole('button', { name: 'Export…' }).focus();
   await press('Enter');
   await expect(field(page)).toHaveValue(/latency_ms/);
-  await button(page, 'Recent queries').focus();
+  await button(page, exportTexts.recentQueries).focus();
   await press('Enter');
-  const recent = dialog(page).getByRole('dialog', { name: 'Recent queries' });
+  const recent = dialog(page).getByRole('dialog', { name: exportTexts.recentQueries });
   const star = recent.getByRole('button', { name: 'Star' });
   await star.focus();
   await press('Enter');
@@ -293,7 +300,7 @@ test('fits a narrow window', async ({ page, run }) => {
   await expect(field(page)).toHaveValue(/^\$\.map/);
   await format(page).selectOption('csv');
   await dialog(page).getByRole('combobox', { name: 'Values that are not there' }).selectOption('value');
-  await dialog(page).getByRole('textbox', { name: 'Value to write' }).fill('a text without quotes');
+  await dialog(page).getByRole('textbox', { name: exportTexts.valueToWrite }).fill('a text without quotes');
   await expect(dialog(page)).toContainText('The value must be JSON: text needs double quotes');
   await field(page).fill(`$.map(r => ({a: ${'nothing_of_that_name'.repeat(6)}}))`);
   await expect(error(page)).toContainText('Unknown name');
@@ -338,6 +345,6 @@ test('fits a narrow window', async ({ page, run }) => {
   });
   expect(faults).toEqual([]);
   // Whatever is wrong with the query, the buttons at the foot can be reached.
-  await button(page, 'Cancel').click();
+  await button(page, common.cancel).click();
   await expect(dialog(page)).toHaveCount(0);
 });

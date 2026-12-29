@@ -25,7 +25,7 @@ export const shownName = (name: string): Text => data(shownText(name, SHOWN_NAME
 export const sentence = (message: string): Text => told(shownText(message, SHOWN_SENTENCE));
 
 const asError = (error: unknown): RequestError =>
-  error instanceof RequestError ? error : new RequestError('internal', String(error));
+  error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
 
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
