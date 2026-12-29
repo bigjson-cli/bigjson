@@ -674,9 +674,27 @@ function worstRecord(bytes: number): Record<string, string | number> {
   return parts;
 }
 
+/**
+ * The cases that rest on difference 17 of the demo's conditions (`src/demo/query.ts`), and what
+ * the demo gives: in a condition the text of an item has its numbers as JavaScript writes them.
+ */
+const DIFFERENCE_17: ReadonlyMap<string, string> = new Map([
+  [String.raw`$.map(r => r).filter("\"a\":1.0")`, ''],
+  ['$.map(r => [r.a, r.a + 0]).filter(text(.[0]) == "1.0" and text(.[1]) == "1")', ''],
+]);
+
 describe('running', () => {
-  it('every case gives its result', () => {
-    const those = cases.filter(({ error }) => !error);
+  it('two cases differ from the program by difference 17', () => {
+    const those = cases.filter(({ query }) => DIFFERENCE_17.has(query));
+    expect(those).toHaveLength(DIFFERENCE_17.size);
+    for (const one of those) {
+      expect(resultOf(one).text, one.query).toBe(DIFFERENCE_17.get(one.query));
+      expect(one.expect).not.toBe(DIFFERENCE_17.get(one.query));
+    }
+  });
+
+  it('every other case gives its result', () => {
+    const those = cases.filter(({ error, query }) => !error && !DIFFERENCE_17.has(query));
     const wrong = those
       .map((one) => ({
         query: shown(one.query),
