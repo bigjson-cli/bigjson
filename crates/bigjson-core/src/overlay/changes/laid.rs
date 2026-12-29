@@ -83,7 +83,7 @@ fn span_of(record: &Record) -> Option<Span> {
 static ROOM: LazyLock<(Mutex<()>, LongRecords)> = LazyLock::new(Default::default);
 
 /// How a chunk is walked with them.
-fn in_room(cancel: &Cancel) -> Walk<'_> {
+pub(super) fn in_room(cancel: &Cancel) -> Walk<'_> {
     let (alone, long) = &*ROOM;
     Walk {
         cancel,

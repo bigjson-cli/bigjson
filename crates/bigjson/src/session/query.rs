@@ -137,7 +137,7 @@ const TIME_MAX: Duration = Duration::from_secs(2);
 const RECORDS_AT_ONCE: usize = 32;
 
 /// How often a preview that waits for a match, or for the index, looks again.
-const LOOK_INTERVAL: Duration = Duration::from_millis(5);
+pub(super) const LOOK_INTERVAL: Duration = Duration::from_millis(5);
 
 pub(super) async fn preview(context: &Context, request: ExportPreview) -> Result<(), Failure> {
     let app = &context.app;
@@ -256,7 +256,7 @@ fn nothing_yet() -> ExportPreviewAnswer {
 }
 
 /// The time of a preview.
-struct Time {
+pub(super) struct Time {
     clock: Option<Clock>,
     /// By the clock of a test.
     end_by_clock: Duration,
@@ -264,7 +264,7 @@ struct Time {
 }
 
 impl Time {
-    fn start(clock: Option<Clock>) -> Self {
+    pub(super) fn start(clock: Option<Clock>) -> Self {
         Self {
             end_by_clock: clock.as_ref().map_or(Duration::ZERO, Clock::now) + TIME_MAX,
             end: Instant::now() + TIME_MAX,
@@ -272,7 +272,7 @@ impl Time {
         }
     }
 
-    async fn is_over(&self) {
+    pub(super) async fn is_over(&self) {
         match &self.clock {
             Some(clock) => clock.until(self.end_by_clock).await,
             None => sleep_until(self.end).await,
@@ -283,7 +283,7 @@ impl Time {
 /// Tells the thread of a preview, when it is dropped, that nobody wants its answer any
 /// more: there is one, or the request has ended.
 #[derive(Default)]
-struct Gone(Cancel);
+pub(super) struct Gone(pub(super) Cancel);
 
 impl Drop for Gone {
     fn drop(&mut self) {
@@ -636,7 +636,8 @@ impl Beginning {
     }
 }
 
-fn place_of(row: &Row) -> RowPlace {
+/// Where a row stands.
+pub(super) fn place_of(row: &Row) -> RowPlace {
     match &row.of {
         RowOf::File(record) => RowPlace::File(Place::Record(record.start)),
         RowOf::New(new) => RowPlace::New(new.id),
@@ -645,7 +646,7 @@ fn place_of(row: &Row) -> RowPlace {
 
 /// Asks for records from one on that was there. `None` when the index has to go on first: one
 /// from the cache was thrown away, and the new one has not come so far.
-fn known(
+pub(super) fn known(
     (container, laid): (&dyn Container, &dyn Laid),
     (from, inclusive): (RowPlace, bool),
     count: usize,

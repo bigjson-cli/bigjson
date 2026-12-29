@@ -1,0 +1,628 @@
+//! `bulk.preview` and `changes.export` (design spec, sections 10 and 12).
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use bigjson::server::testing::{Clock, Hooks, PassGate, asked_previews, running_previews};
+use bigjson_core::limits::{BULK_PREVIEW_RECORDS, CHANGE_TEXT_MAX_CHARS, PREVIEW_RECORDS_MAX};
+use bigjson_core::profile::Profile;
+use bigjson_text::filters;
+use serde_json::{Value, json};
+use support::server::{
+    LINES_PER_CHUNK, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines, wait_until,
+};
+use support::tab::Tab;
+
+/// The time of a preview.
+const TIME: Duration = Duration::from_secs(2);
+
+/// The profile reads nothing, and no preview ends for the time: the clock stands still.
+fn hooks() -> Hooks {
+    Hooks {
+        clock: Some(Clock::new()),
+        profile: Some(Arc::new(|_, _| Ok(Profile::default()))),
+        ..Hooks::default()
+    }
+}
+
+fn opened(name: &str, content: impl AsRef<[u8]>, hooks: Hooks) -> (Server, Tab, Value) {
+    let server = Place::new().start_with(&[], hooks);
+    let path = server.write(name, content);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    (server, tab, file)
+}
+
+fn add(tab: &mut Tab, file: &Value, change: Value) -> Value {
+    tab.ask(
+        "change.add",
+        json!({ "file": file["id"], "change": change }),
+    )
+}
+
+fn step(tab: &mut Tab, file: &Value, op: &str) {
+    tab.ask(op, json!({ "file": file["id"] }));
+}
+
+fn set(id: &str, path: Value, text: &str) -> Value {
+    json!({ "kind": "set", "container": [], "id": id, "path": path, "text": text })
+}
+
+fn delete(id: &str) -> Value {
+    json!({ "kind": "delete", "container": [], "id": id })
+}
+
+fn bulk(view: &Value, action: &Value) -> Value {
+    json!({ "kind": "bulk", "view": view["id"], "action": action })
+}
+
+fn asked(view: &Value, action: &Value) -> Value {
+    json!({ "view": view["id"], "action": action })
+}
+
+fn preview(tab: &mut Tab, view: &Value, action: &Value) -> Value {
+    tab.ask("bulk.preview", asked(view, action))
+}
+
+/// The error of a request.
+fn error(tab: &mut Tab, op: &str, fields: Value) -> (String, String) {
+    let id = tab.send(op, fields);
+    let error = tab.answer(id);
+    assert_eq!(error["ev"], "error", "{error}");
+    let text = |name: &str| error[name].as_str().expect("a text").to_owned();
+    (text("code"), text("message"))
+}
+
+fn samples(answer: &Value) -> Vec<(Value, Value)> {
+    let samples = answer["samples"].as_array().expect("a list");
+    let texts = |sample: &Value| (sample["before"].clone(), sample["after"].clone());
+    samples.iter().map(texts).collect()
+}
+
+// ------------------------------------------------------------------- the preview
+
+#[test]
+fn a_preview_shows_the_first_three() {
+    let content = "{\"tag\":0}\n{\"tag\":\"b\",\"o\":{\"x\":1}}\n{\"tag\":\"a\"}\n{\"n\":\n{}\n";
+    let (_server, mut tab, file) = opened("a.jsonl", content, hooks());
+    let view = tab.filter(&file, "$bytes > 0");
+    tab.counted(&view);
+    add(&mut tab, &file, delete("0"));
+    let new = json!({ "kind": "insert", "container": [], "after": "10", "text": "{\"tag\":[1]}" });
+    let new = add(&mut tab, &file, new)["id"].clone();
+    // One that is only kept is not in the set.
+    let some = tab.filter(&file, "tag == \"b\" or tag == \"a\"");
+    tab.count_that(&view, "the count of now", |count| {
+        count["done"] == true && count["matched"] == 5
+    });
+    let none = Value::Null;
+    for (action, expected) in [
+        (
+            json!({ "op": "set", "path": "tag", "text": "7" }),
+            [("\"b\"", "7"), ("[1]", "7"), ("\"a\"", "7")].map(|(a, b)| (json!(a), json!(b))),
+        ),
+        (
+            json!({ "op": "set", "path": "o.x", "text": "7" }),
+            [
+                (json!("1"), json!("7")),
+                (none.clone(), none.clone()),
+                (none.clone(), none.clone()),
+            ],
+        ),
+        (
+            json!({ "op": "remove", "path": "tag" }),
+            ["\"b\"", "[1]", "\"a\""].map(|text| (json!(text), none.clone())),
+        ),
+        (
+            json!({ "op": "rename", "path": "tag", "to": "k" }),
+            ["\"b\"", "[1]", "\"a\""].map(|text| (json!(text), none.clone())),
+        ),
+        (
+            json!({ "op": "set", "path": "tag[]", "text": "{}" }),
+            [("\"b\"", "\"b\""), ("[1]", "[{}]"), ("\"a\"", "\"a\"")]
+                .map(|(a, b)| (json!(a), json!(b))),
+        ),
+        (
+            json!({ "op": "delete" }),
+            [
+                "{\"tag\":\"b\",\"o\":{\"x\":1}}",
+                "{\"tag\":[1]}",
+                "{\"tag\":\"a\"}",
+            ]
+            .map(|text| (json!(text), none.clone())),
+        ),
+    ] {
+        let answer = preview(&mut tab, &view, &action);
+        assert_eq!(
+            (&answer["count"], &answer["complete"]),
+            (&json!(5), &json!(true))
+        );
+        assert_eq!(samples(&answer), expected, "{action}");
+        let all = answer["samples"].as_array().expect("a list");
+        let ids: Vec<_> = all
+            .iter()
+            .map(|one| (one["id"].clone(), one["number"].clone()))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                (json!("10"), json!(2)),
+                (new.clone(), none.clone()),
+                (json!("34"), json!(3))
+            ]
+        );
+    }
+    // A long text is cut.
+    let long = format!("\"{}\"", "é".repeat(2 * CHANGE_TEXT_MAX_CHARS));
+    let action = json!({ "op": "set", "path": "tag", "text": long });
+    let answer = preview(&mut tab, &view, &action);
+    let after = answer["samples"][0]["after"]
+        .as_str()
+        .expect("a text")
+        .to_owned();
+    assert_eq!(after.chars().count(), CHANGE_TEXT_MAX_CHARS + 1);
+    assert!(after.starts_with("\"é") && after.ends_with("é…"));
+
+    tab.counted(&some);
+    add(&mut tab, &file, set("10", json!(["tag"]), "\"c\""));
+    tab.count_that(&some, "the count of now", |count| {
+        count["done"] == true && count["matched"] == 1
+    });
+    let answer = preview(&mut tab, &some, &json!({ "op": "remove", "path": "tag" }));
+    assert_eq!(answer["count"], 1);
+    assert_eq!(samples(&answer), [(json!("\"a\""), none)]);
+}
+
+/// The preview does not look for records that have the field: there can be a billion others. Nor
+/// for more than so many that are not marked deleted.
+#[test]
+fn a_preview_looks_at_few_records() {
+    let looked = Arc::new(AtomicUsize::new(0));
+    let hooks = Hooks {
+        previewed: Some(Arc::clone(&looked)),
+        ..hooks()
+    };
+    let most = usize::try_from(PREVIEW_RECORDS_MAX).expect("few");
+    let last = "{\"n\":0,\"x\":1}\n";
+    let content = numbered_lines(PREVIEW_RECORDS_MAX) + last;
+    let (_server, mut tab, file) = opened("a.jsonl", &content, hooks);
+    let view = tab.filter(&file, "$bytes > 0");
+    tab.counted(&view);
+    let action = json!({ "op": "remove", "path": "x" });
+    let answer = preview(&mut tab, &view, &action);
+    assert_eq!(answer["count"], most + 1);
+    assert_eq!(
+        samples(&answer),
+        vec![(Value::Null, Value::Null); BULK_PREVIEW_RECORDS]
+    );
+    assert_eq!(looked.swap(0, Ordering::SeqCst), BULK_PREVIEW_RECORDS);
+
+    // All are marked deleted but the last one, which is one too far.
+    let others = tab.filter(&file, "n > 0");
+    tab.counted(&others);
+    add(&mut tab, &file, bulk(&others, &json!({ "op": "delete" })));
+    tab.count_that(&view, "the count of now", |count| {
+        count["done"] == true && count["matched"] == 1
+    });
+    let answer = preview(&mut tab, &view, &action);
+    assert_eq!(
+        (&answer["count"], &answer["complete"]),
+        (&json!(1), &json!(true))
+    );
+    assert_eq!(samples(&answer), []);
+    assert_eq!(looked.swap(0, Ordering::SeqCst), most);
+    // One less, and it is found.
+    let restored = json!({ "kind": "insert", "container": [], "after": "0", "text": "{\"x\":5}" });
+    add(&mut tab, &file, restored);
+    let answer = preview(&mut tab, &view, &action);
+    assert_eq!(samples(&answer), [(json!("5"), Value::Null)]);
+}
+
+#[test]
+fn a_preview_of_a_wrong_action() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(3), hooks());
+    let view = tab.filter(&file, "n > 0");
+    tab.counted(&view);
+    let path = filters::EXPECTED_FIELD_PATH.as_str();
+    for (action, message) in [
+        (json!({ "op": "remove", "path": "a b" }), path),
+        (json!({ "op": "remove", "path": "" }), path),
+        (json!({ "op": "rename", "path": "a = 1", "to": "b" }), path),
+        (
+            json!({ "op": "set", "path": "a", "text": "x" }),
+            "Not valid JSON: unexpected character",
+        ),
+    ] {
+        let expected = ("change_refused".to_owned(), message.to_owned());
+        assert_eq!(
+            error(&mut tab, "bulk.preview", asked(&view, &action)),
+            expected
+        );
+        // The change itself is refused in the same words.
+        let change = json!({ "file": file["id"], "change": bulk(&view, &action) });
+        assert_eq!(error(&mut tab, "change.add", change), expected);
+    }
+    let long = "x".repeat((1 << 20) + 1);
+    for action in [
+        json!({ "op": "remove", "path": long }),
+        json!({ "op": "rename", "path": "n", "to": long }),
+        json!({ "op": "set", "path": "n", "text": format!("\"{long}\"") }),
+    ] {
+        assert_eq!(
+            tab.refused("bulk.preview", asked(&view, &action)),
+            "too_large"
+        );
+    }
+}
+
+/// Without a filter there is no bulk change, and none of a view that is not there or is that of
+/// another tab.
+#[test]
+fn a_preview_without_a_filter() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), hooks());
+    let (all, some) = (tab.view(&file), tab.filter(&file, "n > 0"));
+    let action = json!({ "op": "delete" });
+    assert_eq!(
+        tab.refused("bulk.preview", asked(&all, &action)),
+        "bad_request"
+    );
+    let mut other = server.tab();
+    assert_eq!(
+        other.refused("bulk.preview", asked(&some, &action)),
+        "not_open"
+    );
+    tab.ask("view.close", json!({ "view": some["id"] }));
+    assert_eq!(
+        tab.refused("bulk.preview", asked(&some, &action)),
+        "not_open"
+    );
+}
+
+#[test]
+fn a_newer_preview_ends_the_older() {
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        preview_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let view = tab.filter(&file, "n > 0");
+    tab.counted(&view);
+    let action = json!({ "op": "delete" });
+    let first = tab.send("bulk.preview", asked(&view, &action));
+    wait_until("the first one", || gate.waiting() == 1);
+    // More than there are threads: they wait for the one that hangs, and take none.
+    let others: Vec<u64> = (0..20)
+        .map(|_| tab.send("bulk.preview", asked(&view, &action)))
+        .collect();
+    let (last, before) = others.split_last().expect("some");
+    for id in std::iter::once(&first).chain(before) {
+        assert_eq!(tab.answer(*id)["code"], "cancelled");
+    }
+    assert_eq!(running_previews(server.running()), 1);
+    assert_eq!(asked_previews(server.running()), 1);
+    // Another tab does not wait for them.
+    let mut other = server.tab();
+    let own = other.filter(&file, "n > 5");
+    other.counted(&own);
+    let id = other.send("bulk.preview", asked(&own, &action));
+    wait_until("that of the other tab", || gate.waiting() == 2);
+    gate.open();
+    assert_eq!(other.answer(id)["count"], 4);
+    assert_eq!(
+        tab.answer(*last)["samples"].as_array().map(Vec::len),
+        Some(3)
+    );
+}
+
+/// The dialog shows the first records before the count is done, and says that it is not.
+#[test]
+fn a_preview_while_it_counts() {
+    let gate = PassGate::new();
+    let (clock, looked) = (Clock::new(), Arc::new(AtomicUsize::new(0)));
+    let hooks = Hooks {
+        previewed: Some(Arc::clone(&looked)),
+        pass_gate: Some(gate.clone()),
+        clock: Some(clock.clone()),
+        ..hooks()
+    };
+    let (_server, mut tab, file) = opened("a.jsonl", chunks_of_lines(6), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    gate.let_through(1);
+    let action = json!({ "op": "remove", "path": "n" });
+    let view = tab.filter(&file, "n in [2, 3, 30]");
+    tab.count_that(&view, "the first chunk", |count| count["matched"] == 2);
+    // The third one lies behind the gate, so the time ends.
+    let id = tab.send("bulk.preview", asked(&view, &action));
+    wait_until("the two before it", || looked.load(Ordering::SeqCst) == 2);
+    clock.advance(TIME);
+    let answer = tab.answer(id);
+    assert_eq!(
+        (&answer["count"], &answer["complete"]),
+        (&json!(2), &json!(false))
+    );
+    let of = |n: u32| (json!(n.to_string()), Value::Null);
+    // The second one can be at work when the time ends.
+    let found = samples(&answer);
+    assert!(
+        !found.is_empty() && [of(2), of(3)].starts_with(&found),
+        "{answer}"
+    );
+    gate.open();
+    assert_eq!(tab.counted(&view)["matched"], 3);
+    let answer = preview(&mut tab, &view, &action);
+    assert_eq!(
+        (&answer["count"], &answer["complete"]),
+        (&json!(3), &json!(true))
+    );
+    assert_eq!(samples(&answer), [of(2), of(3), of(30)]);
+    const { assert!(30 > LINES_PER_CHUNK) };
+}
+
+/// A drive that hangs holds no answer: it has what was found till then.
+#[test]
+fn a_preview_ends_in_time() {
+    let (gate, clock) = (PassGate::new(), Clock::new());
+    let hooks = Hooks {
+        preview_gate: Some(gate.clone()),
+        clock: Some(clock.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let view = tab.filter(&file, "n > 0");
+    tab.counted(&view);
+    gate.let_through(1);
+    let id = tab.send("bulk.preview", asked(&view, &json!({ "op": "delete" })));
+    wait_until("the second record", || {
+        gate.read() == 1 && gate.waiting() == 1
+    });
+    clock.advance(TIME);
+    let answer = tab.answer(id);
+    assert_eq!(
+        (&answer["count"], &answer["complete"]),
+        (&json!(9), &json!(true))
+    );
+    assert_eq!(samples(&answer), [(json!("{\"n\":1}"), Value::Null)]);
+    assert_eq!(running_previews(server.running()), 1);
+    gate.open();
+    wait_until("the end of its thread", || {
+        running_previews(server.running()) == 0
+    });
+}
+
+#[test]
+fn a_preview_ends_with_its_view() {
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        preview_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let view = tab.filter(&file, "n > 0");
+    tab.counted(&view);
+    let id = tab.send("bulk.preview", asked(&view, &json!({ "op": "delete" })));
+    wait_until("the preview", || gate.waiting() == 1);
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    assert_eq!(tab.answer(id)["code"], "not_open");
+    gate.open();
+    wait_until("the end of its thread", || {
+        running_previews(server.running()) == 0
+    });
+}
+
+/// A change of a file that is another one now is refused, so its preview is, too.
+#[test]
+fn a_preview_of_a_file_that_was_rewritten() {
+    let hooks = Hooks {
+        no_watcher: true,
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let view = tab.filter(&file, "n > 0");
+    tab.counted(&view);
+    std::fs::write(server.path("a.jsonl"), "1\n").expect("it is written");
+    let action = json!({ "op": "delete" });
+    assert_eq!(
+        tab.refused("bulk.preview", asked(&view, &action)),
+        "changed"
+    );
+}
+
+/// Of a member the value, without its name, and with the changes of a list around it.
+#[test]
+fn a_preview_in_a_list_and_an_object() {
+    let (_server, mut tab, file) = opened("a.json", "{\"a\":[1,{\"b\":2}],\"c\":3}", hooks());
+    let list = tab.filter_in(&file, json!(["1"]), "$bytes > 0");
+    tab.counted(&list);
+    let answer = preview(
+        &mut tab,
+        &list,
+        &json!({ "op": "set", "path": "b", "text": "[ 5 ]" }),
+    );
+    assert_eq!(
+        samples(&answer),
+        [(Value::Null, Value::Null), (json!("2"), json!("[ 5 ]"))]
+    );
+    let members = tab.filter(&file, "$bytes > 0");
+    tab.counted(&members);
+    let answer = preview(&mut tab, &members, &json!({ "op": "delete" }));
+    assert_eq!(
+        samples(&answer),
+        [
+            (json!("[1,{\"b\":2}]"), Value::Null),
+            (json!("3"), Value::Null)
+        ]
+    );
+}
+
+// -------------------------------------------------------- the preview and the change
+
+/// Cheap numbers, the same in each run.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, most: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        usize::try_from(self.0 >> 33).expect("it fits") % most
+    }
+
+    fn one<'a>(&mut self, of: &[&'a str]) -> &'a str {
+        of[self.below(of.len())]
+    }
+
+    /// A value with the names a, b and c, some of them twice, spaced in different ways.
+    fn value(&mut self, depth: usize) -> String {
+        let count = self.below(4);
+        let blank = self.one(&["", " "]);
+        match self.below(if depth == 0 { 2 } else { 5 }) {
+            0 => self.one(&["1", "null", "-2.50", "1e2", "0"]).to_owned(),
+            1 => self.one(&["\"x\"", "\"é\\u0041\"", "[]", "{}"]).to_owned(),
+            2 => {
+                let items: Vec<String> = (0..count).map(|_| self.value(depth - 1)).collect();
+                format!("[{}]", items.join(&format!(",{blank}")))
+            }
+            _ => {
+                let members: Vec<String> = (0..count)
+                    .map(|_| {
+                        let name = self.one(&["a", "b", "c"]);
+                        format!("\"{name}\":{blank}{}", self.value(depth - 1))
+                    })
+                    .collect();
+                format!("{{{}}}", members.join(&format!(",{blank}")))
+            }
+        }
+    }
+
+    fn path(&mut self) -> String {
+        let mut path = self.one(&["a", "b", "c"]).to_owned();
+        for _ in 0..self.below(3) {
+            path += self.one(&[".a", ".b", ".c", "[]", "[0]", "[1]", "[-1]"]);
+        }
+        path
+    }
+
+    fn action(&mut self) -> Value {
+        let path = self.path();
+        match self.below(4) {
+            0 => json!({ "op": "remove", "path": path }),
+            1 => json!({ "op": "rename", "path": path, "to": self.one(&["a", "b", "d"]) }),
+            _ => json!({ "op": "set", "path": path, "text": self.value(2) }),
+        }
+    }
+}
+
+/// The value at a path up to its first `[]`, by a reader of JSON that is not ours. Of names that
+/// come twice it keeps the last one, too.
+fn value_at(record: &str, path: &str) -> Option<Value> {
+    let mut value: Value = serde_json::from_str(record).expect("valid JSON");
+    let path = path.split("[]").next().expect("a beginning");
+    for step in path
+        .replace('[', ".[")
+        .split('.')
+        .filter(|step| !step.is_empty())
+    {
+        value = match step.strip_prefix('[') {
+            None => value.get_mut(step)?.take(),
+            Some(index) => {
+                let index: isize = index.trim_end_matches(']').parse().expect("a number");
+                let items = value.as_array_mut()?;
+                let at = if index < 0 {
+                    items.len().checked_add_signed(index)?
+                } else {
+                    index.unsigned_abs()
+                };
+                items.get_mut(at)?.take()
+            }
+        };
+    }
+    Some(value)
+}
+
+/// 210 records with 70 actions: what the preview says of each is what stands there when the
+/// change was added.
+#[test]
+fn the_preview_is_what_the_change_does() {
+    let mut random = Random(7);
+    let lines: Vec<String> = (0..60)
+        .map(|_| {
+            let [a, b, c] = [(); 3].map(|()| random.value(2));
+            format!("{{\"a\":{a},\"b\": {b},\"c\":{c}}}\n")
+        })
+        .collect();
+    let (_server, mut tab, file) = opened("a.jsonl", lines.concat(), hooks());
+    let mut changed = 0;
+    for _ in 0..70 {
+        let from = 1 + random.below(58);
+        let text = format!("$line >= {from} and $line < {}", from + 3);
+        let view = tab.filter(&file, &text);
+        tab.counted(&view);
+        let action = random.action();
+        let before = texts(&mut tab, &view);
+        let answer = preview(&mut tab, &view, &action);
+        add(&mut tab, &file, bulk(&view, &action));
+        let after = texts(&mut tab, &view);
+        let path = action["path"].as_str().expect("a path");
+        let read = |text: &Value| -> Option<Value> {
+            let text = text.as_str()?;
+            Some(serde_json::from_str(text).expect("valid JSON"))
+        };
+        for (at, (was, is)) in samples(&answer).iter().enumerate() {
+            let what = format!("{action} of {}", before[at]);
+            assert_eq!(read(was), value_at(&before[at], path), "{what}");
+            assert_eq!(read(is), value_at(&after[at], path), "{what}");
+            // Byte for byte, as it will be saved.
+            for (text, record) in [(was, &before[at]), (is, &after[at])] {
+                assert!(text.is_null() || record.contains(text.as_str().expect("a text")));
+            }
+        }
+        assert_eq!(samples(&answer).len(), 3);
+        changed += (0..3).filter(|at| before[*at] != after[*at]).count();
+        step(&mut tab, &file, "change.discard");
+        tab.ask("view.close", json!({ "view": view["id"] }));
+    }
+    assert!(changed > 60, "{changed} records have changed");
+}
+
+/// The records of a view with three of them.
+fn texts(tab: &mut Tab, view: &Value) -> Vec<String> {
+    let mut fields = support::tab::window(view, json!({ "fraction": 0 }), 1, 3);
+    fields["whole"] = true.into();
+    let id = tab.send("view.window", fields);
+    let (rows, _) = tab.whole_window(id);
+    let text = |row: &Value| row["text"].as_str().expect("a text").to_owned();
+    rows.iter().map(text).collect()
+}
+
+/// Of a record above the limit the preview tells that nothing becomes of it but a delete.
+#[test]
+fn a_preview_of_a_large_record() {
+    let large = format!(
+        "{{\"n\":1,\"x\":\"{}\"}}\n{{\"n\":2}}\n",
+        "x".repeat(65 << 20)
+    );
+    let (_server, mut tab, file) = opened("a.jsonl", large, hooks());
+    let view = tab.filter(&file, "$bytes > 0");
+    tab.counted(&view);
+    let action = json!({ "op": "set", "path": "n", "text": "7" });
+    let answer = preview(&mut tab, &view, &action);
+    assert_eq!(answer["count"], 2);
+    assert_eq!(
+        samples(&answer),
+        [(json!("1"), json!("1")), (json!("2"), json!("7"))]
+    );
+    add(&mut tab, &file, bulk(&view, &action));
+    let looks = |tab: &mut Tab, id: &str| {
+        let fields = json!({ "file": file["id"], "container": [], "record": id, "path": ["n"] });
+        tab.ask("record.get", fields)["text"].clone()
+    };
+    assert_eq!(looks(&mut tab, "0"), "1");
+}

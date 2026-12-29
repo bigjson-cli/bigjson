@@ -872,7 +872,12 @@ pub(super) fn bulk_step(
     })
 }
 
-fn action_of(action: &BulkAction) -> Result<Action, Failure> {
+/// The action as the core takes it.
+///
+/// # Errors
+///
+/// `change_refused` for a path that cannot be read; `too_large`.
+pub(super) fn action_of(action: &BulkAction) -> Result<Action, Failure> {
     let path = |text: &str| {
         let bytes = text.len() as u64;
         if bytes > CHANGE_TEXT_MAX_BYTES {

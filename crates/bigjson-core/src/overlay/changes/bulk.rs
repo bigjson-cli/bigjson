@@ -320,7 +320,7 @@ fn owners(record: &[u8], splices: &[Splice]) -> Result<Vec<u64>, Error> {
 /// What an action makes of one record, with `text` as that of a set. `None`: nothing. A record
 /// above [`TESTED_RECORD_MAX_BYTES`] stays as it is, and so does one that would grow above it
 /// or get more splices than one record may have.
-fn acted(
+pub(super) fn acted(
     record: &[u8],
     action: &Action,
     text: &[u8],
@@ -513,14 +513,8 @@ fn text_for_all(text: &str) -> Result<Vec<u8>, Refused> {
     Ok(text.as_bytes()[valid.span.range()].to_vec())
 }
 
-/// Makes a bulk change. `None`: its set has no record.
-pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, Refused> {
-    let NewBulk {
-        at,
-        mut set,
-        action,
-        label,
-    } = new;
+/// The text that an action puts in: none but for a set.
+pub(super) fn text_of(action: &Action) -> Result<Arc<[u8]>, Refused> {
     let check_size = |text: &str| {
         let bytes = text.len() as u64;
         if bytes > CHANGE_TEXT_MAX_BYTES {
@@ -529,7 +523,7 @@ pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, 
         }
         Ok(())
     };
-    let text = match &action {
+    Ok(match action {
         Action::Set { text, .. } => {
             check_size(text)?;
             text_for_all(text)?.into()
@@ -539,7 +533,18 @@ pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, 
             Arc::default()
         }
         Action::Remove { .. } | Action::Delete => Arc::default(),
-    };
+    })
+}
+
+/// Makes a bulk change. `None`: its set has no record.
+pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, Refused> {
+    let NewBulk {
+        at,
+        mut set,
+        action,
+        label,
+    } = new;
+    let text = text_of(&action)?;
     maker.check_place(&at)?;
     let list = super::single::list_of(&at);
     if action == Action::Delete {

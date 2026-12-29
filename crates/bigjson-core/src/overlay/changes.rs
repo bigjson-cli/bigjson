@@ -18,6 +18,7 @@
 //! | `rests` | Which changes have lost what they change |
 //! | `edits` | All changes in the order of the file, for the writer |
 //! | `paths` | The ways to containers before and after a save |
+//! | `trial` | What a bulk change would do, for whoever is about to make one |
 
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
@@ -45,6 +46,9 @@ mod settle;
 mod single;
 mod sorted;
 mod steps;
+mod trial;
+
+pub use trial::{Trial, Tried};
 
 use join::State;
 use laid::{Between, Over};
@@ -345,6 +349,9 @@ pub struct Entry<'a> {
     pub number: Option<u64>,
     /// What it does.
     pub what: What<'a>,
+    /// All of the text of which `what` has the beginning in `after`: JSON as it is put in, or
+    /// the new name. Empty for a change without one. The text before the change is not kept.
+    pub text: &'a [u8],
 }
 
 /// See [`Entry`]. The texts are cut after
@@ -426,6 +433,11 @@ impl<'a> Entry<'a> {
                     label: &bulk.label,
                     count: bulk.set.count,
                 },
+            },
+            text: match &change.does {
+                Does::Set { text, .. } | Does::Replace { text } | Does::Insert { text, .. } => text,
+                Does::Rename { to, .. } => to.as_bytes(),
+                Does::Delete { .. } | Does::Bulk(_) => &[],
             },
         }
     }

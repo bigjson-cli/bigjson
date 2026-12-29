@@ -259,6 +259,25 @@ pub(super) fn find(text: &dyn ReadAt, path: &[PathStep], cancel: &Cancel) -> Res
     }
 }
 
+/// How many items the array has that starts at `start`. 0 for every other value. Behind a fault
+/// it has none.
+pub(super) fn count_items(text: &dyn ReadAt, start: u64, cancel: &Cancel) -> Result<u64, Error> {
+    let mut tokens = Tokens::new(text, start, cancel);
+    let mut items = 0;
+    loop {
+        match tokens.next()? {
+            Step::Start { kind, depth: 0, .. } if kind != crate::kind::ValueKind::Array => {
+                return Ok(0);
+            }
+            Step::Start { depth: 1, .. } => items += 1,
+            Step::End { depth: 0, .. } | Step::Fault(_) | Step::Done | Step::More => {
+                return Ok(items);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The names of an object that a rename asks for.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Names {
