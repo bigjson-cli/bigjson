@@ -2245,8 +2245,8 @@ impl Laid for TooMany {
         self.laid.now(record, look, cancel)
     }
 
-    fn inserted(&self) -> &[bigjson_core::overlay::Inserted] {
-        self.laid.inserted()
+    fn inserted(&self, cancel: &Cancel) -> Result<&[bigjson_core::overlay::Inserted], Error> {
+        self.laid.inserted(cancel)
     }
 
     fn deleted(&self) -> u64 {
@@ -2895,8 +2895,8 @@ fn an_export_of_rows_can_be_stopped() {
             }
             self.0.now(record, look, cancel)
         }
-        fn inserted(&self) -> &[bigjson_core::overlay::Inserted] {
-            &[]
+        fn inserted(&self, _: &Cancel) -> Result<&[bigjson_core::overlay::Inserted], Error> {
+            Ok(&[])
         }
         fn deleted(&self) -> u64 {
             0

@@ -157,7 +157,7 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "bigjson"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "bigjson-core"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "bigjson-text",
  "criterion",
@@ -208,14 +208,14 @@ dependencies = [
 
 [[package]]
 name = "bigjson-text"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "bigjson-text-tools"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "regex",
  "toml",
@@ -2136,7 +2136,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "bigjson-core",
  "clap",

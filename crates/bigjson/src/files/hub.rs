@@ -1,4 +1,23 @@
 //! Which files, tabs and views there are, and who is told what.
+//!
+//! # The order of the locks
+//!
+//! Whoever holds one of these takes only those behind it:
+//!
+//! 1. what lets one thing happen at a time: `Files::in_one_step`, then `FilePending::steps`,
+//!    then the turn for the trees of a session;
+//! 2. the turn of a view to go on to a new state, `Filter::turn`. One for each view, and nobody
+//!    has two of them;
+//! 3. the hub;
+//! 4. what is held only for a look or a change of a few values: the pass and the count of a
+//!    view, the route of the views with one filter, the state of the changes
+//!    (`FilePending::now`), the disk of a file, and the passes. Of these nobody holds two of
+//!    one kind.
+//!
+//! Under the first a thread can read a file and wait for a pass. **Under the others nobody
+//! reads a file, tests a record or waits**, and nothing large is dropped there. The threads of
+//! the passes take only the last kind, and tell of news without a lock, so whoever waits for a
+//! pass under `steps` waits for somebody who needs nothing of him.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -140,18 +159,35 @@ impl Hub {
         Ok(self.end_file(old, true))
     }
 
-    /// A step was made: each view of the file gets its pass for the new `rev`. The caller has
-    /// put the new state into the file, and tells the tabs afterwards.
-    #[allow(dead_code, reason = "package f1 calls it")]
-    pub(super) fn follow_change(&mut self, _file: &Arc<File>, _applied: &Applied) {
-        let _ = self.views.len();
+    /// A step was made: each view of the file with a filter is woken, and goes on to the new
+    /// state without the hub. The caller has put that state into the file, and tells the tabs
+    /// afterwards.
+    pub(super) fn follow_change(&mut self, file: &Arc<File>, _applied: &Applied) {
+        let now = file.pending_now();
+        // After "Discard all" the list is empty, and the step before can be taken back and not
+        // forward. So it is when the only change was reverted, which comes to the same.
+        let is_settled = now.count == 0 && now.is_undoable && !now.is_redoable;
+        let filters = self.views_of(file).filter_map(|view| view.filter.as_ref());
+        filters.for_each(|filter| filter.note_step(&now, is_settled));
     }
 
     /// The same after a save: the bytes of the old state are still there, so its exports go
-    /// on to their end.
+    /// on to their end, with their passes and the index that they wait for. The views end, as
+    /// after a reload. [`Files::let_go_of_saved`](super::Files::let_go_of_saved) follows
+    /// without the lock.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`.
     #[allow(dead_code, reason = "package g1 calls it")]
     pub fn replace_saved(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
-        self.replace_file(new)
+        let old = self.files.iter_mut().find(|file| file.id == new.id);
+        let old = old.ok_or_else(|| not_open(NotOpen::File))?;
+        let old = std::mem::replace(old, new);
+        // Nothing new is opened on it. The work on its containers ends with the last one who
+        // holds them.
+        old.is_closed.store(true, Ordering::Release);
+        Ok(self.end_views(old))
     }
 
     fn end_file(&mut self, file: Arc<File>, is_read_again: bool) -> Gone {
@@ -162,6 +198,10 @@ impl Hub {
         for tab in &self.tabs {
             tab.end_file(file.id, is_read_again);
         }
+        self.end_views(file)
+    }
+
+    fn end_views(&mut self, file: Arc<File>) -> Gone {
         let ended: Vec<Arc<View>> = self
             .views
             .extract_if(|_, view| Arc::ptr_eq(&view.file, &file))

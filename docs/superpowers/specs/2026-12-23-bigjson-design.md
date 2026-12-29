@@ -113,7 +113,7 @@ Not in version 1: use by several people or over the internet; compressed files; 
 2. **Architecture.** A local Rust server. `npx bigjson` starts it and opens the browser. Files are read in place.
 3. **Filter.** A short typed language called Conditions. A Schema check mode, delivered after the filter.
 4. **Languages.** The UI is TypeScript; everything else is Rust.
-5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for look, layout and behaviour.
+5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for layout and behaviour; since 2026-12-29 the look comes from the owner's design system ([UI reference](2026-12-23-bigjson-ui-reference.md)).
 6. **Name.** The tool and its command are called `bigjson`.
 7. **Limits.** The five limits of version 1 on the first page.
 8. **Phases.** Delivery in phases, each a usable release (section 19).
@@ -190,6 +190,8 @@ Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the compu
 Added for phase 2: `regex-automata` 0.4.19, a part of `regex`, used by `bigjson-core` so that a search with a regular expression can be stopped.
 
 Phase 2x adds no crate. `roaring`, a compression crate and a memory map were looked at and are not needed (section 8a).
+
+The fonts of the page are from outside: Poppins (`@fontsource/poppins` 6.0.0) and Lora (`@fontsource/lora` 6.0.1), both under the SIL Open Font License 1.1. Their files are in `web/src/fonts/`.
 
 ## 5. Records, containers, ids
 
@@ -668,33 +670,33 @@ While a save runs, the file can be read and scrolled, and changes to it are refu
 
 ## 11a. Export with a query
 
-**Approved by the owner on 2026-12-25.** He decided: a language of bigjson's own that looks like JavaScript; it stands beside the filter bar and does not replace it; `filter`, `map` and `flatMap` over the records, each record by itself; a setting for values that are not there; broken records are left out; JSONL, JSON, CSV and TSV. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below.
+**Approved by the owner on 2026-12-25.** He decided: a language of bigjson's own that looks like JavaScript; it does not replace the filter bar; `filter`, `map` and `flatMap` over the records, each record by itself; a setting for values that are not there; broken records are left out; JSONL, JSON, CSV and TSV. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below. **On 2026-12-29 he changed one point:** a query asks whether to keep something in the language of the filter bar, by the design [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md), which is built. The example and the decisions below say it as it is now.
 
 An export so far writes whole records ([section 11](#11-save)). With a **query** it writes what the query makes of each record: some of its fields, under other names, in another structure, or one output for each item of a list in it.
 
 ```js
-$.filter(r => r.level == "error" && r.orders.some(o => o.total > 0))
+$.filter(level == "error" and any(orders, total > 0))
  .map(r => ({
    time: r.ts,
    who: { id: r.user.id, name: r.user.name ?? "unknown" },
-   big: r.orders.filter(o => o.total > 100).map(o => o.id)
+   big: r.orders.filter(total > 100).map(o => o.id)
  }))
 ```
 
 ### What a query is
 
 - `$` is the records of the view: the container on the screen, after the filter of the filter bar, in the order of the file, with pending changes applied (phase 3). A member of an object container is its value; its name is `$key`.
-- After `$` come steps, any number in any order: `.filter(f)`, `.map(f)`, `.flatMap(f)`. `$` alone exports as section 11 does.
-- **`filter`** keeps a record when `f` gives `true`. **Decision (owner):** only `true` keeps it; a number, a text or a value that is not there does not, unlike JavaScript.
+- After `$` come steps, any number in any order: `.filter(condition)`, `.map(f)`, `.flatMap(f)`. `$` alone exports as section 11 does.
+- **`filter`** keeps a record when the condition is true for it. **Decision (owner, 2026-12-29):** the condition is one of Conditions, the language of the filter bar, and means the same there and here. It stands also in the methods `filter`, `some`, `every` and `find` of a list, where it looks at the item. Before, a function stood there, and only `true` kept.
 - **`map`** writes what `f` gives, one output for a record.
 - **`flatMap`** writes one output for each item when `f` gives a list, and one output otherwise.
-- A step sees what the step before it gave. Each `f` takes one name: `r => …`.
+- A step sees what the step before it gave. Each `f` takes one name: `r => …`. In a condition `$record` is the record of the file, in every step.
 - **Each record by itself. Decision:** no step sees another record, the number of outputs so far, the time or chance. So a query gives the same output each time, the pass can work on chunks in any order, and an export can be stopped and takes no memory that grows with the file. Sorting, grouping and totals over all records are not in this version ([section 21](#21-later)).
-- **Beside the filter bar. Decision:** the filter bar keeps its language and is applied first, with its speed-ups and field indexes. A `filter` step of the query is tested record by record, without indexes. So the coarse choice belongs in the bar.
+- **One language for filters. Decision (owner, 2026-12-29):** Conditions decide in the filter bar, in stages, in bulk changes, behind `--filter` and inside of a query; `r => …` stays for shaping. This replaces the decision "Beside the filter bar". The bar is applied first, with its speed-ups and field indexes. A `filter` step of the query is tested record by record, without indexes. So the coarse choice still belongs in the bar.
 
 ### The language inside `f`
 
-It is defined in a **Queries reference** with a cases file, as Conditions are; package s of phase 2y writes both. In outline:
+`f` is the function of `map`, `flatMap` and `reduce`. What a condition can say is in the [Conditions reference](2026-12-23-bigjson-conditions-reference.md). The language of a query is defined in a **Queries reference** with a cases file, as Conditions are; package s of phase 2y writes both. In outline:
 
 | | What there is |
 |---|---|
@@ -709,8 +711,9 @@ It is defined in a **Queries reference** with a cases file, as Conditions are; p
 
 **Where it differs from JavaScript. Decisions:**
 
-- **It always ends.** There are no statements, no names that are set, no loops, and no `function`. An arrow function stands only as the argument of one of the methods above: it is no value, so it cannot be kept, handed on or called, and nothing can call itself.
+- **It always ends.** There are no statements, no names that are set, no loops, and no `function`. An arrow function stands only as the argument of `map`, `flatMap` and `reduce`: it is no value, so it cannot be kept, handed on or called, and nothing can call itself.
 - **Nothing fails half way.** Reading a member of something that is not an object, or an item that is not there, gives a value that is *not there* (`undefined`), never an error. A query that parses runs over every record.
+- **What is not there equals nothing,** not even another value that is not there, as in Conditions. The word `undefined` asks for it: `r.a == undefined`.
 - **Nothing is converted silently.** `"1" == 1` is false, `1 + "a"` is not there. `Number` and `String` convert on request.
 - **Numbers are exact as in Conditions:** integers in 64 bits. A number that is only copied is written with the digits it has in the file: `1.0` stays `1.0`.
 - **Objects keep the order of their members** as in the file.
@@ -757,7 +760,7 @@ The query is read once before the pass. The scanner picks only the fields that t
 
 ### In the page
 
-The export dialog gets a field for the query, of several lines. It colours the text, completes field names from the profile after `r.` and the methods after a value, and shows an error with line and column. Below it, a **preview** shows the first outputs as they will be written, and follows the typing. Recent queries are kept and can be starred, as filters are; in a session they belong to it. **Decision (owner):** the query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file. In a session it is kept with the place. The button that opens the dialog is there for every list, not only for a filtered one. Without a filter the new file is suggested as `events.export.jsonl`, with one as `events.filtered.jsonl`, each with the ending of its format; the same for a download. The UI reference gets a section for the dialog.
+The export dialog gets a field for the query, of several lines. It colours the text, completes field names from the profile after `r.` and in a condition, and the methods after a value, and shows an error with line and column. Below it, a **preview** shows the first outputs as they will be written, and follows the typing. Recent queries are kept and can be starred, as filters are; in a session they belong to it. **Decision (owner):** the query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file. In a session it is kept with the place. The button that opens the dialog is there for every list, not only for a filtered one. Without a filter the new file is suggested as `events.export.jsonl`, with one as `events.filtered.jsonl`, each with the ending of its format; the same for a download. The UI reference gets a section for the dialog.
 
 ### On the command line
 
@@ -1012,7 +1015,7 @@ A change in `change.add`. `path` in a single change is a list of keys and positi
 | `kind` | Fields |
 |---|---|
 | `set` | `container`, `id`, `path`, `text` |
-| `rename` | `container`, `id`, `path`, `to`, `nth?`; an empty `path` renames the member itself, in an object container. `nth` says which of the members with this name is meant, from 1 in the order of the text; without it all of them are renamed |
+| `rename` | `container`, `id`, `path`, `to`, `nth?`; an empty `path` renames only the member that `id` names, in an object container; an `nth` beside it must be its own number. With a `path`, `nth` says which of the members with the last name is meant, from 1 in the order of the text; without it all of them are renamed |
 | `replace` | `container`, `id`, `text` |
 | `insert` | `container`, `after` (an id, or `null` for the start), `text` |
 | `duplicate` | `container`, `id` |
@@ -2002,3 +2005,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 4, 11a, 12, 14a, 17, 18, 20 | Section 11a left open what the plan of phase 2y decided | The modules `query` and `table`; where the last query is kept; names of new files; the guard in detail; `--no-guard`, `--excel`; the preview's `end`; the history of queries; the code `query`; the limits | The owner took every default of the plan on 2026-12-25 |
 | 8, 20 | Nothing about long records that are held at the same time, about records with very many values in the profile, and about the length of a default in a query | At most 4 records above 4 MiB for the filters and the profile together, and for each export; the first 100,000 values of a record; 256 KiB | Phase 5 measured what these cost without a limit, and the owner took its plan on 2026-12-26 |
 | 8, 10, 12, 18 | A rename always renames all members with the name; nothing about changes whose target is gone, about the draft of a new record, or about an edit that crosses a reload; one target for indexing and one for filters that indexes answer; 1 bit per record for kept results | Only the clicked member; a mark; the draft stays; `rev`, `nth` and `rests`; targets by kind; up to 4 bits over chunks with changes | The owner took the advice on the open decisions of the hand-off on 2026-12-29 |
+| 2, 15 | The preview is the reference for the look | The look (colours, fonts) comes from the owner's design system; the preview stays the reference for layout and behaviour | On 2026-12-29 the owner chose a new look |

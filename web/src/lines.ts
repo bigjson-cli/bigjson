@@ -3,7 +3,6 @@
 // text as it is in the file.
 import type { LineKind, LineRef } from './files.ts';
 import { type FoldState, keyOf } from './folds.ts';
-import { formatCount } from './format.ts';
 import { type At, pathOf, ROOT, type Token, tokensOf } from './jsontext.ts';
 import { UI_ONE_LINE_CHARS, UI_ONE_LINE_CHARS_WRAPPED } from './limits.ts';
 import type {
@@ -15,6 +14,8 @@ import type {
   ValuePath,
   ViewRecord,
 } from './protocol/index.ts';
+import { type Text, told } from './text.ts';
+import * as records from './texts/records.ts';
 import type { Opened } from './windows.ts';
 
 /** Characters of a text that are shown before "Show more". */
@@ -53,7 +54,7 @@ export class Line implements LineRef {
   /** The bytes that are left out of a long text. */
   rest = 0;
   /** Why the line is as it is: the fault of a record, or of reading it. */
-  reason: string | undefined;
+  reason: Text | undefined;
   comma = false;
   /** It has an arrow. */
   foldable = false;
@@ -119,7 +120,7 @@ export function buildLines(source: LinesOf): Line[] {
 export function errorLine(id: RecordId, error: DocumentError, canReopen: boolean): Line {
   const line = new Line(id, ROOT, 'syntax-error', '!');
   line.text = onOneLine(error.context);
-  line.reason = `Syntax error at byte ${formatCount(error.offset)}: ${error.reason}`;
+  line.reason = records.syntaxError(error.offset, error.reason);
   if (canReopen) line.action = 'reopen';
   return line;
 }
@@ -127,6 +128,13 @@ export function errorLine(id: RecordId, error: DocumentError, canReopen: boolean
 /** The JSON editor in place of a record, or as a new one beside it. */
 export const editorLine = (id: RecordId, isNew: boolean): Line =>
   new Line(id, ROOT, 'editor', isNew ? 'n' : '');
+
+/**
+ * Which of several values with the same path a line shows: see `LineRef.key`. On the one line of a
+ * closed record nobody can tell, so it counts as the first.
+ */
+export const occurrenceOf = ({ key, path }: LineRef): number =>
+  Number(/^#(\d+)/.exec(key.slice(keyOf(path).length))?.[1] ?? 1);
 
 /**
  * Index of the line with this key, or of the nearest line around it that is there.
@@ -275,7 +283,7 @@ class Builder {
     const line = this.#add(ROOT, 'raw');
     line.name = this.nameOfRecord;
     line.text = onOneLine(text);
-    line.reason = reason;
+    line.reason = reason === undefined ? undefined : told(reason);
     line.isCut = cut;
     line.foldable = cut;
     line.isOpen = cut && this.#source.folds.isOpen(id, []);
@@ -324,7 +332,7 @@ class Builder {
       const last = this.#read(parts, cut, at, name);
       if (!cut) return last;
       const more = this.#add(at, 'more', '+', at.depth + 1);
-      more.text = 'Zoom in to see all';
+      more.text = records.zoomToSeeAll;
       more.action = 'zoom';
       return more;
     }
@@ -337,7 +345,7 @@ class Builder {
   #addWaiting(at: At, opened: Opened): void {
     const line = this.#add(at, 'waiting', '?', at.depth + 1);
     if (opened.state === 'failed') line.reason = opened.error.message;
-    else line.text = 'reading…';
+    else line.text = records.reading;
   }
 
   /** Reads a text that is unfolded. Gives the line that a comma after it belongs to. */

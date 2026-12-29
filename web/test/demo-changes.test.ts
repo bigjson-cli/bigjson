@@ -38,6 +38,7 @@ import type {
   ViewRecord,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
+import * as sessions from '../src/texts/sessions.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { fileOf } from './view.ts';
@@ -659,9 +660,144 @@ it('a change rests when another one takes its member away', async () => {
   await rename('a', 'b');
   await add(tab, { kind: 'set', container: [], id, path: ['c'], text: '5' });
   await tab.ask('change.revert', { file: 1, seq: 1 });
-  // Only one member can have the name.
-  expect(textsOf(await read(tab))).toEqual(['{"b":1}']);
+  // Only one member can have the name, so the second rename rests, as in the program.
+  expect(textsOf(await read(tab))).toEqual(['{"a":1,"b":5}']);
 });
+
+it('one of the members with one name is renamed', async () => {
+  const { tab } = start([lines(['{"a":1,"a":2,"b":{"c":3,"c":4}}'])]);
+  const id = await idIn(tab, [], 0);
+  const rename = (path: ValuePath, to: string, nth?: number) =>
+    add(tab, { kind: 'rename', container: [], id, path, to, ...(nth !== undefined && { nth }) });
+  for (const nth of [0, 3]) await expect(rename(['a'], 'x', nth)).rejects.toEqual(refusal('bad_id'));
+  await expect(rename(['a'], 'b', 1)).rejects.toEqual(refusal('exists'));
+  await expect(rename(['a'], 'x', -1)).rejects.toEqual(refusal('bad_request'));
+  await rename(['a'], 'x', 1);
+  await rename(['b', 'c'], 'y', 2);
+  expect(textsOf(await read(tab))).toEqual(['{"x":1,"a":2,"b":{"c":3,"y":4}}']);
+
+  // A member that is a record is told by its id, and a number of another one does not fit it.
+  const two = [
+    { key: 'a', value: '1' },
+    { key: 'a', value: '2' },
+  ];
+  const { tab: page } = start([{ ...documentOf({}), content: two }]);
+  const second = await idIn(page, [], 1);
+  const named = (to: string, nth?: number) =>
+    add(page, {
+      ...{ kind: 'rename', container: [], id: second, path: [], to },
+      ...(nth !== undefined && { nth }),
+    });
+  await expect(named('b', 1)).rejects.toEqual(refusal('bad_id'));
+  await named('b', 2);
+  await named('c');
+  expect((await read(page)).map(({ key }) => key)).toEqual(['a', 'c']);
+});
+
+it('a request tells what the page has seen', async () => {
+  const { tab, other } = start([lines(['[1]', '[2]', '[3]'])]);
+  const ids = (await read(tab)).map(({ id }) => id);
+  const at = (index: number) => ids[index] as string;
+  const revOf = async () => (await tab.ask('change.list', { file: 1 })).rev;
+  const seen = await revOf();
+  const change = (index: number): Change => ({ kind: 'delete', container: [], id: at(index) });
+  const { seq } = await add(other, change(0));
+  // A step since then does not matter.
+  await tab.ask('change.add', { file: 1, change: change(1), rev: seen });
+  await tab.ask('container.find', { file: 1, container: [], record: at(2), path: [], rev: seen });
+  await tab.ask('change.revert', { file: 1, seq, rev: seen });
+  for (const isSave of [true, false]) {
+    if (!isSave) await add(tab, change(1));
+    const rev = await revOf();
+    const last = (await tab.ask('change.list', { file: 1 })).changes.at(-1)?.seq ?? 0;
+    if (isSave) await other.ask('save', { file: 1 });
+    else await other.ask('file.reload', { file: 1, drop: rev });
+    const { container, record, path } = { container: [], record: at(0), path: [] };
+    for (const refused of [
+      tab.ask('change.add', { file: 1, change: change(0), rev }),
+      tab.ask('change.revert', { file: 1, seq: last, rev }),
+      tab.ask('container.find', { file: 1, container, record, path, rev }),
+    ]) {
+      await expect(refused).rejects.toEqual(refusal('not_open', 'This list is not open'));
+    }
+    expect((await tab.ask('change.list', { file: 1 })).changes).toEqual([]);
+    const now = await revOf();
+    await tab.ask('container.find', { file: 1, container, record, path, rev: now });
+    // An old page does not say it.
+    await tab.ask('container.find', { file: 1, container, record, path });
+  }
+});
+
+interface History {
+  kind: 'lines' | 'object';
+  records: (string | [name: string, text: string])[];
+  steps: {
+    do: 'set' | 'rename' | 'delete' | 'bulk' | 'undo' | 'redo' | 'revert';
+    /** The record, or the way to one in a list or an object inside of it. */
+    at?: number[];
+    path?: ValuePath | string;
+    text?: string;
+    to?: string;
+    nth?: number;
+    op?: 'set' | 'remove' | 'rename';
+    seq?: number;
+    now: (string | [name: string, text: string] | null)[];
+    rests: number[];
+  }[];
+}
+const HISTORIES = new URL('../../crates/bigjson-core/tests/edits/histories.json', import.meta.url);
+
+/** What the core has written: see `tests/overlay_histories.rs`. */
+it('the histories of the core', async () => {
+  const histories = JSON.parse(await readFile(HISTORIES, 'utf8')) as History[];
+  expect(histories.length).toBeGreaterThanOrEqual(160);
+  for (const [index, { kind, records, steps }] of histories.entries()) {
+    const isObject = kind === 'object';
+    const content = records.map((one) => ({ key: String(one[0]), value: String(one[1]) }));
+    const { tab, server } = start([
+      isObject ? { ...documentOf({}), content } : lines(records as readonly string[]),
+    ]);
+    const ids = (await read(tab)).map(({ id }) => id);
+    // The demo has no number twice, and the core counts anew: by the order in which they were made.
+    const seqs: number[] = [];
+    for (const [at, step] of steps.entries()) {
+      const { do: kind, path, text = '', to = '' } = step;
+      const where = `history ${index}, step ${at + 1}: ${JSON.stringify(step)}`;
+      const list = { file: 1 } as const;
+      if (kind === 'undo' || kind === 'redo') {
+        await tab.ask(`change.${kind}`, list);
+      } else if (kind === 'revert') {
+        await tab.ask('change.revert', { ...list, seq: seqs[(step.seq ?? 0) - 1] ?? 0 });
+      } else if (kind === 'bulk') {
+        const view = await openView(tab, [], 'a or not a');
+        await counted(tab, view);
+        const action = { op: step.op, path, ...(step.op === 'set' ? { text } : { to }) } as BulkAction;
+        seqs.push((await bulk(tab, view, action)).seq);
+        await tab.ask('view.close', { view: view.id });
+      } else {
+        const [first = 0, member] = step.at ?? [];
+        const container = member === undefined ? [] : [ids[first] as string];
+        const id = member === undefined ? (ids[first] as string) : await idIn(tab, container, member);
+        const of = { container, id };
+        const way = path as ValuePath;
+        const change: Change =
+          kind === 'delete'
+            ? { kind, ...of }
+            : kind === 'set'
+              ? { kind, ...of, path: way, text }
+              : { kind, ...of, path: way, to, ...(step.nth !== undefined && { nth: step.nth }) };
+        seqs.push((await add(tab, change)).seq);
+      }
+      const now = (await read(tab)).map(({ state, key, text }) =>
+        state === 'deleted' ? null : isObject ? [key, text.trim()] : text.trim(),
+      );
+      expect(now, where).toEqual(step.now);
+      const { changes } = server.pending.list(server.file(1));
+      const resting = changes.flatMap(({ seq, rests }) => (rests ? [seqs.indexOf(seq) + 1] : []));
+      expect(resting, where).toEqual(step.rests);
+    }
+  }
+}, 60_000);
 
 type Pointed = ['delete', number] | ['set', ValuePath, string] | ['rename', ValuePath, string];
 
@@ -1395,7 +1531,7 @@ describe('limits are those of the program', () => {
     expect(server.pending.count(file)).toBe(PENDING_CHANGES);
     const { id } = container.record(7);
     await expect(add(tab, { kind: 'delete', container: [], id })).rejects.toEqual(
-      refusal('change_refused', 'There is no room for more pending changes. Save, or discard some.'),
+      refusal('change_refused', 'There is no room for more pending changes. Save, or undo some.'),
     );
     await tab.ask('change.undo', { file: 1 });
     await add(tab, { kind: 'delete', container: [], id });
@@ -1506,27 +1642,31 @@ describe('drop is asked for', () => {
     expect((await tab.ask('hello', {})).files).toEqual([]);
   });
 
-  it('one question after the other', async () => {
+  it('every reason at once, in one question', async () => {
     const { tab } = start([lines()], { sessions: [SESSION], exporting: true });
     const leave = (force = false) => tab.ask('session.open', { session: null, force });
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
-    await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
-    // That yes was for the changes. They are still there.
-    const EXPORT = refusal('busy', 'An export is running.');
-    await expect(leave(true)).rejects.toEqual(EXPORT);
-    expect((await tab.ask('hello', {})).files[0]?.pending).toBe(1);
-    // A change since then is a new question, but the one about the export was answered.
+    const BOTH = refusal(
+      'busy',
+      `test.jsonl has pending changes. Discard them and switch?\n${sessions.exportRunning}`,
+    );
+    await expect(leave()).rejects.toEqual(BOTH);
+    // A change since then is a new question.
     await add(tab, { kind: 'insert', container: [], after: null, text: '2' });
-    await expect(leave(true)).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
+    await expect(leave(true)).rejects.toEqual(BOTH);
+    expect((await tab.ask('hello', {})).files[0]?.pending).toBe(2);
     expect((await leave(true)).session).toBeNull();
   });
 
-  it('and each only once', async () => {
-    const { tab } = start([lines()], { sessions: [SESSION], exporting: true });
+  it('a yes about changes does not stop an export that has begun since', async () => {
+    const { server, tab } = start([lines()], { sessions: [SESSION] });
     const leave = (force = false) => tab.ask('session.open', { session: null, force });
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
     await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
-    await expect(leave(true)).rejects.toEqual(refusal('busy', 'An export is running.'));
+    server.sessions.isExporting = true;
+    await expect(leave(true)).rejects.toEqual(
+      refusal('busy', expect.stringContaining(sessions.exportRunning)),
+    );
     expect((await leave(true)).session).toBeNull();
   });
 });

@@ -104,13 +104,32 @@ fn only_the_named_fields_are_read() {
         // A position can also be one of a text.
         ("$.map(r => r[\"c\"][0])", &[".c", ".c[0]"]),
         ("$.map(r => [r.a, r.a.b, r.a, r?.a])", &[".a", ".a.b"]),
-        ("$.filter(r => r.a).map(r => r.a)", &[".a"]),
-        ("$.filter(r => r.a).map(r => r.b)", &[".a", ".b"]),
+        ("$.filter(a).map(r => r.a)", &[".a"]),
+        ("$.filter(a).map(r => r.b)", &[".a", ".b"]),
         // Behind a `map` the name is another value.
         ("$.map(r => r.a).map(r => r.b)", &[".a"]),
-        ("$.flatMap(r => r.a).filter(r => r.b)", &[".a"]),
+        ("$.flatMap(r => r.a).filter(b)", &[".a"]),
         ("$.map(r => r)", &["."]),
-        ("$.filter(r => r.a)", &[".a", "."]),
+        ("$.filter(a)", &[".a", "."]),
+        // What a condition reads of the record, wherever it stands, and of the name of the step
+        // as long as that is the record.
+        (
+            "$.map(r => r.l.filter(a == $record.b and r.c[0] and r.d[-1]))",
+            &[".l", ".b", ".c[0]", ".d"],
+        ),
+        (
+            "$.map(r => r.a).filter(b == $record.c).map(r => r.l.some(r.d))",
+            &[".a", ".c"],
+        ),
+        (
+            "$.map(r => r.l.map(r => r.l.some(r.d == . or r.d)))",
+            &[".l"],
+        ),
+        // In the order in which `cond` has them.
+        (
+            "$.filter(any(l, a > $record.b)).map(r => r.l)",
+            &[".l", ".b"],
+        ),
         ("$.map(r => ({...r, x: r.a}))", &[".", ".a"]),
         // Inside of other functions, but not a name that hides it.
         ("$.map(r => r.l.map(x => x.a + r.b))", &[".l", ".b"]),
@@ -181,7 +200,6 @@ fn a_side_that_is_not_needed_is_not_run() {
         ("r.zero ?? MUCH", "0"),
         ("r.yes ? 2 : MUCH", "2"),
         ("r.no ? MUCH : 3", "3"),
-        ("r.l.some(x => x == 1 || MUCH)", "true"),
         ("`${r.no}${MUCH}`", "undefined"),
     ] {
         let query = format!("$.map(r => {})", body.replace("MUCH", too_much));
@@ -193,7 +211,6 @@ fn a_side_that_is_not_needed_is_not_run() {
         "r.no ?? MUCH",
         "r.no ? 2 : MUCH",
         "r.yes ? MUCH : 3",
-        "r.l.every(x => x == 1 || MUCH)",
     ] {
         let query = format!("$.map(r => {})", body.replace("MUCH", too_much));
         let ran = how_it_ends(&query, r#"{"yes": 1, "l": [1, 2]}"#);
@@ -203,7 +220,7 @@ fn a_side_that_is_not_needed_is_not_run() {
 
 #[test]
 fn every_output_is_shown() {
-    let query = "$.flatMap(r => r.l).filter(x => x != 2).flatMap(x => x).map(x => x.a ?? x)";
+    let query = "$.flatMap(r => r.l).filter(. != 2).flatMap(x => x).map(x => x.a ?? x)";
     let text = r#"{"l": [1, 2, [3, [4]], [], {"a": 5}, null]}"#;
     gives(query, text, &["1", "3", "[4]", "5", "null"]);
     gives("$.map(r => r.a)", "{}", &["undefined"]);
@@ -276,7 +293,7 @@ fn the_depth_is_that_of_the_value() {
         ("Object.fromEntries([[\"a\", a]])", 1, 2),
         ("[[a, 1]].flatMap(y => y)", 1, 2),
         ("Object.entries({a})", 2, 2),
-        ("[[a, 1]].filter(y => true).slice(0, 1)", 2, 2),
+        ("[[a, 1]].filter(true).slice(0, 1)", 2, 2),
     ] {
         let rounds = (999 - most) / levels + 1;
         for (rounds, ran) in [(rounds, Ran::Done), (rounds + 1, Ran::Failed)] {
@@ -389,7 +406,7 @@ fn it_can_be_stopped() {
             format!("\"{}\"", "ab".repeat(10 * MIB_)),
         ),
         (
-            "x.v.map(a => x.v.filter(b => a == b + 1).length)",
+            "x.v.map(a => x.v.filter(a == . + 1).length)",
             format!("[{list}]"),
         ),
         (
@@ -534,7 +551,7 @@ fn a_long_chain_runs() {
         let result = if result.is_empty() { &long } else { result };
         gives(&query, &text, &[result]);
     }
-    let steps = ".flatMap(x => [x]).filter(x => true)".repeat(1_000);
+    let steps = ".flatMap(x => [x]).filter(true)".repeat(1_000);
     gives(&format!("${steps}"), "7", &["7"]);
     assert!(start.elapsed() < 3 * PATIENCE);
 }
@@ -777,7 +794,7 @@ fn a_test_without_steps_is_no_answer() {
         "r.l.includes(2)",
         "\"a\" in r.o",
     ] {
-        let query = format!("$.filter(r => {body})");
+        let query = format!("$.flatMap(r => {body} ? [1] : [])");
         let enough = cost(&query, text);
         assert!(enough < 200, "{body}: {enough}");
         let query = read(&query);
@@ -789,6 +806,65 @@ fn a_test_without_steps_is_no_answer() {
             );
         }
         assert_eq!(within(enough, &query, text), (Ran::Done, 1), "{body}");
+    }
+    // The same for a condition: in a step at the record, in one behind another one, and in a
+    // method.
+    for condition in [
+        "s matches /a{3}/",
+        "s == t",
+        "o == p",
+        "s <= t",
+        "s != 1",
+        "s is string",
+        "l is unique",
+        "l contains 2",
+        "any(l, . == 2)",
+        "not (l is empty)",
+        "not (s == \"b\")",
+        "missing(x)",
+        "$record.s == t",
+        "\"aaaa\"",
+        "sum(l, .) == 3",
+    ] {
+        for (before, after) in [
+            ("$.filter(", ")"),
+            ("$.map(r => r).filter(", ")"),
+            ("$.map(r => ({...r})).filter(", ")"),
+            ("$.flatMap(r => [r].filter(", "))"),
+            ("$.flatMap(r => [{...r}].some(", ") ? [1] : [])"),
+        ] {
+            let query = format!("{before}{condition}{after}");
+            let enough = cost(&query, text);
+            assert!(enough < 200, "{query}: {enough}");
+            let read = read(&query);
+            for steps in 0..enough {
+                let ran = within(steps, &read, text);
+                assert_eq!(ran, (Ran::Failed, 0), "{query}: {steps}");
+            }
+            assert_eq!(within(enough, &read, text), (Ran::Done, 1), "{query}");
+        }
+    }
+}
+
+#[test]
+fn items_behind_the_one_that_decides_cost_nothing() {
+    let cost = |body: &str, items: &str| {
+        cost(
+            &format!("$.map(r => r.l.{body})"),
+            &format!("{{\"l\": [{items}]}}"),
+        )
+    };
+    for (body, does_end) in [
+        ("some(. == 1)", true),
+        ("find(. == 1)", true),
+        ("every(. != 1)", true),
+        ("some(. == 2)", false),
+        ("find(. == 2)", false),
+        ("every(. != 2)", false),
+        ("filter(. == 1)", false),
+    ] {
+        let is_same = cost(body, "0, 1") == cost(body, "0, 1, 0, 0, 0");
+        assert_eq!(is_same, does_end, "{body}");
     }
 }
 
@@ -863,13 +939,12 @@ fn the_whole_length_of_a_text_is_counted() {
     let long = "x".repeat(12 * MIB_);
     let text = format!("{{\"a\": \"{long}\", \"b\": \"{long}\"}}");
     // Picking reads both once, looking at the text of each one does it again, and so does
-    // comparing: `cond` counts the first 4 MiB of one of them, and this package what is beyond
-    // in both.
+    // comparing, which `cond` counts for one of them: they are read side by side.
     let picked = 24 * kib;
     for body in ["r.a == r.b", "r.a <= r.b", "[r.a] == [r.b]"] {
         let query = format!("$.map(r => {body})");
         assert!(
-            takes_at_least(picked + 24 * kib + 20 * kib, &query, &text),
+            takes_at_least(picked + 24 * kib + 12 * kib, &query, &text),
             "{body}"
         );
     }
@@ -897,21 +972,103 @@ fn the_whole_length_of_a_text_is_counted() {
 
 #[test]
 fn no_record_pays_for_the_first_search() {
-    let query = read("$.map(r => /a/.test(r.a))");
-    assert_eq!(within(100, &query, "{\"a\": \"a\"}"), (Ran::Done, 1));
+    for query in [
+        "$.map(r => /a/.test(r.a))",
+        "$.filter(a matches /a/)",
+        "$.map(r => [1].filter(/1/ or r.a matches /a/))",
+    ] {
+        let query = read(query);
+        assert_eq!(within(100, &query, "{\"a\": \"a\"}"), (Ran::Done, 1));
+    }
 }
 
 #[test]
 fn getting_ready_can_be_stopped() {
-    let query = read("$.map(r => /a/.test(r.a))");
-    let cancel = Cancel::new();
-    cancel.cancel();
-    let ran = query.run(&record(b"{}"), &mut |_| Ok(()), &cancel);
-    assert!(matches!(ran, Err(Error::Cancelled)), "{ran:?}");
-    assert!(query.prepared.get().is_none(), "it was not made to its end");
-    // Another export of the same query is not harmed.
-    let ran = query.run(&record(b"{}"), &mut |_| Ok(()), &Cancel::new());
-    assert!(matches!(ran, Ok(Ran::Done)), "{ran:?}");
+    for query in [
+        "$.map(r => /a/.test(r.a))",
+        "$.filter(a matches /a/)",
+        "$.map(r => [1].filter(/1/))",
+    ] {
+        let query = read(query);
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let ran = query.run(&record(b"{}"), &mut |_| Ok(()), &cancel);
+        assert!(matches!(ran, Err(Error::Cancelled)), "{ran:?}");
+        assert!(query.prepared.get().is_none(), "it was not made to its end");
+        // Another export of the same query is not harmed.
+        let ran = query.run(&record(b"{}"), &mut |_| Ok(()), &Cancel::new());
+        assert!(matches!(ran, Ok(Ran::Done)), "{ran:?}");
+    }
+}
+
+/// Within a limit `cond` counts a text in full, however long it is.
+#[test]
+fn a_condition_counts_all_of_a_long_text() {
+    let mib = 1024;
+    let text = format!("{{\"a\": \"{}\", \"l\": [1, 2, 3]}}", "x".repeat(6 * MIB_));
+    // To read the record costs its length once.
+    let read = 6 * mib;
+    for (query, scans) in [
+        // The search, or the text and what is done with it.
+        ("$.filter(not \"b\")", 1),
+        ("$.map(r => r.l.filter(not ($raw contains \"b\")))", 3),
+        ("$.map(r => r.a).filter(not \"b\")", 1),
+        ("$.map(r => [r.a].filter(not \"b\"))", 1),
+        ("$.map(r => [r.a + \"\"].filter(not \"b\"))", 1),
+    ] {
+        assert!(
+            takes_at_least(read + scans * 6 * mib, query, &text),
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn what_a_condition_reads_of_names_is_found_once() {
+    let long = "x".repeat(64 * 1024);
+    let text = format!("{{\"a\": \"{long}\", \"b\": 1}}");
+    // The name has a made object, whose JSON takes 2,048 steps and is read 65 KiB at a time.
+    let cost = |list: &str, condition: &str| {
+        let query = format!("$.map(r => ({{...r, c: 2}})).map(v => {list}.every({condition}))");
+        cost(&query, &text)
+    };
+    let one = cost("[1]", "v.b == 1");
+    assert!(one > cost("[1]", ". == 1") + 2_048 + 64);
+    // Not for each item, and written once for several paths.
+    assert!(cost("[1, 1, 1]", "v.b == 1") < one + 64);
+    assert!(cost("[1]", "v.b == 1 and v.c == 2 and v.b == v.b") < one + 512);
+    assert!(cost("[1]", "v.b == 1 and v.c == 2") > one + 64);
+}
+
+#[test]
+fn a_condition_sees_what_json_would_say() {
+    let text = r#"{"n": 1.0, "o": {"a": 1, "a": 2}, "s": "\u0061"}"#;
+    for (list, condition, kept) in [
+        // Made numbers, also one whose digits a double does not have.
+        (
+            "[9007199254740992.5, 0.5]",
+            ". is integer",
+            "[9007199254740992]",
+        ),
+        ("[r.n, 1.0, -0]", "text(.) in [\"1\", \"0\"]", "[1,0]"),
+        ("[Math.max(1, 2)]", ". == 2", "[2]"),
+        // What is not there is missing by itself and in an object, and `null` in a list.
+        ("[r.x, [r.x], {a: r.x}]", "missing(.)", "[null]"),
+        ("[r.x, [r.x], {a: r.x}]", "exists(.[0])", "[[null]]"),
+        ("[r.x, [r.x], {a: r.x}]", ". is empty", "[{}]"),
+        // Values of the file are as they are written.
+        (
+            "[r.o, {...r.o}]",
+            "text(.) contains \"1\"",
+            "[{\"a\":1,\"a\":2}]",
+        ),
+        ("[r.s, [r.s]]", "\"\\\\u0061\"", "[[\"\\u0061\"]]"),
+        ("[r.s, r.s + \"\"]", "\"a\"", "[\"\\u0061\",\"a\"]"),
+        ("[true, null, \"\", 0]", ".", "[true,\"\",0]"),
+    ] {
+        let list = format!("$.map(r => {list}.filter({condition}))");
+        gives(&list, text, &[kept]);
+    }
 }
 
 #[test]
@@ -1130,12 +1287,12 @@ const OPERATIONS: &[(&str, Least, u64, u64)] = &[
     ("v.l.concat()", Items, 8210, 393216),
     ("[...v.l]", Items, 8210, 393216),
     ("v.l.map(y => 0)", Items, 16402, 393216),
-    ("v.l.filter(y => false)", Items, 16402, 0),
+    ("v.l.filter(false)", Items, 16402, 0),
     ("v.l.flatMap(y => [])", Items, 16402, 0),
     ("[1].flatMap(y => v.l)", Items, 8214, 393264),
-    ("v.l.some(y => false)", Items, 16402, 0),
-    ("v.l.every(y => true)", Items, 16402, 0),
-    ("v.l.find(y => false)", Items, 16402, 0),
+    ("v.l.some(false)", Items, 16402, 0),
+    ("v.l.every(true)", Items, 16402, 0),
+    ("v.l.find(false)", Items, 16402, 0),
     ("v.l.reduce((a, y) => 0)", Items, 16401, 0),
     ("v.l.includes(2)", Items, 16403, 0),
     ("v.l.join(\"\")", Items, 16403, 8192),
@@ -1160,11 +1317,11 @@ const OPERATIONS: &[(&str, Least, u64, u64)] = &[
     ("v.ml.concat()", Items, 8193, 393216),
     ("[...v.ml]", Items, 8193, 393216),
     ("v.ml.map(y => 0)", Items, 16385, 393216),
-    ("v.ml.filter(y => false)", Items, 16385, 0),
+    ("v.ml.filter(false)", Items, 16385, 0),
     ("v.ml.flatMap(y => [])", Items, 16385, 0),
-    ("v.ml.some(y => false)", Items, 16385, 0),
-    ("v.ml.every(y => true)", Items, 16385, 0),
-    ("v.ml.find(y => false)", Items, 16385, 0),
+    ("v.ml.some(false)", Items, 16385, 0),
+    ("v.ml.every(true)", Items, 16385, 0),
+    ("v.ml.find(false)", Items, 16385, 0),
     ("v.ml.reduce((a, y) => 0)", Items, 16384, 0),
     ("v.ml.includes(2)", Items, 16386, 0),
     ("v.ml.join(\"\")", Items, 16386, 8192),
@@ -1229,8 +1386,8 @@ const OPERATIONS: &[(&str, Least, u64, u64)] = &[
     ("v.t + v.t", MadeText(3), 1029, 32768),
     ("({a: v.t})", MadeText(0), 513, 16480),
     ("v.mt.map(y => y)", MadeText(0), 515, 16432),
-    ("v.mt.filter(y => true)", MadeText(0), 515, 16432),
-    ("v.mt.find(y => true)", MadeText(0), 515, 16384),
+    ("v.mt.filter(true)", MadeText(0), 515, 16432),
+    ("v.mt.find(true)", MadeText(0), 515, 16384),
     ("v.mt.flatMap(y => y)", MadeText(0), 515, 16432),
     ("[1].flatMap(y => v.mt)", MadeText(0), 518, 16480),
     ("[...v.mt]", MadeText(0), 514, 16432),
@@ -1307,7 +1464,7 @@ const OPERATIONS: &[(&str, Least, u64, u64)] = &[
     ("v.ml.slice(1, 3)", Nothing, 5, 96),
     ("v.ml.at(-1)", Nothing, 3, 0),
     ("v.l.includes(1)", Nothing, 5, 0),
-    ("v.l.some(y => true)", Nothing, 4, 0),
+    ("v.l.some(true)", Nothing, 4, 0),
     ("is(v.ml, \"empty\")", Nothing, 1, 0),
     ("is(v.none, \"object\")", Nothing, 1, 0),
     ("is([1, 2, 3], \"unique\")", Nothing, 15, 151),
@@ -1546,7 +1703,8 @@ fn every_step_costs_what_it_hands_on() {
     let wrong = Mutex::new(Vec::new());
     let steps: [(&str, u64, u64); 13] = [
         (".map(v => 1).map(v => 1)", 2, 0),
-        (".filter(v => true).map(v => 1)", 2, 0),
+        // A made value is written as JSON, whatever the condition asks of it.
+        (".filter(true).map(v => 1)", 5629, 20012),
         (".flatMap(v => 1)", 0, 0),
         (".flatMap(v => v.l)", 8211, 393216),
         (".flatMap(v => v.ml)", 8194, 393216),
@@ -1554,7 +1712,7 @@ fn every_step_costs_what_it_hands_on() {
         (".flatMap(v => v.mt)", 515, 16432),
         (".map(v => v.t)", 514, 16384),
         (".map(v => v.t).map(t => t)", 1028, 32768),
-        (".map(v => v.t).filter(t => true)", 516, 16384),
+        (".map(v => v.t).filter(true)", 516, 16384),
         (".flatMap(v => [1, 2]).flatMap(n => [n, n])", 10, 384),
         (".map(v => v.l)", 2, 0),
         (".map(v => v)", 0, 0),
@@ -1630,7 +1788,7 @@ fn every_operation_ends_and_can_be_stopped() {
         let begin = format!("{}.flatMap(v => [1, v])", values_for(body));
         let to_begin = cost_below(400_000, &format!("{begin}.map(v => 1)"), &text);
         let query = read(&format!(
-            "{begin}.map(v => v == 1 ? 1 : v.rounds.map(x => v.rounds.some(z => [{body}] == 1)).length)"
+            "{begin}.map(v => v == 1 ? 1 : v.rounds.map(x => v.rounds.map(z => [{body}] == 1).length).length)"
         ));
         (query, to_begin)
     };

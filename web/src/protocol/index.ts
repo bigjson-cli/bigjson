@@ -133,20 +133,28 @@ target: number, };
  * `to` is a name, unescaped.
  *
  * - `set`: replaces the value that `path` leads to.
- * - `rename`: renames the key that `path` leads to. An empty `path` renames the
- *   member itself, in an object container.
+ * - `rename`: renames the key that `path` leads to. An empty `path` renames
+ *   only the member that `id` names, in an object container; an `nth` beside it
+ *   must be its own number. With a `path`, `nth` says which of the members with
+ *   the last name is meant, from 1 in the order of the text; without it all of
+ *   them are renamed.
  * - `replace`: replaces the whole record.
  * - `insert`: inserts a new record after the record `after`; `null` is the start.
  * - `duplicate`: inserts a copy of a record after it.
  * - `delete`: marks a record deleted.
  * - `bulk`: applies an action to the records that the view's spec matches.
  */
-export type Change = { "kind": "set", container: ContainerPath, id: RecordId, path: ValuePath, text: string, } | { "kind": "rename", container: ContainerPath, id: RecordId, path: ValuePath, to: string, } | { "kind": "replace", container: ContainerPath, id: RecordId, text: string, } | { "kind": "insert", container: ContainerPath, after: RecordId | null, text: string, } | { "kind": "duplicate", container: ContainerPath, id: RecordId, } | { "kind": "delete", container: ContainerPath, id: RecordId, } | { "kind": "bulk", view: ViewId, action: BulkAction, };
+export type Change = { "kind": "set", container: ContainerPath, id: RecordId, path: ValuePath, text: string, } | { "kind": "rename", container: ContainerPath, id: RecordId, path: ValuePath, to: string, nth?: number, } | { "kind": "replace", container: ContainerPath, id: RecordId, text: string, } | { "kind": "insert", container: ContainerPath, after: RecordId | null, text: string, } | { "kind": "duplicate", container: ContainerPath, id: RecordId, } | { "kind": "delete", container: ContainerPath, id: RecordId, } | { "kind": "bulk", view: ViewId, action: BulkAction, };
 
 /**
  * `change.add`: adds a pending change. Phase 3.
  */
-export type ChangeAdd = { file: FileId, change: Change, };
+export type ChangeAdd = { file: FileId, change: Change, 
+/**
+ * The `rev` of the answer in which the page saw the record. When the file was read again or
+ * saved since, the answer is `not_open`: the same id can be another record by now.
+ */
+rev?: number, };
 
 /**
  * The answer to `change.add`.
@@ -169,7 +177,11 @@ export type ChangeDiscard = { file: FileId, };
 /**
  * A pending change in the answer to `change.list`.
  */
-export type ChangeEntry = { seq: number, } & ({ "kind": "set", container: ContainerPath, id: RecordId, number: number | null, path: ValuePath, before: string, after: string, } | { "kind": "rename", container: ContainerPath, id: RecordId, number: number | null, path: ValuePath, before: string, after: string, } | { "kind": "replace", container: ContainerPath, id: RecordId, number: number | null, before: string, after: string, } | { "kind": "insert", container: ContainerPath, id: RecordId, number: number | null, after: string, } | { "kind": "duplicate", container: ContainerPath, id: RecordId, number: number | null, after: string, } | { "kind": "delete", container: ContainerPath, id: RecordId, number: number | null, } | { "kind": "bulk", container: ContainerPath, action: BulkAction, where: BulkWhere, count: number, });
+export type ChangeEntry = { seq: number, 
+/**
+ * The value or the record that it belongs to is gone, so Save leaves it out.
+ */
+rests?: boolean, } & ({ "kind": "set", container: ContainerPath, id: RecordId, number: number | null, path: ValuePath, before: string, after: string, } | { "kind": "rename", container: ContainerPath, id: RecordId, number: number | null, path: ValuePath, before: string, after: string, } | { "kind": "replace", container: ContainerPath, id: RecordId, number: number | null, before: string, after: string, } | { "kind": "insert", container: ContainerPath, id: RecordId, number: number | null, after: string, } | { "kind": "duplicate", container: ContainerPath, id: RecordId, number: number | null, after: string, } | { "kind": "delete", container: ContainerPath, id: RecordId, number: number | null, } | { "kind": "bulk", container: ContainerPath, action: BulkAction, where: BulkWhere, count: number, });
 
 /**
  * `change.list`: the pending changes, for the Changes drawer. Phase 3.
@@ -217,7 +229,11 @@ export type ChangeRevert = { file: FileId,
 /**
  * From the answer to `change.add` or `change.list`.
  */
-seq: number, };
+seq: number, 
+/**
+ * The `rev` of the answer in which the page saw the change: see [`ChangeAdd`].
+ */
+rev?: number, };
 
 /**
  * `change.undo`: takes back the last step. Phase 3.
@@ -296,7 +312,11 @@ export type ContainerFind = { file: FileId, container: ContainerPath, record: Re
 /**
  * As the record looks now. Empty: the record itself.
  */
-path: ValuePath, };
+path: ValuePath, 
+/**
+ * The `rev` of the answer in which the page saw the record: see [`ChangeAdd`].
+ */
+rev?: number, };
 
 /**
  * The answer to `container.find`. A value that is not in the file: error `container_gone`.
@@ -826,6 +846,10 @@ run: string,
  * Started with `--read-only`.
  */
 readOnly: boolean, 
+/**
+ * Whether the page offers editing. With `--read-only` there is none either way.
+ */
+editing: boolean, 
 /**
  * The folders given with `--root`. Empty when there is no such limit.
  */

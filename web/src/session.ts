@@ -381,6 +381,9 @@ export class Session {
     const session = this;
     return {
       client: this.client,
+      get canEdit() {
+        return session.canEdit;
+      },
       get active() {
         return session.#active;
       },
@@ -480,6 +483,14 @@ export class Session {
   /** Started with `--read-only`. */
   get readOnly(): boolean {
     return this.client.hello?.readOnly ?? false;
+  }
+
+  /**
+   * Whether the page offers editing: the server does, and bigjson was not started with
+   * `--read-only`. All that changes records asks this; what writes a file asks `readOnly`.
+   */
+  get canEdit(): boolean {
+    return (this.client.hello?.editing ?? false) && !this.readOnly;
   }
   get isStripFolded(): boolean {
     return this.#isStripFolded;
@@ -1143,8 +1154,10 @@ export class Session {
       this.tell(records.onlyContainer);
       return;
     }
-    if (record.state !== undefined) {
-      void this.#zoomIntoChanged(file, place, record, line.path);
+    // It can have been seen in the file of before, where its id was another record: the server knows.
+    const isUnsure = line.rev !== undefined && !place.windows.isOfThis(line.rev);
+    if (record.state !== undefined || isUnsure) {
+      void this.#zoomIntoChanged(file, place, record, line);
       return;
     }
     const { kind } = place.windows.view;
@@ -1159,8 +1172,8 @@ export class Session {
   }
 
   /** The path that the page sees is not the one in the file. */
-  async #zoomIntoChanged(file: TabFile, place: Place, record: ViewRecord, inside: ValuePath): Promise<void> {
-    const path = await this.changes.find(record.id, inside);
+  async #zoomIntoChanged(file: TabFile, place: Place, record: ViewRecord, line: LineRef): Promise<void> {
+    const path = await this.changes.find(record.id, line.path, line.rev);
     if (!path || this.#place !== place) return;
     file.setLabel(path.slice(0, place.path.length + 1), labelOf(record), record.key === undefined);
     this.zoomTo(path);
@@ -1404,7 +1417,7 @@ export class Session {
     const last = { fraction, size: info.size };
     const windows = new Windows(this.client, info.id, place.path, view, limits, last, isFiltered);
     windows.setWhole(place.folds.expanded);
-    windows.keeping = () => (this.readOnly ? [] : place.kept());
+    windows.keeping = () => (this.canEdit ? place.kept() : []);
     let { records, end } = windows.view;
     windows.onFailure((error) => this.#windowFailed(place, windows, error));
     windows.onChange(() => {

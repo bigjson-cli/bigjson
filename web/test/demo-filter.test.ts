@@ -19,6 +19,7 @@ import type {
   ViewWindow,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
+import * as filters from '../src/texts/filters.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { fileOf } from './view.ts';
@@ -80,7 +81,7 @@ it('a refused text has its span', async () => {
   const older = await openView(tab, 'n > 5');
   await expect(openView(tab, 'level ==')).rejects.toMatchObject({
     code: 'filter',
-    message: 'Expected a value after "=="',
+    message: filters.expectedValueAfter('=='),
     span: { start: 8, end: 8 },
   });
   await expect(openView(tab, 'a matches /(/ or b')).rejects.toMatchObject({
@@ -346,18 +347,25 @@ it('the editor is answered', async () => {
   expect(whole.tokens[2]).toEqual({ start: 9, end: 16, type: 'string' });
   expect((await analyze('level ==')).error).toEqual({
     ...{ start: 8, end: 8 },
-    message: 'Expected a value after "=="',
+    message: filters.expectedValueAfter('=='),
   });
   // Only a member has a name.
   expect((await analyze('$k')).completions).toEqual([]);
   const top = connect(new DemoServer());
   const { completions } = await top.ask('analyze', { file: 2, container: [], text: '$k', cursor: 2 });
-  expect(completions).toMatchObject([{ label: '$key', insert: '$key ', detail: 'name of the member' }]);
+  expect(completions).toMatchObject([{ label: '$key', insert: '$key ', detail: filters.memberName }]);
   expect(await analyze('  ')).toMatchObject({ tokens: [], error: null });
 
   const labels = async (text: string) => (await analyze(text)).completions.map(({ label }) => label);
   expect((await analyze('le')).completions[0]).toEqual({
-    ...{ label: 'level', kind: 'field', detail: 'str · 100%', insert: 'level ', from: 0, to: 2 },
+    ...{
+      label: 'level',
+      kind: 'field',
+      detail: `${filters.typeStr} · 100%`,
+      insert: 'level ',
+      from: 0,
+      to: 2,
+    },
   });
   expect(await labels('le')).toEqual(['level', 'len(value)']);
   expect(await labels('level ')).toEqual([
@@ -412,7 +420,7 @@ it('the history changes in steps', async () => {
   await use('b');
   expect(await history()).toEqual(['b*', 'a']);
   await expect(use('x'.repeat(1024 * 1024 + 1))).rejects.toMatchObject({
-    ...{ code: 'filter', message: 'This filter is too long' },
+    ...{ code: 'filter', message: filters.tooLong },
   });
   for (let n = 0; n < 201; n++) await use(`${n}`);
   const long = await history();
@@ -445,7 +453,7 @@ it('the history has room for 4 MiB of text', async () => {
   for (const letter of 'gb') await star(letter, true);
   await use('h');
   await star('h', true);
-  const full = { code: 'filter', message: 'The filter history is full. Remove a starred filter first.' };
+  const full = { code: 'filter', message: filters.historyFull };
   await expect(use('i', 1)).rejects.toMatchObject(full);
   expect(await history()).toEqual(['h', 'g', 'b', 'd']);
   await use('d'); // one with a star needs no more room
@@ -698,4 +706,19 @@ it('a kept filter with a long pattern is refused and says why', async () => {
       spec.within ? { ...refusal, link: 0 } : refusal,
     );
   }
+});
+
+it('a flag that neither server knows is named', () => {
+  const start = 'n matches '.length;
+  const wrong = (pattern: string) => {
+    const error = thrown(() => compile(`n matches ${pattern}`)) as QueryError;
+    expect(error).toMatchObject({ code: 'regex', start, end: start + pattern.length });
+    return error.message;
+  };
+  // Before the browser reads the pattern, which is none here.
+  expect(['/a/q', '/a/iG', '/(/q'].map(wrong)).toEqual(
+    ['q', 'G', 'q'].map((flag) => filters.flagNotSupported(flag)),
+  );
+  // The program knows `x`, so its sentence would be wrong here.
+  expect(['/a/x', '/a/ii', '/(/i'].map(wrong)).toEqual(Array(3).fill(filters.patternNotValid));
 });

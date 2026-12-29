@@ -1,12 +1,12 @@
 //! The methods of lists, and what those of lists and of texts have in common (Queries
-//! reference, section 8).
+//! reference, section 8). `keep` has those that take a condition.
 
 use std::ops::Range;
 
 use super::compare::{equal, position};
 use super::eval::{Run, Scope, is_nothing};
 use super::got::Got;
-use super::read::{add_items, count_items, each_item, is_list, is_true, item, text};
+use super::read::{add_items, count_items, each_item, is_list, item, text};
 use super::texts;
 use super::work::Res;
 use crate::cond::Number;
@@ -14,7 +14,7 @@ use crate::query::Value;
 use crate::query::tree::{Each, Function, Method, Node};
 
 impl<'a> Run<'_, 'a> {
-    /// `map`, `filter` and the other methods that ask a function about each item.
+    /// `map` and `flatMap`.
     #[inline(never)]
     pub(super) fn each<'e>(
         &self,
@@ -29,8 +29,6 @@ impl<'a> Run<'_, 'a> {
         let (work, inside) = (self.work, got.inside());
         let mut made = Vec::new();
         let mut levels = 0;
-        // Of `some`, `every` and `find`: the item that has decided.
-        let mut decided = None;
         each_item(&got, work, &mut |at, item| {
             let at = Value::Number(Number::count(at as u64));
             let result = self.call(function, Some(names), &[(item, inside), (&at, 0)])?;
@@ -49,36 +47,10 @@ impl<'a> Run<'_, 'a> {
                     work.items(1)?;
                     made.push(result.into_value(work)?);
                 }
-                Each::Filter => {
-                    if is_true(&result) {
-                        levels = levels.max(Got::borrowed(item, inside).levels);
-                        work.items(1)?;
-                        made.push(work.copy(item)?);
-                    }
-                }
-                Each::Some | Each::Every | Each::Find => {
-                    if is_true(&result) != (each == Each::Every) {
-                        let item = if each == Each::Find {
-                            item
-                        } else {
-                            &Value::Null
-                        };
-                        decided = Some(work.copy(item)?);
-                        return Ok(false);
-                    }
-                }
             }
             Ok(true)
         })?;
-        Ok(match each {
-            Each::Map | Each::FlatMap | Each::Filter => self.made_list(made, levels)?,
-            Each::Some => Got::boolean(decided.is_some()),
-            Each::Every => Got::boolean(decided.is_none()),
-            Each::Find => match decided {
-                Some(item) => Got::new(super::got::Held::Own(item), inside),
-                None => Got::missing(),
-            },
-        })
+        self.made_list(made, levels)
     }
 
     #[inline(never)]

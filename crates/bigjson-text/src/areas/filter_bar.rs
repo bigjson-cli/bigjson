@@ -161,8 +161,8 @@ pub static PRESENT_BUT_NULL: Text = Text::fixed("present, but null");
 /// label: Query
 pub static QUERY_LABEL: Text = Text::fixed("Query");
 
-/// placeholder: Optional: what to make of each record, such as $.map(r => ({{id: r.id}}))
-pub static QUERY_PLACEHOLDER: Text = Text::fixed("Optional: what to make of each record, such as $.map(r => ({id: r.id}))");
+/// placeholder: Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)
+pub static QUERY_PLACEHOLDER: Text = Text::fixed("Optional: what to make of each record, such as $.filter(level == \"error\").map(r => r.id)");
 
 /// help: the raw text
 pub static RAW_TEXT: Text = Text::fixed("the raw text");

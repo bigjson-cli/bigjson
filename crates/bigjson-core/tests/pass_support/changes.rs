@@ -254,8 +254,8 @@ impl Laid for Over {
         }))
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        &self.state.new
+    fn inserted(&self, _cancel: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&self.state.new)
     }
 
     fn deleted(&self) -> u64 {

@@ -161,6 +161,17 @@ fn test_records(criterion: &mut Criterion) {
             "any(items, qty > 1000 and price > 5)".to_owned(),
         ),
         ("items/fan", &orders, "items[*].price > 1000".to_owned()),
+        (
+            "items/any text",
+            &orders,
+            "any(items, sku == \"x\")".to_owned(),
+        ),
+        // The same with a field of the record: it is read once for all items.
+        (
+            "items/any of the record",
+            &orders,
+            "any(items, sku == $record.customer)".to_owned(),
+        ),
         ("wide/search", &wide, "\"not there\"".to_owned()),
         ("wide/regex", &wide, "name_21 matches /x[0-9]+$/".to_owned()),
         ("wide/regex search", &wide, "/x[0-9]+y/".to_owned()),

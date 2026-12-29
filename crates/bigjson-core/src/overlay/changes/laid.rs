@@ -9,7 +9,7 @@
 //! worked out once and kept: see [`Over::unit`].
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use crate::cancel::Cancel;
 use crate::container::{
@@ -74,6 +74,22 @@ impl Touch {
 
 fn span_of(record: &Record) -> Option<Span> {
     record.text_end.map(|end| Span::new(record.start, end))
+}
+
+/// The places for the long records of all chunks whose marks are worked out, by whichever
+/// thread: many at once would take the memory of a record each. A thread that has one here asks
+/// for no other one here: what lies in a record is walked with places of its own, see
+/// [`Settling::each`].
+static ROOM: LazyLock<(Mutex<()>, LongRecords)> = LazyLock::new(Default::default);
+
+/// How a chunk is walked with them.
+fn in_room(cancel: &Cancel) -> Walk<'_> {
+    let (alone, long) = &*ROOM;
+    Walk {
+        cancel,
+        alone,
+        long,
+    }
 }
 
 /// Gets a record, its place in the chunk, and its text in the file if that was read.
@@ -224,13 +240,7 @@ impl Holders {
         cancel: &Cancel,
         each: &mut EachOf<'_>,
     ) -> Result<(), Error> {
-        let alone = Mutex::new(());
-        let how = Walk {
-            cancel,
-            alone: &alone,
-            long: &LongRecords::default(),
-        };
-        self.container.walk(chunk, how, &mut |walked| {
+        self.container.walk(chunk, in_room(cancel), &mut |walked| {
             let stands = Stands::InChunk(chunk.span.start, walked.position);
             let of = Of::record(self.list, &walked.record);
             // The end of a record that is still being indexed is that of the file.
@@ -262,13 +272,7 @@ impl Holders {
         cancel: &Cancel,
         each: &mut dyn FnMut(&Record, u32),
     ) -> Result<(), Error> {
-        let alone = Mutex::new(());
-        let how = Walk {
-            cancel,
-            alone: &alone,
-            long: &LongRecords::default(),
-        };
-        self.container.walk(chunk, how, &mut |walked| {
+        self.container.walk(chunk, in_room(cancel), &mut |walked| {
             each(&walked.record, walked.position);
             Ok(())
         })?;
@@ -403,6 +407,17 @@ impl Over {
             },
             None => (self.is_gone, &self.state, false),
         })
+    }
+
+    /// The bulk changes that delete records of this container.
+    fn deletes<'a>(&self, state: &'a State, is_settled: bool) -> Vec<&'a Arc<Bulk>> {
+        let list = self.holders.list;
+        let is_fixed = |seq| list.is_some_and(|start| state.is_fixed(start, seq));
+        let bulks = state.bulks.iter();
+        bulks
+            .filter(|bulk| !is_settled && bulk.list == list && bulk.is_delete())
+            .filter(|bulk| !is_fixed(bulk.seq))
+            .collect()
     }
 
     /// Bits of the records of a chunk that bulk changes have in their sets, or that have a
@@ -781,15 +796,12 @@ impl Laid for Over {
         }))
     }
 
-    fn inserted(&self) -> &[Inserted] {
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
         if let Some(inserted) = self.inserted.get() {
-            return inserted;
+            return Ok(inserted);
         }
-        // Whoever goes on to ask for the records gets the same error.
-        let Ok((is_gone, state, _)) = self.seen(&Cancel::new()) else {
-            return &[];
-        };
-        self.inserted.get_or_init(|| {
+        let (is_gone, state, _) = self.seen(cancel)?;
+        Ok(self.inserted.get_or_init(|| {
             if is_gone {
                 return Vec::new();
             }
@@ -805,7 +817,7 @@ impl Laid for Over {
                     })
                 })
                 .collect()
-        })
+        }))
     }
 
     fn deleted(&self) -> u64 {
@@ -820,21 +832,14 @@ impl Laid for Over {
         if is_gone {
             return self.holders.container.progress().records;
         }
-        let is_fixed = |seq| list.is_some_and(|start| state.is_fixed(start, seq));
-        let deletes: Vec<&Arc<Bulk>> = state
-            .bulks
-            .iter()
-            .filter(|bulk| !is_settled && bulk.list == list && bulk.is_delete())
-            .filter(|bulk| !is_fixed(bulk.seq))
-            .collect();
+        let deletes = self.deletes(state, is_settled);
         let mut deleted: u64 = deletes.iter().map(|bulk| bulk.count_in_file()).sum();
         // Two of them never have the same record, and no single change deletes one of theirs.
         // But an earlier bulk change can take a member out that is in a set, when the one that
         // stood between them was taken back.
-        let of_bulk = |seq| state.bulks.binary_search_by_key(&seq, |bulk| bulk.seq);
         for gone in state.gone.iter().filter(|gone| gone.list == list) {
             let mut is_counted = false;
-            if !deletes.is_empty() && of_bulk(gone.seq).is_ok() {
+            if !deletes.is_empty() && is_of_bulk(state, gone.seq) {
                 let stands = Stands::Number(None);
                 for bulk in &deletes {
                     let Ok(is_in) = bulk.holds(gone.span.start, stands, &cancel) else {
@@ -847,6 +852,28 @@ impl Laid for Over {
         }
         *self.deleted.get_or_init(|| deleted)
     }
+
+    fn is_known(&self) -> bool {
+        if self.unit.get().is_none() && self.has_bulks_around() {
+            return false;
+        }
+        if self.deleted.get().is_some() {
+            return true;
+        }
+        let Ok((is_gone, state, is_settled)) = self.seen(&Cancel::new()) else {
+            return false;
+        };
+        let list = self.holders.list;
+        let mut gone = state.gone.iter().filter(|gone| gone.list == list);
+        is_gone
+            || self.deletes(state, is_settled).is_empty()
+            || !gone.any(|gone| is_of_bulk(state, gone.seq))
+    }
+}
+
+fn is_of_bulk(state: &State, seq: u64) -> bool {
+    let place = state.bulks.binary_search_by_key(&seq, |bulk| bulk.seq);
+    place.is_ok()
 }
 
 /// What lies between two moments, for one container.
@@ -1165,14 +1192,19 @@ impl Differs for Between {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
     use super::*;
     use crate::doc::Containers;
     use crate::doc::value::Sizes;
     use crate::jsonl::Lines;
     use crate::kind::FileKind;
+    use crate::limits::{LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE};
+    use crate::overlay::Frozen;
     use crate::overlay::changes::join::{Put, Swap};
-    use crate::overlay::changes::{Changes, NewChange, Step};
-    use crate::path::{ContainerPath, PathStep};
+    use crate::overlay::changes::{Action, Changes, NewChange, Step};
+    use crate::path::{ContainerPath, FieldPath, FieldStep, PathStep};
     use crate::source::ReadAt;
 
     fn numbers(chance: &mut u64, below: u64) -> u64 {
@@ -1213,6 +1245,76 @@ mod tests {
             first += u64::from(count.expect("the file can be read"));
         }
         all
+    }
+
+    /// A file that notes how many long records are held when somebody reads it.
+    struct Watched {
+        text: Vec<u8>,
+        most: AtomicUsize,
+    }
+
+    impl ReadAt for Watched {
+        fn size(&self) -> u64 {
+            self.text.size()
+        }
+
+        fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+            self.most.fetch_max(ROOM.1.taken(), Ordering::AcqRel);
+            self.text.read_at(offset, buffer)
+        }
+    }
+
+    /// Bulk changes are worked out on the whole text of a record, by many threads at once. They
+    /// have the places for that together.
+    #[test]
+    fn long_records_are_held_in_one_room() {
+        const RECORDS: usize = 2 * LONG_RECORDS_AT_ONCE;
+        let line = format!("[{}]\n", "1".repeat(LONG_RECORD_ABOVE_BYTES as usize + 1));
+        let bytes = Arc::new(Watched {
+            text: line.repeat(RECORDS).into_bytes(),
+            most: AtomicUsize::new(0),
+        });
+        let lines = Lines::new(Arc::<Watched>::clone(&bytes), 0, None);
+        lines.index(&Cancel::new()).expect("an index");
+        let file: Arc<dyn Container> = Arc::new(lines);
+        let root = Place {
+            path: ContainerPath::File,
+            container: Arc::clone(&file),
+        };
+        // A line is longer than a chunk, so no two of them begin in one.
+        let starts = (0..RECORDS as u64).map(|at| at * line.len() as u64);
+        let index_of = |start| file.chunk_at(start).expect("it is indexed");
+        let chunks: Vec<Chunk> = starts
+            .map(|start| file.chunk(index_of(start)).expect("a chunk"))
+            .collect();
+        let set = chunks.iter().map(|chunk| (*chunk, 1, vec![0])).collect();
+        let mut changes = Changes::new(Arc::clone(&file), FileKind::Jsonl);
+        let step = Step::Bulk {
+            at: root.clone(),
+            set: Frozen::from_positions(set, Vec::new()),
+            action: Action::Set {
+                path: FieldPath(vec![FieldStep::Position(0)]),
+                text: "2".to_owned(),
+            },
+            label: "".into(),
+        };
+        let prepared = changes
+            .prepare(step, &Cancel::new())
+            .expect("it can be made");
+        changes.apply(prepared);
+        let laid = changes.overlay().over(&root);
+        thread::scope(|scope| {
+            for chunk in &chunks {
+                let laid = &laid;
+                scope.spawn(move || {
+                    let marks = laid.marks(chunk, &Cancel::new()).expect("the marks");
+                    assert_eq!(marks.expect("it is touched").touched, [1]);
+                });
+            }
+        });
+        // Whoever reads such a record holds a place, and there are no others than in the room.
+        let most = bytes.most.load(Ordering::Acquire);
+        assert!((1..=LONG_RECORDS_AT_ONCE).contains(&most), "{most}");
     }
 
     /// Records go over the borders of chunks, and one can lie in many of them. The marks are

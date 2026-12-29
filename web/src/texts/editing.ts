@@ -28,8 +28,14 @@ export const discardAllAndSwitch = (file: string, others: number): Text => other
 /** question: {file} has pending changes. Discard them and switch? */
 export const discardAndSwitch = (file: string): Text => made(`${file} has pending changes. Discard them and switch?`);
 
-/** notification: The record that you were editing is gone. Your text for it is lost. */
-export const draftLost: Text = /* @__PURE__ */ made(`The record that you were editing is gone. Your text for it is lost.`);
+/** notification: The record that you were editing is gone, and your text for it is lost */
+export const draftGone: Text = /* @__PURE__ */ made(`The record that you were editing is gone, and your text for it is lost`);
+
+/** notification: Another list was opened, and your text for a record is lost */
+export const draftLeft: Text = /* @__PURE__ */ made(`Another list was opened, and your text for a record is lost`);
+
+/** notification: The file was saved or read again, and your text for a record is lost */
+export const draftLost: Text = /* @__PURE__ */ made(`The file was saved or read again, and your text for a record is lost`);
 
 /** action: Duplicate record */
 export const duplicateRecord: Text = /* @__PURE__ */ made(`Duplicate record`);
@@ -73,8 +79,8 @@ export const newValue: Text = /* @__PURE__ */ made(`New value as JSON`);
 /** part: no longer matches */
 export const noLongerMatches: Text = /* @__PURE__ */ made(`no longer matches`);
 
-/** error: There is no room for more pending changes. Save, or discard some. */
-export const noRoom: Text = /* @__PURE__ */ made(`There is no room for more pending changes. Save, or discard some.`);
+/** error: There is no room for more pending changes. Save, or undo some. */
+export const noRoom: Text = /* @__PURE__ */ made(`There is no room for more pending changes. Save, or undo some.`);
 
 /** error: This change is no longer pending */
 export const noSuchChange: Text = /* @__PURE__ */ made(`This change is no longer pending`);

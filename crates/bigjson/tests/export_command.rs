@@ -14,7 +14,11 @@ use std::time::{Duration, Instant, SystemTime};
 use bigjson::cli;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
-use bigjson_text::{copies, export_dialog, exporting, files, filters, json, paths, terminal};
+#[cfg(unix)]
+use bigjson_text::copies;
+#[cfg(target_os = "linux")]
+use bigjson_text::terminal;
+use bigjson_text::{export_dialog, exporting, files, filters, json, paths};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
@@ -24,9 +28,11 @@ use support::server::{
 };
 
 /// Works for more than a second on each line of [`slow_lines`], and gives nothing.
+#[cfg(unix)]
 const SLOW: &str = "$.map(r => r.map(x => r.map(y => r.map(z => 1).length).length).length)";
 
 /// The query never comes to the end of these.
+#[cfg(unix)]
 fn slow_lines() -> String {
     let items: Vec<String> = (0..300).map(|n| n.to_string()).collect();
     format!("[{}]\n", items.join(",")).repeat(10_000)
@@ -283,7 +289,7 @@ fn the_page_and_the_command_write_the_same() {
         ),
         (
             "",
-            "$.filter(r => r.n > 10).flatMap(r => [{x: r.n}, {x: r.t}])",
+            "$.filter(n > 10).flatMap(r => [{x: r.n}, {x: r.t}])",
             missing("-1.0"),
         ),
         ("n > 3", "$.map(r => r.o)", json!({})),
@@ -451,7 +457,7 @@ fn what_is_wrong_is_told_with_its_place() {
     place.write("numbers.jsonl", "1\n2\n");
     place.write(
         "q.txt",
-        "\u{feff}$.filter(r => r.a)\n .map(r => r.a)\n .map(r => x)\n",
+        "\u{feff}$.filter(a)\n .map(r => r.a)\n .map(r => x)\n",
     );
     place.write("bytes.txt", b"$.map(r => \"\xff\")");
     let most = usize::try_from(QUERY_MAX_BYTES).expect("it fits");
@@ -526,8 +532,8 @@ fn what_is_wrong_is_told_with_its_place() {
         let ended = export(&place, &["a.jsonl", "--query-file", "most.txt"]);
         assert_eq!(ended.code, Some(code), "{bytes}: {}", ended.errors);
     }
-    // A long message is cut.
-    let long = "x".repeat(100_000);
+    // A long message is cut. Windows takes no argument above 32,767 characters.
+    let long = "x".repeat(20_000);
     place.write("b.json", "{}");
     let ended = export(&place, &["b.json", "--in", &long]);
     let said = ended.refused().1;
@@ -536,7 +542,7 @@ fn what_is_wrong_is_told_with_its_place() {
         said.ends_with("… leads to no list and no object in b.json"),
         "{said}"
     );
-    let long = format!("$.map(r => {})", "x".repeat(100_000));
+    let long = format!("$.map(r => {})", "x".repeat(20_000));
     let ended = export(&place, &["a.jsonl", "--query", &long]);
     assert!(ended.refused().1.chars().count() < 1_100);
     assert!(
@@ -614,14 +620,18 @@ fn a_target_that_cannot_be_written() {
     let place = Place::new();
     place.write("a.jsonl", "1\n");
     place.write("folder/b.jsonl", "1\n");
+    // On Windows a path that is too long is too long for an argument as well.
+    #[cfg(not(windows))]
     let deep = format!("{}b.jsonl", "x/".repeat(2_500));
     let [none, a_file] = ["none", "a.jsonl"].map(paths::not_a_folder);
     let folder = files::is_folder("folder");
+    #[cfg(unix)]
     let null = exporting::out_not_regular("null");
     for (out, code, message) in [
         ("folder", 1, folder.as_str()),
         ("none/b.jsonl", 1, none.as_str()),
         ("a.jsonl/b.jsonl", 1, a_file.as_str()),
+        #[cfg(not(windows))]
         (&deep, 1, "The path is too long"),
         ("-", 2, exporting::OUT_DASH.as_str()),
         #[cfg(unix)]
@@ -691,11 +701,14 @@ fn a_file_that_cannot_be_read() {
     let place = Place::new();
     place.write("folder/a.jsonl", "1\n");
     place.write("a.txt", b"\xff\xfe1\0");
+    // On Windows a path that is too long is too long for an argument as well.
+    #[cfg(not(windows))]
     let long = "x".repeat(5_000);
     for (file, message) in [
         ("none.jsonl", "No file at none.jsonl"),
         ("folder", files::is_folder("folder").as_str()),
         ("a.txt", "This file is UTF-16. bigjson reads UTF-8 only."),
+        #[cfg(not(windows))]
         (&long, "The path is too long"),
     ] {
         let ended = export(&place, &[file, "-o", "b.jsonl"]);
@@ -1150,11 +1163,7 @@ fn the_index_is_kept_and_used() {
     let place = Place::new();
     place.write("a.jsonl", saved_file(1 << 20));
     let sum = |extra: &[&str]| {
-        let args = [
-            "a.jsonl",
-            "--query",
-            "$.filter(r => $line == 1).map(r => $line)",
-        ];
+        let args = ["a.jsonl", "--query", "$.filter($line == 1).map(r => $line)"];
         let ended = export(&place, &[&args, extra].concat());
         assert_eq!(ended.done(exporting::wrote(1).as_str()), "1\n");
     };
@@ -1226,7 +1235,9 @@ fn standard_input_is_exported() {
         pipe.write_all(part.as_bytes()).expect("it reads");
         let written = |bytes: u64| {
             let entries = fs::read_dir(&copies).into_iter().flatten().flatten();
-            let sizes = entries.map(|entry| entry.metadata().map_or(0, |facts| facts.len()));
+            // Not that of the entry: on Windows the folder is late with it.
+            let facts = entries.map(|entry| fs::metadata(entry.path()));
+            let sizes = facts.map(|facts| facts.map_or(0, |facts| facts.len()));
             sizes.max().unwrap_or(0) >= bytes
         };
         wait_until("the part", || written(part.len() as u64));

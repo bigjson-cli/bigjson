@@ -19,29 +19,38 @@
 //! `length` is a [`LinkKind::Member`] with the name `length`: what it means is decided when
 //! the value is there. `r[-1]` is an [`LinkKind::At`] with a [`Expr::Negative`].
 
-#![allow(
-    dead_code,
-    reason = "reading, running and analysing need different parts"
-)]
-
+use crate::cond::inside::Inner;
 use crate::cond::{Arithmetic, Kind, MetaField, Number, Pattern};
+use crate::path::PathStep;
 
 pub(super) struct Tree {
     pub(super) steps: Vec<Step>,
 }
-/// `.map(r => …)` behind the `$`.
+/// `.map(r => …)` or `.filter(…)` behind the `$`.
 pub(super) struct Step {
-    pub(super) kind: StepKind,
-    pub(super) function: Function,
+    pub(super) does: Does,
     /// The name of the step in the text.
     pub(super) start: usize,
     pub(super) end: usize,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StepKind {
-    Filter,
-    Map,
-    FlatMap,
+pub(super) enum Does {
+    /// Boxed, as in a link: there can be 100,000 of those, and most are small.
+    Filter(Box<Condition>),
+    Map(Function),
+    FlatMap(Function),
+}
+
+/// What stands in the `( )` of `filter`, `some`, `every` and `find`.
+pub(super) struct Condition {
+    pub(super) inner: Inner,
+    /// Those that it tests with.
+    pub(super) patterns: Vec<Pattern>,
+    /// How many conditions stand before it in the text.
+    pub(super) index: usize,
+    /// How many names hold around it.
+    pub(super) names: usize,
+    /// Whether it is that of a step that gets the record.
+    pub(super) is_of_record: bool,
 }
 
 /// An arrow function. Its names are the last ones of those that its body sees.
@@ -52,6 +61,8 @@ pub(super) struct Function {
 pub(super) struct Node {
     pub(super) expr: Expr,
     pub(super) start: usize,
+    /// Only the tests ask for it.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) end: usize,
 }
 pub(super) enum Expr {
@@ -91,6 +102,8 @@ pub(super) struct Link {
     pub(super) kind: LinkKind,
     /// From its `.`, `?.` or `[`.
     pub(super) start: usize,
+    /// Only the tests ask for it.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) end: usize,
 }
 pub(super) enum LinkKind {
@@ -101,6 +114,8 @@ pub(super) enum LinkKind {
     Method(Method, Vec<Node>),
     /// A method that asks a function about each item.
     Each(Each, Function),
+    /// A method that asks a condition about each item.
+    Keep(Keep, Box<Condition>),
     Reduce(Function, Option<Node>),
 }
 pub(super) enum Part {
@@ -144,11 +159,14 @@ pub(super) enum Method {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Each {
+    FlatMap,
+    Map,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Keep {
     Every,
     Filter,
     Find,
-    FlatMap,
-    Map,
     Some,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +191,7 @@ pub(super) enum Call {
 
 impl Node {
     /// Shows every node directly inside of this one, in the order of the text: also those in
-    /// the links of a chain, and the bodies of functions.
+    /// the links of a chain, and the bodies of functions. A condition has none.
     pub(super) fn each_child<'a>(&'a self, see: &mut dyn FnMut(&'a Node)) {
         match &self.expr {
             Expr::Undefined
@@ -236,7 +254,7 @@ impl Node {
 impl Link {
     fn each_child<'a>(&'a self, see: &mut dyn FnMut(&'a Node)) {
         match &self.kind {
-            LinkKind::Member(_) => {}
+            LinkKind::Member(_) | LinkKind::Keep(..) => {}
             LinkKind::At(node) => see(node),
             LinkKind::Method(_, arguments) => arguments.iter().for_each(see),
             LinkKind::Each(_, function) => see(&function.body),
@@ -250,27 +268,59 @@ impl Link {
     }
 }
 
+impl Condition {
+    /// What it reads of the names around it: the place of each name as [`Expr::Name`] has it,
+    /// and the steps behind it.
+    pub(super) fn reads_of_names(&self) -> impl Iterator<Item = (usize, &[PathStep])> {
+        let paths = self.inner.name_paths().iter();
+        // It counts them from the inside.
+        paths.map(|path| (self.names - 1 - path.name, &path.steps[..]))
+    }
+
+    fn reads_the_number(&self) -> bool {
+        self.inner.meta().contains(&MetaField::Line)
+    }
+
+    /// Whether the name of the step stands in it alone, without a step behind it.
+    fn takes_the_record(&self) -> bool {
+        let mut paths = self.inner.name_paths().iter();
+        paths.any(|path| path.is_alone && self.names - 1 - path.name == 0)
+    }
+}
+
+impl Step {
+    /// `None` for a filter.
+    pub(super) fn function(&self) -> Option<&Function> {
+        match &self.does {
+            Does::Filter(_) => None,
+            Does::Map(function) | Does::FlatMap(function) => Some(function),
+        }
+    }
+}
+
 impl Tree {
-    /// Whether a value of the query reads `$line`.
+    /// Whether a value or a condition of the query reads `$line`.
     pub(super) fn reads_the_number(&self) -> bool {
-        let is_line = |node: &Node| matches!(node.expr, Expr::Meta(MetaField::Line));
-        self.steps
-            .iter()
-            .any(|step| step.function.body.holds(&is_line))
+        let is_line = |node: &Node| match &node.expr {
+            Expr::Meta(MetaField::Line) => true,
+            Expr::Chain(_, links) => links.iter().any(|link| match &link.kind {
+                LinkKind::Keep(_, condition) => condition.reads_the_number(),
+                _ => false,
+            }),
+            _ => false,
+        };
+        self.steps.iter().any(|step| match &step.does {
+            Does::Filter(condition) => condition.reads_the_number(),
+            Does::Map(function) | Does::FlatMap(function) => function.body.holds(&is_line),
+        })
     }
 
     /// Whether the record itself stands where it is needed as a whole (Queries reference,
     /// 14.3). It is the name of a step as long as all steps before it are filters.
     pub(super) fn needs_whole_record(&self) -> bool {
-        for step in &self.steps {
-            if step.function.body.holds(&takes_the_record_apart) {
-                return true;
-            }
-            if step.kind != StepKind::Filter {
-                break;
-            }
-        }
-        false
+        // A filter is tested on the text of the record, as that of the filter bar is.
+        let shapes = self.steps.iter().find_map(Step::function);
+        shapes.is_some_and(|function| function.body.holds(&takes_the_record_apart))
     }
 }
 
@@ -297,11 +347,17 @@ fn takes_the_record_apart(node: &Node) -> bool {
             let is_whole = match links.first().map(|link| &link.kind) {
                 None | Some(LinkKind::Member(_)) => false,
                 Some(LinkKind::At(position)) => !matches!(position.expr, Expr::Number(_)),
-                Some(LinkKind::Method(..) | LinkKind::Each(..) | LinkKind::Reduce(..)) => true,
+                Some(
+                    LinkKind::Method(..)
+                    | LinkKind::Each(..)
+                    | LinkKind::Keep(..)
+                    | LinkKind::Reduce(..),
+                ) => true,
             };
             let is_argument = |link: &Link| match &link.kind {
                 LinkKind::Method(_, arguments) => arguments.iter().any(is_record),
                 LinkKind::Reduce(_, Some(start)) => is_record(start),
+                LinkKind::Keep(_, condition) => condition.takes_the_record(),
                 _ => false,
             };
             is_whole && is_record(first) || links.iter().any(is_argument)

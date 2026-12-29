@@ -1,8 +1,20 @@
 import { expect, it } from 'vitest';
 import { DemoServer } from '../src/demo/server.ts';
 import { TabFile } from '../src/files.ts';
+import * as texts from '../src/texts/files.ts';
 import * as records from '../src/texts/records.ts';
+import type { Windows } from '../src/windows.ts';
 import { connect, settle } from './connect.ts';
+
+const info = {
+  id: 1,
+  path: '/a.jsonl',
+  name: 'a.jsonl',
+  kind: 'jsonl',
+  size: 100,
+  pending: 0,
+  records: 9,
+} as const;
 
 const USERS = '/data/exports/users.jsonl';
 
@@ -59,9 +71,12 @@ it('file.open refuses a path without a file, and a folder', async () => {
   const { ask } = connect();
   await expect(ask('file.open', { path: '/data/no.json' })).rejects.toMatchObject({
     code: 'not_found',
-    message: 'No file at `/data/no.json`',
+    message: texts.notFound('/data/no.json'),
   });
-  await expect(ask('file.open', { path: '/data/exports' })).rejects.toMatchObject({ code: 'is_folder' });
+  await expect(ask('file.open', { path: '/data/exports' })).rejects.toMatchObject({
+    code: 'is_folder',
+    message: texts.isFolder('/data/exports'),
+  });
 });
 
 it('file.open refuses to read a sample as another kind', async () => {
@@ -72,15 +87,6 @@ it('file.open refuses to read a sample as another kind', async () => {
 });
 
 it('leaving a stage remembers its place', () => {
-  const info = {
-    id: 1,
-    path: '/a.jsonl',
-    name: 'a.jsonl',
-    kind: 'jsonl',
-    size: 100,
-    pending: 0,
-    records: 9,
-  } as const;
   const { place } = new TabFile(info, 2);
   place.stages = [
     { id: 1, text: 'a == 1' },
@@ -146,4 +152,26 @@ it('numbers in the breadcrumb of a document do not outlive a save', () => {
   expect(labels()[0]).toBe(records.numbered(3));
   moveTo(['70', 'orders', 4]);
   expect(labels()[0]).toBe(records.unnumbered);
+});
+
+it('of the records above a new one the nearest hundred are known', () => {
+  const { place } = new TabFile(info, 2);
+  const ids = (count: number, from = 0) => Array.from({ length: count }, (_, at) => `${from + at}`);
+  const seen = (found: ReturnType<Windows['above']>) => {
+    Object.assign(place, { windows: { above: () => found } });
+    return place.above;
+  };
+  place.editor = { id: 'a', isNew: true, text: '' };
+  expect(seen({ ids: ids(90), isAll: true })).toMatchObject({ ids: ids(90), isAll: true });
+  // The rows begin at the screen again. What was known is known still.
+  expect(seen({ ids: ids(5), isAll: false })).toMatchObject({ ids: ids(90), isAll: true });
+  expect(seen(null)).toMatchObject({ ids: ids(90), isAll: true });
+  // Others have come between them, and one of those of before does not fit any more.
+  const more = [...ids(11, 1_000), ...ids(5)];
+  const all = [...more, ...ids(84, 5)];
+  expect(seen({ ids: more, isAll: false })).toMatchObject({ ids: all, isAll: false });
+  expect(place.above.ids).toHaveLength(100);
+  place.editor = { id: 'b', isNew: true, text: '' };
+  expect(seen(null)).toMatchObject({ isAll: false });
+  expect(place.above.ids).toEqual([]);
 });

@@ -38,11 +38,17 @@ pub(super) type Scope<'f, 'e, 'a> = &'f Names<'f, 'e, 'a>;
 
 impl<'a> Run<'_, 'a> {
     /// What the picker has found for a path.
-    pub(super) fn picked(&self, path: usize) -> Value<'a> {
-        match self.found.get(path).copied().flatten() {
-            Some(value) => Value::Json(value.kind, Raw::Record(&self.text[value.span.range()])),
-            None => Value::Missing,
-        }
+    pub(super) fn picked(&self, path: usize) -> Option<(ValueKind, &'a [u8])> {
+        let value = self.found.get(path).copied().flatten()?;
+        Some((value.kind, &self.text[value.span.range()]))
+    }
+
+    /// The same as a value.
+    pub(super) fn picked_value(&self, path: usize) -> Value<'a> {
+        let picked = self.picked(path);
+        picked.map_or(Value::Missing, |(kind, json)| {
+            Value::Json(kind, Raw::Record(json))
+        })
     }
 
     /// Runs a function with the values that it can have. It takes as many as it has names.
@@ -119,10 +125,10 @@ impl<'a> Run<'_, 'a> {
             None => (self.node(first, names)?, links),
             Some(place) => {
                 self.work.spend_each(1 + place.links)?;
-                let value = self.picked(place.path);
+                let value = self.picked_value(place.path);
                 match place.before {
                     Some((path, count)) if matches!(value, Value::Missing) => {
-                        (Got::flat(self.picked(path)), &links[count..])
+                        (Got::flat(self.picked_value(path)), &links[count..])
                     }
                     _ => (Got::flat(value), &links[place.links..]),
                 }
@@ -146,6 +152,7 @@ impl<'a> Run<'_, 'a> {
             LinkKind::At(position) => self.at(got, position, names),
             LinkKind::Method(method, arguments) => self.method(got, *method, arguments, names),
             LinkKind::Each(each, function) => self.each(got, *each, function, names),
+            LinkKind::Keep(keep, condition) => self.keep(got, *keep, condition, names),
             LinkKind::Reduce(function, start) => self.reduce(got, function, start.as_ref(), names),
         }
     }

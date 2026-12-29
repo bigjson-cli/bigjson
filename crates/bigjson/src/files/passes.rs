@@ -1,5 +1,6 @@
 //! The passes of the program and the threads that work for them.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -7,15 +8,19 @@ use tokio::sync::Notify;
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::STACK_BYTES;
-use bigjson_core::container::{Container, Walk};
+use bigjson_core::container::{Chunk, Container, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::limits::PASS_SPARE_CORES;
-use bigjson_core::pass::{Filtered, News, Passes, RecordTest};
+use bigjson_core::overlay::changes::{Overlay, Place};
+use bigjson_core::overlay::{Differs, Laid, untouched};
+use bigjson_core::pass::{Filtered, News, Passes, Question, RecordTest};
 
-use super::{Shared, Track, lock};
+use super::pending::PendingNow;
+use super::{File, Files, Shared, Track, lock};
 use crate::failure::Failure;
 use crate::server::testing::{Hooks, PassGate};
 use crate::server::work::{Work, internal};
+use crate::session::filter::follow::{OnRoute, Routes};
 
 /// All passes, for all files and tabs. Dropped, or stopped, it ends its threads.
 pub(crate) struct PassThreads {
@@ -26,6 +31,132 @@ pub(crate) struct PassThreads {
     work: Work,
     /// Whoever holds a pass has a clone.
     in_use: Arc<()>,
+    laid: LaidByTrack,
+    routes: Routes,
+}
+
+/// A container for those who look at its changes. Unlike [`File::place`] it does not hold the
+/// [`Track`].
+fn place_of(track: &Arc<Track>) -> Place {
+    Place {
+        container: track.job().shared_container(),
+        ..File::place(track)
+    }
+}
+
+/// By which a container is known here, as long as it is there.
+fn address(track: &Arc<Track>) -> usize {
+    let container = track.job().shared_container();
+    Arc::as_ptr(&container).cast::<()>().addr()
+}
+
+/// The records of a container at one moment. All that belongs to one answer is made of one of
+/// these, and names its `rev`.
+#[derive(Clone)]
+pub(crate) struct Moment {
+    /// The pending changes over the container.
+    pub laid: Arc<dyn Laid>,
+    pub rev: u64,
+    /// Those of the whole file. `None`: the file as it is on the disk.
+    pub overlay: Option<Arc<Overlay>>,
+}
+
+impl Moment {
+    /// Without any change.
+    pub fn of_file(rev: u64) -> Self {
+        Self {
+            laid: untouched(),
+            rev,
+            overlay: None,
+        }
+    }
+}
+
+/// What differs between two moments of a container. It is worked out when the pass of a view
+/// needs it: after a large step that takes a while, and most views find a pass for the new
+/// moment that another one has got.
+pub(crate) struct Between(Mutex<Found>);
+
+enum Found {
+    NotYet {
+        before: Arc<Overlay>,
+        now: Arc<Overlay>,
+        place: Place,
+    },
+    This(Arc<dyn Differs>),
+}
+
+impl Between {
+    /// To be called when a pass has taken it: that can keep it for as long as a chunk is not
+    /// tested, which is for ever when nobody counts any more. So the two moments must not stay
+    /// with it. Reads nothing.
+    pub(crate) fn let_go_of_moments(&self) {
+        let _ = self.found();
+    }
+
+    fn found(&self) -> Arc<dyn Differs> {
+        let mut found = lock(&self.0);
+        let differs = match &*found {
+            Found::This(differs) => return Arc::clone(differs),
+            Found::NotYet { before, now, place } => now.differs_from(before, place),
+        };
+        let moments = std::mem::replace(&mut *found, Found::This(Arc::clone(&differs)));
+        drop(found);
+        // They can hold much.
+        drop(moments);
+        differs
+    }
+}
+
+impl Differs for Between {
+    fn in_chunk(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Vec<u64>>>, Error> {
+        self.found().in_chunk(chunk, cancel)
+    }
+}
+
+/// See [`Differs`]: for a container of a file, between two moments.
+pub(crate) fn between(
+    track: &Arc<Track>,
+    before: &Arc<Overlay>,
+    now: &Arc<Overlay>,
+) -> Arc<Between> {
+    Arc::new(Between(Mutex::new(Found::NotYet {
+        before: Arc::clone(before),
+        now: Arc::clone(now),
+        place: place_of(track),
+    })))
+}
+
+/// The changes over each container at the last `rev` that somebody has asked for, as long as
+/// they are in use. A [`Laid`] lists the new records, and hundreds of views can show one
+/// container.
+///
+/// A container is known by its address: a [`Laid`] holds it, so as long as there is one, no
+/// other container can have that address. It does not hold the [`Track`]: the passes keep it
+/// with a result, and learn from the end of the track that the container is closed.
+#[derive(Default)]
+struct LaidByTrack(Mutex<HashMap<usize, AtRev>>);
+
+/// The `rev`, and the changes then.
+type AtRev = (u64, Weak<dyn Laid>);
+
+impl LaidByTrack {
+    fn get(&self, track: &Arc<Track>, now: &PendingNow) -> Arc<dyn Laid> {
+        let place = place_of(track);
+        let key = address(track);
+        let mut all = lock(&self.0);
+        if let Some((rev, laid)) = all.get(&key)
+            && *rev == now.rev
+            && let Some(laid) = laid.upgrade()
+        {
+            return laid;
+        }
+        // It reads nothing.
+        let laid = now.overlay.over(&place);
+        all.retain(|_, (_, laid)| laid.strong_count() > 0);
+        all.insert(key, (now.rev, Arc::downgrade(&laid)));
+        laid
+    }
 }
 
 /// Counts a view, a window or an export that holds a pass, as long as it lives.
@@ -41,18 +172,21 @@ impl PassThreads {
             started: Mutex::new(0),
             work,
             in_use: Arc::default(),
+            laid: LaidByTrack::default(),
+            routes: Routes::default(),
         }
     }
 
-    /// See [`Passes::open`]. `focus` starts at the beginning of the container:
-    /// the page says soon where it looks.
-    ///
-    /// The index of the container has to run beside the pass. So the caller
-    /// starts it **after** this: if it fails then, it ends this pass, too.
+    /// For a view that opens a filter on a container, at the state `rev`.
+    pub fn route(&self, track: &Arc<Track>, name: &str, rev: u64) -> OnRoute {
+        self.routes.begin(address(track), name, rev)
+    }
+
+    /// [`open_at`](Self::open_at) for the records as they are in the file on the disk.
     ///
     /// # Errors
     ///
-    /// `internal` when the system gives no thread.
+    /// Those of [`open_at`](Self::open_at).
     pub fn open(
         &self,
         track: &Arc<Track>,
@@ -61,11 +195,35 @@ impl PassThreads {
         rev: u64,
         news: News,
     ) -> Result<Filtered, Failure> {
+        self.open_at(track, name, test, &Moment::of_file(rev), news)
+    }
+
+    /// See [`Passes::open_over`]. `focus` starts at the beginning of the container:
+    /// the page says soon where it looks.
+    ///
+    /// The index of the container has to run beside the pass. So the caller
+    /// starts it **after** this: if it fails then, it ends this pass, too.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the system gives no thread.
+    pub fn open_at(
+        &self,
+        track: &Arc<Track>,
+        name: &str,
+        test: Arc<dyn RecordTest>,
+        moment: &Moment,
+        news: News,
+    ) -> Result<Filtered, Failure> {
         self.start()?;
-        let focus = track.extent().span.start;
-        Ok(self
-            .passes
-            .open(&as_container(track), name, test, rev, focus, news))
+        let question = Question {
+            name,
+            test,
+            laid: Arc::clone(&moment.laid),
+            rev: moment.rev,
+            focus: track.extent().span.start,
+        };
+        Ok(self.passes.open_over(&as_container(track), question, news))
     }
 
     /// Starts the threads that are missing.
@@ -140,6 +298,55 @@ impl Drop for PassThreads {
 
 fn as_container(track: &Arc<Track>) -> Arc<dyn Container> {
     Arc::<Track>::clone(track)
+}
+
+impl Track {
+    /// The file that it belongs to. `None` when that is gone.
+    pub(crate) fn owner(&self) -> Option<Arc<File>> {
+        self.job().owner().upgrade()
+    }
+}
+
+impl File {
+    /// `None` when all files are gone.
+    pub(crate) fn files(&self) -> Option<Files> {
+        self.files.upgrade().map(|shared| Files { shared })
+    }
+}
+
+impl Files {
+    /// The newest state of a file that the tabs know. Taken under the hub: a step is told in
+    /// the same turn in which it is made, so nobody can answer with a `rev` before that.
+    pub(crate) fn state_of(&self, file: &File) -> PendingNow {
+        let _hub = self.hub();
+        file.pending_now()
+    }
+
+    /// The records of a container at a state of its file.
+    pub(crate) fn moment_at(&self, track: &Arc<Track>, now: &PendingNow) -> Moment {
+        Moment {
+            laid: self.passes().laid.get(track, now),
+            rev: now.rev,
+            overlay: Some(Arc::clone(&now.overlay)),
+        }
+    }
+
+    /// The records of a container as they look now. For whoever has no filter.
+    pub(crate) fn moment(&self, file: &File, track: &Arc<Track>) -> Moment {
+        self.moment_at(track, &self.state_of(file))
+    }
+
+    /// For what was taken out by [`Hub::replace_saved`](super::Hub::replace_saved), in the
+    /// place of [`let_go_of_file`](Self::let_go_of_file): whoever still reads the old state,
+    /// as an export does, keeps its passes.
+    #[allow(dead_code, reason = "package g1 calls it")]
+    pub(crate) fn let_go_of_saved(&self, gone: super::hub::Gone) {
+        let file = Arc::clone(&gone.file);
+        file.end_indexes();
+        drop(gone);
+        // They describe the old bytes.
+        file.drop_ended_indexes();
+    }
 }
 
 /// All cores but [`PASS_SPARE_CORES`], and at least one.

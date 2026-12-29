@@ -6,9 +6,30 @@ use proptest::prelude::*;
 use proptest::sample::select;
 
 /// The fields `a`, `b` and `c`, what is in them, and the record itself.
-const PATHS: [&str; 20] = [
-    "a", "a", "a", "a", "b", "b", "b", "c", "c", "a.b", "a[*]", "a[0]", "a[-1]", "b.b", "b[*]",
-    "b[*].b", "b[1]", ".\"b\"", "c.b[*]", ".",
+const PATHS: [&str; 23] = [
+    "a",
+    "a",
+    "a",
+    "a",
+    "b",
+    "b",
+    "b",
+    "c",
+    "c",
+    "a.b",
+    "a[*]",
+    "a[0]",
+    "a[-1]",
+    "b.b",
+    "b[*]",
+    "b[*].b",
+    "b[1]",
+    ".\"b\"",
+    "c.b[*]",
+    ".",
+    "$record.a",
+    "json(b).a",
+    ".[0]",
 ];
 
 const COMPARISONS: [&str; 7] = ["==", "!=", "=", ">", ">=", "<", "<="];
@@ -58,7 +79,7 @@ const LITERALS: [&str; 14] = [
 
 /// Tests that read no path. Of a broken record all are known, and of one that is too
 /// large only those on `$line`, `$bytes` and `$key` that hold nothing else.
-const ON_RECORD: [&str; 38] = [
+const ON_RECORD: [&str; 45] = [
     // Known of both.
     "$line > 5",
     "$line % 2 == 1",
@@ -77,6 +98,9 @@ const ON_RECORD: [&str; 38] = [
     "len($key) == 1",
     "lower($key) in [\"a\", \"k and x\"]",
     "count($key, true) >= 0",
+    "text($line) == \"3\"",
+    "number($key) != 1",
+    "json($key).a != $bytes",
     // Known of a broken record only.
     "$valid",
     "$valid == false",
@@ -88,6 +112,10 @@ const ON_RECORD: [&str; 38] = [
     "$raw is json",
     "len($raw) > 20",
     "len($raw) == $bytes",
+    "missing(json($raw).a)",
+    "json($raw).a == 1",
+    "any(json($raw), $index == 0 and $name == \"a\")",
+    "sum(json($raw), 1) > 1",
     "\"a\"",
     "\"x and y\"",
     "(\"b\")",
@@ -113,11 +141,12 @@ fn value(literal: BoxedStrategy<String>) -> BoxedStrategy<String> {
     let number = prop_oneof![owned(&["1", "2", "0", "2.5"]), literal];
     prop_oneof![
         12 => path.clone(),
-        2 => (select(&["len", "type", "lower", "upper"][..]), path.clone())
+        2 => (select(&["len", "type", "lower", "upper", "number", "text", "json"][..]), path.clone())
             .prop_map(|(function, path)| format!("{function}({path})")),
         2 => (path.clone(), select(&["+", "-", "*", "/", "%"][..]), number)
             .prop_map(|(path, operator, number)| format!("({path} {operator} {number})")),
         1 => path.clone().prop_map(|path| format!("(- {path})")),
+        1 => path.clone().prop_map(|path| format!("sum({path}, . + 1)")),
         1 => path.clone().prop_map(|path| format!("({path})")),
         1 => path.clone().prop_map(|path| format!("({path} == 1 or $valid)")),
         1 => path.prop_map(|path| format!("({path} + $line)")),
@@ -132,7 +161,8 @@ fn on_item(literal: BoxedStrategy<String>) -> BoxedStrategy<String> {
             .prop_map(|(item, operator, literal)| format!("{item} {operator} {literal}")),
         2 => owned(&[
             "\"a\"", "/x/", ". is string", "missing(b) and $valid", "$line > 3 or (. == 1)",
-            "not (b and .)", "$raw contains \"a\"", "true",
+            "not (b and .)", "$raw contains \"a\"", "true", ". == $record.a", "$index > 0",
+            "$name == \"b\"", "any($record.b, . == 1)", "json(.).a == 1 or .[0] == 1",
         ]),
     ]
     .boxed()
@@ -155,6 +185,9 @@ fn test(literal: &BoxedStrategy<String>) -> BoxedStrategy<String> {
         0..3_u8,
     );
     let on_field = prop_oneof![
+        // A record without the literal is skipped.
+        4 => (owned(&PATHS), literal.clone())
+            .prop_map(|(path, literal)| format!("{path} == {literal}")),
         12 => (value.clone(), comparison(), literal.clone())
             .prop_map(|(value, operator, literal)| format!("{value} {operator} {literal}")),
         2 => (literal.clone(), comparison(), value.clone())

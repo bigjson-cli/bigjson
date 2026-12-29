@@ -124,6 +124,13 @@ fn conditions() -> Vec<String> {
     conditions.push(format!("a == 1{}", many("+1")));
     conditions.push(format!("a in [1{}]", many(",1")));
     conditions.push(format!("a{} == 1", many(".b")));
+    conditions.push(format!("json(a){} == 1", many(".b")));
+    conditions.push(format!("any(a, $record{} == 1)", many(".b")));
+    // Whole calls, over and over.
+    let calls = |piece: &str| piece.repeat(4_000);
+    conditions.push(format!("a == 1{}", calls(" or any(a,$record.b)")));
+    conditions.push(format!("a == 1{}", calls("+sum(a,.)")));
+    conditions.push(format!("a == 1{}", calls("+json(a)[0]")));
     conditions
 }
 

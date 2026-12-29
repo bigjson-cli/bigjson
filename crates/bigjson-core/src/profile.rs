@@ -414,7 +414,7 @@ fn taken(container: &dyn Container, laid: &dyn Laid, how: Walk<'_>) -> Result<Pr
     })?;
     // What follows takes time and reads no records.
     drop((own, awake));
-    let new = laid.inserted();
+    let new = laid.inserted(cancel)?;
     let mut sampled = sample.sampled - deleted;
     let has_room = sampled + new.len() as u64 <= SAMPLE_MAX_RECORDS;
     let is_whole = sample.whole && (new.is_empty() || has_room);

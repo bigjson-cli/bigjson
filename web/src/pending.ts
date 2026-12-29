@@ -82,6 +82,8 @@ interface Row {
   revert: HTMLButtonElement;
   /** The entry that it shows, as JSON text. */
   of: string;
+  /** The change state of the answer that brought it. */
+  rev: number | undefined;
 }
 
 /** `save`: the key, the button of the bar and that of the drawer. */
@@ -95,7 +97,7 @@ export function mountPending(session: Session, actions: PendingActions): { save(
 
   async function save(): Promise<void> {
     const file = session.active;
-    if (!file || session.readOnly || isCommitting) return;
+    if (!file || !session.canEdit || isCommitting) return;
     isCommitting = true;
     const isCommitted = await actions.commit().finally(() => {
       isCommitting = false;
@@ -169,9 +171,9 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   stopButton.onclick = stop;
   saveButton.onclick = () => void save();
 
-  /** What a file has that can be shown. With `--read-only` there is nothing. */
+  /** What a file has that can be shown. Where the page offers no editing there is nothing. */
   function state() {
-    const file = session.readOnly ? null : session.active;
+    const file = session.canEdit ? session.active : null;
     const { count = 0, saving = null } = file?.pending ?? {};
     const canStop = saving !== null && file !== null && own.has(file);
     return { file, count, saving, canStop, said: saving === null ? '' : writing(saving) } as const;
@@ -268,6 +270,7 @@ export function mountPending(session: Session, actions: PendingActions): { save(
       ...filtersOf(entry).map((text) => h('code.where', {}, text)),
       ...('before' in entry ? [part('before', entry.before)] : []),
       ...('after' in entry ? [part('after', entry.after)] : []),
+      ...(entry.rests ? [h('p.form-note', {}, pending.rests)] : []),
     );
   }
 
@@ -275,6 +278,8 @@ export function mountPending(session: Session, actions: PendingActions): { save(
     const { seq } = entry;
     const text = JSON.stringify(entry);
     const known = rows.get(seq);
+    const rev = of?.pending.entriesRev;
+    if (known) known.rev = rev;
     if (known?.of === text) return known;
     const made: Row = known ?? {
       el: h('li.change'),
@@ -284,11 +289,11 @@ export function mountPending(session: Session, actions: PendingActions): { save(
           type: 'button',
           'aria-label': pending.revertChange,
           title: pending.revert,
-          onclick: () => void session.changes.revert(seq),
+          onclick: () => void session.changes.revert(seq, made.rev),
         },
         icon('revert'),
       ),
-      of: text,
+      ...{ of: text, rev },
     };
     made.of = text;
     fill(made, entry);

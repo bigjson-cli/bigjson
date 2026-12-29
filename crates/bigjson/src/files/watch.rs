@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 
 use bigjson_core::container::Container;
-use bigjson_core::source::{DiskState, SourceFile, compare};
+use bigjson_core::source::{DiskState, ReadAt, SourceFile, compare};
 use notify::event::EventKindMask;
 use notify::{Config, Event as Notice, RecommendedWatcher, RecursiveMode, Watcher as _};
 use tokio::runtime::Handle;
@@ -250,6 +250,17 @@ impl File {
         lock(&self.disk).told == Some((FileChange::Changed, false))
     }
 
+    /// Whether what is added to the file goes on in its last line, which has no end. Also
+    /// `true` when nobody can tell. Blocks.
+    fn last_line_goes_on(&self) -> bool {
+        let source = Arc::clone(&lock(&self.disk).source);
+        let mut last = [0];
+        match source.identity().size.checked_sub(1) {
+            None => false,
+            Some(at) => !matches!(source.read_at(at, &mut last), Ok(1)) || last != *b"\n",
+        }
+    }
+
     /// `file.changed` for a file that is no longer the one that was opened. The
     /// caller holds the hub.
     pub(super) fn disk_event(&self) -> Option<Event> {
@@ -322,7 +333,11 @@ impl Files {
                 lock(&file.disk).told = None;
                 file.go_on_with_indexes();
             }
-            Ok(DiskState::Grown(now)) => self.grow(file, now),
+            Ok(DiskState::Grown(now)) => {
+                if !self.grow(file, now) {
+                    self.tell_disk(file, FileChange::Changed);
+                }
+            }
             Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
             Ok(DiskState::Gone) => self.tell_disk(file, FileChange::Gone),
             Err(error) => tracing::warn!("{:?} cannot be compared: {error}", file.path),
@@ -362,9 +377,15 @@ impl Files {
     }
 
     /// Goes on with a file to which lines were added. The pages are told when
-    /// the new part is indexed.
-    pub(super) fn grow(&self, file: &File, now: SourceFile) {
-        let Some(lines) = &file.lines else { return };
+    /// the new part is indexed. `false`: the pending changes do not fit it any more, so it
+    /// counts as changed. That is so when they need the last line, and that had no end and goes
+    /// on now. Blocks.
+    pub(super) fn grow(&self, file: &File, now: SourceFile) -> bool {
+        let Some(lines) = &file.lines else {
+            return true;
+        };
+        // A step can be about just this line, and nobody has seen it yet.
+        let no_step = file.last_line_goes_on().then(|| file.steps_of_save());
         let identity = now.identity().clone();
         let now = Arc::new(now);
         {
@@ -373,7 +394,10 @@ impl Files {
             let _hub = self.hub();
             // Its last state may be on its way into the session.
             if file.is_closed() {
-                return;
+                return true;
+            }
+            if no_step.is_some() && file.pending_now().overlay.needs_last_record() {
+                return false;
             }
             let before = lines.progress();
             lines.grow(now.clone(), identity);
@@ -385,11 +409,13 @@ impl Files {
                 records_before: before.done.then_some(before.records),
             });
         }
+        drop(no_step);
         file.grown.fetch_add(1, Ordering::AcqRel);
         file.go_on_with_indexes();
         // One that was too small can have become large enough.
         file.wake_indexes();
         file.root.job().start_index(self);
+        true
     }
 }
 
@@ -447,6 +473,45 @@ mod tests {
         wait_until("the look", PATIENCE, &|| !is_looked_at());
         assert_eq!(lock(&file.disk).told, None);
         assert_eq!(lock(&file.disk).source.identity().size, 4);
+        files.stop();
+    }
+
+    /// A step can be about the last line, and nobody has seen it yet. When that line has no
+    /// end, growth waits for the step.
+    #[test]
+    fn a_last_line_does_not_go_on_during_a_step() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n2").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        let file = files.open(&path, None).expect("it opens");
+        let size = || lock(&file.disk).source.identity().size;
+        let mut writer = OpenOptions::new().append(true).open(&path).expect("a file");
+        writer.write_all(b"3\n").expect("it is written");
+        let grown = |most: Duration| {
+            let until = Instant::now() + most;
+            while size() == 3 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            size() == 5
+        };
+        {
+            let _step = file.steps_of_save();
+            files.check(&file);
+            assert!(
+                !grown(Duration::from_millis(300)),
+                "the step has lost its line"
+            );
+        }
+        assert!(grown(PATIENCE), "it does not go on after the step");
         files.stop();
     }
 }

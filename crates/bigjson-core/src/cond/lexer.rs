@@ -177,7 +177,15 @@ pub(super) const PATTERNS_MAX: usize = 100;
 /// Splits a text into tokens. It never fails: what cannot be read becomes a
 /// [`Lexical::Error`], and the rest of the text is read after it.
 pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
-    read(text, Pattern::new)
+    let mut patterns = 0;
+    let mut compile = |source: &str, flags: &str| {
+        patterns += 1;
+        if patterns > PATTERNS_MAX {
+            return Err(filters::too_many_patterns(PATTERNS_MAX as u64));
+        }
+        Pattern::new(source, flags)
+    };
+    read(text, None, &mut compile).0
 }
 
 /// The same for the completion, which does not look into regular expressions.
@@ -185,38 +193,58 @@ pub(super) fn tokens(text: &str) -> Vec<Lexeme> {
 /// one that is refused.
 pub(super) fn tokens_without_patterns(text: &str) -> Vec<Lexeme> {
     // not a text: an empty message that nobody reads, for a token that stays refused
-    read(text, |_, _| Err(Text::data("")))
+    read(text, None, &mut |_, _| Err(Text::data(""))).0
 }
 
-fn read(text: &str, pattern: fn(&str, &str) -> Result<Pattern, Text>) -> Vec<Lexeme> {
+/// The tokens of the condition that begins at `from`, inside of a longer text, and the
+/// place of the `)` that closes the bracket before it. All places count from the start
+/// of the text.
+pub(super) fn tokens_from(
+    text: &str,
+    from: usize,
+    compile: Compile<'_>,
+) -> (Vec<Lexeme>, Option<usize>) {
+    read(text, Some(from), compile)
+}
+
+/// Makes a regular expression of its source and its flags, or says why not.
+pub(crate) type Compile<'p> = &'p mut dyn FnMut(&str, &str) -> Result<Pattern, Text>;
+
+/// `inside`: behind a bracket that stands at this place. Only then does a `)` that closes
+/// nothing end the condition; in a filter it is a token as others are.
+fn read(text: &str, inside: Option<usize>, compile: Compile<'_>) -> (Vec<Lexeme>, Option<usize>) {
     let mut lexer = Lexer {
         text,
-        at: 0,
+        at: inside.unwrap_or(0),
         tokens: Vec::new(),
-        pattern,
-        patterns: 0,
+        compile,
     };
+    let mut open = 0_usize;
     while let Some(character) = lexer.rest().chars().next() {
         if is_space(character) {
             lexer.at += character.len_utf8();
-        } else {
-            lexer.read(character);
+            continue;
         }
+        if character == ')' && inside.is_some() {
+            match open.checked_sub(1) {
+                Some(less) => open = less,
+                None => return (lexer.tokens, Some(lexer.at)),
+            }
+        }
+        open += usize::from(character == '(');
+        lexer.read(character);
     }
-    lexer.tokens
+    (lexer.tokens, None)
 }
 
-struct Lexer<'a> {
+struct Lexer<'a, 'p> {
     text: &'a str,
     at: usize,
     tokens: Vec<Lexeme>,
-    /// Compiles the source and the flags of a regular expression.
-    pattern: fn(&str, &str) -> Result<Pattern, Text>,
-    /// How many regular expressions there were.
-    patterns: usize,
+    compile: Compile<'p>,
 }
 
-impl<'a> Lexer<'a> {
+impl<'a> Lexer<'a, '_> {
     fn rest(&self) -> &'a str {
         &self.text[self.at..]
     }
@@ -285,13 +313,7 @@ impl<'a> Lexer<'a> {
             .take_while(u8::is_ascii_alphabetic)
             .count();
         let length = body + flags;
-        self.patterns += 1;
-        if self.patterns > PATTERNS_MAX {
-            let message = filters::too_many_patterns(PATTERNS_MAX as u64);
-            self.push_error(length, Reason::Pattern, message);
-            return;
-        }
-        match (self.pattern)(&rest[1..body - 1], &rest[body..length]) {
+        match (self.compile)(&rest[1..body - 1], &rest[body..length]) {
             Ok(pattern) => self.push(length, Lexical::Regex(pattern)),
             Err(message) => self.push_error(length, Reason::Pattern, message),
         }

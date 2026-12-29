@@ -62,8 +62,8 @@ impl<F: Fn() + Send + Sync> Laid for Texts<F> {
             }))
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        &self.new
+    fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&self.new)
     }
 
     fn deleted(&self) -> u64 {

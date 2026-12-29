@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::cond::{Content, Subject, compile as condition};
+use bigjson_core::cond::{Content, MetaField, Subject, compile as condition};
 use bigjson_core::pass::Candidate;
 use bigjson_core::query::{Outputs, compile};
 use bigjson_core::save::{Made, Maker};
@@ -13,8 +13,20 @@ use bigjson_core::truth::Truth;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+#[path = "../src/cond/plain.rs"]
+#[allow(dead_code, reason = "the tests of conditions use all of it")]
+mod plain_conditions;
+
+use plain_conditions::{LINE, Sample, fixed_samples, samples};
+
 /// The outputs of a query, each on a line. One that is not there is `"?"`.
 fn outputs(query: &str, record: &str) -> String {
+    let made = made(query, record);
+    made.unwrap_or_else(|made| panic!("{made:?}: {query}"))
+}
+
+/// The same, or how the run has ended otherwise.
+fn made(query: &str, record: &str) -> Result<String, Made> {
     let read = compile(query).unwrap_or_else(|error| panic!("{query}: {error:?}"));
     let missing = Missing::write("\"?\"").expect("it is JSON");
     let maker = Outputs::new(
@@ -24,15 +36,94 @@ fn outputs(query: &str, record: &str) -> String {
     let candidate = Candidate {
         text: Some(record.as_bytes()),
         bytes: record.len() as u64,
-        number: Some(1),
+        number: Some(LINE),
         key: None,
     };
     let mut out = Vec::new();
     let made = maker.make(&candidate, &mut out, &Cancel::new());
-    let made = made.expect("nothing stops it");
-    assert!(matches!(made, Made::Outputs(_)), "{made:?}: {query}");
-    String::from_utf8(out).expect("UTF-8")
+    match made.expect("nothing stops it") {
+        Made::Outputs(_) => Ok(String::from_utf8(out).expect("UTF-8")),
+        other => Err(other),
+    }
 }
+
+/// A condition as a filter, as a step, and as a method on a list that holds the record (Queries
+/// reference, 17.1).
+fn is_the_same_everywhere(sample: &Sample) -> Result<(), TestCaseError> {
+    let Sample {
+        condition: text,
+        record,
+        expected,
+    } = sample;
+    let ways = [
+        format!("$.filter({text})"),
+        // What the record is to the first one, a value is to this one.
+        format!("$.map(it => it).filter({text})"),
+        format!("$.map(it => [it].filter({text})).flatMap(it => it)"),
+        format!("$.map(it => [it].some({text}) ? it : [])"),
+        format!("$.map(it => [it].every({text}) ? it : [])"),
+        // Not `??`: the record that is found can be `null`.
+        format!("$.map(it => [it].find({text}) == undefined ? [] : it)"),
+    ];
+    let filter = condition(text).expect("it compiles");
+    // A method looks at the compact JSON of the record.
+    let whole = made("$.map(it => it)", record);
+    let is_compact = whole.as_ref().is_ok_and(|whole| whole.trim_end() == record);
+    let searches = filter.reads().meta.contains(&MetaField::Raw);
+    for (at, query) in ways.iter().enumerate() {
+        let found = made(query, record);
+        if expected.is_none() || whole.is_err() {
+            prop_assert_eq!(found, Err(Made::Broken), "{} on {}", query, record);
+        } else if at == 0 || is_compact || !searches {
+            let nothing = if at < 3 { "" } else { "[]\n" };
+            let kept = if *expected == Some(true) {
+                whole.as_deref().unwrap_or_default()
+            } else {
+                nothing
+            };
+            prop_assert_eq!(found, Ok(kept.to_owned()), "{} on {}", query, record);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_fixed_conditions_say_the_same_everywhere() {
+    let null = Sample {
+        condition: ". not in []".to_owned(),
+        record: "null".to_owned(),
+        expected: Some(true),
+    };
+    for sample in fixed_samples().into_iter().chain([null]) {
+        is_the_same_everywhere(&sample).unwrap_or_else(|error| panic!("{error}"));
+    }
+}
+
+/// What can be asked of a value, which `@` stands for.
+const QUESTIONS: &[&str] = &[
+    "@",
+    "@.a == 1",
+    "@.a.b != \"a\"",
+    "missing(@.a) or @.\"a b\" is number",
+    "len(@) > 1",
+    "len(@.a) == 1",
+    "any(@, . == 1 or $name == \"b\")",
+    "count(@, exists(.a)) == sum(@, number(.length))",
+    "exists(@[0].b)",
+    "exists(@[0][1])",
+    "@ is empty",
+    "@ is unique",
+    "@ is integer",
+    "@[*] == 1",
+    "@[*].a is not null",
+    "@[-1] != null",
+    "text(@) contains \"1\"",
+    "json(@).a == 1 or exists(json(@)[0])",
+    "@ + 1 > 1",
+    "@ == @",
+    "@.a == @.b",
+    "lower(@) == @",
+];
 
 const TEXTS: &[&str] = &[
     "",
@@ -252,14 +343,22 @@ const BODIES: &[&str] = &[
     "X.map(x => x)",
     "X.map((x, i) => [i, x])",
     "X.map(x => x.a)",
-    "X.filter(x => x == Y)",
-    "X.filter((x, i) => i > 0)",
+    "[Y].map(y => X.filter(. == y))[0]",
+    "[Y].map(y => X.filter(a == y.a and exists(y.a) or . == y[0]))[0]",
+    "X.filter($index > 0)",
+    "X.filter(any(., $index == 0 and $name != \"a\") or . is integer)",
+    "X.filter(text(.) contains \"1\" or len(.) == 2)",
+    "X.filter(\"a\" or /1/)",
+    "[X, Y].filter(\"\\\"a\\\"\" or . is empty)",
+    "[X, Y].map(y => y == undefined ? 0 : y).filter(missing(.a) or .a)",
     "X.flatMap(x => x)",
     "X.flatMap(x => [x, Y])",
-    "X.some(x => x == 1)",
-    "X.every(x => x != Y)",
-    "X.find(x => x == Y)",
-    "X.find((x, i) => i == 1)",
+    "X.some(. == 1)",
+    "X.some(.)",
+    "[Y].map(y => X.every(. != y))[0]",
+    "[Y].map(y => X.find(. == y))[0]",
+    "X.find($index == 1)",
+    "X.reduce((a, x) => [a].filter(. != x), Y)",
     "X.reduce((a, x) => a + x)",
     "X.reduce((a, x, i) => [a, x, i])",
     "X.reduce((a, x, i) => [a, i], Y)",
@@ -380,6 +479,38 @@ proptest! {
     }
 
     #[test]
+    fn a_condition_says_the_same_everywhere(sample in samples()) {
+        is_the_same_everywhere(&sample)?;
+    }
+
+    /// A value can be the item or that of a name around it, and be of the file or be made.
+    #[test]
+    fn a_condition_asks_every_value_in_the_same_way(
+        a in prop::option::weighted(0.9, wild()),
+        questions in prop::collection::vec(prop::sample::select(QUESTIONS), 8),
+    ) {
+        let record = a.map_or_else(|| "{}".to_owned(), |a| format!("{{\"a\":{a}}}"));
+        // What is made has each name once, so it is compared with what is made.
+        let anew = "JSON.parse(JSON.stringify(".to_owned() + &made_anew("r.a") + "))";
+        for question in questions {
+            let of_item = question.replace("@.", ".").replace('@', ".");
+            let of_name = question.replace('@', "v");
+            for ways in [&["r.a", "[r.a][0]"][..], &[&anew, &made_anew("r.a")]] {
+                let mut answers = Vec::new();
+                for way in ways {
+                    answers.push(outputs(&format!("$.map(r => [{way}].some({of_item}))"), &record));
+                    answers.push(outputs(&format!("$.map(r => {way}).map(v => [0].some({of_name}))"), &record));
+                    answers.push(outputs(&format!("$.map(r => [{way}].map(v => [0, 1].every({of_name}))[0])"), &record));
+                    let step = format!("$.map(r => {way}).filter({of_item}).map(v => 1)");
+                    answers.push(format!("{}\n", !outputs(&step, &record).is_empty()));
+                }
+                let first = &answers[0];
+                prop_assert!(answers.iter().all(|answer| answer == first), "{} on {}: {:?}", question, record, answers);
+            }
+        }
+    }
+
+    #[test]
     fn equal_as_conditions_say((a, b) in pair(wild), is_there in prop::bool::weighted(0.9), way in 0..4) {
         // Often written in another way.
         let b = match way {
@@ -401,9 +532,10 @@ proptest! {
                 prop_assert_eq!(outputs(&query, &record), format!("{expected}\n"), "{} on {}", query, record);
             }
         }
-        // The one difference: a value that is missing equals another one.
-        prop_assert!(!says("c == d"));
-        prop_assert_eq!(outputs("$.map(r => r.c == r.d)", &record), "true\n");
+        // A value that is not there equals nothing, but for the word that asks for it.
+        prop_assert!(!says("c == d") && says("c != d"));
+        let asks = "$.map(r => [r.c == r.d, r.c != r.d, r.c == undefined, undefined != r.b])";
+        prop_assert_eq!(outputs(asks, &record), "[false,true,true,true]\n");
         for operator in ["<", "<=", ">", ">="] {
             let expected = says(&format!("a {operator} b"));
             let query = format!("$.map(r => r.a {operator} r.b)");

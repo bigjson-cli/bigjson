@@ -1,7 +1,9 @@
 //! What a save leaves when its program is killed at any step, and what the next one does with
 //! it. The program that is killed is this test, started once more.
 
-use std::fs::{self, OpenOptions};
+use std::fs;
+#[cfg(unix)]
+use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -374,7 +376,7 @@ fn only_our_leftovers_go() {
     let stay = [
         ".a.jsonl.bigjson-1.tmp",
         ".a.jsonl.bigjson-0123456789abcdef.tmp.bak",
-        ".a.jsonl.bigjson-0123456789ABCDEF.tmp",
+        ".a.jsonl.bigjson-ABCDEFABCDEFABCD.tmp",
         ".a.jsonl.bigjson-0123456789abcdeg.tmp",
         ".b.jsonl.bigjson-0123456789abcdef.tmp",
         "a.jsonl.bigjson-0123456789abcdef.tmp",

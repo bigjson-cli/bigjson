@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use crate::path::PathStep;
-use crate::query::tree::{Expr, Link, LinkKind, Member, Node, StepKind, Tree};
+use crate::query::tree::{Condition, Does, Expr, Link, LinkKind, Member, Node, Step, Tree};
 
 /// Where a chain goes on, for each chain that begins with the record.
 pub(super) struct Place {
@@ -23,6 +23,15 @@ pub(super) struct Place {
     pub(super) before: Option<(usize, usize)>,
 }
 
+/// What a condition reads that is picked: its paths, by their places in [`Places::paths`].
+#[derive(Default)]
+pub(super) struct OfCondition {
+    /// For each path of the record.
+    pub(super) record: Vec<usize>,
+    /// For each path that begins at a name, when that is the name of a step and has the record.
+    pub(super) names: Vec<Option<usize>>,
+}
+
 /// What a query reads.
 #[derive(Default)]
 pub(super) struct Places {
@@ -31,6 +40,8 @@ pub(super) struct Places {
     known: HashMap<Vec<PathStep>, usize>,
     /// In the order of the text.
     places: Vec<Place>,
+    /// By [`Condition::index`].
+    conditions: Vec<OfCondition>,
     /// The path of the record itself, when the query needs it.
     pub(super) record: Option<usize>,
 }
@@ -38,16 +49,19 @@ pub(super) struct Places {
 impl Places {
     pub(super) fn of(tree: &Tree) -> Self {
         let mut places = Self::default();
-        let mut hands_on = true;
+        // The steps behind a function do not get the record any more. But a condition can read
+        // it everywhere.
+        let mut gets_record = true;
         for step in &tree.steps {
-            places.visit(&step.function.body);
-            if step.kind != StepKind::Filter {
-                // The steps behind it do not see the record any more.
-                hands_on = false;
-                break;
+            match &step.does {
+                Does::Filter(condition) => places.read(condition, gets_record),
+                Does::Map(function) | Does::FlatMap(function) => {
+                    places.visit(&function.body, gets_record);
+                    gets_record = false;
+                }
             }
         }
-        if hands_on {
+        if gets_record {
             places.needs_record();
         }
         places.places.sort_unstable_by_key(|place| place.link);
@@ -60,6 +74,26 @@ impl Places {
         let link = links.first()?.start;
         let found = self.places.binary_search_by_key(&link, |place| place.link);
         found.ok().map(|at| &self.places[at])
+    }
+
+    /// What is picked for a condition.
+    pub(super) fn of_condition(&self, condition: &Condition) -> &OfCondition {
+        &self.conditions[condition.index]
+    }
+
+    /// `gets_record`: whether the outermost name is the record.
+    fn read(&mut self, condition: &Condition, gets_record: bool) {
+        let record = condition.inner.record_paths().iter();
+        let record = record.map(|path| self.path(path.clone())).collect();
+        let names = condition.reads_of_names();
+        let names = names.map(|(name, steps)| {
+            let is_record = gets_record && name == 0;
+            is_record.then(|| self.path(steps.to_vec()))
+        });
+        let names = names.collect();
+        let known = self.conditions.len().max(condition.index + 1);
+        self.conditions.resize_with(known, OfCondition::default);
+        self.conditions[condition.index] = OfCondition { record, names };
     }
 
     fn needs_record(&mut self) {
@@ -77,19 +111,26 @@ impl Places {
     }
 
     /// Calls itself only for the levels of the text.
-    fn visit(&mut self, node: &Node) {
+    fn visit(&mut self, node: &Node, gets_record: bool) {
         let mut is_picked = false;
         match &node.expr {
-            Expr::Name(0) => self.needs_record(),
-            Expr::Chain(first, links) if matches!(first.expr, Expr::Name(0)) => {
-                is_picked = self.follow(links);
+            Expr::Name(0) if gets_record => self.needs_record(),
+            Expr::Chain(first, links) => {
+                if gets_record && matches!(first.expr, Expr::Name(0)) {
+                    is_picked = self.follow(links);
+                }
+                for link in links {
+                    if let LinkKind::Keep(_, condition) = &link.kind {
+                        self.read(condition, gets_record);
+                    }
+                }
             }
             _ => {}
         }
         node.each_child(&mut |child| {
             // The first child of a chain is what it begins with.
             if !std::mem::take(&mut is_picked) {
-                self.visit(child);
+                self.visit(child, gets_record);
             }
         });
     }
@@ -151,8 +192,8 @@ pub(super) fn plain_objects(tree: &Tree) -> Vec<usize> {
         node.each_child(&mut |child| visit(child, plain));
     }
     let mut plain = Vec::new();
-    for step in &tree.steps {
-        visit(&step.function.body, &mut plain);
+    for function in tree.steps.iter().filter_map(Step::function) {
+        visit(&function.body, &mut plain);
     }
     plain.sort_unstable();
     plain

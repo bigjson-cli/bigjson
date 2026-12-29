@@ -74,6 +74,16 @@ pub fn rename(path: &[PathStep], to: &str) -> NewChange {
     NewChange::Rename {
         path: path.to_vec(),
         to: to.to_owned(),
+        nth: None,
+    }
+}
+
+/// Only one of the members with this name, from 1.
+pub fn rename_nth(path: &[PathStep], to: &str, nth: u64) -> NewChange {
+    NewChange::Rename {
+        path: path.to_vec(),
+        to: to.to_owned(),
+        nth: Some(nth),
     }
 }
 
@@ -197,7 +207,13 @@ impl Opened {
         applied.seq.expect("it has a number")
     }
 
-    /// The same for a new record, and gives its id.
+    /// The same for a new record that is there.
+    pub fn change_new(&mut self, at: &Place, record: RecordId, change: NewChange) -> u64 {
+        let applied = self.add(at, Some(record), change);
+        applied.expect("the change is made").seq.expect("a number")
+    }
+
+    /// Makes a new record, and gives its id.
     pub fn new_record(
         &mut self,
         at: &Place,
@@ -322,7 +338,8 @@ pub fn new_ones(overlay: &Arc<Overlay>, at: &Place) -> Vec<(String, String)> {
     let laid = overlay.over(at);
     let one =
         |new: &bigjson_core::overlay::Inserted| (new.id.to_string(), written(&new.text.to_vec()));
-    laid.inserted().iter().map(one).collect()
+    let all = laid.inserted(&Cancel::new()).expect("it reads");
+    all.iter().map(one).collect()
 }
 
 pub fn records(at: &Place) -> Vec<Record> {
@@ -403,7 +420,7 @@ pub fn seen(overlay: &Arc<Overlay>, at: &Place) -> Vec<Seen> {
     assert_eq!(laid.deleted(), count as u64, "{all:?}");
     if laid.is_empty() {
         assert!(all.iter().all(|(mark, _)| mark.is_none()));
-        assert!(laid.inserted().is_empty());
+        assert!(laid.inserted(&Cancel::new()).expect("it reads").is_empty());
     }
     all
 }

@@ -244,6 +244,40 @@ describe('the drawer', () => {
     return one;
   }
 
+  it('one whose value or record is gone is marked', async () => {
+    const one = await listing(entry(1, { kind: 'delete' }), {
+      ...entry(2, { kind: 'set', path: ['a'], before: '1', after: '2' }),
+      rests: true,
+    });
+    const notes = () =>
+      [...drawer().querySelectorAll('.change')].map((row) => row.querySelector('.form-note')?.textContent);
+    // The newest is on top.
+    expect(notes()).toEqual(['Its value or record is gone. Save leaves this change out.', undefined]);
+    // It counts as before.
+    expect(text('pending-text')).toBe('2 pending changes');
+    // A step can bring back what it belongs to.
+    one.backend.reply = ({ op }) =>
+      op === 'change.list'
+        ? {
+            changes: [entry(2, { kind: 'set', path: ['a'], before: '1', after: '2' })],
+            ...{ rev: 9, undoable: true, redoable: false },
+          }
+        : undefined;
+    pushed(one.backend, 1, { rev: 9 });
+    await settle();
+    expect(notes()).toEqual([undefined]);
+  });
+
+  it('a change is taken back by the state of the list that has shown it', async () => {
+    const one = await listing(entry(1, { kind: 'delete' }));
+    one.backend.sent.length = 0;
+    // Nobody has listed them since.
+    one.backend.reply = ({ op }) => (op === 'change.list' ? 'hold' : undefined);
+    pushed(one.backend, 1, { rev: 9 });
+    reverts()[0]?.click();
+    expect(one.backend.requests('change.revert')).toMatchObject([{ seq: 1, rev: 2 }]);
+  });
+
   it('the drawer names each change', async () => {
     const cases: [object, string, (string | undefined)?, (string | undefined)?, string[]?][] = [
       [{ kind: 'set', path: ['user', 'plan'], before: '1', after: '2' }, 'Record 5 · user.plan', '1', '2'],

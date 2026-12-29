@@ -73,6 +73,11 @@ kind = "hint"
 where = "the title of a change in the drawer, which is a button"
 text = "Go to this record"
 
+[rests]
+kind = "hint"
+where = "in the drawer, below a change that does nothing any more"
+text = "Its value or record is gone. Save leaves this change out."
+
 [revert_change]
 kind = "reader"
 where = "the button beside a change"
@@ -221,7 +226,7 @@ text = "Stop the save and switch"
 
 [switch_anyway_title]
 kind = "question"
-where = "after a yes, when there is another reason to ask; the server says which"
+where = "before another session is opened, and after a yes when there is another reason to ask; the server says which"
 text = "Switch anyway?"
 
 [switch_anyway]

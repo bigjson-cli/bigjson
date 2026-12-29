@@ -80,7 +80,7 @@ fn a_window_in_both_directions() {
     assert_eq!(up["end"], "end");
     let nobody = window(&view, json!({ "id": "1" }), 1, 1);
     assert_eq!(tab.refused("view.window", nobody), "bad_id");
-    for id in ["", "0+1", "start+1", "-1", "x"] {
+    for id in ["", "1+1", "0+x", "+1", "-1", "x"] {
         let fields = window(&view, json!({ "id": id }), 1, 1);
         assert_eq!(tab.refused("view.window", fields), "bad_id");
     }
@@ -568,4 +568,29 @@ fn messages_above_16_mib_pass() {
     });
     let answer = tab.ask("record.get", fields);
     assert!(answer["text"] == line.as_str());
+}
+
+/// Its records are others by now, and so is what an id leads to. The watcher can be late.
+#[test]
+fn a_rewritten_file_says_changed() {
+    let hooks = Hooks {
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    let (server, mut tab, file, view) = shown_with("a.jsonl", numbered_lines(9), hooks);
+    tab.indexed(&file);
+    let filtered = tab.filter(&file, "n > 0");
+    tab.counted(&filtered);
+    let path = server.path("a.jsonl");
+    let old = std::fs::read(&path).expect("the file");
+    // In its place, with the same size: no record starts at 40 any more.
+    let new = b"{\"n\":\"a long line that is another one\"}\n".to_vec();
+    let new = [&new[..], &vec![b'1'; old.len() - new.len()]].concat();
+    std::fs::write(&path, new).expect("it is written");
+    for view in [&view, &filtered] {
+        let fields = window(view, json!({ "id": "24" }), 1, 1);
+        assert_eq!(tab.refused("view.window", fields), "changed");
+    }
+    let fields = json!({ "file": file["id"], "container": [], "record": "24" });
+    assert_eq!(tab.refused("record.get", fields), "changed");
 }
