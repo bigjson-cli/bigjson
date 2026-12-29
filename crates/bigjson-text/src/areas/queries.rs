@@ -47,8 +47,8 @@ pub static FIELDS_UNKNOWN: Text = Text::fixed("The fields of these records are n
 /// error: The names in an object are fixed. Use Object.fromEntries for others
 pub static FIXED_NAMES: Text = Text::fixed("The names in an object are fixed. Use Object.fromEntries for others");
 
-/// error: A function can stand only in map, filter, flatMap, some, every, find and reduce
-pub static FUNCTION_ONLY_IN_METHODS: Text = Text::fixed("A function can stand only in map, filter, flatMap, some, every, find and reduce");
+/// error: A function can stand only in map, flatMap and reduce
+pub static FUNCTION_ONLY_IN_SHAPING: Text = Text::fixed("A function can stand only in map, flatMap and reduce");
 
 /// error: "{name}" is written {signature}
 pub fn function_signature(name: impl Display, signature: impl Display) -> Text { Text::made(format!("\"{name}\" is written {signature}")) }
@@ -202,3 +202,9 @@ pub static USE_IS_NOT_TYPEOF: Text = Text::fixed("Use is(x, \"string\") in place
 
 /// error: Write a function here, such as x => Number(x)
 pub static WRITE_A_FUNCTION: Text = Text::fixed("Write a function here, such as x => Number(x)");
+
+/// error: Write only the filter, such as .{method}(level == "error")
+pub fn write_only_condition(method: impl Display) -> Text { Text::made(format!("Write only the filter, such as .{method}(level == \"error\")")) }
+
+/// error: Write only the filter, without {name} =>: level for {name}.level, and . for {name}
+pub fn write_only_condition_without(name: impl Display) -> Text { Text::made(format!("Write only the filter, without {name} =>: level for {name}.level, and . for {name}")) }

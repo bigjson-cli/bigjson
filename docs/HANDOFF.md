@@ -10,8 +10,8 @@ Written 2026-12-29 (UTC), in place of the one of 2026-12-27 (`git show 154c66e:d
 |---|---|
 | 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes, 2y Queries, 2z Stages | complete |
 | One filter syntax, in the filter bar and in queries | complete |
-| 3 Editing | On `main`: 16 of 22. Built on branches: f2, g1, q, p. Being built: g2. Then j |
-| 4 Schema check | On `main`: s1. Built on branches: a1, b. Being built: a2. Then the rest of the map in plan 4 |
+| 3 Editing | On `main`: 16 of 22. Built on branches: f2, g1, q, p, g2. Then j |
+| 4 Schema check | On `main`: s1. Built on branches: a1, b, a2. Then the rest of the map in plan 4 |
 | 5 Hardening | Part one, and the checks of the release (r). Part two comes after phases 3 and 4 |
 | Language | About 10 of 14. Next: l3c, round 3 (after f2), then l6a with l6d, l6b, l7 |
 | Feature documentation | A sample, the sessions, on `claude/feature-docs`. It waits for the owner's word |
@@ -33,12 +33,12 @@ Plans, all in `docs/superpowers/plans/`:
 | Branch | Package | State |
 |---|---|---|
 | `claude/p3-f2-views`, pull request 186 | f2: views follow changes | reviewed, ready |
-| `claude/p3-p-outputs` | p: exports and bulk preview with changes | mended, second look |
+| `claude/p3-p-outputs` | p: exports and bulk preview with changes | being mended after the second look |
 | `claude/p3-g1-save` | g1: Save | reviewed, ready |
-| `claude/p3-g2-save-as` | g2: Save as | being built on g1 |
-| `claude/p3-q-quitting` | q: quitting and leaving with changes | in review |
+| `claude/p3-g2-save-as` | g2: Save as | reviewed, being mended; built on g1 |
+| `claude/p3-q-quitting` | q: quitting and leaving with changes | mended, second look; holds g1 |
 | `claude/p4-a1-reading`, `claude/p4-b-inference` | a1 and b: a schema is read, and made from the profile | reviewed, ready |
-| `claude/p4-a2-checking` | a2: a record is checked | being built on a1 |
+| `claude/p4-a2-checking` | a2: a record is checked | in review; built on a1 |
 | `claude/lang-l3c-program-3` | l3c, round 3 | after f2 |
 
 3. **Then** j of phase 3 (the page is joined with the program, and editing is offered again), the rest of phase 4, and part two of phase 5 (m, n, o, p, q, z).
@@ -103,6 +103,8 @@ cargo test -p bigjson-text-tools
 ```
 
 In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browser. One build folder for each checkout, one heavy job at a time on a machine of 4 cores.
+
+**One filter syntax is held by one set of cases:** `crates/bigjson-core/tests/one_syntax.rs` and `web/test/one-syntax.test.ts` run every case of Conditions in a query too, and hold a list of what is left out, with reasons. `web/contract/queries.test.ts` compares program and demo: results, messages with their places, colours, and completion. More random cases: `PROPTEST_CASES=6000` for `one_syntax` and `queries_property`, `BIGJSON_RANDOM=20` for `web/test/one-syntax.test.ts` and `web/test/demo-query-conditions.test.ts`.
 
 **Last run of all checks**, on `b3f87c6`: 2,626 Rust tests passed, 0 failed, 3 ignored; text tools 31; page 2,991; contract 46; end to end in Chromium 115; builds, formatting, type check and lints clean.
 

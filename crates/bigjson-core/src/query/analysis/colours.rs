@@ -1,5 +1,7 @@
 //! The colour of each token (Queries reference, 2.2).
 
+use std::ops::Range;
+
 use super::super::hint::{is_group, is_keyword};
 use super::super::lexer::{Lexeme, Lexical};
 use super::super::{TextSpan, Token, TokenKind};
@@ -20,6 +22,15 @@ pub(super) fn colours(text: &str, tokens: &[Lexeme]) -> Vec<Token> {
     // Every closing bracket ends the last open one, whatever its kind is.
     let mut open = Vec::new();
     let mut coloured = Vec::with_capacity(tokens.len());
+    let mut put = |place: Range<usize>, kind| {
+        coloured.push(Token {
+            span: TextSpan {
+                start: units_to(place.start),
+                end: units_to(place.end),
+            },
+            kind,
+        });
+    };
     for token in tokens {
         let kind = if is_comment(&token) {
             TokenKind::Comment
@@ -40,13 +51,14 @@ pub(super) fn colours(text: &str, tokens: &[Lexeme]) -> Vec<Token> {
             }
             colour(&text[token.start..token.end], &token.kind, &around)
         };
-        coloured.push(Token {
-            span: TextSpan {
-                start: units_to(token.start),
-                end: units_to(token.end),
-            },
-            kind,
-        });
+        if let Lexical::Condition(cut) = &token.kind {
+            // Those that conditions have.
+            for (place, kind) in cut.piece.colours() {
+                put(place, kind);
+            }
+        } else {
+            put(token.start..token.end, kind);
+        }
     }
     coloured
 }
@@ -67,7 +79,8 @@ struct Around {
 
 fn colour(source: &str, kind: &Lexical, around: &Around) -> TokenKind {
     match kind {
-        Lexical::Bad(_) => TokenKind::Error,
+        // Nobody asks for that of a condition.
+        Lexical::Bad(_) | Lexical::Condition(_) => TokenKind::Error,
         Lexical::Comment => TokenKind::Comment,
         Lexical::Number(_) => TokenKind::Number,
         Lexical::Text(_) | Lexical::Characters { .. } => TokenKind::String,

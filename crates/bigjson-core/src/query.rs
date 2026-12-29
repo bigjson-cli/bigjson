@@ -75,7 +75,12 @@ pub fn compile(text: &str) -> Result<Query, QueryError> {
             span: None,
         });
     }
-    let tree = parser::parse(text, &lexer::tokens(text));
+    read(text, &lexer::tokens(text))
+}
+
+/// The same for a text that was cut.
+fn read(text: &str, tokens: &[lexer::Lexeme]) -> Result<Query, QueryError> {
+    let tree = parser::parse(text, tokens);
     let tree = tree.map_err(|mistake| mistake.into_error(text))?;
     let deciding = tree.deciding_step();
     Ok(Query {
@@ -210,12 +215,23 @@ mod tests {
             ("r.l.map(x => [...r])", true),
             // The inner one hides it.
             ("r.l.map(r => [...r])", false),
+            // In a condition only the name alone, wherever it stands there.
+            ("r.filter(true)", true),
+            ("r.l.filter(. == r)", true),
+            ("r.l.some(any(., b == r))", true),
+            ("r.l.map(x => x.m.find(r))", true),
+            ("r.l.map(r => r.m.find(r))", false),
+            ("r.l.every(r.a == 1 and r[*] == 2)", false),
+            ("r.l.every(.r == 1 and any(l, .r))", false),
+            ("r.l.some(. == $record or $raw == \"a\" or \"b\")", false),
             // Put into a list first, it is not followed.
             ("[r].map(x => ({...x}))", false),
         ] {
             for (before, reaches_it) in [
                 ("", true),
-                (".filter(r => r.a)", true),
+                // That of a step never sets it.
+                (".filter(. == $record or \"b\")", true),
+                (".filter(a)", true),
                 (".map(r => r.a)", false),
             ] {
                 let text = format!("${before}.map(r => ({body}))");
@@ -232,12 +248,17 @@ mod tests {
     fn the_number_of_a_record_is_told() {
         for (text, is_read) in [
             ("$.map(r => $line)", true),
-            (
-                "$.map(r => r).filter(r => r.a).map(r => [{a: -$line + 1}])",
-                true,
-            ),
+            ("$.map(r => r).filter(a).map(r => [{a: -$line + 1}])", true),
             ("$.map(r => r.l.reduce((a, x) => a, $line))", true),
             ("$.map(r => r.l.map(x => `${$line}`))", true),
+            ("$.filter(a == $line)", true),
+            (
+                "$.map(r => r.a).filter(any(., $index == 1 and $line > 2))",
+                true,
+            ),
+            ("$.map(r => r.l.map(x => [x.m.some($line == .)]))", true),
+            ("$.filter($bytes > 1 and $key == \"a\" or \"$line\")", false),
+            ("$.map(r => r.l.some($index == 1 or .\"$line\"))", false),
             ("$.map(r => [$bytes, $key, r.$line, {$line: 1}])", false),
         ] {
             assert_eq!(read(text).needs_number(), is_read, "{text}");

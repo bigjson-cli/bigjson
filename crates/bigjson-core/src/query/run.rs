@@ -1,14 +1,15 @@
 //! Runs a query on one record (Queries reference, sections 4 to 10 and 14).
 //!
 //! `places` finds the fields that the text names, and a [`Picker`] picks them out of each
-//! record. `eval` works out the parts of the query, with `lists`, `texts`, `calls` and
-//! `compare` for what they do. `read` looks inside of values, `got` holds them, and `work`
+//! record. `eval` works out the parts of the query, with `lists`, `keep`, `texts`, `calls`
+//! and `compare` for what they do. `read` looks inside of values, `got` holds them, and `work`
 //! counts what all of it costs.
 
 mod calls;
 mod compare;
 mod eval;
 mod got;
+mod keep;
 mod lists;
 mod places;
 mod read;
@@ -20,11 +21,11 @@ mod work;
 use self::eval::Run;
 use self::got::{Got, Held};
 use self::places::{Places, plain_objects};
-use self::read::{add_items, is_list, is_true};
-use super::tree::{Expr, Node, StepKind, Tree};
+use self::read::{add_items, is_list};
+use super::tree::{Condition, Does, Expr, LinkKind, Node, Tree};
 use super::{Query, Value};
 use crate::cancel::Cancel;
-use crate::cond::Watch;
+use crate::cond::{Pattern, Watch};
 use crate::error::Error;
 use crate::pass::Candidate;
 use crate::scan::Picker;
@@ -56,7 +57,10 @@ pub(super) struct Prepared {
 impl Prepared {
     fn new(tree: &Tree, cancel: &Cancel) -> Res<Self> {
         for step in &tree.steps {
-            warm_up(&step.function.body, cancel)?;
+            match &step.does {
+                Does::Filter(condition) => warm_up_condition(condition, cancel)?,
+                Does::Map(function) | Does::FlatMap(function) => warm_up(&function.body, cancel)?,
+            }
         }
         let places = Places::of(tree);
         Ok(Self {
@@ -70,11 +74,16 @@ impl Prepared {
 /// The first search of a pattern costs more than the others. No record has to pay for it.
 /// The largest pattern takes about a tenth of a second, so the signal is asked before each.
 fn warm_up(node: &Node, cancel: &Cancel) -> Res<()> {
-    if let Expr::Matches(pattern, _) = &node.expr {
-        if cancel.is_cancelled() {
-            return Err(Stop::Cancelled);
+    match &node.expr {
+        Expr::Matches(pattern, _) => search_once(pattern, cancel)?,
+        Expr::Chain(_, links) => {
+            for link in links {
+                if let LinkKind::Keep(_, condition) = &link.kind {
+                    warm_up_condition(condition, cancel)?;
+                }
+            }
         }
-        pattern.search.is_match("", &Watch::new(cancel));
+        _ => {}
     }
     let mut ended = Ok(());
     node.each_child(&mut |child| {
@@ -83,6 +92,19 @@ fn warm_up(node: &Node, cancel: &Cancel) -> Res<()> {
         }
     });
     ended
+}
+
+fn warm_up_condition(condition: &Condition, cancel: &Cancel) -> Res<()> {
+    let mut patterns = condition.patterns.iter();
+    patterns.try_for_each(|pattern| search_once(pattern, cancel))
+}
+
+fn search_once(pattern: &Pattern, cancel: &Cancel) -> Res<()> {
+    if cancel.is_cancelled() {
+        return Err(Stop::Cancelled);
+    }
+    pattern.search.is_match("", &Watch::new(cancel));
+    Ok(())
 }
 
 impl Query {
@@ -185,7 +207,7 @@ impl<'a> Run<'_, 'a> {
         each: &mut dyn FnMut(&Value<'_>, &Work<'_>) -> Res<()>,
     ) -> Res<()> {
         let record = match self.places.record {
-            Some(path) => self.picked(path),
+            Some(path) => self.picked_value(path),
             // Nobody asks for it.
             None => Value::Missing,
         };
@@ -218,14 +240,18 @@ impl<'a> Run<'_, 'a> {
     ) -> Res<Option<Coming<'a>>> {
         for (at, step) in tree.steps.iter().enumerate().skip(first) {
             self.work.spend(1)?;
-            let result = self.call(&step.function, None, &[(&*got, got.levels)])?;
-            if step.kind == StepKind::Filter {
-                if !is_true(&result) {
-                    return Ok(None);
+            let function = match &step.does {
+                Does::Filter(condition) => {
+                    let value = (!condition.is_of_record).then_some(&*got);
+                    if !self.keeps(condition, value)? {
+                        return Ok(None);
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if step.kind == StepKind::FlatMap && is_list(&result) {
+                Does::Map(function) | Does::FlatMap(function) => function,
+            };
+            let result = self.call(function, None, &[(&*got, got.levels)])?;
+            if matches!(step.does, Does::FlatMap(_)) && is_list(&result) {
                 let levels = result.inside();
                 let mut values = Vec::new();
                 add_items(&mut values, result.held, self.work)?;

@@ -1,21 +1,18 @@
 //! Reads a query for the editor: at each key again, although its patterns can be dear.
 //!
 //! A pattern of a few letters can take a tenth of a second and tens of megabytes to compile,
-//! and a query has up to 16 of them. The analysis runs none, so it needs only to know which
-//! are sound and what is wrong with the others. It remembers that and not the compiled
-//! patterns, and it gives the reader a text in which a cheap pattern stands for each known
-//! one: with the same length, and sound or not as the other one is.
+//! and a query has up to 16 of them, those in its conditions among them. The analysis runs none,
+//! so it needs only to know which are sound and what is wrong with the others. It remembers that
+//! and not the compiled patterns, and the lexer gets a cheap pattern for each sound one.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
 use bigjson_text::Text;
 
-use super::super::lexer::{Bad, Lexeme, Lexical, Mistake, tokens, tokens_before};
-use super::super::parser::parse;
-use super::super::{Query, QueryError, compile};
+use super::super::lexer::{ANY_PATTERN, Lexeme, tokens_with};
+use super::super::{Query, QueryError, read as read_tokens};
 use crate::cond::Pattern;
-use crate::limits::{QUERY_PATTERN_MAX_BYTES, QUERY_PATTERNS_MAX};
 
 /// How many patterns are remembered: those of several queries.
 const REMEMBERED_MAX: usize = 256;
@@ -30,85 +27,16 @@ const FLAGS: &str = "smxi";
 pub(super) struct Reading {
     /// Comments included.
     pub(super) tokens: Vec<Lexeme>,
-    /// As [`compile`] of the same text.
+    /// As [`compile`](super::super::compile) of the same text, but its patterns find anything.
     pub(super) query: Result<Query, QueryError>,
 }
 
-/// Reads a text that is not too long for a query. The answer is that of [`compile`].
+/// Reads a text that is not too long for a query. The errors are those of
+/// [`compile`](super::super::compile).
 pub(super) fn read(text: &str) -> Reading {
-    let patterns = check_patterns(text);
-    let light = lightened(text, &patterns);
-    let mut tokens = tokens(&light);
-    // What is wrong with a pattern is that of the real one.
-    for pattern in &patterns {
-        if let Some(message) = &pattern.message
-            && let Ok(at) = tokens.binary_search_by_key(&pattern.start, |token| token.start)
-            && let Lexical::Bad(Bad { mistake, .. }) = &mut tokens[at].kind
-            && (mistake.start, mistake.end) == (pattern.start, pattern.end)
-        {
-            mistake.message = message.clone();
-        }
-    }
-    // The first bad token is the error, so nobody needs to cut the text once more.
-    let query = if let Some(mistake) = Mistake::first(&tokens) {
-        Err(mistake.into_error(text))
-    } else {
-        compile(&light).map_err(|error| {
-            if patterns.is_empty() {
-                return error;
-            }
-            // A message can name what stands in the text.
-            let exact = parse(text, &tokens).err();
-            exact.map_or(error, |mistake| mistake.into_error(text))
-        })
-    };
+    let tokens = tokens_with(text, &mut check);
+    let query = read_tokens(text, &tokens);
     Reading { tokens, query }
-}
-
-/// A pattern in a text, in bytes, with what is wrong with it.
-struct Known {
-    start: usize,
-    /// Behind the second slash.
-    flags: usize,
-    end: usize,
-    message: Option<Text>,
-}
-
-/// Looks at the patterns of a text up to the first bad one, as the reader does. New ones are
-/// compiled one after the other, so that no more than one is in memory. Those that the
-/// reader refuses without compiling them are left to it.
-fn check_patterns(text: &str) -> Vec<Known> {
-    if !text.contains('/') {
-        return Vec::new();
-    }
-    let mut known = Vec::new();
-    let tokens = tokens_before(text);
-    let patterns = tokens
-        .iter()
-        .filter(|token| matches!(token.kind, Lexical::PatternLeft));
-    for token in patterns.take(QUERY_PATTERNS_MAX) {
-        let literal = &text[token.start..token.end];
-        let slash = literal.rfind('/').expect("a pattern ends with a slash");
-        let source = &literal[1..slash];
-        let flags = &literal[slash + 1..];
-        let has_wrong_flags =
-            flags.len() > FLAGS.len() || flags.contains(|flag| !FLAGS.contains(flag));
-        if source.len() as u64 > QUERY_PATTERN_MAX_BYTES || has_wrong_flags {
-            break;
-        }
-        let message = check(literal, source, flags);
-        let is_bad = message.is_some();
-        known.push(Known {
-            start: token.start,
-            flags: token.start + slash + 1,
-            end: token.end,
-            message,
-        });
-        if is_bad {
-            break;
-        }
-    }
-    known
 }
 
 /// A pattern with its slashes and flags, and what is wrong with it.
@@ -152,61 +80,26 @@ fn size((literal, message): &Checked) -> usize {
     literal.len() + message.as_ref().map_or(0, |message| message.as_str().len())
 }
 
-/// What is wrong with a pattern. It is compiled only when nobody remembers it.
-fn check(literal: &str, source: &str, flags: &str) -> Option<Text> {
+/// A pattern as far as the analysis needs it, or what is wrong with it. It is compiled only when
+/// nobody remembers it, and no more than one at a time is in memory.
+fn check(source: &str, flags: &str) -> Result<Pattern, Text> {
+    if flags.len() > FLAGS.len() || flags.contains(|flag| !FLAGS.contains(flag)) {
+        // It is refused for them, unread. They can be as long as the text.
+        return Pattern::new(source, flags);
+    }
+    let literal = format!("/{source}/{flags}");
     let remembered = || REMEMBERED.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = remembered().find(literal);
-    if let Some(message) = known {
-        return message;
-    }
-    #[cfg(test)]
-    COMPILED.with(|compiled| compiled.set(compiled.get() + 1));
-    // Others go on meanwhile.
-    let message = Pattern::new(source, flags).err();
-    remembered().put((literal.to_owned(), message.clone()));
-    message
+    let known = remembered().find(&literal);
+    let message = known.unwrap_or_else(|| {
+        #[cfg(test)]
+        COMPILED.with(|compiled| compiled.set(compiled.get() + 1));
+        // Others go on meanwhile.
+        let message = Pattern::new(source, flags).err();
+        remembered().put((literal, message.clone()));
+        message
+    });
+    message.map_or_else(|| Ok(ANY_PATTERN.clone()), Err)
 }
-
-/// The text with a cheap pattern in place of each known one. Each has the length of the real
-/// one in UTF-8 and in UTF-16, so all places stay.
-fn lightened(text: &str, patterns: &[Known]) -> String {
-    let mut light = String::with_capacity(text.len());
-    let mut at = 0;
-    for pattern in patterns {
-        light.push_str(&text[at..=pattern.start]);
-        let source = &text[pattern.start + 1..pattern.flags - 1];
-        let flags = &text[pattern.flags..pattern.end];
-        let others = source.chars().filter(|character| !character.is_ascii());
-        let count = source.chars().filter(char::is_ascii).count();
-        if pattern.message.is_some() {
-            // What is wrong with it is a sign, which is ASCII, or a flag.
-            light.push_str(if count > 0 { "(" } else { "" });
-            light.extend(others);
-            light.extend(std::iter::repeat_n('a', count.saturating_sub(1)));
-            light.push('/');
-            light.push_str(flags);
-        } else {
-            // Only the length of the whole counts, so its flags become letters: as many of
-            // them as fit into a pattern. The others stay flags.
-            let room = usize::try_from(QUERY_PATTERN_MAX_BYTES).unwrap_or(usize::MAX);
-            let moved = flags.len().min(room.saturating_sub(source.len()));
-            let count = count + moved;
-            // A comment is the cheapest pattern.
-            let start = if count >= COMMENT.len() { COMMENT } else { "" };
-            light.push_str(start);
-            light.extend(others);
-            light.extend(std::iter::repeat_n('a', count - start.len()));
-            light.push('/');
-            light.push_str(&flags[moved..]);
-        }
-        at = pattern.end;
-    }
-    light.push_str(&text[at..]);
-    light
-}
-
-/// Makes a comment of all that stands behind it in a pattern.
-const COMMENT: &str = "(?x)#";
 
 #[cfg(test)]
 thread_local! {
@@ -237,6 +130,10 @@ mod tests {
         assert_eq!(compiled(&text("(", "5", "r.a")), 0);
         // Those that the reader refuses without a look at them.
         assert_eq!(compiled(&text("1", &"x".repeat(9_000), "r")), 0);
+        // Those of conditions are remembered as the others are.
+        let filter = |a: &str| format!("$.filter(a matches /once{a}/i and /oncemore{a}/)");
+        assert_eq!(compiled(&filter("1")), 1);
+        assert_eq!(compiled(&filter("1")), 0);
 
         for at in 0..=REMEMBERED_MAX {
             compiled(&format!("$.map(r => /once more {at}/.test(r))"));
@@ -272,19 +169,5 @@ mod tests {
             assert!(remembered() <= REMEMBERED_MAX_BYTES);
         }
         assert!(remembered() > REMEMBERED_MAX_BYTES / 2);
-    }
-
-    #[test]
-    fn a_cheap_pattern_stands_for_a_known_one() {
-        for (text, expected) in [
-            (r"[/\pL[/]é😀{9}/is, 1]", "[/(?x)#é😀aaaaaa/, 1]"),
-            ("[/a/, /é(b/i, /c(/]", "[/a/, /(éa/i, /c(/]"),
-            ("[/é/g]", "[/é/g]"),
-            ("[/é/ii]", "[/é/ii]"),
-            ("[/éb+/i]", "[/éaaa/]"),
-            ("`${/a+/xims}`", "`${/(?x)#a/}`"),
-        ] {
-            assert_eq!(lightened(text, &check_patterns(text)), expected);
-        }
     }
 }
