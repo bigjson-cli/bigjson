@@ -260,13 +260,25 @@ const UNTIL_RENAME: [SaveStep; 11] = [
 
 #[test]
 fn a_saved_value_is_in_the_file() {
-    let server = server(Hooks::default());
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Create, &gate),
+        ..Hooks::default()
+    });
     let mut page = Page::new(&server, "a.jsonl", "{\"n\":1}\n{\"n\":2}\n");
     let mut other = page.beside(&server);
     page.add(set("8", json!(["n"]), "22"));
     other.forget();
     page.forget();
     let id = page.send_save();
+    // Before it writes, every tab hears of it and can say where it is.
+    let begin = json!({ "ev": "save.progress", "file": page.file["id"], "written": 0,
+        "total": 17, "done": false });
+    for page in [&mut page, &mut other] {
+        assert_eq!(page.tab.event("save.progress"), begin);
+    }
+    gate.open();
     let answer = page.tab.answer(id);
     let text = "{\"n\":1}\n{\"n\":22}\n";
     assert_eq!(read(&server.path("a.jsonl")), text);
@@ -287,7 +299,7 @@ fn a_saved_value_is_in_the_file() {
         (&json!(17), &json!(mtime))
     );
 
-    // First that it runs, and then the answer, the end and the list, in one go.
+    // The answer, the end and the list, in one go.
     page.tab.ask("fs.recent", json!({}));
     let events = |page: &mut Page| -> Vec<Value> {
         page.tab.ask("hello", json!({}));
@@ -296,15 +308,10 @@ fn a_saved_value_is_in_the_file() {
             |event: &Value| event["ev"] == "index.progress" || event["ev"] == "profile.ready";
         all.filter(|event| !is_other(event)).collect()
     };
-    let begin = json!({ "ev": "save.progress", "file": page.file["id"], "written": 0,
-        "total": 17, "done": false });
     for (page, is_asker) in [(&mut page, true), (&mut other, false)] {
         let events = events(page);
-        let end = &events[events.len() - 2..];
-        assert!(
-            events.starts_with(std::slice::from_ref(&begin)),
-            "{events:?}"
-        );
+        let end = &events[..];
+        assert_eq!(end.len(), 2, "{events:?}");
         assert_eq!(
             (
                 &end[0]["ev"],
@@ -2729,4 +2736,32 @@ fn a_file_that_is_closed_while_it_is_saved() {
     assert_eq!(page.end_of_save()["failed"], true);
     assert_eq!(read(&server.path("a.jsonl")), "1\n");
     assert_eq!(names(&server), ["a.jsonl"]);
+}
+
+/// "There is no room for more pending changes. Save, or undo some."
+#[test]
+fn a_save_makes_room() {
+    let server = server(Hooks {
+        pending_max: Some(20_000),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n");
+    let long = format!("\"{}\"", "x".repeat(5_000));
+    for _ in 0..3 {
+        page.view(json!([]));
+        let mut count = 0;
+        let refused = loop {
+            let fields = json!({ "file": page.file["id"], "change": insert(None, &long) });
+            let id = page.tab.send("change.add", fields);
+            let answer = page.tab.answer(id);
+            if answer.get("ev").is_some() {
+                break answer;
+            }
+            count += 1;
+            assert!(count < 10, "there is no limit");
+        };
+        assert_eq!(refused["message"], editing::NO_ROOM.as_str());
+        assert!(count > 1);
+        page.save();
+    }
 }
