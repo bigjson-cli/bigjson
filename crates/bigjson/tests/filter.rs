@@ -173,8 +173,10 @@ fn a_filter_that_is_too_long_is_refused() {
 
 /// So many expressions that each fill what a thread keeps for its searches: more
 /// than half of what all filters may take, but not all of it.
+/// Each is long as well: with one thread, as on 2 cores, the 100 that count would
+/// else not come to that.
 fn heavy(name: &str) -> String {
-    let one = |n: usize| format!("n matches /{name}{n}[a-c].{{200}}x/");
+    let one = |n: usize| format!("n matches /{name}{n}[a-c].{{1400}}x/");
     let mut text = one(0);
     for n in 1..300 {
         let longer = format!("{text} or {}", one(n));
@@ -247,7 +249,7 @@ fn a_heavy_filter_in_another_list_needs_its_own_room() {
 #[test]
 fn a_filter_that_is_too_heavy_is_not_compiled() {
     let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
-    let text = "n matches /[a-c].{200}x/ or ".repeat(1_000);
+    let text = "n matches /[a-c].{1400}x/ or ".repeat(1_000);
     assert!(guessed_filter_bytes(&text, pass_threads()) > GIB);
     let id = tab.send("view.open", with_filter(&file, json!([]), &text));
     let answer = tab.answer(id);
