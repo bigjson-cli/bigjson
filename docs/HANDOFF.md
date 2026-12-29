@@ -15,7 +15,7 @@ Written 2026-12-27 (UTC), in place of the one of 2026-12-25 (`git show c3c885d:d
 | 4 Schema check | 1 of 14 | s1, the reference with 927 cases. The rest comes after phase 3 |
 | 5 Hardening | 16 of 25 | part one but l and j: sa, sb, a, b, c1, c2, d1, d2, e, f, g, h1, h2, i1, i2, k. Part two comes after phases 3 and 4 |
 | Language | 7 of 14 | l0, l1, l2, l3a, l3b, l4a, l5a, and the first round of l3c |
-| **One filter syntax** | built, on `claude/one-syntax` | All packages but `page` (the texts of the page, of `--help` and of the README) are joined. The two reviews and the pull request to `main` come after it. See "What comes next" |
+| **One filter syntax** | built, on `claude/one-syntax` | All packages are joined. The two reviews and the pull request to `main` come next. See "What comes next" |
 | Generate records | design only | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192 |
 
 **No release from this `main`.** The page offers editing, and the server side is not whole: views do not follow changes yet (f2), nothing can be saved (g1), and `force` says yes to every question (q). The last `main` whose page shows nothing of editing is `ceebb56`: it is the one to build from if somebody wants to use the viewer, the filter, sessions, indexes, stages and exports now.
@@ -32,7 +32,7 @@ Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes
 
 **The first release comes first (the owner, 2026-12-29).** Version 0.2.0 has everything but editing, which stays hidden until it can save. Nothing more of phases 3 and 4 is merged before the commit of the release is fixed. Before it come:
 
-1. **One filter syntax**, in the filter bar and in queries: `docs/superpowers/specs/2026-12-29-bigjson-one-filter-syntax-design.md` and the plan of the same date. Its packages meet on `claude/one-syntax` and come to `main` in one pull request. Built in both engines; what is open is package `page` and the reviews.
+1. **One filter syntax**, in the filter bar and in queries: `docs/superpowers/specs/2026-12-29-bigjson-one-filter-syntax-design.md` and the plan of the same date. Its packages meet on `claude/one-syntax` and come to `main` in one pull request. Built in both engines; what is open are the reviews.
    - **One set of cases proves it.** `crates/bigjson-core/tests/one_syntax.rs` and `web/test/one-syntax.test.ts` run every case of Conditions in a query too, and hold a list of what is left out, with reasons. `web/contract/queries.test.ts` compares program and demo: results, messages with their places, colours, and completion by one list.
    - **More random conditions:** `PROPTEST_CASES=6000` for `one_syntax` and `queries_property`, `BIGJSON_RANDOM=20` for `web/test/one-syntax.test.ts` and `web/test/demo-query-conditions.test.ts`.
 2. Editing hidden, the checks of the release (r of phase 5), j of phase 5, and l4b and l5b of the language plan.
