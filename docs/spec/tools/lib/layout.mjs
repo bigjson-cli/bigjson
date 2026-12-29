@@ -115,6 +115,17 @@ function across(layers) {
   for (const item of layers.flat()) item.x = Math.round(item.x - lowest + MARGIN);
 }
 
+/** A port stands where its column is, when the node is wide enough there, so that the line is straight. */
+function portsOf(item, columns) {
+  const inset = 16;
+  const gap = Math.min(18, (item.w - 2 * inset) / Math.max(1, columns.length - 1));
+  const [first, last] = [item.x - item.w / 2 + inset, item.x + item.w / 2 - inset];
+  const ports = columns.map((x) => Math.min(last, Math.max(first, x)));
+  for (let i = 1; i < ports.length; i++) ports[i] = Math.max(ports[i], ports[i - 1] + gap);
+  for (let i = ports.length - 1; i >= 0; i--) ports[i] = Math.min(ports[i], last - (ports.length - 1 - i) * gap);
+  return ports.map(Math.round);
+}
+
 /**
  * `nodes`: {id, w, h}; `edges`: {from, to, w, h} with the size of the label; `root`: an id.
  * Gives the same with places: nodes and labels {x, y, w, h}, edges with `points`.
@@ -175,7 +186,7 @@ export function layout({ nodes, edges, root }) {
   for (const item of items) {
     for (const [side, mine, towards] of [['bottom', 'upper', 1], ['top', 'lower', -2]]) {
       const here = chains.filter((c) => c.way && c[mine] === item).sort((a, b) => a.way.at(towards).x - b.way.at(towards).x);
-      here.forEach((c, i) => port.set(`${side} ${chains.indexOf(c)}`, Math.round(item.x - item.w / 2 + (item.w * (i + 1)) / (here.length + 1))));
+      portsOf(item, here.map((c) => c.way.at(towards).x)).forEach((x, i) => port.set(`${side} ${chains.indexOf(here[i])}`, x));
     }
   }
 
