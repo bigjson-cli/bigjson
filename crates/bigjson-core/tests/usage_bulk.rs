@@ -2477,6 +2477,10 @@ fn a_large_record_can_be_tried() {
         let rest = "{\"a\":[1,[2,3]],\"b\":\"\"}".len();
         format!("{{\"a\":[1,[2,3]],\"b\":\"{}\"}}", "x".repeat(size - rest))
     };
+    // In an object of this size the first one counts, as on the screen.
+    let twice = format!("{{\"n\":1,\"x\":\"{}\",\"n\":2}}", "x".repeat(most));
+    let one = Some("1".to_owned());
+    assert_eq!(tried(set_all("n", "7"), &twice), (one.clone(), one));
     for (size, is_large) in [(most, false), (most + 1, true)] {
         let text = record(size);
         for (path, value) in [

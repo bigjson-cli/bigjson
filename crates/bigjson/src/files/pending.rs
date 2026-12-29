@@ -541,6 +541,12 @@ pub(crate) fn pretend(file: &File, count: u64, rev: u64) {
     (now.count, now.rev) = (count, rev);
 }
 
+/// Stands in for a bulk change, with this `rev`.
+#[cfg(test)]
+pub(super) fn pretend_bulk(file: &File, rev: u64) {
+    lock(&file.pending.now).bulk_rev = rev;
+}
+
 /// As a save that runs until the result is dropped.
 #[cfg(test)]
 pub(crate) fn pretend_save(file: &File) -> impl Drop + '_ {

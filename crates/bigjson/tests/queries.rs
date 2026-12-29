@@ -1297,6 +1297,9 @@ fn the_profile_follows_a_bulk_change() {
         "kind": "replace", "container": [], "id": "0", "text": "{\"n\":1,\"one\":1}",
     });
     add(&mut tab, &file, set.clone());
+    // Nor does whoever needs the fields take another one for it.
+    let table = json!({ "view": view["id"], "format": "csv" });
+    assert_eq!(preview(&mut tab, table)["text"], "n\r\n7\r\n8\r\n9\r\n");
     let seq = add(
         &mut tab,
         &file,
@@ -1387,5 +1390,24 @@ fn a_table_has_the_columns_of_now() {
             exported(&server, &mut tab, &fields),
             format!("{to}\n1\n2\n3\n")
         );
+    }
+}
+
+/// They would take the thousand records that a preview looks at.
+#[test]
+fn a_preview_does_not_look_at_deleted_records() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(1_003), hooks());
+    let most = tab.filter(&file, "n <= 1000");
+    tab.counted(&most);
+    let action = json!({ "op": "delete" });
+    add(
+        &mut tab,
+        &file,
+        json!({ "kind": "bulk", "view": most["id"], "action": action }),
+    );
+    for view in [tab.view(&file), tab.filter(&file, "n > 0")] {
+        let answer = preview(&mut tab, json!({ "view": view["id"], "format": "jsonl" }));
+        assert_eq!(facts(&answer), (3, 3, 0, 0, "all"));
+        assert_eq!(answer["text"], "{\"n\":1001}\n{\"n\":1002}\n{\"n\":1003}\n");
     }
 }

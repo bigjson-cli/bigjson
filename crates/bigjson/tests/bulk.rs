@@ -426,7 +426,9 @@ fn a_preview_of_a_file_that_was_rewritten() {
     let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
     let view = tab.filter(&file, "n > 0");
     tab.counted(&view);
-    std::fs::write(server.path("a.jsonl"), "1\n").expect("it is written");
+    // Of the same size, so that every record can still be read.
+    let other = numbered_lines(9).replace('n', "m");
+    std::fs::write(server.path("a.jsonl"), other).expect("it is written");
     let action = json!({ "op": "delete" });
     assert_eq!(
         tab.refused("bulk.preview", asked(&view, &action)),
@@ -623,7 +625,9 @@ fn exported(server: &Server, tab: &mut Tab, file: &Value) -> (Value, String) {
 fn the_changes_leave_as_json() {
     let odd = "\"\\\n\u{0}\u{7f}\u{202e}\u{2066}<img src=x onerror=alert(1)>é\u{1f600}";
     let long = odd.repeat(CHANGE_TEXT_MAX_CHARS);
-    let (text, name) = (json!(long).to_string(), json!(odd).to_string());
+    // The list would cut the old name, too.
+    let old = odd.repeat(20);
+    let (text, name) = (json!(long).to_string(), json!(old).to_string());
     let content = format!("{{{name}:1,\"n\":2}}\n2\n3\n");
     let hooks = Hooks {
         no_watcher: true,
@@ -635,7 +639,7 @@ fn the_changes_leave_as_json() {
     tab.counted(&view);
     let of = |kind: &str, id: &str| json!({ "kind": kind, "container": [], "id": id });
     let mut rename = of("rename", "0");
-    (rename["path"], rename["to"]) = (json!([odd]), json!(long));
+    (rename["path"], rename["to"]) = (json!([old]), json!(long));
     let mut replace = of("replace", &ids[0]);
     replace["text"] = json!(text);
     let insert = json!({ "kind": "insert", "container": [], "after": null, "text": text });
@@ -689,8 +693,9 @@ fn the_changes_leave_as_json() {
         field("after")[..6],
         [&whole, &json!(long), &whole, &whole, &whole, &none].map(Clone::clone)
     );
-    assert_eq!(changes[1]["before"], odd);
-    assert_eq!(changes[1]["path"], json!([odd]));
+    assert!(old.chars().count() > CHANGE_TEXT_MAX_CHARS);
+    assert_eq!(changes[1]["before"], old);
+    assert_eq!(changes[1]["path"], json!([old]));
     let action = |at: usize| changes[6 + at]["action"].clone();
     // The path in its one form: it is that of the field.
     assert_eq!(

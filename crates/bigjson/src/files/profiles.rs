@@ -505,6 +505,7 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
+    use crate::files::pending::pretend_bulk;
     use crate::folders::Folders;
     use crate::server::testing::{Gate, Hooks, runtime};
     use crate::server::work::Work;
@@ -795,7 +796,9 @@ mod tests {
             };
             let files = Files::new(folders, access, false, Work::new(), hooks);
             let file = files.open(&path, None).expect("it opens");
-            for _ in 0..3 {
+            for rev in 1..=3 {
+                // Its index fails, so no attempt comes as far as to know this.
+                pretend_bulk(&file, rev);
                 files.profile_again(&file);
                 let failed = timeout(PATIENCE, files.final_profile(&file.root)).await;
                 assert!(failed.expect("in time").is_err());

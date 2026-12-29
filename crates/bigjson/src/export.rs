@@ -576,6 +576,14 @@ impl Taken {
             None => error.into(),
         }
     }
+
+    /// The same for a download, whose path is ours and says nothing to anybody.
+    pub fn failure_of_download(&self, error: Error) -> Failure {
+        match error {
+            Error::Changed | Error::TooLarge { .. } => self.failure_of(error),
+            error => Failure::of_download(error),
+        }
+    }
 }
 
 /// Waits for the end of an export that runs beside the index of its container. When the

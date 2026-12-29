@@ -4,7 +4,13 @@
 
 **Goal:** what leaves the server besides rows is right with pending changes: previews, exports, queries, the list of changes as a file, the profile.
 
-**Files:** `PROG/src/session/{bulk,query,export}.rs`, `PROG/src/files/profiles.rs`, `PROG/src/export.rs`, `PROG/src/export/command.rs`, `PROG/tests/{bulk,export,queries,export_command}.rs`. **Places outside of them:** the two points from the review of e (`CORE/src/save/ordered/{work,tests}.rs`); in `CORE/src/overlay/changes.rs` and `changes/bulk.rs` one way in to what is there already (what a bulk change makes of one record, and the whole text of a change); `session/changes.rs` lets this package use what it writes for `change.list`; one new text in `exporting.toml`.
+**Files:** `PROG/src/session/{bulk,query,export}.rs`, `PROG/src/files/profiles.rs`, `PROG/src/export.rs`, `PROG/src/export/command.rs`, `PROG/tests/{bulk,export,queries,export_command}.rs`. **Places outside of them:**
+
+- `CORE/src/save/ordered/{work,tests}.rs`: the two points from the review of e. `CORE/src/save/ordered/preview.rs`: a place for long records.
+- `CORE/src/overlay/changes/trial.rs`, new: what a bulk change would do to one record. It uses what is there: `bulk.rs`, `read.rs`, `laid.rs` and `single.rs` open one function each to it. `CORE/src/overlay/changes.rs`: `Entry::text`, the whole text of a change.
+- `CORE/src/container.rs`: `room_for`, for the memory of long texts.
+- `PROG/src/files/pending.rs`: `PendingNow::bulk_rev`. `PROG/src/files/track.rs`: one accessor. `PROG/src/session/filter.rs`: `action_of` for this package, and `Filter::again`, which nobody calls any more, is gone. `PROG/src/session/changes.rs`: `shown` for this package. `PROG/tests/requests.rs`: two requests are no stubs any more.
+- `exporting.toml`: two new texts.
 
 ## Decision left to the package
 
@@ -22,44 +28,84 @@
 - **A record above 64 MiB** has the same text before and after, because the change leaves it as it is.
 - **It shares the place of the export preview** in `Typed`: a tab has one of the two at most, and the page has one dialog at a time.
 - **`changes.export` writes what the program holds.** Of a value that was replaced it holds the first 400 characters, so `before` is cut there as in the list, and ends with `…`. All other texts are whole.
+- **A view without changes is written as before**, without rows. With rows an export of very short records took 15 to 20 % longer.
+- **A profile is old from the moment in which a step is seen.** The state of the file has the `rev` of the last step with which a bulk change came or went. A page asks for a table as soon as it has its answer, before the thread of the step has come to the profile.
 - **The profile of a list inside the file** is taken again when somebody has asked for it before. The others are taken when they are first asked for, as they look then.
 
 ## Tasks
 
 ### 1. Exports with pending changes (`export.rs`, `session/{export,query}.rs`)
 
-- [ ] `a_filter_and_the_text_are_of_one_state`: a filter that finds a record by its new value; the export writes the new value. Seen to fail first
-- [ ] `an_export_has_the_changes`, `an_export_keeps_the_state_it_began_with`, `an_export_never_writes_over_an_open_file`, `the_command_knows_no_changes`: inputs and results as in the plan
-- [ ] added: `a_preview_is_the_start_of_the_export` with changes, all formats, with a filter and without
-- [ ] added: `a_record_with_too_many_changes_ends_an_export`: `too_large`, its sentence, no file
-- [ ] added: `what_cannot_be_tested_is_counted_as_it_looks`
-- [ ] Commit `feat: export records with pending changes`
+- [x] `a_filter_and_the_text_are_of_one_state`: a filter that finds a record by its new value; the export writes the new value. Seen to fail first
+- [x] `an_export_has_the_changes`, `an_export_keeps_the_state_it_began_with`, `an_export_never_writes_over_an_open_file`, `the_command_knows_no_changes`: inputs and results as in the plan
+- [x] added: `a_preview_is_the_beginning_of_an_export_with_changes`, all formats, with a filter and without; `a_preview_leaves_out_what_is_broken_now`, `a_mended_record_is_exported`, `a_file_that_changes_under_an_export_with_changes`
+- [x] added: `a_record_with_too_many_changes_ends_an_export`: `too_large`, its sentence, no file
+- [x] added: `what_cannot_be_tested_is_counted_as_it_looks`
+- [x] Commit `feat: export records with pending changes`
 
 ### 2. The preview of a bulk change (`session/bulk.rs`)
 
-- [ ] `a_preview_shows_the_first_three`, `a_preview_of_a_wrong_action`, `a_newer_preview_ends_the_older`, `the_preview_is_what_the_change_does`: as in the plan
-- [ ] added: `a_preview_while_it_counts`, `a_preview_ends_in_time`, `a_preview_of_a_large_record`, `a_preview_without_a_filter`
-- [ ] Commit `feat: show what a bulk change does`
+- [x] `a_preview_shows_the_first_three`, `a_preview_of_a_wrong_action`, `a_newer_preview_ends_the_older`, `the_preview_is_what_the_change_does`: as in the plan
+- [x] added: `a_preview_looks_at_few_records`, `a_preview_while_it_counts`, `a_preview_ends_in_time`, `a_preview_ends_with_its_view`, `a_preview_of_a_large_record`, `a_preview_of_a_file_that_was_rewritten`, `a_preview_in_a_list_and_an_object`, `a_preview_without_a_filter`; in the core `a_change_can_be_tried`, `a_large_record_can_be_tried`
+- [x] Commit `feat: show what a bulk change does`
 
 ### 3. The list of changes (`session/bulk.rs`)
 
-- [ ] `the_changes_leave_as_json`: as in the plan
-- [ ] Commit `feat: export the list of changes`
+- [x] `the_changes_leave_as_json`: as in the plan, with one change of each kind. 10,000 changes in `many_changes_leave_one_by_one`: to make 100,000 takes minutes in a debug build. Those were measured with the program
+- [x] added: `the_list_of_a_file_without_changes`, `a_full_disk_is_told_in_words`, `an_entry_has_its_whole_text`
+- [x] Commit `feat: export the list of changes`
 
 ### 4. The profile (`files/profiles.rs`)
 
-- [ ] `the_profile_follows_a_bulk_change`, `a_profile_is_of_one_state`: as in the plan
-- [ ] added: `a_whole_profile_stays_whole_with_deleted_records`, `a_table_has_the_columns_of_now`
-- [ ] Commit `feat: take the profile again after a bulk change`
+- [x] `the_profile_follows_a_bulk_change`, `a_profile_is_of_one_state`: as in the plan
+- [x] added: `the_profile_of_a_list_follows`, `a_table_has_the_columns_of_now`, `a_profile_is_old_from_the_answer_on`, `a_profile_that_fails_is_not_taken_for_ever`; that a profile stays whole with deleted records is in the first one
+- [x] Commit `feat: take the profile again after a bulk change`
 
 ### 5. From the review of e
 
-- [ ] The case "items, not in the middle"; `checked_sub` with an error
-- [ ] Where 632 MB come from. Commit `test: …`, `fix: …`
+- [x] The case "items, not in the middle"; `checked_sub` with an error
+- [x] Where the memory of long records with bulk changes comes from; `a_long_text_does_not_stay_with_its_thread`, `a_long_record_of_a_preview_has_a_place`
+- [x] Commits `fix: refuse chunks whose numbers go down in an export`, `perf: hold few long records in previews, and give the memory of changed ones back`
 
 ## End
 
-- [ ] The previews of the demo server and the program side by side, for j
-- [ ] Speed without changes, before and after; the peak of memory with one and two bulk changes, records of 1 KB and 15 MiB
-- [ ] Take each guard out once and see a test fail
-- [ ] The merge, all checks, one push, the report
+- [x] The previews of the demo server and the program side by side, for j
+- [x] Speed without changes, before and after; the peak of memory with one and two bulk changes, records of 1 KB and 15 MiB
+- [x] Take each guard out once and see a test fail
+- [x] The merge, all checks, one push, the report
+
+## Measured
+
+On 4 processors, with the release build, by a script that is not kept.
+
+**An export without changes, before and after** (median, in turns):
+
+| | 300,000 records of 940 bytes | 6,000,000 records of 23 bytes |
+|---|---|---|
+| all, JSONL | 367 and 360 ms | 420 and 410 ms |
+| all, JSON | 408 and 412 ms | 667 and 668 ms |
+| filter, JSONL | 383 and 375 ms | 612 and 603 ms |
+| all, a query that needs the whole record | 342 and 343 ms | |
+| filter, a query for one field | 260 and 263 ms | |
+
+**The most memory of an export** in MB, the program included, and its time. A bulk change sets a field in every record. The query is `$.map(r => ({...r, z: 1}))`.
+
+| | 300,000 records of 940 bytes | 20 records of 15 MB |
+|---|---|---|
+| no change, JSONL | 22 | 28 |
+| no change, query | 50 | 192, and 187 before |
+| one bulk change, JSONL | 51, 1.9 s | 108, 1.1 s |
+| one bulk change, query | 55, 1.0 s | 197 to 207, 0.6 to 0.7 s |
+| two bulk changes, JSONL | 58, 2.5 s | 152 to 157, 1.5 to 1.9 s |
+| two bulk changes, query | 72, 1.7 s | 242 to 251, 0.9 s |
+
+**Where the memory of long records comes from.** With an allocator that gives large pieces back at once, two bulk changes and a query need 158 MB. The rest is not in use: a bulk change reads the record and makes its new text in memory of its own, and the C library of Linux keeps freed pieces up to 32 MiB for each thread. More threads keep more. Such a text now asks for a piece above that size, as the places for long records do. Before, two bulk changes and a query took 284 to 391 MB. What is left are the outputs of the threads.
+
+**The list of 100,000 changes** with 1,000 characters each: 111 MB in 0.3 s, and 1 MB more memory while it is written.
+
+## The previews of the demo server and the program
+
+112 actions on three records with odd names were compared. `tags[0]`, `tags[-1]`, `tags[]`, `.` and the name `"\ud800"` in a path give the same in both. Two things differ:
+
+- **Half a surrogate pair as it is**, not as an escape, in a path, a value or a new name: the demo server takes it. The program cannot read the message and answers `bad_request`, with the words of the reader of JSON.
+- **A value with a line end**: the demo server shows it as it was typed, `[1,⏎ 2]`. The program shows what will be put in, `[1,2]`.

@@ -1877,44 +1877,6 @@ fn a_file_that_changes_under_an_export_with_changes() {
     assert!(is_empty(&server.path("out")));
 }
 
-/// An export can only leave out a record that is too large. One that holds more changes than
-/// can be looked at would be left out without a word, or be written as it is in the file.
-#[test]
-fn a_record_with_too_many_changes_ends_an_export() {
-    let half = vec!["1"; 600_000].join(",");
-    let content = format!("{{\"a\":[{half}],\"b\":[{half}]}}\n2\n");
-    let (server, mut tab, file) = opened("a.jsonl", content, hooks());
-    let view = tab.filter(&file, "$bytes > 0");
-    tab.counted(&view);
-    for path in ["a[]", "b[]"] {
-        add(
-            &mut tab,
-            &file,
-            bulk(&view, json!({ "op": "set", "path": path, "text": "0" })),
-        );
-        tab.count_that(&view, "the count of now", |count| count["done"] == true);
-    }
-    let all = tab.view(&file);
-    for format in ["jsonl", "json"] {
-        let (code, message) = failure(&mut tab, to(&all, format, "out/a"));
-        assert_eq!(code, "too_large");
-        assert_eq!(message, exporting::too_many_changes(1_000_000).as_str());
-        assert!(is_empty(&server.path("out")));
-        // As a download, too.
-        let fields = json!({ "view": all["id"], "format": format });
-        let (code, message) = failure(&mut tab, fields);
-        assert_eq!(code, "too_large");
-        assert_eq!(message, exporting::too_many_changes(1_000_000).as_str());
-    }
-    // A query leaves it out, and says so.
-    let fields = with(to(&all, "jsonl", "out/a"), "$.map(r => 1)");
-    let answer = tab.ask("export", fields);
-    assert_eq!(
-        (numbers(&answer), &answer["firstFailed"]),
-        ([&json!(1), &json!(0), &json!(1)], &json!(1))
-    );
-}
-
 /// The records that the filter could not test are those of now: one marked deleted is none of
 /// them, and one that has a short text now was tested.
 #[test]
