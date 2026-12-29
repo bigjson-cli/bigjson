@@ -88,12 +88,8 @@ fn within(
     let fields = profile.map(Fields::new);
     let finder = Finder::new(structure, fields.as_ref());
     let shape = |known: &Known| finder.shape(known, profile);
-    let mut seen = std::collections::HashSet::new();
-    let names = structure
-        .functions(at)
-        .flat_map(|arrow| structure.names(arrow))
-        // An outer one with the same name is hidden.
-        .filter(|name| seen.insert(name.text));
+    let functions = structure.functions(at);
+    let names = functions.flat_map(|arrow| structure.names(arrow));
     let around = Surroundings {
         looks,
         value: shape(&finder.item_of(call, 0)),

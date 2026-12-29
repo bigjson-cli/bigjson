@@ -139,10 +139,11 @@ function textsOf(folder) {
 const plain = (text) => `${text.replaceAll("\r\n", "\n").trim()}\n`;
 
 // The notice for a crate that has no licence file: what its manifest says, and
-// the usual text, if there is one here. Otherwise nothing.
+// the usual text, if there is one here. Otherwise nothing: also when it needs the
+// texts of several licences at once.
 function noticeOf(crate) {
 	const file = path.join(ROOT, "npm", "licences", "MIT.txt");
-	if (!/(^|[\s(/])MIT($|[\s)/])/.test(crate.license ?? "")) {
+	if (!/(^|[\s(/])MIT($|[\s)/])/.test(crate.license) || /\bAND\b/.test(crate.license)) {
 		return undefined;
 	}
 	const authors = crate.authors.map((name) => name.replace(/\s*<[^>]*>/, "")).filter((name) => name !== "");
@@ -199,7 +200,9 @@ export function crateParts(crates) {
 			problems.push(`${name} has the licence ${JSON.stringify(crate.license)}, which is not in the list`);
 			continue;
 		}
-		let texts = textsOf(path.dirname(crate.manifest_path)).map((file) => readFileSync(file, "utf8"));
+		let texts = textsOf(path.dirname(crate.manifest_path))
+			.map((file) => readFileSync(file, "utf8"))
+			.filter((text) => text.trim() !== "");
 		if (texts.length === 0) {
 			const notice = noticeOf(crate);
 			if (notice === undefined) {
@@ -231,11 +234,14 @@ export function document(parts) {
 	return `The program bigjson contains, or was built with, the work of others. This is what\nit is, with the number of each licence text below.\n\n${lines.join("\n")}\n\n${blocks.join("\n")}`;
 }
 
-// The text for one platform, and what is wrong with it.
-export function thirdParty(platform) {
-	const crates = crateParts(cratesOf(metadataOf(TARGETS[platform])));
+const cratesFor = (target) => cratesOf(metadataOf(target));
+const manifestOfPage = () => JSON.parse(readFileSync(path.join(ROOT, "web/package.json"), "utf8"));
+
+// The text for one platform, and what is wrong with it. A test gives crates and a
+// page of its own.
+export function thirdParty(platform, { crates: find = cratesFor, page = manifestOfPage() } = {}) {
+	const crates = crateParts(find(TARGETS[platform]));
 	const fonts = fontsOf(path.join(ROOT, "web/src/fonts"));
-	const page = pageProblems(JSON.parse(readFileSync(path.join(ROOT, "web/package.json"), "utf8")));
 	const parts = [
 		...crates.parts,
 		{ name: "The Rust standard library", licence: "MIT OR Apache-2.0, and others", texts: [standardLibrary()] },
@@ -250,5 +256,5 @@ export function thirdParty(platform) {
 			: []),
 		...fonts.parts,
 	];
-	return { text: document(parts), problems: [...crates.problems, ...fonts.problems, ...page] };
+	return { text: document(parts), problems: [...crates.problems, ...fonts.problems, ...pageProblems(page)] };
 }
