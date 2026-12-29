@@ -44,6 +44,14 @@ function message(facts, id) {
   return found ? found.forms.map((form) => `“${escape(form)}”`).join(' / ') : escape(id);
 }
 
+/** What the user reads when a guard fails: the page's words; before them a title, the server's. */
+function seen(facts, { texts, pages }) {
+  const said = (ids) => ids.map((id) => message(facts, id)).join(' / ');
+  if (!pages.length) return texts.length ? said(texts) : 'nothing is shown';
+  const titled = pages.some((id) => facts.texts.get(id)?.kind === 'title');
+  return titled && texts.length ? `${said(pages)} — ${said(texts)}` : said(pages);
+}
+
 const row = (name, value) => (value ? `<dt>${name}</dt><dd>${value}</dd>` : '');
 const lines = (items) => (items.length ? `<ul>${items.map((item) => `<li>${escape(item)}</li>`).join('')}</ul>` : '');
 
@@ -54,11 +62,12 @@ function blockOf(ref, maps, facts) {
   const names = statusNames(maps);
   const { props, guards } = block;
   const said = (key) => escape(props[key]?.value ?? '');
-  const way = block.to ? `${block.from.map((s) => names(s, feature)).join(', ')} → ${names(block.to, feature)}` : block.from.map((s) => names(s, feature)).join(', ');
+  const from = block.from.map((s) => names(s, feature)).join(', ');
+  const way = block.to ? `${from} → ${names(block.to, feature)}` : from === 'nothing' ? '' : `in: ${from}`;
   const who = [props.actor?.value, props.who?.value, props.perm && props.perm.value !== 'any' ? props.perm.value : ''].filter(Boolean).join('; ');
   const required = guards.map((guard) => {
     const only = guard.kinds.length ? `<em>${escape(guard.kinds.join(', '))} only:</em> ` : '';
-    return `<li>${only}${escape(guard.must)}<span class="if-not">If not: ${message(facts, guard.page ?? guard.text)}</span></li>`;
+    return `<li>${only}${escape(guard.must)}<span class="if-not">If not: ${seen(facts, guard)}</span></li>`;
   });
   return [
     `<section><h3>${escape(block.label ?? (props.when ? `By itself: ${props.when.value}` : id))}</h3>`,

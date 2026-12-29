@@ -18,6 +18,7 @@ const headline = (block) => {
 };
 
 const forms = (facts, id) => (facts.texts.get(id)?.forms ?? []).map((form) => `"${form}"`).join(' / ');
+const said = (facts, ids) => ids.map((id) => forms(facts, id)).join(' / ');
 
 function step(map, facts, wanted) {
   const lower = wanted.toLowerCase();
@@ -27,19 +28,21 @@ function step(map, facts, wanted) {
       block.lines.flatMap(({ line, text }) => {
         const guard = block.guards.find((g) => g.line === line);
         if (!guard) return [text];
-        const shown = guard.page ? [`   the page shows: ${forms(facts, guard.page)}`] : [];
-        return [text, `   message: ${forms(facts, guard.text)}`, ...shown];
+        const shown = guard.pages.length ? [`   the page shows: ${said(facts, guard.pages)}`] : [];
+        return [text, `   message: ${said(facts, guard.texts) || 'nothing is shown'}`, ...shown];
       }),
     );
 }
 
 const plain = (value) => value.replace(/\s+/g, ' ').trim().replace(/\.$/, '');
 
-/** A message of the catalogue as a pattern: any value stands in the place of `{name}`. */
+/** A message of the catalogue as a pattern: any value stands in the place of `{name}`, and a
+ * value that is itself a text, `{name:text}`, is kept to be looked up. */
 function patternOf(form) {
   const parts = plain(form).split(/(\{\{|\}\}|\{[^{}]*\})/);
   let fixed = 0;
   const source = parts.map((part) => {
+    if (/^\{[^{}]+:text\}$/.test(part)) return '(.+?)';
     if (/^\{[^{}]+\}$/.test(part)) return '.+?';
     const text = part === '{{' ? '{' : part === '}}' ? '}' : part;
     fixed += text.length;
@@ -51,25 +54,31 @@ function patternOf(form) {
 /** The texts of a map that the seen message can be, the closest ones first. */
 function textsFor(map, facts, seen) {
   const ids = new Set();
-  for (const block of map.blocks) for (const guard of block.guards) for (const id of [guard.text, guard.page]) if (id) ids.add(id);
+  for (const block of map.blocks) for (const guard of block.guards) for (const id of [...guard.texts, ...guard.pages]) ids.add(id);
   for (const row of map.sections.codes ?? []) ids.add(row.cells[2]);
   for (const row of map.sections.events ?? []) {
     for (const [id, text] of facts.texts) if (text.forms.includes(row.cells[1].slice(1, -1))) ids.add(id);
   }
-  const message = plain(seen);
-  const found = (whole) =>
-    [...ids].flatMap((id) => {
-      const matches = (facts.texts.get(id)?.forms ?? []).map(patternOf).filter(({ source, fixed }) => {
+  const found = (message, whole) =>
+    [...ids].flatMap((id) =>
+      (facts.texts.get(id)?.forms ?? []).flatMap((form) => {
+        const { source, fixed } = patternOf(form);
         // A part of a longer text of the screen has to say enough by itself.
-        if (!whole && fixed < 10) return false;
-        return fixed > 0 && new RegExp(whole ? `^${source}$` : source, 'su').test(message);
-      });
-      return matches.length ? [{ id, fixed: Math.max(...matches.map((m) => m.fixed)) }] : [];
-    });
-  let matches = found(true);
-  if (!matches.length) matches = found(false);
-  const most = Math.max(0, ...matches.map((m) => m.fixed));
-  return matches.filter((m) => m.fixed === most).map((m) => m.id);
+        if (fixed === 0 || (!whole && fixed < 10)) return [];
+        const match = new RegExp(whole ? `^${source}$` : source, 'su').exec(message);
+        return match ? [{ id, fixed, inner: match.slice(1) }] : [];
+      }),
+    );
+  const closest = (message) => {
+    let matches = found(message, true);
+    if (!matches.length) matches = found(message, false);
+    const most = Math.max(0, ...matches.map((m) => m.fixed));
+    return matches.filter((m) => m.fixed === most);
+  };
+  const matches = closest(plain(seen));
+  // Then the reasons and questions that stand inside of the message.
+  for (const match of matches) for (const inner of match.inner) matches.push(...closest(plain(inner)));
+  return [...new Set(matches.map((m) => m.id))];
 }
 
 function code(map, facts, seen) {
@@ -77,7 +86,7 @@ function code(map, facts, seen) {
     const text = facts.texts.get(id);
     const used = map.blocks.flatMap((block) =>
       block.guards
-        .filter((g) => g.text === id || g.page === id)
+        .filter((g) => g.texts.includes(id) || g.pages.includes(id))
         .map((g) => `  ${block.id} g${g.n}${block.label ? ` "${block.label}"` : ''}: ${g.must}`),
     );
     const codes = (map.sections.codes ?? []).filter((row) => row.cells[2] === id).map((row) => row.cells[0]);
@@ -97,8 +106,8 @@ function find(map, facts, wanted) {
   for (const block of map.blocks) {
     for (const { line, text } of block.lines) {
       const guard = block.guards.find((g) => g.line === line);
-      const said = guard ? [guard.text, guard.page].filter(Boolean).map((id) => forms(facts, id)).join(' ') : '';
-      if (has(text) || has(said)) found.push(`${block.id}: ${text}${said && !has(text) ? `  message: ${said}` : ''}`);
+      const message = guard ? said(facts, [...guard.texts, ...guard.pages]) : '';
+      if (has(text) || has(message)) found.push(`${block.id}: ${text}${message && !has(text) ? `  message: ${message}` : ''}`);
     }
   }
   return found;

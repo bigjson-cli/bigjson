@@ -27,6 +27,8 @@ given "From the command line" | --lamp named it
 ## codes
 not_found | "There is no lamp {name}" | text lamps.no_such_lamp
 busy | "{count:plain} lamps are on" | text lamps.lamps_on
+busy | "The lamp {name} cannot be used: {reason:text}" | text lamps.cannot_be_used
+busy | "its bulb is burnt" | text lamps.burnt
 
 ## transitions
 
@@ -40,7 +42,7 @@ fn: lamps::request; lamps::Lamps::switch_on
 read: lamp.list [name, state]
 look: the word behind the name
 g1 * not_found | the lamp is there | LampInfo.name | text lamps.no_such_lamp | fn lamps::Lamps::find
-g2 given page | the user has said yes | LampInfo.state | text lamps.sure | fn lampspanel#ask
+g2 given page | the user has said yes | LampInfo.state | text lamps.sure page lamps.sure_title; lamps.word_on | fn lampspanel#ask
 w: lamp.usedAt=<now>
 ev: lamp.updated
 fx: the files are lit (files)
@@ -61,17 +63,24 @@ w: lamp.state=broken
 
 ## actions
 
-### A-1 "Rename"
+### A-1 off,on "Rename"
 actor: person
 api: lamp.rename
 perm: any
 fn: lamps::Lamps::rename
+g1 * not_found | the lamp is still there | LampInfo.name | text - | fn lamps::Lamps::find
+
+### A-2 none "Name a lamp"
+actor: command line
+api: --lamp
+fn: lamps::request
 
 ## rules
 R-1 | a name has at most 8 characters | fn lamps::checked
 
 ## effects
 E-1 | switching on | the files are counted again (files) | fn lampspanel#Panel.refresh
+E-2 | renaming | the panel dims | fn lampspanel#Panel.#dim
 
 ## fields
 lamp.usedAt | number | when it was switched last

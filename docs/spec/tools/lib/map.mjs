@@ -7,7 +7,8 @@ export const SECTIONS = [
 ];
 
 const HEAD = /^### ([TA])-(\d+)(?: ([\w,-]+)(?:>([\w-]+))?)?(?: "(.*)")?$/;
-const GUARD = /^g(\d+) (\S+) (\S+) \| (.*) \| (.*) \| text ([\w.-]+)(?: page ([\w.-]+))? \| fn (.+)$/;
+const IDS = '[\\w.-]+(?:; [\\w.-]+)*';
+const GUARD = new RegExp(`^g(\\d+) (\\S+) (\\S+) \\| (.*) \\| (.*) \\| text (${IDS})(?: page (${IDS}))? \\| fn (.+)$`);
 const KEYS = ['actor', 'when', 'api', 'perm', 'who', 'screen', 'fn', 'read', 'look', 'w', 'ev', 'fx'];
 
 export const list = (field) => field.split(';').map((item) => item.trim()).filter(Boolean);
@@ -62,7 +63,8 @@ export function parseMap(text) {
       if (value.startsWith('### ')) {
         const head = HEAD.exec(value);
         const letter = section === 'actions' ? 'A' : 'T';
-        if (!head || head[1] !== letter || (letter === 'T' && !head[4])) return wrong(line);
+        // A transition leads from a status to one; an action names those in which it can be done.
+        if (!head || head[1] !== letter || !head[3] || (letter === 'T') !== Boolean(head[4])) return wrong(line);
         const [, , n, from, to, label] = head;
         block = {
           id: `${letter}-${n}`, letter, n: Number(n), line,
@@ -77,7 +79,7 @@ export function parseMap(text) {
       const guard = GUARD.exec(value);
       if (guard) {
         const [, n, kinds, code, must, data, message, shown, functions] = guard;
-        block.guards.push({ n: Number(n), line, kinds: kinds === '*' ? [] : kinds.split(','), code, must, data: list(data), text: message, page: shown ?? null, fns: list(functions) });
+        block.guards.push({ n: Number(n), line, kinds: kinds === '*' ? [] : kinds.split(','), code, must, data: list(data), texts: message === '-' ? [] : list(message), pages: list(shown ?? ''), fns: list(functions) });
         return;
       }
       const pair = /^(\w+): (.+)$/.exec(value);

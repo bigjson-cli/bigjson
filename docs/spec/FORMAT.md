@@ -31,9 +31,9 @@ The first lines are `# map: <feature>` and `release bigjson=<full commit>`. Then
 | statuses | `<code> "<label>" open` or `closed` |
 | kinds | `<code> "<label>" \| <what decides it>`; the code is a name of the code: a variant of an enum as it travels, or a field |
 | terms | `"<word on the screen>" \| <name in the code> \| <meaning>` |
-| codes | `<error code> \| "<message>" \| text <area>.<id>` |
+| codes | `<error code> \| "<message>" \| text <area>.<id>`; a reason that stands inside of another message (`{reason:text}`) has its own line, under the code of the message around it |
 | transitions | blocks, see below |
-| actions | the same block with the id `A-<n>`: writes that keep the status, and reads that can be refused |
+| actions | the same block with the id `A-<n>`: writes that keep the status, and reads that can be refused. The head has the statuses in which it can be done and no arrow: `### A-1 free,open "Rename…"`, or `### A-3 none "…"` when it needs no session |
 | rules | `R-<n> \| <rule> \| fn <functions>` |
 | effects | `E-<n> \| <trigger> \| <effect, and on which other feature> \| fn <functions>` |
 | fields | `<collection or type>.<field> \| <type> \| <meaning>`; a field has the name under which it is written: serde's, `usedAt` |
@@ -68,12 +68,12 @@ fx: closes the files that were open (files)
 This shows the form; the map of sessions has the facts.
 
 - The head is `### T-<n> <from>><to> "<button or menu item>"`. A status that begins from nothing is `none>…`, and one that ends is `…>none`. Several beginnings are several blocks, unless every line is the same: then `free,damaged>none`.
-- `actor:` `person`, `command line`, or `system`. A block of the system has `when: <trigger>` in place of `api:`, and no label.
+- `actor:` `person`, `command line`, or `system`. A block of the system has `when: <trigger>` in place of `api:`, and no label. A block of the command line has its option as address: `api: --session`.
 - `perm:` `any`, or the options that forbid it, as `not --read-only`.
 - `fn:` where the request comes in, then the function that does it.
 - `read:` a request whose answer shows what the guards ask, with the fields in `[ ]`. `look:` where a person sees the same thing. One of the two is enough.
-- **Guards** `g1` … `gn` stand in the order in which the server checks them: the first that fails is the message that the user sees. One line is: `g<n> <* or kinds> <error code> | <what must be true> | <data it looks at> | text <area>.<id> | fn <function that decides>`. When the page shows other words than the server, `page <area>.<id>` stands behind `text`. A check that only the page makes has `page` in place of the error code.
-- A question ("Stop it and switch") is a guard too: what must be true is "nothing runs, or the user has said yes".
+- **Guards** `g1` … `gn` stand in the order in which the server checks them: the first that fails is the message that the user sees. One line is: `g<n> <* or kinds> <error code> | <what must be true> | <data it looks at> | text <area>.<id> | fn <function that decides>`. When the page shows other words than the server, `page <area>.<id>` stands behind `text`. A guard whose failure shows no text has `text -`. Several ids are separated by `; `. A check that only the page makes has the word `page` where the error code stands.
+- A question ("Stop it and switch") is a guard too: what must be true is "nothing runs, or the user has said yes". `text` is the sentence of the server and `page` the title of the dialog.
 - `w:` what is written, `ev:` the events, `fx:` what happens in other features, with the feature in `( )`. A line that has nothing is left out.
 - The transitions of the system are there too, and so are cancel, undo and failure in the middle.
 
@@ -81,6 +81,7 @@ This shows the form; the map of sessions has the facts.
 
 - Rust: the path of the module below `crates/bigjson/src/`, then the type if there is one, then the name: `saved_sessions::names::checked_name`, `saved_sessions::SavedSessions::rename`. For the core crate `core::` stands in front.
 - The page: the path of the file below `web/src/`, `#`, and the name: `sessionspanel#tellRefusal`; for a method `<file>#<Class>.<name>`.
+- A private method of the page is written with its sign: `session#Session.#sendView`. A function inside of another one has no name of its own: the outer one is named. A Rust method has the module of the file in which it stands: `files::switch::Files::switch_to`.
 - A name is one function and no more. If the code has two of that name in one place, the checker says so.
 
 ## Flow
@@ -104,6 +105,7 @@ This shows the form; the map of sessions has the facts.
 - `types` are features: `session`, `file`, `index`, `filter`, `export`. The page filters by them.
 - `picture` is a file of that very state, or `"no_shot": "<reason>"` stands there.
 - `not_shown` names each status of the features of this flow that has no node, with the reason `other flow`, `never set by the code` or `not this kind`.
+- A case of a status, such as the open session with files that cannot be saved, is a node without `status`. It needs a `name` and a `detail`, as every such node that is no decision.
 - `detail` has at most 60 characters, the main thing first.
 
 ## Checks
