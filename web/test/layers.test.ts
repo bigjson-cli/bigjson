@@ -157,6 +157,25 @@ it('the focus goes to the records when its place is hidden', () => {
   expect(document.activeElement).toBe(viewport);
 });
 
+it('a dialog that nothing had the focus before leaves it on what is shown', () => {
+  const viewport = h('div', { id: 'viewport', tabIndex: 0 });
+  const content = h('main', {}, viewport);
+  const button = h('button', { id: 'empty-open' });
+  const empty = h('main', {}, button);
+  document.body.append(content, empty);
+  for (const [hidden, expected] of [
+    [empty, viewport],
+    [content, button],
+  ] as const) {
+    content.hidden = hidden === content;
+    empty.hidden = hidden === empty;
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    openDialog({ title: 'T', body: h('p', {}, 'x'), actions: [] }).close();
+    expect(document.activeElement).toBe(expected);
+  }
+});
+
 it('tab leaves a menu and closes it', () => {
   anchor.focus();
   openMenu(anchor, [{ label: 'a', run: () => {} }]);
