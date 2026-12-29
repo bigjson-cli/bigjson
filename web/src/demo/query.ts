@@ -471,8 +471,7 @@ class Parser {
   #kindTest(left: Node): Node {
     const isNegated = Boolean(this.#take('keyword', 'not'));
     const token = this.#take('kind');
-    if (!token)
-      this.#fail(filters.expectedKindAfter(isNegated ? 'is not' : 'is')); // not a text: an operator
+    if (!token) this.#fail(filters.expectedKindAfter(isNegated ? 'is not' : 'is')); // not a text: an operator
     const kind = String(token.value);
     if (!KINDS.includes(kind)) {
       const meant = nearest(kind, KINDS);

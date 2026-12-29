@@ -271,10 +271,12 @@ function suggestFor(
   if (presence > RARE && presence < 1 - RARE) add('missing', `missing(${path})`, records - seen);
   const [, ...others] = typeShares(node).filter(({ type }) => type !== 'null');
   for (const { type, share } of others) {
+    // not a text: a filter
     add('types', `${path} is ${type === 'integer' ? 'number' : type}`, Math.round(share * seen));
   }
   const [best] = [...node.formats].toSorted((a, b) => b[1] - a[1]);
   if (best && others.length === 0 && best[1] >= FORMAT_SHARE * strings && best[1] < strings) {
+    // not a text: a filter
     add('formats', `not (${path} is ${best[0]})`, records - best[1]);
   }
   if (numbers.length > 0 && distinct === null && !/(^|_)id$/.test(name)) {
