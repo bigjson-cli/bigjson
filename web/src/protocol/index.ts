@@ -133,10 +133,11 @@ target: number, };
  * `to` is a name, unescaped.
  *
  * - `set`: replaces the value that `path` leads to.
- * - `rename`: renames the key that `path` leads to. An empty `path` renames the
- *   member itself, in an object container, and only that one. `nth` says which
- *   of the members with this name is meant, from 1 in the order of the text;
- *   without it all of them are renamed.
+ * - `rename`: renames the key that `path` leads to. An empty `path` renames
+ *   only the member that `id` names, in an object container; an `nth` beside it
+ *   must be its own number. With a `path`, `nth` says which of the members with
+ *   the last name is meant, from 1 in the order of the text; without it all of
+ *   them are renamed.
  * - `replace`: replaces the whole record.
  * - `insert`: inserts a new record after the record `after`; `null` is the start.
  * - `duplicate`: inserts a copy of a record after it.
