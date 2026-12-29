@@ -70,18 +70,41 @@ export function compile(text: string): Condition {
   };
 }
 
+/** The JSON of a value that many looks share. It is read, and counted, once. */
+export class Kept {
+  readonly #json: string;
+  #read: { value: unknown; isOrdered: boolean } | undefined;
+
+  constructor(json: string) {
+    this.#json = json;
+  }
+
+  /** `isOrdered`: the order of the names matters. */
+  value(isOrdered: boolean, budget: Spend): unknown {
+    if (!this.#read) {
+      budget.read(this.#json.length);
+      this.#read = { value: JSON.parse(this.#json) as unknown, isOrdered: false };
+    }
+    if (isOrdered && !this.#read.isOrdered) {
+      noteOrder(this.#read.value, this.#json);
+      this.#read.isOrdered = true;
+    }
+    return this.#read.value;
+  }
+}
+
 /** What a condition in a query looks at. */
 export interface Look {
   /** The value, as JSON. `undefined`: it is not there. */
-  value: string | undefined;
+  value: string | Kept | undefined;
   /** Whether a text alone looks at this text, or searches the value as an item of `any`. */
   search: 'record' | 'item';
   /** The record of the file. It is a valid one. */
-  record: Pick<Tested, 'line' | 'bytes' | 'raw' | 'key'>;
+  record: Pick<Tested, 'line' | 'bytes' | 'raw' | 'key'> & { value?: Kept };
   /** In a method: the position in the list. */
   index?: number;
   /** The JSON of the value of a name. `undefined`: it is not there. */
-  name?: (name: string) => string | undefined;
+  name?: (name: string) => string | Kept | undefined;
   budget?: Spend;
 }
 
@@ -106,8 +129,9 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
       read: (bytes) => counted(() => given.read(bytes)),
       make: (bytes) => counted(() => given.make(bytes)),
     };
-    const read = (json: string | undefined): unknown => {
+    const read = (json: string | Kept | undefined): unknown => {
       if (json === undefined) return undefined;
+      if (json instanceof Kept) return json.value(isOrdered, budget);
       budget.read(json.length);
       return parseValue(json, isOrdered);
     };
@@ -117,7 +141,7 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
       ...look.record,
       state: 'valid',
       get value() {
-        whole ??= { value: read(look.record.raw) };
+        whole ??= { value: read(look.record.value ?? look.record.raw) };
         return whole.value;
       },
     };

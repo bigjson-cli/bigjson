@@ -791,6 +791,8 @@ class Parser {
     if (node.type === 'truthy') value = node.item;
     else if (node.type === 'search' && typeof node.for === 'string')
       value = { type: 'literal', value: node.for };
+    if (wanted === 'path' && value.type === 'call' && value.name === 'json')
+      return { type: 'path', base: { json: value }, steps: [] };
     if (wanted === 'path' && value.type !== 'path')
       this.#fail(filters.needsFieldName(String(token.value)), token);
     return value;
@@ -905,8 +907,18 @@ interface Place {
   asList?: boolean;
 }
 
+export type KnownField = Field & { detail?: string };
+export interface Inside {
+  from: number;
+  place: 'step' | 'method';
+  isRecord: boolean;
+  value?: KnownField;
+  names: { name: string; detail: Text; value?: KnownField; fields: KnownField[] }[];
+  record: KnownField[];
+}
+
 /** What can stand at the cursor. Only the text before it counts. */
-export function complete(text: string, cursor: number, profile: Known): Completion[] {
+export function complete(text: string, cursor: number, profile: Known, _inside?: Inside): Completion[] {
   const tokens = tokenize(text.slice(0, cursor));
   const typed = typedPart(tokens, text, cursor);
   const before = tokens.slice(0, tokens.length - typed.tokens);
