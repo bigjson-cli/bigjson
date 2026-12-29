@@ -237,6 +237,9 @@ describe('reading', () => {
       ['$.filter(a[-1.5])', filters.expectedPosition, 11, 15],
       ['$.filter(a matches /x/ + "b")', filters.expectedAndOrBeforeQuoted('+'), 23, 24],
       ['$.filter(a matches)', filters.expectedValueAfter('matches'), 18, 19],
+      // Its flags are looked at, also when a hyphen makes them a part of what it touches.
+      ['$.filter(/x/ate-tim)', filters.flagNotSupported('a'), 9, 12],
+      ['$.filter(/x/i-1)', filters.hyphenInName('i-1'), 12, 15],
       // A word of a condition ends before a `$`, so this is no old form.
       ['$.filter(r$index => r)', filters.expectedAndOrBeforeQuoted('$index'), 10, 16],
       // An operator word begins no value.

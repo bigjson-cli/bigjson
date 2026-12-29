@@ -499,6 +499,8 @@ describe('the editor and the preview', () => {
       '$.filter(a matches /x/ + "b")|',
       '$.filter(a matches )|',
       '$.filter(a matches ("b"))|',
+      '$.filter(/x/ate-tim)|',
+      '$.filter(/x/i-1)|',
       '$.filter(r$index => r.a)|',
       '$.filter(a$b => a)|',
     ],
@@ -507,7 +509,7 @@ describe('the editor and the preview', () => {
 
   it('an analysis of a query is equal', async () => {
     let [columns, errors, offers] = [0, 0, 0];
-    expect(TEXTS.events.length + TEXTS.orders.length).toBe(58);
+    expect(TEXTS.events.length + TEXTS.orders.length).toBe(60);
     for (const name of DATASETS) {
       for (const marked of TEXTS[name]) {
         const cursor = marked.indexOf('|');

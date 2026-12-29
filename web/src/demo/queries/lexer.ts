@@ -268,7 +268,8 @@ class Lexer {
   #patternIn(token: Cut['tokens'][number]): Cut['tokens'][number] {
     const { start, end } = token;
     const bodyEnd = endOfPattern(this.#text, start);
-    const [body, flags] = [this.#text.slice(start + 1, bodyEnd - 1), this.#text.slice(bodyEnd, end)];
+    // All of them: a hyphen that touches the last ones has cut the token short.
+    const [body, flags] = [this.#text.slice(start + 1, bodyEnd - 1), matchAt(FLAGS, this.#text, bodyEnd)];
     const test = this.#readPattern(body, flags);
     if (typeof test === 'string') return { type: 'error', start, end, value: '', problem: test };
     const typed = { kind: 'pattern', pattern: body, flags } as const;
