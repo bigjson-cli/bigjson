@@ -264,7 +264,7 @@ it('a document that ends with an error', () => {
     id: '7',
     kind: 'syntax-error',
     text: '}} "x"',
-    reason: records.syntaxError(1234, 'unexpected character'),
+    reason: 'Syntax error at byte 1,234: unexpected character', // literal: the separator is held here
     action: 'reopen',
   });
   expect(errorLine('7', error, false).action).toBeNull();
