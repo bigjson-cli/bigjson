@@ -489,13 +489,25 @@ describe('the editor and the preview', () => {
       '$.filter(level is strng)|',
       '$.map(r => r.level == undefined)|',
       '$.filter(a == 1,)|',
+      // The minus of a list and of a position belongs to a number, and `matches` takes a pattern.
+      '$.filter(n in [- x, 5])|',
+      '$.filter(n in [1, -"a"])|',
+      '$.filter(a[-] == 2)|',
+      '$.filter(a[-x] == 2)|',
+      '$.filter(a[-1.5] == 2)|',
+      '$.filter(a matches /^.$/-1)|',
+      '$.filter(a matches /x/ + "b")|',
+      '$.filter(a matches )|',
+      '$.filter(a matches ("b"))|',
+      '$.filter(r$index => r.a)|',
+      '$.filter(a$b => a)|',
     ],
     orders: ['$.map(o => o.shipping.address.|', '$.map(o => ({l: o.lines[0].|})'],
   };
 
   it('an analysis of a query is equal', async () => {
     let [columns, errors, offers] = [0, 0, 0];
-    expect(TEXTS.events.length + TEXTS.orders.length).toBe(47);
+    expect(TEXTS.events.length + TEXTS.orders.length).toBe(58);
     for (const name of DATASETS) {
       for (const marked of TEXTS[name]) {
         const cursor = marked.indexOf('|');
@@ -597,6 +609,8 @@ describe('the editor and the preview', () => {
         'nothing ',
         'nothing.a == ',
       ],
+      // Brackets that hold no step end no path.
+      ...['a[.] ', 'a[b.] ', 'level in [.5] ', 'a[-1] ', 'a[1] ', 'a[1.*] '],
     ],
     orders: [
       ...[
@@ -630,6 +644,8 @@ describe('the editor and the preview', () => {
       const answers = await same(async (tab) => {
         const { file, container } = await listOf(tab, name);
         await tab.view(file, container);
+        // Until it is there, the fields can be of any type.
+        await tab.ask('profile.get', { file, container });
         // The shares are those of the made-up file, and the largest value is another one.
         const told = (from: number, completions: readonly Completion[]) =>
           completions.map(({ detail, from: start, to, ...offer }) => ({

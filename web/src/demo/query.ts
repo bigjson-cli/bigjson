@@ -390,8 +390,8 @@ export interface Cut {
   arrow: { start: number; end: number } | null;
 }
 
-/** A name of a query. One with a `$` in front is a `$` name of the condition. */
-const NAME = String.raw`[\p{L}_][\p{L}\p{N}_$]*`;
+/** A word of a condition: a `$` begins a name of its own. */
+const NAME = String.raw`[\p{L}_][\p{L}\p{N}_]*`;
 const ARROW = new RegExp(String.raw`(\s*)(?:${NAME}|\(\s*${NAME}(?:\s*,\s*${NAME})*\s*\))\s*=>`, 'uy');
 
 /**
@@ -652,11 +652,12 @@ class Parser {
   #textTest(left: Node): Node {
     const op = this.#take('keyword')?.value as TextOp;
     const at = this.#token;
+    // The pattern stands alone: nothing can be calculated with it.
+    const pattern = op === 'matches' && this.#take('regex')?.pattern;
+    if (pattern) return { type: 'text', op, left, right: { type: 'regex', pattern } };
     const right = this.#operand();
-    if (op === 'matches' && right.type !== 'regex') {
-      this.#fail(filters.matchesNeedsPattern, at);
-    }
-    if (op !== 'matches' && right.type === 'regex') {
+    if (op === 'matches') this.#fail(filters.matchesNeedsPattern, at);
+    if (right.type === 'regex') {
       this.#fail(filters.needsTextNotPattern(op), at);
     }
     return { type: 'text', op, left, right };
@@ -679,17 +680,20 @@ class Parser {
     const values: Literal[] = [];
     if (this.#take('punct', ']')) return values;
     do {
-      const minus = this.#take('op', '-');
+      const minus = this.#signOfNumber();
       const token = this.#token;
-      if (!token || !(minus ? token.type === 'number' : LITERALS.has(token.type))) {
-        this.#fail(filters.expectedValueInList);
-      }
+      if (!token || !LITERALS.has(token.type)) this.#fail(filters.expectedValueInList);
       this.#at += 1;
       const value = this.#literal(token);
       values.push(minus ? -(value as number) : value);
     } while (this.#take('punct', ','));
     this.#expect(']');
     return values;
+  }
+
+  /** A `-` with a number behind it. Any other one stands where a value has to. */
+  #signOfNumber(): Lexeme | null {
+    return this.#is('number', undefined, 1) ? this.#take('op', '-') : null;
   }
 
   #literal(token: Lexeme): Literal {
@@ -868,13 +872,17 @@ class Parser {
       this.#expect(']');
       return EACH;
     }
-    const sign = this.#take('op', '-') ? -1 : 1;
+    const minus = this.#signOfNumber();
     const position = this.#take('number');
     if (!position || !Number.isInteger(position.value)) {
-      this.#fail(filters.expectedPosition, position ?? this.#token);
+      // The sign belongs to the number.
+      this.#fail(
+        filters.expectedPosition,
+        minus && position ? { ...position, start: minus.start } : (position ?? this.#token),
+      );
     }
     this.#expect(']');
-    return sign * (position.value as number);
+    return (minus ? -1 : 1) * (position.value as number);
   }
 }
 
@@ -1125,8 +1133,7 @@ function pathLength(tokens: readonly Lexeme[]): number {
 function joins(tokens: readonly Lexeme[], at: number): boolean {
   const [previous, current] = [tokens[at - 1], tokens[at]];
   if (!previous || !current || previous.end !== current.start) return false;
-  if (previous.type === 'dot') return true;
-  if (current.type === 'dot' || isPunct(current, '[')) {
+  if (previous.type !== 'dot' && (current.type === 'dot' || isPunct(current, '['))) {
     // Quotes are a part of a path only behind a dot.
     if (previous.type === 'string') return joins(tokens, at - 1);
     return previous.type === 'field' || isPunct(previous, ']') || previous.value === RECORD;
@@ -1134,7 +1141,7 @@ function joins(tokens: readonly Lexeme[], at: number): boolean {
   const isMinus = (token: Lexeme) => token.type === 'op' && token.value === '-';
   if (isPunct(current, ']')) return /^[[*]$/.test(String(previous.value)) || previous.type === 'number';
   if (isPunct(current, '*') || isMinus(current)) return isPunct(previous, '[');
-  if (current.type !== 'number') return false;
+  if (current.type !== 'number') return previous.type === 'dot';
   return isPunct(previous, '[') || (isMinus(previous) && joins(tokens, at - 1));
 }
 
