@@ -129,11 +129,9 @@ async function hasPendingChanges({ client, files, canEdit }: Session): Promise<b
 }
 
 /**
- * The question before something is lost or cut off: the server has said `busy`. When the
- * open session cannot be saved, or files have pending changes, the server's sentence says so.
- * Else the page sees from its files what it is: standard input that still arrives, or a copy of
- * it that no session has. Else it is an export. After a yes only the sentence tells what the next
- * question is about.
+ * The question before something is lost or cut off: the server has said `busy`. It names every
+ * reason, one in a line, and the page adds none of its own. Its files only choose the title and
+ * the button when changes are pending.
  */
 async function askBusy(
   session: Session,
@@ -143,25 +141,16 @@ async function askBusy(
 ): Promise<void> {
   const isSaving = session.files.some(({ pending: { saving } }) => saving !== null);
   const isPending = !isUnsaved(error) && (isSaving || (await hasPendingChanges(session)));
-  const piped = session.files.filter(({ info }) => info.input !== undefined);
-  const isArriving = piped.some(({ info }) => info.input === 'arriving');
-  const isLost = !session.saved && piped.length > 0;
-  const ofPipe = [texts.readingEnds, ...(isLost ? [texts.inputDeleted] : [])];
-  const [aboutChanges, discard] = isAgain
-    ? [pending.switchAnywayTitle, pending.switchAnyway]
-    : isSaving
-      ? [pending.switchWhileSaving, pending.stopAndSwitch]
-      : [pending.switchWithChanges, pending.discardAndSwitch];
-  const [title, lines, label] = isUnsaved(error)
-    ? [texts.notSavable, [sentence(error.message)], pending.switchAnyway]
-    : isPending
-      ? [aboutChanges, [sentence(error.message), ...(isArriving || isLost ? ofPipe : [])], discard]
-      : isArriving || isLost
-        ? [texts.inputOpen, ofPipe, texts.goOver]
-        : [texts.exportRuns, [texts.exportStops], texts.stopAndSwitch];
+  const [aboutChanges, discard] = isSaving
+    ? [pending.switchWhileSaving, pending.stopAndSwitch]
+    : [pending.switchWithChanges, pending.discardAndSwitch];
+  const [title, label] =
+    isPending && !isAgain
+      ? [aboutChanges, discard]
+      : [isUnsaved(error) ? texts.notSavable : pending.switchAnywayTitle, pending.switchAnyway];
   openDialog({
     title,
-    body: h('div.form', {}, ...lines.map((text) => h('p', {}, text))),
+    body: h('div.form', {}, ...error.message.split('\n').map((line) => h('p', {}, sentence(line)))),
     actions: [{ label: common.cancel }, { label, primary: true, run: go }],
   });
 }

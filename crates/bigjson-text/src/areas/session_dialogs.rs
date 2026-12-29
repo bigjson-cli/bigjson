@@ -38,29 +38,14 @@ pub static DUPLICATE_ASK: Text = Text::fixed("Duplicate…");
 /// title: Duplicate session
 pub static DUPLICATE_TITLE: Text = Text::fixed("Duplicate session");
 
-/// title: An export is running
-pub static EXPORT_RUNS: Text = Text::fixed("An export is running");
-
-/// warning: Opening another session stops it.
-pub static EXPORT_STOPS: Text = Text::fixed("Opening another session stops it.");
-
 /// label: Find a session
 pub static FIND: Text = Text::fixed("Find a session");
-
-/// action: Switch
-pub static GO_OVER: Text = Text::fixed("Switch");
 
 /// status: {count:hour}
 pub fn hours_ago(count: u64) -> Text { let count = format::counted(count, "hour", "hours"); Text::made(count) }
 
 /// hint: Indexes are built again when it is opened.
 pub static INDEXES_AGAIN: Text = Text::fixed("Indexes are built again when it is opened.");
-
-/// warning: What was piped in is deleted. It cannot be opened again.
-pub static INPUT_DELETED: Text = Text::fixed("What was piped in is deleted. It cannot be opened again.");
-
-/// title: Standard input is open
-pub static INPUT_OPEN: Text = Text::fixed("Standard input is open");
 
 /// label: Keep the open file
 pub static KEEP_FILE: Text = Text::fixed("Keep the open file");
@@ -113,9 +98,6 @@ pub fn opening(name: impl Display) -> Text { Text::made(format!("Opening {name}�
 /// question: Data is still coming through the pipe. Save without it?
 pub static PIPE_QUESTION: Text = Text::fixed("Data is still coming through the pipe. Save without it?");
 
-/// warning: Opening another session ends the reading.
-pub static READING_ENDS: Text = Text::fixed("Opening another session ends the reading.");
-
 /// hint: Remembers the open files, their filters and places.
 pub static REMEMBERS: Text = Text::fixed("Remembers the open files, their filters and places.");
 
@@ -154,9 +136,6 @@ pub static STATE_ELSEWHERE: Text = Text::fixed("open elsewhere");
 
 /// part: open
 pub static STATE_OPEN: Text = Text::fixed("open");
-
-/// action: Stop it and switch
-pub static STOP_AND_SWITCH: Text = Text::fixed("Stop it and switch");
 
 /// action: Storage…
 pub static STORAGE: Text = Text::fixed("Storage…");

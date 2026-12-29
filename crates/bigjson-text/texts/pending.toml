@@ -226,7 +226,7 @@ text = "Stop the save and switch"
 
 [switch_anyway_title]
 kind = "question"
-where = "after a yes, when there is another reason to ask; the server says which"
+where = "before another session is opened, and after a yes when there is another reason to ask; the server says which"
 text = "Switch anyway?"
 
 [switch_anyway]
