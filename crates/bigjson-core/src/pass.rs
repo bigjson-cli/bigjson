@@ -527,6 +527,11 @@ pub struct Filtered {
 }
 
 impl Filtered {
+    /// Its container, and the changes with which the records are looked at.
+    pub(crate) fn over(&self) -> (&Arc<dyn Container>, &Arc<dyn Laid>) {
+        (&self.container, &self.laid)
+    }
+
     /// The user looks at this offset now: the chunks near it go first.
     pub fn focus(&self, offset: u64) {
         self.with(|pass| pass.focus(offset));
