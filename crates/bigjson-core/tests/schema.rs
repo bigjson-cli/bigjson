@@ -341,6 +341,24 @@ fn every_keyword_leads_a_dynamic_reference() {
             let count = if keyword == "dependentSchemas" { 1 } else { 2 };
             says(&schema(keyword, value), &records[..count]);
         }
+        // Each name is looked at in a check of its own, and the way is still there afterwards.
+        let behind = json!({
+            "$id": "https://example.com/r", "$ref": "middle",
+            "$defs": {
+                "own": { "$dynamicAnchor": "it", "maxProperties": 1 },
+                "m": {
+                    "$id": "middle", "propertyNames": { "$ref": "inner" },
+                    "dependentSchemas": { "a": { "$dynamicRef": "#it" } },
+                    "$defs": { "any": { "$dynamicAnchor": "it" }, "i": { "$id": "inner" } }
+                }
+            }
+        });
+        let records = [
+            (json!({ "a": 1 }), true),
+            (json!({ "b": 1, "c": 2 }), true),
+            (json!({ "a": 1, "b": 2 }), false),
+        ];
+        says(&behind, &records);
         // `if` with an answer on either side.
         let mut when = schema("if", to.clone());
         when["then"] = json!({ "const": "a" });

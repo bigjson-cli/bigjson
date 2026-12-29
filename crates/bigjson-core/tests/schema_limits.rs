@@ -131,6 +131,120 @@ fn what_is_left_for_several_records_goes_down() {
     assert_eq!(left, 0);
 }
 
+/// Section 10 of the reference, sentence by sentence.
+#[test]
+fn a_step_is_what_the_reference_says() {
+    const KIB: usize = 1_024;
+    let object = json!({ "a": 1, "b": 2 });
+    let long = "x".repeat(8 * KIB);
+    // A text of the same length that differs at its end.
+    let other = "x".repeat(8 * KIB - 1) + "y";
+    let escaped = "x".repeat(8 * KIB - 2) + "\n";
+    let inside = json!({ "a": [1, { "b": "c" }] });
+    let hundred: Vec<usize> = (0..100).collect();
+    let schemas = [
+        // Each schema that looks at a value.
+        (json!({}), json!(1), 1),
+        (
+            json!({ "allOf": [true, { "not": false }] }),
+            json!(1),
+            1 + 3,
+        ),
+        (json!({ "items": true }), json!([1, 2, 3]), 1 + 3),
+        // Each entry of an `enum`, up to the one that is equal.
+        (json!({ "enum": [null, 1, 2, 3] }), json!(2), 1 + 3),
+        (json!({ "enum": [null, 1, 2, 3] }), json!([]), 1 + 4),
+        // Each name of the object is a text that is gone through, and each name of these.
+        (json!({ "minProperties": 1 }), object.clone(), 1 + 2),
+        (
+            json!({ "required": ["a", "x", "y"] }),
+            object.clone(),
+            1 + 2 + 3,
+        ),
+        (
+            json!({ "dependentRequired": { "a": ["x", "y"], "z": ["a", "b"] } }),
+            object.clone(),
+            1 + 2 + (1 + 2) + 1,
+        ),
+        (
+            json!({ "dependentSchemas": { "a": true, "z": true } }),
+            object.clone(),
+            1 + 2 + 2 + 1,
+        ),
+        // A regular expression on a name, which goes through that text.
+        (
+            json!({ "patternProperties": { "x": true, "y": true } }),
+            object.clone(),
+            1 + 2 + 2 * 4,
+        ),
+        // `false` is a schema, too.
+        (
+            json!({ "additionalProperties": false }),
+            object.clone(),
+            1 + 2 + 2,
+        ),
+        (json!({ "propertyNames": false }), object, 1 + 2 + 2),
+        (json!({ "unevaluatedItems": false }), json!([1, 2]), 1 + 2),
+        // 20 for an item, and the text of the array; it is counted first, 8 in a step.
+        (
+            json!({ "uniqueItems": true }),
+            json!(hundred),
+            1 + 12 + 100 * 20,
+        ),
+        (json!({ "uniqueItems": true }), json!([long]), 1 + 20 + 8),
+        // Each KiB of a text, for each that reads it.
+        (json!({ "minLength": 1 }), json!(long), 1 + 9),
+        (json!({ "const": other }), json!(long), 1 + 9 + 8),
+        // With an escape on either side both are gone through again.
+        (json!({ "const": other }), json!(escaped), 1 + 9 + 8 + 16),
+        // Values inside others, one by one: the array with its two items, the object with its
+        // name on either side and its text, which is read on both.
+        (
+            json!({ "const": inside }),
+            inside.clone(),
+            1 + 1 + 2 + 1 + 1 + 2 + 1 + 2 + 1,
+        ),
+    ];
+    for (schema, record, steps) in schemas {
+        let read = read(&schema);
+        // The second time everything that is made once is there.
+        for turn in 0..2 {
+            let (said, taken) = counted(&read, &record.to_string());
+            assert_ne!(said, Checked::Untested);
+            assert_eq!(taken, steps, "turn {turn}: {schema}");
+        }
+    }
+    // Items with much in them are more work than 20 steps.
+    let items = json!([vec![1; 1_000]]);
+    let (_, steps) = counted(&read(json!({ "uniqueItems": true })), &items.to_string());
+    assert!(steps > 1_000, "{steps}");
+}
+
+/// A search or a comparison that runs out of steps has no answer, also when nothing is asked
+/// behind it.
+#[test]
+fn work_that_is_given_up_says_nothing() {
+    let text = json!(format!("{}ax", "ab".repeat(100_000))).to_string();
+    let items = list(1_000, |number| number.to_string());
+    for (schema, record) in [
+        (json!({ "pattern": "[a-z]{1,200}x$" }), &text),
+        (json!({ "not": { "pattern": "[a-z]{1,200}x$" } }), &text),
+        (json!({ "uniqueItems": true }), &items),
+        (json!({ "not": { "uniqueItems": true } }), &items),
+    ] {
+        let read = read(&schema);
+        let (said, steps) = counted(&read, record);
+        assert_eq!(said == Checked::Fits, schema.get("not").is_none());
+        assert_ne!(said, Checked::Untested);
+        assert!(steps > 1_000, "{steps}");
+        for less in [1, steps / 2] {
+            let mut left = steps - less;
+            let said = read.explain(record.as_bytes(), 20, &mut left, &Cancel::new());
+            assert_eq!((said.unwrap(), left), (Checked::Untested, 0), "{schema}");
+        }
+    }
+}
+
 /// 28 levels, each with two references to the next one.
 fn multiplied(level: impl Fn(Value, Value) -> Value, last: &Value) -> String {
     const LEVELS: usize = 28;
@@ -554,6 +668,33 @@ fn the_table_of_kinds_is_bounded() {
     }
 }
 
+/// Threads that ask for a new name at the same moment get one number.
+#[test]
+fn a_kind_has_one_number_for_all_threads() {
+    const THREADS: usize = 4;
+    const NAMES: usize = VIOLATION_KINDS_MAX;
+    let table = Arc::new(KindTable::default());
+    let start = Arc::new(Barrier::new(THREADS));
+    let threads: Vec<_> = (0..THREADS)
+        .map(|_| {
+            let (table, start) = (Arc::clone(&table), Arc::clone(&start));
+            thread::spawn(move || -> Vec<u32> {
+                let names = (0..NAMES).map(|name| format!("k{name}"));
+                names
+                    .map(|name| {
+                        start.wait();
+                        table.number(&name)
+                    })
+                    .collect()
+            })
+        })
+        .collect();
+    let expected: Vec<u32> = (1..=u32::try_from(NAMES).unwrap()).collect();
+    for thread in threads {
+        assert_eq!(thread.join().expect("it ends"), expected);
+    }
+}
+
 // ------------------------------------------------------------------ long lists, long texts
 
 /// How many values the longest records have. More of them mean more steps, and no other steps, so
@@ -877,6 +1018,8 @@ mod memory {
             let (said, most, kept) = measured(read(schema), record);
             assert_eq!(said, says, "{count}");
             assert!(most < 256 * MIB, "{count}: {most}");
+            // 24 bytes for each value, and for a moment half as much again.
+            assert!(says == Checked::Fits || most < 160 * MIB, "{count}: {most}");
             assert!(kept < 2 * MIB, "{count}: {kept}");
         }
     }
