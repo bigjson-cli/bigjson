@@ -1,8 +1,9 @@
 # Builds bigjson for five platforms, assembles the npm packages, tries them and,
 # only when the owner has allowed it, publishes them.
 #
-# It starts by hand and on a tag v*. One run costs about $2 while the repository
-# is private, most of it for the two macOS systems (an estimate).
+# It starts by hand and on a tag v*. One run costs about $3 while the repository
+# is private, most of it for the two macOS systems (an estimate). The two Linux
+# builds first install musl-tools, which costs little beside that.
 #
 # Publishing needs all of these, which only the owner sets up: the repository
 # variable NPM_PUBLISH with the value yes, a tag v<version>, the environment
@@ -73,14 +74,19 @@ jobs:
             # computer without the Visual C++ redistributable.
             rustflags: -C target-feature=+crt-static
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Windows on a runner with 2 cores needs most of this.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
-      # A test that needs the page fails when the program holds none.
+      # A test that needs the page fails when the program holds none, one that
+      # needs Node when there is none, and one that starts the program when it is
+      # not built.
       BIGJSON_REQUIRE_PAGE: '1'
+      BIGJSON_REQUIRE_NODE: '1'
+      BIGJSON_REQUIRE_PROGRAM: '1'
     steps:
       - uses: actions/checkout@v7
 
@@ -98,6 +104,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+
+      # The static program has mimalloc, which is C code: building it for musl
+      # needs musl-gcc.
+      - name: Install musl-tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
 
       - name: Test
         run: cargo test --workspace --release --target ${{ matrix.target }}

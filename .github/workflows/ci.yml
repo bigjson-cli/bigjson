@@ -2,9 +2,12 @@
 #
 # The repository is private, so every minute is paid for. Price per minute:
 # Linux $0.006, Windows $0.010, macOS $0.062 (ten times Linux).
-# A pull request therefore runs the Rust checks on Linux only: about $0.04 a run.
-# A push to main and a manual run add macOS and Windows: about $0.40 a run, most
-# of it macOS. Both figures are estimates with a filled build cache.
+# While it is private, the Linux and Windows runners have 2 cores and 8 GB.
+# A pull request therefore runs the Rust checks on Linux only: about $0.20 a run
+# (some 35 minutes). A push to main and a manual run add macOS and Windows: about
+# $2 a run (some 20 minutes of macOS and 60 of Windows), most of it those two.
+# All of these are estimates without a build cache, which makes a run shorter; no
+# run with the present steps has been made on GitHub.
 name: CI
 
 # A change to documents only starts no run. Patterns are checked in order, so
@@ -49,7 +52,9 @@ jobs:
         # A pull request: Linux only. A push to main or a manual run: all three.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-26", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # A job that is cancelled is paid for, shows nothing and saves no cache. The tests
+    # on Windows take twice as long as on Linux.
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 90 || 60 }}
     defaults:
       run:
         # Also on Windows, so that every step is written once.
@@ -76,13 +81,40 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # The variable makes the tests fail that need the page when it is missing.
-      # This step also fails when the generated TypeScript types in web/src/protocol/
+      # The variables make the tests fail that need the page or Node when it is
+      # missing. This step also fails when the generated TypeScript types in web/src/protocol/
       # are out of date (the test protocol_typescript).
       - name: Test
         run: cargo test --workspace
         env:
           BIGJSON_REQUIRE_PAGE: 1
+          BIGJSON_REQUIRE_NODE: 1
+
+      # The fuzz targets as ordinary tests, with the toolchain of the repository: over the
+      # seeds and over the inputs that have found something before. fuzz/ is a workspace
+      # of its own, so the steps above do not see it.
+      - name: Check and test the fuzz targets
+        if: runner.os == 'Linux'
+        working-directory: fuzz
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      # npm installs the static program on Linux, which has an allocator of its own. The
+      # steps above do not build it. Its C code needs musl-gcc. The tests of xtask start
+      # this program too, and fail when it is not there.
+      - name: Test the shipped program
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo test --release --target x86_64-unknown-linux-musl \
+            -p bigjson -p xtask --test allocator --test drive --test measure
+        env:
+          BIGJSON_REQUIRE_PAGE: 1
+          BIGJSON_REQUIRE_PROGRAM: 1
 
   web:
     # The result does not depend on the system, so Linux, the cheapest, is enough.
