@@ -7,7 +7,7 @@ use bigjson_text::stages;
 use super::filter::{is_blank, trimmed};
 use crate::failure::Failure;
 use crate::prefs::check_length;
-use crate::protocol::{ErrorCode, StageFilter};
+use crate::protocol::{BulkWhere, ErrorCode, StageFilter};
 
 /// At least one condition, each of them not blank.
 pub(crate) struct Chain {
@@ -53,6 +53,18 @@ impl Chain {
             .map(|link| (trimmed(&link.text), link.rest));
         let links: Vec<_> = links.collect();
         format!("stages:{}", serde_json::json!(links))
+    }
+
+    /// As the page has sent it: the text of the bar, and the stages above.
+    pub fn scope(&self) -> BulkWhere {
+        let (within, bar) = self.links.split_at(self.stages);
+        BulkWhere::Filter {
+            text: bar
+                .first()
+                .map(|link| link.text.clone())
+                .unwrap_or_default(),
+            within: within.to_vec(),
+        }
     }
 
     pub fn texts(&self) -> impl Iterator<Item = &str> {

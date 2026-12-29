@@ -296,6 +296,13 @@ impl Track {
     }
 }
 
+impl File {
+    /// `None` when all files are gone.
+    pub(crate) fn files(&self) -> Option<Files> {
+        self.files.upgrade().map(|shared| Files { shared })
+    }
+}
+
 impl Files {
     /// The newest state of a file that the tabs know. Taken under the hub: a step is told in
     /// the same turn in which it is made, so nobody can answer with a `rev` before that.

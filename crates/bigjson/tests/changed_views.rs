@@ -9,11 +9,12 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use bigjson::server::testing::{Gate, Hooks, PassGate};
+use bigjson::server::testing::{Gate, Hooks, PassGate, load};
 use bigjson_core::limits::WINDOW_MAX_TEXT_BYTES;
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
 use support::indexes::{field_files, index, logs, pass_threads, with_logs};
+use support::program::Program;
 use support::server::{
     OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines, wait_until,
 };
@@ -894,19 +895,26 @@ impl Model {
     }
 
     /// Makes a random step through a page. Nothing else changes the file.
-    fn step(&mut self, page: &mut Page, chance: &mut Chance, bulk_on: Option<&Value>) {
+    fn step(&mut self, page: &mut Page, chance: &mut Chance, bulk_on: Option<(&Value, &Asked)>) {
         let mut next = self.now.clone();
         let alive: Vec<usize> = (0..next.len())
             .filter(|&at| next[at].state != Some("deleted"))
             .collect();
-        let at = alive[chance.next(alive.len())];
+        let kind = if alive.is_empty() {
+            // All are marked deleted.
+            7
+        } else {
+            chance.next(12)
+        };
+        let at = alive.get(chance.next(alive.len().max(1)));
+        let at = at.copied().unwrap_or_default();
         let value = |chance: &mut Chance| -> Value {
             match chance.next(8) {
                 0 => json!("text"),
                 _ => json!(100 + chance.next(LINES as usize)),
             }
         };
-        match chance.next(12) {
+        match kind {
             0..=3 => {
                 let new = value(chance);
                 page.add(set(&next[at].id, json!(["n"]), &new.to_string()));
@@ -974,7 +982,9 @@ impl Model {
                 }
             }
             _ => {
-                let Some(view) = bulk_on else { return };
+                let Some((view, asked)) = bulk_on else {
+                    return;
+                };
                 let new = value(chance);
                 let action = match chance.next(3) {
                     0 => json!({ "op": "delete" }),
@@ -982,13 +992,13 @@ impl Model {
                 };
                 let answer = page.add(bulk(view, action.clone()));
                 let mut is_any = false;
-                let is_new = |row: &Row| row.state == Some("inserted") && HIGH.holds(&row.n);
+                let is_new = |row: &Row| row.state == Some("inserted") && asked.holds(&row.n);
                 if action["op"] == "delete" {
                     is_any = next.iter().any(is_new);
                     next.retain(|row| !is_new(row));
                 }
                 for row in &mut next {
-                    if row.state == Some("deleted") || !HIGH.holds(&row.n) {
+                    if row.state == Some("deleted") || !asked.holds(&row.n) {
                         continue;
                     }
                     is_any = true;
@@ -1169,7 +1179,7 @@ fn windows_equal_those_of_a_new_view() {
             let stop = OverAtEnd(&is_over);
             let mut chance = Chance(seed);
             for step in 0..120 {
-                model.step(&mut page, &mut chance, None);
+                model.step(&mut page, &mut chance, Some((&high, &HIGH)));
                 // However slow the others are, they see some of the states between.
                 wait_until("windows between the steps", || {
                     3 * windows.load(Ordering::Acquire) >= step
@@ -1295,4 +1305,526 @@ fn watch(
         count.fetch_add(1, Ordering::AcqRel);
     }
     (views, windows)
+}
+
+// ------------------------------------------------------------------ bulk changes
+
+/// The set is what the count counts, so all has to be counted.
+#[test]
+fn a_bulk_change_needs_the_whole_count() {
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        pass_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = server(hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let chunks = pass_threads() + 4;
+    let mut page = Page::new(&server, "a.jsonl", chunks_of_lines(chunks));
+    let delete = json!({ "op": "delete" });
+    let id = page
+        .tab
+        .send("view.open", with_filter(&page.file, json!([]), "n > 8"));
+    let view = page.tab.answer(id)["view"].clone();
+    gate.let_through(1);
+    page.tab
+        .count_that(&view, "the first chunk", |count| count["checked"] == 8);
+    let refused = page.refused(bulk(&view, delete.clone()));
+    assert_eq!(refused["code"], "counting");
+    assert_eq!(refused["message"], "Still counting");
+    // Also when nobody goes on with it.
+    page.tab.ask("cancel", json!({ "target": id }));
+    assert_eq!(
+        page.refused(bulk(&view, delete.clone()))["code"],
+        "counting"
+    );
+    let all = page.view(json!([]));
+    assert_eq!(
+        page.refused(bulk(&all, delete.clone()))["code"],
+        "bad_request"
+    );
+    assert_eq!(page.rows(&all).1, 0, "something was changed");
+
+    gate.open();
+    let view = page.filter("n > 8");
+    page.counted(&view);
+    assert_eq!(page.add(bulk(&view, delete.clone()))["seq"], 1);
+    let lines = 8 * chunks as u64;
+    page.tab
+        .count_that(&view, "the count without them", |count| {
+            count["matched"] == 0 && count["total"] == 8 && count["done"] == true
+        });
+    let (rows, rev) = page.rows(&view);
+    assert_eq!((rows.len() as u64, rev), (lines - 8, 1));
+    assert!(rows.iter().all(|row| row["state"] == "deleted"));
+    // Nothing is left that it could change.
+    assert_eq!(page.add(bulk(&view, delete))["seq"], 0);
+}
+
+/// One tab changes the file, and another one adds a bulk change before it can know.
+#[test]
+fn a_view_that_is_behind_cannot_bulk() {
+    let server = server(Hooks::default());
+    let mut page = Page::new(&server, "a.jsonl", numbered_lines(1_000));
+    let mut other = page.beside(&server);
+    page.view(json!([]));
+    let view = other.filter("n <= 500");
+    other.counted(&view);
+    for round in 0..20_u64 {
+        // One goes out of the set, and a new one comes into it.
+        let id = numbered_lines(round).len().to_string();
+        page.add(set(&id, json!(["n"]), "5000"));
+        page.add(insert(None, "{\"n\":7}"));
+        let action = json!({ "op": "set", "path": "m", "text": round.to_string() });
+        // The bulk change before it can still be looked at.
+        let fields = json!({ "file": other.file["id"], "change": bulk(&view, action) });
+        loop {
+            let id = other.tab.send("change.add", fields.clone());
+            let answer = other.tab.answer(id);
+            if answer["code"] != "counting" {
+                assert!(
+                    answer["seq"].as_u64().is_some_and(|seq| seq > 0),
+                    "{answer}"
+                );
+                break;
+            }
+            other.counted(&view);
+        }
+        let list = other
+            .tab
+            .ask("change.list", json!({ "file": other.file["id"] }));
+        let changes = list["changes"].as_array().expect("a list");
+        let last = &changes[changes.len() - 1];
+        assert_eq!(
+            (&last["kind"], &last["count"]),
+            (&json!("bulk"), &json!(500))
+        );
+    }
+    let last = |count: &Value| count["done"] == true && count["total"] == 1_020;
+    assert_eq!(
+        other.tab.count_that(&view, "the last count", last)["matched"],
+        500
+    );
+    let (rows, rev) = other.rows(&view);
+    assert_eq!(rev, 60);
+    assert_eq!(rows[0]["text"], "{\"n\":7,\"m\":19}");
+}
+
+/// What the list says of it, and what no page sends.
+#[test]
+fn a_bulk_change_says_where() {
+    let server = server(Hooks::default());
+    let mut page = Page::new(&server, "a.jsonl", numbered_lines(20));
+    let within = json!([{ "text": "n > 4", "rest": true }]);
+    let spec = json!({ "mode": "filter", "text": " n > 2 ", "within": within });
+    let fields = json!({ "file": page.file["id"], "container": [], "spec": spec });
+    let view = page.tab.ask("view.open", fields)["view"].take();
+    page.counted(&view);
+    let action = json!({ "op": "rename", "path": "n", "to": "k" });
+    page.add(bulk(&view, action.clone()));
+    let list = page
+        .tab
+        .ask("change.list", json!({ "file": page.file["id"] }));
+    let change = &list["changes"][0];
+    assert_eq!((&change["where"], &change["action"]), (&spec, &action));
+    assert_eq!(
+        (&change["count"], &change["container"]),
+        (&json!(2), &json!([]))
+    );
+
+    let view = page.filter("n > 9");
+    page.counted(&view);
+    let long = "k".repeat((1 << 20) + 1);
+    let deep = "a.".repeat(500_000) + "a";
+    let set = |path: &str, text: &str| json!({ "op": "set", "path": path, "text": text });
+    for (action, code) in [
+        (set("n ==", "1"), "change_refused"),
+        (set("n", "{"), "change_refused"),
+        (set("n", &format!("\"{long}\"")), "too_large"),
+        (json!({ "op": "remove", "path": long }), "too_large"),
+        (
+            json!({ "op": "rename", "path": "n", "to": long }),
+            "too_large",
+        ),
+    ] {
+        let error = page.refused(bulk(&view, action));
+        let message = error["message"].as_str().expect("a sentence");
+        assert_eq!(
+            error["code"],
+            code,
+            "{}",
+            &message[..message.len().min(200)]
+        );
+        assert!(message.len() < 1_000);
+    }
+    // It ends, whatever it says.
+    page.tab.send(
+        "change.add",
+        json!({
+            "file": page.file["id"], "change": bulk(&view, json!({ "op": "remove", "path": deep })),
+        }),
+    );
+    page.tab.settle();
+    assert_eq!(page.rows(&view).0.len(), 11);
+}
+
+/// A number from what the system knows of a program.
+#[cfg(target_os = "linux")]
+fn system_number(program: &Program, file: &str, name: &str) -> u64 {
+    let path = format!("/proc/{}/{file}", program.child.id());
+    let facts = std::fs::read_to_string(path).expect("it runs");
+    let line = facts.lines().find_map(|line| line.strip_prefix(name));
+    let number = line.expect("the fact").split_whitespace().next();
+    number.expect("a number").parse().expect("a number")
+}
+
+/// The program with a file of a million lines of 32 bytes, `{"n":1}` with blanks behind it.
+#[cfg(target_os = "linux")]
+fn with_a_million_lines() -> (Program, Page) {
+    let place = Place::new();
+    let line = format!("{:<31}\n", "{\"n\":1}");
+    let path = place.write("a.jsonl", line.repeat(LINES_OF_MILLION as usize));
+    let program = Program::start(place, &[]);
+    let (mut tab, _) = program.greeted_tab();
+    let file = tab.open(&path);
+    tab.indexed(&file);
+    (program, Page { tab, file })
+}
+
+const LINES_OF_MILLION: u64 = 1_000_000;
+
+/// **Acceptance 3**, without the save. In the program itself, so that nothing but it is
+/// measured.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_million_records_change_at_once() {
+    const LINES: u64 = LINES_OF_MILLION;
+    let (program, mut page) = with_a_million_lines();
+    let view = page.filter("n > 0");
+    assert_eq!(page.counted(&view)["matched"], LINES);
+    let before = system_number(&program, "status", "VmRSS:") << 10;
+    let counts = |page: &mut Page, matched: u64| {
+        let count = page.counted(&view);
+        let seen = [
+            &count["matched"],
+            &count["checked"],
+            &count["total"],
+            &count["skipped"],
+        ];
+        assert_eq!(
+            seen,
+            [&json!(matched), &json!(LINES), &json!(LINES), &json!(0)]
+        );
+    };
+    page.add(bulk(
+        &view,
+        json!({ "op": "set", "path": "n", "text": "0" }),
+    ));
+    counts(&mut page, 0);
+    // All of them were listed, and stay.
+    let rows = page.rows(&view).0;
+    assert_eq!(rows.len(), 200);
+    assert!(
+        rows.iter()
+            .all(|row| row["kept"] == true && row["text"] == "{\"n\":0}")
+    );
+    page.step("change.undo");
+    counts(&mut page, LINES);
+    page.step("change.redo");
+    counts(&mut page, 0);
+    page.tab.ask(
+        "change.revert",
+        json!({ "file": page.file["id"], "seq": 1 }),
+    );
+    counts(&mut page, LINES);
+    // The most that it ever had, also between two looks.
+    let most = system_number(&program, "status", "VmHWM:") << 10;
+    let more = most.saturating_sub(before);
+    println!("{} MiB more", more >> 20);
+    assert!(more < 100 << 20, "{more} bytes more");
+}
+
+/// However many records are touched, one edit is one record for each view.
+#[cfg(target_os = "linux")]
+#[test]
+fn one_edit_after_a_bulk_change() {
+    let (program, mut page) = with_a_million_lines();
+    // One that is not in the set, and can be edited.
+    page.view(json!([]));
+    page.add(set("0", json!(["n"]), "0"));
+    let views = ["n > 0", "n < 5", "n == 1", "n != 7"].map(|text| {
+        let view = page.filter(text);
+        page.counted(&view);
+        view
+    });
+    // To mark records deleted takes no look at them, so this is quick.
+    page.add(bulk(&views[0], json!({ "op": "delete" })));
+    for view in &views {
+        let last = |count: &Value| count["done"] == true && count["total"] == 1;
+        page.tab.count_that(view, "the count of what is left", last);
+    }
+    page.tab.settle();
+    let read = || system_number(&program, "io", "rchar:");
+    let mut least = u64::MAX;
+    for n in 0..4 {
+        page.tab.waiting.clear();
+        let before = read();
+        page.add(set("0", json!(["n"]), &(100 + n).to_string()));
+        for _ in &views {
+            let count = page.tab.event("view.count");
+            assert_eq!((&count["done"], &count["total"]), (&json!(true), &json!(1)));
+        }
+        least = least.min(read() - before);
+    }
+    println!("{least} bytes read");
+    // Lines are read in pieces of half a megabyte, and the file has 32.
+    assert!(least < 6 << 20, "{least} bytes for one edit");
+}
+
+/// Bulk changes, single ones on top of them, undo and discard: after each step the count of
+/// each view is that of a model, and each set is what was counted.
+#[test]
+fn bulk_changes_count_what_a_model_counts() {
+    for seed in seeds().step_by(2) {
+        let server = server(Hooks::default());
+        let mut page = Page::new(&server, "a.jsonl", content_of(&first_state()));
+        let views = ASKED.map(|asked| (asked.open(&mut page), asked));
+        // What the page knows last of each view.
+        let mut last = views.each_ref().map(|(view, _)| page.counted(view));
+        let (mut model, mut chance) = (Model::new(), Chance(seed + 50));
+        for step in 0..50 {
+            let (view, asked) = &views[chance.next(views.len())];
+            model.step(&mut page, &mut chance, Some((view, asked)));
+            for ((view, asked), last) in views.iter().zip(&mut last) {
+                let (rows, rev) = page.rows(view);
+                assert_eq!(rev, model.rev);
+                is_right(
+                    &rows,
+                    &model.now,
+                    Some(asked),
+                    &format!("seed {seed}, {step}"),
+                );
+                let (matched, checked) = asked.count(&model.now);
+                let wanted = [json!(matched), json!(checked), json!(checked), json!(true)];
+                let is_it = |count: &Value| {
+                    ["matched", "checked", "total", "done"].map(|name| count[name].clone())
+                        == wanted
+                };
+                page.tab.settle();
+                let is_of_view = |message: &Value| {
+                    message["ev"] == "view.count" && message["view"] == view["id"]
+                };
+                while page.tab.waiting.iter().any(is_of_view) {
+                    *last = page.tab.next_that("a count", is_of_view);
+                }
+                if !is_it(last) {
+                    let what = format!("seed {seed}, {step}: {asked:?} with {wanted:?}");
+                    *last = page.tab.count_that(view, &what, is_it);
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ many steps, many tabs
+
+/// Somebody holds the key for undo while a large file is counted. Each step alone would begin
+/// the chunks in work anew.
+#[test]
+fn a_burst_of_steps_starves_no_count() {
+    let server = server(Hooks::default());
+    // A chunk takes longer than the time between two steps.
+    let line = format!(
+        "{{\"n\":1,\"text\":\"{}\"}}\n",
+        "something to read ".repeat(200)
+    );
+    let chunks = 3 * pass_threads();
+    let content = line.repeat(chunks * (4 << 20) / line.len());
+    let mut page = Page::new(&server, "a.jsonl", content);
+    let mut other = page.beside(&server);
+    page.view(json!([]));
+    let view = other.filter("text matches /(some|any)thing .*read/ and n > 0");
+    let is_done = AtomicBool::new(false);
+    let steps = std::thread::scope(|scope| {
+        let stepping = scope.spawn(|| {
+            let mut steps = 0_u64;
+            while steps < 1_000 || !is_done.load(Ordering::Acquire) {
+                let op = match steps {
+                    0 => None,
+                    n if n % 2 == 1 => Some("change.undo"),
+                    _ => Some("change.redo"),
+                };
+                match op {
+                    None => drop(page.add(set("0", json!(["n"]), "0"))),
+                    Some(op) => page.step(op),
+                }
+                steps += 1;
+                page.tab.waiting.clear();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            steps
+        });
+        let stop = OverAtEnd(&is_done);
+        // While the steps go on. What is counted is not lost with a step.
+        let last = std::cell::Cell::new(0);
+        let begun = std::time::Instant::now();
+        other.tab.count_that(&view, "the whole count", |count| {
+            let checked = count["checked"].as_u64().expect("a number");
+            assert!(
+                begun.elapsed() < 3 * support::PATIENCE,
+                "it gets nowhere: {checked}"
+            );
+            assert!(checked >= last.replace(checked), "{count}");
+            count["checked"] == count["total"]
+        });
+        drop(stop);
+        stepping.join().expect("the steps")
+    });
+    let count = other.counted(&view);
+    assert_eq!(count["checked"], count["total"]);
+    // The last one is right, and names the last state.
+    let (rows, rev) = other.rows(&view);
+    assert_eq!(rev, steps);
+    let is_edited = rows[0]["state"] == "edited";
+    assert_eq!(is_edited, steps % 2 == 1, "{}", rows[0]);
+}
+
+/// 250 tabs have a view each, and 100 steps come in a row. Meanwhile views are closed and
+/// opened. Every view that is left comes to the last state, and the passes keep nothing.
+#[test]
+fn hostile_views() {
+    const TABS: usize = 250;
+    let server = server(Hooks::default());
+    let mut page = Page::new(&server, "a.jsonl", numbered_lines(2_000));
+    page.view(json!([]));
+    let mut tabs: Vec<(Page, Value)> = (0..TABS)
+        .map(|number| {
+            let mut other = page.beside(&server);
+            // Ten different filters.
+            let view = other.filter(&format!("n > {}", number % 10));
+            (other, view)
+        })
+        .collect();
+    for step in 0..100_usize {
+        let id = numbered_lines(step as u64 % 50).len().to_string();
+        page.add(set(&id, json!(["n"]), &(step % 7).to_string()));
+        let (other, view) = &mut tabs[(7 * step) % TABS];
+        // Its answer is not waited for: the next step comes meanwhile.
+        other.tab.send("view.close", json!({ "view": view["id"] }));
+        let filter = with_filter(&other.file, json!([]), &format!("n > {}", step % 10));
+        let id = other.tab.send("view.open", filter);
+        if step % 3 == 0 {
+            other.tab.send("cancel", json!({ "target": id }));
+        }
+        let id = other
+            .tab
+            .send("view.open", with_filter(&other.file, json!([]), "n > 3"));
+        *view = json!({ "open": id });
+    }
+    for (other, view) in &mut tabs {
+        if let Some(id) = view["open"].as_u64() {
+            *view = other.tab.answer(id)["view"].clone();
+        }
+        let (rows, rev) = other.rows(view);
+        assert_eq!((rows.len(), rev), (200, 100));
+        let last = other.tab.count_that(view, "the last count", |count| {
+            count["done"] == true && count["total"] == 2_000 && count["checked"] == 2_000
+        });
+        assert!(
+            last["matched"]
+                .as_u64()
+                .is_some_and(|matched| matched > 1_900),
+            "{last}"
+        );
+    }
+    drop(tabs);
+    wait_until("the end of the passes", || {
+        load(server.running()).passes == 0
+    });
+}
+
+/// Tabs change a file, look at it, open and close views and the file itself, all at once.
+/// Every request has its answer.
+#[test]
+fn nothing_hangs() {
+    for seed in 0..3 {
+        let server = server(Hooks::default());
+        let mut first = Page::new(&server, "a.jsonl", numbered_lines(300));
+        let path = server.write("a.jsonl", numbered_lines(300));
+        first.view(json!([]));
+        let mut tabs: Vec<Page> = (0..8).map(|_| first.beside(&server)).collect();
+        std::thread::scope(|scope| {
+            for (page, number) in tabs.iter_mut().zip(0..) {
+                let path = &path;
+                scope.spawn(move || {
+                    let mut chance = Chance(1_000 * seed + number);
+                    let mut views: Vec<Value> = Vec::new();
+                    for _ in 0..80 {
+                        anything(page, &mut views, &mut chance, path);
+                    }
+                    page.tab.settle();
+                });
+            }
+        });
+        drop(tabs);
+        // And nothing is left at work.
+        wait_until("the end of the passes", || {
+            load(server.running()).passes == 0
+        });
+    }
+}
+
+/// Sends some requests at once, and waits for all answers. They may be errors.
+fn anything(page: &mut Page, views: &mut Vec<Value>, chance: &mut Chance, path: &str) {
+    let mut sent = Vec::new();
+    let file = page.file["id"].clone();
+    for _ in 0..=chance.next(4) {
+        let view = views
+            .get(chance.next(views.len().max(1)))
+            .cloned()
+            .unwrap_or(json!({ "id": 0 }));
+        let id = numbered_lines(chance.next(300) as u64).len().to_string();
+        let change = match chance.next(4) {
+            0 => insert(Some(&id), "{\"n\":5}"),
+            1 => delete(&id),
+            2 => bulk(&view, json!({ "op": "set", "path": "n", "text": "7" })),
+            _ => set(&id, json!(["n"]), &chance.next(300).to_string()),
+        };
+        let of_file = json!({ "file": file });
+        let (op, fields) = match chance.next(24) {
+            0..=5 => ("change.add", json!({ "file": file, "change": change })),
+            6..=7 => ("change.undo", of_file),
+            8 => ("change.redo", of_file),
+            9 => ("change.discard", of_file),
+            10..=14 => {
+                let from = json!({ "fraction": chance.next(3) as f64 / 2.0 });
+                ("view.window", window(&view, from, 1, 200))
+            }
+            15..=18 => {
+                let text = format!("n > {}", chance.next(4));
+                ("view.open", with_filter(&page.file, json!([]), &text))
+            }
+            19..=20 => ("view.close", json!({ "view": view["id"] })),
+            21 => (
+                "cancel",
+                json!({ "target": sent.last().copied().unwrap_or(1) }),
+            ),
+            22 => (
+                "file.reload",
+                json!({ "file": file, "drop": chance.next(400) }),
+            ),
+            _ => ("file.open", json!({ "path": path })),
+        };
+        sent.push(page.tab.send(op, fields));
+    }
+    for id in sent {
+        let mut answer = page.tab.answer(id);
+        if answer["view"].is_object() {
+            views.push(answer["view"].clone());
+        }
+        while answer["end"] == "pending" {
+            answer = page.tab.late(id);
+        }
+    }
+    page.tab.waiting.clear();
 }

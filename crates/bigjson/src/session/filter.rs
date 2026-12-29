@@ -14,23 +14,25 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{self, Condition, Content, MetaField, Subject};
 use bigjson_core::container::{Chunk, Container, Direction, Walk};
 use bigjson_core::error::Error;
-use bigjson_core::limits::PROGRESS_EVENTS_PER_SECOND;
-use bigjson_core::overlay::changes::Step;
+use bigjson_core::limits::{CHANGE_TEXT_MAX_BYTES, PROGRESS_EVENTS_PER_SECOND};
+use bigjson_core::overlay::changes::{Action, Step};
 use bigjson_core::pass::{Answered, Candidate, Count, Filtered, RecordTest, Verdict};
 use bigjson_core::rows::{RowPlace, RowSearch};
+use bigjson_text::{Text, editing, filters};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
 use self::follow::{At, OnRoute, Reached, Seen, news_to};
 use super::chain::Chain;
+use super::message::bad_request;
 use super::tab::{Event, Tab};
 use crate::failure::Failure;
 use crate::files::conditions::{ChunkEnd, List, Placed, Room, Slot};
 use crate::files::indexes::Reader;
 use crate::files::pending::PendingNow;
-use crate::files::{Files, InUse, Moment, Track, View, is_walking, lock};
+use crate::files::{File, Files, InUse, Moment, Track, View, is_walking, lock, not_open};
 use crate::protocol::{
-    BulkAction, ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId,
+    BulkAction, BulkWhere, ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId,
 };
 use crate::server::work::Work;
 
@@ -77,6 +79,8 @@ pub(crate) struct CompiledFilter {
     name: String,
     condition: Placed,
     room: Room,
+    /// As the page has sent it, for the list of changes.
+    scope: BulkWhere,
 }
 
 impl CompiledFilter {
@@ -94,6 +98,7 @@ impl CompiledFilter {
     ) -> Result<Self, Failure> {
         // One that is in use is not compiled again, whatever blanks are around it.
         let name = chain.name();
+        let scope = chain.scope();
         // Before it is compiled: that is what takes the memory.
         let room = files.conditions().room(&name, &chain, list)?;
         let condition = match room.find() {
@@ -104,6 +109,7 @@ impl CompiledFilter {
             name,
             condition,
             room,
+            scope,
         })
     }
 }
@@ -203,6 +209,7 @@ pub(crate) struct Filter {
     /// These two name its pass, with the `rev`: see [`again`](Self::again).
     name: String,
     test: Arc<ByCondition>,
+    scope: BulkWhere,
     highlights: Vec<Highlight>,
     /// See [`View::unindexed`](crate::protocol::View::unindexed).
     unindexed: Vec<String>,
@@ -311,6 +318,7 @@ impl Filter {
             name,
             condition,
             room,
+            scope,
         } = filter;
         let highlights = condition
             .condition()
@@ -335,6 +343,7 @@ impl Filter {
         Ok(Self {
             name,
             test,
+            scope,
             highlights,
             unindexed,
             failures_before,
@@ -822,14 +831,57 @@ fn tell_failure(files: &Files, tab: &Tab, view: &View, filter: &Filter, seen: Se
 ///
 /// # Errors
 ///
-/// `counting`; `change_refused` for a view of all records or an action that cannot be read.
-#[allow(dead_code, reason = "package f1 calls it")]
+/// `counting`; `bad_request` for a view of all records; `change_refused` for an action that
+/// cannot be read; those of [`Filter::counted`].
 pub(super) fn bulk_step(
-    _view: &View,
-    _action: &BulkAction,
-    _cancel: &Cancel,
+    view: &View,
+    action: &BulkAction,
+    cancel: &Cancel,
 ) -> Result<Step, Failure> {
-    Err(Failure::not_yet())
+    let Some(filter) = &view.filter else {
+        // not a text: only a page with a fault asks for it
+        return Err(bad_request("no filter"));
+    };
+    let action = action_of(action)?;
+    let place = (&*view.file, &view.track);
+    let counting = || Failure::said(ErrorCode::Counting, editing::STILL_COUNTING.clone());
+    let files = view.file.files().ok_or_else(|| not_open("file"))?;
+    let (held, _) = filter
+        .counted(&files, place, cancel)?
+        .ok_or_else(counting)?;
+    // The file can have grown since the count was looked at.
+    let set = held.pass.freeze().ok_or_else(counting)?;
+    let label = serde_json::to_string(&filter.scope).map_err(|_| Error::Fault)?;
+    Ok(Step::Bulk {
+        at: File::place(&view.track),
+        set,
+        action,
+        label: label.into(),
+    })
+}
+
+fn action_of(action: &BulkAction) -> Result<Action, Failure> {
+    let path = |text: &str| {
+        let bytes = text.len() as u64;
+        if bytes > CHANGE_TEXT_MAX_BYTES {
+            let limit = CHANGE_TEXT_MAX_BYTES;
+            return Err(Error::TooLarge { bytes, limit }.into());
+        }
+        let refused = |text: Text| Failure::said(ErrorCode::ChangeRefused, text);
+        cond::field_path(text).map_err(|_| refused(filters::EXPECTED_FIELD_PATH.clone()))
+    };
+    Ok(match action {
+        BulkAction::Set { path: at, text } => Action::Set {
+            path: path(at)?,
+            text: text.clone(),
+        },
+        BulkAction::Remove { path: at } => Action::Remove { path: path(at)? },
+        BulkAction::Rename { path: at, to } => Action::Rename {
+            path: path(at)?,
+            to: to.clone(),
+        },
+        BulkAction::Delete {} => Action::Delete,
+    })
 }
 
 #[cfg(test)]

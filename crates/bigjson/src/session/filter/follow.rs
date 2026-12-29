@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
 use bigjson_core::pass::{Filtered, News};
 use tokio::sync::watch;
@@ -40,6 +41,9 @@ const GAP_MAX: Duration = Duration::from_secs(60);
 
 /// A window waits at most so long for the newest state.
 const WINDOW_WAIT_MAX: Duration = Duration::from_secs(2);
+
+/// How long somebody without a runtime waits before he looks at a pass again.
+const LOOK: Duration = Duration::from_millis(1);
 
 /// What a filter shows at one moment.
 pub(super) struct At {
@@ -455,6 +459,41 @@ impl Filter {
         let at = lock(&self.at);
         let at = at.as_ref().ok_or_else(|| not_open("list"))?;
         Ok((at.held.clone(), at.moment.clone()))
+    }
+
+    /// Its pass at the newest state, with the whole count. For whoever has seen to it that no
+    /// step can come. Blocks. `None`: the count is not done. One that was done before the last
+    /// step is waited for.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`, `cancelled`, and why the pass has ended early.
+    pub(super) fn counted(
+        &self,
+        files: &Files,
+        (file, track): (&File, &Arc<Track>),
+        cancel: &Cancel,
+    ) -> Result<Option<Shown>, Failure> {
+        self.catch_up(files, (file, track), true)?;
+        loop {
+            // Before the count: the news come behind it.
+            let is_quiet = lock(&self.at).as_ref().is_some_and(At::is_quiet);
+            let (held, moment) = self.now()?;
+            if let Some(error) = held.pass.failure() {
+                return Err(self.failure_of(track, error));
+            }
+            if held.pass.count().done {
+                return Ok(Some((held, moment)));
+            }
+            if !is_quiet {
+                return Ok(None);
+            }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled.into());
+            }
+            drop(held);
+            std::thread::sleep(LOOK);
+        }
     }
 
     /// The count at this moment.
