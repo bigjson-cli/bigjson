@@ -17,6 +17,7 @@ import {
 } from '../src/lines.ts';
 import type { Outline, ValuePath, ViewRecord } from '../src/protocol/index.ts';
 import { told } from '../src/text.ts';
+import * as records from '../src/texts/records.ts';
 import type { Opened } from '../src/windows.ts';
 import { connect } from './connect.ts';
 
@@ -232,14 +233,14 @@ describe('a large record', () => {
   it('an outline that was cut', () => {
     const lines = open(['{"a":1,"b":[2,3'], true);
     expect(kinds(lines)).toBe('open value open value value more');
-    expect(lines.at(-1)).toMatchObject({ key: '[]+', path: [], text: 'Zoom in to see all', action: 'zoom' });
+    expect(lines.at(-1)).toMatchObject({ key: '[]+', path: [], text: records.zoomToSeeAll, action: 'zoom' });
   });
 
   it('a text that is on its way', () => {
     const lines = linesOf(large, { texts: { '[]': { state: 'pending' } } });
     expect(lines).toMatchObject([
       { kind: 'open', key: '[]', isList: false, foldable: true },
-      { kind: 'waiting', depth: 1, text: 'reading…' },
+      { kind: 'waiting', depth: 1, text: records.reading },
     ]);
   });
 
@@ -263,7 +264,7 @@ it('a document that ends with an error', () => {
     id: '7',
     kind: 'syntax-error',
     text: '}} "x"',
-    reason: 'Syntax error at byte 1,234: unexpected character',
+    reason: 'Syntax error at byte 1,234: unexpected character', // literal: the separator is held here
     action: 'reopen',
   });
   expect(errorLine('7', error, false).action).toBeNull();

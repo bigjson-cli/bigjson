@@ -7,6 +7,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
+import * as records from '../src/texts/records.ts';
+import * as suggestions from '../src/texts/suggestions.ts';
 import { breachesOf, errorsOf } from './faults.ts';
 import { type Program, type StartOptions, startProgram } from './program.ts';
 
@@ -107,10 +110,10 @@ export async function zoomIntoOrders(page: Page): Promise<void> {
   // menu of the row leads into both. The click is on the number, which does nothing.
   await rows(page).filter({ hasText: '"orders"' }).locator('.num').click();
   await page
-    .getByRole('group', { name: 'Actions for this line' })
-    .getByRole('button', { name: 'More' })
+    .getByRole('group', { name: records.lineActions })
+    .getByRole('button', { name: common.more })
     .click();
-  await page.getByRole('menuitem', { name: 'Zoom in' }).click();
+  await page.getByRole('menuitem', { name: suggestions.zoomIn }).click();
   await expect(page.locator('#crumbs button')).toHaveCount(2);
   await expect(record(page, '1')).toBeVisible();
 }
