@@ -3,7 +3,6 @@
 import { type Editor, NOTHING_PENDING, type Pending } from './changes.ts';
 import type { RequestError } from './client.ts';
 import { FoldState, keyOf } from './folds.ts';
-import { formatCount } from './format.ts';
 import type {
   ContainerIndexes,
   ContainerPath,
@@ -21,6 +20,7 @@ import type {
   ViewCount,
 } from './protocol/index.ts';
 import type { Left, Shown } from './stages.ts';
+import * as records from './texts/records.ts';
 import type { Windows } from './windows.ts';
 
 export type LineKind =
@@ -543,9 +543,9 @@ export class TabFile implements FileTab {
     const known = this.#labels.get(keyOf(path));
     if (known) return known.text;
     const step = path.at(-1);
-    if (typeof step === 'number') return `record ${formatCount(step + 1)}`;
+    if (typeof step === 'number') return records.numbered(step + 1);
     // The first step is an id. It means nothing to the user.
-    return path.length > 1 && step !== undefined ? step : 'record';
+    return path.length > 1 && step !== undefined ? step : records.unnumbered;
   }
 
   // ------------------------------------------------------------------ facts

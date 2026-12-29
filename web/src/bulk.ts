@@ -4,10 +4,10 @@
 import { startDownload } from './changes.ts';
 import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
-import { $, h, icon } from './dom.ts';
+import { $, icon } from './dom.ts';
+import { h, openDialog, openPopover, say, sayAs } from './doors.ts';
 import type { Place } from './files.ts';
-import { formatCount, plural } from './format.ts';
-import { arrowKeys, closePopover, type Dialog, openDialog, openPopover, togglePopover } from './layers.ts';
+import { arrowKeys, closePopover, type Dialog, togglePopover } from './layers.ts';
 import { suggestedName } from './paths.ts';
 import type {
   ExportAnswer,
@@ -22,6 +22,13 @@ import { queryField } from './queryfield.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
 import { shownLabel, shownText } from './stagebar.ts';
 import { wayTo } from './stages.ts';
+import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
+import * as texts from './texts/export_dialog.ts';
+import * as filterBar from './texts/filter_bar.ts';
+import * as pending from './texts/pending.ts';
+import * as queries from './texts/queries.ts';
+import * as saving from './texts/saving.ts';
 
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
@@ -43,25 +50,22 @@ export const PREVIEW_AGAIN = 2_000;
 /** A longer query is not checked while it is typed (see `queryfield.ts`), so none waits for it. */
 const CHECKED_LENGTH = 20_000;
 
-const START = 'Start from the fields';
-const NO_START =
-  'These records have too many fields for this, or too long names. Write a query with those that you want.';
 /** So much of a query of the history is shown. */
 const SHOWN_QUERY = 300;
 /** The path of a field of the record itself: one name, quoted or not. */
 const RECORD_FIELD = /^\.?(?:"(?:[^"\\]|\\.)*"|[^."[\]]+)$/;
 
-const NOT_JSON = 'The value must be JSON: text needs double quotes';
-const WHOLE_NOTE = 'This query needs whole records and is slower';
-const COLUMNS_NOTE = 'The columns are the fields of the records. Start from the fields to choose them.';
-const SOME_FIELDS_NOTE = ' A field that only few records have can be missing.';
-const GUARD_NOTE = 'Texts that begin with = + - @ can run as formulas in a spreadsheet';
-
-const FORMATS: [ExportFormat, string][] = [
-  ['jsonl', 'JSONL, one record per line'],
-  ['json', 'JSON array'],
-  ['csv', 'CSV, a table with commas'],
-  ['tsv', 'TSV, a table with tabs'],
+const FORMATS: [ExportFormat, Text][] = [
+  ['jsonl', texts.jsonl],
+  ['json', texts.json],
+  ['csv', texts.csv],
+  ['tsv', texts.tsv],
+];
+/** What can be written for a value that is not there. */
+const MISSING: [string, Text][] = [
+  ['omit', texts.leaveOut],
+  ['null', texts.writeNull],
+  ['value', texts.writeValue],
 ];
 
 /**
@@ -80,39 +84,40 @@ function amountOf(place: Place): { records: number; broken: number | null; isWho
  * `null`: the user has stopped it. A download is written under a path that means
  * nothing to the user: a message that could name one is not shown.
  */
-function reasonOf({ code, message }: RequestError, isDownload: boolean): string | null {
+function reasonOf({ code, message }: RequestError, isDownload: boolean): Text | null {
   if (code === 'cancelled') return null;
   if (!isDownload) return message;
-  if (code === 'no_space') return 'There is not enough space for the download.';
+  if (code === 'no_space') return texts.noSpaceDownload;
   // Such as "8 downloads are waiting already", which says what to do.
   if (code === 'write_failed' && !/[\\/]/.test(message)) return message;
   const isAboutPath = ['write_failed', 'exists', 'outside_root', 'not_found', 'no_permission', 'read_only'];
-  return isAboutPath.includes(code) ? 'The download cannot be written.' : message;
+  return isAboutPath.includes(code) ? texts.notWritten : message;
 }
 
 function resultOf(answer: ExportAnswer): string {
-  const where = 'path' in answer ? ` to ${answer.path}` : '';
-  const leftOut = answer.skipped > 0 ? `, ${plural(answer.skipped, 'broken record')} left out` : '';
+  const where = 'path' in answer ? texts.exportedTo(answer.path) : '';
+  const leftOut = answer.skipped > 0 ? texts.exportedBroken(answer.skipped) : '';
   const { failed, firstFailed } = answer;
-  const first = firstFailed === undefined ? '' : `: the first is record ${formatCount(firstFailed)}`;
-  const unfinished = failed > 0 ? `, ${formatCount(failed)} not finished${first}` : '';
-  return `Exported ${plural(answer.records, 'record')}${where}${leftOut}${unfinished}`;
+  const first = firstFailed === undefined ? '' : texts.firstNotFinished(firstFailed);
+  const unfinished = failed > 0 ? `${texts.exportedNotFinished(failed)}${first}` : '';
+  return `${texts.exported(answer.records)}${where}${leftOut}${unfinished}`;
 }
 
-/** The line below a preview. */
-function previewSentence({ outputs, looked, skipped, failed, end }: ExportPreviewAnswer): string {
-  const leftOut =
-    (skipped > 0 ? ` · ${formatCount(skipped)} broken left out` : '') +
-    (failed > 0 ? ` · ${formatCount(failed)} not finished` : '');
+/** The line below a preview, in its parts. */
+function previewSentence({ outputs, looked, skipped, failed, end }: ExportPreviewAnswer): Text[] {
   const sentence =
     end === 'time'
-      ? `${plural(outputs, 'output')} so far, still looking for matching records`
+      ? texts.previewSoFar(outputs)
       : end === 'all'
-        ? `All ${plural(outputs, 'output')} of ${plural(looked, 'record')}`
+        ? texts.previewAll(looked, outputs)
         : outputs === 0
-          ? `None of the first ${plural(looked, 'record')} gives an output`
-          : `The first ${plural(outputs, 'output')} of ${plural(looked, 'record')}`;
-  return sentence + leftOut;
+          ? texts.previewNone(looked)
+          : texts.previewFirst(looked, outputs);
+  return [
+    sentence,
+    ...(skipped > 0 ? [texts.previewBroken(skipped)] : []),
+    ...(failed > 0 ? [texts.previewNotFinished(failed)] : []),
+  ];
 }
 
 /** The text of `Write this value` as JSON; `null` when it is none. */
@@ -154,7 +159,11 @@ async function openQueries(
       row = h(
         'div.item-row',
         {},
-        h('button.item', { type: 'button', onclick: use }, h('span.text.mono', {}, cut(text, SHOWN_QUERY))),
+        h(
+          'button.item',
+          { type: 'button', onclick: use },
+          h('span.text.mono', {}, data(cut(text, SHOWN_QUERY))),
+        ),
         h('button.icon-btn.star', { type: 'button', onclick: () => void star(text) }, icon('star')),
       );
       rows.set(text, row);
@@ -162,8 +171,8 @@ async function openQueries(
     const button = row.querySelector('.star') as HTMLElement;
     button.classList.toggle('on', starred);
     button.setAttribute('aria-pressed', String(starred));
-    button.setAttribute('aria-label', starred ? 'Remove star' : 'Star');
-    button.title = starred ? 'Remove star' : 'Keep at the top';
+    sayAs(button, 'aria-label', starred ? filterBar.removeStar : filterBar.star);
+    sayAs(button, 'title', starred ? filterBar.removeStar : filterBar.keepAtTop);
     return row;
   }
 
@@ -174,12 +183,12 @@ async function openQueries(
     // A sort keeps the order inside each half: newest first.
     const sorted = [...next].sort((a, b) => Number(b.starred) - Number(a.starred));
     const parts: HTMLElement[] = sorted.map(rowOf);
-    if (next.length === 0) parts.push(h('div.empty-note', {}, 'Queries you use appear here.'));
+    if (next.length === 0) parts.push(h('div.empty-note', {}, texts.queriesEmpty));
     if (next.some(({ starred }) => !starred)) {
       const clear = () => void change(() => session.clearQueries());
       parts.push(
         h('hr'),
-        h('button.item', { type: 'button', onclick: clear }, h('span.text', {}, 'Clear history')),
+        h('button.item', { type: 'button', onclick: clear }, h('span.text', {}, filterBar.clearHistory)),
       );
     }
     list.replaceChildren(...parts);
@@ -198,8 +207,11 @@ async function openQueries(
 
   fill(entries);
   arrowKeys(list, 'button.item');
-  openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: 'Recent queries' });
+  openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: texts.recentQueries });
 }
+
+// not a text: the sign between two stages
+const SEPARATOR = ' › ';
 
 /** So much of the label of a stage, and of the filter of the bar, stands at the top, as in the chain. */
 const LABEL_SHOWN = 200;
@@ -212,15 +224,20 @@ export function viewLines(place: Place): (HTMLElement | null)[] {
   const filter = place.filter?.text ?? '';
   /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
   const way = [
-    'All records',
-    ...wayTo(place.stages, place.stage).map((one) => shownLabel(place.stages, one, LABEL_SHOWN)),
-  ].flatMap((label, at) => [...(at > 0 ? [' › '] : []), h('bdi', {}, label)]);
+    filterBar.allRecords,
+    ...wayTo(place.stages, place.stage).map((one) => data(shownLabel(place.stages, one, LABEL_SHOWN))),
+  ].flatMap((label, at) => [...(at > 0 ? [data(SEPARATOR)] : []), h('bdi', {}, label)]);
   return [
-    place.stage !== null ? h('p.where-line.stage-line', {}, 'In ', h('strong', {}, ...way)) : null,
+    place.stage !== null ? h('p.where-line.stage-line', {}, texts.inStage, h('strong', {}, ...way)) : null,
     filter
-      ? h('p.where-line', {}, 'Where ', h('code', {}, h('bdi', {}, shownText(filter, LABEL_SHOWN))))
+      ? h(
+          'p.where-line',
+          {},
+          texts.whereFilter,
+          h('code', {}, h('bdi', {}, data(shownText(filter, LABEL_SHOWN)))),
+        )
       : null,
-    place.filter === null ? h('p.where-line', {}, 'All records') : null,
+    place.filter === null ? h('p.where-line', {}, filterBar.allRecords) : null,
   ];
 }
 
@@ -250,29 +267,27 @@ function openExport(session: Session, place: Place): void {
   const { windows } = place;
   const isFiltered = place.filter !== null;
   const path = h('input.text-input.mono.write-to', {
-    value: suggestedPath(place.file.info, 'jsonl', isFiltered),
+    value: data(suggestedPath(place.file.info, 'jsonl', isFiltered)),
     ...{ autocomplete: 'off', spellcheck: false },
   });
   const format = h(
     'select.text-input.format',
     {},
-    ...FORMATS.map(([value, label]) => h('option', { value }, label)),
+    ...FORMATS.map(([value, label]) => h('option', { value: data(value) }, label)),
   );
   const missing = h(
     'select.text-input.missing',
     {},
-    h('option', { value: 'omit' }, 'Leave them out'),
-    h('option', { value: 'null' }, 'Write null'),
-    h('option', { value: 'value' }, 'Write this value'),
+    ...MISSING.map(([value, label]) => h('option', { value: data(value) }, label)),
   );
   const value = h('input.text-input.mono.missing-value', {
-    ...{ autocomplete: 'off', spellcheck: false, hidden: true, 'aria-label': 'Value to write' },
+    ...{ autocomplete: 'off', spellcheck: false, hidden: true, 'aria-label': texts.valueToWrite },
   });
-  const notJson = h('p.form-note.bad.not-json', { hidden: true }, NOT_JSON);
+  const notJson = h('p.form-note.bad.not-json', { hidden: true }, texts.notJson);
   const asTheyAre = h('input.as-they-are', { type: 'checkbox' });
   const forExcel = h('input.excel', { type: 'checkbox' });
   const notes = h('div.export-notes');
-  const preview = h('pre.preview', { role: 'region', tabIndex: 0, 'aria-label': 'Preview' });
+  const preview = h('pre.preview', { role: 'region', tabIndex: 0, 'aria-label': texts.preview });
   const below = h('p.form-note.preview-status', { role: 'status' });
   const amount = h('p.affected');
   const broken = h('p.form-note', { hidden: true });
@@ -296,7 +311,7 @@ function openExport(session: Session, place: Place): void {
    * The refusal that stands under the field: the format and the text that it is about, and
    * whether a preview brought it. The field drops it when one of the two changes.
    */
-  let refusal: { about: string; message: string; span?: TextRange; isOfPreview: boolean } | null = null;
+  let refusal: { about: string; message: Text; span?: TextRange; isOfPreview: boolean } | null = null;
 
   /** The questions of the field about its query, counted. */
   let questions = 0;
@@ -325,10 +340,14 @@ function openExport(session: Session, place: Place): void {
   /** As the draft of the container has it. */
   let drafted = query.text;
   const area = query.el.querySelector('textarea') as HTMLTextAreaElement;
-  const start = h('button.btn', { type: 'button', onclick: () => void startFromFields() }, START);
+  const start = h(
+    'button.btn',
+    { type: 'button', onclick: () => void startFromFields() },
+    queries.startFromFields,
+  );
   const clock = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': 'Recent queries', title: 'Recent queries' },
+    { type: 'button', 'aria-label': texts.recentQueries, title: texts.recentQueries },
     icon('clock'),
   );
   query.el.querySelector('.query-head')?.append(h('span.grow'), start, clock);
@@ -371,7 +390,7 @@ function openExport(session: Session, place: Place): void {
     if (refusal && refusal.about !== aboutField()) refusal = null;
   }
 
-  function refuse(message: string, span?: TextRange, isOfPreview = false): void {
+  function refuse(message: Text, span?: TextRange, isOfPreview = false): void {
     query.refuse(message, span);
     refusal = { about: aboutField(), message, ...(span && { span }), isOfPreview };
   }
@@ -470,13 +489,14 @@ function openExport(session: Session, place: Place): void {
         refusal = null;
         renewField();
       }
-      preview.textContent = answer.text;
-      below.textContent = previewSentence(answer);
+      say(preview, data(answer.text));
+      below.replaceChildren(...previewSentence(answer));
       dim();
       countMoved();
     } catch (error) {
       if (isClosed) return;
-      const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
+      const refused =
+        error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
       if (refused.code === 'cancelled' || refused.code === 'not_open') return;
       // A refusal of what is not chosen any more says nothing about what is.
       const now = settings();
@@ -484,7 +504,7 @@ function openExport(session: Session, place: Place): void {
       if (isTable() && !hasQuery() && place.profile !== profile) return;
       isFailed = true;
       if (refused.code === 'query') refuse(refused.message, refused.span, true);
-      below.textContent = refused.code === 'query' ? '' : refused.message;
+      say(below, refused.code === 'query' ? '' : refused.message);
       dim();
     }
   }
@@ -503,29 +523,27 @@ function openExport(session: Session, place: Place): void {
     switches.hidden = !table;
     value.hidden = missing.value !== 'value';
     notJson.hidden = !showsMissing() || missing.value !== 'value' || !value.value || Boolean(settings());
-    const texts = [];
-    if (hasQuery() && query.answer?.whole) texts.push(WHOLE_NOTE);
+    const lines: Text[][] = [];
+    if (hasQuery() && query.answer?.whole) lines.push([texts.wholeNote]);
     if (table && !hasQuery()) {
-      texts.push(COLUMNS_NOTE + (place.profile && !place.profile.whole ? SOME_FIELDS_NOTE : ''));
+      const isPartly = place.profile && !place.profile.whole;
+      lines.push([texts.columnsNote, ...(isPartly ? [texts.someFieldsNote] : [])]);
     }
-    notes.replaceChildren(...texts.map((text) => h('p.form-note', {}, text)));
+    notes.replaceChildren(...lines.map((parts) => h('p.form-note', {}, ...parts)));
   }
 
   function showAmount(): void {
     const known = amountOf(place);
     if (!known) return;
     const { records, isWhole } = known;
-    const what = hasQuery() ? `${records === 1 ? 'goes' : 'go'} into the query` : 'to export';
-    amount.textContent = `${plural(records, 'record')} ${what}${isWhole ? '' : ' so far'}`;
+    const what = hasQuery() ? texts.goesIntoQuery(records) : texts.toExport(records);
+    amount.replaceChildren(what, ...(isWhole ? [] : [texts.soFar]));
     const counts = format.value !== 'jsonl' || hasQuery();
     const isLeftOut = counts && (!isWhole || known.broken !== 0);
     broken.hidden = !isLeftOut;
-    const verb = known.broken === 1 ? 'record is' : 'records are';
     const text =
-      isWhole && known.broken !== null
-        ? `${formatCount(known.broken)} broken ${verb} left out`
-        : 'Broken records are left out';
-    broken.textContent = isLeftOut ? text : '';
+      isWhole && known.broken !== null ? texts.brokenLeftOut(known.broken) : texts.brokenAreLeftOut;
+    say(broken, isLeftOut ? text : '');
   }
 
   function queryChanged(): void {
@@ -580,45 +598,39 @@ function openExport(session: Session, place: Place): void {
     showState();
     // The field may be off by now, or the question what to replace is open.
     if (running || question || isTyped) return;
-    const made = answer?.completions.find(({ label }) => label === START);
+    const made = answer?.completions.find(({ label }) => label === queries.startFromFields);
     if (made) query.put(made.insert);
     else {
-      if (answer) refuse(NO_START);
+      if (answer) refuse(texts.noStart);
       query.focus();
     }
   }
 
   // -------------------------------------------------------------- the dialog
 
-  const field = (label: string, control: HTMLElement) => h('label', {}, h('span', {}, label), control);
-  const missingRow = h(
-    'div.export-row.missing-row',
-    {},
-    field('Values that are not there', missing),
-    value,
-    notJson,
-  );
-  const check = (box: HTMLInputElement, label: string) => h('label.export-switch', {}, box, label);
+  const field = (label: Text, control: HTMLElement) => h('label', {}, h('span', {}, label), control);
+  const missingRow = h('div.export-row.missing-row', {}, field(texts.missing, missing), value, notJson);
+  const check = (box: HTMLInputElement, label: Text) => h('label.export-switch', {}, box, label);
   const switches = h(
     'div.switches',
     {},
-    h('div.export-checks', {}, check(asTheyAre, 'Write texts as they are'), check(forExcel, 'For Excel')),
-    h('p.form-note', {}, GUARD_NOTE),
+    h('div.export-checks', {}, check(asTheyAre, texts.asTheyAre), check(forExcel, texts.forExcel)),
+    h('p.form-note', {}, texts.guardNote),
   );
   const body = h(
     'div.form',
     {},
     ...viewLines(place),
     query.el,
-    h('div.export-row', {}, field('Format', format)),
+    h('div.export-row', {}, field(texts.formatLabel, format)),
     ...[missingRow, switches, notes],
-    h('div.export-preview', {}, h('p.form-note', {}, 'Preview'), preview, below),
+    h('div.export-preview', {}, h('p.form-note', {}, texts.preview), preview, below),
     ...[amount, broken],
-    session.readOnly ? null : field('Write to', path),
+    session.readOnly ? null : field(texts.writeTo, path),
     ...[state, problem],
   );
   const download = {
-    label: 'Download',
+    label: common.download,
     primary: session.readOnly,
     run: () => {
       void write(null);
@@ -626,7 +638,7 @@ function openExport(session: Session, place: Place): void {
     },
   };
   const toPath = {
-    label: 'Export',
+    label: texts.doExport,
     primary: true,
     run: () => {
       void write(path.value.trim());
@@ -634,10 +646,10 @@ function openExport(session: Session, place: Place): void {
     },
   };
   const dialog: Dialog = openDialog({
-    title: isFiltered ? 'Export matching records' : 'Export records',
+    title: isFiltered ? texts.titleMatching : texts.title,
     cls: 'wide',
     body,
-    actions: [{ label: 'Cancel', run: cancel }, download, ...(session.readOnly ? [] : [toPath])],
+    actions: [{ label: common.cancel, run: cancel }, download, ...(session.readOnly ? [] : [toPath])],
     onClose: () => {
       isClosed = true;
       for (const stop of stops) stop();
@@ -666,7 +678,7 @@ function openExport(session: Session, place: Place): void {
   function showState(): void {
     const isRunning = running !== null;
     const isStopping = running?.signal.aborted ?? false;
-    state.textContent = isStopping ? 'Stopping…' : isRunning ? 'Exporting…' : '';
+    say(state, isStopping ? texts.stopping : isRunning ? texts.exporting : '');
     if (cancelButton) cancelButton.disabled = isStopping;
     for (const control of [path, format, missing, value, asTheyAre, forExcel]) control.disabled = isRunning;
     query.setDisabled(isRunning);
@@ -677,8 +689,8 @@ function openExport(session: Session, place: Place): void {
     if (exportButton) exportButton.disabled = isRunning || isBlocked() || path.value.trim() === '';
   }
 
-  function tell(message: string | null): void {
-    problem.textContent = message ?? '';
+  function tell(message: Text | null): void {
+    say(problem, message ?? '');
     problem.hidden = message === null;
   }
 
@@ -716,7 +728,7 @@ function openExport(session: Session, place: Place): void {
         startDownload(answer.download);
       }
       // A message in a dialog would go with it.
-      session.tell(resultOf(answer) + (isStopped ? ' before it was stopped' : ''));
+      session.tell(resultOf(answer) + (isStopped ? texts.beforeStopped : ''));
     } catch (error) {
       running = null;
       if (run.signal.aborted) {
@@ -725,7 +737,8 @@ function openExport(session: Session, place: Place): void {
       }
       showState();
       refresh();
-      const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
+      const refused =
+        error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
       // A browser takes the focus from what is turned off, so it is given back.
       if (!dialog.el.contains(document.activeElement)) {
         if (refused.code === 'query') query.focus();
@@ -741,13 +754,16 @@ function openExport(session: Session, place: Place): void {
     const name = nameOf(to);
     // The server never replaces it either. So nobody is asked.
     if (session.files.some(({ info }) => info.path === to)) {
-      tell(`${name} is open here. Choose another name.`);
+      tell(saving.targetIsOpen(name));
       return;
     }
     question = openDialog({
-      title: 'Replace the file',
-      body: h('p', {}, `${name} exists. Replace it?`),
-      actions: [{ label: 'Cancel' }, { label: 'Replace', primary: true, run: () => void write(to, true) }],
+      title: texts.replaceTitle,
+      body: h('p', {}, texts.exists(name)),
+      actions: [
+        { label: common.cancel },
+        { label: pending.replace, primary: true, run: () => void write(to, true) },
+      ],
       onClose: () => {
         question = null;
       },
@@ -774,6 +790,7 @@ function openExport(session: Session, place: Place): void {
   // `Ctrl Enter`, or `⌘ Enter`, presses the button of the dialog that writes.
   dialog.el.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
+    // not a text: a selector of elements
     if ((event.target as Element).closest('.popover, .dialog') !== dialog.el) return;
     event.preventDefault();
     const main = session.readOnly ? downloadButton : exportButton;

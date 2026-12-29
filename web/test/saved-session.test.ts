@@ -8,6 +8,8 @@ import type { FileTab, TabPlace } from '../src/files.ts';
 import type { ContainerPath, SessionStage, SessionView, ViewSpec } from '../src/protocol/index.ts';
 import { placesFor, viewOf } from '../src/savestate.ts';
 import { Session } from '../src/session.ts';
+import * as records from '../src/texts/records.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { noteChains } from './chains.ts';
 import { settle } from './connect.ts';
@@ -203,7 +205,7 @@ describe.each([
     const { session } = await show({ sessions: [{ ...WORK, view, state: 'open' }] });
     await until(() => Boolean(session.place?.windows), 'the view');
     expect(session.place?.path).toEqual([...listA, 3]);
-    expect(session.notice).toBe('This part of the file is gone.');
+    expect(session.notice).toBe(records.partGone);
   });
 
   it('a filter that does not compile becomes a draft', async () => {
@@ -230,7 +232,7 @@ describe.each([
     await shown.session.openSession(await shown.idOf('work'));
     await until(() => tab.session.place?.filter?.text === 'n >= 100', 'the place');
     expect(told).toHaveBeenCalledOnce();
-    expect(tab.notices).toEqual(['Session work was opened in another tab']);
+    expect(tab.notices).toEqual([statusBar.sessionElsewhere('work')]);
     expect(shown.notices).toEqual([]);
     expect(tab.session.saved?.name).toBe('work');
     expect([active(tab.session), tab.session.place?.path]).toEqual([DOCUMENT, listA]);
@@ -272,7 +274,7 @@ describe.each([
     await until(() => session.saved?.name === 'empty', 'the other session');
     await until(() => Boolean(session.place?.windows), 'the view');
     expect(active(session)).toBe(OTHER);
-    expect(notices).toEqual(['Session empty was opened in another tab']);
+    expect(notices).toEqual([statusBar.sessionElsewhere('empty')]);
   });
 
   it('nothing is opened twice', async () => {
@@ -308,7 +310,7 @@ describe.each([
     expect([session.place, tab.session.place]).toEqual([place, elsewhere]);
     expect(session.place?.filter?.text).toBe('n >= 10');
     expect(backend.count('view.open') + tab.backend.count('view.open')).toBe(0);
-    expect(tab.notices).toEqual(['Session mine was opened in another tab']);
+    expect(tab.notices).toEqual([statusBar.sessionElsewhere('mine')]);
 
     await session.createSession('blank', 'none');
     expect([paths(session), session.saved?.name]).toEqual([[], 'blank']);
@@ -1040,7 +1042,7 @@ describe.each([
     notices.length = 0;
     await tab.session.openSession(await shown.idOf('later'));
     await until(() => session.saved?.name === 'later', 'the switch of the other tab');
-    expect(notices).toEqual(['Session later was opened in another tab']);
+    expect(notices).toEqual([statusBar.sessionElsewhere('later')]);
     await until(() => active(session) === OTHER, 'the file of the other session');
     await session.close(session.active as FileTab);
     expect(active(session)).toBe(NUMBERS);

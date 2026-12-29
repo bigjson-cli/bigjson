@@ -5,6 +5,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { TabPlace } from '../src/files.ts';
 import type { StageChange } from '../src/protocol/index.ts';
+import * as stageTexts from '../src/texts/stages.ts';
 import { failure } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
@@ -72,7 +73,7 @@ async function show(made: StageChange[] = TREE) {
   return { ...page, place, change, tree, rows, labels, row, focused, items, item, dialog, key };
 }
 
-const ALL = ['All records', 'errors', 'service == "pay"', 'n > 10', 'the rest', 'service == "auth"'];
+const ALL = ['All records', 'errors', 'service == "pay"', 'n > 10', stageTexts.theRest, 'service == "auth"'];
 
 describe('the tree', () => {
   it('is not there without a stage', async () => {
@@ -168,7 +169,7 @@ describe('by keyboard', () => {
     await key('End');
     expect(focused()).toBe('service == "auth"');
     await key('ArrowUp');
-    expect(focused()).toBe('the rest');
+    expect(focused()).toBe(stageTexts.theRest);
     await key('Home');
     expect(focused()).toBe('All records');
     await key('ArrowUp');
@@ -296,7 +297,7 @@ describe('by pointer', () => {
     row('service == "auth"').querySelector('button')?.click();
     item('The rest').click();
     await settle();
-    expect(labels()).toEqual([...ALL, 'the rest']);
+    expect(labels()).toEqual([...ALL, stageTexts.theRest]);
     expect(place.stage).toBe(6);
   });
 });
@@ -382,7 +383,7 @@ describe('deleting', () => {
     const { row, key, dialog, focused } = await show();
     row('n > 10').focus();
     await key('Delete');
-    expect(focused()).toBe('the rest of n > 10');
+    expect(focused()).toBe(stageTexts.restOf('n > 10'));
     row('service == "pay"').focus();
     await key('Delete');
     button('Delete', dialog() as Element).click();
@@ -532,7 +533,7 @@ describe('a key that is held, and two presses', () => {
     const notices: (string | null)[] = [];
     session.on('notice', () => notices.push(session.notice));
     backend.reply = ({ op }) => (op === 'stages.change' ? 'hold' : undefined);
-    row('the rest').focus();
+    row(stageTexts.theRest).focus();
     await key('Delete');
     await key('Delete');
     expect(backend.count('stages.change')).toBe(1);
@@ -549,9 +550,9 @@ describe('a key that is held, and two presses', () => {
     await key('Delete');
     button('Delete', dialog() as Element).click();
     await settle();
-    row('the rest').focus();
+    row(stageTexts.theRest).focus();
     for (const name of ['Delete', 'F2', 'e', 'Enter']) await key(name);
-    row('the rest').querySelector('button')?.click();
+    row(stageTexts.theRest).querySelector('button')?.click();
     item('The rest').click();
     await settle();
     expect(backend.count('stages.change')).toBe(1);
@@ -563,7 +564,7 @@ describe('a key that is held, and two presses', () => {
     const notices: (string | null)[] = [];
     session.on('notice', () => notices.push(session.notice));
     backend.reply = ({ op }) => (op === 'stages.change' ? failure('stage_refused', 'Not now.') : undefined);
-    row('the rest').focus();
+    row(stageTexts.theRest).focus();
     await key('Delete');
     expect([notices, place.stages.length]).toEqual([['Not now.'], 5]);
     backend.reply = () => undefined;
@@ -671,7 +672,7 @@ describe('what else is guarded', () => {
     const { row, change } = await show();
     row('n > 10').querySelector('button')?.focus();
     await change({ kind: 'delete', stage: 3 });
-    expect(document.activeElement).toBe(row('the rest of n > 10').querySelector('button'));
+    expect(document.activeElement).toBe(row(stageTexts.restOf('n > 10')).querySelector('button'));
   });
 
   it('a window that narrows does not leave the focus in the closed sidebar', async () => {
@@ -754,7 +755,7 @@ describe('a label that can be seen and read', () => {
     await session.stages.show(4);
     await settle();
     const chain = [...$('stage-chain').querySelectorAll('.label')].map(({ textContent }) => textContent);
-    expect(chain.slice(1)).toEqual(['level == "error"', 'service == "pay"', 'the rest of n > 10']);
+    expect(chain.slice(1)).toEqual(['level == "error"', 'service == "pay"', stageTexts.restOf('n > 10')]);
     row('level == "error"').focus();
     await key('Delete');
     expect(dialog()?.querySelector('h2')?.textContent).toBe('Delete level == "error"?');

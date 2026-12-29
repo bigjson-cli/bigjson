@@ -3,19 +3,26 @@
 import { mendOnce } from './banner.ts';
 import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
-import { $, h, icon } from './dom.ts';
+import { $, icon } from './dom.ts';
+import { type Dialog, h, openDialog, openMenu, type StrictItem, say, sayAs } from './doors.ts';
 import type { FileTab, Place } from './files.ts';
 import { applyFilter, insertPath } from './filterbar.ts';
-import { formatBytes, formatCount, formatNumber, formatPercent, formatShare, plural } from './format.ts';
+import { formatCount, formatNumber, formatPercent, formatShare } from './format.ts';
 import { buildingText, indexEntry } from './indexpanel.ts';
-import { arrowKeys, type Dialog, type MenuItem, openDialog, openMenu } from './layers.ts';
+import { arrowKeys } from './layers.ts';
 import { pickFile } from './openfiles.ts';
 import type { Field, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
 import { askToDrop, dropChanges, reloadFile } from './saveas.ts';
 import type { Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
 import { shareWriter, totalOf } from './suggestbar.ts';
+import { data, type Text, told } from './text.ts';
+import * as common from './texts/common.ts';
+import * as filters from './texts/filters.ts';
 import { hasChanges } from './texts/pending.ts';
+import * as texts from './texts/sidebar.ts';
+import * as statusBar from './texts/status_bar.ts';
+import * as suggested from './texts/suggestions.ts';
 
 const CARD_DELAY = 350; // ms of rest on a field before its card opens
 const CARD_DELAY_AGAIN = 80; // the same, when a card is open already
@@ -28,19 +35,19 @@ const SHOWN = 200;
 /** With more open files than this, they can be found by name. */
 const FILES_WITHOUT_SEARCH = 20;
 
-const BADGES: Record<ValueType, string> = {
-  string: 'str',
-  number: 'num',
-  integer: 'int',
-  boolean: 'bool',
-  array: 'arr',
-  object: 'obj',
-  null: 'null',
+const BADGES: Record<ValueType, Text> = {
+  string: filters.typeStr,
+  number: filters.typeNum,
+  integer: filters.typeInt,
+  boolean: filters.typeBool,
+  array: filters.typeArr,
+  object: filters.typeObj,
+  null: filters.typeNull,
 };
 
 /** Billions are written short: the full number does not fit the sidebar. */
-const shortCount = (count: number): string =>
-  count >= 1e9 ? `${+(count / 1e9).toFixed(1)} billion` : formatCount(count);
+const shortCount = (count: number): Text =>
+  count >= 1e9 ? texts.billion(+(count / 1e9).toFixed(1)) : data(formatCount(count));
 
 export type SidebarActions = { openIndexes(): void };
 
@@ -62,24 +69,21 @@ interface FileRow {
   close: HTMLButtonElement;
 }
 
-/** `2 files`, `1 file`: the plural of `index` has its own form. */
-const indexesOf = (count: number): string => plural(count, 'index', 'indexes');
-
 /**
  * What the question says about the indexes on fields that go with the files. Only
  * files that are in a session have any.
  */
-function indexSentence(files: readonly FileTab[], indexed: readonly FileTab[]): string {
-  const size = formatBytes(indexed.reduce((sum, { info }) => sum + (info.indexes ?? 0), 0));
-  if (files.length === 1) return `Its indexes (${size}) are deleted.`;
-  return `The indexes of ${formatCount(indexed.length)} of them (${size}) are deleted.`;
+function indexSentence(files: readonly FileTab[], indexed: readonly FileTab[]): Text {
+  const size = indexed.reduce((sum, { info }) => sum + (info.indexes ?? 0), 0);
+  if (files.length === 1) return texts.indexesOfFile(size);
+  return texts.indexesOfSome(indexed.length, size);
 }
 
 /** What is lost with the files besides pending changes, and how that is asked. */
 interface Question {
-  title: string;
+  title: Text;
   texts: HTMLElement[];
-  label: string;
+  label: Text;
   /** Once the dialog is there. */
   opened?(dialog: Dialog): void;
 }
@@ -94,11 +98,11 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
     ask(lost, open, yes) {
       const question = questionOf(session, open);
       if (!question) return askToDrop(lost, yes);
-      const { title, texts, label, opened } = question;
+      const { title, texts: lines, label, opened } = question;
       const dialog = openDialog({
         title,
-        body: h('div.form', {}, ...(lost?.texts ?? []), ...texts),
-        actions: [{ label: 'Cancel' }, { label, primary: true, run: yes }],
+        body: h('div.form', {}, ...(lost?.texts ?? []), ...lines),
+        actions: [{ label: common.cancel }, { label, primary: true, run: yes }],
       });
       opened?.(dialog);
       return dialog;
@@ -122,80 +126,74 @@ function questionOf(session: Session, files: readonly FileTab[]): Question | nul
   const piped = files.filter(({ info }) => info.input !== undefined);
   const indexed = session.saved ? files.filter(({ info }) => info.indexes !== undefined) : [];
   if (piped.length === 0 && indexed.length === 0) return null;
-  const ask = (title: string, texts: HTMLElement[], label: string): Question => ({ title, texts, label });
-  const say = (text: string) => h('p', {}, text);
+  const ask = (title: Text, lines: HTMLElement[], label: Text): Question => ({ title, texts: lines, label });
+  const paragraph = (text: Text) => h('p', {}, text);
   const only = files.length === 1 ? files[0] : undefined;
 
   if (piped.length === 0) {
-    const first = say('');
-    const after =
-      only && isCopy(only.info)
-        ? 'The copy is deleted too. The file that you dropped stays as it is.'
-        : 'The file stays as it is.';
-    const write = (what: string) => {
-      first.textContent = `${what} (${formatBytes(only?.info.indexes ?? 0)}) ${what.endsWith('indexes') ? 'are' : 'is'} deleted. ${after}`;
-    };
+    const first = h('p');
+    const after = only && isCopy(only.info) ? texts.copyDeletedToo : texts.fileStays;
+    // Read each time it is written: the size can grow before the server has told the number.
+    const size = () => only?.info.indexes ?? 0;
     if (!only) {
       return ask(
-        `Take ${plural(files.length, 'file')} out of the session?`,
-        [say(`${indexSentence(files, indexed)} The files stay as they are.`)],
-        'Take out',
+        texts.takeOutFiles(files.length),
+        [paragraph(texts.filesStay(indexSentence(files, indexed)))],
+        texts.takeOut,
       );
     }
-    write('Its indexes');
+    say(first, texts.indexesAndAfter(after, size()));
     const opened = (dialog: Dialog) => {
       // The list of files has their size only. Of a list of lines, the server tells the number.
       if (only.info.kind !== 'jsonl') return;
       session.client.request('index.list', { file: only.info.id, container: [] }).then(
         ({ fields }) => {
           if (!dialog.el.isConnected || fields.length === 0) return;
-          write(fields.length === 1 ? 'Its index' : `Its ${indexesOf(fields.length)}`);
+          const one = fields.length === 1;
+          say(
+            first,
+            one
+              ? texts.indexAndAfter(after, size())
+              : texts.countIndexesAndAfter(after, fields.length, size()),
+          );
         },
         () => {},
       );
     };
-    return { ...ask(`Take ${only.info.name} out of the session?`, [first], 'Take out'), opened };
+    return { ...ask(texts.takeOutFile(only.info.name), [first], texts.takeOut), opened };
   }
 
   const stops = piped.some(({ info }) => info.input === 'arriving');
   const others = files.length - piped.length;
-  const sentences = indexed.length > 0 ? [say(indexSentence(files, indexed))] : [];
-  const stay =
-    others === 1
-      ? 'The other file stays on the disk as it is.'
-      : 'The other files stay on the disk as they are.';
+  const sentences = indexed.length > 0 ? [paragraph(indexSentence(files, indexed))] : [];
+  const stay = others === 1 ? texts.otherStays : texts.othersStay;
   if (piped.length === 1) {
     const { name } = (piped[0] as FileTab).info;
-    const stopped = stops ? 'bigjson stops reading standard input. ' : '';
     return ask(
-      others === 0 ? `Close ${name}?` : `Close ${name} and ${plural(others, 'other file')}?`,
+      others === 0 ? texts.closeFile(name) : texts.closeFileAndOthers(others, name),
       [
-        say(`${stopped}The copy of ${name} is deleted. What was piped in cannot be opened again.`),
-        ...(others === 0 ? [] : [say(stay)]),
+        paragraph(stops ? texts.stopsAndCopyGone(name) : texts.copyGone(name)),
+        ...(others === 0 ? [] : [paragraph(stay)]),
         ...sentences,
       ],
-      'Close and delete',
+      texts.closeAndDelete,
     );
   }
-  const piped_ = `Close ${formatCount(piped.length)} files that were piped in`;
+  const count = piped.length;
   return ask(
-    others === 0 ? `${piped_}?` : `${piped_} and ${plural(others, 'other file')}?`,
-    [
-      ...(stops ? [say('bigjson stops reading standard input.')] : []),
-      say('Their copies are deleted. What was piped in cannot be opened again.'),
-      ...sentences,
-    ],
-    'Close and delete',
+    others === 0 ? texts.closePiped(count) : texts.closePipedAndOthers(count, others),
+    [...(stops ? [paragraph(texts.stopsReading)] : []), paragraph(texts.copiesGone), ...sentences],
+    texts.closeAndDelete,
   );
 }
 
 /** Why a file of the session is not open, as the second line of its row says it. */
-function reasonOf({ why, message }: MissingFile): string {
-  if (why === 'held') return 'not opened: somebody else made this session';
-  if (why === 'not_found') return 'not found';
-  if (why === 'no_permission') return 'may not be read';
-  if (why === 'outside_root') return 'outside the folders of --root';
-  return message;
+function reasonOf({ why, message }: MissingFile): Text {
+  if (why === 'held') return texts.notOpened;
+  if (why === 'not_found') return texts.notFound;
+  if (why === 'no_permission') return texts.noPermission;
+  if (why === 'outside_root') return texts.outsideRoot;
+  return told(message);
 }
 
 interface MissingRow {
@@ -211,7 +209,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
   const list = $('files');
   const search = $('file-search') as HTMLInputElement;
   const closeListed = $('close-listed') as HTMLButtonElement;
-  const noMatch = h('li.side-note', {}, 'No matching file');
+  const noMatch = h('li.side-note', {}, texts.noFile);
   let shown: FileTab | null = null;
   const count = $('file-count');
   const rows = new Map<FileTab, FileRow>();
@@ -224,7 +222,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
   /** `Find it…` has picked a file. The picker stays with the reason when nothing is sent. */
   async function move(from: string, to: string): Promise<void> {
     if (await mendOnce(session, [from], 'move', to)) return;
-    throw new RequestError('busy', 'bigjson is still opening this file. Try again in a moment.');
+    throw new RequestError('busy', texts.stillOpening);
   }
 
   function showMenu(row: MissingRow, anchor: HTMLElement): void {
@@ -232,12 +230,12 @@ function mountFiles(session: Session, to: SidebarActions): void {
     openMenu(
       anchor,
       [
-        { label: why === 'held' ? 'Open' : 'Try again', run: () => tryMend(path, 'open') },
-        { label: 'Find it…', run: () => pickFile(session, path, (found) => move(path, found)) },
+        { label: why === 'held' ? texts.openMissing : common.tryAgain, run: () => tryMend(path, 'open') },
+        { label: texts.findIt, run: () => pickFile(session, path, (found) => move(path, found)) },
         '-',
-        { label: 'Take out of the session', run: () => tryMend(path, 'remove') },
+        { label: texts.takeOutOfSession, run: () => tryMend(path, 'remove') },
       ],
-      { label: row.file.name },
+      { label: data(row.file.name) },
     );
   }
 
@@ -247,7 +245,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     const open = h('button.missing-open', { type: 'button', 'aria-haspopup': 'menu' }, name, reason);
     const more = h(
       'button.icon-btn.row-button.more',
-      { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
+      { type: 'button', 'aria-label': common.more, title: common.more, 'aria-haspopup': 'menu' },
       icon('more'),
     );
     const row: MissingRow = { item: h('li.file.missing', {}, open, more), open, name, reason, more, file };
@@ -274,23 +272,23 @@ function mountFiles(session: Session, to: SidebarActions): void {
     const bar = h('i.progress');
     const more = h(
       'button.icon-btn.row-button.more',
-      { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu' },
+      { type: 'button', 'aria-label': common.more, title: common.more, 'aria-haspopup': 'menu' },
       icon('more'),
     );
     more.onclick = () => {
       const isLines = file.info.kind === 'jsonl';
-      const items: (MenuItem | '-')[] = [
+      const items: (StrictItem | '-')[] = [
         {
-          label: isLines ? 'Reopen as JSON' : 'Reopen as JSONL',
+          label: isLines ? texts.reopenJson : texts.reopenJsonl,
           run: () => reloadFile(session, file, isLines ? 'json' : 'jsonl'),
         },
       ];
       const others = session.files.filter((other) => other !== file);
       if (others.length > 0) {
-        items.push('-', { label: 'Close the others', run: () => closeFiles(session, others) });
+        items.push('-', { label: texts.closeOthers, run: () => closeFiles(session, others) });
       }
       items.push('-', {
-        label: 'Indexes…',
+        label: texts.indexes,
         run: () => {
           session.activate(file);
           if (session.place && session.place.path.length > 0) session.zoomTo([]);
@@ -300,11 +298,11 @@ function mountFiles(session: Session, to: SidebarActions): void {
           to.openIndexes();
         },
       });
-      openMenu(more, items, { align: 'right', label: 'More' });
+      openMenu(more, items, { align: 'right', label: common.more });
     };
     const close = h(
       'button.icon-btn.row-button.close',
-      { type: 'button', title: 'Close', onclick: () => closeFiles(session, [file]) },
+      { type: 'button', title: common.close, onclick: () => closeFiles(session, [file]) },
       icon('close'),
     );
     return { item: h('li.file', {}, open, bar, more, close), open, name, info, changed, bar, close };
@@ -313,7 +311,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
   function showFiles(): void {
     const { files } = session;
     const missing = session.saved?.missing ?? [];
-    count.textContent = String(files.length + missing.length);
+    say(count, data(String(files.length + missing.length)));
     const before = listedItems();
     /** The place in the list of the row that had the focus and is gone. */
     let focused = -1;
@@ -344,9 +342,9 @@ function mountFiles(session: Session, to: SidebarActions): void {
       const row = gone.get(file.path) ?? makeMissing(file);
       gone.set(file.path, row);
       row.file = file;
-      row.name.textContent = file.name;
-      row.reason.textContent = reasonOf(file);
-      row.open.title = file.path;
+      say(row.name, data(file.name));
+      say(row.reason, reasonOf(file));
+      sayAs(row.open, 'title', data(file.path));
       const at = files.length + index;
       if (list.children[at] !== row.item) list.insertBefore(row.item, list.children[at] ?? null);
     });
@@ -370,6 +368,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     // the last one.
     const own = active && lost === null ? rows.get(active)?.item : found && rows.get(found)?.item;
     const next = own && listed.includes(own) ? own : (listed[focused] ?? listed.at(-1));
+    // not a text: a selector
     (next?.querySelector<HTMLElement>('.open, .missing-open') ?? search).focus();
   }
 
@@ -394,7 +393,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     else list.append(noMatch);
     const hadFocus = document.activeElement === closeListed;
     closeListed.hidden = search.value.trim() === '' || listed.size === 0;
-    closeListed.textContent = `Close ${plural(listed.size, 'file')}`;
+    say(closeListed, texts.closeFiles(listed.size));
     if (!hadFocus || !closeListed.hidden) return;
     if (search.hidden) rows.get(session.active ?? (files[0] as FileTab))?.open.focus();
     else search.focus();
@@ -408,10 +407,10 @@ function mountFiles(session: Session, to: SidebarActions): void {
       const isActive = file === session.active;
       row.item.classList.toggle('active', isActive);
       row.open.setAttribute('aria-current', String(isActive));
-      row.open.title = info.path;
-      row.name.textContent = info.name;
+      sayAs(row.open, 'title', data(info.path));
+      say(row.name, data(info.name));
       row.changed.hidden = session.readOnly || file.pending.count === 0;
-      row.close.setAttribute('aria-label', `Close ${info.name}`);
+      sayAs(row.close, 'aria-label', texts.closeNamed(info.name));
       // The index of the records comes first; then those of the fields.
       const building = indexed < 1 ? null : buildingText(session, file);
       const share =
@@ -419,9 +418,9 @@ function mountFiles(session: Session, to: SidebarActions): void {
       row.bar.style.width = share > 0 ? `${share}%` : '0';
       const state =
         indexed < 1
-          ? `indexing ${share}%`
-          : (building ?? `${shortCount(found)} records · ${formatBytes(info.size)}`);
-      row.info.textContent = `${info.kind.toUpperCase()} · ${state}`;
+          ? statusBar.indexingPercent(share)
+          : (building ?? texts.recordsAndSize(shortCount(found), info.size));
+      say(row.info, data(`${info.kind.toUpperCase()} · ${state}`)); // not a text: the name of a kind of file, and the state of the file
     }
   }
 
@@ -454,38 +453,39 @@ function mountFields(session: Session): void {
           matches(member.key) ? [memberRow(member, index)] : [],
         )
       : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field));
-    count.textContent = profile ? String(entries.length) : '';
+    say(count, profile ? data(String(entries.length)) : '');
     list.replaceChildren(...items);
     if (!place) return;
     if (items.length === 0) {
-      list.append(h('li.side-note', {}, profile ? 'No matching field' : 'Reading a sample…'));
+      list.append(h('li.side-note', {}, profile ? texts.noField : suggested.readingSample));
     }
-    if (profile?.partly && !isObject)
-      list.append(h('li.side-note', {}, 'Only a part of the fields is listed.'));
+    if (profile?.partly && !isObject) list.append(h('li.side-note', {}, texts.partly));
   }
 
-  function row(name: string, badge: string, share: string, onclick: () => void): HTMLButtonElement {
+  function row(name: Text, badge: Text, share: Text | null, onclick: () => void): HTMLButtonElement {
     return h(
       'button.field',
       { type: 'button', onclick },
       h('span.path', {}, name),
-      h(`span.type${badge === 'mix' ? '.mix' : ''}`, {}, badge),
+      h(`span.type${badge === filters.typeMix ? '.mix' : ''}`, {}, badge),
       h('span.share', {}, share),
     );
   }
 
   function memberRow(member: Member, index: number): HTMLLIElement {
     const jump = () => session.goTo({ number: index + 1 });
-    return h('li', {}, row(member.key, BADGES[member.type], '', jump));
+    return h('li', {}, row(data(member.key), BADGES[member.type], null, jump));
   }
 
   function fieldRow(field: Field): HTMLLIElement {
     const types = field.types.filter(({ type }) => type !== 'null');
-    const badge = types.length > 1 ? 'mix' : BADGES[types[0]?.type ?? 'null'];
+    const badge = types.length > 1 ? filters.typeMix : BADGES[types[0]?.type ?? 'null'];
     const exact = session.place?.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
-    const button = row(field.path, badge, share, () => insertPath(field.path));
+    const button = row(data(field.path), badge, share === '' ? null : data(share), () =>
+      insertPath(field.path),
+    );
     card.follow(button, field);
     return h('li', {}, button);
   }
@@ -517,7 +517,7 @@ function fieldCard(session: Session) {
     if (!button.isConnected) return;
     const el = h(
       'div.popover.field-card',
-      { role: 'dialog', 'aria-label': `About ${field.path}`, tabIndex: -1 },
+      { role: 'dialog', 'aria-label': texts.about(field.path), tabIndex: -1 },
       ...content(session, field, close),
     );
     el.addEventListener('pointerenter', () => clearTimeout(timer));
@@ -591,6 +591,7 @@ function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion
   const found: (Suggestion | string)[] = suggestions
     .filter((each) => each.field === path && each.group !== 'values')
     .slice(0, CARD_CONDITIONS);
+  // not a text: these two are filters, in the syntax of the language
   if (found.length < 2) found.push(inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`);
   return found;
 }
@@ -607,12 +608,12 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
   const place = session.place as Place;
   const { profile } = place;
   const exact = profile?.whole ?? false;
-  const share = (value: number) => (exact ? formatPercent(value) : formatShare(value));
-  const fact = (label: string, value: string) =>
+  const share = (value: number) => data(exact ? formatPercent(value) : formatShare(value));
+  const fact = (label: Text, value: Text) =>
     h('div.fact', {}, h('span', {}, label), h('span.mono', {}, value));
-  const section = (title: string, parts: HTMLElement[]) =>
+  const section = (title: Text, parts: HTMLElement[]) =>
     parts.length > 0 ? [h('section', {}, h('h3', {}, title), ...parts)] : [];
-  const example = (text: string, of: string) =>
+  const example = (text: string, of: Text | null) =>
     h(
       'button.example',
       {
@@ -624,7 +625,7 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
           void applyFilter(session, text, event.shiftKey);
         },
       },
-      h('code', {}, cut(text, SHOWN)),
+      h('code', {}, data(cut(text, SHOWN))),
       h('span', {}, of),
     );
 
@@ -633,35 +634,36 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
   const facts: HTMLElement[] = numbers
     ? (
         [
-          ['minimum', '', numbers.min],
-          ['median', about, numbers.median],
-          ['p95', about, numbers.p95],
-          ['maximum', '', numbers.max],
+          [filters.minimum, '', numbers.min],
+          [filters.median, about, numbers.median],
+          [filters.p95, about, numbers.p95],
+          [filters.maximum, '', numbers.max],
         ] as const
-      ).map(([label, sign, value]) => fact(label, sign + formatNumber(value)))
+      ).map(([label, sign, value]) => fact(label, data(sign + formatNumber(value))))
     : [];
   if (format) {
     const strings = field.types.find(({ type }) => type === 'string')?.share ?? 0;
-    const of = strings < 1 ? 'of the strings ' : '';
     const sign = exact ? '' : '≈';
-    facts.push(h('p.form-note', {}, `${sign}${formatPercent(format.share)} ${of}look like ${format.name}`));
+    const like = strings < 1 ? texts.stringsLookLike : texts.lookLike;
+    const part = data(`${sign}${formatPercent(format.share)}`); // not a text: a sign and a number
+    facts.push(h('p.form-note', {}, like(format.name, part)));
   }
   const values = field.top
     .slice(0, CARD_VALUES)
     .map(({ value, share: of }) => example(`${field.path} == ${value}`, share(of)));
   const write = profile ? shareWriter(profile, totalOf(place)) : null;
   const conditions = conditionsOf(field, profile?.suggestions ?? []).map((each) =>
-    typeof each === 'string' ? example(each, '') : example(each.text, write?.(each) ?? ''),
+    typeof each === 'string' ? example(each, null) : example(each.text, data(write?.(each) ?? '')),
   );
   return [
-    h('h2.mono', {}, field.path),
+    h('h2.mono', {}, data(field.path)),
     ...section(
-      'Types seen',
-      field.types.map(({ type, share: of }) => fact(type, share(of))),
+      texts.typesSeen,
+      field.types.map(({ type, share: of }) => fact(data(type), share(of))),
     ),
-    ...section('In numbers', facts),
-    ...section('Top values', values),
-    ...section('Conditions', conditions),
+    ...section(texts.inNumbers, facts),
+    ...section(texts.topValues, values),
+    ...section(texts.conditions, conditions),
     ...[indexLine(session, field.path)].filter((line) => line !== null),
   ];
 }

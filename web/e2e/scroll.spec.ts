@@ -1,6 +1,9 @@
 // Scrolling, going to a place, and files that change while they are shown.
+
 import { appendFileSync, closeSync, fstatSync, openSync, readSync, renameSync } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
+import * as pending from '../src/texts/pending.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import { expect, openPage, record, rows, screen, test, wheel } from './page.ts';
 import { dropFromMemory, generate } from './program.ts';
 
@@ -54,8 +57,8 @@ test('drags to the end while indexing', async ({ page, run }) => {
   const program = await run();
   await page.goto(program.url);
   await page.locator('#empty-open').click();
-  await page.getByRole('combobox', { name: 'Path' }).fill(path);
-  const open = page.getByRole('button', { name: 'Open file', exact: true });
+  await page.getByRole('combobox', { name: pending.path }).fill(path);
+  const open = page.getByRole('button', { name: sidebar.openFile, exact: true });
   await expect(open).toBeEnabled();
   // The index of a file that is in the memory already is done before a hand can
   // move. So it is read from the disk, as a file of that size would be, and
