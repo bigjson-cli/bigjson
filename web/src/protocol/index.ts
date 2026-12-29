@@ -84,6 +84,13 @@ count: number,
  */
 complete: boolean, 
 /**
+ * How many of them stay as they are because each is above 64 MiB as it looks now. One
+ * that only the change itself would make so large stays as it is, too, and is not among
+ * these. Not there while the count is not complete, and for `delete`, which has no such
+ * limit.
+ */
+tooLarge?: number, 
+/**
  * The first records that the change would apply to.
  */
 samples: Array<BulkSample>, };

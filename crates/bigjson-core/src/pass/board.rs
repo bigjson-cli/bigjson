@@ -22,6 +22,8 @@ pub(super) struct Checked {
     /// The positions of those that were too large. They are larger than a chunk, so there is
     /// more than one only when changes have made them so.
     pub(super) too_large: Box<[u32]>,
+    /// The positions of those that count and are above the size up to which a record is read.
+    pub(super) large: Box<[u32]>,
     pub(super) broken: Broken,
     pub(super) density: Density,
     /// Where the file ended, when the last record ended with it and not with a
@@ -80,7 +82,8 @@ impl Checked {
             let sets = [&changed.listed, &changed.deleted, &changed.hidden];
             size_of::<Changed>() as u64 + sets.map(Matches::bytes).iter().sum::<u64>()
         });
-        let own = size_of::<Self>() + places + size_of_val(&*self.too_large);
+        let large = size_of_val(&*self.too_large) + size_of_val(&*self.large);
+        let own = size_of::<Self>() + places + large;
         own as u64 + self.matches.bytes() + self.density.bytes() + changed
     }
 
@@ -142,8 +145,10 @@ impl Checked {
 pub(super) enum Said {
     No,
     /// It matches. `is_broken`: it is not one valid JSON value.
+    /// `is_large`: it is above the size up to which a record is read.
     Match {
         is_broken: bool,
+        is_large: bool,
     },
     /// It was too large to be read, and the result is unknown.
     TooLarge,
@@ -168,6 +173,7 @@ pub(super) struct Board {
     matches: Collector,
     density: Density,
     too_large: Vec<u32>,
+    large: Vec<u32>,
     broken: Collector,
     /// The number of broken matches, when their places are not known.
     many_broken: Option<u32>,
@@ -185,6 +191,7 @@ impl Board {
             matches: Collector::default(),
             density: Density::new(cell),
             too_large: Vec::new(),
+            large: Vec::new(),
             broken: Collector::default(),
             many_broken: None,
             struck: Collector::default(),
@@ -214,6 +221,7 @@ impl Board {
         board.matches = matches;
         board.density = checked.density.clone();
         board.too_large = checked.too_large.to_vec();
+        board.large = checked.large.to_vec();
         board
     }
 
@@ -235,7 +243,15 @@ impl Board {
     pub(super) fn add(&mut self, position: u32, start: u64, said: Said) {
         match said {
             Said::No => {}
-            Said::Match { is_broken } => self.add_match(position, start, is_broken),
+            Said::Match {
+                is_broken,
+                is_large,
+            } => {
+                self.add_match(position, start, is_broken);
+                if is_large {
+                    self.large.push(position);
+                }
+            }
             Said::TooLarge => self.too_large.push(position),
         }
     }
@@ -268,6 +284,7 @@ impl Board {
             *count -= 1;
         }
         self.too_large.retain(|&at| at != position);
+        self.large.retain(|&at| at != position);
         self.struck.remove(position);
         self.deleted.remove(position);
     }
@@ -283,6 +300,7 @@ impl Board {
             matches,
             mut density,
             mut too_large,
+            mut large,
             broken,
             many_broken,
             struck,
@@ -291,6 +309,7 @@ impl Board {
         } = self;
         density.shrink();
         too_large.sort_unstable();
+        large.sort_unstable();
         let matched = matches.count();
         let broken = match many_broken {
             Some(count) if count == matched && count > 0 => Broken::All(count),
@@ -323,6 +342,7 @@ impl Board {
             matched,
             matches: matches.finish(records),
             too_large: too_large.into(),
+            large: large.into(),
             broken,
             density,
             open_end: None,
@@ -342,7 +362,10 @@ mod tests {
         const RECORDS: u32 = 8_000;
         let said = |position: u32| match position % 4 {
             0 => Said::No,
-            _ => Said::Match { is_broken: false },
+            _ => Said::Match {
+                is_broken: false,
+                is_large: false,
+            },
         };
         let mut board = Board::new(1);
         for position in 0..RECORDS {

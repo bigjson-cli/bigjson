@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, End, Place};
+use bigjson_core::container::{Container, Direction, End, Place, Record};
 use bigjson_core::error::Error;
-use bigjson_core::limits::{BULK_PREVIEW_RECORDS, PREVIEW_RECORDS_MAX};
+use bigjson_core::limits::{BULK_PREVIEW_RECORDS, CHANGE_TEXT_MAX_CHARS, PREVIEW_RECORDS_MAX};
 use bigjson_core::overlay::changes::{Action, Changes, Entry, Trial, Tried, What};
-use bigjson_core::overlay::{Current, Look as How, Mark};
+use bigjson_core::overlay::{Current, Laid, Look as How, Mark, Now};
 use bigjson_core::pass::Filtered;
 use bigjson_core::path::PathStep;
 use bigjson_core::rows::{Row, RowOf, RowPlace, RowSearch};
@@ -81,12 +81,14 @@ async fn previewed(
     let pass = Arc::clone(&held.pass);
     let samples = Arc::new(Mutex::new(Vec::new()));
     let is_gone = Gone::default();
+    let is_delete = matches!(request.action, BulkAction::Delete {});
     let answer = || {
         // Behind the search: it can have waited for the pass.
         let count = pass.count();
         BulkPreviewAnswer {
             count: count.matched,
             complete: count.done,
+            too_large: (count.done && !is_delete).then_some(count.large),
             samples: std::mem::take(&mut *lock(&samples)),
         }
     };
@@ -202,12 +204,7 @@ impl Look {
                 (Current::new(bytes, span, Arc::default()), None)
             }
             RowOf::File(record) => {
-                let now = match laid.now(record, How::Whole, cancel) {
-                    // The change leaves it as it is, and so does this.
-                    Err(Error::TooLarge { .. }) => laid.now(record, How::Beginning, cancel)?,
-                    now => now?,
-                };
-                let text = match now {
+                let text = match as_it_looks(laid, record, cancel)? {
                     Some(now) => now.text,
                     None => {
                         // Whoever finds a record that matches has seen its end.
@@ -243,6 +240,15 @@ impl Look {
     }
 }
 
+/// A record with its pending changes. Of one with more of them than can be looked at only the
+/// beginning is right: the bulk change leaves it as it is, and so does its preview.
+fn as_it_looks(laid: &dyn Laid, record: &Record, cancel: &Cancel) -> Result<Option<Now>, Error> {
+    match laid.now(record, How::Whole, cancel) {
+        Err(Error::TooLarge { .. }) => laid.now(record, How::Beginning, cancel),
+        now => now,
+    }
+}
+
 // ------------------------------------------------------------------ changes.export
 
 /// So many changes are asked at once whether they rest. Between two of these the export can be
@@ -269,11 +275,7 @@ pub(super) async fn export(context: &Context, request: ChangesExport) -> Result<
         let written = write_new(&path, |out| {
             write_changes(out, &about, (&changes, first), &cancel)
         });
-        if let Err(error) = written {
-            // Nobody will fetch it.
-            let _ = fs::remove_file(&path);
-            return Err(Failure::of_download(error));
-        }
+        written.map_err(Failure::of_download)?;
         let name = exporting::name_changes(file.name());
         app.downloads.offer(path, name.into())
     });
@@ -308,7 +310,7 @@ impl About {
     }
 }
 
-/// Makes a file for a download.
+/// Makes a file for a download. When that fails nothing is left of it: nobody will fetch it.
 fn write_new(
     path: &Path,
     write: impl FnOnce(&mut dyn Write) -> Result<(), WriteError>,
@@ -325,6 +327,11 @@ fn write_new(
     let file = fs::File::create_new(path).map_err(failed)?;
     let mut out = BufWriter::new(file);
     let written = write(&mut out).and_then(|()| Ok(out.flush()?));
+    if written.is_err() {
+        // Windows deletes no open file.
+        drop(out);
+        let _ = fs::remove_file(path);
+    }
     written.map_err(|error| match error {
         WriteError::Disk(reason) => failed(reason),
         WriteError::Stopped(error) => error,
@@ -369,6 +376,10 @@ fn write_changes(
             }
             let mut change = whole(entry, first);
             change.rests = resting.contains(&entry.seq);
+            let change = Listed {
+                is_cut: has_cut_before(&change.what),
+                change,
+            };
             out.write_all(lead.as_bytes())?;
             serde_json::to_writer(&mut *out, &change).map_err(io::Error::from)?;
             lead = ",\n";
@@ -376,6 +387,28 @@ fn write_changes(
     }
     out.write_all(b"\n]}\n")?;
     Ok(())
+}
+
+/// A change in the file.
+#[derive(Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    change: ChangeEntry,
+    /// `before` is only the beginning of the text that was there, and `…`. A text can also end
+    /// with `…` itself, so it is said here.
+    #[serde(rename = "beforeIsCut", skip_serializing_if = "std::ops::Not::not")]
+    is_cut: bool,
+}
+
+/// Whether the text before a change is not all there. A text that was cut has one character
+/// more than any other, and an old name was made whole.
+fn has_cut_before(change: &ChangeSummary) -> bool {
+    match change {
+        ChangeSummary::Set { before, .. } | ChangeSummary::Replace { before, .. } => {
+            before.chars().count() > CHANGE_TEXT_MAX_CHARS
+        }
+        _ => false,
+    }
 }
 
 /// A change as in the list, with all of its texts. Only of the text before it nothing more is
@@ -434,14 +467,74 @@ fn whole_action(action: &Action) -> BulkAction {
 
 #[cfg(test)]
 mod tests {
+    use bigjson_core::container::{Chunk, Query};
     use bigjson_core::jsonl::Lines;
     use bigjson_core::kind::FileKind;
     use bigjson_core::overlay::changes::{NewChange, Place as At, Step};
+    use bigjson_core::overlay::{Inserted, Marks};
     use bigjson_core::path::ContainerPath;
     use bigjson_core::record::RecordId as CoreId;
+    use bigjson_core::source::ReadAt as _;
     use serde_json::Value;
 
     use super::*;
+
+    /// Stands in for a million places in one record, which take half a minute to make.
+    struct TooMany(Error);
+
+    impl Laid for TooMany {
+        fn is_empty(&self) -> bool {
+            false
+        }
+
+        fn marks(&self, _: &Chunk, _: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+            Ok(None)
+        }
+
+        fn now(&self, record: &Record, look: How, _: &Cancel) -> Result<Option<Now>, Error> {
+            match (look, &self.0) {
+                (How::Whole, &Error::TooLarge { bytes, limit }) => {
+                    Err(Error::TooLarge { bytes, limit })
+                }
+                (How::Whole, _) => Err(Error::Fault),
+                _ => Ok(Some(Now {
+                    mark: Mark::Edited,
+                    text: Current::new(
+                        Arc::new(b"1\n".to_vec()),
+                        record.text().expect("it has an end"),
+                        Arc::default(),
+                    ),
+                    key: None,
+                    changed: Vec::new(),
+                })),
+            }
+        }
+
+        fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+            Ok(&[])
+        }
+
+        fn deleted(&self) -> u64 {
+            0
+        }
+    }
+
+    #[test]
+    fn a_record_with_too_many_changes_is_shown_by_its_beginning() {
+        let lines = Lines::new(Arc::new(b"1\n".to_vec()), 0, None);
+        lines.index(&Cancel::new()).expect("it reads");
+        let query = Query {
+            from: Place::Offset(0),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: true,
+        };
+        let found = lines.records(&query, &Cancel::new()).expect("it reads");
+        let look = |error| as_it_looks(&TooMany(error), &found.records[0], &Cancel::new());
+        let now = look(Error::TooLarge { bytes: 2, limit: 1 });
+        assert_eq!(now.expect("it is shown").expect("a look").text.size(), 1);
+        assert!(look(Error::Fault).is_err(), "no other error is passed over");
+    }
 
     /// More than are asked at once whether they rest, by far.
     const COUNT: u64 = 10_000;
@@ -544,7 +637,13 @@ mod tests {
             (io::ErrorKind::BrokenPipe, "write_failed"),
         ] {
             let path = folder.path().join(format!("{kind:?}"));
-            let written = write_new(&path, |_| Err(WriteError::Disk(kind.into())));
+            let written = write_new(&path, |out| {
+                // More than is kept in memory before it is written.
+                out.write_all(&[b' '; 1 << 16])?;
+                assert!(path.exists());
+                Err(WriteError::Disk(kind.into()))
+            });
+            assert!(!path.exists(), "a part of it is left");
             let failure = Failure::of_download(written.expect_err("it fails"));
             assert_eq!(serde_json::to_value(failure.code).expect("a code"), code);
             // The path is ours.

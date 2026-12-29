@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bigjson::server::testing::{Clock, Hooks, PassGate, asked_previews, running_previews};
+use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, asked_previews, running_previews};
 use bigjson_core::limits::{BULK_PREVIEW_RECORDS, CHANGE_TEXT_MAX_CHARS, PREVIEW_RECORDS_MAX};
 use bigjson_core::profile::Profile;
 use bigjson_text::filters;
 use serde_json::{Value, json};
 use support::server::{
-    LINES_PER_CHUNK, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines, wait_until,
+    LINES_PER_CHUNK, OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines,
+    wait_until,
 };
 use support::tab::Tab;
 
@@ -322,6 +323,8 @@ fn a_newer_preview_ends_the_older() {
 /// The dialog shows the first records before the count is done, and says that it is not.
 #[test]
 fn a_preview_while_it_counts() {
+    // The last one comes far behind the first.
+    const CHUNKS: usize = 40;
     let gate = PassGate::new();
     let (clock, looked) = (Clock::new(), Arc::new(AtomicUsize::new(0)));
     let hooks = Hooks {
@@ -330,12 +333,21 @@ fn a_preview_while_it_counts() {
         clock: Some(clock.clone()),
         ..hooks()
     };
-    let (_server, mut tab, file) = opened("a.jsonl", chunks_of_lines(6), hooks);
+    let (_server, mut tab, file) = opened("a.jsonl", chunks_of_lines(CHUNKS), hooks);
     let _opened = OpenPassesAtEnd(gate.clone());
-    gate.let_through(1);
     let action = json!({ "op": "remove", "path": "n" });
-    let view = tab.filter(&file, "n in [2, 3, 30]");
-    tab.count_that(&view, "the first chunk", |count| count["matched"] == 2);
+    let last = CHUNKS * LINES_PER_CHUNK;
+    let view = tab.filter(&file, &format!("n in [2, 3, {last}]"));
+    // The threads come to the gate in any order, so the first chunk need not be the first.
+    for chunks in 1..CHUNKS {
+        gate.let_through(1);
+        let count = tab.count_that(&view, "one more chunk", |count| {
+            count["checked"] == chunks * LINES_PER_CHUNK
+        });
+        if count["matched"] == 2 {
+            break;
+        }
+    }
     // The third one lies behind the gate, so the time ends.
     let id = tab.send("bulk.preview", asked(&view, &action));
     wait_until("the two before it", || looked.load(Ordering::SeqCst) == 2);
@@ -345,7 +357,9 @@ fn a_preview_while_it_counts() {
         (&answer["count"], &answer["complete"]),
         (&json!(2), &json!(false))
     );
-    let of = |n: u32| (json!(n.to_string()), Value::Null);
+    // More can come, so nobody knows yet how many are too large.
+    assert_eq!(answer.get("tooLarge"), None);
+    let of = |n: usize| (json!(n.to_string()), Value::Null);
     // The second one can be at work when the time ends.
     let found = samples(&answer);
     assert!(
@@ -359,8 +373,7 @@ fn a_preview_while_it_counts() {
         (&answer["count"], &answer["complete"]),
         (&json!(3), &json!(true))
     );
-    assert_eq!(samples(&answer), [of(2), of(3), of(30)]);
-    const { assert!(30 > LINES_PER_CHUNK) };
+    assert_eq!(samples(&answer), [of(2), of(3), of(last)]);
 }
 
 /// A drive that hangs holds no answer: it has what was found till then.
@@ -440,6 +453,8 @@ fn a_preview_of_a_file_that_was_rewritten() {
 #[test]
 fn a_preview_in_a_list_and_an_object() {
     let (_server, mut tab, file) = opened("a.json", "{\"a\":[1,{\"b\":2}],\"c\":3}", hooks());
+    // The list is found by its record.
+    tab.indexed(&file);
     let list = tab.filter_in(&file, json!(["1"]), "$bytes > 0");
     tab.counted(&list);
     let answer = preview(
@@ -736,6 +751,66 @@ fn the_changes_leave_as_json() {
     assert_eq!(again, before);
 }
 
+/// Of the text before a change only the beginning is kept. It ends with `…` then, and so can a
+/// value: the entry tells which of the two it is.
+#[test]
+fn a_text_that_is_cut_is_marked() {
+    let of = |chars: usize, end: &str| {
+        let text = "é".repeat(chars - 2 - end.chars().count());
+        format!("\"{text}{end}\"")
+    };
+    let most = CHANGE_TEXT_MAX_CHARS;
+    let values = [of(most, ""), of(most + 1, ""), of(9, "…"), of(most, "…")];
+    let lines: Vec<String> = values
+        .iter()
+        .map(|one| format!("{{\"n\":{one}}}\n"))
+        .collect();
+    let content = lines.concat();
+    let (server, mut tab, file) = opened("a.jsonl", &content, hooks());
+    tab.view(&file);
+    let start = |line: usize| lines[..line].concat().len().to_string();
+    for line in 0..values.len() {
+        add(&mut tab, &file, set(&start(line), json!(["n"]), "1"));
+    }
+    for letter in ["x", "y"] {
+        let text = format!("{{\"n\":\"{}\"}}", letter.repeat(most));
+        let replace = json!({ "kind": "replace", "container": [], "id": "0", "text": text });
+        add(&mut tab, &file, replace);
+    }
+    add(&mut tab, &file, delete("0"));
+    let (all, _) = exported(&server, &mut tab, &file);
+    let changes = all["changes"].as_array().expect("a list");
+    let marks: Vec<Option<&Value>> = changes.iter().map(|one| one.get("beforeIsCut")).collect();
+    let cut = Some(&Value::Bool(true));
+    // The last text has replaced a long one, and a delete has none.
+    assert_eq!(marks, [None, cut, None, None, None, cut, None]);
+    for (one, value) in changes.iter().zip(&values) {
+        let is_cut = one.get("beforeIsCut").is_some();
+        assert_eq!(one["before"] != *value, is_cut, "{one}");
+    }
+}
+
+/// The list shows the beginning of a long filter, and the file has all of it.
+#[test]
+fn a_long_filter_leaves_whole() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), hooks());
+    let filter = format!("n > 0 and s != \"{}\"", "x".repeat(CHANGE_TEXT_MAX_CHARS));
+    let view = tab.filter(&file, &filter);
+    tab.counted(&view);
+    let action = json!({ "op": "set", "path": "n", "text": "7" });
+    add(&mut tab, &file, bulk(&view, &action));
+    let listed = tab.ask("change.list", json!({ "file": file["id"] }));
+    let shown = listed["changes"][0]["where"]["text"]
+        .as_str()
+        .expect("a text");
+    assert_eq!(shown.chars().count(), CHANGE_TEXT_MAX_CHARS + 1);
+    let (all, _) = exported(&server, &mut tab, &file);
+    assert_eq!(
+        all["changes"][0]["where"],
+        json!({ "mode": "filter", "text": filter })
+    );
+}
+
 #[test]
 fn the_list_of_a_file_without_changes() {
     let (server, mut tab, file) = opened("a.jsonl", "1\n", hooks());
@@ -758,10 +833,26 @@ fn a_preview_of_a_large_record() {
     tab.counted(&view);
     let action = json!({ "op": "set", "path": "n", "text": "7" });
     let answer = preview(&mut tab, &view, &action);
-    assert_eq!(answer["count"], 2);
+    assert_eq!(
+        (&answer["count"], &answer["tooLarge"]),
+        (&json!(2), &json!(1))
+    );
     assert_eq!(
         samples(&answer),
         [(json!("1"), json!("1")), (json!("2"), json!("7"))]
+    );
+    // A delete reaches it.
+    let answer = preview(&mut tab, &view, &json!({ "op": "delete" }));
+    assert_eq!(
+        (&answer["count"], answer.get("tooLarge")),
+        (&json!(2), None)
+    );
+    let small = tab.filter(&file, "$bytes < 1000");
+    tab.counted(&small);
+    let answer = preview(&mut tab, &small, &action);
+    assert_eq!(
+        (&answer["count"], &answer["tooLarge"]),
+        (&json!(1), &json!(0))
     );
     add(&mut tab, &file, bulk(&view, &action));
     let looks = |tab: &mut Tab, id: &str| {
@@ -769,4 +860,44 @@ fn a_preview_of_a_large_record() {
         tab.ask("record.get", fields)["text"].clone()
     };
     assert_eq!(looks(&mut tab, "0"), "1");
+}
+
+/// The records come from the index, and it ends early: nobody waits for the next one in vain.
+#[test]
+fn an_index_that_fails_ends_a_preview() {
+    let index = Gate::new();
+    let with = Hooks {
+        index_gate: Some(index.clone()),
+        index_failure: Some(std::io::ErrorKind::TimedOut),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.json", "[1,2,3]", with);
+    let _opened = OpenAtEnd(index.clone());
+    let view = tab.filter(&file, ". > 1");
+    let id = tab.send("bulk.preview", asked(&view, &json!({ "op": "delete" })));
+    wait_until("the preview", || running_previews(server.running()) == 1);
+    index.open();
+    assert_eq!(tab.answer(id)["code"], "read_failed");
+}
+
+/// The lines are found before the index has come to them, and it has while the preview looks.
+#[test]
+fn a_number_that_is_known_late() {
+    let (index, look) = (Gate::new(), PassGate::new());
+    let with = Hooks {
+        index_gate: Some(index.clone()),
+        preview_gate: Some(look.clone()),
+        ..hooks()
+    };
+    let (_server, mut tab, file) = opened("a.jsonl", chunks_of_lines(3), with);
+    let _opened = (OpenAtEnd(index.clone()), OpenPassesAtEnd(look.clone()));
+    let last = 3 * LINES_PER_CHUNK;
+    let view = tab.filter(&file, &format!("n == {last}"));
+    tab.count_that(&view, "the match", |count| count["matched"] == 1);
+    let id = tab.send("bulk.preview", asked(&view, &json!({ "op": "delete" })));
+    wait_until("the preview", || look.waiting() == 1);
+    index.open();
+    tab.indexed(&file);
+    look.open();
+    assert_eq!(tab.answer(id)["samples"][0]["number"], last);
 }

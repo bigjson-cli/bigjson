@@ -1415,6 +1415,33 @@ fn a_preview_does_not_look_at_deleted_records() {
     }
 }
 
+/// A record that is too large to be read is tested by its size, and that is the size of now.
+#[test]
+fn a_large_record_is_counted_by_its_size_of_now() {
+    let large = format!("{{\"n\":1,\"x\":\"{}\"}}", "x".repeat(65 << 20));
+    let (server, mut tab, file) = opened("a.jsonl", format!("{large}\n{{\"n\":2}}\n"), hooks());
+    let view = tab.filter(&file, &format!("$bytes <= {} and n > 0", large.len()));
+    // Only its text would tell.
+    assert_eq!(tab.counted(&view)["skipped"], 1);
+    let fields = json!({ "view": view["id"], "format": "jsonl" });
+    let failed = |server: &Server, tab: &mut Tab| {
+        let mut to = fields.clone();
+        to["path"] = json!(server.path("out.jsonl").to_string_lossy());
+        to["overwrite"] = json!(true);
+        let answer = tab.ask("export", to);
+        (answer["records"].clone(), answer["failed"].clone())
+    };
+    assert_eq!(failed(&server, &mut tab), (json!(1), json!(1)));
+    let set = json!({
+        "kind": "set", "container": [], "id": "0", "path": ["n"], "text": "10",
+    });
+    add(&mut tab, &file, set);
+    tab.count_that(&view, "the count of now", |count| {
+        count["done"] == true && count["skipped"] == 0
+    });
+    assert_eq!(failed(&server, &mut tab), (json!(1), json!(0)));
+}
+
 // ------------------------------------------- the columns are of the moment of the rows
 
 /// The preview of a table without a query and the file itself, which are the same.
