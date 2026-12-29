@@ -160,7 +160,7 @@ fn manifest(name: String, description: String) -> Map<String, Value> {
 fn main_manifest(names: &Names) -> Map<String, Value> {
     let mut map = manifest(
         names.package.clone(),
-        "View, filter and edit very large JSON and JSONL files in the browser.".to_owned(),
+        "View, filter and export very large JSON and JSONL files in the browser.".to_owned(),
     );
     let optional: Map<String, Value> = Platform::ALL
         .iter()

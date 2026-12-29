@@ -24,7 +24,7 @@ import type {
 } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import { failure, TestBackend, testClient } from './backend.ts';
-import { fileOf, LINE } from './view.ts';
+import { endTimers, fileOf, LINE } from './view.ts';
 
 const { env } = process;
 const RUNS = Number(env.BIGJSON_CHANGE_RUNS ?? 60);
@@ -687,7 +687,10 @@ function listeningOf<T>(work: () => T): { made: T; stop: () => void } {
     for (const back of before) back();
   }
 }
-beforeEach(giveSizes);
+beforeEach(() => {
+  endTimers();
+  giveSizes();
+});
 afterEach(() => {
   process.off('unhandledRejection', noteRejected);
   vi.unstubAllGlobals();

@@ -22,7 +22,9 @@ use crate::table::{Row, table};
 
 pub mod page;
 
-use page::{Counting, LONG_WAIT, Page, Places, cool, failed, filter, mb, part, size_of, warm};
+use page::{
+    Counting, LONG_WAIT, Looks, Page, Places, cool, failed, filter, mb, part, size_of, warm,
+};
 
 /// Where the files lie, under the current folder as those of `gen`.
 const FOLDER: &str = "target/gen/measure";
@@ -80,6 +82,9 @@ pub struct Args {
     /// Write the table into this file
     #[arg(long, value_name = "FILE.md")]
     write: Option<PathBuf>,
+    /// For the tests of this command: every look at an answer finds a fault
+    #[arg(long, hide = true)]
+    spoil: bool,
 }
 
 /// Runs the command and returns its exit code: 1 when a row could not be taken for a fault.
@@ -223,24 +228,33 @@ struct Field {
     name: &'static str,
     /// A filter that reads the field in every record of the file.
     read: Text,
-    /// Those that the index answers, with their names for a row.
-    answered: &'static [(&'static str, Text)],
+    /// Those that the index answers, with their names for a row and their goals in ms.
+    answered: &'static [(&'static str, Text, f64)],
 }
+
+/// The goals for a filter that an index answers, for each GB: it looks into its summaries, or
+/// at values that are all different.
+const BY_VALUE: f64 = 100.0;
+const BY_TEXT: f64 = 300.0;
 
 const LEVEL: Field = Field {
     name: "level",
     read: |run| format!(r#"level != "x{run}""#),
-    answered: &[("a value of it", |run| {
-        format!(r#"level in ["error", "x{run}"]"#)
-    })],
+    answered: &[(
+        "a value of it",
+        |run| format!(r#"level in ["error", "x{run}"]"#),
+        BY_VALUE,
+    )],
 };
 
 const LATENCY: Field = Field {
     name: "latency_ms",
     read: |run| format!("latency_ms > {}", 500 + run),
-    answered: &[("a range of numbers", |run| {
-        format!("latency_ms > {}", 900 + run)
-    })],
+    answered: &[(
+        "a range of numbers",
+        |run| format!("latency_ms > {}", 900 + run),
+        BY_VALUE,
+    )],
 };
 
 /// Its values are all different. For a range the summaries of most chunks are enough;
@@ -249,12 +263,16 @@ const TS: Field = Field {
     name: "ts",
     read: |run| format!(r#"ts != "x{run}""#),
     answered: &[
-        ("a range of dates", |run| {
-            format!("ts < 2026-12-02T00:00:{:02}Z", run % 60)
-        }),
-        ("a text in it", |run| {
-            format!(r#"ts contains ":{}:""#, 30 + run % 30)
-        }),
+        (
+            "a range of dates",
+            |run| format!("ts < 2026-12-02T00:00:{:02}Z", run % 60),
+            BY_VALUE,
+        ),
+        (
+            "a text in it",
+            |run| format!(r#"ts contains ":{}:""#, 30 + run % 30),
+            BY_TEXT,
+        ),
     ],
 };
 
@@ -277,6 +295,14 @@ fn measure(args: &Args) -> Result<bool, Failed> {
     for (name, group) in chosen {
         println!("{name}: begins");
         let taken = group(&bench);
+        // Rows with a fault are none, whatever else they say.
+        let taken = match (taken, bench.looks.take()) {
+            (Ok(_), Some(fault)) => Err(NoRows::Failed(fault)),
+            (Err(NoRows::Failed(why)), Some(fault)) => {
+                Err(NoRows::Failed(format!("{fault}; {why}")))
+            }
+            (taken, _) => taken,
+        };
         bench.clear()?;
         bench.make_room();
         match taken {
@@ -381,6 +407,7 @@ struct Bench {
     data: PathBuf,
     size: u64,
     runs: usize,
+    looks: Looks,
 }
 
 impl Bench {
@@ -395,6 +422,7 @@ impl Bench {
             folder,
             size: args.size,
             runs: args.runs.into(),
+            looks: Looks::new(args.spoil),
         };
         bench.clear()?;
         Ok(bench)
@@ -474,6 +502,16 @@ impl Bench {
         Ok(warm(path)?)
     }
 
+    /// Sees that what was read since `before` was in memory, or was not.
+    fn see_reads(&self, page: &Page, before: Option<u64>, bytes: u64, cold: bool) {
+        let seen = page.check_reads(before, bytes, cold);
+        let fault = match &seen {
+            Ok(()) => "the file was where it should be",
+            Err(Failed(why)) => why,
+        };
+        self.looks.is_so(seen.is_ok(), fault);
+    }
+
     // --------------------------------------------------------------- the program
 
     fn start(&self) -> Result<Page, Failed> {
@@ -515,7 +553,7 @@ impl Bench {
             runs.push(ms(page.driven.came(&answer).saturating_sub(sent)));
             // The index goes on behind it, so all of the file will have been read.
             page.wait_for_index(&file, &json!([]))?;
-            page.check_reads(before, size_of(&path)?, cold)?;
+            self.see_reads(&page, before, size_of(&path)?, cold);
         }
         let what = format!("`file.open` to the first window, {}", state(cold));
         Ok(vec![row(what, "ms", runs, "under 100 ms", |run| {
@@ -538,7 +576,7 @@ impl Bench {
         // Out of memory, what a place needs is at least 4 KiB from the disk.
         let least = (WINDOWS as u64 * 4 * KIB).min(size_of(&path)? / 2);
         let bytes = if cold { least } else { WINDOWS_BYTES };
-        page.check_reads(before, bytes, cold)?;
+        self.see_reads(&page, before, bytes, cold);
         Ok(vec![window_row(what, runs, JUMP)])
     }
 
@@ -581,7 +619,7 @@ impl Bench {
             runs.push(ms(took));
             from = behind(&answer);
         }
-        page.check_reads(before, WINDOWS_BYTES, false)?;
+        self.see_reads(&page, before, WINDOWS_BYTES, false);
         let what = "The next 200 records while scrolling, in memory";
         Ok(vec![window_row(what, runs, SCROLL)])
     }
@@ -612,7 +650,7 @@ impl Bench {
                 runs.push(ms(took));
             }
             if runs.len() == WINDOWS {
-                page.check_reads(before, WINDOWS_BYTES, false)?;
+                self.see_reads(&page, before, WINDOWS_BYTES, false);
                 return Ok(vec![window_row(format!("{what}, in memory"), runs, goal)]);
             }
             page.close(&counting.view)?;
@@ -633,15 +671,15 @@ impl Bench {
             let sent = page.now();
             let file = page.open(&path)?;
             let done = page.wait_for_index(&file, &json!([]))?;
-            if done["bytes"] != bytes {
-                return Err(Failed("the index did not read all of the file".to_owned()).into());
-            }
+            let is_whole = done["bytes"] == bytes;
+            let fault = "the index did not read all of the file";
+            self.looks.is_so(is_whole, fault);
             let took = page.driven.came(&done).saturating_sub(sent);
-            page.check_reads(before, bytes, cold)?;
+            self.see_reads(&page, before, bytes, cold);
             runs.push(mb(bytes) / 1e3 / took.as_secs_f64());
         }
         let what = format!("Indexing JSONL of {}, {}", gb(bytes), state(cold));
-        Ok(vec![index_row(what, runs)])
+        Ok(vec![index_row(what, runs, 1.0)])
     }
 
     fn index_document(&self) -> Rows {
@@ -670,15 +708,14 @@ impl Bench {
                 let took = page.driven.came(&done).saturating_sub(sent);
                 // The document itself ends before the last line end of the file.
                 let whole = page.wait_for_index(&file, &json!([]))?;
-                if whole["bytes"] != bytes - 1 {
-                    let why = "the index did not read all of the document";
-                    return Err(Failed(why.to_owned()).into());
-                }
-                page.check_reads(before, bytes, false)?;
+                let is_whole = whole["bytes"] == bytes - 1;
+                let fault = "the index did not read all of the document";
+                self.looks.is_so(is_whole, fault);
+                self.see_reads(&page, before, bytes, false);
                 runs.push(mb(bytes) / 1e3 / took.as_secs_f64());
             }
             let what = format!("Indexing a document of {}, in memory{way}", gb(bytes));
-            rows.push(index_row(what, runs));
+            rows.push(document_row(what, runs, with_list));
         }
         Ok(rows)
     }
@@ -695,13 +732,12 @@ impl Bench {
             page.forget_peak()?;
             let count = page.count(&file, &json!([]), &(pass.text)(run))?;
             // The same filter over a file with other records would be another measurement.
-            if count.matched == 0 {
-                return Err(Failed(format!("{} matches nothing", pass.name)).into());
-            }
+            let fault = format!("{} matches nothing", pass.name);
+            self.looks.is_so(count.matched > 0, &fault);
             speeds.push(mb(bytes) / count.took.as_secs_f64() / pass_threads() as f64);
             memory.extend(page.driven.memory().map(|memory| mb(memory.peak)));
         }
-        page.check_reads(before, bytes, false)?;
+        self.see_reads(&page, before, bytes, false);
         let what = format!("A filter on {}, for each thread of the pass", pass.name);
         let mut rows = vec![match pass.goal {
             Some(least) => row(
@@ -742,23 +778,21 @@ impl Bench {
             warm(&path)?;
             let before = page.read_from_disk();
             let read = page.count(&file, &json!([]), &(field.read)(run))?;
-            if read.from_index > 0.0 {
-                return Err(Failed("an index had a part in the filter".to_owned()).into());
-            }
+            let fault = "an index had a part in the filter";
+            self.looks.is_so(read.from_index <= 0.0, fault);
             page.forget_peak()?;
             let built = page.build_index(&of, name)?;
             memory.extend(page.driven.memory().map(|memory| mb(memory.peak)));
-            for ((_, text), times) in field.answered.iter().zip(&mut answered) {
+            for ((kind, text, _), times) in field.answered.iter().zip(&mut answered) {
                 let answer = page.count(&file, &json!([]), &text(run))?;
-                if answer.from_index < 0.95 {
-                    return Err(Failed("the index did not answer the filter".to_owned()).into());
-                }
+                let fault = format!("the index did not answer {kind}");
+                self.looks.is_so(answer.from_index >= 0.95, &fault);
                 times.push(ms(answer.took) / gigabytes);
             }
             reading.push(read.took.as_secs_f64());
             building.push(built.as_secs_f64());
             shares.push(read.took.as_secs_f64() / built.as_secs_f64());
-            page.check_reads(before, size_of(&path)?, false)?;
+            self.see_reads(&page, before, size_of(&path)?, false);
             page.ask("index.delete", of.clone())?;
         }
         let mut rows = vec![
@@ -777,10 +811,11 @@ impl Bench {
                 .answered
                 .iter()
                 .zip(answered)
-                .map(|((kind, _), times)| {
+                .map(|((kind, _, most), times)| {
                     let what =
                         format!("A filter that the index on `{name}` answers, {kind}, for each GB");
-                    row(what, "ms", times, "under 100 ms", |run| run < 100.0)
+                    let goal = format!("under {most} ms");
+                    row(what, "ms", times, &goal, |run| run < *most)
                 }),
         );
         rows.extend(peaks(
@@ -841,12 +876,12 @@ impl Bench {
             let (answer, _) = page.window(&view, json!({ "fraction": 0 }))?;
             runs.push(ms(page.driven.came(&answer)));
             // Without the saved index the number is not known yet.
-            if !file["records"].is_u64() {
-                return Err(Failed("the session has no index of the file".to_owned()).into());
-            }
+            let has_index = file["records"].is_u64();
+            let fault = "the session has no index of the file";
+            self.looks.is_so(has_index, fault);
             // Its state, its index and the ends of the file.
             let bytes = if cold { 128 * KIB } else { SESSION_BYTES };
-            page.check_reads(Some(0), bytes, cold)?;
+            self.see_reads(&page, Some(0), bytes, cold);
             page.stop()?;
         }
         let what = format!(
@@ -871,13 +906,13 @@ impl Bench {
         for run in 0..FILTERS_IN_A_ROW {
             page.forget_peak()?;
             let count = page.count(&file, &json!([]), &(TWO_LONG)(run))?;
-            if count.matched != count.checked {
-                return Err(Failed("the filter did not match every long record".to_owned()).into());
-            }
+            let is_all = count.matched == count.checked;
+            let fault = "the filter did not match every long record";
+            self.looks.is_so(is_all, fault);
             speeds.push(mb(bytes) / count.took.as_secs_f64() / pass_threads() as f64);
             memory.extend(page.driven.memory().map(|memory| mb(memory.peak)));
         }
-        page.check_reads(before, bytes, false)?;
+        self.see_reads(&page, before, bytes, false);
         let what = format!(
             "A filter over {} of lines of {name}, for each thread, ten in a row",
             gb(bytes)
@@ -950,12 +985,13 @@ impl Bench {
                 let before = page.read_from_disk();
                 let (answer, took) = page.export(&view, &target, Some(ALL))?;
                 memory.extend(page.driven.memory().map(|memory| mb(memory.peak)));
-                page.check_reads(before, bytes, false)?;
+                self.see_reads(&page, before, bytes, false);
                 let written = size_of(&target)?;
                 fs::remove_file(&target).map_err(failed("the export cannot be deleted"))?;
-                if written < bytes || answer["failed"] != 0 {
-                    return Err(Failed("the export is not whole".to_owned()).into());
-                }
+                self.looks
+                    .is_so(written >= bytes, "the export is too short");
+                let is_whole = answer["failed"] == 0;
+                self.looks.is_so(is_whole, "records of the export failed");
                 times.push(ms(took));
             }
         }
@@ -992,7 +1028,7 @@ impl Bench {
                 let (mut page, file) = self.ready_with(program, &plain, &path)?;
                 let before = page.read_from_disk();
                 let count = page.count(&file, &json!([]), &(PATTERN.text)(run))?;
-                page.check_reads(before, size_of(&path)?, false)?;
+                self.see_reads(&page, before, size_of(&path)?, false);
                 speeds.push(mb(size_of(&path)?) / count.took.as_secs_f64() / pass_threads() as f64);
             }
         }
@@ -1079,8 +1115,18 @@ fn window_row(what: impl Into<String>, runs: Vec<f64>, (goal, most): (&str, f64)
     row(what, "ms", runs, goal, |run| run < most)
 }
 
-fn index_row(what: String, runs: Vec<f64>) -> Row {
-    row(what, "GB/s", runs, "at least 1 GB/s", |run| run >= 1.0)
+/// The goal of the spec is for one core. With the list opened there are two threads.
+fn document_row(what: String, runs: Vec<f64>, with_list: bool) -> Row {
+    if with_list {
+        return plain(what, "GB/s", runs);
+    }
+    index_row(what, runs, 0.5)
+}
+
+/// `least` in GB/s: the spec asks less of a single document, which one core reads.
+fn index_row(what: String, runs: Vec<f64>, least: f64) -> Row {
+    let goal = format!("at least {least} GB/s");
+    row(what, "GB/s", runs, &goal, |run| run >= least)
 }
 
 /// Where the records behind a window begin; at the end of the file, the beginning.
@@ -1196,6 +1242,25 @@ mod tests {
         assert_eq!(of(&[1.0, 9.0]).met, Some(true));
         assert_eq!(of(&[1.0, 10.0, 1.0]).met, Some(false));
         assert_eq!(of(&[]).met, Some(false));
+    }
+
+    /// Design spec, section 18, "Targets".
+    #[test]
+    fn a_document_and_a_text_search_have_goals_of_their_own() {
+        let lines = index_row(String::new(), vec![0.7], 1.0);
+        assert_eq!(lines.met, Some(false));
+        let of = |with_list| document_row(String::new(), vec![0.7], with_list);
+        assert_eq!(of(false).goal, "at least 0.5 GB/s");
+        assert_eq!(of(false).met, Some(true));
+        // Two threads are no measure of one core.
+        assert_eq!((of(true).goal.as_str(), of(true).met), ("", None));
+        let goals = |field: &Field| -> Vec<f64> {
+            let answered = field.answered.iter();
+            answered.map(|&(_, _, most)| most).collect()
+        };
+        assert_eq!(goals(&LEVEL), [100.0]);
+        assert_eq!(goals(&LATENCY), [100.0]);
+        assert_eq!(goals(&TS), [100.0, 300.0]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # bigjson
 
-View, filter and edit very large JSON and JSONL files in the browser, on your
+View, filter and export very large JSON and JSONL files in the browser, on your
 own computer.
 
 ```sh
