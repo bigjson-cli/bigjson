@@ -38,6 +38,10 @@ use crate::limits::{
 };
 use crate::scan::decode_string;
 
+/// What stands in a kind for `false` in place of a schema, which is no keyword.
+// not a text: a kind is a name in the protocol and in the state of a session
+const NOT_ALLOWED: &str = "not allowed";
+
 /// So much of a text or of a number is gone through in one step.
 const STEP_BYTES: usize = KIB as usize;
 
@@ -287,9 +291,7 @@ impl<'a> Run<'a> {
         place: &Place<'_>,
     ) -> Asked {
         if node.is_never {
-            self.tell(at, place, "not allowed", || {
-                reasons::NOTHING_ALLOWED.clone()
-            });
+            self.tell(at, place, NOT_ALLOWED, || reasons::NOTHING_ALLOWED.clone());
             return Ok(false);
         }
         if node.types.is_empty() || node.types.has(kind.name()) {
