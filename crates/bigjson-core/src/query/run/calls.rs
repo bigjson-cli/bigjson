@@ -106,7 +106,7 @@ impl<'a> Run<'_, 'a> {
 }
 
 /// A number as a calculation gives it: whole when its double is.
-fn as_calculated(number: Number) -> Option<Number> {
+pub(super) fn as_calculated(number: Number) -> Option<Number> {
     number.calculate(Arithmetic::Add, Number::count(0))
 }
 

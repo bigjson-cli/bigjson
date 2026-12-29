@@ -226,7 +226,7 @@ fn every_case_gives_its_result() {
             }
         }
     }
-    assert_eq!(count, 660);
+    assert_eq!(count, 729);
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }
 

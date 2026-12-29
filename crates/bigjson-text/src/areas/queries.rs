@@ -47,9 +47,6 @@ pub static FIELDS_UNKNOWN: Text = Text::fixed("The fields of these records are n
 /// error: The names in an object are fixed. Use Object.fromEntries for others
 pub static FIXED_NAMES: Text = Text::fixed("The names in an object are fixed. Use Object.fromEntries for others");
 
-/// error: A function can stand only in map, filter, flatMap, some, every, find and reduce
-pub static FUNCTION_ONLY_IN_METHODS: Text = Text::fixed("A function can stand only in map, filter, flatMap, some, every, find and reduce");
-
 /// error: A function can stand only in map, flatMap and reduce
 pub static FUNCTION_ONLY_IN_SHAPING: Text = Text::fixed("A function can stand only in map, flatMap and reduce");
 

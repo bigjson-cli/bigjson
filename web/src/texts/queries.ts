@@ -42,9 +42,6 @@ export const fieldsUnknown: Text = /* @__PURE__ */ made(`The fields of these rec
 /** error: The names in an object are fixed. Use Object.fromEntries for others */
 export const fixedNames: Text = /* @__PURE__ */ made(`The names in an object are fixed. Use Object.fromEntries for others`);
 
-/** error: A function can stand only in map, filter, flatMap, some, every, find and reduce */
-export const functionOnlyInMethods: Text = /* @__PURE__ */ made(`A function can stand only in map, filter, flatMap, some, every, find and reduce`);
-
 /** error: A function can stand only in map, flatMap and reduce */
 export const functionOnlyInShaping: Text = /* @__PURE__ */ made(`A function can stand only in map, flatMap and reduce`);
 

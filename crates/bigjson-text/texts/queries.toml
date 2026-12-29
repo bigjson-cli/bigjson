@@ -270,12 +270,6 @@ code = "query"
 where = "under the query field"
 text = 'Unknown method "{name}". Did you mean "{meant}"?'
 
-[function_only_in_methods]
-kind = "error"
-code = "query"
-where = "under the query field"
-text = "A function can stand only in map, filter, flatMap, some, every, find and reduce"
-
 [function_only_in_shaping]
 kind = "error"
 code = "query"

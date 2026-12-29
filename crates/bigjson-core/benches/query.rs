@@ -37,7 +37,12 @@ const RUNS: usize = 5;
 
 /// The names of the table, the queries and their formats. The example is that of the design
 /// spec, with the list that these records have.
-const QUERIES: [(&str, Format, &str); 5] = [
+const QUERIES: [(&str, Format, &str); 6] = [
+    (
+        "a filter",
+        Format::Jsonl,
+        r#"$.filter(level == "error" and latency_ms > 500)"#,
+    ),
     (
         "three fields",
         Format::Jsonl,
@@ -52,11 +57,11 @@ const QUERIES: [(&str, Format, &str); 5] = [
     (
         "the example",
         Format::Jsonl,
-        r#"$.filter(r => r.level == "error" && r.tags.some(t => t != "web"))
+        r#"$.filter(level == "error" and any(tags, . != "web"))
  .map(r => ({
    time: r.ts,
    who: { id: r.user.id, name: r.user.name ?? "unknown" },
-   big: r.tags.filter(t => t > "a").map(t => t.length)
+   big: r.tags.filter(. > "a").map(t => t.length)
  }))"#,
     ),
     (
