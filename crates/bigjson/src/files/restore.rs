@@ -840,7 +840,7 @@ impl Files {
     /// here: so it does in the session, with its places, stages and indexes on fields. `new` is
     /// the entry for it, and `moved` says where its lists are. The caller holds
     /// [`Current::trees_turn`], and tells the pages which files are missing afterwards.
-    pub(super) fn moves_to(&self, current: &Current, old: &File, new: SavedFile, moved: &Moved) {
+    pub(super) fn moves_to(current: &Current, old: &File, new: &SavedFile, moved: &Moved) {
         let seat = old.seat();
         if let Some(seat) = &seat {
             // Nothing more is kept of it.
@@ -856,7 +856,7 @@ impl Files {
             let replaced = state.files.iter().filter(|file| file.place == new.place);
             gone.extend(replaced.map(|file| file.key.clone()));
             gone.retain(|key| Some(key) != before.as_ref());
-            let after = current.shown(&new);
+            let after = current.shown(new);
             let path = known.as_ref().map(|known| current.shown(known));
             if path.as_ref() != Some(&after) {
                 state.view.places.retain(|place| place.file != after);
@@ -888,16 +888,15 @@ impl Files {
         current.locked().change(|state| {
             // The session may have no room for it, or no name.
             if !state.files.iter().any(|file| file.key == new.key) {
-                let after = current.shown(&new);
+                let after = current.shown(new);
                 let is_other = |path: &str| path != after;
                 state.view.places.retain(|place| is_other(&place.file));
                 state.view.active = state.view.active.take().filter(|path| is_other(path));
                 tidy_names(state, current);
             }
         });
-        // Also writes the state soon.
+        // Also writes the state soon. What it has refused is told then.
         current.take_out(&gone);
-        current.tell_refused(self);
     }
 
     /// The file is new here: its indexes are those that the session names. They are begun
@@ -1585,7 +1584,7 @@ mod tests {
                 .iter()
                 .position(|it| Some(&it.key) == file.key().as_ref());
             let new = new_at(&format!("new{count}.jsonl"));
-            files.moves_to(&current, &file, new.clone(), &Moved::nothing());
+            Files::moves_to(&current, &file, &new, &Moved::nothing());
             let after = current.locked().state().files;
             assert!(current.locked().refused().is_empty());
             // The first time the file has left the session, and the second one is one more.

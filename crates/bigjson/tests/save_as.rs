@@ -4,14 +4,14 @@
 mod support;
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use bigjson::browse::shown_path;
-use bigjson::server::testing::{Gate, Handles, Hooks, opening};
+use bigjson::server::testing::{Clock, Gate, Handles, Hooks, opening};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::profile::Profile;
 use bigjson_core::save::{SaveStep, SaveWatch};
@@ -515,6 +515,41 @@ fn a_target_that_is_opened_at_the_rename() {
     }
 }
 
+/// Somebody has begun to read the target before the last moment, and ends during the rename.
+#[test]
+fn a_target_that_was_just_read() {
+    let (gate, reading) = (Gate::new(), Gate::new());
+    let _open = [OpenAtEnd(gate.clone()), OpenAtEnd(reading.clone())];
+    reading.open();
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Rename, &gate),
+        open_gate: Some(reading.clone()),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    page.change("3");
+    let b = server.write("b.jsonl", "7\n");
+    let c = server.write("c.jsonl", "8\n");
+    reading.close();
+    let (mut other, mut third) = (server.tab(), server.tab());
+    let asked = other.send("file.open", json!({ "path": b }));
+    wait_until("the reading", || reading.waiting() == 1);
+    let id = page.send(&b, true);
+    wait_until("the rename", || gate.waiting() == 1);
+    reading.open();
+    // So long that the other one has come to its end, too.
+    for _ in 0..3 {
+        let file = third.open(&c);
+        third.ask("file.close", json!({ "file": file["id"] }));
+    }
+    gate.open();
+    page.saved(id);
+    let opened = other.answer(asked)["file"].take();
+    assert_eq!(opened["id"], page.file["id"], "{opened}");
+    let hello = other.ask("hello", json!({}));
+    assert_eq!(hello["files"].as_array().map(Vec::len), Some(1));
+}
+
 #[test]
 fn save_as_with_nothing_pending() {
     let steps = Arc::new(AtomicUsize::new(0));
@@ -865,6 +900,15 @@ fn odd_targets() {
     stop(page);
 }
 
+/// Another byte, and the time as before.
+fn change_quietly(path: &Path, at: u64, text: &str) {
+    let time = facts(path).1;
+    let mut file = OpenOptions::new().write(true).open(path).expect("a file");
+    file.seek(SeekFrom::Start(at)).expect("it is there");
+    file.write_all(text.as_bytes()).expect("it is written");
+    file.set_modified(time).expect("a time");
+}
+
 fn append(path: &Path, text: &str) {
     let mut file = OpenOptions::new().append(true).open(path).expect("a file");
     file.write_all(text.as_bytes()).expect("it is written");
@@ -876,11 +920,19 @@ fn a_file_that_is_gone_or_changed() {
     let _open = OpenAtEnd(gate.clone());
     gate.open();
     let late: Arc<Mutex<Option<PathBuf>>> = Arc::default();
-    let (held, comes) = (gate.clone(), Arc::clone(&late));
+    let moved: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+    let (held, comes, moves) = (gate.clone(), Arc::clone(&late), Arc::clone(&moved));
     let server = server(Hooks {
         save_watch: watch(move |step| {
             if step == SaveStep::Write(0) {
                 held.wait(&Cancel::new());
+            }
+            // All is copied.
+            if step == SaveStep::CompareAgain
+                && let Some(path) = moves.lock().expect("no panic").take()
+            {
+                change_quietly(&path, 100_000, "9");
+                append(&path, "6\n");
             }
             if step == SaveStep::Rename
                 && let Some(path) = comes.lock().expect("no panic").take()
@@ -984,6 +1036,27 @@ fn a_file_that_is_gone_or_changed() {
     assert!(!server.path(&new).exists());
     close(page, true);
 
+    // Changed in a way that neither its size nor its time tells, which a save has found.
+    let (mut page, new) = start();
+    change_quietly(&path, 0, "9");
+    assert_eq!(page.not_saved().0, "changed");
+    page.forget();
+    assert_eq!(page.not_saved_as(&new, false).0, "changed");
+    // Nothing is written, so nothing is told.
+    page.tab.settle();
+    assert_eq!(page.tab.names(), Vec::<String>::new());
+    close(page, true);
+
+    // The same in the middle of a log, together with growth, while the save writes. It has
+    // grown before, too, and nobody asks whether to save anyway: there is no answer to that.
+    let mut page = Page::new(&server, "a.jsonl", numbered_lines(20_000));
+    page.change("3");
+    append(&path, "4\n");
+    *moved.lock().expect("no panic") = Some(path.clone());
+    assert_eq!(page.not_saved_as("middle.jsonl", false).0, "changed");
+    assert!(!server.path("middle.jsonl").exists());
+    close(page, true);
+
     // A log that grows: nobody is asked. What came before the save is in both, what comes
     // while it writes only in the old one, which goes on.
     let (mut page, new) = start();
@@ -1034,12 +1107,22 @@ fn the_new_file_is_watched() {
 #[test]
 fn a_new_file_that_nobody_can_read() {
     let faults = Arc::new(AtomicUsize::new(0));
+    // The save has not ended when it has answered.
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    gate.open();
+    let held = gate.clone();
     let place = Place::new();
     let path = place.write("a.jsonl", "1\n2\n");
     let server = place.start_with(
         &["--session", "s"],
         quiet(Hooks {
             saved_faults: Some(Arc::clone(&faults)),
+            swap: Some(Arc::new(move |has_ended| {
+                if has_ended {
+                    held.wait(&Cancel::new());
+                }
+            })),
             ..Hooks::default()
         }),
     );
@@ -1053,6 +1136,7 @@ fn a_new_file_that_nobody_can_read() {
     page.change("4");
     page.forget();
     faults.store(2, Ordering::SeqCst);
+    gate.close();
     assert_eq!(page.not_saved_as("c.jsonl", false).0, "internal");
     assert_eq!(page.end_of_save().get("failed"), None);
     let session = page.tab.event("session.updated")["session"].take();
@@ -1067,7 +1151,7 @@ fn a_new_file_that_nobody_can_read() {
     let hello = page.tab.ask("hello", json!({}));
     assert_eq!(hello["files"][0]["path"], new);
     assert_eq!(hello["session"]["missing"], json!([]));
-    // And the path is free for the next one.
+    gate.open();
     let mut other = Page::at(server.tab(), hello["files"][0].clone());
     assert_eq!(other.texts(), ["4", "2"]);
 }
@@ -1450,9 +1534,11 @@ fn a_link_to_a_copy() {
 /// The handles are counted: the old file is let go.
 #[test]
 fn nothing_of_the_old_file_stays() {
-    let handles = Handles::new(4);
+    let (handles, clock) = (Handles::new(4), Clock::new());
     let server = server(Hooks {
         handles: Some(handles.clone()),
+        // Nobody waits for a later look at the old file: it is still there with all of it.
+        clock: Some(clock.clone()),
         ..Hooks::default()
     });
     let mut page = Page::new(&server, "0.jsonl", "1\n2\n");
@@ -1465,6 +1551,7 @@ fn nothing_of_the_old_file_stays() {
             format!("{round}\n2\n")
         );
         wait_until("the old file", || handles.free() == free);
+        assert!(!clock.is_awaited());
     }
     assert_eq!(names(&server).len(), 21);
 }
@@ -1577,6 +1664,10 @@ fn a_session_follows_a_save() {
     let state = state_in(&folder);
     assert_eq!(names_in(&state), ["sub.jsonl", "new.json"]);
     assert!(!state.to_string().contains("not in the state"));
+    // The names by which a list is found again belong to the new file.
+    let named = json!([{ "file": state["files"][1]["key"], "container": orders,
+        "names": ["orders"] }]);
+    assert_eq!(state["named"], named);
     // What was kept of the old files is gone.
     let kept = names_at(&folder.join("indexes"));
     assert_eq!(kept.len(), 2, "{kept:?}");
@@ -1741,7 +1832,7 @@ fn as_child() {
     let place = Place::within(Path::new(&folder));
     // The state is on the disk before the save begins, and not once more before the kill.
     let hooks = quiet(Hooks {
-        clock: Some(bigjson::server::testing::Clock::new()),
+        clock: Some(Clock::new()),
         save_watch: watch(move |now| {
             if SaveStep::ALL.get(step) == Some(&now) {
                 println!("\nwaiting");

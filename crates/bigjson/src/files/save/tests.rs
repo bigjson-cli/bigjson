@@ -152,3 +152,32 @@ fn a_save_of_a_state_that_is_gone() {
     assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
     files.stop();
 }
+
+/// A path that a save gives a new file belongs to nobody else.
+#[test]
+fn a_path_is_taken_once() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let files = files_in(folder.path(), Hooks::default());
+    let [a, b] = ["a.jsonl", "b.jsonl"].map(|name| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, "1\n").expect("it is written");
+        files.open(&path, None).expect("it opens")
+    });
+    let new = folder.path().join("c.jsonl");
+    let mut hub = files.hub();
+    // One that is open, but for the file itself.
+    assert!(!hub.take_path(b.path(), a.id()));
+    assert!(hub.take_path(a.path(), a.id()));
+    hub.give_path_back(a.id());
+    assert!(hub.take_path(&new, a.id()));
+    assert!(!hub.take_path(&new, b.id()));
+    // Only who has it gives it back.
+    hub.give_path_back(b.id());
+    assert!(hub.is_taken(&new));
+    hub.give_path_back(a.id());
+    assert!(hub.take_path(&new, b.id()));
+    drop(hub);
+    files.stop();
+}

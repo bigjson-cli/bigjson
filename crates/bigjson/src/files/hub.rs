@@ -49,8 +49,9 @@ pub(crate) struct Hub {
     views: HashMap<ViewId, Arc<View>>,
     /// The stages of the containers that some tab has shown.
     pub trees: Trees,
-    /// Paths to which a Save as is just giving a new file: see [`take_path`](Self::take_path).
-    taken: Vec<PathBuf>,
+    /// Paths to which a Save as is just giving a new file, with the file that is saved: see
+    /// [`take_path`](Self::take_path).
+    taken: Vec<(FileId, PathBuf)>,
     last_file: u64,
     last_view: u64,
     last_tab: u64,
@@ -144,16 +145,18 @@ impl Hub {
         if is_open || self.is_taken(path) {
             return false;
         }
-        self.taken.push(path.to_owned());
+        self.taken.push((by, path.to_owned()));
         true
     }
 
     pub(super) fn is_taken(&self, path: &Path) -> bool {
-        self.taken.iter().any(|taken| taken == path)
+        self.taken.iter().any(|(_, taken)| taken == path)
     }
 
-    pub(super) fn give_path_back(&mut self, path: &Path) {
-        self.taken.retain(|taken| taken != path);
+    /// In the step in which the save of this file is answered: whoever hears of it can open the
+    /// new file at once.
+    pub(super) fn give_path_back(&mut self, of: FileId) {
+        self.taken.retain(|(by, _)| *by != of);
     }
 
     /// The caller has looked whether the path is [taken](Self::is_taken).

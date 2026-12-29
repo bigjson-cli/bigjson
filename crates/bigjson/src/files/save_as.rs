@@ -45,15 +45,17 @@ pub(super) struct Target {
     pub overwrite: bool,
 }
 
-/// A path that nobody else opens or takes. Dropped, it is free again: not under the hub.
+/// A path that nobody else opens or takes. Dropped, it is free again, if the save has not
+/// [given it back](super::Hub::give_path_back) yet: not under the hub.
 pub(super) struct Taken<'a> {
     files: &'a Files,
+    by: FileId,
     pub path: PathBuf,
 }
 
 impl Drop for Taken<'_> {
     fn drop(&mut self) {
-        self.files.hub().give_path_back(&self.path);
+        self.files.hub().give_path_back(self.by);
     }
 }
 
@@ -150,6 +152,7 @@ impl Files {
         }
         Ok(Taken {
             files: self,
+            by: by.id,
             path: path.to_owned(),
         })
     }
@@ -164,9 +167,7 @@ impl Files {
             &folders.config,
             &folders.sessions,
         ];
-        self.is_copy(path)
-            || own.iter().any(|own| path.starts_with(canonical(own)))
-            || is_in_session_folder(path)
+        own.iter().any(|own| path.starts_with(canonical(own))) || is_in_session_folder(path)
     }
 
     /// Why a file cannot be saved in its place whatever is on the disk: it is a copy that
@@ -269,11 +270,7 @@ impl Files {
         let key = file.key().or_else(|| FileKey::random().ok());
         let Some(key) = key else { return };
         let new = entry(current, &key, &file.path, file.given.kind);
-        self.moves_to(current, old, new, moved);
-        let files = current.locked().state().files;
-        if !files.iter().any(|known| known.key == key) {
-            *lock(&file.session) = None;
-        }
+        Self::moves_to(current, old, &new, moved);
     }
 
     /// The same when nobody can read the new file: it is missing in the session. Gives its
@@ -287,12 +284,7 @@ impl Files {
         let seat = Self::seat_for_new(current, old, path)?;
         let new = entry(current, &seat.key, path, Some(old.kind));
         let _turn = current.trees_turn();
-        self.moves_to(
-            current,
-            old,
-            new.clone(),
-            &Moved::as_a_whole(Since::Changed),
-        );
+        Self::moves_to(current, old, &new, &Moved::as_a_whole(Since::Changed));
         Some(new)
     }
 

@@ -796,6 +796,7 @@ impl Files {
         // The old state refuses nothing any more: nobody can ask it.
         drop(saving.take());
         let gone = hub.replace_saved(Arc::clone(file))?;
+        hub.give_path_back(old.id);
         for (list, tree) in known {
             hub.trees.begin(file.id, &list, tree);
         }
@@ -843,6 +844,7 @@ impl Files {
             let mut hub = self.hub();
             drop(saving.take());
             let gone = hub.remove_file(old.id)?;
+            hub.give_path_back(old.id);
             if let Some(answer) = answer.take() {
                 answer(Err(&why));
             }
@@ -860,6 +862,9 @@ impl Files {
             self.tell_missing(&hub);
             gone
         };
+        if let Some(called) = &self.hooks().swap {
+            called(true);
+        }
         self.closed(gone);
         Ok(())
     }
