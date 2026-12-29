@@ -4,6 +4,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as queries from '../src/texts/queries.ts';
 import {
   dialog,
@@ -168,7 +169,7 @@ test('names in a preview are text', async ({ page, run }, testInfo) => {
   const line = JSON.stringify({ [IMAGE]: SCRIPT, plain: IMAGE, [SCRIPT]: [IMAGE] });
   writeFileSync(path, `${line}\n`.repeat(3));
   await openPage(page, await run({ files: [path] }));
-  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('button', { name: layout.exportButton }).click();
   const box = dialog(page, 'Export records');
   const preview = box.getByRole('region', { name: 'Preview' });
   // The records as they are, and a table whose columns are the names of the file.
@@ -194,7 +195,7 @@ test('names in a preview are text', async ({ page, run }, testInfo) => {
   await box.getByRole('textbox', { name: 'Write to' }).fill(testInfo.outputPath('out.tsv'));
   await box.getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.getByText(/^Exported 3 records/)).toBeVisible();
-  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('button', { name: layout.exportButton }).click();
   await box.getByRole('button', { name: 'Recent queries' }).click();
   await expect(box.getByRole('dialog', { name: 'Recent queries' })).toContainText(IMAGE);
 

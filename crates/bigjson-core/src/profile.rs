@@ -9,6 +9,8 @@ mod fields;
 #[cfg(test)]
 mod long_tests;
 mod members;
+#[cfg(test)]
+mod now_tests;
 mod number;
 mod sample;
 mod suggest;
@@ -18,11 +20,15 @@ mod usual_tests;
 use std::sync::Mutex;
 
 use crate::cancel::Cancel;
-use crate::container::{Container, LongRecords, Walk};
+use crate::container::{Container, LongRecords, Record, Walk};
 use crate::error::Error;
 use crate::formats::Format;
 use crate::kind::ContainerKind;
-use crate::limits::{CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
+use crate::limits::{
+    CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, SAMPLE_MAX_RECORDS, TESTED_ALONE_ABOVE_BYTES,
+    TESTED_RECORD_MAX_BYTES,
+};
+use crate::overlay::{Laid, Look, Mark, Now, Untouched};
 use crate::path::FieldPath;
 use crate::source::ReadAt;
 use crate::span::Span;
@@ -296,7 +302,7 @@ pub struct Member {
 /// It has room for long records of its own. Beside filters it is
 /// [`profile_within`] that keeps memory low.
 pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Error> {
-    profile_over(container, &crate::overlay::Untouched, cancel)
+    profile_over(container, &Untouched, cancel)
 }
 
 /// As [`profile`]. Holds what a walk holds while it has the text of a long record, so
@@ -309,19 +315,21 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
 /// As [`profile`]. [`Error::Cancelled`] also soon after the signal of `how` is set while
 /// it waits.
 pub fn profile_within(container: &dyn Container, how: Walk<'_>) -> Result<Profile, Error> {
-    taken(container, &crate::overlay::Untouched, how)
+    taken(container, &Untouched, how)
 }
 
 /// [`profile`] of the records as they look now. The places of the sample are those of the
 /// file. A record that is marked deleted is left out, and those that are not in the file are
-/// not sampled, except when the sample holds every record.
+/// not sampled, except when the sample holds every record: all of the file, and with the new
+/// ones no more than [`SAMPLE_MAX_RECORDS`]. Without them the profile is not
+/// [`whole`](Profile::whole).
 ///
 /// # Errors
 ///
 /// As [`profile`].
 pub fn profile_over(
     container: &dyn Container,
-    laid: &dyn crate::overlay::Laid,
+    laid: &dyn Laid,
     cancel: &Cancel,
 ) -> Result<Profile, Error> {
     let (alone, long) = (Mutex::default(), LongRecords::default());
@@ -333,56 +341,127 @@ pub fn profile_over(
     taken(container, laid, how)
 }
 
-fn taken(
+/// [`profile_over`] in the room that `how` gives: as [`profile_within`].
+///
+/// # Errors
+///
+/// As [`profile_within`].
+pub fn profile_over_within(
     container: &dyn Container,
-    _laid: &dyn crate::overlay::Laid,
+    laid: &dyn Laid,
     how: Walk<'_>,
 ) -> Result<Profile, Error> {
+    taken(container, laid, how)
+}
+
+fn taken(container: &dyn Container, laid: &dyn Laid, how: Walk<'_>) -> Result<Profile, Error> {
     let cancel = how.cancel;
+    let is_untouched = laid.is_empty();
     let mut tree = fields::Tree::new();
     let mut sizes = Vec::new();
     // For the records that are not long.
     let mut own = Vec::new();
     let mut awake = None;
-    let taken = sample::sample(container, cancel, &mut |record| {
-        sizes.extend(record.text().map(|text| text.len()));
-        let Some(text) = record
-            .text()
-            .filter(|text| text.len() <= TESTED_RECORD_MAX_BYTES)
-        else {
+    let mut deleted = 0;
+    let sample = sample::sample(container, cancel, &mut |record| {
+        let in_file = record.text();
+        // A bulk change reads all of a record to tell how it looks, into memory of its own.
+        // So its place is there before.
+        let mut held = Some(match in_file {
+            Some(text) if text.len() <= TESTED_RECORD_MAX_BYTES => {
+                // Among long records the memory is used again: new memory for each took a
+                // tenth of the time. It is let go as soon as there is none.
+                if text.len() > LONG_RECORD_ABOVE_BYTES {
+                    awake.get_or_insert_with(|| how.long.stay_awake());
+                } else {
+                    awake = None;
+                }
+                how.hold_for(text.len())?
+            }
+            _ => how.hold_for(0)?,
+        });
+        let (now, can_be_read) = if is_untouched {
+            (None, true)
+        } else {
+            look(laid, record, cancel)?
+        };
+        if now.as_ref().is_some_and(|now| now.mark == Mark::Deleted) {
+            deleted += 1;
+            return Ok(());
+        }
+        let bytes = container.bytes();
+        let (source, text): (&dyn ReadAt, Option<Span>) = match &now {
+            Some(now) => (&now.text, Some(Span::new(0, now.text.size()))),
+            None => (&*bytes, in_file),
+        };
+        sizes.extend(text.map(Span::len));
+        let is_read = |text: &Span| can_be_read && text.len() <= TESTED_RECORD_MAX_BYTES;
+        let Some(text) = text.filter(is_read) else {
             return Ok(());
         };
-        // Among long records the memory is used again: new memory for each took a tenth of
-        // the time. It is let go as soon as there is none.
-        if text.len() > LONG_RECORD_ABOVE_BYTES {
+        if room_of(text.len()) > in_file.map_or(0, |text| room_of(text.len())) {
+            // Nobody asks for a place with one in his hands.
+            held = None;
             awake.get_or_insert_with(|| how.long.stay_awake());
-        } else {
-            awake = None;
         }
-        let mut held = how.hold_for(text.len())?;
+        let mut held = match held {
+            Some(held) => held,
+            None => how.hold_for(text.len())?,
+        };
         let memory = held.memory(&mut own, text.range().len());
-        read_text(&*container.bytes(), text, memory, cancel)?;
+        read_text(source, text, memory, cancel)?;
         tree.add(memory, cancel)
     })?;
     // What follows takes time and reads no records.
     drop((own, awake));
+    let new = laid.inserted();
+    let mut sampled = sample.sampled - deleted;
+    let has_room = sampled + new.len() as u64 <= SAMPLE_MAX_RECORDS;
+    let is_whole = sample.whole && (new.is_empty() || has_room);
+    if is_whole {
+        for new in new {
+            sampled += 1;
+            sizes.push(new.text.len() as u64);
+            if new.text.len() as u64 <= TESTED_RECORD_MAX_BYTES {
+                tree.add(&new.text, cancel)?;
+            }
+        }
+    }
     let members = match container.kind() {
-        ContainerKind::Object => members::members(container, how)?,
+        ContainerKind::Object => members::members(container, laid, how)?,
         ContainerKind::List => None,
     };
     let mut suggestions = suggest::Suggestions::default();
-    suggestions.records(tree.broken, taken.sampled, sizes);
+    suggestions.records(tree.broken, sampled, sizes);
     let (partly, cut) = (tree.partly, tree.cut);
     let fields = tree.into_fields(cancel, &mut suggestions)?;
     Ok(Profile {
-        sampled: taken.sampled,
-        whole: taken.whole && !cut,
-        provisional: taken.provisional,
+        sampled,
+        whole: is_whole && !cut,
+        provisional: sample.provisional,
         fields,
         members,
-        suggestions: suggestions.finish(taken.sampled, cancel)?,
+        suggestions: suggestions.finish(sampled, cancel)?,
         partly: partly || cut,
     })
+}
+
+/// How a record looks now. `None`: as in the file. `false`: it holds more changes than can be
+/// looked at, so it is like one that is too large.
+fn look(laid: &dyn Laid, record: &Record, cancel: &Cancel) -> Result<(Option<Now>, bool), Error> {
+    match laid.now(record, Look::Whole, cancel) {
+        Err(Error::TooLarge { .. }) => Ok((laid.now(record, Look::Beginning, cancel)?, false)),
+        now => Ok((now?, true)),
+    }
+}
+
+/// Which memory a text needs: that of the thread, that of a place among the long records, or
+/// the one for large records. 0 also for one that is not read.
+fn room_of(bytes: u64) -> u8 {
+    if bytes > TESTED_RECORD_MAX_BYTES {
+        return 0;
+    }
+    u8::from(bytes > LONG_RECORD_ABOVE_BYTES) + u8::from(bytes > TESTED_ALONE_ABOVE_BYTES)
 }
 
 /// Fills `memory` with `text`. What was in it before is another record, so this fails when

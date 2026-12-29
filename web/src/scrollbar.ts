@@ -1,7 +1,8 @@
 // The scrollbar. It speaks in fractions of the container (0 to 1) and knows
 // nothing about records; the data view decides what a fraction means. Behind the
 // thumb it marks the parts in which the filter has found something.
-import { h } from './dom.ts';
+import { h, say } from './doors.ts';
+import type { Text } from './text.ts';
 
 const MIN_THUMB = 28; // pixels
 const MARK_WIDTH = 3; // pixels, as in data.css
@@ -17,7 +18,7 @@ export interface ScrollbarEvents {
   page(dir: 1 | -1): void;
   release(): void;
   /** What stands beside the thumb while it is dragged. */
-  tip(fraction: number): string;
+  tip(fraction: number): Text;
 }
 
 export class Scrollbar {
@@ -103,7 +104,7 @@ export class Scrollbar {
     this.#thumb.style.height = `${this.#thumbHeight}px`;
     this.#thumb.style.transform = `translateY(${top}px)`;
     if (this.#grip === null) return;
-    this.#tip.textContent = this.#on.tip(this.#fraction);
+    say(this.#tip, this.#on.tip(this.#fraction));
     this.#tip.style.top = `${top + this.#thumbHeight / 2}px`;
   }
 

@@ -1,18 +1,20 @@
 // The completion list under the caret of the filter input, or of a field of several
 // lines. The server says what is offered. The input keeps the focus; this only
 // listens to its keys.
-import { h } from './dom.ts';
+import { h, sayAs } from './doors.ts';
 import type { CompletionKind, Completion as Item } from './protocol/index.ts';
+import { data, type Text, told } from './text.ts';
+import * as layout from './texts/layout.ts';
 
-const BADGES: Record<CompletionKind, string> = {
-  field: 'field',
-  function: 'fn',
-  record: '$',
-  operator: 'op',
-  value: 'val',
-  type: 'type',
-  method: 'method',
-  query: 'query',
+const BADGES: Record<CompletionKind, Text> = {
+  field: layout.badgeField,
+  function: layout.badgeFunction,
+  record: data('$'), // not a text: syntax of the query
+  operator: layout.badgeOperator,
+  value: layout.badgeValue,
+  type: layout.badgeType,
+  method: layout.badgeMethod,
+  query: layout.badgeQuery,
 };
 /** So many rows are drawn; a server offers far fewer. */
 const ROWS = 200;
@@ -79,7 +81,7 @@ export class CompletionList {
     this.#input = input;
     this.#source = source;
     this.#list = h('div.completion', { role: 'listbox', id, hidden: true });
-    this.#list.setAttribute('aria-label', 'Completions');
+    sayAs(this.#list, 'aria-label', layout.completions);
     document.getElementById(id)?.remove();
     host.append(this.#list);
     input.setAttribute('role', 'combobox');
@@ -164,8 +166,8 @@ export class CompletionList {
           'div.item',
           { role: 'option', id: `${this.#list.id}-${index}` },
           h('span.kind', {}, BADGES[item.kind]),
-          h('span.text.mono', {}, cut(item.label, SHOWN)),
-          h('span.hint', {}, cut(item.detail, SHOWN)),
+          h('span.text.mono', {}, data(cut(item.label, SHOWN))),
+          h('span.hint', {}, told(cut(item.detail, SHOWN))),
         ),
       ),
     );

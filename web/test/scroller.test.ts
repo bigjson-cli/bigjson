@@ -9,7 +9,9 @@ import type { Editing } from '../src/editing.ts';
 import type { LineRef } from '../src/files.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import { Scroller, type Source } from '../src/scroller.ts';
+import { data } from '../src/text.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as recordTexts from '../src/texts/records.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -845,7 +847,7 @@ describe('when the server is slow or fails', () => {
     shown.wheel(195 * LINE);
     await until(() => shown.notes().length > 0);
     expect(performance.now() - start).toBeGreaterThan(149);
-    expect(shown.notes()).toEqual(['searching…']);
+    expect(shown.notes()).toEqual([recordTexts.searching]);
     shown.backend.release();
     await until(() => shown.notes().length === 0);
     expect(shown.rows().length).toBeGreaterThan(20);
@@ -1037,7 +1039,7 @@ describe('keys', () => {
     shown.session.toggleFold(shown.line(0));
     await until(() => shown.rows().length === 5);
     expect([1, 2, 3].map((index) => shown.line(index).kind)).toEqual(['stub', 'stub', 'stub']);
-    expect(shown.texts()[1]).toBe('"a": […],300 items · 300 KB');
+    expect(shown.texts()[1]).toBe(`"a": […],${recordTexts.itemCount(300)} · 300 KB`);
 
     const zoomIn = vi.spyOn(shown.session, 'zoomIn').mockImplementation(() => {});
     await select(shown, 3);
@@ -1055,7 +1057,7 @@ describe('keys', () => {
     expect(shown.line(1).kind).toBe('open');
     expect(shown.place().current).toMatchObject({ kind: 'open', path: ['a'] });
     await press(shown, 'ArrowLeft');
-    expect(shown.texts()[1]).toBe('"a": […],300 items');
+    expect(shown.texts()[1]).toBe(`"a": […],${recordTexts.itemCount(300)}`);
     await press(shown, 'ArrowRight');
     expect(shown.texts()[2]).toMatch(/^"xxx/);
   });
@@ -1648,7 +1650,7 @@ describe('clicks', () => {
     await until(() => shown.rows().length === 3);
     shown.click(act(shown, 1, 'open'));
     await until(() => Boolean(act(shown, 1, 'copy')));
-    expect(shown.texts()[1]).toMatch(/^"a": "x{4095}…1\.1 MBCopy value$/);
+    expect(shown.texts()[1]).toMatch(new RegExp(`^"a": "x{4095}…1\\.1 MB${recordTexts.copyValue}$`));
     shown.click(act(shown, 1, 'copy'));
     expect(copyValue.mock.calls).toEqual([[shown.line(0).id, ['a'], 'value']]);
   });
@@ -1738,7 +1740,14 @@ it('a stopped search is not made again when the record on top is gone', async ()
     isEmpty: false,
     seek,
   } as unknown as Source;
-  const events = { frame() {}, current() {}, drag() {}, release() {}, tip: () => '', isOff: () => false };
+  const events = {
+    frame() {},
+    current() {},
+    drag() {},
+    release() {},
+    tip: () => data(''),
+    isOff: () => false,
+  };
   const scroller = new Scroller(document.createElement('div'), events);
   scroller.show(source, { anchor: { id: '1', line: 0, px: 0 }, fraction: 0, current: null }, false);
   state.stopped = true;

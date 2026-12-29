@@ -3,6 +3,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
+import * as layout from '../src/texts/layout.ts';
 import { until } from './backend.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 
@@ -21,8 +22,8 @@ it('depth buttons', async () => {
   $('expand-all').click();
   $('collapse-all').click();
   expect(foldAll.mock.calls).toEqual([[true, 3], [true, 3], [false]]);
-  button('All', $('depth')).click();
-  expect(pressed()).toEqual(['All']);
+  button(layout.allLevels, $('depth')).click();
+  expect(pressed()).toEqual([layout.allLevels]);
   expect(foldAll).toHaveBeenLastCalledWith(true, Number.POSITIVE_INFINITY);
 });
 

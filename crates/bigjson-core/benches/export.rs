@@ -3,7 +3,8 @@
 //! 11a). The maker writes the records as they are too, so both give the same bytes.
 //!
 //! The file was just written, so the system reads it from its memory and not from the
-//! disk. `BIGJSON_BENCH_MIB` sets its size, 400 when it is not set. Each export goes to a
+//! disk. The lines with "changed" are about a file with pending changes: one, or a bulk change
+//! that sets a value in a tenth of the records. `BIGJSON_BENCH_MIB` sets its size, 400 when it is not set. Each export goes to a
 //! file, which includes bringing it to the disk, and to a stream that forgets it. A word
 //! behind `--` picks the lines of the table whose name holds it.
 
@@ -25,8 +26,15 @@ use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::FileKind;
 use bigjson_core::limits::MIB;
+use bigjson_core::overlay::changes::{Action, Changes, NewChange, Place as At, Step};
+use bigjson_core::overlay::{Laid, untouched};
 use bigjson_core::pass::{Filtered, Passes, RecordTest};
-use bigjson_core::save::{AsIs, Choice, Matching, Ordered, To, export_made, export_to};
+use bigjson_core::path::{ContainerPath, FieldPath, FieldStep, PathStep};
+use bigjson_core::record::RecordId;
+use bigjson_core::rows::{Row, RowOf, RowsInOrder};
+use bigjson_core::save::{
+    AsIs, Choice, Matching, Ordered, To, export_made, export_rows, export_to,
+};
 use bigjson_core::source::{ReadAt, SourceFile};
 use bigjson_core::table::Frame;
 use pass_support::{ByCondition, open, wait_until_done, workers};
@@ -97,6 +105,48 @@ impl Matching for EveryRecord<'_> {
     }
 }
 
+/// The same as rows, with what the changes make of them.
+struct EveryRow<'a>(EveryRecord<'a>, &'a dyn Laid);
+
+impl RowsInOrder for EveryRow<'_> {
+    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Row>>, Error> {
+        let Some(records) = self.0.next(cancel)? else {
+            return Ok(None);
+        };
+        let is_untouched = self.1.is_empty();
+        let as_row = |record: Record| {
+            let now = if is_untouched {
+                None
+            } else {
+                self.1
+                    .now(&record, bigjson_core::overlay::Look::Whole, cancel)?
+            };
+            Ok(Row {
+                of: RowOf::File(record),
+                mark: now.map(|now| now.mark),
+                is_kept: false,
+            })
+        };
+        records
+            .into_iter()
+            .map(as_row)
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
+}
+
+/// The file after one step.
+fn after(file: &Arc<dyn Container>, step: impl FnOnce(At) -> Step) -> Arc<dyn Laid> {
+    let at = At {
+        path: ContainerPath::File,
+        container: Arc::clone(file),
+    };
+    let mut changes = Changes::new(Arc::clone(file), FileKind::Jsonl);
+    let prepared = changes.prepare(step(at.clone()), &Cancel::new());
+    changes.apply(prepared.unwrap_or_else(|refused| panic!("{refused}")));
+    changes.overlay().over(&at)
+}
+
 /// The highest resident memory of this program since the last time, in MB. Only Linux
 /// tells it in this way.
 fn peak_memory() -> f64 {
@@ -136,7 +186,12 @@ fn measure(runs: usize, target: &Path, run: &Run<'_>, records: u64) -> [Duration
     ]
 }
 
-fn made<'a>(container: &'a Arc<dyn Container>, choice: Choice<'a>, threads: usize) -> Run<'a> {
+fn made<'a>(
+    container: &'a Arc<dyn Container>,
+    laid: &'a Arc<dyn Laid>,
+    choice: Choice<'a>,
+    threads: usize,
+) -> Run<'a> {
     Box::new(move |to| {
         let frame = Frame {
             head: Vec::new(),
@@ -146,7 +201,7 @@ fn made<'a>(container: &'a Arc<dyn Container>, choice: Choice<'a>, threads: usiz
         };
         let work = Ordered {
             container,
-            laid: &bigjson_core::overlay::untouched(),
+            laid,
             choice,
             maker: &AsIs(FileKind::Jsonl),
             frame: &frame,
@@ -218,17 +273,54 @@ fn main() {
         let done = export_to(&*file, &mut matches, FileKind::Jsonl, to, progress, &cancel);
         done.map(|done| done.records)
     });
+    let nothing = untouched();
+    let one = after(&file, |at| Step::Add {
+        at,
+        record: Some(RecordId::File(0)),
+        change: NewChange::Set {
+            path: vec![PathStep::Key("latency_ms".to_owned())],
+            text: "1".to_owned(),
+        },
+    });
+    let many = after(&file, |at| Step::Bulk {
+        at,
+        set: filtered.freeze().expect("the count is done"),
+        action: Action::Set {
+            path: FieldPath(vec![FieldStep::Key("latency_ms".to_owned())]),
+            text: "1".to_owned(),
+        },
+        label: "warnings".into(),
+    });
+    let rows = |laid: &'_ Arc<dyn Laid>| -> Run<'_> {
+        let (file, laid) = (Arc::clone(&file), Arc::clone(laid));
+        Box::new(move |to| {
+            let all = EveryRecord {
+                container: &*file,
+                last: None,
+            };
+            let mut rows = EveryRow(all, &*laid);
+            let (progress, cancel) = (&mut |_| (), Cancel::new());
+            let format = FileKind::Jsonl;
+            let done = export_rows(&*file, &*laid, &mut rows, format, to, progress, &cancel);
+            done.map(|done| done.records)
+        })
+    };
     let mut cases = vec![
         ("export, every record", 1, every, records),
         ("export, known matches", 1, in_order, matched),
+        ("export, rows", 1, rows(&nothing), records),
+        ("export, a tenth changed", 1, rows(&many), records),
     ];
-    for (name, choice, count) in [
-        ("made, every record", Choice::Every, records),
-        ("made, known matches", known, matched),
-        ("made, tested on the way", tested, matched),
+    for (name, laid, choice, count) in [
+        ("made, every record", &nothing, Choice::Every, records),
+        ("made, known matches", &nothing, known, matched),
+        ("made, tested on the way", &nothing, tested, matched),
+        ("made, one changed", &one, Choice::Every, records),
+        ("made, a tenth changed", &many, Choice::Every, records),
+        ("made, a tenth changed, tested", &many, tested, matched),
     ] {
         for &threads in &all_threads {
-            cases.push((name, threads, made(&file, choice, threads), count));
+            cases.push((name, threads, made(&file, laid, choice, threads), count));
         }
     }
     let picked = std::env::args()

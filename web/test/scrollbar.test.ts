@@ -5,6 +5,8 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import type { ViewRecord } from '../src/protocol/index.ts';
 import { Scrollbar } from '../src/scrollbar.ts';
+import { data } from '../src/text.ts';
+import * as records from '../src/texts/records.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -61,7 +63,7 @@ it('the thumb shows the place in bytes', async () => {
 
 it('the scrollbar is hidden from readers', async () => {
   const track = document.createElement('div');
-  new Scrollbar(track, { seek() {}, page() {}, release() {}, tip: () => '' });
+  new Scrollbar(track, { seek() {}, page() {}, release() {}, tip: () => data('') });
   expect(track.getAttribute('aria-hidden')).toBe('true');
   // Nothing in it takes the focus: what is hidden must not.
   expect(track.querySelector('button, a, input, [tabindex]')).toBeNull();
@@ -72,7 +74,7 @@ it('the height of the thumb', async () => {
   const some = await show({ samples: [fileOf(Array(200).fill(text))] });
   expect(some.thumb().height).toBeCloseTo(HEIGHT / 10, 0); // 20 of 200 records
   const host = document.createElement('div');
-  const events = { seek: vi.fn(), page: vi.fn(), release: vi.fn(), tip: () => '' };
+  const events = { seek: vi.fn(), page: vi.fn(), release: vi.fn(), tip: () => data('') };
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(10_000);
   const bar = new Scrollbar(host, events);
   const heightAt = (share: number) => {
@@ -154,7 +156,11 @@ it('the tip', async () => {
     expect(tip.hidden).toBe(false);
     texts.push(tip.textContent);
   }
-  expect(texts).toEqual(['record 1,204,331 · 60%', 'record ≈1,204,000 · 60%', '60%']);
+  expect(texts).toEqual([
+    records.scrollTip('1,204,331', '60%'),
+    records.scrollTip('≈1,204,000', '60%'),
+    '60%',
+  ]);
 });
 
 /**
@@ -183,7 +189,7 @@ it('a document stops at its indexed part', async () => {
   move(5 + 0.9 * (HEIGHT - 28));
   await until(() => (shown.view.top?.fraction ?? 0) > 0.1, 'the last record');
   await until(() => shown.notes().length > 0, 'the note');
-  expect(shown.notes()).toEqual(['reading the file…']);
+  expect(shown.notes()).toEqual([records.readingFile]);
   expect(shown.view.top?.fraction).toBeLessThan(0.8);
   expect(shown.place().windows?.view.records).toBeNull();
   const last = shown.line(shown.rows().length - 1);
@@ -273,7 +279,7 @@ describe('the marks', () => {
   const make = () => {
     const track = document.createElement('div');
     document.body.replaceChildren(track);
-    const bar = new Scrollbar(track, { seek: vi.fn(), page: vi.fn(), release: vi.fn(), tip: () => '' });
+    const bar = new Scrollbar(track, { seek: vi.fn(), page: vi.fn(), release: vi.fn(), tip: () => data('') });
     bar.update(0, 0.1, false);
     return { bar, canvas: track.querySelector('canvas') as HTMLCanvasElement };
   };
