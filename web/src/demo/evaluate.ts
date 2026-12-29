@@ -526,17 +526,16 @@ function toText(value: unknown, budget: Spend): unknown {
   return text;
 }
 
-const jsonIn =
-  (isOrdered: boolean) =>
-  (value: unknown, budget: Spend): unknown => {
-    if (typeof value !== 'string') return undefined;
-    budget.read(value.length);
-    try {
-      return parseValue(value, isOrdered);
-    } catch {
-      return undefined;
-    }
-  };
+function parsedJson(value: unknown, budget: Spend): unknown {
+  if (typeof value !== 'string') return undefined;
+  budget.read(value.length);
+  try {
+    // Whoever uses it may count positions, so the order of its names is noted.
+    return parseValue(value, true);
+  } catch {
+    return undefined;
+  }
+}
 
 const changeText =
   (change: (text: string) => string) =>
@@ -683,7 +682,7 @@ function buildNode(node: Node, marks: Highlight[]): Run {
       };
     }
     case 'call': {
-      if (node.name === 'json') return each(operand(node.args[0] as Node), jsonIn(has(node, needsOrder)));
+      if (node.name === 'json') return each(operand(node.args[0] as Node), parsedJson);
       // The first argument of these is a value; the second of `any`, `all` and `count` is a test.
       const isTest = (at: number) => at === 1 && ['any', 'all', 'count'].includes(node.name);
       const [first, second] = node.args.map((arg, at) => (isTest(at) ? inside(arg) : operand(arg)));

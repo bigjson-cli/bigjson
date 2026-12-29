@@ -791,6 +791,9 @@ class Parser {
     if (node.type === 'truthy') value = node.item;
     else if (node.type === 'search' && typeof node.for === 'string')
       value = { type: 'literal', value: node.for };
+    // A pattern alone is no text search here, and counts as missing.
+    else if (node.type === 'search' && typeof node.for !== 'string')
+      value = { type: 'regex', pattern: node.for };
     if (wanted === 'path' && value.type !== 'path')
       this.#fail(filters.needsFieldName(String(token.value)), token);
     return value;
