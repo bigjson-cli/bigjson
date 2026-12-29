@@ -38,6 +38,15 @@ impl<'a> Changed<'a> {
         self.first
     }
 
+    /// Those of a chunk without a record.
+    pub(super) fn nothing(&self) -> Here<'a> {
+        Here {
+            laid: self.laid,
+            marks: None,
+            new: &[],
+        }
+    }
+
     /// Those of a chunk. It can read the file, and in memory of its own.
     pub(super) fn in_chunk(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Here<'a>, Error> {
         let before = |at: u64| self.others.partition_point(|new| new.after < Some(at));

@@ -613,6 +613,7 @@ use crate::source::ReadAt;
 
 #[path = "../../../tests/pass_support/changes.rs"]
 #[allow(dead_code, reason = "the tests of the pass use the rest")]
+#[allow(clippy::duplicate_mod, reason = "that of the pass is private to its tests")]
 mod changes;
 
 /// What is asked of the changes.
@@ -681,7 +682,8 @@ impl<F: Fn(&Candidate<'_>) + Send + Sync> Maker for Watches<F> {
 }
 
 /// Each record that no walk shows has its place before anybody reads it, also before a bulk
-/// change does that, and never a second one.
+/// change does that, and never a second one. So does each chunk with a long record before it is
+/// asked what is touched in it.
 #[test]
 fn a_long_changed_record_has_a_place() {
     const MB: usize = 1 << 20;
@@ -710,7 +712,6 @@ fn a_long_changed_record_has_a_place() {
     let (alone, long) = (Mutex::new(()), LongRecords::default());
     let held = || (long.taken(), alone.try_lock().is_err());
     let asked: Mutex<Vec<(Question, (usize, bool))>> = Mutex::default();
-    // The signature of a `Laid` asks for `'static` nowhere, but an `Arc` of one does.
     let laid = Told {
         laid: laid.laid,
         told: |question| lock(&asked).push((question, held())),
@@ -759,7 +760,9 @@ fn a_long_changed_record_has_a_place() {
                 .filter(move |(question, _)| *question == wanted);
             asked.map(|(_, held)| *held).collect::<Vec<_>>()
         };
-        assert!(of(Question::Marks).iter().all(|held| *held == (0, false)));
+        // The chunks with records, of which the last one has no long record.
+        let marks = [(1, false), (1, true), (1, false), (0, false)];
+        assert_eq!(of(Question::Marks), marks);
         let mut before = all.map(|(_, held)| held);
         // As in the file.
         (before[4], before[5]) = ((1, false), (0, false));
@@ -898,4 +901,49 @@ fn a_chunk_of_long_changed_records_is_read_once() {
     assert_eq!(written, RECORDS);
     let read = counts.1.load(Ordering::SeqCst);
     assert!(read < 2 * size, "{read} of {size}");
+}
+
+/// The file grows behind a long changed record while the export runs.
+#[test]
+fn growth_behind_a_long_changed_record() {
+    let old = format!("1\n{}\n3\n", "x".repeat(3 << 20)).into_bytes();
+    let lines = Arc::new(Lines::new(Arc::new(old.clone()), 0, None));
+    let container = dynamic(&lines);
+    container.index(&Cancel::new()).expect("it reads");
+    let laid = World::new(&container).act([Act::Set(1, text(2))]).laid;
+    let grown = [&old[..], b"4\n5\n"].concat();
+    let laid = Told {
+        laid,
+        told: |question| {
+            if question == Question::Marks && lines.extent().span.end < grown.len() as u64 {
+                grow(&lines, grown.clone());
+            }
+        },
+    };
+    let cancel = Cancel::new();
+    let (desk, long) = (Desk::new(1, &cancel), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: old.len() as u64,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    // The second time the chunk has the new records from the start.
+    for _ in 0..2 {
+        let desk = Desk::new(1, &cancel);
+        let work = Work {
+            desk: &desk,
+            ..copy_of(&work)
+        };
+        assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 3);
+    }
+}
+
+fn copy_of<'a>(work: &Work<'a>) -> Work<'a> {
+    Work { ..*work }
 }

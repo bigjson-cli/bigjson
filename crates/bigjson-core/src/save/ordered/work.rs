@@ -47,6 +47,10 @@ const LATER_ABOVE_BYTES: u64 = LONG_RECORD_ABOVE_BYTES / 2;
 /// longer one into that of a place. So the memory does not grow with the threads.
 const OWN_MEMORY_BYTES: u64 = MIB;
 
+/// A chunk whose records take more than this may have one that is long. Most chunks have 4 MiB
+/// and the rest of a record.
+const MARKED_ALONE_ABOVE_BYTES: u64 = CHUNK_BYTES + MIB;
+
 /// How many records are asked for at once behind a walk that was given up.
 const RECORDS_AT_ONCE: usize = 1_024;
 
@@ -203,8 +207,7 @@ impl Work<'_> {
             self.desk.end_at(place);
             return Ok(false);
         };
-        // This can read the chunk, so nothing is in the hands of this thread.
-        let here = changed.map(|changed| changed.in_chunk(&chunk, self.desk.stop()));
+        let here = changed.map(|changed| self.changes_of(&chunk, changed));
         let here = here.transpose()?;
         let here = here.as_ref();
         let new = here.map_or(&[][..], |here| here.new);
@@ -227,6 +230,40 @@ impl Work<'_> {
         self.hand_over(&mut hand, true);
         self.desk.finish(place, hand.done);
         Ok(true)
+    }
+
+    /// What is touched in a chunk. With bulk changes that takes reading all of it, into memory
+    /// that is not the one of this export. So a chunk with a long record is asked with a place:
+    /// else each thread could have such a record in memory. This thread has none.
+    fn changes_of<'c>(&self, chunk: &Chunk, changed: &Changed<'c>) -> Result<Here<'c>, Error> {
+        let stop = self.desk.stop();
+        let first_of = |index| self.container.chunk(index).and_then(|chunk| chunk.first);
+        let first = first_of(chunk.index);
+        if first.is_some() && first == first_of(chunk.index + 1) {
+            // No record starts in it: a long line only goes on here.
+            return Ok(changed.nothing());
+        }
+        let query = Query {
+            from: Place::Offset(chunk.span.end),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: true,
+        };
+        let next = self.container.records(&query, stop)?;
+        // The last line of a chunk ends behind it, and only there.
+        let end = match next.records.first() {
+            Some(record) if record.start >= chunk.span.end => record.start,
+            _ if next.end == End::Pending => chunk.span.end,
+            _ => self.container.extent().span.end,
+        };
+        // No record of the chunk is longer than this.
+        let most = Span::new(chunk.span.start, end.max(chunk.span.end)).len();
+        let _held = self.how().hold_for(if most > MARKED_ALONE_ABOVE_BYTES {
+            most.min(TESTED_RECORD_MAX_BYTES)
+        } else {
+            0
+        })?;
+        changed.in_chunk(chunk, stop)
     }
 
     /// The chunk, as soon as the container knows it, and its number if that is needed.

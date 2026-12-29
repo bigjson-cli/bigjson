@@ -3,6 +3,8 @@
 
 mod generated;
 mod ordered_support;
+#[cfg(target_os = "linux")]
+mod overlay_support;
 mod pass_support;
 
 use std::fmt::Write as _;
@@ -2705,4 +2707,311 @@ fn long_changed_records_stand_in_their_order() {
             }
         }
     }
+}
+
+/// The rest of a chunk behind a long changed record is asked for by the record before it.
+#[test]
+fn the_rest_of_a_chunk_is_found_by_its_records() {
+    let long = format!("\"{}\"", "x".repeat(3 * MIB as usize));
+    let container = lines(format!("1\n{long}\n3\n4\n5\n"));
+    let mut world = world(&container);
+    let laid = world.act([Act::Set(1, b"2".to_vec()), Act::Delete(3)]).laid;
+    let maker = Make {
+        make: |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+            writeln!(io_text(out), "{:?} {}", record.number, record.bytes).expect("it writes");
+            Ok(Made::Outputs(1))
+        },
+        needs_number: true,
+    };
+    let cut = Arc::new(Cut::new(container, 9));
+    let export = Export::new(Arc::clone(&cut), &maker).over(&laid);
+    // The numbers are those of the chunk.
+    cut.is_vague.store(true, Ordering::SeqCst);
+    assert_eq!(
+        export.text().1,
+        "Some(1) 1\nSome(2) 1\nSome(3) 1\nSome(5) 1\n"
+    );
+    // The user has never named that record.
+    cut.is_other.store(true, Ordering::SeqCst);
+    let error = export.fails(&mut |_| ());
+    assert!(matches!(error, Error::Changed), "{error:?}");
+}
+
+/// As in a walk: a member with a name above 16 MiB is not read, until it has another one.
+#[test]
+fn a_changed_member_with_a_long_name() {
+    let name = "n".repeat(17 * MIB as usize);
+    let container = document(format!("{{\"a\":1,\"{name}\":2,\"b\":3}}"));
+    let mut world = world(&container);
+    let maker = make(|record, out, _| {
+        let Some(text) = record.text else {
+            assert_eq!(record.key, None);
+            return Ok(Made::Failed);
+        };
+        write!(io_text(out), "{:?}", record.key).expect("it writes");
+        out.extend(text);
+        Ok(Made::Outputs(1))
+    });
+    for (act, expected) in [
+        (Act::Set(1, b"5".to_vec()), None),
+        (Act::Rename(1, "c".to_owned()), Some("Some(\"c\")5")),
+    ] {
+        let laid = world.act([act]).laid;
+        let (done, text) = Export::of(Arc::clone(&container), &maker)
+            .over(&laid)
+            .text();
+        let text_of =
+            |expected: Option<&str>| format!("Some(\"a\")1{}Some(\"b\")3", expected.unwrap_or(""));
+        assert_eq!(text, text_of(expected));
+        assert_eq!(done.failed, u64::from(expected.is_none()));
+        let mut rows = Rows::of(&rows_of(&shown(&*container, &*laid)), 9);
+        let cancel = Cancel::new();
+        let found = first_of_rows(
+            &*container,
+            &*laid,
+            &mut rows,
+            &maker,
+            &of_lines(),
+            PLENTY,
+            &cancel,
+        );
+        let found = found.expect("it reads");
+        assert_eq!((found.text, found.failed), (text, done.failed));
+    }
+}
+
+/// An export of rows hears of its end before each record with changes.
+#[test]
+fn an_export_of_rows_can_be_stopped() {
+    let container = lines("1\n".repeat(50));
+    let mut world = world(&container);
+    let laid = world
+        .act((0..50).map(|at| Act::Set(at, b"2".to_vec())))
+        .laid;
+    let rows = rows_of(&shown(&*container, &*laid));
+    world.take_asked();
+    let cancel = Cancel::new();
+    struct Stops(Arc<dyn Laid>, Cancel);
+    impl Laid for Stops {
+        fn is_empty(&self) -> bool {
+            false
+        }
+        fn marks(
+            &self,
+            chunk: &bigjson_core::container::Chunk,
+            cancel: &Cancel,
+        ) -> Result<Option<Arc<bigjson_core::overlay::Marks>>, Error> {
+            self.0.marks(chunk, cancel)
+        }
+        fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error> {
+            if record.start == 20 {
+                self.1.cancel();
+            }
+            self.0.now(record, look, cancel)
+        }
+        fn inserted(&self) -> &[bigjson_core::overlay::Inserted] {
+            &[]
+        }
+        fn deleted(&self) -> u64 {
+            0
+        }
+    }
+    let laid = Stops(laid, cancel.clone());
+    let mut told = Vec::new();
+    let done = export_rows(
+        &*container,
+        &laid,
+        &mut Rows::of(&rows, 50),
+        FileKind::Jsonl,
+        To::Stream(&mut io::sink()),
+        &mut |part| told.push(part),
+        &cancel,
+    );
+    assert!(matches!(done, Err(Error::Cancelled)));
+    assert_eq!(world.take_asked().len(), 11);
+    // Those with changes move the progress, too.
+    assert_eq!(told.len(), 11);
+}
+
+/// What waits for a slow reader is bounded with changes as it is without them.
+#[test]
+fn memory_stays_bounded_with_changes() {
+    const RECORDS: usize = 400;
+    let container = lines("1\n".repeat(RECORDS));
+    let mut world = world(&container);
+    // Changed ones, new ones, and those that are picked.
+    let laid = world
+        .act((0..RECORDS).map(|at| match at % 3 {
+            0 => Act::Set(at, b"2".to_vec()),
+            _ => Act::Insert(Some(at), b"3".to_vec()),
+        }))
+        .laid;
+    let long = format!("\"{}\"", "x".repeat(3 * MIB as usize));
+    let behind = lines(format!("{long}\n{}", "1\n".repeat(RECORDS)));
+    let mut others = World::new(&behind);
+    let of_rest = others
+        .act(
+            (0..RECORDS)
+                .step_by(2)
+                .map(|at| Act::Set(at, b"2".to_vec())),
+        )
+        .laid;
+    let test = ByCondition::of("$bytes < 9");
+    let whole = Whole { test, seed: 1 };
+    let picked = Choice::Matching {
+        test: &whole,
+        known: None,
+    };
+    for (container, laid, choice, in_a_chunk) in [
+        (&container, &laid, Choice::Every, 200),
+        (&container, &laid, picked, 50),
+        (&behind, &of_rest, Choice::Every, 500),
+    ] {
+        let kept = Kept::default();
+        let maker = make(|_, out, _| {
+            let bytes = MIB as usize / 2;
+            out.resize(out.len() + bytes, b'o');
+            kept.make(bytes);
+            Ok(Made::Outputs(1))
+        });
+        let cut = Cut::new(Arc::clone(container), in_a_chunk);
+        let export = Export::new(Arc::new(cut), &maker)
+            .over(laid)
+            .choice(choice)
+            .threads(3);
+        // The reader stops at the first bytes, until all threads wait.
+        let mut has_waited = false;
+        let mut drain = Drain {
+            kept: &kept,
+            before: &mut || {
+                if !std::mem::replace(&mut has_waited, true) {
+                    kept.wait_until_quiet(KEPT_BYTES - MIB);
+                }
+            },
+            size: 0,
+        };
+        let done = export.to(To::Stream(&mut drain), &mut |_| (), &mut || Ok(()));
+        assert!(done.expect("it is written").outputs >= 300);
+        // The room of three threads, and what each has in its hands.
+        let most = kept.most();
+        assert!(most <= 3 * (KEPT_BYTES + MIB), "{} MiB", most / MIB);
+    }
+}
+
+/// Lines of 64 MiB that are in no memory: `{"a":1,"f":"xxx…"}`.
+#[cfg(target_os = "linux")]
+struct LongLines(u64);
+
+#[cfg(target_os = "linux")]
+impl ReadAt for LongLines {
+    fn size(&self) -> u64 {
+        self.0 * 64 * MIB
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let left = self.size().saturating_sub(offset);
+        let count = buffer.len().min(left as usize);
+        buffer[..count].fill(b'x');
+        let end = offset + count as u64;
+        for line in offset / (64 * MIB)..=end / (64 * MIB) {
+            let start = line * 64 * MIB;
+            let head = (start..).zip(b"{\"a\":1,\"f\":\"");
+            let tail = (start + 64 * MIB - 3..).zip(b"\"}\n");
+            for (at, byte) in head.chain(tail) {
+                if (offset..end).contains(&at) {
+                    buffer[(at - offset) as usize] = *byte;
+                }
+            }
+        }
+        Ok(count)
+    }
+}
+
+/// The peak of an export with three threads, in MB, in a process of its own.
+#[cfg(target_os = "linux")]
+fn peak_of(what: &str) -> u64 {
+    use bigjson_core::overlay::changes::NewChange;
+    use bigjson_core::path::PathStep;
+
+    let mut file = overlay_support::lines_of(Arc::new(LongLines(5)));
+    let root = file.root();
+    let set = |path: &str, text: &str| NewChange::Set {
+        path: vec![PathStep::Key(path.to_owned())],
+        text: text.to_owned(),
+    };
+    match what {
+        "untouched" => {}
+        "single" => {
+            for at in 0..5 {
+                file.change(&root, at * 64 * MIB, set("a", "2"));
+            }
+        }
+        "bulk" => {
+            let all = [0, 1, 2, 3, 4];
+            file.bulk(&root, &all, overlay_support::set_all("a", "3"));
+            file.bulk(&root, &all, overlay_support::set_all("a", "4"));
+        }
+        other => panic!("{other}"),
+    }
+    let maker = make(|record, out, _| {
+        let text = record.text.expect("it is read");
+        let tail = text.len() - 8;
+        out.extend([&text[..8], &text[tail..], b"\n"].concat());
+        Ok(Made::Outputs(1))
+    });
+    let laid = file.changes.overlay().over(&root);
+    let export = Export::of(Arc::clone(&file.file), &maker).over(&laid);
+    // What came before does not count.
+    fs::write("/proc/self/clear_refs", "5").expect("Linux takes it");
+    let (done, text) = export.text();
+    let line = match what {
+        "untouched" => "{\"a\":1,\"xxxxxx\"}\n",
+        "single" => "{\"a\":2,\"xxxxxx\"}\n",
+        _ => "{\"a\":4,\"xxxxxx\"}\n",
+    };
+    assert_eq!((done, text), (counted(5), line.repeat(5)));
+    let status = fs::read_to_string("/proc/self/status").expect("Linux tells it");
+    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    let peak = peak.and_then(|rest| rest.split_whitespace().next());
+    let kib: u64 = peak.expect("the peak").parse().expect("a number");
+    kib * 1_024 / 1_000_000
+}
+
+/// Only Linux tells a process its memory without `unsafe` code.
+#[cfg(target_os = "linux")]
+#[test]
+fn memory_stays_within_its_limit() {
+    const WHAT: &str = "BIGJSON_TEST_EXPORT";
+    if let Ok(what) = std::env::var(WHAT) {
+        println!("peak {}", peak_of(&what));
+        return;
+    }
+    let peak = |what: &str| -> u64 {
+        let output = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["memory_stays_within_its_limit", "--exact", "--nocapture"])
+            .env(WHAT, what)
+            .output()
+            .expect("it runs");
+        let text = String::from_utf8_lossy(&output.stdout);
+        let peak = text
+            .split("peak ")
+            .nth(1)
+            .and_then(|rest| rest.lines().next());
+        let peak = peak.unwrap_or_else(|| panic!("{what}: {output:?}"));
+        peak.parse().expect("a number")
+    };
+    let (untouched, single, bulk) = (peak("untouched"), peak("single"), peak("bulk"));
+    println!("untouched {untouched} MB, single {single} MB, bulk {bulk} MB");
+    // One record of 64 MiB, and for each thread a part of a line.
+    assert!(untouched < 160, "{untouched} MB");
+    assert!(
+        single < untouched + 30,
+        "{single} MB, and {untouched} untouched"
+    );
+    // Bulk changes work out their texts in memory of their own: that in the file, that behind
+    // the first one, and in a test build that behind the last. But one record at a time.
+    assert!(
+        bulk < untouched + 250,
+        "{bulk} MB, and {untouched} untouched"
+    );
 }

@@ -6,7 +6,7 @@ pub mod rows;
 use std::collections::BTreeSet;
 use std::fs;
 use std::ops::Range;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread;
@@ -137,6 +137,10 @@ pub struct Cut {
     numbered: AtomicU64,
     /// Given each time a walk holds the lock of the large records.
     pub alone: Signal,
+    /// Neighbours are found without exact numbers.
+    pub is_vague: AtomicBool,
+    /// The file was changed in place: a record from which somebody goes on is not there.
+    pub is_other: AtomicBool,
     /// The chunks that were walked, and those of which records were picked.
     pub walked: Mutex<Vec<u64>>,
     pub picked: Mutex<Vec<u64>>,
@@ -170,6 +174,8 @@ impl Cut {
             known: AtomicU64::new(cuts.len() as u64),
             numbered: AtomicU64::new(cuts.len() as u64),
             alone: Signal::default(),
+            is_vague: AtomicBool::default(),
+            is_other: AtomicBool::default(),
             walked: Mutex::default(),
             picked: Mutex::default(),
             inner,
@@ -239,7 +245,17 @@ impl Container for Cut {
     }
 
     fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
-        self.inner.records(query, cancel)
+        if let (Place::Record(start), true) = (query.from, self.is_other.load(Ordering::SeqCst)) {
+            let place = start.to_string();
+            return Err(Error::BadId { place });
+        }
+        let mut found = self.inner.records(query, cancel)?;
+        if self.is_vague.load(Ordering::SeqCst) {
+            for record in &mut found.records {
+                record.number = RecordNumber::Estimate(1);
+            }
+        }
+        Ok(found)
     }
 
     fn chunks(&self) -> Chunks {

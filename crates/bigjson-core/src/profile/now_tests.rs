@@ -2,19 +2,21 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::profile_over_within;
+use super::{profile_over, profile_over_within};
 use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, LongRecords, Record, Walk};
 use crate::error::Error;
 use crate::jsonl::Lines;
 use crate::limits::MIB;
 use crate::overlay::{Current, Inserted, Laid, Look, Mark, Marks, Now, Splice};
+use crate::record::RecordId;
 
 /// Gives each record another text, or none, and tells when it is asked.
 struct Texts<F> {
     file: Arc<dyn Container>,
     /// By the numbers of the records. `None`: as in the file.
     texts: Vec<Option<Arc<[u8]>>>,
+    new: Vec<Inserted>,
     asked: F,
 }
 
@@ -48,7 +50,7 @@ impl<F: Fn() + Send + Sync> Laid for Texts<F> {
     }
 
     fn inserted(&self) -> &[Inserted] {
-        &[]
+        &self.new
     }
 
     fn deleted(&self) -> u64 {
@@ -86,6 +88,7 @@ fn a_changed_record_of_a_profile_has_a_place() {
             .map(|bytes| bytes.map(|bytes| text(bytes).into()))
             .to_vec(),
         file: Arc::clone(&file),
+        new: Vec::new(),
         asked: || {
             let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
             held.push((long.taken(), alone.try_lock().is_err()));
@@ -118,4 +121,27 @@ fn a_changed_record_of_a_profile_has_a_place() {
     let given = given.lock().unwrap_or_else(PoisonError::into_inner);
     let most = given.iter().max().copied();
     assert_eq!(most, Some(usize::try_from(18 * MIB).expect("small")));
+}
+
+#[test]
+fn a_new_record_above_the_limit_is_only_counted() {
+    let file: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(b"1\n".to_vec()), 0, None));
+    let new = [text(9), text(65 * MIB)].map(|text| Inserted {
+        id: RecordId::Inserted {
+            after: None,
+            sequence: 1,
+        },
+        after: None,
+        text: text.into(),
+    });
+    let laid = Texts {
+        texts: vec![None],
+        file: Arc::clone(&file),
+        new: new.to_vec(),
+        asked: || (),
+    };
+    let profile = profile_over(&*file, &laid, &Cancel::new()).expect("it reads");
+    assert_eq!((profile.sampled, profile.whole), (3, true));
+    // It is not said to be broken either.
+    assert_eq!(profile.suggestions, []);
 }
