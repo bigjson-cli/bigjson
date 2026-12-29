@@ -8,6 +8,9 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// reason: it is a folder
+pub static A_FOLDER: Text = Text::fixed("it is a folder");
+
 /// error: There is no record or value at {place}
 pub fn bad_id(place: impl Display) -> Text { Text::made(format!("There is no record or value at {place}")) }
 
@@ -38,6 +41,9 @@ pub static FOLDER_SILENT: Text = Text::fixed("The folder does not answer. The dr
 /// error: {path} is a folder
 pub fn is_folder(path: impl Display) -> Text { Text::made(format!("{path} is a folder")) }
 
+/// reason: it leads to something that has no name
+pub static LEADS_TO_NO_NAME: Text = Text::fixed("it leads to something that has no name");
+
 /// error: The system lets bigjson open no more files, so {count:plain} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. | The system lets bigjson open no more files, so {count:plain} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.
 pub fn left_out(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("The system lets bigjson open no more files, so {count} of them was left out. On macOS and Linux, \"ulimit -n\" with a higher number before the start allows more.")) } else { Text::made(format!("The system lets bigjson open no more files, so {count} of them were left out. On macOS and Linux, \"ulimit -n\" with a higher number before the start allows more.")) } }
 
@@ -52,6 +58,9 @@ pub static LIST_NOT_OPEN: Text = Text::fixed("This list is not open");
 
 /// error: Not opened: somebody else made this session
 pub static MADE_BY_ANOTHER: Text = Text::fixed("Not opened: somebody else made this session");
+
+/// reason: another file took the place of the new one
+pub static NEW_FILE_DISPLACED: Text = Text::fixed("another file took the place of the new one");
 
 /// error: The system lets bigjson open no more files
 pub static NO_HANDLES: Text = Text::fixed("The system lets bigjson open no more files");

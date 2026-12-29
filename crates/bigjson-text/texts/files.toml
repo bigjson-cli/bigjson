@@ -139,3 +139,18 @@ other = 'The system lets bigjson open no more files, so {count:plain} of them we
 kind = "error"
 code = "read_failed"
 text = "The folder does not answer. The drive may be disconnected."
+
+[a_folder]
+kind = "reason"
+where = "behind `cannot be written:`"
+text = "it is a folder"
+
+[leads_to_no_name]
+kind = "reason"
+where = "behind `cannot be written:`"
+text = "it leads to something that has no name"
+
+[new_file_displaced]
+kind = "reason"
+where = "behind `cannot be written:`"
+text = "another file took the place of the new one"

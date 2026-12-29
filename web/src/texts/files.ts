@@ -3,6 +3,9 @@
 
 import { made, type Text } from '../text.ts';
 
+/** reason: it is a folder */
+export const aFolder: Text = /* @__PURE__ */ made(`it is a folder`);
+
 /** error: There is no record or value at {place} */
 export const badId = (place: string): Text => made(`There is no record or value at ${place}`);
 
@@ -33,6 +36,9 @@ export const folderSilent: Text = /* @__PURE__ */ made(`The folder does not answ
 /** error: {path} is a folder */
 export const isFolder = (path: string): Text => made(`${path} is a folder`);
 
+/** reason: it leads to something that has no name */
+export const leadsToNoName: Text = /* @__PURE__ */ made(`it leads to something that has no name`);
+
 /** error: The system lets bigjson open no more files, so {count:plain} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. | The system lets bigjson open no more files, so {count:plain} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. */
 export const leftOut = (count: number): Text => count === 1 ? made(`The system lets bigjson open no more files, so ${count} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.`) : made(`The system lets bigjson open no more files, so ${count} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.`);
 
@@ -47,6 +53,9 @@ export const listNotOpen: Text = /* @__PURE__ */ made(`This list is not open`);
 
 /** error: Not opened: somebody else made this session */
 export const madeByAnother: Text = /* @__PURE__ */ made(`Not opened: somebody else made this session`);
+
+/** reason: another file took the place of the new one */
+export const newFileDisplaced: Text = /* @__PURE__ */ made(`another file took the place of the new one`);
 
 /** error: The system lets bigjson open no more files */
 export const noHandles: Text = /* @__PURE__ */ made(`The system lets bigjson open no more files`);
