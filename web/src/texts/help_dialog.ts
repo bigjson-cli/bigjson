@@ -117,14 +117,17 @@ export const pageUpDown: Text = /* @__PURE__ */ made(`Page up, down`);
 /** help: Previous, next line */
 export const previousNextLine: Text = /* @__PURE__ */ made(`Previous, next line`);
 
-/** help: Write .filter(.), not ".filter(Boolean)", to keep what is there and not null or false */
-export const queryFilterAlone: Text = /* @__PURE__ */ made(`Write .filter(.), not ".filter(Boolean)", to keep what is there and not null or false`);
+/** help: Write .filter(.), not ".filter(Boolean)", to keep the values that are there and not null or false */
+export const queryFilterAlone: Text = /* @__PURE__ */ made(`Write .filter(.), not ".filter(Boolean)", to keep the values that are there and not null or false`);
 
 /** help: Write $.filter(level == "error"): "r.level" there looks for a field with the name "r" */
 export const queryFilterName: Text = /* @__PURE__ */ made(`Write $.filter(level == "error"): "r.level" there looks for a field with the name "r"`);
 
 /** help: Write exists(x), not "x != undefined", and len(tags), not "tags.length" */
 export const queryFunctions: Text = /* @__PURE__ */ made(`Write exists(x), not "x != undefined", and len(tags), not "tags.length"`);
+
+/** help: In a method the item is ".": write r.tags.some(. == "beta"), not "t == 'beta'" */
+export const queryItemItself: Text = /* @__PURE__ */ made(`In a method the item is ".": write r.tags.some(. == "beta"), not "t == 'beta'"`);
 
 /** label: Shift click */
 export const shiftClick: Text = /* @__PURE__ */ made(`Shift click`);

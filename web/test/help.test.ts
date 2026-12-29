@@ -43,7 +43,12 @@ it('the shortcuts dialog says below the keys what surprises in a query', async (
   $('show-help').click();
   const notes = [...(help()?.querySelectorAll('.shortcuts > p') ?? [])].map((note) => note.textContent);
   expect(notes).toEqual(
-    [helpDialog.queryFilterAlone, helpDialog.queryFilterName, helpDialog.queryFunctions].map(String),
+    [
+      helpDialog.queryFilterAlone,
+      helpDialog.queryFilterName,
+      helpDialog.queryFunctions,
+      helpDialog.queryItemItself,
+    ].map(String),
   );
 });
 
