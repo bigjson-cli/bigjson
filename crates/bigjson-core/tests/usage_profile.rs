@@ -386,6 +386,8 @@ fn a_table_knows_the_single_changes_outside_of_a_sample() {
     file.change(&root, start(140), rename(&[overlay_support::key("x")], "b"));
     file.change(&root, start(142), replace("{\"gone\":1}"));
     file.change(&root, start(142), NewChange::Delete);
+    // Nothing in this one was changed.
+    file.change(&root, start(143), NewChange::Delete);
     file.new_record(&root, None, insert("{\"new\":1}"));
     let profile = of_table(&file);
     // The bulk change is only seen where the sample is, as before.

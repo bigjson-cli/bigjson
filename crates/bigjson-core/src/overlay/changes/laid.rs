@@ -866,7 +866,7 @@ impl Laid for Over {
                 break;
             }
             let is_known = last.is_some_and(|last| touch.is_in(last));
-            if is_known || touch.what == What::Record || !extent.contains(touch.span.start) {
+            if is_known || touch.what == What::Record {
                 continue;
             }
             if let Some(record) = self.holders.holder(touch, cancel)? {
