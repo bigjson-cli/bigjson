@@ -36,10 +36,10 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
   let said = '';
 
   function show(): void {
-    const { active, readOnly } = session;
+    const { active, canEdit } = session;
     const what = active?.disk?.what;
-    const hasChanges = !readOnly && (active?.pending.count ?? 0) > 0;
-    const canSaveAs = !readOnly && (active?.disk?.canSaveAs ?? false);
+    const hasChanges = canEdit && (active?.pending.count ?? 0) > 0;
+    const canSaveAs = canEdit && (active?.disk?.canSaveAs ?? false);
     const now = JSON.stringify([active?.info.id, what, hasChanges, canSaveAs]);
     if (now === said) return;
     said = now;
