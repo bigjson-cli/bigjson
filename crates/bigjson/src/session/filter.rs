@@ -676,7 +676,8 @@ async fn tell_counts(files: Files, tab: Arc<Tab>, view: Weak<View>, mut news: wa
 
 /// The caller holds the view only for this. It goes on also when nothing more is told of the
 /// count, so that an old state of the file does not stay with a view that nobody looks at.
-/// `held`: since when nothing could be told, because of one step after the other.
+/// `held`: when the tab is told something all the same, though nobody has looked at the last
+/// step yet.
 fn follow_and_look(
     files: &Files,
     tab: &Tab,
@@ -694,19 +695,25 @@ fn follow_and_look(
     let look = look_at_count(files, tab, view, pace);
     match look {
         Look::Held => {
-            held.get_or_insert_with(Instant::now);
+            // No news may come for long: a look at large records takes seconds.
+            let until = *held.get_or_insert_with(|| Instant::now() + HELD_MAX);
+            return Look::Later(match reached {
+                Reached::Later(due) => due.min(until),
+                Reached::Newest => until,
+            });
         }
         _ => *held = None,
     }
     match (look, reached) {
-        (Look::UpToDate { .. } | Look::Held, Reached::Later(due)) => Look::Later(due),
+        (Look::UpToDate { .. }, Reached::Later(due)) => Look::Later(due),
         (Look::Later(look), Reached::Later(due)) => Look::Later(look.min(due)),
         (look, _) => look,
     }
 }
 
-/// Steps have come one after the other for so long that the tab is told where the count is,
-/// though it is not that of the newest state.
+/// Steps have come one after the other for so long, or a look at one takes so long, that the
+/// tab is told where the count is, though it is not that of the newest state. Else it would
+/// take the count from before for one that is done.
 fn tell_held(
     files: &Files,
     tab: &Tab,
@@ -715,14 +722,19 @@ fn tell_held(
     pace: &mut Pace,
     held: &mut Option<Instant>,
 ) {
-    if held.is_some_and(|since| since.elapsed() >= HELD_MAX)
+    let now = Instant::now();
+    if held.is_some_and(|until| until <= now)
         && let Ok(mut seen) = filter.count(view.id)
         && seen.failure.is_none()
     {
-        // Somebody has made another step since.
-        seen.count.done = false;
-        tell_count(files, tab, view, filter, seen, pace, Instant::now());
         *held = None;
+        // Else the look at the step has just ended, and its count is told now.
+        if seen.is_quiet || seen.rev < view.file.rev() {
+            seen.count.done = false;
+            if let Look::Later(due) = tell_count(files, tab, view, filter, seen, pace, now) {
+                *held = Some(due);
+            }
+        }
     }
 }
 
@@ -1586,8 +1598,8 @@ mod tests {
             assert_eq!(go_on(&place, &view), Reached::Newest);
             first_line(&place, "8");
             place.drain();
-            for (since, told) in [(Duration::ZERO, 0), (HELD_MAX, 1)] {
-                let mut held = Some(Instant::now() - since);
+            for (wait, told) in [(HELD_MAX, 0), (Duration::ZERO, 1)] {
+                let mut held = Some(Instant::now() + wait);
                 let mut pace = Pace::new();
                 tell_held(
                     &place.files,
@@ -1599,8 +1611,160 @@ mod tests {
                 );
                 assert_eq!(held.is_none(), told == 1);
                 let counts = events(&place, "view.count");
-                assert_eq!(counts.len(), told, "after {since:?}");
+                assert_eq!(counts.len(), told, "after {wait:?}");
                 assert!(counts.iter().all(|count| count["done"] == false));
+            }
+            // The look has ended in this moment, so the count that is done is told next.
+            assert_eq!(go_on(&place, &view), Reached::Newest);
+            place.counted(&view).await;
+            let mut held = Some(Instant::now());
+            tell_held(
+                &place.files,
+                &place.tab,
+                &view,
+                filter,
+                &mut Pace::new(),
+                &mut held,
+            );
+            assert!(held.is_none() && events(&place, "view.count").is_empty());
+        });
+    }
+
+    /// A view whose count is done and told, and threads that all wait for a disk that hangs: no
+    /// look at a step comes to its end.
+    async fn with_a_disk_that_hangs() -> (Place, Arc<View>, PassGate) {
+        let gate = PassGate::new();
+        gate.open();
+        let threads = crate::files::threads();
+        let line = format!("7{}\n", " ".repeat((4 << 20) - 2));
+        let place = Place::of(&line.repeat(2 * threads), Some(gate.clone()));
+        let call = place.call();
+        let view = place.view(&call, ". > 1").await;
+        place.counted(&view).await;
+        let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
+        gate.close();
+        let other = place.view(&place.call(), ". > 2").await;
+        let (other, _) = show(&mut place.files.hub(), &place.tab, &place.call(), other);
+        let until = Instant::now() + PATIENCE;
+        while gate.waiting() < threads {
+            assert!(Instant::now() < until, "the threads do not come");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        drop(other);
+        place.drain();
+        (place, view, gate)
+    }
+
+    /// The count from before is not right any more, and no news say so.
+    #[test]
+    fn a_long_look_at_a_step_does_not_leave_the_old_count() {
+        in_runtime(async {
+            let (place, view, gate) = with_a_disk_that_hangs().await;
+            first_line(&place, "0");
+            // No page sees that a count begins again for a moment.
+            let look =
+                follow_and_look(&place.files, &place.tab, &view, &mut Pace::new(), &mut None);
+            assert!(matches!(look, Look::Later(_)), "{look:?}");
+            assert!(events(&place, "view.count").is_empty());
+            follow_count(&place.files, &place.tab, &view);
+            let until = Instant::now() + PATIENCE;
+            let count = loop {
+                let mut counts = events(&place, "view.count").into_iter();
+                if let Some(count) = counts.find(|count| count["view"] == view.id.0) {
+                    break count;
+                }
+                assert!(Instant::now() < until, "it stands as if it were right");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            };
+            assert_eq!(count["done"], false);
+            gate.open();
+        });
+    }
+
+    /// Whoever waits for the count holds the steps of the file.
+    #[test]
+    fn a_bulk_change_that_waits_can_be_stopped() {
+        in_runtime(async {
+            let (place, view, gate) = with_a_disk_that_hangs().await;
+            first_line(&place, "0");
+            let (cancel, files) = (Cancel::new(), place.files.clone());
+            let (sender, ended) = std::sync::mpsc::channel();
+            let signal = cancel.clone();
+            std::thread::spawn(move || {
+                let filter = view.filter.as_ref().expect("a filter");
+                let counted = filter.counted(&files, (&view.file, &view.track), &signal);
+                let _ = sender.send(counted.map(|_| ()).map_err(|error| error.code));
+            });
+            cancel.cancel();
+            let ended = ended.recv_timeout(PATIENCE);
+            gate.open();
+            assert_eq!(ended, Ok(Err(ErrorCode::Cancelled)));
+        });
+    }
+
+    /// The step is told under the hub, so nobody knows its state while that is held.
+    #[test]
+    fn a_state_is_known_only_when_it_is_told() {
+        in_runtime(async {
+            let place = Place::new();
+            let view = Arc::new(place.view(&place.call(), ". > 1").await);
+            let (sender, ended) = std::sync::mpsc::channel();
+            {
+                let _hub = place.files.hub();
+                let (files, view) = (place.files.clone(), Arc::clone(&view));
+                std::thread::spawn(move || {
+                    let filter = view.filter.as_ref().expect("a filter");
+                    let reached = filter.catch_up(&files, (&view.file, &view.track), true);
+                    let _ = sender.send(reached.is_ok());
+                });
+                let moment = Duration::from_millis(200);
+                assert!(
+                    ended.recv_timeout(moment).is_err(),
+                    "it has not asked the hub"
+                );
+            }
+            assert_eq!(ended.recv_timeout(PATIENCE), Ok(true));
+        });
+    }
+
+    /// The count needs its time, and still a window does not wait for it for long.
+    #[test]
+    fn a_window_waits_for_the_newest_state_only_for_a_moment() {
+        in_runtime(async {
+            let place = Place::with(Some(PassGate::new()));
+            let view = place.view(&place.call(), ". > 1").await;
+            let filter = view.filter.as_ref().expect("a filter");
+            // Nothing is counted, so each pass gets more time than the one before.
+            for number in 0..12 {
+                first_line(&place, &number.to_string());
+                go_on(&place, &view);
+            }
+            first_line(&place, "77");
+            let waits = filter.catch_up(&place.files, (&view.file, &view.track), false);
+            let Ok(Reached::Later(due)) = waits else {
+                panic!("it goes on at once: {waits:?}");
+            };
+            assert!(due > Instant::now() + 2 * PATIENCE, "it is not long enough");
+            let newest = filter.newest(&place.files, &view);
+            let (_, moment) = tokio::time::timeout(PATIENCE, newest)
+                .await
+                .expect("it waits as long as the count")
+                .expect("it is open");
+            assert_eq!(moment.rev, place.file.rev());
+        });
+    }
+
+    #[test]
+    fn no_step_is_late_after_a_count_was_stopped() {
+        in_runtime(async {
+            let place = Place::with(Some(PassGate::new()));
+            let view = place.view(&place.call(), ". > 1").await;
+            let filter = view.filter.as_ref().expect("a filter");
+            filter.stop_counting();
+            for number in 0..12 {
+                first_line(&place, &number.to_string());
+                let reached = filter.catch_up(&place.files, (&view.file, &view.track), false);
+                assert_eq!(reached.expect("it is open"), Reached::Newest);
             }
         });
     }

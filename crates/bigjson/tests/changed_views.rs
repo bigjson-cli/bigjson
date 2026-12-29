@@ -109,7 +109,7 @@ impl Page {
         }
     }
 
-    /// The next count that is done. Whether one that was not came before it.
+    /// The next count that is done.
     fn counted(&mut self, view: &Value) -> Value {
         self.tab.counted(view)
     }
@@ -428,7 +428,9 @@ fn one_edit_never_restarts_a_count() {
         page.tab.waiting.clear();
         let id = (8 * (step - 1)).to_string();
         page.add(set(&id, json!(["n"]), "100"));
-        let count = page.counted(&view);
+        // The first one that comes, whatever it says.
+        let count = page.tab.count_that(&view, "a count", |_| true);
+        assert_eq!(count["done"], true, "it begins again: {count}");
         assert_eq!(
             (&count["matched"], &count["total"]),
             (&json!(matched), &json!(5_000))

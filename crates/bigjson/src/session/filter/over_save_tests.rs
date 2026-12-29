@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::cli::Options;
 use crate::files::File;
 use crate::folders::Folders;
+use crate::protocol::ContainerPath;
 use crate::server::App;
 use crate::server::testing::{Hooks, PassGate, app, runtime, start_with};
 use crate::session::requests::Reader;
@@ -151,6 +152,11 @@ fn an_export_goes_on_over_a_save() {
 
         let old = save(&app, &path, "{\"n\":1000}\n");
         assert_eq!(page.answer(window).await["code"], "not_open");
+        // Nor does a request that was on its way open something on the old state.
+        let before = old.upgrade().expect("the exports read it");
+        let late = app.files.hub().new_view(&page.tab, &before);
+        assert!(late.is_err(), "a view of a file that nobody shows");
+        drop(before);
         let hint = json!({ "view": views[1], "anchor": null });
         assert_eq!(page.ask("view.hint", hint).await["code"], "not_open");
         let older = save(&app, &path, "{\"n\":1001}\n");
@@ -176,6 +182,49 @@ fn an_export_goes_on_over_a_save() {
         );
         wait_until("the end of the old file", || old.strong_count() == 0).await;
         drop(page);
+        server.stop().await;
+    });
+}
+
+/// Nobody reads the old state any more, so nobody needs the rest of its index.
+#[test]
+fn the_index_of_the_old_file_ends_with_the_save() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("a.jsonl");
+    std::fs::write(&path, "1\n2\n").expect("it is written");
+    let options = Options::try_parse_from(["bigjson", "--port", "0"]);
+    let options = options.expect("the options are right");
+    let folders = Folders::under(&folder.path().join("data"), folder.path());
+    let gate = crate::server::testing::Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    runtime().expect("a runtime").block_on(async {
+        let server = start_with(options, folders, hooks).await;
+        let server = server.expect("it starts");
+        let app = app(&server);
+        let tab = app.files.hub().add_tab().expect("it runs");
+        let file = app.files.open(&path, None).expect("it opens");
+        let mut page = Page {
+            reader: Reader::new(Arc::clone(&app), Arc::clone(&tab)),
+            tab,
+            last_id: 0,
+            waiting: Vec::new(),
+        };
+        let spec = json!({ "mode": "filter", "text": ". > 1" });
+        let fields = json!({ "file": file.id(), "container": [], "spec": spec });
+        page.ask("view.open", fields).await;
+        let root = file.track(&ContainerPath(Vec::new()), &Cancel::new());
+        let job = Arc::clone(root.expect("the file itself").job());
+        drop(file);
+        wait_until("the index", || gate.waiting() > 0).await;
+        assert!(job.is_being_indexed());
+        let old = save(&app, &path, "3\n");
+        wait_until("the end of the old index", || !job.is_being_indexed()).await;
+        wait_until("the end of the old file", || old.strong_count() == 0).await;
+        gate.open();
         server.stop().await;
     });
 }

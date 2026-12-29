@@ -443,7 +443,7 @@ impl Job {
     }
 
     /// Whether a thread reads the container for its index, or may still save that.
-    pub(super) fn is_being_indexed(&self) -> bool {
+    pub(crate) fn is_being_indexed(&self) -> bool {
         lock(&self.index).is_running
     }
 

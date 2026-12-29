@@ -475,4 +475,43 @@ mod tests {
         assert_eq!(lock(&file.disk).source.identity().size, 4);
         files.stop();
     }
+
+    /// A step can be about the last line, and nobody has seen it yet. When that line has no
+    /// end, growth waits for the step.
+    #[test]
+    fn a_last_line_does_not_go_on_during_a_step() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n2").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        let file = files.open(&path, None).expect("it opens");
+        let size = || lock(&file.disk).source.identity().size;
+        let mut writer = OpenOptions::new().append(true).open(&path).expect("a file");
+        writer.write_all(b"3\n").expect("it is written");
+        let grown = |most: Duration| {
+            let until = Instant::now() + most;
+            while size() == 3 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            size() == 5
+        };
+        {
+            let _step = file.steps_of_save();
+            files.check(&file);
+            assert!(
+                !grown(Duration::from_millis(300)),
+                "the step has lost its line"
+            );
+        }
+        assert!(grown(PATIENCE), "it does not go on after the step");
+        files.stop();
+    }
 }

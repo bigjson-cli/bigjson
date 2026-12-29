@@ -10,8 +10,9 @@
 //!    has two of them;
 //! 3. the hub;
 //! 4. what is held only for a look or a change of a few values: the pass and the count of a
-//!    view, the route of the views with one filter, the state of the changes (`FilePending::now`), the disk of a file, and the passes.
-//!    Of these nobody holds two of one kind.
+//!    view, the route of the views with one filter, the state of the changes
+//!    (`FilePending::now`), the disk of a file, and the passes. Of these nobody holds two of
+//!    one kind.
 //!
 //! Under the first a thread can read a file and wait for a pass. **Under the others nobody
 //! reads a file, tests a record or waits**, and nothing large is dropped there. The threads of

@@ -15,7 +15,7 @@
 //! state, and so they share what is kept. Therefore all views with one filter on one container
 //! go through the same states: see [`Route`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -124,15 +124,16 @@ impl Pace {
     }
 
     /// What differs after a step is looked at quickly. That is not what the pass is there for:
-    /// it gets on when more of the file is counted.
-    fn went_on(&mut self, share: f64, now: Instant) {
-        self.gap = if share > self.share {
-            (self.gap * 3 / 4).max(GAP)
-        } else if self.last.is_some_and(|last| now < last + 2 * self.gap) {
-            (self.gap * 2).min(GAP_MAX)
-        } else {
-            // The steps come slowly, and it is not they that hold it up.
-            GAP
+    /// it gets on when more of the file is counted. When nothing was in all the time since the
+    /// last pass, a chunk takes longer than that, and the next one gets more, also when the
+    /// steps come slowly.
+    fn went_on(&mut self, is_done: bool, share: f64, now: Instant) {
+        self.gap = match self.last {
+            Some(last) if !is_done && share <= self.share => {
+                (2 * self.gap.max(now - last)).min(GAP_MAX)
+            }
+            _ if is_done => GAP,
+            _ => (self.gap * 3 / 4).max(GAP),
         };
         self.last = Some(now);
         self.share = share;
@@ -153,6 +154,8 @@ struct Stops {
     discarded: Option<PendingNow>,
     /// The `rev` of each view, by its number here.
     views: HashMap<u64, u64>,
+    /// Those of them that need no count any more.
+    stopped: HashSet<u64>,
     last_view: u64,
     pace: Pace,
 }
@@ -185,12 +188,14 @@ impl Stops {
             .last_key_value()
             .is_none_or(|(rev, _)| *rev <= at);
         if is_last {
-            if let Some(due) = self.pace.due(how.is_done, how.time)
+            // Where nobody counts, a step holds nothing up.
+            let is_done = how.is_done || self.stopped.len() == self.views.len();
+            if let Some(due) = self.pace.due(is_done, how.time)
                 && !how.is_urgent
             {
                 return (Way::Later(due), Passed::new());
             }
-            self.pace.went_on(how.share, how.time);
+            self.pace.went_on(is_done, how.share, how.time);
             // The state at which it begins anew is not always the newest one.
             let discarded = self.discarded.take();
             for (now, is_settled) in discarded
@@ -285,6 +290,7 @@ impl Drop for OnRoute {
         let gone = {
             let mut stops = self.stops();
             stops.views.remove(&self.view);
+            stops.stopped.remove(&self.view);
             stops.tidy()
         };
         drop(gone);
@@ -531,6 +537,7 @@ impl Filter {
     pub(super) fn stop_counting(&self) {
         // First: whoever goes on to a new pass now looks at this behind it.
         self.is_stopped.store(true, Ordering::Release);
+        self.route.stops().stopped.insert(self.route.view);
         if let Some(at) = &*lock(&self.at) {
             at.held.pass.stop_counting();
         }
@@ -637,7 +644,7 @@ mod tests {
         let mut pace = Pace::default();
         assert_eq!(pace.due(false, begun), None);
         let mut now = begun;
-        pace.went_on(0.0, now);
+        pace.went_on(false, 0.0, now);
         let mut last = Duration::ZERO;
         for _ in 0..20 {
             assert_eq!(pace.due(true, now), None, "it is done, so nothing is lost");
@@ -646,19 +653,43 @@ mod tests {
             last = due - now;
             now = due;
             assert_eq!(pace.due(false, now), None);
-            pace.went_on(0.0, now);
+            pace.went_on(false, 0.0, now);
         }
         assert_eq!(last, GAP_MAX);
         // More was counted in it, so it need not be longer.
         now += GAP_MAX;
-        pace.went_on(0.1, now);
+        pace.went_on(false, 0.1, now);
         assert_eq!(pace.due(false, now), Some(now + GAP_MAX * 3 / 4));
         now += GAP_MAX;
-        pace.went_on(0.1, now);
+        pace.went_on(false, 0.1, now);
         assert_eq!(pace.due(false, now), Some(now + GAP_MAX));
-        // Whoever makes a step now and then holds nothing up.
-        now += 3 * GAP_MAX;
-        pace.went_on(0.1, now);
+        // The next one begins with a count that was done.
+        now += GAP_MAX;
+        pace.went_on(true, 0.1, now);
         assert_eq!(pace.due(false, now), Some(now + GAP));
+        // The steps come slowly, and still a chunk takes longer than the time between them.
+        now += Duration::from_secs(1);
+        pace.went_on(false, 0.1, now);
+        assert_eq!(pace.due(false, now), Some(now + Duration::from_secs(2)));
+    }
+
+    /// Nobody waits for a count that was stopped, unless another view still counts.
+    #[test]
+    fn a_stopped_count_holds_no_step_up() {
+        let routes = Routes::default();
+        let [one, other] = [(); 2].map(|()| routes.begin(7, "a", 0));
+        let is_late = |on: &OnRoute, at, rev| {
+            let way = on.stops().way(on.view, at, &state(rev), &how(false)).0;
+            matches!(way, Way::Later(_))
+        };
+        assert!(!is_late(&one, 0, 1));
+        assert!(!is_late(&other, 0, 1));
+        assert!(is_late(&one, 1, 2));
+        one.stops().stopped.insert(one.view);
+        assert!(is_late(&one, 1, 2), "the other one counts");
+        drop(other);
+        for rev in 2..20 {
+            assert!(!is_late(&one, rev - 1, rev));
+        }
     }
 }
