@@ -2,19 +2,29 @@
 //
 // `data-act` marks what does something when it is clicked: see `dataview.ts`.
 // `data-path` marks the values of a record with their path, for the row actions.
-import { h, icon } from './dom.ts';
-import { h as shown } from './doors.ts';
+import { icon } from './dom.ts';
+import { h, say } from './doors.ts';
 import { keyOf } from './folds.ts';
-import { formatBytes, formatCount, plural } from './format.ts';
+import { formatBytes, formatCount } from './format.ts';
 import { pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { type Action, closedTokens, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import type { LineOfMarks, Marks } from './marks.ts';
 import type { RecordState, ViewRecord } from './protocol/index.ts';
-import type { Text } from './text.ts';
+import { data, type Text, told } from './text.ts';
 import * as editing from './texts/editing.ts';
+import * as records from './texts/records.ts';
+import * as sidebar from './texts/sidebar.ts';
 
 /** Guides further to the right than this are outside every view. */
 const MOST_GUIDES = 100;
+
+// The signs of JSON around the values, which are data.
+const COLON = data(': '); // not a text: a sign of JSON
+const COMMA = data(','); // not a text: a sign of JSON
+const BRACKETS = {
+  list: { open: data('['), close: data(']'), folded: data('[…]') }, // not a text: signs of JSON
+  object: { open: data('{'), close: data('}'), folded: data('{…}') }, // not a text: signs of JSON
+};
 
 /** Puts the text of a value into its element. */
 type Put = (element: HTMLElement, text: string, after?: string) => HTMLElement;
@@ -34,9 +44,9 @@ export function renderLine(
   row.className = `row k-${line.kind}`;
   if (record?.state === 'deleted' && line.kind !== 'syntax-error') row.classList.add('deleted');
   row.append(gutter(line, record, isFirst), code(line, wrap, putter(marks)));
-  if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, line.reason));
+  if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, told(line.reason)));
   if (isFirst && record?.kept) {
-    row.append(shown('span.stray', { title: editing.staysListed }, editing.noLongerMatches));
+    row.append(h('span.stray', { title: editing.staysListed }, editing.noLongerMatches));
   }
   return row;
 }
@@ -45,7 +55,7 @@ function putter(marks: Marks | null): Put {
   const places: LineOfMarks | undefined = marks?.newLine();
   return (element, text, after = '') => {
     if (marks && places) marks.put(element, text, places, after);
-    else element.textContent = text + after;
+    else say(element, data(text + after));
     return element;
   };
 }
@@ -57,9 +67,9 @@ export function numberText({ number, estimate }: ViewRecord): string {
 }
 
 function gutter(line: Line, record: ViewRecord | null, isFirst: boolean): HTMLElement {
-  let number = '';
+  let number: string = '';
   if (isFirst && record) number = isNewRecord(record) ? editing.newNumber : numberText(record);
-  return h('div.gut', {}, bar(line, record), h('span.num', {}, number), isFirst ? arrow(line) : null);
+  return h('div.gut', {}, bar(line, record), h('span.num', {}, data(number)), isFirst ? arrow(line) : null);
 }
 
 const BARS: Record<RecordState, Text> = {
@@ -71,7 +81,7 @@ const BARS: Record<RecordState, Text> = {
 /** Its colour alone would tell nothing to those who cannot see it. */
 function bar(line: Line, record: ViewRecord | null): HTMLElement | null {
   const state = stateOf(line, record);
-  return state && shown(`i.bar.${state}`, { role: 'img', 'aria-label': BARS[state] });
+  return state && h(`i.bar.${state}`, { role: 'img', 'aria-label': BARS[state] });
 }
 
 function arrow(line: Line): HTMLElement {
@@ -92,42 +102,43 @@ function code(line: Line, wrap: boolean, put: Put): HTMLElement {
     element.append(guide);
   }
   if (line.at !== ROOT && line.foldable) element.append(arrow(line));
-  if (line.name !== undefined) element.append(h('span.k', {}, line.name), h('span.p', {}, ': '));
+  if (line.name !== undefined) element.append(h('span.k', {}, data(line.name)), h('span.p', {}, COLON));
   element.append(...content(line, wrap, put));
-  if (line.comma && line.kind !== 'open') element.append(h('span.p', {}, ','));
+  if (line.comma && line.kind !== 'open') element.append(h('span.p', {}, COMMA));
   element.append(...remarks(line));
   return element;
 }
 
-const note = (text: string) => h('span.note', {}, text);
-const button = (act: Action, text: string) =>
+const note = (text: Text) => h('span.note', {}, text);
+const button = (act: Action, text: Text) =>
   h('button.link', { type: 'button', 'data-act': act, tabindex: -1 }, text);
 
 function content(line: Line, wrap: boolean, put: Put): HTMLElement[] {
   const { kind, text, isList, isCut } = line;
+  const brackets = isList ? BRACKETS.list : BRACKETS.object;
   switch (kind) {
     case 'compact':
       return closedTokens(text, isCut, wrap).map((token) => closedToken(token, put));
     case 'open':
-      return [h('span.p', {}, isList ? '[' : '{')];
+      return [h('span.p', {}, brackets.open)];
     case 'close':
-      return [h('span.p', {}, isList ? ']' : '}')];
+      return [h('span.p', {}, brackets.close)];
     case 'folded':
     case 'lazy':
     case 'stub': {
       const act = kind === 'folded' ? 'fold' : line.action;
-      return [h('span.p.stub', { 'data-act': act }, text || (isList ? '[…]' : '{…}'))];
+      return [h('span.p.stub', { 'data-act': act }, text ? data(text) : brackets.folded)];
     }
     case 'value':
       return [...tokensOf(text, isCut)].map((token) => valueToken(line, token, put));
     case 'raw':
       return [put(h('span.raw'), text, isCut ? '…' : '')];
     case 'waiting':
-      return [line.reason === undefined ? note(text) : h('span.fault', {}, line.reason)];
+      return [line.reason === undefined ? note(data(text)) : h('span.fault', {}, told(line.reason))];
     case 'more':
-      return [button('zoom', text)];
+      return [button('zoom', data(text))];
     case 'syntax-error':
-      return [h('span.fault', {}, line.reason ?? '')];
+      return [h('span.fault', {}, told(line.reason ?? ''))];
     // Drawn by the data view, which has the editor.
     case 'editor':
     case 'gone':
@@ -139,16 +150,18 @@ function content(line: Line, wrap: boolean, put: Put): HTMLElement[] {
 function remarks(line: Line): HTMLElement[] {
   const { kind, size, bytes, isList, action, rest } = line;
   if (kind === 'syntax-error') {
-    const context = h('span.raw.context', {}, line.text);
-    return action === 'reopen' ? [button('reopen', 'Reopen as JSONL'), context] : [context];
+    const context = h('span.raw.context', {}, data(line.text));
+    return action === 'reopen' ? [button('reopen', sidebar.reopenJsonl), context] : [context];
   }
-  if (action === 'more') return [note(`… +${formatBytes(rest)}`), button('more', 'Show more')];
-  if (rest > 0) return [note(`… +${formatBytes(rest)}`)]; // the rest is on its way
-  const facts: string[] = [];
-  if (size !== null) facts.push(plural(size, isList ? 'item' : 'key'));
-  if (bytes !== null) facts.push(formatBytes(bytes));
-  const elements = facts.length > 0 ? [note(facts.join(' · '))] : [];
-  return action === 'copy' ? [...elements, button('copy', 'Copy value')] : elements;
+  if (action === 'more') return [note(records.moreBytes(rest)), button('more', records.showMore)];
+  if (rest > 0) return [note(records.moreBytes(rest))]; // the rest is on its way
+  let fact: Text | null = null;
+  if (size !== null) fact = isList ? records.itemCount(size) : records.keyCount(size);
+  if (bytes !== null) {
+    fact = fact === null ? data(formatBytes(bytes)) : records.countAndSize(fact, bytes);
+  }
+  const elements = fact === null ? [] : [note(fact)];
+  return action === 'copy' ? [...elements, button('copy', records.copyValue)] : elements;
 }
 
 /** The colours of the tokens. Everything else is punctuation. */
@@ -166,7 +179,7 @@ const isPartOfValue = ({ kind }: Token) => !['name', 'comma', 'colon', 'other'].
 const isMarked = (kind: TokenKind) => ['string', 'number', 'bool', 'null'].includes(kind);
 
 function closedToken(token: Token, put: Put): HTMLElement {
-  const element = isMarked(token.kind) ? put(h('span'), token.text) : h('span', {}, token.text);
+  const element = isMarked(token.kind) ? put(h('span'), token.text) : h('span', {}, data(token.text));
   element.className = CLASSES[token.kind] ?? 'p';
   if (token.kind === 'comma' || token.kind === 'colon') element.classList.add('gap');
   if (isPartOfValue(token)) element.dataset.path = keyOf(pathOf(token.at));
