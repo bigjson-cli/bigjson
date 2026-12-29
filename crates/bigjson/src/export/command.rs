@@ -967,6 +967,29 @@ mod tests {
                 sessions::same_name(1_000, "work"),
                 "1000 sessions have the name work. The one that was used last is open.",
             ),
+            (sessions::file_count(1_000), "1000 files"),
+            (sessions::file_count(1), "1 file"),
+            (sessions::minutes_ago(1_000), "1000 minutes ago"),
+            (sessions::hours_ago(1_000), "1000 hours ago"),
+            (sessions::days_ago(1_000), "1000 days ago"),
+            (
+                sessions::not_opened(1_000, &sessions::PAGE_ASKS),
+                "1000 files were not opened. The page asks for each of them.",
+            ),
+            (
+                terminal::more_problems(1_000),
+                "1000 more problems. The terminal names them all.",
+            ),
+            (
+                terminal::more_problems_at_start(1_000),
+                "1000 more problems at the start. The terminal names them all.",
+            ),
+            (
+                files::left_out(1_000),
+                "The system lets bigjson open no more files, so 1000 of them were left out. \
+                 On macOS and Linux, \"ulimit -n\" with a higher number before the start \
+                 allows more.",
+            ),
             (
                 indexes::no_room("50 GB", "49 GB"),
                 "All indexes on fields together take 49 GB of the 50 GB that they may take. \
