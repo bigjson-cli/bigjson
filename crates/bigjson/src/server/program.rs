@@ -514,9 +514,16 @@ fn ignores_hangup(facts: &str) -> bool {
 #[cfg(test)]
 pub(super) mod tests {
     use std::hint::black_box;
+    use std::sync::Arc;
+
+    use bigjson_core::cancel::Cancel;
+    use bigjson_core::save::{SaveStep, SaveWatch};
+    use clap::Parser;
 
     use super::*;
+    use crate::files::pending::pretend;
     use crate::protocol::FileId;
+    use crate::server::testing::{Gate, Hooks};
 
     /// Calls itself until so much of the stack is in use. More than a thread has
     /// that nobody asked for. A stack that is too small ends the test program.
@@ -640,6 +647,80 @@ pub(super) mod tests {
         assert_eq!(ending.hear(system, at(0), changed(&["a"])), Next::End);
         asked(&ending.hear(KEY, at(0), changed(&["a"])));
         assert_eq!(ending.hear(system, at(1), changed(&["a", "b"])), Next::End);
+    }
+
+    /// Holds a save as a disk that does not answer.
+    struct Hangs(Gate);
+
+    impl SaveWatch for Hangs {
+        fn before(&self, step: SaveStep) -> io::Result<()> {
+            if step == SaveStep::Sync {
+                self.0.wait(&Cancel::new());
+            }
+            Ok(())
+        }
+    }
+
+    /// The program does not wait for such a disk, and leaves nothing on it. In a process of its
+    /// own: the others have unfinished files too.
+    #[test]
+    fn what_a_slow_disk_holds_is_deleted() {
+        const OWN_PROCESS: &str = "BIGJSON_TEST_NO_FILE_IS_LEFT";
+        if std::env::var_os(OWN_PROCESS).is_none() {
+            let name = "server::program::tests::what_a_slow_disk_holds_is_deleted";
+            let program = std::env::current_exe().expect("this program");
+            let run = std::process::Command::new(program)
+                .args(["--exact", name])
+                .env(OWN_PROCESS, "1")
+                .output()
+                .expect("it starts");
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let start = folder.path().join("files");
+        std::fs::create_dir(&start).expect("a folder");
+        let path = start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("a file");
+        let files_there = || std::fs::read_dir(&start).expect("the folder").count();
+        let gate = Gate::new();
+        let hooks = Hooks {
+            save_watch: Some(Arc::new(Hangs(gate.clone()))),
+            ..Hooks::default()
+        };
+        let arguments = ["bigjson", "--port", "0", "a.jsonl"];
+        let options = Options::try_parse_from(arguments).expect("the options are right");
+        let folders = Folders::under(&folder.path().join("data"), &start);
+        let runtime = runtime().expect("a runtime");
+        let running = runtime.block_on(super::super::start_with(options, folders, hooks));
+        let running = running.expect("it starts");
+        let app = Arc::clone(&running.app);
+        let id = app.files.list()[0].id;
+        pretend(&app.files.get(id).expect("it is open"), 1, 1);
+        let work = app.work.clone();
+        let saves = Arc::clone(&work.saves);
+        runtime.spawn(async move {
+            let save = move || {
+                let cancel = Cancel::new();
+                app.files.save_file(id, false, || (), |_| (), &cancel);
+            };
+            work.run(&saves, save).await
+        });
+        let until = Instant::now() + Duration::from_secs(20);
+        while gate.waiting() == 0 {
+            assert!(Instant::now() < until, "the save does not begin");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(running.changes_at_risk().saving.len() == 1 && files_there() == 2);
+        runtime.block_on(async {
+            running.stop_within(Duration::from_millis(1)).await;
+            no_file_is_left().await;
+        });
+        // It still hangs there.
+        assert_eq!((gate.waiting(), files_there()), (1, 1));
+        assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
+        gate.open();
     }
 
     #[test]

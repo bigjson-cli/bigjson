@@ -725,14 +725,96 @@ impl Making {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use bigjson_core::overlay::changes::{NewChange, Step};
+    use bigjson_core::save::{SaveStep, SaveWatch};
     use serde_json::json;
 
     use super::*;
     use crate::browse::Access;
+    use crate::files::save::Saved;
     use crate::folders::Folders;
     use crate::saved_sessions::SavedSessions;
-    use crate::server::testing::{Hooks, runtime};
+    use crate::server::testing::{Gate, Hooks, runtime};
     use crate::server::work::Work;
+
+    /// Holds a save where it begins to write, and notes when it has written all.
+    #[derive(Default)]
+    struct SlowDisk {
+        gate: Gate,
+        is_written: AtomicBool,
+    }
+
+    impl SaveWatch for SlowDisk {
+        fn before(&self, step: SaveStep) -> std::io::Result<()> {
+            match step {
+                SaveStep::Write(0) => self.gate.wait(&Cancel::new()),
+                SaveStep::Sync => self.is_written.store(true, Ordering::Release),
+                _ => {}
+            }
+            Ok(())
+        }
+    }
+
+    /// Nobody waits for its answer any more, so only the files know how to stop it. Else it
+    /// would write for minutes, and be refused at its end.
+    #[test]
+    fn a_save_without_a_tab_is_stopped_with_the_files() {
+        for is_end in [false, true] {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let runtime = runtime().expect("a runtime");
+            let _entered = runtime.enter();
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let disk = Arc::new(SlowDisk::default());
+            let hooks = Hooks {
+                no_watcher: true,
+                save_watch: Some(Arc::clone(&disk) as Arc<dyn SaveWatch>),
+                ..Hooks::default()
+            };
+            let path = folder.path().join("a.jsonl");
+            std::fs::write(&path, "1\n").expect("a file");
+            let files = Files::new(folders, access, true, Work::new(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let insert = |file: &Arc<File>| {
+                Ok(Step::Add {
+                    at: File::place(&file.root),
+                    record: None,
+                    change: NewChange::Insert { text: "2".into() },
+                })
+            };
+            let changed = files.change(file.id(), insert, |_| (), &Cancel::new());
+            changed.expect("a change");
+            let mut code = None;
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let answer = |ended: Result<&Saved, &Failure>| {
+                        code = ended.err().map(|failure| failure.code);
+                    };
+                    let id = file.id();
+                    files.save_file(id, false, || (), answer, &Cancel::new());
+                });
+                let until = Instant::now() + Duration::from_secs(20);
+                while disk.gate.waiting() == 0 && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let is_held = disk.gate.waiting() == 1;
+                if is_end {
+                    files.stop();
+                } else {
+                    let left = files.switch_to(None, files.changes_at_risk(), |_| ());
+                    assert!(left.is_ok(), "it was asked about just this");
+                }
+                disk.gate.open();
+                assert!(is_held, "the save does not begin");
+            });
+            assert_eq!(code, Some(ErrorCode::Cancelled), "{is_end}");
+            assert!(!disk.is_written.load(Ordering::Acquire), "{is_end}");
+            assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
+            files.stop();
+        }
+    }
 
     #[test]
     fn a_new_session_can_start_with_queries() {
