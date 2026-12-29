@@ -43,3 +43,11 @@ name the messages.
 - [x] 8. `not-moved.txt`, `old.txt`
 - [x] 9. The proof that no word changed
 - [x] 10. Merge `origin/main`, all checks, one push
+
+## Added by the coordinator
+
+`save/target.rs` and `export.rs` became free and were added to this round. The demo's
+`This value is too long` stays for l5b.
+
+- [x] 11. `save/target.rs`
+- [x] 12. `export.rs`
