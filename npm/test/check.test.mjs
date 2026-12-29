@@ -408,7 +408,15 @@ test("secrets", () => {
 	]) {
 		failed(holding(bad), said);
 	}
-	for (const known of ["/home/runner/x", "/Users/runner/x", "C:\\Users\\runneradmin\\x", "D:\\a\\bigjson\\bigjson"]) {
+	for (const known of [
+		"/home/runner/x",
+		"/Users/runner/x",
+		// Here the letter before the colon looks like a drive.
+		"file:///Users/runner/x",
+		"PATH=/usr/bin:/Users/runner/x",
+		"C:\\Users\\runneradmin\\x",
+		"D:\\a\\bigjson\\bigjson",
+	]) {
 		const row = holding(known);
 		assert.equal(row.result, "look", known);
 		assert.equal(passed([row]), true);

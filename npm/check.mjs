@@ -339,7 +339,7 @@ const FOLDERS = [
 
 // Everybody knows the folders of GitHub's machines: they are untidy and no secret.
 // `release.yml` takes them out, and nobody pays for another run when one is left.
-const GITHUBS = [/^\/(home|Users)\/runner(\/|$)/, /^[a-z]:\/Users\/runneradmin(\/|$)/i, /^[a-z]:\/a\//i];
+const GITHUBS = [/^([a-z]:)?\/(home|Users)\/runner(\/|$)/i, /^[a-z]:\/Users\/runneradmin(\/|$)/i, /^[a-z]:\/a\//i];
 
 // What a file says: as it stands, and as Windows writes texts, with two bytes for
 // a letter, which can begin at an even or at an odd place.
