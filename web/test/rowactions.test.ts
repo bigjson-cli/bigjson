@@ -906,6 +906,34 @@ it('the menu keeps which value was picked, and when it was seen', async () => {
   expect(page.notices).toEqual(['This list is not open']);
 });
 
+describe('the server is told when the record was seen for which the menu was opened', () => {
+  type Menu = Awaited<ReturnType<typeof withMenu>>;
+  const isMarked = (page: Menu) => page.change({ kind: 'delete', container: [], id: page.id(1) });
+  const isNew = (page: Menu) => page.change({ kind: 'duplicate', container: [], id: page.id(0) });
+  const isEdited = (page: Menu) =>
+    page.change({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '[1]' });
+  it.each([
+    ['Zoom in', isEdited, ['a'], 'container.find'],
+    [editing.deleteRecord, isNew, undefined, 'change.revert'],
+    [editing.restoreRecord, isMarked, undefined, 'change.revert'],
+  ] as const)('%s', async (label, prepare, path, op) => {
+    const page = await withMenu(fileOf(['{"a":[1],"n":1}', '{"a":[2],"n":2}']));
+    const { session, items, backend } = page;
+    await prepare(page);
+    await page.openMenu(1, path && [...path]);
+    const { windows } = session.place ?? {};
+    const seen = windows?.seenRev(page.id(1));
+    expect(seen).toBe(1);
+    // The file is read again meanwhile, and the page has the new rows.
+    vi.spyOn(windows as NonNullable<typeof windows>, 'seenRev').mockReturnValue(31);
+    items()
+      .find(({ textContent }) => textContent === label)
+      ?.click();
+    await until(() => backend.count(op) > 0, op);
+    expect(backend.requests(op)).toMatchObject([{ rev: seen }]);
+  });
+});
+
 describe('the menu knows what is possible', () => {
   const ON = {
     [editing.editRecord]: true,
