@@ -6,7 +6,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { crateParts, cratesOf, document, fits, fontsOf, pageProblems, ROOT, TARGETS } from "../licences.mjs";
+import {
+	crateParts,
+	cratesOf,
+	document,
+	fits,
+	fontsOf,
+	pageProblems,
+	ROOT,
+	TARGETS,
+	thirdParty,
+} from "../licences.mjs";
 
 async function folder(t) {
 	const made = await mkdtemp(path.join(tmpdir(), "bigjson-licences-"));
@@ -107,14 +117,20 @@ test("a crate needs a licence that fits and its text", async (t) => {
 		await crate("isc", "ISC"),
 		await crate("gpl", "GPL-3.0-only", { LICENSE: "five" }),
 		await crate("nothing", null, { LICENSE: "six" }),
+		await crate("both", "MIT AND BSD-3-Clause"),
+		await crate("empty", "ISC", { COPYRIGHT: " \n" }),
+		await crate("empty-and-whole", "ISC", { COPYRIGHT: "", LICENSE: "seven" }),
 	]);
 	assert.deepEqual(parts[0].texts.sort(), ["one", "two"]);
-	assert.equal(parts.length, 2);
+	assert.equal(parts.length, 3);
+	assert.deepEqual(parts[2].texts, ["seven"]);
 	assert.match(parts[1].texts[0], /^MIT License\n\nCopyright \(c\) A\n\nPermission is hereby granted/);
-	assert.equal(problems.length, 3);
+	assert.equal(problems.length, 5);
 	assert.match(problems[0], /isc 1\.0\.0 has no licence text/);
 	assert.match(problems[1], /gpl 1\.0\.0 .*GPL-3\.0-only/);
 	assert.match(problems[2], /nothing 1\.0\.0 .*null/);
+	assert.match(problems[3], /both 1\.0\.0 has no licence text/);
+	assert.match(problems[4], /empty 1\.0\.0 has no licence text/);
 });
 
 test("a font needs its text", async (t) => {
@@ -162,4 +178,30 @@ test("the targets are those of the workflow", async () => {
 	const workflow = await readFile(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
 	const pairs = [...workflow.matchAll(/- platform: (\S+)\n\s+os: \S+\n\s+target: (\S+)/g)];
 	assert.deepEqual(Object.fromEntries(pairs.map(([, platform, target]) => [platform, target])), TARGETS);
+});
+
+test("everything that is in a program is named", () => {
+	const crates = () => [];
+	const linux = thirdParty("linux-arm64", { crates });
+	assert.deepEqual(linux.problems, []);
+	assert.match(linux.text, /^- musl: MIT, and others; \[\d\]$/m);
+	assert.match(linux.text, /^musl libc is part of the static programs for Linux\.$/m);
+	assert.match(linux.text, /^- The Rust standard library: /m);
+	assert.match(linux.text, /^Copyright notices for The Rust Standard Library$/m);
+	assert.doesNotMatch(linux.text, /<\/?(div|p|pre|h1)>|&#?\w+;/);
+	assert.match(linux.text, /^- The font lora: OFL-1\.1; /m);
+	assert.match(linux.text, /^- The font poppins: OFL-1\.1; /m);
+	const mac = thirdParty("darwin-arm64", { crates });
+	assert.doesNotMatch(mac.text, /musl libc is part/);
+	assert.match(mac.text, /^- The Rust standard library: /m);
+});
+
+test("what is wrong with a program is told", () => {
+	const crates = (target) => [
+		{ name: target, version: "1.0.0", license: "GPL-3.0-only", authors: [], manifest_path: "/none/Cargo.toml" },
+	];
+	const { problems } = thirdParty("win32-x64", { crates, page: { dependencies: { something: "1" } } });
+	assert.equal(problems.length, 2);
+	assert.match(problems[0], /^x86_64-pc-windows-msvc 1\.0\.0 has the licence "GPL-3\.0-only"/);
+	assert.match(problems[1], /the page takes in something/);
 });
