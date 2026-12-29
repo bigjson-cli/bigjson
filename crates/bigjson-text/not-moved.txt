@@ -3,7 +3,6 @@
 4 crates/bigjson/src/files/hub.rs
 11 crates/bigjson/src/server/program.rs
 1 crates/bigjson/src/session/requests.rs
-2 web/src/demo/sessions.ts
 1 web/src/layout.ts
 2 web/src/lines.ts
 27 web/src/rowactions.ts

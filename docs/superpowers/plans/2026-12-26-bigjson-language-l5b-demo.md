@@ -21,9 +21,9 @@ tests that name their sentences; `web/contract/{contract.test,servers}.ts`; `dem
   Its reason is that of a library there. The demo gives what the library would say where
   that is one short text, else the name of the field, as `handlers/changes.ts` does.
 - **Pair 20:** the reason is `sessions.no_format`, one of the program's without a value.
-- **Pair 22 waits.** `An export is running.` stands twice in `web/test/demo-changes.test.ts`,
-  which belongs to pull request 182 until that is merged. So the sentence stays in
-  `demo/sessions.ts`, with its line in `not-moved.txt`; the report has the change to make.
+- **Pair 22 came last.** `An export is running.` stood twice in `web/test/demo-changes.test.ts`,
+  which belonged to pull request 182, so the demo took the message of the program when that
+  was merged.
 - **A name that is taken:** the program names the one that was typed, the demo the one that
   is there. The demo takes the typed one, or the sentences would still differ.
 - **A list with the last id of a stage** has a sentence of its own in the program, so it

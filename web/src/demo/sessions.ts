@@ -508,7 +508,7 @@ export class DemoSessions {
   #leave(force: boolean, tab?: DemoTab): void {
     const { pending } = this.#server;
     const isAllowed = tab ? pending.mayLeave(tab, force, this.isExporting) : force || !this.isExporting;
-    if (!isAllowed) throw new Refusal('busy', 'An export is running.');
+    if (!isAllowed) throw new Refusal('busy', texts.exportRunning);
     pending.stopSaves();
     this.isExporting = false;
   }

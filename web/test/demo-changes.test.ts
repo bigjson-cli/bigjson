@@ -38,6 +38,7 @@ import type {
   ViewRecord,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
+import * as sessions from '../src/texts/sessions.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { fileOf } from './view.ts';
@@ -1647,7 +1648,7 @@ describe('drop is asked for', () => {
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
     await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
     // That yes was for the changes. They are still there.
-    const EXPORT = refusal('busy', 'An export is running.');
+    const EXPORT = refusal('busy', sessions.exportRunning);
     await expect(leave(true)).rejects.toEqual(EXPORT);
     expect((await tab.ask('hello', {})).files[0]?.pending).toBe(1);
     // A change since then is a new question, but the one about the export was answered.
@@ -1661,7 +1662,7 @@ describe('drop is asked for', () => {
     const leave = (force = false) => tab.ask('session.open', { session: null, force });
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
     await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
-    await expect(leave(true)).rejects.toEqual(refusal('busy', 'An export is running.'));
+    await expect(leave(true)).rejects.toEqual(refusal('busy', sessions.exportRunning));
     expect((await leave(true)).session).toBeNull();
   });
 });
