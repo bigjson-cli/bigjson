@@ -345,6 +345,69 @@ pub(super) fn name_before(
     }
 }
 
+/// Where the value of one of the members with a name starts, by which of them it is, from 1.
+/// `None`: there are not so many, or a fault stands before it.
+pub(super) fn nth_member(
+    text: &dyn ReadAt,
+    object: u64,
+    (name, nth): (&str, u64),
+    cancel: &Cancel,
+) -> Result<Option<u64>, Error> {
+    let mut tokens = Tokens::lenient(text, object, cancel);
+    let mut left = nth;
+    let mut is_it = false;
+    while left > 0 {
+        match tokens.next()? {
+            Step::Key { span, depth: 1 } => is_it = tokens.is_name(span, name)?,
+            Step::Start { at, depth: 1, .. } if is_it => {
+                left -= 1;
+                is_it = false;
+                if left == 0 {
+                    return Ok(Some(at));
+                }
+            }
+            Step::End { depth: 0, .. } | Step::Fault(_) | Step::Done | Step::More => break,
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// The name of one member of an object that is to get another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OwnName {
+    /// With its quotes.
+    pub name: Span,
+    /// Whether a member has the new one.
+    pub is_taken: bool,
+}
+
+/// The same as [`names`], for the member alone whose value starts at `value`. `None`: there is
+/// none.
+pub(super) fn own_name(
+    text: &dyn ReadAt,
+    object: u64,
+    value: u64,
+    new: &str,
+    cancel: &Cancel,
+) -> Result<Option<OwnName>, Error> {
+    let mut tokens = Tokens::lenient(text, object, cancel);
+    let (mut last, mut own, mut is_taken) = (None, None, false);
+    loop {
+        match tokens.next()? {
+            Step::Key { span, depth: 1 } => {
+                last = Some(span);
+                is_taken |= tokens.is_name(span, new)?;
+            }
+            Step::Start { at, depth: 1, .. } if at == value => own = last,
+            Step::End { depth: 0, .. } | Step::Fault(_) => break,
+            Step::Done | Step::More => return Err(Error::Changed),
+            _ => {}
+        }
+    }
+    Ok(own.map(|name| OwnName { name, is_taken }))
+}
+
 /// A step on the way down to a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Level {

@@ -15,9 +15,11 @@
 //! | `laid` | The changes over one container, and what differs between two moments |
 //! | `bulk` | Bulk changes, and which records each has in its set |
 //! | `settle` | What bulk changes make of a part of the file |
+//! | `rests` | Which changes have lost what they change |
 //! | `edits` | All changes in the order of the file, for the writer |
 //! | `paths` | The ways to containers before and after a save |
 
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -38,6 +40,7 @@ mod join;
 mod laid;
 mod paths;
 mod read;
+mod rests;
 mod settle;
 mod single;
 mod sorted;
@@ -97,12 +100,16 @@ pub enum NewChange {
         /// JSON.
         text: String,
     },
-    /// Gives a member another name. An empty `path`: the record itself, in an object.
+    /// Gives a member another name. An empty `path`: the record itself, in an object, and never
+    /// another one with the same name.
     Rename {
         /// The way in the record as it looks now.
         path: Vec<PathStep>,
         /// The new name, unescaped.
         to: String,
+        /// Which of the members with this name, from 1 in the order of the text. `None`: all of
+        /// them.
+        nth: Option<u64>,
     },
     /// New text for the whole record.
     Replace {
@@ -282,6 +289,19 @@ impl Changes {
     /// The changes, the oldest first.
     pub fn list(&self) -> impl DoubleEndedIterator<Item = Entry<'_>> {
         self.steps.list().iter().map(|change| Entry::of(change))
+    }
+
+    /// The numbers of those of some changes that rest: the value or the record that each belongs
+    /// to is not there now, because an earlier change was taken back or a later one has taken it
+    /// away. Of a bulk change: its container, or all records of its set. [`Overlay::edits`]
+    /// leaves them out. One of which the file does not tell it, because it cannot be read, is not
+    /// among them. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`].
+    pub fn resting(&self, seqs: &[u64], cancel: &Cancel) -> Result<HashSet<u64>, Error> {
+        self.steps.resting(seqs, cancel)
     }
 
     /// How many there are.

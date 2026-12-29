@@ -265,7 +265,15 @@ fn single_step(file: &File, change: Change, cancel: &Cancel) -> Result<Step, Fai
             to,
         } => {
             let path = value_path(&path);
-            (container, Some(id), NewChange::Rename { path, to })
+            (
+                container,
+                Some(id),
+                NewChange::Rename {
+                    path,
+                    to,
+                    nth: None,
+                },
+            )
         }
         Change::Replace {
             container,

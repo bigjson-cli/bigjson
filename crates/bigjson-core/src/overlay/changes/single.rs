@@ -18,9 +18,10 @@ use crate::overlay::changes::join::{
     Side, Slot, SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in, which_at,
 };
 use crate::overlay::changes::read::{
-    Level, Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, read,
-    side_before, way_to,
+    Level, Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, nth_member,
+    own_name, read, side_before, way_to,
 };
+use crate::overlay::changes::rests::is_gone;
 use crate::overlay::changes::settle::{
     FixedAround, Of, Purpose, Settling, Swaps, behind, difference, seen_in, swap_of,
 };
@@ -182,8 +183,10 @@ pub(super) enum Does {
     },
     Rename {
         path: Box<[PathStep]>,
-        /// `None`: the record itself.
+        /// `None`: the record itself, and no other one.
         which: Option<Member>,
+        /// Only this member, and not all that have its name.
+        is_one: bool,
         to: Box<str>,
     },
     Replace {
@@ -331,6 +334,29 @@ impl Text {
     /// still there. `None`: it is not there.
     fn place(&self, names: &Names) -> Option<u64> {
         names.iter().find_map(|which| self.place_of(*which))
+    }
+
+    /// Whether a value is there. Most often it is where it was, so the pieces at that place are
+    /// looked at first, and not all: very many changes can lie in one record.
+    fn has(&self, names: &Names) -> bool {
+        let is_at_its_place = |which: &Which| {
+            let Which::File(at) = *which else {
+                return false;
+            };
+            if self.own.is_some() || at < self.base.start || at >= self.base.end {
+                return false;
+            }
+            let after = (self.pieces).partition_point(|piece| piece.splice.span.start <= at);
+            let Some(piece) = after.checked_sub(1).map(|index| &self.pieces[index]) else {
+                return true;
+            };
+            let put = || piece.put.as_ref();
+            piece.splice.span.end <= at
+                || put().is_some_and(|put| {
+                    place_of(&put.parts, put.text.len() as u64, *which).is_some()
+                })
+        };
+        names.iter().any(is_at_its_place) || self.place(names).is_some()
     }
 
     fn place_of(&self, which: Which) -> Option<u64> {
@@ -758,12 +784,13 @@ impl<'a> Maker<'a> {
                     made(reach, does, edited, after)
                 })
             }
-            NewChange::Rename { path, to } => {
-                let edited = self.rename(at, &target, path, to)?;
+            NewChange::Rename { path, to, nth } => {
+                let edited = self.rename(at, &target, path, (to, *nth))?;
                 edited.map(|edited| {
                     let does = Does::Rename {
                         path: path.as_slice().into(),
                         which: edited.member.clone(),
+                        is_one: path.is_empty() || nth.is_some(),
                         to: to.as_str().into(),
                     };
                     // What a member on the screen may be called depends on the whole object.
@@ -917,33 +944,37 @@ impl<'a> Maker<'a> {
         }))
     }
 
+    /// `nth`: only this one of the members with the name.
     fn rename(
         &self,
         at: &Place,
         target: &Target,
         path: &[PathStep],
-        to: &str,
+        (to, nth): (&str, Option<u64>),
     ) -> Result<Option<Edited>, Refused> {
         let Some(last) = path.last() else {
-            return self.rename_record(at, target, to);
+            return self.rename_record(at, target, to, nth);
         };
         let text = self.text_of(at, target)?;
         let found = self.find(&text, path)?;
         let (PathStep::Key(from), Some(owner)) = (last, found.owner) else {
             return Err(no_record("[]".to_owned()));
         };
+        let value = match nth {
+            None => found.value.start,
+            Some(nth) => nth_member(&text.now, owner, (from, nth), self.cancel)?
+                .ok_or_else(|| no_record(cut(from).into()))?,
+        };
         let which = |at| text.which(at).ok_or(Error::Fault);
         let member = Member {
             object: which(owner)?,
-            value: which(found.value.start)?,
+            value: which(value)?,
         };
-        self.rename_all(
-            list_of(at),
-            target,
-            &text,
-            (owner, Some(member)),
-            (from, to),
-        )
+        let list = list_of(at);
+        match nth {
+            None => self.rename_all(list, target, &text, (owner, Some(member)), (from, to)),
+            Some(_) => self.rename_one(list, target, &text, (owner, value, Some(member)), to),
+        }
     }
 
     /// The member on the screen: all of its object is asked for the names.
@@ -952,20 +983,34 @@ impl<'a> Maker<'a> {
         at: &Place,
         target: &Target,
         to: &str,
+        nth: Option<u64>,
     ) -> Result<Option<Edited>, Refused> {
-        let Target::File { key: Some(key), .. } = target else {
+        let Target::File {
+            key: Some(_),
+            text: record,
+            ..
+        } = target
+        else {
             return Err(no_record("[]".to_owned()));
         };
         let text = self.file_text(at, at.container.extent().span);
-        let from = self.name_of(at, *key)?;
-        self.rename_all(list_of(at), target, &text, (0, None), (&from, to))
+        let value = Self::place(&text, &[Which::File(record.start)].into())?;
+        if let Some(nth) = nth {
+            // The id says which one it is. A number of another one does not belong to it.
+            let name = name_before(&text.now, 0, value, self.cancel)?.ok_or(Error::Changed)?;
+            let from = decode_string(&read(&text.now, name, self.cancel)?).into_owned();
+            if nth_member(&text.now, 0, (&from, nth), self.cancel)? != Some(value) {
+                return Err(no_record(cut(&from).into()));
+            }
+        }
+        self.rename_one(list_of(at), target, &text, (0, value, None), to)
     }
 
     fn rename_again(
         &self,
         at: &Place,
         target: &Target,
-        member: Member,
+        (member, is_one): (Member, bool),
         to: &str,
     ) -> Result<Option<Edited>, Refused> {
         let text = self.text_of(at, target)?;
@@ -988,14 +1033,38 @@ impl<'a> Maker<'a> {
         let (Some(owner), Some(name)) = (owner, name) else {
             return Err(no_record(to.to_owned()));
         };
+        let list = list_of(at);
+        if is_one {
+            return self.rename_one(list, target, &text, (owner, value, Some(member)), to);
+        }
         let from = decode_string(&read(&text.now, name, self.cancel)?).into_owned();
-        self.rename_all(
-            list_of(at),
-            target,
-            &text,
-            (owner, Some(member)),
-            (&from, to),
-        )
+        self.rename_all(list, target, &text, (owner, Some(member)), (&from, to))
+    }
+
+    /// The member of the object at `owner` whose value starts at `value` gets another name.
+    fn rename_one(
+        &self,
+        list: List,
+        target: &Target,
+        text: &Text,
+        (owner, value, member): (u64, u64, Option<Member>),
+        to: &str,
+    ) -> Result<Option<Edited>, Refused> {
+        let found = own_name(&text.now, owner, value, to, self.cancel)?;
+        // Nobody reads this: whoever asks has just found the value there.
+        let found = found.ok_or_else(|| no_record(String::new()))?;
+        let from = decode_string(&read(&text.now, found.name, self.cancel)?).into_owned();
+        if from == to {
+            return Ok(None);
+        }
+        if found.is_taken {
+            return Err(Refused::NameTaken);
+        }
+        let edits = [Splice {
+            span: found.name,
+            text: name_text(to).into_bytes().into(),
+        }];
+        self.renamed(list, target, text, (&edits, member), &from)
     }
 
     /// All members of the object at `owner` with one name get another one.
@@ -1033,25 +1102,30 @@ impl<'a> Maker<'a> {
             };
             names.old.iter().map(splice).collect()
         };
+        self.renamed(list, target, text, (&edits, member), from)
+    }
+
+    fn renamed(
+        &self,
+        list: List,
+        target: &Target,
+        text: &Text,
+        (edits, member): (&[Splice], Option<Member>),
+        from: &str,
+    ) -> Result<Option<Edited>, Refused> {
         let brought = Part::whole(self.seq, None);
-        let (difference, seen) = self.join(list, target, text, (&edits, brought))?;
+        let (difference, seen) = self.join(list, target, text, (edits, brought))?;
         Ok(Some(Edited {
             difference,
             seen,
-            text: new,
+            text: edits
+                .first()
+                .map(|edit| Arc::clone(&edit.text))
+                .unwrap_or_default(),
             before: cut(from),
             which: Names::default(),
             member,
         }))
-    }
-
-    /// The name of a member as it is now.
-    fn name_of(&self, at: &Place, key: Span) -> Result<String, Refused> {
-        let literal = match self.state.puts.get((key.start, key.end)) {
-            Some(put) => put.text.to_vec(),
-            None => read(&*at.container.bytes(), key, self.cancel)?,
-        };
-        Ok(decode_string(&literal).into_owned())
     }
 
     /// Takes edits of the text into what is pending. All of them put in what is `brought`.
@@ -1563,6 +1637,79 @@ impl<'a> Maker<'a> {
         Ok(Arc::new(gap))
     }
 
+    // ------------------------------------------------------------------ rests
+
+    /// The state in which it is seen what has become of a list. `None`: that of the maker.
+    ///
+    /// # Errors
+    ///
+    /// Also when the list is gone: see [`is_gone`].
+    pub fn state_of_list(&self, list: List) -> Result<Option<State>, Refused> {
+        let state = self.viewed(list, Scope::Nothing)?;
+        self.on(state.as_ref()).check_list(list)?;
+        Ok(state)
+    }
+
+    /// Those of some changes, all of one record, whose value or record is not there.
+    pub fn resting_in(&self, changes: &[&Change]) -> Result<Vec<u64>, Refused> {
+        let Some(first) = changes.first() else {
+            return Ok(Vec::new());
+        };
+        let all = || changes.iter().map(|change| change.seq).collect();
+        let scope = match &first.target {
+            Some(Target::File { start, text, .. }) => Scope::Record(Of {
+                list: first.list,
+                start: *start,
+                text: *text,
+                stands: Stands::Number(first.number),
+            }),
+            _ => Scope::Nothing,
+        };
+        let state = match self.viewed(first.list, scope) {
+            Err(refused) => return is_gone(refused).map(|_| all()),
+            Ok(state) => state,
+        };
+        let maker = self.on(state.as_ref());
+        if let Err(refused) = maker.check_list(first.list) {
+            return is_gone(refused).map(|_| all());
+        }
+        let mut text: Option<Option<Text>> = None;
+        let mut resting = Vec::new();
+        for change in changes {
+            let (at, target) = (&change.at, change.target.as_ref());
+            let is_there = match (&change.does, target) {
+                // It says itself that its record goes.
+                (Does::Delete { .. }, _) => true,
+                (Does::Insert { gap, sequence, .. }, _) => {
+                    maker.slot(gap.key(), *sequence).is_some()
+                }
+                (_, None) => return Err(Error::Fault.into()),
+                (does, Some(target)) => {
+                    if text.is_none() {
+                        let is_there = maker.check_target(target).is_ok();
+                        text = Some(is_there.then(|| maker.text_of(at, target)).transpose()?);
+                    }
+                    match (does, text.as_ref().and_then(Option::as_ref)) {
+                        (_, None) => false,
+                        (Does::Set { which, .. }, Some(text)) => text.has(which),
+                        (
+                            Does::Rename {
+                                which: Some(member),
+                                ..
+                            },
+                            Some(text),
+                        ) => text.has(&member.value),
+                        _ => true,
+                    }
+                }
+            };
+            if !is_there {
+                resting.push(change.seq);
+            }
+        }
+        Ok(resting)
+    }
+
     // ------------------------------------------------------------------ again
 
     /// Makes a change once more on top of another state. The caller has compared the bytes
@@ -1594,9 +1741,16 @@ impl<'a> Maker<'a> {
             (Does::Replace { text }, Some(target)) => {
                 self.replace(&change.at, target, Input::Spaced(text))?
             }
-            (Does::Rename { which, to, .. }, Some(target)) => match which {
-                Some(member) => self.rename_again(&change.at, target, member.clone(), to)?,
-                None => self.rename_record(&change.at, target, to)?,
+            (
+                Does::Rename {
+                    which, is_one, to, ..
+                },
+                Some(target),
+            ) => match which {
+                Some(member) => {
+                    self.rename_again(&change.at, target, (member.clone(), *is_one), to)?
+                }
+                None => self.rename_record(&change.at, target, to, None)?,
             },
             (Does::Delete { gone }, Some(target)) => {
                 return self.delete(change.list, target, gone.as_ref()).map(Some);
