@@ -600,3 +600,541 @@ fn one_thread_uses_its_memory_again() {
     // One for the part of a line, and one for the long line.
     assert_eq!(long.made.load(Ordering::SeqCst), 2);
 }
+
+// ------------------------------------------------------------ pending changes
+
+use changes::{Act, World};
+
+use super::now::Changed;
+use crate as base;
+use crate::container::{Chunk, Record, Walk};
+use crate::limits::LONG_RECORDS_AT_ONCE;
+use crate::overlay::{Inserted, Laid, Look, Marks, Now};
+use crate::source::ReadAt;
+
+#[path = "../../../tests/pass_support/changes.rs"]
+#[allow(dead_code, reason = "the tests of the pass use the rest")]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "that of the pass is private to its tests"
+)]
+mod changes;
+
+/// What is asked of the changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Question {
+    Marks,
+    Now,
+}
+
+/// Changes that tell when they are asked.
+struct Told<F> {
+    laid: Arc<dyn Laid>,
+    told: F,
+}
+
+impl<F: Fn(Question) + Send + Sync> Laid for Told<F> {
+    fn is_empty(&self) -> bool {
+        self.laid.is_empty()
+    }
+
+    fn marks(&self, chunk: &Chunk, cancel: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+        (self.told)(Question::Marks);
+        self.laid.marks(chunk, cancel)
+    }
+
+    fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error> {
+        (self.told)(Question::Now);
+        self.laid.now(record, look, cancel)
+    }
+
+    fn inserted(&self) -> &[Inserted] {
+        self.laid.inserted()
+    }
+
+    fn deleted(&self) -> u64 {
+        self.laid.deleted()
+    }
+}
+
+/// A text of so many bytes.
+fn text(bytes: usize) -> Vec<u8> {
+    vec![b'x'; bytes]
+}
+
+/// A maker that is told of each record, and makes so many bytes of it.
+struct Watches<F> {
+    told: F,
+    output: usize,
+}
+
+impl<F: Fn(&Candidate<'_>) + Send + Sync> Maker for Watches<F> {
+    fn needs_number(&self) -> bool {
+        false
+    }
+
+    fn make(
+        &self,
+        record: &Candidate<'_>,
+        out: &mut Vec<u8>,
+        _cancel: &Cancel,
+    ) -> Result<Made, Error> {
+        (self.told)(record);
+        out.resize(out.len() + self.output, b'x');
+        Ok(Made::Outputs(1))
+    }
+}
+
+/// Each record that no walk shows has its place before anybody reads it, also before a bulk
+/// change does that, and never a second one. So does each chunk with a long record before it is
+/// asked what is touched in it.
+#[test]
+fn a_long_changed_record_has_a_place() {
+    const MB: usize = 1 << 20;
+    let file = [
+        text(9),
+        text(3 * MB),
+        text(5 * MB),
+        text(17 * MB),
+        text(5 * MB),
+        text(9),
+        text(9),
+    ];
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file.join(&b'\n')), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    let mut world = World::new(&container);
+    let laid = world.act([
+        Act::Set(0, text(8)),
+        Act::Set(1, text(3 * MB + 1)),
+        Act::Set(2, text(5 * MB + 1)),
+        Act::Set(3, text(17 * MB + 1)),
+        // These need more than in the file.
+        Act::Set(4, text(17 * MB + 2)),
+        Act::Set(5, text(2 * MB)),
+        Act::Set(6, text(MB)),
+    ]);
+    let (alone, long) = (Mutex::new(()), LongRecords::default());
+    let held = || (long.taken(), alone.try_lock().is_err());
+    let asked: Mutex<Vec<(Question, (usize, bool))>> = Mutex::default();
+    let laid = Told {
+        laid: laid.laid,
+        told: |question| lock(&asked).push((question, held())),
+    };
+    let made: Mutex<Vec<(u64, (usize, bool))>> = Mutex::default();
+    let maker = Watches {
+        told: |record: &Candidate<'_>| lock(&made).push((record.bytes, held())),
+        output: 1,
+    };
+    let all = [
+        (8, (0, false)),
+        (3 * MB as u64 + 1, (1, false)),
+        (5 * MB as u64 + 1, (1, false)),
+        (17 * MB as u64 + 1, (1, true)),
+        (17 * MB as u64 + 2, (1, true)),
+        (2 * MB as u64, (1, false)),
+        (MB as u64, (0, false)),
+    ];
+    let test = ByChunk::new(starts_with_x(), |container, chunk, how| {
+        answer(container, chunk, how, &*starts_with_x(), &|_| false).map(Some)
+    });
+    let picked = Choice::Matching {
+        test: &*test,
+        known: None,
+    };
+    for choice in [Choice::Every, picked] {
+        let cancel = Cancel::new();
+        let desk = Desk::new(1, &cancel);
+        let work = Work {
+            container: &*container,
+            choice,
+            maker: &maker,
+            needs_number: false,
+            end: container.extent().span.end,
+            desk: &desk,
+            alone: &alone,
+            long: &long,
+            is_one_thread: true,
+        };
+        write_all(&work, Some(&Changed::of(&laid).expect("there are some")));
+        assert_eq!(std::mem::take(&mut *lock(&made)), all);
+        let asked = std::mem::take(&mut *lock(&asked));
+        let of = |wanted| {
+            let asked = asked
+                .iter()
+                .filter(move |(question, _)| *question == wanted);
+            asked.map(|(_, held)| *held).collect::<Vec<_>>()
+        };
+        // The chunks with records, of which the last one has no long record.
+        let marks = [(1, false), (1, true), (1, false), (0, false)];
+        assert_eq!(of(Question::Marks), marks);
+        let mut before = all.map(|(_, held)| held);
+        // As in the file.
+        (before[4], before[5]) = ((1, false), (0, false));
+        assert_eq!(of(Question::Now), before);
+    }
+}
+
+/// No record follows the long line that ends the file.
+#[test]
+fn the_last_line_of_a_file_can_be_long() {
+    let mut file = vec![text(100 << 10); 45];
+    file.push(text(5 << 20));
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file.join(&b'\n')), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    let long = LongRecords::default();
+    let asked: Mutex<Vec<usize>> = Mutex::default();
+    let laid = Told {
+        laid: World::new(&container).act([Act::Set(0, text(1))]).laid,
+        told: |question| {
+            if question == Question::Marks {
+                lock(&asked).push(long.taken());
+            }
+        },
+    };
+    let cancel = Cancel::new();
+    let desk = Desk::new(1, &cancel);
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 46);
+    // The chunk of short lines, the one in which the long one starts, and the one in which it
+    // ends: behind that nobody knows a number that would show that no record starts there.
+    assert_eq!(*lock(&asked), [0, 1, 0]);
+}
+
+/// A record slightly above 4 MiB, in a chunk that is not much larger than others. In a document
+/// it need not be the last one.
+#[test]
+fn a_record_slightly_above_a_chunk_has_a_place_for_its_marks() {
+    let short = |count: usize| vec!["1234567"; count].join(",");
+    let slightly = |more: usize| format!("\"{}\"", "x".repeat((4 << 20) - 2 + more));
+    let of_lines = |text: String| -> Arc<dyn Container> {
+        Arc::new(Lines::new(
+            Arc::new(text.replace(',', "\n").into_bytes()),
+            0,
+            None,
+        ))
+    };
+    let of_items = |text: String| -> Arc<dyn Container> {
+        let text = format!("[{text}]").into_bytes();
+        Containers::new()
+            .document(Arc::new(text), 0)
+            .expect("it opens")
+    };
+    let long = slightly(9);
+    let first = [&long, &short(40)[..]].join(",");
+    let middle = [&short(20)[..], &long, &short(20)].join(",");
+    let last = [&short(40)[..], &long].join(",");
+    // Exactly 4 MiB is not long yet.
+    let border = [&short(20)[..], &slightly(0), &short(20)].join(",");
+    let ordinary = vec!["x".repeat(1_000); 4_500].join(",");
+    // The index knows how many records these chunks have: lines of one byte, their line end,
+    // leave the least room to tell.
+    let empty = [&",".repeat(30)[..], &slightly(1), ",", &ordinary].concat();
+    let then_more = [&middle[..], &ordinary].join(",");
+    let quoted = vec![format!("\"{}\"", "x".repeat(1_000)); 4_500].join(",");
+    for (what, container, is_long) in [
+        ("lines, first", of_lines(first.clone()), true),
+        ("lines, middle", of_lines(middle.clone()), true),
+        ("lines, last", of_lines(last.clone()), true),
+        ("lines, border", of_lines(border.clone()), false),
+        ("lines, empty ones", of_lines(empty), true),
+        ("lines, a further chunk", of_lines(then_more), true),
+        ("lines, ordinary", of_lines(ordinary), false),
+        ("items, first", of_items(first), true),
+        ("items, middle", of_items(middle), true),
+        ("items, last", of_items(last), true),
+        ("items, border", of_items(border), false),
+        ("items, ordinary", of_items(quoted), false),
+    ] {
+        container.index(&Cancel::new()).expect("it reads");
+        let room = LongRecords::default();
+        let asked: Mutex<Vec<usize>> = Mutex::default();
+        let laid = Told {
+            laid: World::new(&container).act([Act::Set(0, text(1))]).laid,
+            told: |question| {
+                if question == Question::Marks {
+                    lock(&asked).push(room.taken());
+                }
+            },
+        };
+        let cancel = Cancel::new();
+        let desk = Desk::new(1, &cancel);
+        let work = Work {
+            container: &*container,
+            choice: Choice::Every,
+            maker: &Makes(1),
+            needs_number: false,
+            end: container.extent().span.end,
+            desk: &desk,
+            alone: &Mutex::new(()),
+            long: &room,
+            is_one_thread: true,
+        };
+        write_all(&work, Changed::of(&laid).as_ref());
+        assert_eq!(lock(&asked)[0], usize::from(is_long), "{what}");
+    }
+}
+
+/// Others have all places but one. A record that needs a larger one than in the file gives
+/// the first one back before it asks again.
+#[test]
+fn a_changed_record_never_waits_for_a_second_place() {
+    let file = [text(5 << 20), text(1)].join(&b'\n');
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    let laid = World::new(&container)
+        .act([Act::Set(0, text(17 << 20))])
+        .laid;
+    let cancel = Cancel::new();
+    let desk = Desk::new(1, &cancel);
+    let (alone, long) = (Mutex::new(()), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &alone,
+        long: &long,
+        is_one_thread: true,
+    };
+    let others = Walk {
+        cancel: &cancel,
+        alone: &alone,
+        long: &long,
+    };
+    let _places =
+        [(); LONG_RECORDS_AT_ONCE - 1].map(|()| others.hold_long().expect("there is one"));
+    assert_eq!(write_all(&work, Changed::of(&*laid).as_ref()), 2);
+}
+
+/// A record above 64 MiB is not read, and takes no place for that.
+#[test]
+fn a_record_that_is_not_read_has_no_place() {
+    let file = [text(65 << 20), text(1)].join(&b'\n');
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    let long = LongRecords::default();
+    let asked: Mutex<Vec<usize>> = Mutex::default();
+    let laid = Told {
+        laid: World::new(&container).act([Act::Set(0, text(2))]).laid,
+        told: |question| {
+            if question == Question::Now {
+                lock(&asked).push(long.taken());
+            }
+        },
+    };
+    let cancel = Cancel::new();
+    let desk = Desk::new(1, &cancel);
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 2);
+    assert_eq!(*lock(&asked), [0]);
+}
+
+/// Then nobody asks for each chunk.
+#[test]
+fn nothing_is_asked_without_changes() {
+    assert!(Changed::of(&crate::overlay::Untouched).is_none());
+}
+
+/// Runs one thread and writes what it makes, to nowhere.
+fn write_all(work: &Work<'_>, changed: Option<&Changed<'_>>) -> usize {
+    thread::scope(|scope| {
+        let _ends = super::EndsThreads(work.desk);
+        scope.spawn(|| work.run_over(changed));
+        let started = std::time::Instant::now();
+        let mut written = 0;
+        loop {
+            match work.desk.next().expect("nothing fails") {
+                Some(Next::Write(piece)) => written += piece.bytes.len(),
+                Some(Next::Chunk(_)) => {}
+                Some(Next::End) => break written,
+                None => thread::sleep(std::time::Duration::from_millis(1)),
+            }
+            assert!(started.elapsed() < PATIENCE, "the export does not end");
+        }
+    })
+}
+
+/// Whoever waits for room or for his turn has no place: with one in his hands he could keep
+/// the first chunk from its own.
+#[test]
+fn threads_that_wait_before_a_changed_record_have_no_place() {
+    let long = || "x".repeat(5 << 20);
+    // The room is full after the first record of each chunk, or after a new one behind it.
+    let changed = |acts: &[usize]| acts.iter().map(|&at| Act::Set(at, text(5 << 20))).collect();
+    let new = |after| Act::Insert(Some(after), text(1));
+    let both = format!("x\n{0}\nx\n{0}\n", long());
+    // Here the first chunk has no long record: with one it may wait, and holds its place.
+    let one = format!("x\n{0}\n{0}\nx\n{1}\n", "y".repeat(3 << 20), long());
+    let test = ByChunk::new(starts_with_x(), |container, chunk, how| {
+        answer(container, chunk, how, &*starts_with_x(), &|_| false).map(Some)
+    });
+    let picked = Choice::Matching {
+        test: &*test,
+        known: None,
+    };
+    let cases: [(&str, &str, Choice<'_>, Vec<Act>, usize); 4] = [
+        ("walked", &both, Choice::Every, changed(&[1, 3]), 2),
+        ("picked", &both, picked, changed(&[1, 3]), 2),
+        ("new ones first", &both, picked, vec![new(0), new(2)], 2),
+        ("new ones in a walk", &one, Choice::Every, vec![new(3)], 2),
+    ];
+    for (what, file, choice, acts, made_before) in cases {
+        let file = file.as_bytes().to_vec();
+        let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+        container.index(&Cancel::new()).expect("it reads");
+        let laid = World::new(&container).act(acts).laid;
+        let count = AtomicUsize::new(0);
+        let maker = Watches {
+            told: |_: &Candidate<'_>| {
+                count.fetch_add(1, Ordering::SeqCst);
+                // The first output fills the room of both, so both must have a chunk by then.
+                wait_for("both threads to have a chunk", || {
+                    count.load(Ordering::SeqCst) >= 2
+                });
+            },
+            output: 10 << 20,
+        };
+        let cancel = Cancel::new();
+        let (desk, long) = (Desk::new(2, &cancel), LongRecords::default());
+        let work = Work {
+            container: &*container,
+            choice,
+            maker: &maker,
+            needs_number: false,
+            end: container.extent().span.end,
+            desk: &desk,
+            alone: &Mutex::new(()),
+            long: &long,
+            is_one_thread: false,
+        };
+        let changed = Changed::of(&*laid).expect("there are some");
+        let places = thread::scope(|scope| {
+            let _ends = super::EndsThreads(&desk);
+            for _ in 0..2 {
+                scope.spawn(|| work.run_over(Some(&changed)));
+            }
+            // Nobody writes.
+            wait_for("both threads to wait", || {
+                count.load(Ordering::SeqCst) >= made_before && long.awake() == 0
+            });
+            long.taken()
+        });
+        assert_eq!((places, count.into_inner()), (0, made_before), "{what}");
+    }
+}
+
+/// Counts the bytes that are read.
+struct Counts(Vec<u8>, AtomicUsize);
+
+impl ReadAt for Counts {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let read = self.0.read_at(offset, buffer)?;
+        self.1.fetch_add(read, Ordering::SeqCst);
+        Ok(read)
+    }
+}
+
+/// A chunk of a document can have 64 records of any size. The walk is given up once.
+#[test]
+fn a_chunk_of_long_changed_records_is_read_once() {
+    const RECORDS: usize = 12;
+    let item = format!("\"{}\"", "x".repeat(9 << 18));
+    let bytes = format!("[{}]", vec![item; RECORDS].join(","));
+    let size = bytes.len();
+    let counts = Arc::new(Counts(bytes.into_bytes(), AtomicUsize::new(0)));
+    let source: Arc<dyn ReadAt> = Arc::<Counts>::clone(&counts);
+    let container = Containers::new().document(source, 0).expect("it opens");
+    container.index(&Cancel::new()).expect("it reads");
+    assert_eq!(container.chunks().known, 1);
+    let mut world = World::new(&container);
+    let laid = world.act((0..RECORDS).map(|at| Act::Set(at, text(3)))).laid;
+    counts.1.store(0, Ordering::SeqCst);
+    let cancel = Cancel::new();
+    let (desk, long) = (Desk::new(1, &cancel), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: true,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    let written = write_all(&work, Changed::of(&*laid).as_ref());
+    assert_eq!(written, RECORDS);
+    let read = counts.1.load(Ordering::SeqCst);
+    assert!(read < 2 * size, "{read} of {size}");
+}
+
+/// The file grows behind a long changed record while the export runs.
+#[test]
+fn growth_behind_a_long_changed_record() {
+    let old = format!("1\n{}\n3\n", "x".repeat(3 << 20)).into_bytes();
+    let lines = Arc::new(Lines::new(Arc::new(old.clone()), 0, None));
+    let container = dynamic(&lines);
+    container.index(&Cancel::new()).expect("it reads");
+    let laid = World::new(&container).act([Act::Set(1, text(2))]).laid;
+    let grown = [&old[..], b"4\n5\n"].concat();
+    let laid = Told {
+        laid,
+        told: |question| {
+            if question == Question::Marks && lines.extent().span.end < grown.len() as u64 {
+                grow(&lines, grown.clone());
+            }
+        },
+    };
+    let cancel = Cancel::new();
+    let (desk, long) = (Desk::new(1, &cancel), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: old.len() as u64,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    // The second time the chunk has the new records from the start.
+    for _ in 0..2 {
+        let desk = Desk::new(1, &cancel);
+        let work = Work {
+            desk: &desk,
+            ..copy_of(&work)
+        };
+        assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 3);
+    }
+}
+
+fn copy_of<'a>(work: &Work<'a>) -> Work<'a> {
+    Work { ..*work }
+}

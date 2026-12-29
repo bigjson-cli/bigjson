@@ -3,7 +3,8 @@
 //! (design spec, section 11a). `benches/export.rs` measures the threads without a query.
 //!
 //! The file was just written, so the system reads it from its memory and not from the
-//! disk. `BIGJSON_BENCH_MIB` sets its size, 400 when it is not set. Each export goes to a
+//! disk. The lines with "changed" are about a file with a pending change in every 100th record.
+//! `BIGJSON_BENCH_MIB` sets its size, 400 when it is not set. Each export goes to a
 //! file, which includes bringing it to the disk, and to a stream that forgets it. A word
 //! behind `--` picks the lines of the table whose name holds it.
 
@@ -22,7 +23,11 @@ use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::FileKind;
 use bigjson_core::limits::MIB;
+use bigjson_core::overlay::changes::{Changes, NewChange, Place as At, Step};
+use bigjson_core::overlay::{Laid, untouched};
+use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::query::{Outputs, compile};
+use bigjson_core::record::RecordId;
 use bigjson_core::save::{Choice, Matching, Ordered, To, export_made, export_to};
 use bigjson_core::source::{ReadAt, SourceFile};
 use bigjson_core::table::{Form, Format, Missing};
@@ -162,8 +167,39 @@ fn measure(
     ]
 }
 
+/// The file with another latency in every 100th record.
+fn changed(file: &Arc<dyn Container>) -> Arc<dyn Laid> {
+    let at = At {
+        path: ContainerPath::File,
+        container: Arc::clone(file),
+    };
+    let mut changes = Changes::new(Arc::clone(file), FileKind::Jsonl);
+    let cancel = Cancel::new();
+    let mut all = EveryRecord {
+        container: &**file,
+        last: None,
+    };
+    let mut records = Vec::new();
+    while let Some(found) = all.next(&cancel).expect("it reads") {
+        records.extend(found);
+    }
+    for record in records.iter().step_by(100) {
+        let step = Step::Add {
+            at: at.clone(),
+            record: Some(RecordId::File(record.start)),
+            change: NewChange::Set {
+                path: vec![PathStep::Key("latency_ms".to_owned())],
+                text: "1".to_owned(),
+            },
+        };
+        let prepared = changes.prepare(step, &cancel);
+        changes.apply(prepared.unwrap_or_else(|refused| panic!("{refused}")));
+    }
+    changes.overlay().over(&at)
+}
+
 fn made(
-    container: &Arc<dyn Container>,
+    (container, laid): (&Arc<dyn Container>, &Arc<dyn Laid>),
     (query, format): (&str, Format),
     threads: usize,
     to: To<'_>,
@@ -178,7 +214,7 @@ fn made(
     let frame = form.frame();
     let work = Ordered {
         container,
-        laid: &bigjson_core::overlay::untouched(),
+        laid,
         choice: Choice::Every,
         maker: &Outputs::new(Arc::new(query), form),
         frame: &frame,
@@ -259,6 +295,7 @@ fn main() {
             peak_memory()
         );
     };
+    let nothing = untouched();
     show("export, no query", 1, &|to| as_it_is(&*file, to));
     for (name, format, query) in QUERIES {
         if picked
@@ -269,7 +306,17 @@ fn main() {
         }
         for &threads in &all_threads {
             show(name, threads, &|to| {
-                made(&file, (query, format), threads, to)
+                made((&file, &nothing), (query, format), threads, to)
+            });
+        }
+    }
+    let name = "three fields, changed";
+    if picked.is_none_or(|picked| name.contains(picked.as_str())) {
+        let laid = changed(&file);
+        for &threads in &all_threads {
+            let (_, format, query) = QUERIES[0];
+            show(name, threads, &|to| {
+                made((&file, &laid), (query, format), threads, to)
             });
         }
     }
