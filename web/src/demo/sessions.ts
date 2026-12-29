@@ -13,6 +13,9 @@ import type {
   SessionStorage,
   SessionView,
 } from '../protocol/index.ts';
+import * as files from '../texts/files.ts';
+import * as texts from '../texts/sessions.ts';
+import * as terminal from '../texts/terminal.ts';
 import type { IndexedContainer } from './fieldindexes.ts';
 import { Refusal } from './handler.ts';
 import { SESSION_INDEX_FILE_BYTES, SESSION_NAME_CHARS, SESSION_UNUSED_AGE } from './limits.ts';
@@ -44,11 +47,13 @@ const MB = 1_000_000;
 /** Those of the UI reference, section 18. */
 export const DEMO_SESSIONS: readonly DemoSession[] = [
   {
-    name: 'api errors',
+    name: 'api errors', // not a text: a name that the user gave
     files: ['/var/log/shop/events-2026-12.jsonl', '/data/exports/users.jsonl'],
     age: 5 * MINUTE,
   },
+  // not a text: a name that the user gave
   { name: 'march import', files: ['/data/exports/orders.json'], age: 2 * DAY, leftover: 96 * MB },
+  // not a text: a name that the user gave
   { name: 'old audit', files: ['/data/audit.json'], state: 'elsewhere', age: 21 * DAY, copies: 4 * MB },
 ];
 
@@ -233,7 +238,7 @@ export class DemoSessions {
 
   /** `id` is the session that the tab means. It may not have heard yet that another one is open. */
   save(view: SessionView, id?: SessionId): void {
-    if (!this.#current) throw new Refusal('no_session', 'No session is open.');
+    if (!this.#current) throw new Refusal('no_session', texts.noneOpen);
     if (id !== undefined && id !== this.#current.id) return;
     const { files, view: old } = this.#current;
     const open = new Set(this.#server.files.map(({ path }) => path));
@@ -316,7 +321,7 @@ export class DemoSessions {
   #openFile(file: StoredFile, path: string): boolean {
     file.missing = null;
     if (file.isHeld) {
-      const message = 'Not opened: somebody else made this session';
+      const message = files.madeByAnother;
       file.missing = { path: file.path, name: nameOf(file.path), why: 'held', message };
       return false;
     }
@@ -333,13 +338,13 @@ export class DemoSessions {
 
   mend(paths: readonly string[], how: MendHow, to: string | undefined): void {
     const session = this.#current;
-    if (!session) throw new Refusal('no_session', 'No session is open.');
+    if (!session) throw new Refusal('no_session', texts.noneOpen);
     if (how === 'move' && (to === undefined || paths.length !== 1)) {
-      throw new Refusal('bad_request', '`move` needs one file and its `path`.');
+      throw new Refusal('bad_request', terminal.messageUnreadable(texts.pathOnlyWithMove));
     }
     const files = paths.map((path) => {
       const file = session.files.find((known) => known.path === path && known.missing);
-      if (!file) throw new Refusal('not_found', `\`${path}\` is not missing in this session.`);
+      if (!file) throw new Refusal('not_found', texts.notMissing);
       return file;
     });
     const isOpen = (path: string) => this.#server.files.some((open) => open.path === path);
@@ -407,7 +412,7 @@ export class DemoSessions {
   delete(id: SessionId): void {
     const session = this.#find(id);
     if (session === this.#current) {
-      throw new Refusal('busy', `The session \`${session.name}\` is open. Leave it first.`);
+      throw new Refusal('busy', texts.isOpen(session.name));
     }
     if (session.state !== 'damaged') this.#usable(id);
     this.#all = this.#all.filter((other) => other !== session);
@@ -469,7 +474,7 @@ export class DemoSessions {
 
   #find(id: SessionId): Stored {
     const session = this.#all.find((known) => known.id === id);
-    if (!session) throw new Refusal('not_found', 'There is no such session.');
+    if (!session) throw new Refusal('not_found', texts.noSuchSession);
     return session;
   }
 
@@ -477,10 +482,10 @@ export class DemoSessions {
   #usable(id: SessionId): Stored {
     const session = this.#find(id);
     if (session.state === 'elsewhere') {
-      throw new Refusal('session_busy', `The session \`${session.name}\` is open in another bigjson.`);
+      throw new Refusal('session_busy', texts.openElsewhere(session.name));
     }
     if (session.state === 'damaged') {
-      throw new Refusal('session_damaged', `The session \`${id}\` cannot be read: its state is damaged`);
+      throw new Refusal('session_damaged', texts.cannotBeRead(id, texts.noFormat));
     }
     return session;
   }
@@ -489,21 +494,21 @@ export class DemoSessions {
   #freeName(given: string, itself?: Stored): string {
     const name = given.trim();
     if (name === '' || [...name].length > SESSION_NAME_CHARS || /[/\\\p{Cc}]/u.test(name)) {
-      throw new Refusal('bad_name', 'A name has 1 to 64 characters, without / and \\');
+      throw new Refusal('bad_name', texts.nameLength(SESSION_NAME_CHARS));
     }
-    const taken = this.#all.find((other) => other !== itself && isSameName(other.name, name));
-    if (taken) throw new Refusal('exists', `There is a session \`${taken.name}\` already`);
+    const isTaken = this.#all.some((other) => other !== itself && isSameName(other.name, name));
+    if (isTaken) throw new Refusal('exists', texts.nameTaken(name));
     return name;
   }
 
   /**
-   * Before all files are closed: one question after the other, and each only once.
+   * Before all files are closed: one question with every reason.
    * Without a tab nobody is asked about changes.
    */
   #leave(force: boolean, tab?: DemoTab): void {
     const { pending } = this.#server;
-    const isAllowed = tab ? pending.mayLeave(tab, force, this.isExporting) : force || !this.isExporting;
-    if (!isAllowed) throw new Refusal('busy', 'An export is running.');
+    if (tab) pending.mayLeave(tab, force, this.isExporting);
+    else if (!force && this.isExporting) throw new Refusal('busy', texts.exportRunning);
     pending.stopSaves();
     this.isExporting = false;
   }

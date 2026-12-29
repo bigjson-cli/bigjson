@@ -2,19 +2,112 @@
 //! 14.4). Everything is found from the tokens before the cursor, because an
 //! unfinished text has no tree.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use bigjson_text::{filter_bar, filters};
 
+use super::inside::Looks;
 use super::lexer::{
     Arithmetic, Keyword, Lexeme, Lexical, Reason, follows_is, tokens_without_patterns,
 };
-use super::tree::{Function, Kind};
+use super::tree::{Function, ItemField, Kind, RECORD};
 use super::{Completion, CompletionKind, MetaField, TextSpan};
 use crate::kind::ContainerKind;
 use crate::limits::TOP_VALUES_MAX;
 use crate::path::{FieldPath, FieldStep};
 use crate::profile::{Field, Profile, Scalar, SeenType};
+
+/// The fields that are known of a value.
+#[derive(Clone, Debug)]
+pub(crate) enum Shape<'a> {
+    Nothing,
+    /// The records of a list.
+    Records(&'a Profile),
+    /// Each field with its path from the value on, those that belong together behind each
+    /// other.
+    Fields {
+        fields: Vec<(Cow<'a, [FieldStep]>, About<'a>)>,
+        /// Whether the shares are exact: [`Profile::whole`].
+        is_whole: bool,
+    },
+}
+
+/// What is known of a field beside its path.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum About<'a> {
+    /// What the profile has: its types, its share and its values.
+    Field(&'a Field),
+    /// Only a note for the offer, such as "obj". It may be empty.
+    Detail(&'a str),
+}
+
+impl<'a> About<'a> {
+    fn field(self) -> Option<&'a Field> {
+        match self {
+            Self::Field(field) => Some(field),
+            Self::Detail(_) => None,
+        }
+    }
+
+    fn detail(self, is_whole: bool) -> String {
+        match self {
+            Self::Field(field) => {
+                let share = share_text(field.presence, is_whole);
+                format!("{} · {share}", type_name(field))
+            }
+            Self::Detail(detail) => detail.to_owned(),
+        }
+    }
+}
+
+type Fields<'s, 'a> = Box<dyn Iterator<Item = (&'s [FieldStep], About<'a>)> + 's>;
+
+impl<'a> Shape<'a> {
+    fn fields(&self) -> Fields<'_, 'a> {
+        match self {
+            Self::Nothing => Box::new(std::iter::empty()),
+            Self::Records(profile) => {
+                let profile: &'a Profile = profile;
+                let fields = profile.fields.iter();
+                Box::new(fields.map(|field| (&field.path.0[..], About::Field(field))))
+            }
+            Self::Fields { fields, .. } => {
+                Box::new(fields.iter().map(|(path, field)| (&path[..], *field)))
+            }
+        }
+    }
+
+    fn is_whole(&self) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Records(profile) => profile.whole,
+            Self::Fields { is_whole, .. } => *is_whole,
+        }
+    }
+}
+
+/// A name that holds around a condition of a query.
+#[derive(Clone, Debug)]
+pub(crate) struct KnownName<'a> {
+    pub(crate) name: &'a str,
+    /// The note beside it, such as "item".
+    pub(crate) detail: &'a str,
+    pub(crate) value: Shape<'a>,
+}
+
+/// What a completion knows.
+#[derive(Clone, Debug)]
+pub(crate) struct Surroundings<'a> {
+    pub(crate) looks: Looks,
+    /// What `.` is.
+    pub(crate) value: Shape<'a>,
+    pub(crate) record: Shape<'a>,
+    /// The innermost first.
+    pub(crate) names: Vec<KnownName<'a>>,
+    pub(crate) container: ContainerKind,
+}
 
 /// The completions at the end of `text`, which is the part before the cursor.
 pub(super) fn complete(
@@ -22,10 +115,24 @@ pub(super) fn complete(
     container: ContainerKind,
     profile: Option<&Profile>,
 ) -> Vec<Completion> {
+    let records = profile.map_or(Shape::Nothing, Shape::Records);
+    let around = Surroundings {
+        looks: Looks::Record,
+        value: records.clone(),
+        record: records,
+        names: Vec::new(),
+        container,
+    };
+    complete_within(text, &around)
+}
+
+/// The same for a condition of a query. `text` is only its own text up to the cursor, and
+/// the places of the offers count from its start.
+pub(crate) fn complete_within(text: &str, around: &Surroundings<'_>) -> Vec<Completion> {
     let tokens = tokens_without_patterns(text);
     let typed = typed_part(text, &tokens);
     let before = &tokens[..typed.first];
-    let place = place(before);
+    let place = place(before, &around.names);
     let units = |text: &str| text.encode_utf16().count();
     let end = units(text);
     let mut part = &text[typed.start..];
@@ -41,9 +148,8 @@ pub(super) fn complete(
             start: end - units(&text[typed.start..]),
             end,
         },
-        scope: scope(before),
-        container,
-        profile,
+        scope: scope(before, &around.names),
+        around,
     };
     match place {
         Place::Operand => {
@@ -57,6 +163,14 @@ pub(super) fn complete(
         Place::Operator(subject) => cursor.operators(&subject),
         Place::Connector => cursor.connectors(),
         Place::Kind => cursor.kinds(),
+        // What a field is compared with can be another one, which is asked for by name.
+        Place::Value(_)
+            if !typed.in_quotes
+                && cursor.typed_root().0 != Root::Here
+                && takes_an_operand(before) =>
+        {
+            cursor.operands(false)
+        }
         Place::Value(value) => cursor.values(&value),
     }
 }
@@ -161,6 +275,8 @@ fn joins(tokens: &[Lexeme], at: usize) -> bool {
     }
     let sign = Lexical::Punctuation;
     match (&before.kind, &token.kind) {
+        // `$record` is the only name with a `$` that has steps.
+        (Lexical::Meta(name), Lexical::Dot | Lexical::Punctuation('[')) => name == RECORD,
         // Quotes are a part of a path only after a dot.
         (Lexical::String(_), Lexical::Dot | Lexical::Punctuation('[')) => {
             at > 1 && joins(tokens, at - 1)
@@ -192,13 +308,24 @@ fn is_same(a: &Lexical, b: &Lexical) -> bool {
 
 // -------------------------------------------------------------------- the place
 
+/// Where a path begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Root {
+    /// At `.`, which is an item inside of a call.
+    Here,
+    Record,
+    /// At a name of the query around it.
+    Name(usize),
+}
+
 /// What a comparison is about.
 #[derive(Clone, Debug, PartialEq)]
 enum Subject {
-    /// A field, from the start of the scope. Positions are written as `[*]`,
-    /// because the profile does not tell items apart.
-    Path(Vec<FieldStep>),
+    /// A field, from the start of the scope or of what it begins with. Positions are
+    /// written as `[*]`, because the profile does not tell items apart.
+    Path(Root, Vec<FieldStep>),
     Meta(MetaField),
+    Item(ItemField),
     /// The result of a function, or nothing that is known.
     Other,
 }
@@ -237,7 +364,7 @@ impl Expected {
 }
 
 /// Finds the place from the tokens before the typed part.
-fn place(before: &[Lexeme]) -> Place {
+fn place(before: &[Lexeme], names: &[KnownName<'_>]) -> Place {
     let Some((last, others)) = before.split_last() else {
         return Place::Operand;
     };
@@ -245,23 +372,23 @@ fn place(before: &[Lexeme]) -> Place {
         return Place::Kind;
     }
     if let Some(list) = open_list(before) {
-        return Place::Value(Expected::new(subject_at_end(&before[..list - 1])));
+        return Place::Value(Expected::new(subject_at_end(&before[..list - 1], names)));
     }
     match &last.kind {
         Lexical::Keyword(Keyword::In) => Place::Value(Expected {
             as_list: true,
-            ..Expected::new(subject_at_end(others))
+            ..Expected::new(subject_at_end(others, names))
         }),
-        Lexical::Compare(_) => Place::Value(Expected::new(subject_at_end(others))),
+        Lexical::Compare(_) => Place::Value(Expected::new(subject_at_end(others, names))),
         Lexical::Keyword(Keyword::Matches) => Place::Value(Expected {
             is_pattern: true,
-            ..Expected::new(subject_at_end(others))
+            ..Expected::new(subject_at_end(others, names))
         }),
         Lexical::Keyword(
             Keyword::Contains | Keyword::Icontains | Keyword::Startswith | Keyword::Endswith,
         ) => Place::Value(Expected {
             only_texts: true,
-            ..Expected::new(subject_at_end(others))
+            ..Expected::new(subject_at_end(others, names))
         }),
         // The preview has no arithmetic. After an operator of it a value is
         // needed, as after `(`.
@@ -269,16 +396,47 @@ fn place(before: &[Lexeme]) -> Place {
             Place::Operand
         }
         Lexical::Punctuation(')') => match closed_call(before) {
-            Some("len" | "type" | "lower" | "upper" | "count") => Place::Operator(Subject::Other),
+            Some(name) if gives_a_value(name) => Place::Operator(Subject::Other),
             _ => Place::Connector,
         },
-        _ => match subject_at_end(before) {
+        _ => match subject_at_end(before, names) {
             _ if is_compared(before) => Place::Connector,
+            // A position is typed here, and none is offered.
+            _ if matches!(last.kind, Lexical::Punctuation('[')) => Place::Connector,
+            subject if is_behind_json(before) => Place::Operator(subject),
             // A `$` name that does not exist is still the left side of a test.
             Subject::Other if !matches!(last.kind, Lexical::Meta(_)) => Place::Connector,
             subject => Place::Operator(subject),
         },
     }
+}
+
+/// Whether an operator can follow the call of a function. The others give true or false.
+fn gives_a_value(name: &str) -> bool {
+    let is_test = |function: &Function| {
+        matches!(
+            function,
+            Function::Exists | Function::Missing | Function::Any | Function::All
+        )
+    };
+    let mut functions = Function::ALL.into_iter();
+    functions.any(|function| function.name() == name && !is_test(&function))
+}
+
+/// Whether a value can stand behind the last token, and not only a list or a pattern.
+fn takes_an_operand(before: &[Lexeme]) -> bool {
+    matches!(
+        before.last().map(|token| &token.kind),
+        Some(
+            Lexical::Compare(_)
+                | Lexical::Keyword(
+                    Keyword::Contains
+                        | Keyword::Icontains
+                        | Keyword::Startswith
+                        | Keyword::Endswith
+                )
+        )
+    )
 }
 
 /// The `[` of a list after `in` that is still open.
@@ -296,12 +454,13 @@ fn open_list(tokens: &[Lexeme]) -> Option<usize> {
 
 /// The path or meta field that the tokens end with. A `not` behind it, as in
 /// `level not in`, is left out.
-fn subject_at_end(tokens: &[Lexeme]) -> Subject {
+fn subject_at_end(tokens: &[Lexeme], names: &[KnownName<'_>]) -> Subject {
     let tokens = match tokens.split_last() {
         Some((last, others)) if matches!(last.kind, Lexical::Keyword(Keyword::Not)) => others,
         _ => tokens,
     };
-    if tokens.is_empty() {
+    // What stands in the JSON of a text is not known.
+    if tokens.is_empty() || is_behind_json(tokens) {
         return Subject::Other;
     }
     let path = &tokens[path_start(tokens)..];
@@ -312,20 +471,49 @@ fn subject_at_end(tokens: &[Lexeme]) -> Subject {
         },
     ] = path
     {
-        let field = MetaField::ALL
-            .into_iter()
-            .find(|field| field.name() == name);
-        return field.map_or(Subject::Other, Subject::Meta);
+        let mut meta = MetaField::ALL.into_iter();
+        if let Some(field) = meta.find(|field| field.name() == name) {
+            return Subject::Meta(field);
+        }
+        let mut item = ItemField::ALL.into_iter();
+        if let Some(field) = item.find(|field| field.name() == name) {
+            return Subject::Item(field);
+        }
     }
-    steps(path).map_or(Subject::Other, Subject::Path)
+    let path = steps(path, names);
+    path.map_or(Subject::Other, |(root, steps)| Subject::Path(root, steps))
 }
 
-/// The steps of a path. `None` when the tokens are not one finished path.
-fn steps(path: &[Lexeme]) -> Option<Vec<FieldStep>> {
-    if !matches!(path.first()?.kind, Lexical::Field(_) | Lexical::Dot) {
-        return None;
+/// Whether the tokens end in steps behind the `)` of `json`.
+fn is_behind_json(tokens: &[Lexeme]) -> bool {
+    let start = path_start(tokens);
+    start > 0
+        && matches!(tokens[start].kind, Lexical::Dot | Lexical::Punctuation('['))
+        && tokens[start - 1].end == tokens[start].start
+        && closes(&tokens[start - 1])
+        && closed_call(&tokens[..start]) == Some(Function::Json.name())
+}
+
+fn closes(token: &Lexeme) -> bool {
+    matches!(token.kind, Lexical::Punctuation(')'))
+}
+
+/// Where a path begins, and its steps. `None` when the tokens are not one finished path.
+fn steps(path: &[Lexeme], names: &[KnownName<'_>]) -> Option<(Root, Vec<FieldStep>)> {
+    let first = path.first()?;
+    let (root, path) = match &first.kind {
+        Lexical::Meta(name) if name == RECORD => (Root::Record, &path[1..]),
+        Lexical::Field(name) => match names.iter().position(|known| known.name == name) {
+            Some(place) => (Root::Name(place), &path[1..]),
+            None => (Root::Here, path),
+        },
+        Lexical::Dot => (Root::Here, path),
+        _ => return None,
+    };
+    if path.is_empty() {
+        return Some((root, Vec::new()));
     }
-    if path.len() > 1 && matches!(path.last()?.kind, Lexical::Dot) {
+    if (path.len() > 1 || root != Root::Here) && matches!(path.last()?.kind, Lexical::Dot) {
         return None;
     }
     let mut steps = Vec::new();
@@ -344,7 +532,7 @@ fn steps(path: &[Lexeme]) -> Option<Vec<FieldStep>> {
             _ => {}
         }
     }
-    (!in_brackets).then_some(steps)
+    (!in_brackets).then_some((root, steps))
 }
 
 /// Whether the path at the end stands on the right side of a comparison:
@@ -378,7 +566,7 @@ fn closed_call(tokens: &[Lexeme]) -> Option<&str> {
         match token.kind {
             Lexical::Punctuation(')') => depth += 1,
             Lexical::Punctuation('(') => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     return function_at(tokens, at.checked_sub(1)?);
                 }
@@ -408,67 +596,109 @@ fn in_call(before: &[Lexeme]) -> bool {
     }
 }
 
-/// Where paths start at the end of the tokens: inside the condition of `any`,
-/// `all` and `count` at the items of their array. `None` when these are no
-/// fields that the profile could know.
-///
+/// A step from the root of a scope to the place where paths start.
+#[derive(Clone, Debug, PartialEq)]
+enum Way {
+    Step(FieldStep),
+    /// To the items of a list, or to the values of an object.
+    Items,
+}
+
+/// Where paths start at the end of the tokens: in the second argument of a call that goes
+/// over items, at these items.
+struct Scope {
+    /// `None` when these are no fields that the profile could know.
+    way: Option<(Root, Vec<Way>)>,
+    /// Whether it is inside of such a call.
+    is_inside: bool,
+}
+
 /// The text can be nested deeper than a condition may be, so only the path of the
 /// innermost place is held: each call adds its steps, and its end takes them off.
-fn scope(tokens: &[Lexeme]) -> Option<Vec<FieldStep>> {
+fn scope(tokens: &[Lexeme], names: &[KnownName<'_>]) -> Scope {
+    /// Where the path of a place begins among the steps that are held.
+    #[derive(Clone, Copy)]
+    struct Begin {
+        root: Root,
+        first: usize,
+        is_known: bool,
+        is_inside: bool,
+    }
     /// A `(` that is not closed yet.
     struct Open {
-        /// Whether it belongs to `any`, `all` or `count`.
-        tests_items: bool,
-        /// How many steps the scope around it has, and whether it is known.
-        around: (usize, bool),
+        /// Whether it belongs to a call that goes over items.
+        goes_over_items: bool,
+        /// The scope around it, and how many steps were held.
+        around: (Begin, usize),
         /// Its place, until the first comma.
         start: Option<usize>,
     }
     let mut open: Vec<Open> = Vec::new();
-    let mut scope = Vec::new();
-    let mut is_known = true;
+    let mut way = Vec::new();
+    let mut now = Begin {
+        root: Root::Here,
+        first: 0,
+        is_known: true,
+        is_inside: false,
+    };
     let mut brackets = 0_usize;
     for (at, token) in tokens.iter().enumerate() {
         match token.kind {
             Lexical::Punctuation('(') => {
                 let name = at.checked_sub(1).and_then(|name| function_at(tokens, name));
+                let mut functions = Function::ALL.into_iter();
+                let function = functions.find(|function| Some(function.name()) == name);
                 open.push(Open {
-                    tests_items: matches!(name, Some("any" | "all" | "count")),
-                    around: (scope.len(), is_known),
+                    goes_over_items: function.is_some_and(Function::goes_over_items),
+                    around: (now, way.len()),
                     start: Some(at + 1),
                 });
             }
             Lexical::Punctuation(')') => {
                 if let Some(closed) = open.pop() {
-                    scope.truncate(closed.around.0);
-                    is_known = closed.around.1;
+                    now = closed.around.0;
+                    way.truncate(closed.around.1);
                 }
             }
             Lexical::Punctuation('[') => brackets += 1,
             Lexical::Punctuation(']') => brackets = brackets.saturating_sub(1),
             Lexical::Punctuation(',') if brackets == 0 => {
-                let Some(call) = open.last_mut().filter(|call| call.tests_items) else {
+                let Some(call) = open.last_mut().filter(|call| call.goes_over_items) else {
                     continue;
                 };
                 if let Some(start) = call.start.take() {
-                    match steps_to_items(&tokens[start..at]) {
-                        Some(steps) => scope.extend(steps),
-                        None => is_known = false,
+                    now.is_inside = true;
+                    match way_to_items(&tokens[start..at], names) {
+                        Some((Root::Here, steps)) => way.extend(steps),
+                        Some((root, steps)) => {
+                            now = Begin {
+                                root,
+                                first: way.len(),
+                                is_known: true,
+                                is_inside: true,
+                            };
+                            way.extend(steps);
+                        }
+                        None => now.is_known = false,
                     }
                 }
             }
             _ => {}
         }
     }
-    is_known.then_some(scope)
+    let way = way.split_off(now.first);
+    Scope {
+        way: now.is_known.then_some((now.root, way)),
+        is_inside: now.is_inside,
+    }
 }
 
-/// The steps to the items of an array, when the array is a path alone.
-fn steps_to_items(array: &[Lexeme]) -> Option<Vec<FieldStep>> {
+/// The way to the items of an array or an object, when that is a path alone.
+fn way_to_items(array: &[Lexeme], names: &[KnownName<'_>]) -> Option<(Root, Vec<Way>)> {
     if array.is_empty() || path_start(array) > 0 {
         return None;
     }
-    let mut steps = steps(array)?;
+    let (root, steps) = steps(array, names)?;
     // The values of a path with `[*]` are the items themselves.
     let is_fan = array.iter().enumerate().any(|(at, token)| {
         let each = matches!(token.kind, Lexical::Punctuation('*'));
@@ -477,10 +707,37 @@ fn steps_to_items(array: &[Lexeme]) -> Option<Vec<FieldStep>> {
             && matches!(array[at - 1].kind, Lexical::Punctuation('['));
         each || empty
     });
+    let mut way: Vec<_> = steps.into_iter().map(Way::Step).collect();
     if !is_fan {
-        steps.push(FieldStep::Each);
+        way.push(Way::Items);
     }
-    Some(steps)
+    Some((root, way))
+}
+
+/// What is left of a path behind the way to a place, when it leads there.
+fn behind<'p>(path: &'p [FieldStep], way: &[Way]) -> Option<&'p [FieldStep]> {
+    let (start, rest) = path.split_at_checked(way.len())?;
+    let mut pairs = start.iter().zip(way);
+    let leads = pairs.all(|(step, way)| match way {
+        Way::Step(other) => step == other,
+        Way::Items => matches!(step, FieldStep::Each | FieldStep::Key(_)),
+    });
+    leads.then_some(rest)
+}
+
+/// Whether a word is read as a name. A word of the language, such as `and`, stays that.
+fn is_one_name(word: &str) -> bool {
+    matches!(&tokens_without_patterns(word)[..], [token] if matches!(token.kind, Lexical::Field(_)))
+}
+
+/// A path as it is written behind something else: `$record.a`, `r."a b"`, `r[]`.
+fn written_behind(start: &str, path: &str) -> String {
+    let dot = if path.starts_with(['.', '[']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{start}{dot}{path}")
 }
 
 // ------------------------------------------------------------------- the offers
@@ -489,9 +746,15 @@ struct Cursor<'a> {
     /// The typed part, as typed, but a text without its quotes.
     typed: &'a str,
     replace: TextSpan,
-    scope: Option<Vec<FieldStep>>,
-    container: ContainerKind,
-    profile: Option<&'a Profile>,
+    scope: Scope,
+    around: &'a Surroundings<'a>,
+}
+
+/// A field that can be named at a place.
+struct Named<'s, 'a> {
+    /// Its path from there.
+    path: &'s [FieldStep],
+    about: About<'a>,
 }
 
 impl<'a> Cursor<'a> {
@@ -521,17 +784,31 @@ impl<'a> Cursor<'a> {
     fn operands(&self, in_call: bool) -> Vec<Completion> {
         let space = if in_call { "" } else { " " };
         let typed = self.typed.to_lowercase().replace("[*]", "[]");
-        let needle = typed.strip_prefix('.').unwrap_or(&typed);
+        let (root, start) = self.typed_root();
+        let typed = typed.get(start.len()..).unwrap_or_default();
+        let needle = typed.strip_prefix('.').unwrap_or(typed);
 
         let mut offers = Vec::new();
+        if root == Root::Here && !typed.starts_with('.') {
+            offers.extend(self.names(needle, space));
+        }
         let mut later = Vec::new();
-        for (path, field) in self.fields() {
-            let label = path.to_string();
+        let is_whole = self.from(root).is_some_and(|(shape, _)| shape.is_whole());
+        for Named { path, about } in self.fields(root) {
+            let label = FieldPath(path.to_vec()).to_string();
             let lower = label.to_lowercase();
             if lower == needle || lower == typed {
                 continue;
             }
-            let detail = format!("{} · {}", type_name(field), self.share(field.presence));
+            let detail = about.detail(is_whole);
+            let label = match root {
+                // Without its dot it would be the name.
+                Root::Here if self.is_behind_a_name(path) => written_behind("", &label),
+                // The items of the item: a path does not begin with a bracket.
+                Root::Here if label.starts_with('[') => format!(".{label}"),
+                Root::Here => label,
+                _ => written_behind(start, &label),
+            };
             let offer = self.offer(
                 CompletionKind::Field,
                 &*label,
@@ -545,6 +822,10 @@ impl<'a> Cursor<'a> {
             }
         }
         offers.append(&mut later);
+        if root != Root::Here {
+            // Only steps can follow.
+            return offers;
+        }
 
         let functions = Function::ALL.into_iter();
         let functions = functions.filter(|function| function.name().starts_with(needle));
@@ -559,46 +840,138 @@ impl<'a> Cursor<'a> {
             )
         }));
 
-        let fields = MetaField::ALL.into_iter().filter(|field| {
-            let name = field.name();
-            let is_there = *field != MetaField::Key || self.container == ContainerKind::Object;
-            is_there
-                && name != needle
-                && (name.starts_with(needle) || name[1..].starts_with(needle))
-        });
-        offers.extend(fields.map(|field| {
-            let insert = format!("{}{space}", field.name());
-            self.offer(
-                CompletionKind::Record,
-                field.name(),
-                insert,
-                meta_detail(field),
-            )
+        let dollar = self.dollar_names(space).into_iter();
+        offers.extend(dollar.filter_map(|(name, space, detail)| {
+            let fits = name.starts_with(needle) || name[1..].starts_with(needle);
+            let insert = format!("{name}{space}");
+            (fits && name != needle)
+                .then(|| self.offer(CompletionKind::Record, name, insert, detail))
         }));
         offers
     }
 
-    /// The fields that can be named here, with their paths from the scope on.
-    fn fields(&self) -> impl Iterator<Item = (FieldPath, &'a Field)> {
-        let fields = self.profile.map_or(&[][..], |profile| &profile.fields);
-        let scope = self.scope.as_ref();
-        fields.iter().filter_map(move |field| {
-            let scope = scope?;
-            let rest = field.path.0.strip_prefix(&scope[..])?;
-            // Inside a call only the members of the items are offered.
-            let is_member = scope.is_empty() || matches!(rest.first(), Some(FieldStep::Key(_)));
-            (is_member && !rest.is_empty()).then(|| (FieldPath(rest.to_vec()), field))
+    /// Whether a path of the item begins with a word that is a name here.
+    fn is_behind_a_name(&self, path: &[FieldStep]) -> bool {
+        let Some(FieldStep::Key(first)) = path.first() else {
+            return false;
+        };
+        self.around.names.iter().any(|known| known.name == first)
+    }
+
+    /// The names with a `$` that can stand here: each with what is put in behind it, and
+    /// its detail.
+    fn dollar_names<'s>(&self, space: &'s str) -> Vec<(&'static str, &'s str, &'static str)> {
+        /// Something has to follow it, so there is no space.
+        const RECORD_AND_MORE: &str = "$record.";
+        let is_inside = self.scope.is_inside;
+        let mut names = Vec::new();
+        if is_inside || self.around.looks != Looks::Record {
+            names.push((RECORD_AND_MORE, "", filters::WHOLE_RECORD.as_str()));
+        }
+        if is_inside || self.around.looks == Looks::Item {
+            let detail = filters::POSITION_FROM_0.as_str();
+            names.push((ItemField::Index.name(), space, detail));
+        }
+        if self.is_over_an_object() {
+            names.push((ItemField::Name.name(), space, filters::MEMBER_NAME.as_str()));
+        }
+        let is_there = |field: &MetaField| {
+            *field != MetaField::Key || self.around.container == ContainerKind::Object
+        };
+        let meta = MetaField::ALL.into_iter().filter(is_there);
+        names.extend(meta.map(|field| (field.name(), space, meta_detail(field))));
+        names
+    }
+
+    /// The names of the query around it that begin with what is typed.
+    fn names(&self, needle: &str, space: &str) -> Vec<Completion> {
+        let mut seen = HashSet::new();
+        let names = self.around.names.iter();
+        let names = names.filter(|known| {
+            let lower = known.name.to_lowercase();
+            seen.insert(known.name)
+                && lower.starts_with(needle)
+                && lower != needle
+                && is_one_name(known.name)
+        });
+        let offer = |known: &KnownName<'_>| {
+            let insert = format!("{}{space}", known.name);
+            self.offer(CompletionKind::Field, known.name, insert, known.detail)
+        };
+        names.map(offer).collect()
+    }
+
+    /// What the typed part begins with, when steps have begun behind it, and that as it is
+    /// typed.
+    fn typed_root(&self) -> (Root, &'a str) {
+        let Some(end) = self.typed.find(['.', '[']) else {
+            return (Root::Here, "");
+        };
+        let start = &self.typed[..end];
+        if start.eq_ignore_ascii_case(RECORD) {
+            return (Root::Record, start);
+        }
+        let mut names = self.around.names.iter();
+        match names.position(|known| known.name == start) {
+            Some(place) => (Root::Name(place), start),
+            None => (Root::Here, ""),
+        }
+    }
+
+    fn shape(&self, root: Root) -> &'a Shape<'a> {
+        match root {
+            Root::Here => &self.around.value,
+            Root::Record => &self.around.record,
+            Root::Name(place) => &self.around.names[place].value,
+        }
+    }
+
+    /// What is known at a place, and the way there. `None` when it is not known.
+    fn from(&self, root: Root) -> Option<(&'a Shape<'a>, &[Way])> {
+        match (root, &self.scope.way) {
+            (Root::Here, None) => None,
+            (Root::Here, Some((root, way))) => Some((self.shape(*root), way)),
+            _ => Some((self.shape(root), &[])),
+        }
+    }
+
+    /// Whether the innermost call goes over the members of an object, as far as the fields
+    /// tell.
+    fn is_over_an_object(&self) -> bool {
+        let Some((shape, [way @ .., Way::Items])) = self.from(Root::Here) else {
+            return false;
+        };
+        let mut fields = shape.fields();
+        fields.any(|(path, about)| match behind(path, way) {
+            Some([FieldStep::Key(_), ..]) => true,
+            Some([]) => about.field().is_some_and(|field| {
+                let mut types = field.types.iter();
+                types.any(|(seen, _)| *seen == SeenType::Object)
+            }),
+            _ => false,
         })
     }
 
-    fn field(&self, steps: &[FieldStep]) -> Option<&'a Field> {
-        let path = [self.scope.as_ref()?, steps].concat();
-        let fields = &self.profile?.fields;
-        fields.iter().find(|field| field.path.0 == path)
+    /// The fields that can be named behind a beginning. The members of an object can have
+    /// the same ones: each path is there once, where it comes first.
+    fn fields(&self, root: Root) -> impl Iterator<Item = Named<'_, 'a>> {
+        let (shape, way) = self.from(root).unwrap_or((&Shape::Nothing, &[]));
+        let mut seen = HashSet::new();
+        let has_twins = way.contains(&Way::Items);
+        shape.fields().filter_map(move |(path, about)| {
+            let path = behind(path, way)?;
+            // Inside a call only the members of the items are offered.
+            let is_member = way.is_empty() || matches!(path.first(), Some(FieldStep::Key(_)));
+            let is_new = is_member && !path.is_empty() && (!has_twins || seen.insert(path));
+            is_new.then_some(Named { path, about })
+        })
     }
 
-    fn share(&self, share: f64) -> String {
-        share_text(share, self.profile.is_some_and(|profile| profile.whole))
+    fn field(&self, root: Root, steps: &[FieldStep]) -> Option<&'a Field> {
+        let (shape, way) = self.from(root)?;
+        let mut fields = shape.fields();
+        let found = fields.find(|(path, _)| behind(path, way) == Some(steps));
+        found.and_then(|(_, about)| about.field())
     }
 
     fn operators(&self, subject: &Subject) -> Vec<Completion> {
@@ -616,11 +989,13 @@ impl<'a> Cursor<'a> {
     /// When the typed part is the whole name of a field, its operators, to be
     /// put in behind it.
     fn operators_behind(&self, typed: &[Lexeme]) -> Vec<Completion> {
-        let Some(steps) = steps(typed).filter(|steps| self.field(steps).is_some()) else {
+        let typed = steps(typed, &self.around.names);
+        let typed = typed.filter(|(root, steps)| self.field(*root, steps).is_some());
+        let Some((root, steps)) = typed else {
             return Vec::new();
         };
         let end = self.replace.end;
-        let operators = self.operators_for(&Subject::Path(steps)).into_iter();
+        let operators = self.operators_for(&Subject::Path(root, steps)).into_iter();
         operators
             .map(|operator| Completion {
                 label: operator.to_owned(),
@@ -637,13 +1012,13 @@ impl<'a> Cursor<'a> {
     fn operators_for(&self, subject: &Subject) -> Vec<&'static str> {
         let types = match subject {
             Subject::Meta(MetaField::Valid) => return vec!["==", "!="],
-            Subject::Meta(MetaField::Line | MetaField::Bytes) => {
+            Subject::Meta(MetaField::Line | MetaField::Bytes) | Subject::Item(ItemField::Index) => {
                 return vec![">", ">=", "<", "<=", "==", "!=", "in"];
             }
             Subject::Meta(MetaField::Raw) => {
                 return vec!["contains", "matches", "startswith", "endswith"];
             }
-            Subject::Meta(MetaField::Key) => {
+            Subject::Meta(MetaField::Key) | Subject::Item(ItemField::Name) => {
                 return vec![
                     "==",
                     "!=",
@@ -654,7 +1029,7 @@ impl<'a> Cursor<'a> {
                     "in",
                 ];
             }
-            Subject::Path(steps) => self.field(steps).map(|field| &field.types),
+            Subject::Path(root, steps) => self.field(*root, steps).map(|field| &field.types),
             Subject::Other => None,
         };
         // An unknown field is treated as one with texts and numbers.
@@ -735,7 +1110,7 @@ impl<'a> Cursor<'a> {
 
     /// Values with their details.
     fn known_values(&self, expected: &Expected) -> Vec<(Scalar, String)> {
-        let steps = match &expected.subject {
+        let (root, steps) = match &expected.subject {
             _ if expected.is_pattern => return Vec::new(),
             Subject::Meta(MetaField::Valid) => {
                 return vec![
@@ -743,12 +1118,13 @@ impl<'a> Cursor<'a> {
                     (Scalar::Boolean(true), filters::READABLE_RECORDS.to_string()),
                 ];
             }
-            Subject::Path(steps) => steps,
+            Subject::Path(root, steps) => (*root, steps),
             _ => return Vec::new(),
         };
-        let Some(field) = self.field(steps) else {
+        let Some(field) = self.field(root, steps) else {
             return Vec::new();
         };
+        let is_whole = self.from(root).is_some_and(|(shape, _)| shape.is_whole());
         if let Some(numbers) = field
             .numbers
             .as_ref()
@@ -766,7 +1142,7 @@ impl<'a> Cursor<'a> {
         }
         let values = field.values.iter().take(TOP_VALUES_MAX);
         values
-            .map(|seen| (seen.value.clone(), self.share(seen.share)))
+            .map(|seen| (seen.value.clone(), share_text(seen.share, is_whole)))
             .collect()
     }
 }
@@ -855,6 +1231,10 @@ fn function_detail(function: Function) -> &'static str {
         Function::Any => filters::SOME_ELEMENT.as_str(),
         Function::All => filters::EVERY_ELEMENT.as_str(),
         Function::Count => filters::HOW_MANY_ELEMENTS.as_str(),
+        Function::Sum => filters::ADDS_UP.as_str(),
+        Function::Number => filters::TEXT_AS_NUMBER.as_str(),
+        Function::Text => filters::VALUE_AS_TEXT.as_str(),
+        Function::Json => filters::JSON_IN_TEXT.as_str(),
     }
 }
 
@@ -890,6 +1270,10 @@ fn operator_detail(operator: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cond::lexer::tokens;
+    use crate::cond::parser::{Around as ParserAround, parse_within};
+    use crate::cond::stand_in::day_exists;
+    use crate::cond::tree::{Origin, Tree};
     use crate::profile::{Numbers, SeenValue};
 
     fn key(name: &str) -> FieldStep {
@@ -1006,7 +1390,7 @@ mod tests {
         let kinds: Vec<_> = Kind::ALL.iter().map(|kind| kind.name()).collect();
         let operand = labels("");
         assert_eq!(operand[0], "level");
-        assert_eq!(operand.len(), 14 + 9 + 4, "fields, functions, meta fields");
+        assert_eq!(operand.len(), 14 + 13 + 4, "fields, functions, meta fields");
         assert_eq!(operand.last().map(String::as_str), Some("$raw"));
 
         for (text, offers) in [
@@ -1131,7 +1515,7 @@ mod tests {
             labels("any(items[*], p"),
             ["price", "parts", "parts[].size"]
         );
-        assert_eq!(labels("any(items, any(parts, s"), ["size"]);
+        assert_eq!(labels("any(items, any(parts, s")[0], "size");
         assert_eq!(inserts("any(items, i")[0], ".in ");
         assert_eq!(labels("any(tags, . == "), ["\"beta\""]);
         assert_eq!(labels("any(items, price in [1, 2] and pr"), ["price"]);
@@ -1147,9 +1531,12 @@ mod tests {
         // each level, the paths of this text would need 100 GB.
         let levels = 50_000;
         let text = "any(items,".repeat(levels);
-        assert!(
-            scope(&tokens_without_patterns(&text)).is_some_and(|scope| scope.len() == 2 * levels)
-        );
+        let deep = scope(&tokens_without_patterns(&text), &[]).way;
+        assert!(deep.is_some_and(|(_, way)| way.len() == 2 * levels));
+        // One that begins at the record again and again holds as little.
+        let again = "any($record.items,".repeat(levels);
+        let again = scope(&tokens_without_patterns(&again), &[]).way;
+        assert!(again.is_some_and(|(root, way)| root == Root::Record && way.len() == 2));
         assert_eq!(labels(&format!("{text} pri")), Vec::<String>::new());
         let closed = format!("{text}{} lev", " a) and".repeat(levels));
         assert_eq!(labels(&closed), ["level"]);
@@ -1159,6 +1546,491 @@ mod tests {
         );
         assert_eq!(labels(&unknown), Vec::<String>::new());
         assert_eq!(labels("any(items, any(lower(parts), a) and pr"), ["price"]);
+    }
+
+    /// Objects whose members have the same fields, beside a list.
+    fn with_objects() -> Profile {
+        use SeenType::{Array, Integer, Object, String};
+        let mut age = field(vec![key("users"), key("u1"), key("age")], 0.5, &[Integer]);
+        age.values = values(&[(Scalar::Number("40".to_owned()), 0.25)]);
+        let mut price = field(vec![key("prices"), key("a")], 0.25, &[Integer]);
+        price.values = values(&[(Scalar::Number("7".to_owned()), 0.5)]);
+        Profile {
+            fields: vec![
+                field(vec![key("level")], 1.0, &[String]),
+                field(vec![key("users")], 1.0, &[Object]),
+                field(vec![key("users"), key("u1")], 0.5, &[Object]),
+                age,
+                field(vec![key("users"), key("u1"), key("a b")], 0.5, &[String]),
+                field(vec![key("users"), key("u2")], 0.5, &[Object]),
+                field(vec![key("users"), key("u2"), key("age")], 0.25, &[String]),
+                field(vec![key("users"), key("u2"), key("mail")], 0.25, &[String]),
+                field(vec![key("prices")], 1.0, &[Object]),
+                price,
+                field(vec![key("tags")], 1.0, &[Array]),
+                field(vec![key("tags"), FieldStep::Each], 1.0, &[String]),
+                field(vec![key("empty")], 1.0, &[Object]),
+            ],
+            ..Profile::default()
+        }
+    }
+
+    #[test]
+    fn over_an_object_the_fields_are_those_of_its_members() {
+        let profile = with_objects();
+        let offers = |text: &str| complete(text, ContainerKind::List, Some(&profile));
+        let labels = |text: &str| -> Vec<String> {
+            offers(text).into_iter().map(|offer| offer.label).collect()
+        };
+        // Each path once, with what is known of the first one.
+        let all = labels("any(users, ");
+        assert_eq!(all[..4], ["age", ".\"a b\"", "mail", "exists(path)"]);
+        let detail = &offers("any(users, ag")[0].detail;
+        assert_eq!(*detail, format!("{} · ≈50%", filters::TYPE_INT));
+        assert_eq!(labels("sum(users, a")[0], "age");
+        assert_eq!(labels("any(users, age == "), ["40"]);
+        assert_eq!(labels("any(prices, . == "), ["7"]);
+        // `[*]` opens lists only.
+        assert!(!labels("any(users[*], ").contains(&"age".to_owned()));
+
+        let dollar = |text: &str| -> Vec<String> {
+            let labels = labels(text).into_iter();
+            labels.filter(|label| label.starts_with('$')).collect()
+        };
+        let meta = ["$line", "$bytes", "$valid", "$raw"];
+        let inside = [&["$record.", "$index", "$name"][..], &meta].concat();
+        for text in [
+            "any(users, ",
+            "all(empty, ",
+            "count(., ",
+            "sum(prices, 1 + ",
+            "any(tags, any($record.users, ",
+        ] {
+            assert_eq!(dollar(text), inside, "{text}");
+        }
+        for text in [
+            "any(tags, ",
+            "any(users[*], ",
+            "any(users, any(tags, ",
+            "any(json(level), ",
+            "any(level, ",
+        ] {
+            assert_eq!(dollar(text), [&inside[..2], &meta].concat(), "{text}");
+        }
+        for text in ["", "any(", "any(users, age) and ", "len(users, ", "any(us"] {
+            let found = dollar(text);
+            assert!(found.is_empty() || found == meta, "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn the_names_of_an_item() {
+        for (text, result) in [
+            ("any(items, $rec", "any(items, $record."),
+            ("any(items, rec", "any(items, $record."),
+            ("any(items, $record", "any(items, $record."),
+            ("any(items, $i", "any(items, $index "),
+            ("any(items, missing($rec", "any(items, missing($record."),
+            // The fields of the record, everywhere.
+            (
+                "any(items, price > $record.lat",
+                "any(items, price > $record.latency ",
+            ),
+            ("any(items, price > $rec", "any(items, price > $rec"),
+            ("price in $record.lat", "price in $record.lat"),
+            ("price in [$record.lat", "price in [$record.lat"),
+            ("level matches $record.lat", "level matches $record.lat"),
+            (
+                "level contains $record.lev",
+                "level contains $record.level ",
+            ),
+            ("any(items, $record.lat", "any(items, $record.latency "),
+            ("any(items, $RECORD.em", "any(items, $RECORD.user.email "),
+            (
+                "any(items, $record.\"us",
+                "any(items, $record.\"user-agent\" ",
+            ),
+            ("$record.lev", "$record.level "),
+            ("exists($record.lev", "exists($record.level"),
+            ("$record.level", "$record.level == "),
+            (
+                "any(items, $record.items[*].pr",
+                "any(items, $record.items[].price ",
+            ),
+            (
+                "any(items, $record.level == ",
+                "any(items, $record.level == \"info\"",
+            ),
+            ("any($record.items, pr", "any($record.items, price "),
+            (
+                "any(items, any($record.items, pr",
+                "any(items, any($record.items, price ",
+            ),
+            (
+                "any(items, any($record.items, price) and pr",
+                "any(items, any($record.items, price) and price ",
+            ),
+        ] {
+            let found = if labels(text).is_empty() {
+                text.to_owned()
+            } else {
+                accepted(text)
+            };
+            assert_eq!(found, result, "{text}");
+        }
+        let of_a_position = [">", ">=", "<", "<=", "==", "!=", "in"];
+        assert_eq!(labels("any(items, $index "), of_a_position);
+        assert_eq!(labels("any(user, $name "), COMPARED);
+        assert!(labels("any(items, $record.ok ").contains(&"== null".to_owned()));
+        assert!(!labels("any(items, $record.ok ").contains(&">".to_owned()));
+
+        let details = |text: &str| -> Vec<String> {
+            at_end(text).into_iter().map(|offer| offer.detail).collect()
+        };
+        assert_eq!(details("any(user, $rec"), ["the whole record"]);
+        assert_eq!(details("any(user, $ind"), ["position, from 0"]);
+        assert_eq!(details("any(user, $nam"), ["name of the member"]);
+        assert_eq!(details("sum"), [filters::ADDS_UP.as_str()]);
+        assert_eq!(details("numb"), ["a text as a number"]);
+        assert_eq!(details("tex"), ["a value as text"]);
+        assert_eq!(details("jso"), ["the JSON inside a text"]);
+    }
+
+    /// Nothing is known of what stands in a text. The fields of the record can have the same
+    /// names.
+    #[test]
+    fn behind_json_nothing_is_known() {
+        for text in [
+            "json(level).",
+            "json(level).lev",
+            "json(level).user.em",
+            "json(level)[0].lev",
+            "json(level).level == ",
+            "any(json(level).items, pr",
+        ] {
+            assert_eq!(labels(text), Vec::<String>::new(), "{text}");
+        }
+        for text in ["json(level) ", "json(level).ok ", "json(level)[0].ok[1] "] {
+            assert_eq!(
+                labels(text).len(),
+                13,
+                "{text}: as a field that is not known"
+            );
+        }
+        for text in ["sum(items, price) ", "number(level) ", "text(level) "] {
+            assert_eq!(labels(text).len(), 13, "{text}");
+        }
+        // A path that touches no call.
+        assert_eq!(labels("exists(level) .ok "), ["==", "!=", "is", "== null"]);
+    }
+
+    /// Whatever is offered can be put in: what comes of it is read, and a field and a name
+    /// are what their details say. So the names here are those of fields, words of the
+    /// language, and texts that are no words.
+    #[test]
+    fn every_offer_is_read_as_what_it_says() {
+        const WORDS: [&str; 22] = [
+            "x", "price", "and", "OR", "not", "in", "is", "contains", "matches", "true", "null",
+            "len", "any", "json", "string", "date", "record", "index", "é", "a b", "$record",
+            "q\"\\",
+        ];
+        let key = |name: &str| FieldStep::Key(name.to_owned());
+        // The detail is the path itself.
+        let note = |root: &str, path: &[FieldStep]| -> &'static str {
+            Box::leak(format!("{root}{path:?}").into_boxed_str())
+        };
+        let shape = |root: &str, starts: &[Vec<FieldStep>]| {
+            let mut fields = Vec::new();
+            for start in starts {
+                for word in WORDS {
+                    let path = [&start[..], &[key(word)]].concat();
+                    let about = About::Detail(note(root, &path));
+                    fields.push((Cow::Owned(path), about));
+                }
+            }
+            Shape::Fields {
+                fields,
+                is_whole: true,
+            }
+        };
+        let each = FieldStep::Each;
+        let value = shape(
+            "Item",
+            &[vec![], vec![key("x")], vec![key("l"), each.clone()]],
+        );
+        let list = shape("Item", &[vec![each.clone()], vec![each.clone(), key("x")]]);
+        let record = shape(
+            "Record",
+            &[vec![], vec![each.clone()], vec![key("l"), each]],
+        );
+        // A query cannot have the last two as names.
+        let words = &WORDS[..WORDS.len() - 3];
+        let names = words.iter().enumerate().map(|(place, name)| KnownName {
+            name,
+            detail: note(&format!("Name({place})"), &[]),
+            value: shape(&format!("Name({place})"), &[vec![]]),
+        });
+        let names: Vec<_> = names.collect();
+
+        let place = |looks| ParserAround {
+            names: if looks == Looks::Item { words } else { &[] },
+            has_value: looks != Looks::Record,
+            is_item: looks == Looks::Item,
+        };
+        let read = |text: &str, looks| {
+            let end = (text.len(), text.len());
+            parse_within(text, &tokens(text), end, place(looks), day_exists)
+        };
+        let mut seen = 0;
+        let mut faults = Vec::new();
+        for (looks, value) in [
+            (Looks::Record, &value),
+            (Looks::Value, &value),
+            (Looks::Item, &value),
+            (Looks::Item, &list),
+        ] {
+            let around = Surroundings {
+                looks,
+                value: value.clone(),
+                record: record.clone(),
+                names: if looks == Looks::Item {
+                    names.clone()
+                } else {
+                    Vec::new()
+                },
+                container: ContainerKind::Object,
+            };
+            for (before, after) in [
+                ("", ""),
+                ("not ", ""),
+                ("1 + ", ""),
+                ("exists(", ")"),
+                ("any(.l, ", ")"),
+                ("any(x, ", ")"),
+                ("sum($record.l, ", ") > 1"),
+                ("any(.l[*], any(.x, ", "))"),
+                ("json(.x).a == 1 and ", ""),
+                ("any(.l, $index + ", ")"),
+            ] {
+                let mut typed = vec!["", ".", "x", ".x", "p", ".pr", "a", ".a", "$", "$record."];
+                typed.extend([
+                    "$record.x",
+                    "$record.\"a",
+                    "x.",
+                    "x.p",
+                    "price.i",
+                    "x == 1 and .",
+                    "[",
+                    ".[",
+                ]);
+                typed.extend(["x[", "json(.x)[", "json(.x).a[", "json(.x).", "json(.x) "]);
+                typed.extend([
+                    "x ",
+                    ".x ",
+                    "$record.x ",
+                    ". ",
+                    "x == $record.p",
+                    "x == x.p",
+                    "x is ",
+                ]);
+                for typed in typed {
+                    let text = format!("{before}{typed}");
+                    for offer in complete_within(&text, &around) {
+                        let units: Vec<u16> = text.encode_utf16().collect();
+                        let kept = String::from_utf16(&units[..offer.replace.start]);
+                        let filled = kept.expect("whole characters") + &offer.insert;
+                        let end = match offer.kind {
+                            CompletionKind::Field | CompletionKind::Type => "",
+                            CompletionKind::Record if offer.insert.ends_with('.') => "a",
+                            CompletionKind::Function if offer.label.contains(", ") => ".a, .a)",
+                            CompletionKind::Function => ".a)",
+                            CompletionKind::Operator => match offer.label.as_str() {
+                                "in" => "[1]",
+                                "is" => "string",
+                                "matches" => "/a/",
+                                "== null" => "",
+                                _ => "1",
+                            },
+                            _ => "",
+                        };
+                        // Only a path stands in `exists`.
+                        let is_path = offer.kind == CompletionKind::Field && !typed.contains(' ');
+                        if before == "exists(" && !is_path {
+                            continue;
+                        }
+                        let whole = format!("{filled}{end}{after}");
+                        if let Err(mistake) = read(&whole, looks) {
+                            faults.push(format!(
+                                "{text}| offers {}: {whole}: {}",
+                                offer.label, mistake.message
+                            ));
+                            continue;
+                        }
+                        seen += 1;
+                        if offer.kind != CompletionKind::Field {
+                            continue;
+                        }
+                        // Behind the comma of a call, so that `$record` is another path.
+                        let alone = format!("any(.l, {})", offer.insert);
+                        let tree = read(&alone, looks).expect("it was read above");
+                        let Tree::Call(_, arguments) = tree else {
+                            panic!("{alone} is a call");
+                        };
+                        let Tree::Path(origin, steps) = &arguments[1] else {
+                            panic!("{text}| offers {}, which is no path", offer.label);
+                        };
+                        let detail = &offer.detail;
+                        // In a call the path in the detail has that of the items before it.
+                        let steps = format!("{steps:?}");
+                        let is_same = detail.ends_with(&steps[1..]);
+                        let is_there = match origin {
+                            Origin::Item => !detail.starts_with("Name"),
+                            origin => detail.starts_with(&format!("{origin:?}[")),
+                        };
+                        if !(is_same && is_there) {
+                            faults.push(format!("{text}| offers {}: {detail}", offer.label));
+                        }
+                    }
+                }
+            }
+        }
+        let first: Vec<_> = faults.iter().take(20).collect();
+        assert!(faults.is_empty(), "{} of {seen}: {first:#?}", faults.len());
+        assert!(seen > 10_000, "{seen}");
+    }
+
+    #[test]
+    fn a_name_and_a_field_of_the_same_name() {
+        let shape = |name: &str| Shape::Fields {
+            fields: vec![(vec![key(name)].into(), About::Detail("num"))],
+            is_whole: true,
+        };
+        let known = |name, value| KnownName {
+            name,
+            detail: "record",
+            value,
+        };
+        let mut around = Surroundings {
+            looks: Looks::Item,
+            value: shape("price"),
+            record: Shape::Nothing,
+            names: vec![known("price", shape("a")), known("and", shape("a"))],
+            container: ContainerKind::List,
+        };
+        let inserts = |around: &Surroundings<'_>, text: &str| -> Vec<String> {
+            let offers = complete_within(text, around).into_iter();
+            let fields = offers.filter(|offer| offer.kind != CompletionKind::Function);
+            fields.map(|offer| offer.insert).collect()
+        };
+        assert_eq!(inserts(&around, "pr"), ["price ", ".price "]);
+        assert_eq!(inserts(&around, ".pr"), [".price "]);
+        assert_eq!(inserts(&around, ".price"), Vec::<String>::new());
+        assert_eq!(inserts(&around, "any(l, pr"), ["price "]);
+        assert_eq!(
+            inserts(&around, "an"),
+            Vec::<String>::new(),
+            "`and` is no name here"
+        );
+        around.names.clear();
+        assert_eq!(inserts(&around, "pr"), ["price "]);
+        for text in ["json(p)[", "json(p).a[", "price[", "$record[", ".["] {
+            assert_eq!(inserts(&around, text), Vec::<String>::new(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_condition_of_a_query() {
+        let profile = profile();
+        let items: Vec<_> = profile.fields[10..]
+            .iter()
+            .map(|field| (Cow::Borrowed(&field.path.0[2..]), About::Field(field)))
+            .collect();
+        let made = Shape::Fields {
+            fields: vec![(vec![key("n")].into(), About::Detail("obj"))],
+            is_whole: true,
+        };
+        let known = |name, detail, value: &Shape<'static>| KnownName {
+            name,
+            detail,
+            value: value.clone(),
+        };
+        let profile: &'static Profile = Box::leak(Box::new(super::tests::profile()));
+        let record = Shape::Records(profile);
+        let mut around = Surroundings {
+            looks: Looks::Item,
+            value: Shape::Fields {
+                fields: items,
+                is_whole: false,
+            },
+            record: record.clone(),
+            names: vec![
+                known("x", "item", &made),
+                known("r", "record", &record),
+                known("x", "record", &record),
+            ],
+            container: ContainerKind::List,
+        };
+        let labels = |around: &Surroundings<'_>, text: &str| -> Vec<String> {
+            let offers = complete_within(text, around).into_iter();
+            offers.map(|offer| offer.label).collect()
+        };
+        let all = labels(&around, "");
+        assert_eq!(all[..5], ["x", "r", "price", ".in", "parts"]);
+        assert!(all.contains(&"$record.".to_owned()) && all.contains(&"$index".to_owned()));
+        assert!(!all.contains(&"$name".to_owned()));
+        for (text, expected) in [
+            ("price > r.la", &["r.latency"][..]),
+            ("r.level == ", &["\"info\"", "\"error\""]),
+            ("x.", &["x.n"]),
+            ("$record.lev", &["$record.level"]),
+            ("lev", &[]),
+            (".x", &[]),
+            ("any(r.items, pr", &["price"]),
+            ("any(parts, si", &["size"]),
+        ] {
+            assert_eq!(labels(&around, text), expected, "{text}");
+        }
+        assert!(labels(&around, "r.ok ").contains(&"== null".to_owned()));
+        let offers = complete_within("(", &around);
+        assert_eq!((&*offers[0].insert, &*offers[0].detail), ("x ", "item"));
+        assert_eq!(complete_within("x.", &around)[0].detail, "obj");
+
+        // A path that begins with a dot of its own.
+        let mut agent = field(vec![key("user-agent")], 1.0, &[SeenType::String]);
+        agent.values = values(&[(text("curl"), 0.5)]);
+        let mut and = field(vec![key("and")], 1.0, &[SeenType::String]);
+        and.values = values(&[(text("x"), 0.5)]);
+        let odd = Profile {
+            fields: vec![agent, and],
+            ..Profile::default()
+        };
+        let odd = Shape::Records(&odd);
+        let odd = Surroundings {
+            looks: Looks::Item,
+            value: odd.clone(),
+            record: odd.clone(),
+            names: vec![KnownName {
+                name: "r",
+                detail: "record",
+                value: odd.clone(),
+            }],
+            container: ContainerKind::List,
+        };
+        for start in ["$record", "r", ""] {
+            let offered = [".\"user-agent\"", ".and"].map(|path| format!("{start}{path}"));
+            if !start.is_empty() {
+                assert_eq!(labels(&odd, &format!("{start}.")), offered);
+            }
+            let [agent, and] = offered;
+            assert_eq!(labels(&odd, &format!("{agent} == ")), ["\"curl\""]);
+            assert_eq!(labels(&odd, &format!("{and} == ")), ["\"x\""]);
+        }
+
+        around.looks = Looks::Value;
+        let all = labels(&around, "$");
+        assert_eq!(all[..2], ["$record.", "$line"]);
+        around.value = Shape::Nothing;
+        assert!(labels(&around, "pr").is_empty());
     }
 
     #[test]

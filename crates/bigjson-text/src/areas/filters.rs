@@ -8,6 +8,9 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// part: a value of each item, added
+pub static ADDS_UP: Text = Text::fixed("a value of each item, added");
+
 /// error: Back-references such as \1 are not supported
 pub static BACK_REFERENCES: Text = Text::fixed("Back-references such as \\1 are not supported");
 
@@ -77,6 +80,9 @@ pub static HOW_MANY_ELEMENTS: Text = Text::fixed("how many elements pass");
 /// error: Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract
 pub fn hyphen_in_name(run: impl Display) -> Text { Text::made(format!("Write .\"{run}\" for a field with a hyphen in its name, or put spaces around \"-\" to subtract")) }
 
+/// part: the JSON inside a text
+pub static JSON_IN_TEXT: Text = Text::fixed("the JSON inside a text");
+
 /// part: JSON type name
 pub static JSON_TYPE_NAME: Text = Text::fixed("JSON type name");
 
@@ -134,6 +140,9 @@ pub fn not_a_date_or_number(run: impl Display) -> Text { Text::made(format!("\"{
 /// error: "{source}" is not a real date
 pub fn not_a_real_date(source: impl Display) -> Text { Text::made(format!("\"{source}\" is not a real date")) }
 
+/// error: "{name}" stands only inside {functions} and {last}
+pub fn only_in_items(functions: impl Display, last: impl Display, name: impl Display) -> Text { Text::made(format!("\"{name}\" stands only inside {functions} and {last}")) }
+
 /// part: at least
 pub static OP_AT_LEAST: Text = Text::fixed("at least");
 
@@ -176,11 +185,17 @@ pub static PATTERN_NOT_VALID: Text = Text::fixed("This regular expression is not
 /// error: This regular expression is too large
 pub static PATTERN_TOO_LARGE: Text = Text::fixed("This regular expression is too large");
 
+/// part: position, from 0
+pub static POSITION_FROM_0: Text = Text::fixed("position, from 0");
+
 /// part: readable records
 pub static READABLE_RECORDS: Text = Text::fixed("readable records");
 
 /// part: some element passes
 pub static SOME_ELEMENT: Text = Text::fixed("some element passes");
+
+/// part: a text as a number
+pub static TEXT_AS_NUMBER: Text = Text::fixed("a text as a number");
 
 /// error: This filter is too long
 pub static TOO_LONG: Text = Text::fixed("This filter is too long");
@@ -244,3 +259,9 @@ pub static UNMATCHED_PARENTHESIS: Text = Text::fixed("This \")\" has no matching
 
 /// part: text in upper case
 pub static UPPER_CASE: Text = Text::fixed("text in upper case");
+
+/// part: a value as text
+pub static VALUE_AS_TEXT: Text = Text::fixed("a value as text");
+
+/// part: the whole record
+pub static WHOLE_RECORD: Text = Text::fixed("the whole record");

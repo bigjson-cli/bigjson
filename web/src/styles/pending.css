@@ -43,6 +43,12 @@
     flex: 1 1 100%;
   }
 }
+/* Without the keys the buttons stay on one line. */
+@media (max-width: 480px) {
+  .pending .btn kbd {
+    display: none;
+  }
+}
 
 /* -------------------------------------------------------------- the drawer */
 /* What comes above is taken from the place by hand, in every browser. */

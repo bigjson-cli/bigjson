@@ -22,6 +22,7 @@ import * as pending from '../src/texts/pending.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as stageTexts from '../src/texts/stages.ts';
+import * as suggestions from '../src/texts/suggestions.ts';
 import {
   answered,
   dialog,
@@ -489,10 +490,10 @@ test('keeps the stages of a list inside a file', async ({ page, run }) => {
 async function zoomIntoOrdersOf(page: Page): Promise<void> {
   await rows(page).filter({ hasText: '"orders"' }).locator('.num').click();
   await page
-    .getByRole('group', { name: 'Actions for this line' })
-    .getByRole('button', { name: 'More' })
+    .getByRole('group', { name: records.lineActions })
+    .getByRole('button', { name: common.more })
     .click();
-  await page.getByRole('menuitem', { name: 'Zoom in' }).click();
+  await page.getByRole('menuitem', { name: suggestions.zoomIn }).click();
   await expect(page.locator('#crumbs button')).toHaveCount(2);
 }
 
@@ -503,10 +504,10 @@ async function zoomInto(page: Page, name: string): Promise<void> {
     .locator('.num')
     .click();
   await page
-    .getByRole('group', { name: 'Actions for this line' })
-    .getByRole('button', { name: 'More' })
+    .getByRole('group', { name: records.lineActions })
+    .getByRole('button', { name: common.more })
     .click();
-  await page.getByRole('menuitem', { name: 'Zoom in' }).click();
+  await page.getByRole('menuitem', { name: suggestions.zoomIn }).click();
   await expect(page.locator('#crumbs button')).toHaveCount(2);
 }
 

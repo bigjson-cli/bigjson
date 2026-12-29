@@ -9,6 +9,7 @@ import type { TabPlace } from '../src/files.ts';
 import type { SessionPlace, SessionStage, Stage } from '../src/protocol/index.ts';
 import type { StageHost } from '../src/stages.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as filters from '../src/texts/filters.ts';
 import { failure, until } from './backend.ts';
 import { noteChains } from './chains.ts';
 import { connect, settle } from './connect.ts';
@@ -354,7 +355,7 @@ it('a text without stages is a condition as before', () => {
   expect(() => conditionOf('n ==', [])).toThrow(
     expect.objectContaining({ code: 'filter', span: { start: 4, end: 4 }, link: undefined }),
   );
-  expect(() => conditionOf('x'.repeat(1024 * 1024 + 1), [])).toThrow('This filter is too long');
+  expect(() => conditionOf('x'.repeat(1024 * 1024 + 1), [])).toThrow(filters.tooLong);
 });
 
 it('a file that is closed has no trees', async () => {

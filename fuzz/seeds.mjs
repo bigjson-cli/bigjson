@@ -94,6 +94,13 @@ conditions.forEach((one, at) => {
   if (at % 4 === 2) seed('conditions', `!${one.condition}\0${next}\0!a == 1`);
 });
 
+// Each condition inside of a query, in a step and in a method.
+for (const { condition, record } of conditions) {
+  for (const query of [`$.filter(${condition})`, `$.map(r => [r, 1].filter(${condition}))`]) {
+    seed('queries', query);
+    seed('query_run', `${query}\0${record}`);
+  }
+}
 for (const one of queries) {
   seed('queries', one.query);
   for (const record of texts(one.records)) {

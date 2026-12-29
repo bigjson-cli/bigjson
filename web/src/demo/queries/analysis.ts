@@ -1,6 +1,7 @@
 // The query language of the demo server, part 6: what the editor needs to know about a text
 // (Queries reference, sections 2.2, 14.3 and 15), and the first query for a container (12.4).
 import { formatPercent, formatShare } from '../../format.ts';
+import { pathText } from '../../paths.ts';
 import type {
   Completion,
   Field,
@@ -10,11 +11,25 @@ import type {
   ValueType,
   ViewKind,
 } from '../../protocol/index.ts';
+import type { Text } from '../../text.ts';
+import * as filterBar from '../../texts/filter_bar.ts';
+import * as filters from '../../texts/filters.ts';
 import * as queries from '../../texts/queries.ts';
 import { QUERY_BYTES, QUERY_DEPTH, QUERY_FIELDS } from '../limits.ts';
+import { complete as completeCondition, type Inside, type KnownField } from '../query.ts';
 import { utf8Length } from '../text.ts';
 import { FUNCTION_WORDS, type Lexeme, QueryError, read, tokensOf } from './lexer.ts';
-import { FUNCTIONS, isAll, KINDS, METHODS, type Node, parse, STEPS, type Step } from './parser.ts';
+import {
+  type Condition,
+  FUNCTIONS,
+  isAll,
+  KINDS,
+  METHODS,
+  type Node,
+  parse,
+  STEPS,
+  type Step,
+} from './parser.ts';
 import { columnsOf } from './table.ts';
 
 /** What is needed of a profile. */
@@ -88,15 +103,20 @@ function forThePage(message: string): string {
 
 /**
  * Whether the record itself stands where all of it is looked at. It is the name of a step, the
- * first one that holds there, as long as all steps before it are filters.
+ * first one that holds there, as long as all steps before it are filters. The condition of a
+ * filter is tested on the text of the record, as the filter bar is.
  */
 function needsWholeRecord(steps: readonly Step[]): boolean {
   const end = steps.findIndex(({ name }) => name !== 'filter');
   const those = end < 0 ? steps : steps.slice(0, end + 1);
-  return those.some((step) => takesRecordApart(step.function.body));
+  return those.some((step) => step.name !== 'filter' && takesRecordApart(step.function.body));
 }
 
 const isRecord = (node: Node): boolean => node.type === 'name' && node.place === 0;
+
+/** Whether the name of the record stands alone in a condition, without a step behind it. */
+const asksForRecord = ({ names, alone }: Condition): boolean =>
+  [...alone].some((name) => names.get(name) === 0);
 
 /** It calls itself only for the levels of the text. */
 function takesRecordApart(node: Node): boolean {
@@ -147,6 +167,7 @@ function takesRecordApart(node: Node): boolean {
       const [first] = node.links;
       const isMember = first?.type === 'member' || (first?.type === 'at' && isConstant(first.position));
       (isMember ? others : whole).push(node.of);
+      if (node.links.some((link) => link.type === 'ask' && asksForRecord(link.condition))) return true;
       for (const link of node.links) {
         if (link.type === 'at') others.push(link.position);
         else if (link.type === 'method') add(whole, link.args);
@@ -251,19 +272,20 @@ export function queryFromFields({ fields }: Profile): string {
 
 // ----------------------------------------------------- the text before the cursor
 
-const NAMES_OF_STEP = ['record'];
-const NAMES_OF_EACH = ['item', 'position'];
-const NAMES_OF_REDUCE = ['result so far', 'item', 'position'];
+const NAMES_OF_STEP = [queries.nameRecord];
+const NAMES_OF_EACH = [queries.nameItem, queries.namePosition];
+const NAMES_OF_REDUCE = [queries.nameResult, queries.nameItem, queries.namePosition];
 /** The methods that take a function, and what the names of it are. */
-const FUNCTION_TAKERS: ReadonlyMap<string, readonly string[]> = new Map([
-  ...['map', 'filter', 'flatMap', 'some', 'every', 'find'].map((name) => [name, NAMES_OF_EACH] as const),
+const FUNCTION_TAKERS: ReadonlyMap<string, readonly Text[]> = new Map([
+  ['map', NAMES_OF_EACH] as const,
+  ['flatMap', NAMES_OF_EACH] as const,
   ['reduce', NAMES_OF_REDUCE] as const,
 ]);
 
 /** A name that holds at a place. */
 interface Name {
   text: string;
-  detail: string;
+  detail: Text;
   known: Known | null;
 }
 
@@ -338,7 +360,9 @@ class Reader {
   /** The names that hold, the innermost ones last. */
   readonly names: Name[] = [];
   /** What is known of the value that goes into the next step. */
-  #record: Known | null;
+  record: Known | null;
+  /** That value is the record of the file. */
+  isOfFile = true;
   before: Lexeme | undefined;
   /** What stands directly before, when that is the name of something that can be called. */
   #callee: Callee | null = null;
@@ -352,7 +376,7 @@ class Reader {
   isLost = false;
 
   constructor(record: Known | null) {
-    this.#record = record;
+    this.record = record;
     this.#open('query', '');
   }
 
@@ -573,7 +597,8 @@ class Reader {
     for (const [at, text] of frame.names.entries()) {
       const detail = details[at];
       if (detail === undefined) break;
-      const item = detail === 'record' ? this.#record : detail === 'item' ? receiver?.item : null;
+      const item =
+        detail === queries.nameRecord ? this.record : detail === queries.nameItem ? receiver?.item : null;
       this.names.push({ text, detail, known: item ?? null });
     }
     frame.hasArrow = true;
@@ -620,7 +645,9 @@ class Reader {
   /** @param made  the object that the function of the call makes */
   #called({ type, name, receiver }: Callee, made: Known | null, around: Frame): void {
     if (type === 'step') {
-      if (name !== 'filter') this.#record = name === 'map' ? made : null;
+      if (name === 'filter') return;
+      this.record = name === 'map' ? made : null;
+      this.isOfFile = false;
       return;
     }
     let result: Known | null = null;
@@ -650,7 +677,8 @@ function groupOf({ kind, text }: Lexeme): string | null {
 
 const takesFunction = ({ type, callee }: Frame): boolean =>
   type === 'call' &&
-  (callee?.type === 'step' || (callee?.type === 'method' && FUNCTION_TAKERS.has(callee.name)));
+  (callee?.type === 'step' || callee?.type === 'method') &&
+  FUNCTION_TAKERS.has(callee.name);
 
 /** Whether the names of a function come next. */
 const takesNames = (frame: Frame): boolean =>
@@ -680,6 +708,8 @@ const signatureOf = (name: string, { args }: { args: string }): string => `${nam
 function complete(text: string, kind: ViewKind, profile: Profile | null): Completion[] {
   const pieces = read(text).lexemes;
   const last = pieces.at(-1);
+  // One that is closed has its `)` behind it.
+  if (last?.kind === 'condition') return completeInside(text, last.start, pieces.slice(0, -1), kind, profile);
   const touches = last?.end === text.length ? last : undefined;
   const quoted = touches && isOpenQuote(touches) ? touches : undefined;
   if (touches && !quoted && isInside(touches)) return [];
@@ -700,6 +730,75 @@ function complete(text: string, kind: ViewKind, profile: Profile | null): Comple
   return offers
     .slice(0, OFFERS)
     .map(({ word: _, takesDot, ...offer }) => ({ ...offer, from: takesDot ? dot : from, to: text.length }));
+}
+
+/** What can stand at the end of a text whose last condition is not closed. */
+function completeInside(
+  text: string,
+  from: number,
+  before: readonly Lexeme[],
+  kind: ViewKind,
+  profile: Profile | null,
+): Completion[] {
+  const record = profile && recordOf(profile);
+  const reader = new Reader(record);
+  for (const piece of before) {
+    if (piece.kind !== 'comment') reader.read(piece);
+    if (reader.isLost) return [];
+  }
+  // The fields of the record itself stand in the order of the profile.
+  const ofRecord = profile?.fields ?? [];
+  const { callee } = reader.frame;
+  const isStep = callee?.type === 'step';
+  const value = isStep ? reader.record : (callee?.receiver?.item ?? null);
+  const names = new Map<string, Inside['names'][number]>();
+  for (const { text: name, detail, known: of } of reader.innermostFirst()) {
+    if (!names.has(name))
+      names.set(name, { name, detail, fields: of === record ? ofRecord : fieldsOf(of), ...wholeOf(of) });
+  }
+  const inside: Inside = {
+    ...{ from, place: isStep ? 'step' : 'method', isRecord: isStep && reader.isOfFile },
+    ...{ names: [...names.values()], record: ofRecord, ...wholeOf(value) },
+  };
+  const fields = inside.isRecord ? inside.record : fieldsOf(value);
+  return completeCondition(text, text.length, { fields, kind, whole: profile?.whole ?? false }, inside).slice(
+    0,
+    OFFERS,
+  );
+}
+
+/** What a condition knows of a value as a whole, or nothing. */
+const wholeOf = (of: Known | null): { value?: KnownField } => (of ? { value: fieldOf('.', of) } : {});
+
+/** A value at a path of a condition. One that is not in the record has no share. */
+function fieldOf(path: string, of: Known | null): KnownField {
+  const inArray = path.includes('[]');
+  if (of?.field) return { ...of.field, path, inArray };
+  // Behind one that nothing is known of the operators for texts and numbers are offered.
+  const types = [...(of?.types ?? (['string', 'number'] as const))];
+  return {
+    ...{ path, inArray, presence: 1, top: [], detail: of ? badgeOfMade(of) : '' },
+    types: types.map((type) => ({ type, share: 1 / types.length })),
+  };
+}
+
+/** The fields below a value, as in a profile. */
+function fieldsOf(of: Known | null): KnownField[] {
+  const fields: KnownField[] = [];
+  const follow = (known: Known | null, path: string) => {
+    for (const [name, inner] of known?.members ?? []) {
+      const step = pathText([name]);
+      const way = path !== '' && !step.startsWith('.') ? `${path}.${step}` : path + step;
+      fields.push(fieldOf(way, inner));
+      follow(inner, way);
+    }
+    if (known?.item) {
+      if (known.item.field) fields.push(fieldOf(`${path}[]`, known.item));
+      follow(known.item, `${path}[]`);
+    }
+  };
+  follow(of, '');
+  return fields;
 }
 
 /** Whether a piece is a text in quotes that the next quote would end. */
@@ -783,13 +882,13 @@ const partsOf = (word: string): string[] =>
   );
 
 function offersForNothing({ profile, typed }: Place): Offer[] {
-  const begins = ['$.map(r => ', '$.filter(r => '].map(
+  const begins = ['$.map(r => ', '$.filter('].map(
     (text): Offer => ({ label: text, insert: text, kind: 'query', detail: '' }),
   );
   if (typed !== '' || !profile) return begins;
   try {
     const insert = queryFromFields(profile);
-    return [{ label: 'Start from the fields', insert, kind: 'query', detail: '' }, ...begins];
+    return [{ label: queries.startFromFields, insert, kind: 'query', detail: '' }, ...begins];
   } catch (error) {
     if (error instanceof QueryError) return begins;
     throw error;
@@ -862,11 +961,15 @@ function offersBehindDot(place: Place): Offer[] {
   return [...members, ...methods];
 }
 
+/** Three letters for a list or an object of the query itself. */
+const badgeOfMade = ({ isMade, types }: Known): string =>
+  !isMade ? '' : types?.has('array') ? BADGES.array : BADGES.object;
+
 function memberOffer(name: string, of: Known | null, { profile }: Place): Offer {
   const field = of?.field;
   let detail = '';
   if (field && profile) detail = `${badgeOf(field)} · ${shareOf(field.presence, profile)}`;
-  else if (of?.isMade) detail = of.types?.has('array') ? BADGES.array : BADGES.object;
+  else if (of) detail = badgeOfMade(of);
   const offer = { label: name, kind: 'field' as const, detail };
   return isWord(name)
     ? { ...offer, insert: name }
@@ -881,9 +984,9 @@ function offersForValue({ reader, kind }: Place): Offer[] {
     if (!names.has(text)) names.set(text, { label: text, insert: text, kind: 'field', detail });
   }
   const ofRecord = [
-    ['$line', 'record number'],
-    ['$bytes', 'size of the record'],
-    ...(kind === 'object' ? [['$key', 'name of the member']] : []),
+    ['$line', filterBar.recordNumber],
+    ['$bytes', filterBar.sizeOfRecord],
+    ...(kind === 'object' ? [['$key', filters.memberName]] : []),
   ].map(([name = '', detail = '']): Offer => ({ label: name, insert: name, kind: 'record', detail }));
   const functions = Object.entries(FUNCTIONS).map(
     ([name, signature]): Offer => ({
@@ -911,10 +1014,10 @@ function valuesOf(place: Place): Offer[] {
   if (field.numbers && values.length === 0 && typed === '') {
     const { min, median, p95, max } = field.numbers;
     values.push(
-      { value: min, detail: 'minimum' },
-      { value: median, detail: 'median' },
-      { value: p95, detail: 'p95' },
-      { value: max, detail: 'maximum' },
+      { value: min, detail: filters.minimum },
+      { value: median, detail: filters.median },
+      { value: p95, detail: filters.p95 },
+      { value: max, detail: filters.maximum },
     );
   }
   return values.flatMap(({ value: label, detail }): Offer[] => {
@@ -932,20 +1035,20 @@ function valuesOf(place: Place): Offer[] {
 const shareOf = (share: number, { whole }: Profile): string =>
   whole ? formatPercent(share) : formatShare(share);
 
-const BADGES: Record<ValueType, string> = {
-  string: 'str',
-  number: 'num',
-  integer: 'int',
-  boolean: 'bool',
-  null: 'null',
-  array: 'arr',
-  object: 'obj',
+const BADGES: Record<ValueType, Text> = {
+  string: filters.typeStr,
+  number: filters.typeNum,
+  integer: filters.typeInt,
+  boolean: filters.typeBool,
+  null: filters.typeNull,
+  array: filters.typeArr,
+  object: filters.typeObj,
 };
 
 /** The type of a field in three letters, as in the list of a filter. */
 function badgeOf({ types }: Field): string {
   const real = types.filter(({ type }) => type !== 'null');
-  if (real.length > 1) return 'mix';
+  if (real.length > 1) return filters.typeMix;
   const type = (real[0] ?? types[0])?.type;
   return type ? BADGES[type] : '';
 }

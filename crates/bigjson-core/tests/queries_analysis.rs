@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bigjson_core::cond::STACK_BYTES;
+use bigjson_core::cond::{self, STACK_BYTES};
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Numbers, Profile, Scalar, SeenType, SeenValue};
@@ -231,11 +231,11 @@ fn accepted(text: &str) -> String {
 
 const ON_A_LIST: [&str; 12] = [
     "map(f)",
-    "filter(f)",
+    "filter(condition)",
     "flatMap(f)",
-    "some(f)",
-    "every(f)",
-    "find(f)",
+    "some(condition)",
+    "every(condition)",
+    "find(condition)",
     "reduce(f, start)",
     "includes(x)",
     "at(i)",
@@ -258,11 +258,11 @@ const ON_A_TEXT: [&str; 11] = [
 ];
 const ON_BOTH: [&str; 20] = [
     "map(f)",
-    "filter(f)",
+    "filter(condition)",
     "flatMap(f)",
-    "some(f)",
-    "every(f)",
-    "find(f)",
+    "some(condition)",
+    "every(condition)",
+    "find(condition)",
     "reduce(f, start)",
     "includes(x)",
     "at(i)",
@@ -346,7 +346,7 @@ fn every_place_has_its_offers() {
         let starts = [
             queries::START_FROM_FIELDS.as_str(),
             "$.map(r => ",
-            "$.filter(r => ",
+            "$.filter(",
         ];
         let steps = ["map(", "filter(", "flatMap("];
         let levels = ["\"info\"", "\"error\"", r#""a\"'\\\n""#];
@@ -360,7 +360,7 @@ fn every_place_has_its_offers() {
             ("$.", steps.to_vec()),
             ("$ // a\n .", steps.to_vec()),
             ("$.map(r => r.id).", steps.to_vec()),
-            ("$.map(r => r.id).filter(x => (x)).fl", vec!["flatMap("]),
+            ("$.map(r => r.id).filter((.)).fl", vec!["flatMap("]),
             // Behind a value and a dot.
             ("$.map(r => r.", RECORD.to_vec()),
             ("$.map(r => r?.", RECORD.to_vec()),
@@ -410,32 +410,32 @@ fn every_place_has_its_offers() {
             ("$.map(r => r.ts.slice(1, ", values(&["r"])),
             // Behind a comparison with a member that is known.
             (
-                "$.filter(r => r.level == ",
+                "$.map(r => r.level == ",
                 [&levels[..], &values(&["r"])].concat(),
             ),
             (
-                "$.filter(r => r.ok && r[\"level\"] !== ",
+                "$.map(r => r.ok && r[\"level\"] !== ",
                 [&levels[..], &values(&["r"])].concat(),
             ),
             (
-                "$.filter(r => r.tags.some(t => t != ",
+                "$.map(r => r.tags.map(t => t != ",
                 [&["\"beta\""][..], &values(&["t", "r"])].concat(),
             ),
             (
-                "$.filter(r => r.code == ",
+                "$.map(r => r.code == ",
                 [&["-5", "null", "true", "\"low\""][..], &values(&["r"])].concat(),
             ),
             (
-                "$.filter(r => r.latency_ms == ",
+                "$.map(r => r.latency_ms == ",
                 [&["-3", "40", "800"][..], &values(&["r"])].concat(),
             ),
-            ("$.filter(r => r.latency_ms == \"", nothing.clone()),
-            ("$.filter(r => r.level == \"", levels.to_vec()),
-            ("$.filter(r => r.code == \"", vec!["\"low\""]),
-            ("$.filter(r => 1 + r.code == ", values(&["r"])),
-            ("$.filter(r => !r.code == ", values(&["r"])),
-            ("$.filter(r => r.level > ", values(&["r"])),
-            ("$.filter(r => r.user == ", values(&["r"])),
+            ("$.map(r => r.latency_ms == \"", nothing.clone()),
+            ("$.map(r => r.level == \"", levels.to_vec()),
+            ("$.map(r => r.code == \"", vec!["\"low\""]),
+            ("$.map(r => 1 + r.code == ", values(&["r"])),
+            ("$.map(r => !r.code == ", values(&["r"])),
+            ("$.map(r => r.level > ", values(&["r"])),
+            ("$.map(r => r.user == ", values(&["r"])),
             // The second argument of `is(`.
             ("$.map(r => is(r.ts, ", kinds.clone()),
             ("$.map(r => is([r.ts, 1], \"", kinds),
@@ -444,9 +444,12 @@ fn every_place_has_its_offers() {
             ("$.map(r => r).flatMap(", vec!["x => "]),
             ("$.map(r => r.items.map(", vec!["x => "]),
             ("$.map(x => x.items.map(", vec!["y => "]),
-            ("$.map(x => x.items.map(y => y.parts.some(", vec!["z => "]),
             (
-                "$.map(x => x.items.map(y => y.parts.some(z => z.a.every(",
+                "$.map(x => x.items.map(y => y.parts.flatMap(",
+                vec!["z => "],
+            ),
+            (
+                "$.map(x => x.items.map(y => y.parts.flatMap(z => z.a.map(",
                 nothing.clone(),
             ),
             ("$.map(y => y.items.reduce(", vec!["(x, z) => "]),
@@ -551,7 +554,7 @@ fn nothing_is_offered_where_nothing_fits() {
         ] {
             for typed in ["", "r", "$l", "Ma"] {
                 for behind in [" ", " !", " ! ", "!"] {
-                    let text = format!("$.filter(r => {value}{behind}{typed}");
+                    let text = format!("$.map(r => {value}{behind}{typed}");
                     let expected: [&str; 0] = [];
                     assert_eq!(labels(&text), expected, "{text}");
                 }
@@ -560,19 +563,15 @@ fn nothing_is_offered_where_nothing_fits() {
         for behind in [
             ".[", ".[r", ".[\"", ".[\"le", ".[ ", ".[0, ", "?.a.[", ".items.[",
         ] {
-            let text = format!("$.filter(r => r{behind}");
+            let text = format!("$.map(r => r{behind}");
             assert!(labels(&text).is_empty(), "{text}: {:?}", labels(&text));
         }
         // What is behind the whole sign, or behind a sign before a value, is offered.
-        let levels = labels("$.filter(r => r.level != ");
-        assert_eq!(levels, labels("$.filter(r => r.level !="));
+        let levels = labels("$.map(r => r.level != ");
+        assert_eq!(levels, labels("$.map(r => r.level !="));
         assert_eq!(levels.first().map(String::as_str), Some("\"info\""));
         assert!(levels.iter().any(|label| label == "r"));
-        for text in [
-            "$.filter(r => !",
-            "$.filter(r => r.a && !",
-            "$.filter(r => r?.[",
-        ] {
+        for text in ["$.map(r => !", "$.map(r => r.a && !", "$.map(r => r?.["] {
             assert!(labels(text).iter().any(|label| label == "r"), "{text}");
         }
     });
@@ -595,17 +594,14 @@ fn what_is_put_in_is_what_is_meant() {
             ("$.map(r => $b", "$.map(r => $bytes"),
             ("$.map(rec => 1 + re", "$.map(rec => 1 + rec"),
             (
-                "$.filter(r => r.level == er",
-                "$.filter(r => r.level == \"error\"",
+                "$.map(r => r.level == er",
+                "$.map(r => r.level == \"error\"",
             ),
             (
-                "$.filter(r => r.level == \"er",
-                "$.filter(r => r.level == \"error\"",
+                "$.map(r => r.level == \"er",
+                "$.map(r => r.level == \"error\"",
             ),
-            (
-                "$.filter(r => r.level == 'a",
-                r"$.filter(r => r.level == 'a",
-            ),
+            ("$.map(r => r.level == 'a", r"$.map(r => r.level == 'a"),
             (
                 "$.map(r => is(r.ts, \"da",
                 "$.map(r => is(r.ts, \"date-time\"",
@@ -626,7 +622,7 @@ fn what_is_put_in_is_what_is_meant() {
         ] {
             let expected = if text.ends_with("'a") {
                 // Its quote is that of the user.
-                "$.filter(r => r.level == 'a\"\\'\\\\\\n'"
+                "$.map(r => r.level == 'a\"\\'\\\\\\n'"
             } else {
                 expected
             };
@@ -697,7 +693,7 @@ fn an_offer_says_what_it_is() {
         );
         assert_eq!(
             described(
-                "$.map(r => ({a: r.level, b: {}, c: [1].filter(x => x), d: 1, e: r.none, ...r.user})).map(x => x."
+                "$.map(r => ({a: r.level, b: {}, c: [1].filter(.), d: 1, e: r.none, ...r.user})).map(x => x."
             ),
             [
                 one("a", Field, &format!("{} · 100%", filters::TYPE_STR)),
@@ -723,7 +719,7 @@ fn an_offer_says_what_it_is() {
             [one("$line", Record, filter_bar::RECORD_NUMBER.as_str())]
         );
         assert_eq!(
-            described("$.filter(r => r.level == inf"),
+            described("$.map(r => r.level == inf"),
             [one("\"info\"", Value, "≈91.4%")]
         );
         assert_eq!(
@@ -756,10 +752,7 @@ fn an_offer_says_what_it_is() {
             bare("$.map(r => $", ContainerKind::List),
             ["$line", "$bytes"]
         );
-        assert_eq!(
-            bare("", ContainerKind::List),
-            ["$.map(r => ", "$.filter(r => "]
-        );
+        assert_eq!(bare("", ContainerKind::List), ["$.map(r => ", "$.filter("]);
         assert_eq!(bare("$.map(r => r.", ContainerKind::List), ON_BOTH);
         assert_eq!(
             bare("$.map(r => ({a: 1})).map(x => x.", ContainerKind::List),
@@ -848,7 +841,7 @@ fn offers_follow_the_steps() {
 #[test]
 fn items_of_a_list() {
     with_a_stack(|| {
-        let text = "$.flatMap(r => r.items.filter(i => i.qty > 1).map(i => i.";
+        let text = "$.flatMap(r => r.items.filter(qty > 1).map(i => i.";
         assert_eq!(labels(text), ITEM);
     });
 }
@@ -859,16 +852,10 @@ fn what_is_known_of_a_value() {
         let user = &["id", "name"][..];
         for (text, expected) in [
             // The name of a step, behind filters and behind other steps.
-            (
-                "$.filter(r => r.ok).filter(r => r.ok).map(x => x.",
-                &RECORD[..],
-            ),
+            ("$.filter(ok).filter(ok).map(x => x.", &RECORD[..]),
             ("$.map(r => r).map(x => x.", &ON_BOTH),
             ("$.flatMap(r => r.items).map(x => x.", &ON_BOTH),
-            (
-                "$.map(r => ({a: r.user})).filter(x => x.a).map(x => x.",
-                &["a"],
-            ),
+            ("$.map(r => ({a: r.user})).filter(a).map(x => x.", &["a"]),
             ("$.map(r => ((({a: r.user})))).map(x => (x).a.", user),
             // An object: its last value counts, and the members of others in it.
             (
@@ -903,23 +890,23 @@ fn what_is_known_of_a_value() {
             ("$.map(r => r.items.map(i => i.parts.map(p => p.", &["size"]),
             ("$.map(r => r.items.reduce((sum, i) => i.", &ITEM),
             ("$.map(r => r.items.reduce((sum, i) => sum.", &ON_BOTH),
-            ("$.map(r => r.items.find(i => i.ok).", &ITEM),
+            ("$.map(r => r.items.find(ok).", &ITEM),
             ("$.map(r => r.items.at(-1).", &ITEM),
             (
                 "$.map(r => r.items.slice(1, 2).concat(r.tags).at(0).",
                 &ITEM,
             ),
             (
-                "$.map(r => r.items.map(i => ({n: i.parts})).find(o => o.n).",
+                "$.map(r => r.items.map(i => ({n: i.parts})).find(n).",
                 &["n"],
             ),
             (
-                "$.map(r => r.items.map(i => ({n: i.parts})).find(o => o.n).n.at(0).",
+                "$.map(r => r.items.map(i => ({n: i.parts})).find(n).n.at(0).",
                 &["size"],
             ),
             ("$.map(r => r.tags.at(0).", &ON_A_TEXT),
             ("$.map(r => r.ts.slice(1).", &ON_A_TEXT),
-            ("$.map(r => r.items.filter(i => i.ok).", &ON_A_LIST),
+            ("$.map(r => r.items.filter(ok).", &ON_A_LIST),
             // An inner name hides an outer one.
             ("$.map(r => r.items.map(r => r.", &ITEM),
             ("$.map(r => r.items.map(r => r.sku).at(r.", &RECORD),
@@ -1092,6 +1079,161 @@ fn a_name_that_is_no_word() {
     });
 }
 
+// --------------------------------------------------------------- in a condition
+
+/// The offers are those of the filter bar, with what is known at the place.
+#[test]
+fn a_condition_has_the_offers_of_conditions() {
+    let bar = |text: &str| -> Vec<_> {
+        let found = cond::analyze(text, text.len(), ContainerKind::List, Some(&events()));
+        found
+            .completions
+            .into_iter()
+            .map(|offer| offer.label)
+            .collect()
+    };
+    let first = |text: &str, count: usize| -> Vec<String> {
+        let mut labels = labels(text);
+        labels.truncate(count);
+        labels
+    };
+    with_a_stack(|| {
+        // A step at the record.
+        for text in [
+            "",
+            "le",
+            "level",
+            "level ",
+            "level == ",
+            "level == \"er",
+            "ok and us",
+            "items[*].q",
+            "latency_ms > ",
+            "$l",
+            "any(items, ",
+            "any(items, pa",
+            "ts is da",
+            "(",
+            "$record.us",
+        ] {
+            assert!(!bar(text).is_empty(), "{text}");
+            for before in ["$.filter(", "$.filter(ok).filter( ok) /* é */.filter("] {
+                assert_eq!(
+                    labels(&format!("{before}{text}")),
+                    bar(text),
+                    "{before}{text}"
+                );
+            }
+        }
+        for (text, expected) in [
+            // The names, the inner ones first, and what is known of the item.
+            (
+                "$.map(r => r.items.filter(",
+                &["r", "sku", "qty", "parts"][..],
+            ),
+            (
+                "$.map(r => r.items.map((x, i) => x.parts.some(",
+                &["x", "i", "r", "size"],
+            ),
+            (
+                "$.map(r => r.items.map(r => r.parts.some(",
+                &["r", "size", "exists(path)"],
+            ),
+            (
+                "$.map(r => r.items.slice(1).filter(ok).find(",
+                &["r", "sku"],
+            ),
+            ("$.map(r => r.user.some(", &["r", "exists(path)"]),
+            // What the step before gave.
+            (
+                "$.map(r => ({a: r.user, b: {c: 1}, l: r.items})).filter(",
+                &["a", "a.id", "a.name", "b", "b.c", "l", "l[].sku"],
+            ),
+            ("$.map(r => ({a: r.user})).filter(a.", &["a.id", "a.name"]),
+            (
+                "$.map(r => ({a: r.level})).filter(a == ",
+                &["\"info\"", "\"error\""],
+            ),
+            (
+                "$.map(r => ({a: r.items.map(x => ({p: x.sku}))})).filter(any(a, ",
+                &["p"],
+            ),
+            ("$.flatMap(r => r.items).filter(", &["exists(path)"]),
+            // Behind a name and behind `$record`.
+            ("$.map(r => r.items.filter(qty > r.la", &["r.latency_ms"]),
+            // An inner name hides an outer one, and what is known of that.
+            (
+                "$.map(r => r.items.map(r => r.parts.some(r.",
+                &["r.sku", "r.qty", "r.parts"],
+            ),
+            (
+                "$.map(r => r.items.filter(sku == r.level or r.level == ",
+                &["\"info\""],
+            ),
+            (
+                "$.map(r => r.id).filter($record.us",
+                &["$record.user", "$record.user.id"],
+            ),
+        ] {
+            assert_eq!(first(text, expected.len()), expected, "{text}");
+        }
+        let has = |text: &str, label: &str| labels(text).iter().any(|offer| offer == label);
+        for (text, record, index) in [
+            ("$.filter(", false, false),
+            ("$.filter(ok).filter(", false, false),
+            ("$.map(r => r).filter(", true, false),
+            ("$.map(r => r).filter(ok).filter(", true, false),
+            ("$.map(r => r.items.filter(", true, true),
+        ] {
+            assert_eq!(has(text, "$record."), record, "{text}");
+            assert_eq!(has(text, "$index"), index, "{text}");
+        }
+        // Outside of a function, and behind what has no condition.
+        for text in ["r.filter(", "$.some(", "$.map(r.l.filter(", "filter(le"] {
+            assert_eq!(labels(text), Vec::<String>::new(), "{text}");
+        }
+
+        let details = |text: &str| -> Vec<_> {
+            let offers = offers(text).into_iter();
+            offers.map(|offer| (offer.kind, offer.detail)).collect()
+        };
+        let name = |detail: &str| (CompletionKind::Field, detail.to_owned());
+        assert_eq!(
+            details("$.map(r => r.items.reduce((sum, x, at) => x.parts.filter(")[..4],
+            [
+                name(queries::NAME_RESULT.as_str()),
+                name(queries::NAME_ITEM.as_str()),
+                name(queries::NAME_POSITION.as_str()),
+                name(queries::NAME_RECORD.as_str()),
+            ]
+        );
+        assert_eq!(
+            details("$.map(r => ({a: {b: [1].map(x => ({c: x}))}, d: 1})).filter(")[..4],
+            [
+                name(filters::TYPE_OBJ.as_str()),
+                name(filters::TYPE_ARR.as_str()),
+                name(""),
+                name(""),
+            ]
+        );
+        for (text, expected) in [
+            // Places count from the start of the query, in UTF-16 units.
+            (
+                "/* 😀 */ $.map(r => r.items.some(\"é\" == sku or sk",
+                "/* 😀 */ $.map(r => r.items.some(\"é\" == sku or sku ",
+            ),
+            ("$.filter(level == er", "$.filter(level == \"error\""),
+        ] {
+            assert_eq!(accepted(text), expected);
+        }
+        // Never more than a place has.
+        let many: Vec<_> = (0..300).map(|at| format!("f{at}")).collect();
+        let many = named(&many.iter().map(String::as_str).collect::<Vec<_>>());
+        let found = analyze("$.filter(", 9, ContainerKind::List, false, Some(&many));
+        assert_eq!(found.completions.len(), 100);
+    });
+}
+
 // --------------------------------------------------------------- random queries
 
 /// Writes sound queries, from a row of numbers.
@@ -1108,11 +1250,40 @@ impl Writer<'_> {
     fn query(&mut self) -> String {
         let mut text = "$".to_owned();
         for _ in 0..=self.pick(3) {
-            let step = ["map", "filter", "flatMap"][usize::from(self.pick(3))];
+            if self.pick(4) == 3 {
+                text += &format!(".filter({})", self.condition(2, &[]));
+                continue;
+            }
+            let step = ["map", "flatMap"][usize::from(self.pick(2))];
             let body = self.value(3, &mut vec!["r"]);
             text += &format!(".{step}(r => ({body}))");
         }
         text
+    }
+
+    fn condition(&mut self, depth: usize, names: &[&'static str]) -> String {
+        let count = u16::try_from(names.len()).expect("a few");
+        let name = match self.pick(count + 1) {
+            0 => "",
+            at => names[usize::from(at) - 1],
+        };
+        let tests = ["level == \"info\"", "exists(.id)", "items[0].qty in [1, 2]"];
+        match self.pick(if depth == 0 { 4 } else { 7 }) {
+            0 => tests[usize::from(self.pick(3))].to_owned(),
+            1 => format!("{name}.user.\"user-agent\" matches /a[/)]b/i"),
+            2 => format!("$line > 1 and {name}.level is not \"a\"")
+                .replace("is not \"a\"", "is not string"),
+            3 => format!("{name}.code + 1 == $record.latency_ms"),
+            4 => {
+                let [a, b] = [(); 2].map(|()| self.condition(depth - 1, names));
+                format!("({a}) or not ({b})")
+            }
+            5 => format!("any({name}.items, {})", self.condition(depth - 1, names)),
+            _ => format!(
+                "text(sum(items, qty)) contains \")\" or ({})",
+                self.condition(depth - 1, names)
+            ),
+        }
     }
 
     fn value(&mut self, depth: usize, names: &mut Vec<&'static str>) -> String {
@@ -1124,7 +1295,16 @@ impl Writer<'_> {
             return name(self, names).to_owned();
         }
         let depth = depth - 1;
-        match self.pick(16) {
+        match self.pick(18) {
+            16 => format!(
+                "{}.items.some({})",
+                name(self, names),
+                self.condition(2, names)
+            ),
+            17 => {
+                let list = format!("{}.items", name(self, names));
+                format!("{list}.filter({}).length", self.condition(2, names))
+            }
             0 => name(self, names).to_owned(),
             1 => format!("{}.user.id", name(self, names)),
             2 => format!("{}[\"user-agent\"]", name(self, names)),
@@ -1182,8 +1362,29 @@ fn ended(text: &str) -> Result<String, QueryError> {
         } else if error.message.as_str().starts_with("Expected a function") && is_at_the_end {
             let is_reduce = text.trim_end().ends_with("reduce(");
             text += if is_reduce { "(t, u) => 1" } else { "u => 1" };
-        } else if error.message.as_str().starts_with("Expected a value") && is_at_the_end {
-            text += " 1";
+        } else if error.message.as_str().starts_with("Expected a type") && is_at_the_end {
+            text += " string";
+        } else if ["Expected a value", "Expected a field or a value"]
+            .iter()
+            .any(|start| error.message.as_str().starts_with(start))
+            && is_at_the_end
+        {
+            // In a condition a path stands wherever a value does.
+            let with_a_path = compile(&format!("{text} .a")).err();
+            let is_wrong = with_a_path
+                .is_some_and(|error| error.message.as_str().starts_with("Expected a value"));
+            text += match (text.trim_end().ends_with("matches"), is_wrong) {
+                (true, _) => " /a/",
+                (_, true) => " 1",
+                (_, false) => " .a",
+            };
+        } else if error.message.as_str().ends_with("needs a field name") {
+            // Behind `exists(` every operand is offered (Conditions reference, 13.2).
+            return Ok(text);
+        } else if text.ends_with("$record.") {
+            text += "a";
+        } else if error.message.as_str().starts_with("Expected a list") && is_at_the_end {
+            text += " [1]";
         } else if error.message.as_str().contains(" is written ") && text.ends_with(')') {
             // The call that was ended just now needs one argument more.
             text.pop();
@@ -1291,7 +1492,7 @@ fn a_long_text_fits_the_stack() {
         ),
         (
             "filters",
-            filled("$", ".filter(r=>r)", ".map(r=>r."),
+            filled("$", ".filter(.)", ".map(r=>r."),
             Some("id"),
         ),
         (
@@ -1432,8 +1633,8 @@ fn has_colours(text: &str, profile: &Profile) {
 #[test]
 fn every_token_has_its_colour() {
     use TokenKind::{
-        Boolean, Comment, Dot, Error, Field, Function, Keyword, Meta, Name, Null, Number, Operator,
-        Punctuation, Regex, String,
+        Boolean, Comment, Dot, Error, Field, Function, Keyword, Kind, Meta, Name, Null, Number,
+        Operator, Punctuation, Regex, String,
     };
     with_a_stack(|| {
         for (text, expected) in [
@@ -1497,6 +1698,76 @@ fn every_token_has_its_colour() {
             ("\"a\\q\"", &[Error]),
             // A pattern behind a bad one is not looked at.
             ("[/(/, /)/", &[Punctuation, Error, Punctuation, Regex]),
+            // A condition has the colours of conditions, between the brackets of a call.
+            (
+                "a.filter(in (b.c, 'd') == $line and len(/e/i) is not JSON) / c",
+                &[
+                    Name,
+                    Dot,
+                    Function,
+                    Punctuation,
+                    Keyword,
+                    Punctuation,
+                    Field,
+                    Dot,
+                    Field,
+                    Punctuation,
+                    String,
+                    Punctuation,
+                    Operator,
+                    Meta,
+                    Keyword,
+                    Function,
+                    Punctuation,
+                    Regex,
+                    Punctuation,
+                    Keyword,
+                    Keyword,
+                    Kind,
+                    Punctuation,
+                    Operator,
+                    Name,
+                ],
+            ),
+            ("a.some(", &[Name, Dot, Function, Punctuation]),
+            ("a.some()", &[Name, Dot, Function, Punctuation, Punctuation]),
+            // Also behind the old form, which is read as conditions have it.
+            (
+                "a.some(x => x.y)",
+                &[
+                    Name,
+                    Dot,
+                    Function,
+                    Punctuation,
+                    Field,
+                    Operator,
+                    Operator,
+                    Field,
+                    Dot,
+                    Field,
+                    Punctuation,
+                ],
+            ),
+            // No comments in it.
+            (
+                "a.find(b // 2",
+                &[Name, Dot, Function, Punctuation, Field, Operator, Error],
+            ),
+            (
+                "a.every(/(/ or /)/) + /b/",
+                &[
+                    Name,
+                    Dot,
+                    Function,
+                    Punctuation,
+                    Error,
+                    Keyword,
+                    Regex,
+                    Punctuation,
+                    Operator,
+                    Regex,
+                ],
+            ),
         ] {
             let kinds: Vec<_> = analysed(text)
                 .tokens
@@ -1583,6 +1854,19 @@ fn patterns_are_as_the_reader_has_them() {
             tested(&[&longer]),
             tested(&[&long, "/é𝒳😀-ab/", "/é+b/smxi", "/€{2}/x", "/x/", "/é/i"]),
             tested(&["/(/", &longer]),
+            // Those of conditions too.
+            "$.filter(/é+/ or a matches /b/i).map(r => /é+/.test(r.a))".to_owned(),
+            "$.filter(/é+/ or (a matches /(b/i)).map(r => /(é/.test(r.a))".to_owned(),
+            format!(
+                "$.filter({}/a/).map(r => /(/.test(r))",
+                "/a/ and ".repeat(15)
+            ),
+            format!(
+                "$.map(r => /b/.test(r)).filter({}/a/)",
+                "/a/ and ".repeat(15)
+            ),
+            format!("$.map(r => r.l.some({longer}))"),
+            "$.filter(r => /(/)".to_owned(),
             // Behind a pattern stands what the text says of the place.
             "$.map(r => [/é+/.test(r.a), x])".to_owned(),
             "$.map(r => /é+b/)".to_owned(),
@@ -1680,6 +1964,8 @@ fn whole_records() {
             ("r == 1", true),
             ("({...r.a})", false),
             ("\"a\" in r", true),
+            ("r.l.some(. == r)", true),
+            ("r.l.some(. == r.a)", false),
         ] {
             let text = format!("$.map(r => {body})");
             assert_eq!(analysed(&text).whole, whole, "{text}");

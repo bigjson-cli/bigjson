@@ -4,14 +4,14 @@
 mod support;
 
 use std::fs;
-use std::io::Write;
+use std::io::{PipeWriter, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
-use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, indexed_chunks};
-use bigjson_text::{Text, copies, sessions};
+use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks};
+use bigjson_text::{Text, copies, editing, sessions};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, errors_in, field_files, fields, gated, index, listed as listed_indexes, logs,
@@ -1067,9 +1067,11 @@ fn a_view_of_a_copy_is_remembered() {
     let new = read["path"].as_str().expect("a path").to_owned();
     assert_ne!(new, path);
     assert_eq!((&read["id"], &read["name"]), (&file["id"], &file["name"]));
-    let hello = tab.ask("hello", json!({}));
-    assert_eq!(hello["session"]["view"]["active"], new);
-    assert_eq!(hello["session"]["view"]["places"][0]["file"], new);
+    // The answer of a reload comes just before the session knows it.
+    hello_that(&mut tab, "the place in the new file", |hello| {
+        let view = &hello["session"]["view"];
+        view["active"] == new && view["places"][0]["file"] == new
+    });
     drop(tab);
     let server = server.stop().start(&["--session", "mine"]);
     let session = server.greeted_tab().1["session"].take();
@@ -1952,4 +1954,271 @@ fn a_session_from_a_session_builds_its_fields() {
         sizes[0],
         json!([{ "container": [], "fields": ["level", "ts"] }])
     );
+}
+
+// --------------------------------------------------- several reasons at once
+
+/// A server in this process that reads a pipe of the test, with the passes held back.
+fn piping(args: &[&str]) -> (Server, PipeWriter, PassGate) {
+    let (read, mut write) = std::io::pipe().expect("a pipe");
+    write.write_all(b"{\"n\":1}\n{\"n\":2}\n").expect("it fits");
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        clock: Some(Clock::new()),
+        pass_gate: Some(gate.clone()),
+        piped_input: Some(PipedInput::new(read)),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[&["--from-pipe"], args].concat(), hooks);
+    (server, write, gate)
+}
+
+/// Waits until the input of the first file is `word`, and gives the file.
+fn piped_file(tab: &mut Tab, word: &str) -> Value {
+    let hello = hello_that(tab, "the input", |hello| {
+        let file = &hello["files"][0];
+        file["input"] == word && file["records"] == 2
+    });
+    hello["files"][0].clone()
+}
+
+/// A session is open, and what was piped in is not in it: `Save without it`.
+fn saved_without(input: PipeWriter, tab: &mut Tab, has_ended: bool) -> Option<PipeWriter> {
+    let mut fields = from_open("mine");
+    fields["force"] = true.into();
+    tab.ask("session.create", fields);
+    let input = (!has_ended).then_some(input);
+    piped_file(tab, if has_ended { "ended" } else { "arriving" });
+    input
+}
+
+/// An export that runs until the gate opens. The tab that began it is to be kept. There is
+/// to be another reason to ask already, or the asking leaves the session.
+fn exporting(server: &Server, file: &Value) -> Tab {
+    let mut tab = server.tab();
+    let view = tab.filter(file, "n > 0");
+    let path = shown_path(&server.path("x.jsonl"));
+    tab.send(
+        "export",
+        json!({ "view": view["id"], "format": "jsonl", "path": path }),
+    );
+    // Once the request has found its view.
+    wait_until("the export", || {
+        let mut tab = server.tab();
+        let request = tab.send("session.open", to(&Value::Null));
+        let answer = tab.next_that("the answer", |message| message["re"] == request);
+        let message = answer["message"].as_str().unwrap_or_default();
+        message.contains(sessions::EXPORT_RUNNING.as_str())
+    });
+    tab
+}
+
+/// The session that is open cannot be written from now on, and has something to write.
+fn cannot_be_saved(server: &Server, tab: &mut Tab, name: &str) {
+    let folder = folder_of(&server.place, name);
+    fs::create_dir(folder.join("session.jsonl.new")).expect("a folder");
+    tab.open(&server.write("late.json", "[1]"));
+}
+
+fn change(tab: &mut Tab, file: &Value) {
+    tab.view(file);
+    let insert = json!({ "kind": "insert", "container": [], "after": null, "text": "1" });
+    tab.ask(
+        "change.add",
+        json!({ "file": file["id"], "change": insert }),
+    );
+}
+
+fn asked(tab: &mut Tab, name: &str, fields: Value) -> String {
+    let request = tab.send(name, fields);
+    let error = tab.answer(request);
+    assert_eq!(error["code"], "busy", "{error}");
+    error["message"].as_str().expect("text").to_owned()
+}
+
+/// Every way that closes the files asks `expected`, and nothing has changed.
+fn all_ways_ask(tab: &mut Tab, other: &Value, expected: impl Fn(&str) -> bool) {
+    let new = json!({ "name": "new", "files": "none" });
+    for (name, fields) in [
+        ("session.open", to(other)),
+        ("session.open", to(&Value::Null)),
+        ("session.create", new),
+    ] {
+        let message = asked(tab, name, fields);
+        assert!(expected(&message), "{name}: {message:?}");
+    }
+}
+
+fn lines(texts: &[&Text]) -> String {
+    let texts: Vec<&str> = texts.iter().map(|text| text.as_str()).collect();
+    texts.join("\n")
+}
+
+/// Another session to switch to: that of a duplicate.
+fn duplicate(tab: &mut Tab, name: &str) -> Value {
+    let id = id_of(tab, name);
+    tab.ask(
+        "session.duplicate",
+        json!({ "session": id, "name": "other" }),
+    )["id"]
+        .clone()
+}
+
+#[test]
+fn an_export_does_not_hide_piped_data_that_no_session_has() {
+    let (server, input, gate) = piping(&[]);
+    let _open = OpenPassesAtEnd(gate);
+    let mut tab = server.tab();
+    let file = piped_file(&mut tab, "arriving");
+    saved_without(input, &mut tab, true);
+    let other = duplicate(&mut tab, "mine");
+    let _export = exporting(&server, &file);
+    let expected = lines(&[&sessions::PIPED_IN_NO_SESSION, &sessions::EXPORT_RUNNING]);
+    all_ways_ask(&mut tab, &other, |message| message == expected);
+}
+
+#[test]
+fn an_export_does_not_hide_a_reading() {
+    let (server, _input, gate) = piping(&["--session", "one"]);
+    let _open = OpenPassesAtEnd(gate);
+    let mut tab = server.tab();
+    let file = piped_file(&mut tab, "arriving");
+    let other = duplicate(&mut tab, "one");
+    let _export = exporting(&server, &file);
+    let expected = lines(&[&sessions::EXPORT_RUNNING, &sessions::INPUT_OPEN]);
+    all_ways_ask(&mut tab, &other, |message| message == expected);
+}
+
+#[test]
+fn a_reading_does_not_hide_that_no_session_has_the_data() {
+    let (server, input, gate) = piping(&[]);
+    let _open = OpenPassesAtEnd(gate);
+    let mut tab = server.tab();
+    piped_file(&mut tab, "arriving");
+    let expected = lines(&[&sessions::PIPED_IN_NO_SESSION, &sessions::INPUT_OPEN]);
+    // Without a session there is none to leave.
+    let new = json!({ "name": "new", "files": "none" });
+    assert_eq!(asked(&mut tab, "session.create", new), expected);
+    // Saved without it, too.
+    let _input = saved_without(input, &mut tab, false);
+    let other = duplicate(&mut tab, "mine");
+    all_ways_ask(&mut tab, &other, |message| message == expected);
+}
+
+#[test]
+fn pending_changes_do_not_hide_piped_data_that_no_session_has() {
+    let (server, input, gate) = piping(&[]);
+    let _open = OpenPassesAtEnd(gate);
+    let mut tab = server.tab();
+    let file = piped_file(&mut tab, "arriving");
+    saved_without(input, &mut tab, true);
+    let other = duplicate(&mut tab, "mine");
+    change(&mut tab, &file);
+    let changes = editing::discard_and_switch(file["name"].as_str().expect("a name"));
+    let expected = lines(&[&changes, &sessions::PIPED_IN_NO_SESSION]);
+    all_ways_ask(&mut tab, &other, |message| message == expected);
+}
+
+/// The sentence of a session that cannot be written stands among those of other reasons, and
+/// with one alone it is one sentence with it.
+#[test]
+fn a_session_that_cannot_be_written_is_told_with_each_reason() {
+    for (has_ended, has_changes, reasons) in [
+        (true, false, vec![&sessions::PIPED_IN_NO_SESSION]),
+        (
+            false,
+            false,
+            vec![&sessions::PIPED_IN_NO_SESSION, &sessions::INPUT_OPEN],
+        ),
+        (true, true, vec![&sessions::PIPED_IN_NO_SESSION]),
+    ] {
+        let (server, input, gate) = piping(&[]);
+        let _open = OpenPassesAtEnd(gate);
+        let mut tab = server.tab();
+        let file = piped_file(&mut tab, "arriving");
+        let _input = saved_without(input, &mut tab, has_ended);
+        let other = duplicate(&mut tab, "mine");
+        cannot_be_saved(&server, &mut tab, "mine");
+        if has_changes {
+            change(&mut tab, &file);
+        }
+        all_ways_ask(&mut tab, &other, |message| {
+            if reasons.len() == 1 && !has_changes {
+                return is_both(message, reasons[0], "mine", &sessions::LOSE_BOTH);
+            }
+            let rows: Vec<&str> = message.split('\n').collect();
+            let unsaved =
+                |row: &str| row.starts_with(&asked_alone("mine")) && row.ends_with(&lose_changed());
+            if has_changes {
+                let name = file["name"].as_str().expect("a name");
+                rows.len() == 3
+                    && rows[0] == editing::discard_and_switch(name).as_str()
+                    && rows[1] == reasons[0].as_str()
+                    && unsaved(rows[2])
+            } else {
+                // Those that lose something come first.
+                rows.len() == 3
+                    && rows[0] == reasons[0].as_str()
+                    && unsaved(rows[1])
+                    && rows[2] == reasons[1].as_str()
+            }
+        });
+    }
+}
+
+// --------------------------------------------- a yes is for what was asked
+
+#[test]
+fn a_yes_does_not_stop_an_export_that_began_after_the_question() {
+    let gate = PassGate::new();
+    let _open = OpenPassesAtEnd(gate.clone());
+    let server = two_sessions(Hooks {
+        pass_gate: Some(gate.clone()),
+        ..Hooks::default()
+    });
+    indexed(&server);
+    let (mut tab, hello) = server.greeted_tab();
+    let b = id_of(&mut tab, "b");
+    change(&mut tab, &hello["files"][0]);
+    let changes = editing::discard_and_switch("a.jsonl");
+    assert_eq!(asked(&mut tab, "session.open", to(&b)), changes.as_str());
+    // Another tab starts it while the question is open.
+    let _export = exporting(&server, &hello["files"][0]);
+    let both = lines(&[&changes, &sessions::EXPORT_RUNNING]);
+    assert_eq!(asked(&mut tab, "session.open", by_force(&b)), both);
+    let new = json!({ "name": "new", "files": "none", "force": true });
+    // Now both were said.
+    tab.ask("session.create", new);
+}
+
+#[test]
+fn a_yes_about_an_export_does_not_delete_piped_data() {
+    let (server, input, gate) = piping(&[]);
+    let _open = OpenPassesAtEnd(gate);
+    let mut tab = server.tab();
+    let file = piped_file(&mut tab, "arriving");
+    let _input = saved_without(input, &mut tab, false);
+    let other = duplicate(&mut tab, "mine");
+    let id = id_of(&mut tab, "mine");
+    // The tab was asked about the export while the session still had nothing to lose.
+    let _export = exporting(&server, &file);
+    let expected = lines(&[
+        &sessions::PIPED_IN_NO_SESSION,
+        &sessions::EXPORT_RUNNING,
+        &sessions::INPUT_OPEN,
+    ]);
+    assert_eq!(asked(&mut tab, "session.open", to(&other)), expected);
+    change(&mut tab, &file);
+    // A change since the question is a new reason.
+    let changes = editing::discard_and_switch(file["name"].as_str().expect("a name"));
+    let now = lines(&[
+        &changes,
+        &sessions::PIPED_IN_NO_SESSION,
+        &sessions::EXPORT_RUNNING,
+        &sessions::INPUT_OPEN,
+    ]);
+    assert_eq!(asked(&mut tab, "session.open", by_force(&other)), now);
+    tab.ask("session.open", by_force(&other));
+    assert_ne!(id, other);
+    assert!(is_empty(&server.place.folders().copies));
 }

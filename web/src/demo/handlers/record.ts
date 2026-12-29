@@ -1,4 +1,5 @@
 import type { Outline, OutlinePart, ValuePath } from '../../protocol/index.ts';
+import * as files from '../../texts/files.ts';
 import type { Container, DemoRecord } from '../containers.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import { LIMITS } from '../limits.ts';
@@ -6,9 +7,8 @@ import { childrenOf, cutToBytes, utf8Length } from '../text.ts';
 import { indexOfStep } from './view.ts';
 
 // The names in the comments are those of `crates/bigjson-core/src/limits.rs`.
-const MIB = 1024 * 1024;
 const STUB_ABOVE = 256 * 1024; // STUB_ABOVE_BYTES
-const OUTLINE_BYTES = MIB; // OUTLINE_MAX_BYTES
+const OUTLINE_BYTES = 1024 * 1024; // OUTLINE_MAX_BYTES
 const BEGINNING = 4 * 1024; // BEGINNING_BYTES
 
 export default {
@@ -20,7 +20,7 @@ export default {
     const rows = server.pending.rowsThere(file, path);
     const cursor = rows.find(recordId);
     const record = cursor && rows.rowAt(cursor)?.record;
-    if (!record) throw new Refusal('bad_id', 'This record is no longer there.');
+    if (!record) throw new Refusal('bad_id', files.badId(recordId));
     const value = valueAt(record, steps);
     const { bytes } = value;
     const facts = {
@@ -33,8 +33,7 @@ export default {
 
     if (full) {
       if (bytes > LIMITS.copy) {
-        const [size, limit] = [bytes, LIMITS.copy].map((count) => `${+(count / MIB).toFixed(1)} MiB`);
-        throw new Refusal('too_large', `This has ${size}. At most ${limit} can be copied.`);
+        throw new Refusal('too_large', files.tooLarge(bytes, LIMITS.copy));
       }
       return { ...facts, text: wholeText(value) };
     }
@@ -45,13 +44,26 @@ export default {
   },
 } satisfies Handlers;
 
+/**
+ * What Rust writes with a `\` in a text for a developer: also signs that nobody sees, that turn
+ * the direction of a text, or that change the letter before them.
+ */
+const ESCAPED = /["\\]|(?! )[\p{C}\p{Z}\p{Grapheme_Extend}]/gu;
+const SHORT: Record<string, string> = { '\0': '0', '\t': 't', '\n': 'n', '\r': 'r', '"': '"', '\\': '\\' };
+const quoted = (name: string): string =>
+  `"${name.replace(ESCAPED, (sign) => `\\${SHORT[sign] ?? `u{${sign.codePointAt(0)?.toString(16)}}`}`)}"`;
+
+/** As the core names a value: `0 → "user" → 3`. */
+const placeOf = ({ id }: DemoRecord, steps: ValuePath): string =>
+  [id, ...steps.map((step) => (typeof step === 'string' ? quoted(step) : step))].join(' → ');
+
 /** The value at a path in a record. */
 function valueAt(record: DemoRecord, steps: ValuePath): DemoRecord {
   let value = record;
   for (const step of steps) {
     const inside = value.inside();
     const index = inside && indexOfStep(inside, step);
-    if (!inside || index === null) throw new Refusal('bad_id', 'This value is no longer there.');
+    if (!inside || index === null) throw new Refusal('bad_id', files.badId(placeOf(record, steps)));
     value = inside.record(index);
   }
   return value;

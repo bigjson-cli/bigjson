@@ -502,7 +502,11 @@ it('every example is a condition', async () => {
   ]);
   // The demo knows no arithmetic: that cannot be asked there.
   const product = groups.pop()?.examples;
-  expect(product).toEqual(['end_ms - start_ms > 1000', '$key startswith "user_"']);
+  expect(product).toEqual([
+    'end_ms - start_ms > 1000',
+    'sum(items, price * qty) > 200',
+    '$key startswith "user_"',
+  ]);
   const examples = [...groups.flatMap((group) => group.examples), '$key startswith "user_"'];
   expect(examples.length).toBeGreaterThan(25);
   for (const example of examples) {

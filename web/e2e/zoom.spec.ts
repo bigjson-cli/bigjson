@@ -1,9 +1,11 @@
 // Zooming into a list of a document and back, and the actions of a row.
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
+import * as suggestions from '../src/texts/suggestions.ts';
 import { expect, openPage, record, rows, screen, test, wheel, zoomIntoOrders } from './page.ts';
 import { generate } from './program.ts';
 
@@ -74,9 +76,9 @@ test('row actions', async ({ page, run, browserName }) => {
     await expect(toast).toHaveCount(0);
   };
   const second = record(page, '2');
-  const actions = page.getByRole('group', { name: 'Actions for this line' });
+  const actions = page.getByRole('group', { name: records.lineActions });
   const menu = async (item: string) => {
-    await actions.getByRole('button', { name: 'More' }).click();
+    await actions.getByRole('button', { name: common.more }).click();
     await page.getByRole('menuitem', { name: item }).click();
   };
 
@@ -84,17 +86,17 @@ test('row actions', async ({ page, run, browserName }) => {
     await openPage(page, await run({ files: [path] }));
     await zoomIntoOrders(page);
   });
-  await test.step('Copy value', async () => {
+  await test.step(records.copyValue, async () => {
     await second.locator('[data-path=\'["customer","name"]\']').click();
     await actions.getByRole('button', { name: records.copyValue }).click();
     await copied(order.customer.name);
   });
-  await test.step('Copy path', async () => {
-    await menu('Copy path');
+  await test.step(records.copyPath, async () => {
+    await menu(records.copyPath);
     await copied('customer.name');
   });
-  await test.step('Copy record as JSON', async () => {
-    await menu('Copy record as JSON');
+  await test.step(records.copyRecord, async () => {
+    await menu(records.copyRecord);
     await copied(text);
   });
   await test.step('copy by keyboard: from the records to the actions of the current line', async () => {
@@ -109,7 +111,7 @@ test('row actions', async ({ page, run, browserName }) => {
     await expect(toast).toHaveText(statusBar.copied);
     if (copies) await expect.poll(async () => (await copies()).length).toBe(4);
   });
-  await test.step('Zoom in', async () => {
+  await test.step(suggestions.zoomIn, async () => {
     // At the right of its one line the list is out of sight, so the record is opened.
     await second.locator('.gut .fold').click();
     await rows(page)
@@ -117,7 +119,7 @@ test('row actions', async ({ page, run, browserName }) => {
       .first()
       .locator('.code > .k')
       .click();
-    await menu('Zoom in');
+    await menu(suggestions.zoomIn);
     await expect(page.locator('#crumbs button')).toHaveText([/orders\.json/, 'orders', 'record 2', 'lines']);
     await expect(record(page, '1')).toContainText('"sku"');
   });

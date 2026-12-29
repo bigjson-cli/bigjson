@@ -3,16 +3,25 @@
 // is read here as the crate reads it, and written anew for the browser: never handed on as it
 // is typed. What the crate refuses is refused.
 
+import type { Text } from '../../text.ts';
+import * as filters from '../../texts/filters.ts';
 import * as queries from '../../texts/queries.ts';
 import { utf8Length } from '../text.ts';
 
-const NOT_VALID = 'This regular expression is not valid';
-export const TOO_LARGE: string = queries.patternTooLarge;
-const LOOK_AROUND = 'Look-around such as (?=…) is not supported';
-const BACK_REFERENCE = 'Back-references such as \\1 are not supported';
+const NOT_VALID = filters.patternNotValid;
+export const TOO_LARGE = queries.patternTooLarge;
+const LOOK_AROUND = filters.lookAround;
+const BACK_REFERENCE = filters.backReferences;
 
 /** Why a pattern is none. */
-class PatternError extends Error {}
+class PatternError extends Error {
+  readonly text: Text;
+
+  constructor(text: Text) {
+    super(text);
+    this.text = text;
+  }
+}
 
 /**
  * Reads a pattern. Gives the message when it is none.
@@ -36,9 +45,9 @@ class PatternError extends Error {}
  * - A search can need more stack than the browser has: `/^(a|b)*$/` on 5 million characters.
  *   Then the record counts as failed; in the program it matches.
  */
-export function readPattern(source: string, flags: string): RegExp | string {
+export function readPattern(source: string, flags: string): RegExp | Text {
   const other = [...flags].find((flag) => !'imsx'.includes(flag));
-  if (other) return `The flag "${other}" is not supported. Use i, m, s or x`;
+  if (other) return filters.flagNotSupported(other);
   if (new Set(flags).size < flags.length) return NOT_VALID;
   try {
     const { text, ignoresCase, size } = new PatternReader(source, flags).read();
@@ -52,7 +61,7 @@ export function readPattern(source: string, flags: string): RegExp | string {
     }
     return pattern;
   } catch (error) {
-    if (error instanceof PatternError) return error.message;
+    if (error instanceof PatternError) return error.text;
     // What the reader below has written is well formed, so this is a limit of the browser.
     if (error instanceof SyntaxError || error instanceof RangeError) return TOO_LARGE;
     throw error;
@@ -149,7 +158,7 @@ const hasCase = (char: string): boolean => char.toLowerCase() !== char || char.t
 const SIZES = { byte: 32, cased: 168, range: 72, dot: 1_000, property: 2_000, assertion: 3, repeated: 40 };
 const PERL_SIZES: Record<string, number> = { d: 5_250, s: 680, w: 98_900, D: 5_250, S: 680, W: 49_700 };
 
-const DEFERRED: Record<string, string> = { u: NOT_VALID, R: NOT_VALID };
+const DEFERRED: Record<string, Text> = { u: NOT_VALID, R: NOT_VALID };
 /** Properties that the browser has and the program has not. */
 const UNKNOWN = /^(?:Changes_When_NFKC_Casefolded|CWKCF|Cs|Surrogate)$/i;
 
@@ -211,7 +220,7 @@ class PatternReader {
   #at = 0;
   #settings: Settings;
   /** What only this server refuses. The program looks for other errors first. */
-  #deferred: string | null = null;
+  #deferred: Text | null = null;
 
   constructor(source: string, flags: string) {
     this.#chars = Array.from(source);
@@ -231,7 +240,7 @@ class PatternReader {
     return { text: isLed ? `^[^]*?(?:${text})` : text, ignoresCase: this.#cases.has(true), size };
   }
 
-  #fail(message = NOT_VALID): never {
+  #fail(message: Text = NOT_VALID): never {
     throw new PatternError(message);
   }
 

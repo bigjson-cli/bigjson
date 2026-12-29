@@ -42,13 +42,58 @@ pub(super) enum Tree {
     Literal(Literal),
     Regex(Box<Pattern>),
     Meta(MetaField),
-    Path(Vec<FieldStep>),
+    Item(ItemField),
+    Path(Origin, Vec<FieldStep>),
     Call(Function, Vec<Tree>),
     /// Two or more operands of `+ -`, or of `* / %`, from left to right.
     Calculation(Box<Tree>, Vec<(Arithmetic, Tree)>),
     Negative(Box<Tree>),
     /// Parentheses.
     Group(Box<Tree>),
+}
+
+/// Where a path begins.
+#[derive(Clone, Debug)]
+pub(super) enum Origin {
+    /// At the record, or at the item of the innermost [`Function::goes_over_items`].
+    Item,
+    /// `$record`, where that is not the same. The parser gives [`Item`](Self::Item)
+    /// everywhere else.
+    Record,
+    /// One of the names that a query has around the condition, by its place among them.
+    Name(usize),
+    /// A call of `json`. The path has steps, otherwise it is only the call.
+    Json(Box<Tree>),
+}
+
+/// What is known of an item beside its value (Conditions reference, section 8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ItemField {
+    /// `$index`.
+    Index,
+    /// `$name`.
+    Name,
+}
+
+impl ItemField {
+    pub(super) const ALL: [Self; 2] = [Self::Index, Self::Name];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Index => "$index",
+            Self::Name => "$name",
+        }
+    }
+}
+
+/// The record in a path: the one name with a `$` that can have steps.
+pub(super) const RECORD: &str = "$record";
+
+/// All names with a `$`, in the order in which messages list them.
+pub(super) fn dollar_names() -> impl Iterator<Item = &'static str> {
+    let meta = MetaField::ALL.into_iter().map(MetaField::name);
+    let item = ItemField::ALL.into_iter().map(ItemField::name);
+    meta.chain([RECORD]).chain(item)
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +115,11 @@ pub(super) enum TextTest {
 }
 
 impl Tree {
+    /// Whether `exists` and `missing` take it. In parentheses it is none.
+    pub(super) fn is_path(&self) -> bool {
+        matches!(self, Self::Path(..) | Self::Call(Function::Json, _))
+    }
+
     /// Whether parentheses around this node keep its value. Otherwise they give
     /// true or false (Conditions reference, section 14.2).
     pub(super) fn is_value(&self) -> bool {
@@ -78,7 +128,8 @@ impl Tree {
             Self::Literal(_)
             | Self::Regex(_)
             | Self::Meta(_)
-            | Self::Path(_)
+            | Self::Item(_)
+            | Self::Path(..)
             | Self::Call(..)
             | Self::Calculation(..)
             | Self::Negative(_) => true,
@@ -144,11 +195,15 @@ pub(super) enum Function {
     Any,
     All,
     Count,
+    Sum,
+    Number,
+    Text,
+    Json,
 }
 
 impl Function {
     /// All functions, in the order of the Conditions reference, section 7.2.
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 13] = [
         Self::Exists,
         Self::Missing,
         Self::Len,
@@ -158,6 +213,10 @@ impl Function {
         Self::Any,
         Self::All,
         Self::Count,
+        Self::Sum,
+        Self::Number,
+        Self::Text,
+        Self::Json,
     ];
 
     pub(super) fn name(self) -> &'static str {
@@ -171,14 +230,25 @@ impl Function {
             Self::Any => "any",
             Self::All => "all",
             Self::Count => "count",
+            Self::Sum => "sum",
+            Self::Number => "number",
+            Self::Text => "text",
+            Self::Json => "json",
         }
     }
 
     pub(super) fn arguments(self) -> &'static [&'static str] {
         match self {
             Self::Exists | Self::Missing => &["path"],
-            Self::Len | Self::Type | Self::Lower | Self::Upper => &["value"],
+            Self::Len
+            | Self::Type
+            | Self::Lower
+            | Self::Upper
+            | Self::Number
+            | Self::Text
+            | Self::Json => &["value"],
             Self::Any | Self::All | Self::Count => &["array", "condition"],
+            Self::Sum => &["array", "value"],
         }
     }
 
@@ -192,9 +262,9 @@ impl Function {
         matches!(self, Self::Exists | Self::Missing)
     }
 
-    /// Whether its second argument is tested on each item of the first.
-    pub(super) fn tests_items(self) -> bool {
-        matches!(self, Self::Any | Self::All | Self::Count)
+    /// Whether its second argument is worked out for each item of the first.
+    pub(super) fn goes_over_items(self) -> bool {
+        matches!(self, Self::Any | Self::All | Self::Count | Self::Sum)
     }
 }
 

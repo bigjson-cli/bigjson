@@ -4,6 +4,7 @@
 import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as filters from '../src/texts/filters.ts';
 import * as layout from '../src/texts/layout.ts';
@@ -287,16 +288,16 @@ test('uses a suggestion and adds another', async ({ page, run }) => {
 test('filters by a value and shows it in context', async ({ page, run }) => {
   await openPage(page, await run({ files: [hundredThousand()] }));
   await record(page, '20').hover();
-  const group = page.getByRole('group', { name: 'Actions for this line' });
+  const group = page.getByRole('group', { name: records.lineActions });
   await record(page, '20').locator('.gut').click();
-  await group.getByRole('button', { name: 'Filter by this' }).click();
+  await group.getByRole('button', { name: records.filterByThis }).click();
   // Without a picked value the menu says so; a click on a value picks it.
   await page.keyboard.press('Escape');
   await record(page, '20')
     .locator('[data-path]', { hasText: /^"(info|warn|error|debug)"$/ })
     .first()
     .click();
-  await group.getByRole('button', { name: 'Filter by this' }).click();
+  await group.getByRole('button', { name: records.filterByThis }).click();
   const condition = page.getByRole('menuitem').first();
   const text = (await condition.textContent()) ?? '';
   expect(text).toContain('level');
@@ -308,7 +309,7 @@ test('filters by a value and shows it in context', async ({ page, run }) => {
   await expect(row).toBeVisible();
   const before = (await row.boundingBox())?.y ?? 0;
   await row.hover();
-  await group.getByRole('button', { name: 'More' }).click();
+  await group.getByRole('button', { name: common.more }).click();
   await page.getByRole('menuitem', { name: /Show in context/ }).click();
   await expect(count(page)).toBeHidden();
   await expect(query(page)).toHaveValue('');

@@ -9,6 +9,7 @@ import type { AnalyzeAnswer, HistoryEntry, Token, ViewCount } from './protocol/i
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
 import * as filterBar from './texts/filter_bar.ts';
+import * as filters from './texts/filters.ts';
 
 /** So long an unfinished condition is not yet called an error. */
 const PATIENCE = 800;
@@ -474,7 +475,7 @@ function mountCheatSheet(session: Session): void {
       ),
     );
     const sheet = h('div.cheat', {}, ...groups);
-    openPopover(anchor, sheet, { align: 'right', width: 680, label: filterBar.syntax });
+    openPopover(anchor, sheet, { align: 'right', width: 680, label: filterBar.syntax, cls: 'syntax' });
   }
   anchor.onclick = () => togglePopover(anchor, open);
 }
@@ -513,6 +514,8 @@ const CHEAT_SHEET: [Text, [string, Text][]][] = [
       ['user.plan == null', filterBar.presentButNull],
       ['latency_ms is string', filterBar.typeOfValue],
       ['type(tags) == "array"', filterBar.typeAsText],
+      ['number(amount) > 100', filters.textAsNumber],
+      ['json(payload).status == 500', filters.jsonInText],
     ],
   ],
   [
@@ -530,6 +533,7 @@ const CHEAT_SHEET: [Text, [string, Text][]][] = [
       ['count(items, qty > 1) >= 2', filterBar.howManyElements],
       ['tags contains "beta"', filterBar.holdsThisValue],
       ['len(tags) == 0', filterBar.valueLength],
+      ['any(items, owner == $record.user)', filters.wholeRecord],
     ],
   ],
   [
@@ -553,6 +557,7 @@ const CHEAT_SHEET: [Text, [string, Text][]][] = [
     filterBar.calculateAndNames,
     [
       ['end_ms - start_ms > 1000', filterBar.numbersWithMinus],
+      ['sum(items, price * qty) > 200', filters.addsUp],
       ['$key startswith "user_"', filterBar.nameInObject],
     ],
   ],

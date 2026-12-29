@@ -14,8 +14,10 @@ use super::hint::{
 };
 use super::lexer::{Lexeme, Lexical, Mistake, hyphened};
 use super::tree::{
-    Each, Expr, Function, Item, Link, LinkKind, Member, Node, Part, Step, StepKind, Test, Tree,
+    Condition, Does, Each, Expr, Function, Item, Keep, Link, LinkKind, Member, Node, Part, Step,
+    Test, Tree,
 };
+use crate::cond::inside::{self, Looks};
 use crate::cond::{Arithmetic, Kind};
 use crate::limits::QUERY_MAX_DEPTH;
 
@@ -38,6 +40,7 @@ pub(super) fn parse(text: &str, tokens: &[Lexeme]) -> Result<Tree, Mistake> {
         outsides: Vec::new(),
         argument: (0, 0),
         member: None,
+        conditions: 0,
     };
     parser.query().map_err(|mistake| *mistake)
 }
@@ -89,6 +92,8 @@ struct Parser<'a> {
     argument: (usize, usize),
     /// The member that was read last, for the hint about names with a hyphen.
     member: Option<LastMember>,
+    /// How many conditions were read.
+    conditions: usize,
 }
 
 /// `r.headers.user`, in bytes.
@@ -247,10 +252,21 @@ impl<'a> Parser<'a> {
         }
         self.at = 1;
         let mut steps = Vec::new();
+        // Whether the next step still gets the record.
+        let mut is_record = true;
         while let Some(token) = self.token() {
             if self.take(".") {
                 match self.word_at(self.at) {
-                    Some(name) => steps.push(self.step(name)?),
+                    Some(name) => {
+                        let looks = if is_record {
+                            Looks::Record
+                        } else {
+                            Looks::Value
+                        };
+                        let step = self.step(name, looks)?;
+                        is_record &= matches!(step.does, Does::Filter(_));
+                        steps.push(step);
+                    }
                     None => return self.fail(queries::EXPECTED_STEP.clone()),
                 }
             } else if steps.is_empty() {
@@ -266,15 +282,16 @@ impl<'a> Parser<'a> {
         Ok(Tree { steps })
     }
 
-    fn step(&mut self, name: &str) -> Parsed<Step> {
+    /// `looks` is what a condition looks at here.
+    fn step(&mut self, name: &str, looks: Looks) -> Parsed<Step> {
         let method = METHODS.iter().find(|method| method.name == name);
-        let kind = match method.map(|method| method.what) {
-            Some(MethodKind::Each(Each::Filter)) => Some(StepKind::Filter),
-            Some(MethodKind::Each(Each::Map)) => Some(StepKind::Map),
-            Some(MethodKind::Each(Each::FlatMap)) => Some(StepKind::FlatMap),
-            _ => None,
-        };
-        let (Some(method), Some(kind)) = (method, kind) else {
+        let method = method.filter(|method| {
+            matches!(
+                method.what,
+                MethodKind::Each(_) | MethodKind::Keep(Keep::Filter)
+            )
+        });
+        let Some(method) = method else {
             return self.fail(queries::no_step(name));
         };
         let (start, end) = self.place(self.at, self.at);
@@ -283,13 +300,42 @@ impl<'a> Parser<'a> {
             return self.misfit(queries::missing("("));
         }
         self.enter()?;
-        let (function, _) = self.function_and_more(method, Takes::One, (start, end))?;
-        Ok(Step {
-            kind,
-            function,
-            start,
-            end,
-        })
+        let does = match method.what {
+            MethodKind::Each(each) => {
+                let (function, _) = self.function_and_more(method, Takes::One, (start, end))?;
+                match each {
+                    Each::Map => Does::Map(function),
+                    Each::FlatMap => Does::FlatMap(function),
+                }
+            }
+            _ => Does::Filter(self.condition(looks)?),
+        };
+        Ok(Step { does, start, end })
+    }
+
+    /// The condition behind a `(`, and the `)`.
+    fn condition(&mut self, looks: Looks) -> Parsed<Box<Condition>> {
+        let Some(Lexeme {
+            kind: Lexical::Condition(cut),
+            ..
+        }) = self.token()
+        else {
+            unreachable!("the lexer puts one behind each such bracket");
+        };
+        // The innermost one first. One that is hidden counts no more.
+        let names: Vec<_> = self.names.iter().rev().copied().collect();
+        let inner = inside::read(self.text, &cut.piece, &names, looks);
+        let inner = inner.map_err(|fault| Box::new(fault.into()))?;
+        self.at += 1;
+        self.leave(")")?;
+        self.conditions += 1;
+        Ok(Box::new(Condition {
+            inner,
+            patterns: cut.patterns.clone(),
+            index: self.conditions - 1,
+            names: names.len(),
+            is_of_record: looks == Looks::Record,
+        }))
     }
 
     /// The arguments of a method whose first one is a function, and the `)`.
@@ -737,6 +783,10 @@ impl Parser<'_> {
                 let (function, _) = self.function_and_more(method, Takes::Item, place)?;
                 Ok(LinkKind::Each(each, function))
             }
+            MethodKind::Keep(keep) => {
+                let condition = self.condition(Looks::Item)?;
+                Ok(LinkKind::Keep(keep, condition))
+            }
             MethodKind::Reduce => {
                 let (function, mut more) = self.function_and_more(method, Takes::Result, place)?;
                 Ok(LinkKind::Reduce(function, more.pop()))
@@ -782,10 +832,10 @@ impl<'a> Parser<'a> {
         if let Some(&end) = self.functions.get(&start) {
             // For `()` it is the `)`.
             let place = self.place(start + 1, (end - 1).max(start + 1));
-            return self.fail_at(queries::FUNCTION_ONLY_IN_METHODS.clone(), place);
+            return self.fail_at(queries::FUNCTION_ONLY_IN_SHAPING.clone(), place);
         }
         if self.word_at(start).is_some() && self.symbol_at(start + 1) == Some("=>") {
-            return self.fail(queries::FUNCTION_ONLY_IN_METHODS.clone());
+            return self.fail(queries::FUNCTION_ONLY_IN_SHAPING.clone());
         }
         Ok(())
     }
@@ -1059,13 +1109,16 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    use bigjson_text::filters;
     use proptest::prelude::*;
 
     use super::super::lexer::{SYMBOLS, tokens};
     use super::*;
+    use crate::cancel::Cancel;
     use crate::cond::{MetaField, Number, Pattern, STACK_BYTES};
     use crate::limits::{QUERY_MAX_BYTES, QUERY_PATTERNS_MAX};
-    use crate::query::{QueryError, compile, is_all, line_and_column};
+    use crate::pass::Candidate;
+    use crate::query::{QueryError, Ran, compile, is_all, line_and_column};
 
     /// How long a test waits before it fails.
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -1109,11 +1162,17 @@ mod tests {
             outsides: vec![0],
             argument: (0, 0),
             member: None,
+            conditions: 0,
         };
         let value = parser.value();
         let value = value.unwrap_or_else(|mistake| panic!("{text}: {mistake:?}"));
         assert!(parser.is(")"), "{text}: something is left");
         value
+    }
+
+    /// The body of the function of a step.
+    fn body(tree: &Tree, step: usize) -> &Node {
+        &tree.steps[step].function().expect("a function").body
     }
 
     const OUTSIDE: [&str; 9] = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
@@ -1123,8 +1182,10 @@ mod tests {
     /// Writes a tree as the text of a query: with the parentheses that it needs, or with
     /// some around every operator. Two trees with the same text of the second kind are the
     /// same but for their places.
-    struct Writer {
+    struct Writer<'t> {
         names: Vec<String>,
+        /// The texts of the conditions, by their places among them. A tree does not have them.
+        conditions: &'t [String],
         all: bool,
     }
 
@@ -1167,10 +1228,11 @@ mod tests {
         )
     }
 
-    impl Writer {
-        fn new(all: bool) -> Self {
+    impl<'t> Writer<'t> {
+        fn new(conditions: &'t [String], all: bool) -> Self {
             Self {
                 names: Vec::new(),
+                conditions,
                 all,
             }
         }
@@ -1178,14 +1240,26 @@ mod tests {
         fn tree(&mut self, tree: &Tree) -> String {
             let mut text = "$".to_owned();
             for step in &tree.steps {
-                let name = match step.kind {
-                    StepKind::Filter => "filter",
-                    StepKind::Map => "map",
-                    StepKind::FlatMap => "flatMap",
+                let (name, inside) = match &step.does {
+                    Does::Filter(condition) => ("filter", self.condition(condition)),
+                    Does::Map(function) => ("map", self.function(function)),
+                    Does::FlatMap(function) => ("flatMap", self.function(function)),
                 };
-                text += &format!(".{name}({})", self.function(&step.function));
+                text += &format!(".{name}({inside})");
             }
             text
+        }
+
+        /// With what it reads, when that is to be compared.
+        fn condition(&self, condition: &Condition) -> String {
+            let text = &self.conditions[condition.index];
+            if !self.all {
+                return text.clone();
+            }
+            let names: Vec<_> = condition.reads_of_names().collect();
+            let (inner, is_of_record) = (&condition.inner, condition.is_of_record);
+            let (record, value) = (inner.record_paths(), inner.value_paths());
+            format!("{text} of {is_of_record} {names:?} {record:?} {value:?}")
         }
 
         fn function(&mut self, function: &Function) -> String {
@@ -1356,6 +1430,11 @@ mod tests {
                         name_of(&|kind| matches!(kind, MethodKind::Each(kind) if kind == *each));
                     format!(".{name}({})", self.function(function))
                 }
+                LinkKind::Keep(keep, condition) => {
+                    let name =
+                        name_of(&|kind| matches!(kind, MethodKind::Keep(kind) if kind == *keep));
+                    format!(".{name}({})", self.condition(condition))
+                }
                 LinkKind::Reduce(function, start) => {
                     let start = start.as_ref().map(|start| self.node(start, 0));
                     let start = start.map_or_else(String::new, |start| format!(", {start}"));
@@ -1369,11 +1448,15 @@ mod tests {
 
     /// Choices for a random tree. When there are no more, the first one is always taken, and
     /// that one ends the tree.
-    struct Dice(std::vec::IntoIter<u8>);
+    struct Dice {
+        choices: std::vec::IntoIter<u8>,
+        /// The texts of the conditions so far.
+        conditions: Vec<String>,
+    }
 
     impl Dice {
         fn below(&mut self, count: usize) -> usize {
-            usize::from(self.0.next().unwrap_or(0)) % count
+            usize::from(self.choices.next().unwrap_or(0)) % count
         }
 
         fn of<T: Copy>(&mut self, all: &[T]) -> T {
@@ -1386,14 +1469,49 @@ mod tests {
         }
 
         fn tree(&mut self) -> Tree {
-            let kinds = [StepKind::Map, StepKind::Filter, StepKind::FlatMap];
-            let steps = self.many(1, |dice| Step {
-                kind: dice.of(&kinds),
-                function: dice.function(1, 0, 4),
-                start: 0,
-                end: 0,
+            let mut looks = Looks::Record;
+            let steps = self.many(1, |dice| {
+                let does = match dice.below(3) {
+                    0 => Does::Map(dice.function(1, 0, 4)),
+                    1 => Does::Filter(Box::new(dice.condition(0, looks))),
+                    _ => Does::FlatMap(dice.function(1, 0, 4)),
+                };
+                if !matches!(does, Does::Filter(_)) {
+                    looks = Looks::Value;
+                }
+                Step {
+                    does,
+                    start: 0,
+                    end: 0,
+                }
             });
             Tree { steps }
+        }
+
+        /// One that sees so many names.
+        fn condition(&mut self, names: usize, looks: Looks) -> Condition {
+            let text = self.of(&[
+                "a",
+                "n0.a == n1",
+                " any(n1[0], . > n0 and n2.b[*] == 1) ",
+                "\")\" or not ((.n0) == 1)",
+                "$record.n0 == n3.\"é\" and $line == 1",
+                "n0",
+            ]);
+            // The names that the writer gives, the innermost first.
+            let around: Vec<_> = (0..names).rev().map(|at| format!("n{at}")).collect();
+            let around: Vec<_> = around.iter().map(String::as_str).collect();
+            let whole = format!("({text})");
+            let piece = inside::cut(&whole, 1, &mut Pattern::new);
+            let inner = inside::read(&whole, &piece, &around, looks);
+            self.conditions.push(text.to_owned());
+            Condition {
+                inner: inner.unwrap_or_else(|fault| panic!("{text}: {fault:?}")),
+                patterns: Vec::new(),
+                index: self.conditions.len() - 1,
+                names,
+                is_of_record: looks == Looks::Record,
+            }
         }
 
         fn function(&mut self, own: usize, names: usize, depth: usize) -> Function {
@@ -1533,11 +1651,16 @@ mod tests {
             match self.below(3) {
                 0 => LinkKind::Member(self.of(member_names).to_owned()),
                 1 => {
+                    let conditions = self.conditions.len();
                     let node = self.node(names, depth);
                     match node.expr {
                         // These two are members.
                         Expr::Text(name) => LinkKind::Member(name),
-                        Expr::Template(_) => LinkKind::Member("a".to_owned()),
+                        Expr::Template(_) => {
+                            // Its conditions go with it.
+                            self.conditions.truncate(conditions);
+                            LinkKind::Member("a".to_owned())
+                        }
                         _ => LinkKind::At(node),
                     }
                 }
@@ -1547,6 +1670,9 @@ mod tests {
                         MethodKind::Each(each) => {
                             let own = 1 + self.below(2);
                             LinkKind::Each(each, self.function(own, names, depth))
+                        }
+                        MethodKind::Keep(keep) => {
+                            LinkKind::Keep(keep, Box::new(self.condition(names, Looks::Item)))
                         }
                         MethodKind::Reduce => {
                             let own = 2 + self.below(2);
@@ -1573,11 +1699,16 @@ mod tests {
     }
 
     fn check_a_random_tree(choices: Vec<u8>) -> Result<(), TestCaseError> {
-        let made = Dice(choices.into_iter()).tree();
-        let text = Writer::new(false).tree(&made);
+        let mut dice = Dice {
+            choices: choices.into_iter(),
+            conditions: Vec::new(),
+        };
+        let made = dice.tree();
+        let conditions = dice.conditions;
+        let text = Writer::new(&conditions, false).tree(&made);
         let read = parse(&text, &tokens(&text));
         let read = read.map_err(|mistake| TestCaseError::fail(format!("{text}: {mistake:?}")))?;
-        let [made, read] = [made, read].map(|tree| Writer::new(true).tree(&tree));
+        let [made, read] = [made, read].map(|tree| Writer::new(&conditions, true).tree(&tree));
         prop_assert_eq!(made, read, "{}", text);
         Ok(())
     }
@@ -1622,6 +1753,7 @@ mod tests {
             let value = value(text);
             let mut writer = Writer {
                 names: OUTSIDE.map(str::to_owned).to_vec(),
+                conditions: &[],
                 all: true,
             };
             assert_eq!(writer.node(&value, 0), expected, "{text}");
@@ -1635,7 +1767,7 @@ mod tests {
         let step = &tree.steps[0];
         let source = |start: usize, end: usize| &text[start..end];
         assert_eq!(source(step.start, step.end), "map");
-        let body = &step.function.body;
+        let body = body(&tree, 0);
         assert_eq!(source(body.start, body.end), "[(r.a) + 1 , -r?.b [0] ]");
         fn walk(node: &Node, places: &mut Vec<(usize, usize)>) {
             places.push((node.start, node.end));
@@ -1690,8 +1822,8 @@ mod tests {
             ("$.map(a => a).map(b => ({b}))", &[0, 0]),
         ] {
             let mut found = Vec::new();
-            for step in &tree(text).steps {
-                names(&step.function.body, &mut found);
+            for function in tree(text).steps.iter().filter_map(Step::function) {
+                names(&function.body, &mut found);
             }
             assert_eq!(found, expected, "{text}");
         }
@@ -1744,11 +1876,12 @@ mod tests {
     fn every_method_and_function_is_read() {
         /// The name of what stands in the tree, as `Debug` writes it.
         fn found(tree: &Tree) -> String {
-            match &tree.steps[0].function.body.expr {
+            match &body(tree, 0).expr {
                 Expr::Call(call, _) => format!("{call:?}"),
                 Expr::Chain(_, links) => match &links[0].kind {
                     LinkKind::Method(method, _) => format!("{method:?}"),
                     LinkKind::Each(each, _) => format!("{each:?}"),
+                    LinkKind::Keep(keep, _) => format!("{keep:?}"),
                     LinkKind::Reduce(..) => "Reduce".to_owned(),
                     _ => panic!("no method"),
                 },
@@ -1765,7 +1898,8 @@ mod tests {
             };
             for count in least..=most.min(5) {
                 let tree = tree(&text(count));
-                assert_eq!(Writer::new(false).tree(&tree), text(count));
+                let conditions = [first.to_owned()];
+                assert_eq!(Writer::new(&conditions, false).tree(&tree), text(count));
                 let known = found(&tree);
                 assert!(
                     known.eq_ignore_ascii_case(&name.replace('.', "")),
@@ -1790,6 +1924,8 @@ mod tests {
         for method in &METHODS {
             let first = match method.what {
                 MethodKind::Each(_) => "n1 => n1",
+                // What does not fit there is a mistake of the condition.
+                MethodKind::Keep(_) => continue,
                 MethodKind::Reduce => "(n1, n2) => n1",
                 MethodKind::Plain(_) => "n0",
             };
@@ -1800,9 +1936,21 @@ mod tests {
                 check(function, "", "n0");
             }
         }
+        for (name, keep) in [
+            ("filter", Keep::Filter),
+            ("some", Keep::Some),
+            ("every", Keep::Every),
+            ("find", Keep::Find),
+        ] {
+            let text = format!("$.map(n0 => n0.{name}(a == \")\"))");
+            let tree = tree(&text);
+            assert_eq!(found(&tree), format!("{keep:?}"));
+            let conditions = ["a == \")\"".to_owned()];
+            assert_eq!(Writer::new(&conditions, false).tree(&tree), text);
+        }
         for kind in kinds() {
             let text = format!("$.map(n0 => is(n0, \"{kind}\"))");
-            assert_eq!(Writer::new(false).tree(&tree(&text)), text);
+            assert_eq!(Writer::new(&[], false).tree(&tree(&text)), text);
         }
     }
 
@@ -1846,6 +1994,7 @@ mod tests {
                 ("`${", "r", "}`", 1..3),
                 ("r.map(x => ", "r", ")", 5..6),
                 // Added.
+                ("r.some(true).map(x => ", "r", ")", 6..7),
                 ("- ", "r", "", 0..1),
                 ("r ? r : ", "r", "", 2..3),
                 ("r ? ", "r", " : r", 2..3),
@@ -1885,6 +2034,42 @@ mod tests {
         });
     }
 
+    /// A condition has levels of its own, and all of its call is one level of the query.
+    #[test]
+    fn a_deep_condition_in_a_deep_query_fits_the_stack() {
+        with_a_stack(|| {
+            // The step is the first level, and the call of the method the last one.
+            let (open, close) = ("(".repeat(198), ")".repeat(198));
+            let query = |condition: &str| format!("$.map(r => {open}[r].some({condition}){close})");
+            for (open, inside, close) in [
+                ("(", "a", ")"),
+                ("not ", "a", ""),
+                ("any(., ", "a", ")"),
+                ("json(", "a", ")"),
+                ("- ", "a", ""),
+            ] {
+                let deep = |levels: usize| {
+                    let (open, close) = (open.repeat(levels), close.repeat(levels));
+                    query(&format!("{open}{inside}{close}"))
+                };
+                let read = compile(&deep(200)).unwrap_or_else(|error| panic!("{open}: {error:?}"));
+                let text = format!("{}1{}", "[".repeat(300), "]".repeat(300));
+                let record = Candidate {
+                    text: Some(text.as_bytes()),
+                    bytes: text.len() as u64,
+                    number: None,
+                    key: None,
+                };
+                let ran = read.run(&record, &mut |_| Ok(()), &Cancel::new());
+                assert!(matches!(ran, Ok(Ran::Done)), "{open}");
+                let (message, place) = error(&deep(201));
+                assert_eq!(message, filters::NESTED_TOO_DEEPLY.to_string(), "{open}");
+                let start = query("").len() - "))".len() - 198 + 200 * open.len();
+                assert_eq!(place.map(|place| place.0), Some(start), "{open}");
+            }
+        });
+    }
+
     #[test]
     fn a_long_chain_is_flat() {
         const LONGEST: usize = 256 * 1024;
@@ -1904,6 +2089,9 @@ mod tests {
             ("$.map(r=>({a:r", ",a:r", "}))"),
             ("$.flatMap(r=>[{a:r}", ",{a:r}", "])"),
             ("$.flatMap(r=>[{a:r}]", ".slice()", ")"),
+            ("$", ".filter(a)", ""),
+            ("$.map(r=>r", ".filter(a)", ")"),
+            ("$.map(r=>r.some(a", " and a", "))"),
         ] {
             let count = (LONGEST - before.len() - after.len()) / link.len();
             let text = format!("{before}{}{after}", link.repeat(count));
@@ -1939,9 +2127,10 @@ mod tests {
 
     // ---------------------------------------------------------- random text
 
-    const QUERIES: [&str; 6] = [
+    const QUERIES: [&str; 7] = [
         "$.map(r => r.id)",
-        "$.filter(r => r.a == \"é😀\" && /a+/i.test(r.b)).map(r => ({...r, a: 1.5}))",
+        "$.filter(a == \"é😀\" and b matches /a+/i).map(r => ({...r, a: 1.5}))",
+        "$.map(r => r.l.filter(any(., $index > r.n) or \"(\") ?.some( user.id == \")\" ))",
         "$.flatMap(r => r.items.map((i, n) => ({id: r.id, sku: i.sku, sum: i.qty * -n})))",
         "$.map(r => r.l.reduce((a, x) => a + x, 0) ?? `a${r.b ? \"}\" : 'c'}\\n`)",
         "$.map(r => [Math.max(1, 2, r.l[0]), is(r.a, \"string\"), $line, r?.[\"a\"]?.[0]])",
@@ -1991,7 +2180,13 @@ mod tests {
         }
     }
 
-    const WORDS: [&str; 22] = [
+    const WORDS: [&str; 28] = [
+        ".filter(",
+        ".some(",
+        "a ==",
+        "any(l,",
+        "$index",
+        "and",
         "$",
         "$.map(r =>",
         "r",
@@ -2025,7 +2220,7 @@ mod tests {
         let steps = queries::EXPECTED_STEP.as_str();
         let no_function = queries::EXPECTED_FUNCTION.as_str();
         let plain_names = queries::PLAIN_NAMES.as_str();
-        let only = queries::FUNCTION_ONLY_IN_METHODS.as_str();
+        let only = queries::FUNCTION_ONLY_IN_SHAPING.as_str();
         let set = queries::NOTHING_IS_SET.as_str();
         let kind_of = queries::USE_IS_NOT_TYPEOF.as_str();
         let pattern = queries::PATTERN_ONLY_IN_TEST.as_str();
