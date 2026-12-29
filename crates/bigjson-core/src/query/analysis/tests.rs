@@ -126,7 +126,9 @@ fn the_work_grows_with_the_text() {
             ),
             (
                 "a condition behind many copies of the record",
-                many("$.map(r=>({", "a:r,b:r,", 20_000, "})).filter("),
+                (0..20_000).fold("$.map(r=>({".to_owned(), |text, at| {
+                    text + &format!("a{at}:r,")
+                }) + "})).filter(",
             ),
             (
                 "a condition in many functions",
