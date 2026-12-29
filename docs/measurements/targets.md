@@ -18,7 +18,7 @@
 | Indexing JSONL of 10.000 GB, out of memory | at least 1 GB/s | 1.71 GB/s | 1.85 GB/s | 1.56 GB/s | 3 | yes |
 | Indexing JSONL of 10.000 GB, in memory | at least 1 GB/s | 14.9 GB/s | 16.3 GB/s | 12.7 GB/s | 3 | yes |
 | Indexing a document of 3.000 GB, in memory | at least 0.5 GB/s | 0.903 GB/s | 1.02 GB/s | 0.842 GB/s | 3 | yes |
-| Indexing a document of 3.000 GB, in memory, its list opened at once, until that is ready | at least 0.5 GB/s | 0.889 GB/s | 0.955 GB/s | 0.862 GB/s | 3 | yes |
+| Indexing a document of 3.000 GB, in memory, its list opened at once, until that is ready |  | 0.889 GB/s | 0.955 GB/s | 0.862 GB/s | 3 |  |
 | A filter on two fields, for each thread of the pass | at least 300 MB/s | 449 MB/s | 452 MB/s | 445 MB/s | 3 | yes |
 | Peak memory during that filter on two fields, file of 10.000 GB | under 300 MB | 31.5 MB | 26.2 MB | 36.4 MB | 3 | yes |
 | A filter on all 16 fields, for each thread of the pass |  | 149 MB/s | 154 MB/s | 140 MB/s | 3 |  |
@@ -67,3 +67,4 @@ Made by `cargo xtask measure --size 10GB --runs 3`. A target is met when every r
 - A filter pass has 3 threads here, all cores but one. Each run has a constant of its own, so none is answered from memory. Every record was tested.
 - Peak memory is `VmHWM`, set back before each run. It holds the parts of the program file that are in use, not the files that it reads.
 - The shipped Linux program has the allocator mimalloc; the normal build has that of the system, here the C library.
+- The row "its list opened at once" was held against the goal for a document when this table was made. That goal is for one core, and two threads read there, so its goal was taken out on 2026-12-29; the numbers are as they were taken.

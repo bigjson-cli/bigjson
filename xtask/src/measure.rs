@@ -715,7 +715,7 @@ impl Bench {
                 runs.push(mb(bytes) / 1e3 / took.as_secs_f64());
             }
             let what = format!("Indexing a document of {}, in memory{way}", gb(bytes));
-            rows.push(index_row(what, runs, 0.5));
+            rows.push(document_row(what, runs, with_list));
         }
         Ok(rows)
     }
@@ -1115,6 +1115,14 @@ fn window_row(what: impl Into<String>, runs: Vec<f64>, (goal, most): (&str, f64)
     row(what, "ms", runs, goal, |run| run < most)
 }
 
+/// The goal of the spec is for one core. With the list opened there are two threads.
+fn document_row(what: String, runs: Vec<f64>, with_list: bool) -> Row {
+    if with_list {
+        return plain(what, "GB/s", runs);
+    }
+    index_row(what, runs, 0.5)
+}
+
 /// `least` in GB/s: the spec asks less of a single document, which one core reads.
 fn index_row(what: String, runs: Vec<f64>, least: f64) -> Row {
     let goal = format!("at least {least} GB/s");
@@ -1239,9 +1247,13 @@ mod tests {
     /// Design spec, section 18, "Targets".
     #[test]
     fn a_document_and_a_text_search_have_goals_of_their_own() {
-        let of = |least| index_row(String::new(), vec![0.7], least);
-        assert_eq!((of(1.0).met, of(0.5).met), (Some(false), Some(true)));
-        assert_eq!(of(0.5).goal, "at least 0.5 GB/s");
+        let lines = index_row(String::new(), vec![0.7], 1.0);
+        assert_eq!(lines.met, Some(false));
+        let of = |with_list| document_row(String::new(), vec![0.7], with_list);
+        assert_eq!(of(false).goal, "at least 0.5 GB/s");
+        assert_eq!(of(false).met, Some(true));
+        // Two threads are no measure of one core.
+        assert_eq!((of(true).goal.as_str(), of(true).met), ("", None));
         let goals = |field: &Field| -> Vec<f64> {
             let answered = field.answered.iter();
             answered.map(|&(_, _, most)| most).collect()
