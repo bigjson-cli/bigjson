@@ -37,6 +37,8 @@ use crate::protocol::{
 use crate::server::work::Work;
 
 pub(crate) mod follow;
+#[cfg(test)]
+mod over_save_tests;
 
 /// The least time between two looks at a pass that has news: short at first,
 /// because the first screen may wait for it and a small file is done at once,

@@ -169,10 +169,22 @@ impl Hub {
     }
 
     /// The same after a save: the bytes of the old state are still there, so its exports go
-    /// on to their end.
+    /// on to their end, with their passes and the index that they wait for. The views end, as
+    /// after a reload. [`Files::let_go_of_saved`](super::Files::let_go_of_saved) follows
+    /// without the lock.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`.
     #[allow(dead_code, reason = "package g1 calls it")]
     pub fn replace_saved(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
-        self.replace_file(new)
+        let old = self.files.iter_mut().find(|file| file.id == new.id);
+        let old = old.ok_or_else(|| not_open("file"))?;
+        let old = std::mem::replace(old, new);
+        // Nothing new is opened on it. The work on its containers ends with the last one who
+        // holds them.
+        old.is_closed.store(true, Ordering::Release);
+        Ok(self.end_views(old))
     }
 
     fn end_file(&mut self, file: Arc<File>, is_read_again: bool) -> Gone {

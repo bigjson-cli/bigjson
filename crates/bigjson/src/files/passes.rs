@@ -324,6 +324,18 @@ impl Files {
     pub(crate) fn moment(&self, file: &File, track: &Arc<Track>) -> Moment {
         self.moment_at(track, &self.state_of(file))
     }
+
+    /// For what was taken out by [`Hub::replace_saved`](super::Hub::replace_saved), in the
+    /// place of [`let_go_of_file`](Self::let_go_of_file): whoever still reads the old state,
+    /// as an export does, keeps its passes.
+    #[allow(dead_code, reason = "package g1 calls it")]
+    pub(crate) fn let_go_of_saved(&self, gone: super::hub::Gone) {
+        let file = Arc::clone(&gone.file);
+        file.end_indexes();
+        drop(gone);
+        // They describe the old bytes.
+        file.drop_ended_indexes();
+    }
 }
 
 /// All cores but [`PASS_SPARE_CORES`], and at least one.
