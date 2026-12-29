@@ -613,7 +613,10 @@ use crate::source::ReadAt;
 
 #[path = "../../../tests/pass_support/changes.rs"]
 #[allow(dead_code, reason = "the tests of the pass use the rest")]
-#[allow(clippy::duplicate_mod, reason = "that of the pass is private to its tests")]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "that of the pass is private to its tests"
+)]
 mod changes;
 
 /// What is asked of the changes.
