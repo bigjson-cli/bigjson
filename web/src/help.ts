@@ -11,7 +11,7 @@ import * as pending from './texts/pending.ts';
 
 type Group = [Text, [Text, Text][]];
 
-const shortcuts = (isReadOnly: boolean): Group[] => [
+const shortcuts = (canEdit: boolean): Group[] => [
   [
     helpDialog.groupFilter,
     [
@@ -47,7 +47,7 @@ const shortcuts = (isReadOnly: boolean): Group[] => [
       [isMac ? helpDialog.optionClick : helpDialog.altClick, helpDialog.unfoldRecord],
     ],
   ],
-  ...(isReadOnly ? [] : [editing()]),
+  ...(canEdit ? [editing()] : []),
   [
     helpDialog.groupGeneral,
     [
@@ -65,7 +65,7 @@ const shortcuts = (isReadOnly: boolean): Group[] => [
   ],
 ];
 
-/** With `--read-only` there is none of them. */
+/** Only where the page offers editing. */
 const editing = (): Group => [
   helpDialog.edit,
   [
@@ -82,14 +82,14 @@ const editing = (): Group => [
   ],
 ];
 
-function openHelp(isReadOnly: boolean): void {
+function openHelp(canEdit: boolean): void {
   openDialog({
     title: helpDialog.title,
     cls: 'wide',
     body: h(
       'div.shortcuts',
       {},
-      ...shortcuts(isReadOnly).map(([title, keys]) =>
+      ...shortcuts(canEdit).map(([title, keys]) =>
         h(
           'section',
           {},
@@ -120,7 +120,7 @@ export interface HelpActions {
   openIndexes(): void;
   nextStage(): void;
   focusStages(): void;
-  /** `⌘S` / `Ctrl S`, also while typing and without a file. Never with `--read-only`. */
+  /** `⌘S` / `Ctrl S`, also while typing and without a file. Never where the page offers no editing. */
   save(): void;
   /** `Enter` on the current line stays with the data view, which finds it in the session. */
   editing: Editing;
@@ -133,7 +133,7 @@ function focusFilter(): void {
 }
 
 export function mountHelp(session: Session, actions: Actions & HelpActions, signal: AbortSignal): void {
-  const showHelp = () => openHelp(session.readOnly);
+  const showHelp = () => openHelp(session.canEdit);
   $('show-help').onclick = showHelp;
 
   /** The same for a key with `⌘` or `Ctrl`. */
@@ -143,9 +143,11 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     const key = event.key.toLowerCase();
     if (key === 'o') return actions.openFiles;
     // Otherwise the browser saves the page, also when nothing can be saved here.
-    if (key === 's' && !shiftKey) return session.readOnly ? () => {} : actions.save;
+    if (key === 's' && !shiftKey) return session.canEdit ? actions.save : () => {};
     // An input has an undo of its own.
-    if (isTyping(event.target) || session.readOnly || !session.active) return null;
+    if (isTyping(event.target) || !session.active) return null;
+    // Without editing they do nothing: the browser would take back what was typed into a field before.
+    if (!session.canEdit) return key === 'z' || (key === 'y' && !shiftKey) ? () => {} : null;
     if (key === 'z') return () => void (shiftKey ? session.changes.redo() : session.changes.undo());
     return key === 'y' && !shiftKey ? () => void session.changes.redo() : null;
   }
