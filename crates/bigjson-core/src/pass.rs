@@ -548,13 +548,16 @@ impl Filtered {
     pub fn count(&self) -> Count {
         let asked = guarded(|| {
             let extent = self.container.extent().span;
-            let (new, deleted) = (self.laid.inserted().len() as u64, self.laid.deleted());
+            let new = self.laid.inserted(&Cancel::new());
+            // The pass tells why it cannot read them.
+            let new = new.ok().map(|new| new.len() as u64);
+            let deleted = self.laid.deleted();
             (extent, self.container.progress(), new, deleted)
         });
         self.with(|pass| {
             let (extent, progress, inserted, deleted) = asked.unwrap_or_else(|| {
                 pass.fault();
-                (Span::new(0, 0), Progress::default(), 0, 0)
+                (Span::new(0, 0), Progress::default(), None, 0)
             });
             pass.refresh(&*self.container);
             let tally = pass.tally;
@@ -562,6 +565,7 @@ impl Filtered {
             let new = pass.new_records().map(|new| &**new);
             let of_new = |number: fn(&New) -> u64| new.map_or(0, number);
             let checked = tally.checked + of_new(New::count);
+            let inserted = inserted.unwrap_or_else(|| of_new(New::count));
             let total = if progress.done {
                 Some(progress.records.saturating_sub(deleted) + inserted)
             } else {

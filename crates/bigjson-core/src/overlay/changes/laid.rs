@@ -785,15 +785,12 @@ impl Laid for Over {
         }))
     }
 
-    fn inserted(&self) -> &[Inserted] {
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
         if let Some(inserted) = self.inserted.get() {
-            return inserted;
+            return Ok(inserted);
         }
-        // Whoever goes on to ask for the records gets the same error.
-        let Ok((is_gone, state, _)) = self.seen(&Cancel::new()) else {
-            return &[];
-        };
-        self.inserted.get_or_init(|| {
+        let (is_gone, state, _) = self.seen(cancel)?;
+        Ok(self.inserted.get_or_init(|| {
             if is_gone {
                 return Vec::new();
             }
@@ -809,7 +806,7 @@ impl Laid for Over {
                     })
                 })
                 .collect()
-        })
+        }))
     }
 
     fn deleted(&self) -> u64 {

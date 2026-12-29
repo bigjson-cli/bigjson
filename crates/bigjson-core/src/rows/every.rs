@@ -52,7 +52,10 @@ impl Merged {
 
     pub fn matching(filtered: &Filtered) -> Self {
         let (container, laid) = filtered.over();
-        let news = match listed_new(filtered, laid.inserted()) {
+        let news = match laid
+            .inserted(&Cancel::new())
+            .and_then(|inserted| listed_new(filtered, inserted))
+        {
             Ok(listed) => {
                 let counted = listed.into_iter().filter(|(_, is_kept)| !is_kept);
                 News::Some(counted.map(|(at, _)| at).collect())
@@ -101,14 +104,15 @@ impl RowsInOrder for Merged {
             laid: &*laid,
             cancel,
         };
+        let inserted = laid.inserted(cancel)?;
         let is_untouched = laid.is_empty();
         let mut rows = Vec::new();
         // They move on only when all has been read.
         let (mut given, mut taken) = (self.given, 0);
         while rows.len() < ROWS_IN_A_PART {
             let new = match &self.news {
-                News::Every => laid.inserted().get(given),
-                News::Some(all) => all.get(given).map(|at| &laid.inserted()[*at]),
+                News::Every => inserted.get(given),
+                News::Some(all) => all.get(given).map(|at| &inserted[*at]),
                 News::Unknown(_) => None,
             };
             let record = self.found.get(taken);

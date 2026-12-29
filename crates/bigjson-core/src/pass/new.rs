@@ -95,7 +95,7 @@ impl Job {
     }
 
     fn test_all(&self, laid: &dyn Laid, known: Option<&New>) -> Result<New, Error> {
-        let inserted = laid.inserted();
+        let inserted = laid.inserted(&self.cancel)?;
         let known: HashMap<RecordId, &(Inserted, Said)> = match known {
             Some(known) if !inserted.is_empty() => {
                 known.records.iter().map(|one| (one.0.id, one)).collect()

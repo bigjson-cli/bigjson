@@ -6,7 +6,7 @@ mod ordered_support;
 mod overlay_support;
 mod pass_support;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -732,8 +732,8 @@ impl Laid for Failing {
         self.laid.now(record, look, cancel)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        self.laid.inserted()
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
+        self.laid.inserted(cancel)
     }
 
     fn deleted(&self) -> u64 {
@@ -864,6 +864,99 @@ impl ReadAt for Counted {
     fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
         self.1.fetch_add(1, Ordering::SeqCst);
         self.0.read_at(offset, buffer)
+    }
+}
+
+/// Bytes of which one read fails when it is said.
+struct FailsOnce(Vec<u8>, AtomicBool);
+
+impl ReadAt for FailsOnce {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        if self.1.swap(false, Ordering::SeqCst) {
+            return Err(Error::Changed);
+        }
+        self.0.read_at(offset, buffer)
+    }
+}
+
+/// Whether a new record in a list is there hangs on the bulk change of the record around it.
+/// When that cannot be read, nobody is told that there are no new records.
+#[test]
+fn new_records_that_cannot_be_read_are_an_error() {
+    let text = "{\"list\":[1,2],\"n\":1}\n";
+    let bytes = Arc::new(FailsOnce(text.into(), AtomicBool::new(false)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    let new = open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let (passes, _workers) = pass();
+    let all = ["0+", "1", "2"];
+    // Each moment looks once.
+    let view = || {
+        let view = View::of(&open, &list);
+        bytes.1.store(true, Ordering::SeqCst);
+        view
+    };
+    let is_error = |error: Error| assert_eq!(error.code(), ErrorCode::Changed);
+
+    let now = view();
+    is_error(now.ask(TOP, (Forward, true), 9).expect_err("one read"));
+    assert_eq!(now.window(TOP, (Forward, true), 9).0, all);
+
+    let now = view();
+    let mut every = every_row(Arc::clone(&list.container), Arc::clone(&now.laid));
+    is_error(every.next(&Cancel::new()).expect_err("one read"));
+    assert_eq!(now.labels(&collected(&mut *every)), all);
+
+    // What a filter lists and counts.
+    let now = view();
+    bytes.1.store(false, Ordering::SeqCst);
+    let filtered = now.filter(&passes, b'0');
+    wait_until_done(&filtered);
+    assert_eq!(filtered.count().total, Some(3));
+    let place = RowPlace::New(new);
+    assert_eq!(now.found(&filtered, place, (Forward, true), 9), ["0+"]);
+
+    // A signal ends it, too.
+    let now = View::of(&open, &list);
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let error = now.laid.inserted(&cancel).expect_err("it was stopped");
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert_eq!(
+        now.laid.inserted(&Cancel::new()).expect("it reads").len(),
+        1
+    );
+}
+
+/// A pass that cannot read whether there are new records ends, and does not count without them.
+#[test]
+fn a_pass_needs_the_new_records() {
+    let text = "{\"list\":[1,2],\"n\":1}\n";
+    let bytes = Arc::new(FailsOnce(text.into(), AtomicBool::new(false)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let view = View::of(&open, &list);
+    // Nobody works for it, so all is read on this thread.
+    let passes = Passes::new();
+    let filtered = view.filter(&passes, b'0');
+    for _ in 0..2 {
+        bytes.1.store(true, Ordering::SeqCst);
+        let begun = RowSearch::new(&filtered, TOP, Forward, true);
+        assert_eq!(
+            begun.err().map(|error| error.code()),
+            Some(ErrorCode::Changed)
+        );
+        bytes.1.store(true, Ordering::SeqCst);
+        let mut rows = matching_rows(&filtered);
+        let error = rows.next(&Cancel::new()).expect_err("one read");
+        assert_eq!(error.code(), ErrorCode::Changed);
     }
 }
 
