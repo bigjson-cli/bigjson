@@ -13,6 +13,9 @@ import type {
   StagesAnswer,
 } from '../protocol/index.ts';
 import { belowOf, counterpartOf, wayTo } from '../stages.ts';
+import type { Text } from '../text.ts';
+import * as filters from '../texts/filters.ts';
+import * as texts from '../texts/stages.ts';
 import { type Condition, compile } from './evaluate.ts';
 import { Refusal } from './handler.ts';
 import {
@@ -37,11 +40,10 @@ interface Tree {
 }
 
 const LAST_ID = 0xffff_ffff;
-const STAGE_GONE = 'This stage is no longer there';
-const TOO_DEEP = `A chain has at most ${STAGE_DEPTH} stages`;
+const TOO_DEEP = texts.chainTooDeep(STAGE_DEPTH);
 
-const refused = (message: string) => new Refusal('stage_refused', message);
-export const noFilter = () => new Refusal('filter', 'A stage needs a filter');
+const refused = (message: Text) => new Refusal('stage_refused', message);
+export const noFilter = () => new Refusal('filter', texts.needsFilter);
 const isRest = ({ rest }: StageFilter) => rest ?? false;
 const isName = (name: string) => name !== '' && [...name].length <= STAGE_NAME_CHARS && !/\p{Cc}/u.test(name);
 /**
@@ -82,7 +84,7 @@ export class DemoStages {
     if (answer.stages !== tree.stages) {
       const bytes = answer.stages.reduce((sum, stage) => sum + bytesOf(stage), 0);
       if (bytes > STAGE_TEXTS_BYTES) {
-        throw refused('The filters of these stages are too long together. Delete some stages first.');
+        throw refused(texts.filtersTooLong);
       }
       tree.stages = answer.stages;
       tree.last = Math.max(tree.last, answer.stage ?? 0);
@@ -179,7 +181,7 @@ function check(text: string): void {
 function changed({ stages, last }: Tree, change: StageChange) {
   const stageOf = (id: StageId): Stage => {
     const stage = stages.find((one) => one.id === id);
-    if (!stage) throw refused(STAGE_GONE);
+    if (!stage) throw refused(texts.gone);
     return stage;
   };
   switch (change.kind) {
@@ -191,9 +193,8 @@ function changed({ stages, last }: Tree, change: StageChange) {
       const known = stages.find(beside);
       if (known) return { stage: known.id, stages };
       if (wayTo(stages, parent ?? null).length >= STAGE_DEPTH) throw refused(TOO_DEEP);
-      if (stages.length >= STAGES || last >= LAST_ID) {
-        throw refused(`A list has at most ${STAGES} stages. Delete some first.`);
-      }
+      if (stages.length >= STAGES) throw refused(texts.tooManyStages(STAGES));
+      if (last >= LAST_ID) throw refused(texts.noMoreIds);
       const stage: Stage = {
         id: last + 1,
         ...(parent !== undefined && { parent }),
@@ -208,7 +209,7 @@ function changed({ stages, last }: Tree, change: StageChange) {
       if (text === stage.text) return { stages };
       const pair = [stage, counterpartOf(stages, stage)];
       if (stages.some((one) => one.parent === stage.parent && one.text === text && !pair.includes(one))) {
-        throw refused('There is a stage with this filter already');
+        throw refused(texts.sameFilter);
       }
       return { stages: stages.map((one) => (pair.includes(one) ? { ...one, text } : one)) };
     }
@@ -216,7 +217,7 @@ function changed({ stages, last }: Tree, change: StageChange) {
       const stage = stageOf(change.stage);
       const name = trimmedName(change.name ?? '');
       if (name !== '' && !isName(name)) {
-        throw new Refusal('bad_name', `A name has 1 to ${STAGE_NAME_CHARS} characters`);
+        throw new Refusal('bad_name', texts.nameLength(STAGE_NAME_CHARS));
       }
       if (name === (stage.name ?? '')) return { stages };
       const { name: _, ...unnamed } = stage;
@@ -264,13 +265,12 @@ const PATTERNS = 100;
  * place, when it is a stage. Gives how many patterns there are now.
  */
 function read(text: string, before = 0, link?: number): { condition: Condition; patterns: number } {
-  if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
+  if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', filters.tooLong);
   const own = tokenize(text).filter(({ type }) => type === 'regex');
   const tooMany = own[PATTERNS - before];
   if (tooMany) {
     const { start, end } = tooMany;
-    const what = before > 0 ? 'These stages have' : 'This filter has';
-    const message = `${what} more than ${PATTERNS} regular expressions`;
+    const message = before > 0 ? filters.tooManyStagePatterns(PATTERNS) : filters.tooManyPatterns(PATTERNS);
     throw new Refusal('regex', message, { start, end }, link);
   }
   try {
@@ -286,13 +286,13 @@ function read(text: string, before = 0, link?: number): { condition: Condition; 
 export function checkChain(within: readonly StageFilter[]): void {
   if (within.length > STAGE_DEPTH) throw refused(TOO_DEEP);
   if (within.reduce((sum, link) => sum + utf8Length(link.text), 0) > STAGE_TEXTS_BYTES) {
-    throw new Refusal('filter', 'The filters of these stages are too long together');
+    throw new Refusal('filter', texts.filtersTooLongTogether);
   }
 }
 
 /** The condition of `view.open`. `null`: all records. Throws a `Refusal`, with `link`. */
 export function conditionOf(text: string, within: readonly StageFilter[]): Condition | null {
-  if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', 'This filter is too long');
+  if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', filters.tooLong);
   checkChain(within);
   const links = [...within, ...(text.trim() === '' ? [] : [{ text }])];
   let patterns = 0;
@@ -338,7 +338,7 @@ export function joinedText(within: readonly StageFilter[]): string {
     if (isRest(link)) return restOf(text);
     return within.length === 1 ? text : `(${text})`;
   });
-  return texts.join(' and ');
+  return texts.join(' and '); // not a text: a filter
 }
 
 /**
@@ -355,7 +355,7 @@ function restOf(text: string): string {
   const words = (records: string, isAnswered: (uses: Uses) => boolean): string => {
     const open = parts.filter((_, at) => !isAnswered(uses[at] as Uses));
     if (open.length === 0) return '';
-    if (open.length === parts.length) return ` or ${records}`;
+    if (open.length === parts.length) return ` or ${records}`; // not a text: a filter
     let known = '';
     let at = 0;
     for (const { start, end, isNegated } of open) {
@@ -363,6 +363,7 @@ function restOf(text: string): string {
       known += `${text.slice(at, start)}$bytes ${isNegated ? '>=' : '<'} 0`;
       at = end;
     }
+    // not a text: a filter
     return ` or ${records} and not (${known}${text.slice(at)})`;
   };
   const broken = words('$valid == false', ({ path }) => !path);
@@ -370,7 +371,7 @@ function restOf(text: string): string {
     `$bytes > ${TESTED_BYTES}`,
     ({ path, content, place }) => place && !path && !content,
   );
-  return `(not (${text})${broken}${tooLarge})`;
+  return `(not (${text})${broken}${tooLarge})`; // not a text: a filter
 }
 
 /** A test: the smallest part between `and`, `or`, `not` and the parentheses around them. */

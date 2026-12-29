@@ -10,6 +10,7 @@ import type { ContainerPath, Stage, StageChange, StageFilter } from '../src/prot
 import { chainOf } from '../src/stages.ts';
 import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as filters from '../src/texts/filters.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import type { ServerMessage } from '../src/transport.ts';
@@ -386,8 +387,8 @@ it('a wrong edit changes nothing', async () => {
   backend.sent.length = 0;
   for (const [text, refused] of [
     ['  n >', { message: 'Expected a value after ">"', start: 5, end: 5 }],
-    ['', { message: 'A stage needs a filter' }],
-    ['n > 1', { message: 'There is a stage with this filter already' }],
+    ['', { message: stageTexts.needsFilter }],
+    ['n > 1', { message: stageTexts.sameFilter }],
   ] as const) {
     expect(await session.enterFilter(text)).toBe(false);
     expect(place.refused).toEqual(refused);
@@ -470,7 +471,7 @@ it('what is typed while an edit is on its way stays', async () => {
 
 it('an edit can be too much for a stage below', async () => {
   const patterns = (count: number) => new Array(count).fill('/1/').join(' or ');
-  const tooMany = 'These stages have more than 100 regular expressions';
+  const tooMany = filters.tooManyStagePatterns(100);
   const { session, stages, place, backend, notices, numbers } = await show([
     ...[add(patterns(60)), add(patterns(40), 1)],
   ]);
@@ -1345,7 +1346,7 @@ describe('a bar filter that is too much for an edited chain', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     await settle();
     expect(backend.count('view.open')).toBe(asked);
-    const tooMany = { message: 'These stages have more than 100 regular expressions' };
+    const tooMany = { message: filters.tooManyStagePatterns(100) };
     expect(place).toMatchObject({ stage: shownStage, refused: tooMany, draft: patterns(50) });
     // Without that filter it goes.
     expect(await session.setFilter('')).toBe(true);
@@ -2504,7 +2505,7 @@ it('a copy is one filter', async () => {
   text = null;
   await stages.copyAsFilter(3);
   expect(text).toBeNull();
-  expect(notices.at(-1)).toBe('This chain is too long for one filter');
+  expect(notices.at(-1)).toBe(stageTexts.tooLongForOneFilter);
 });
 
 it('a session has the tree and the places', async () => {

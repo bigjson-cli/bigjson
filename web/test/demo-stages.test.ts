@@ -16,6 +16,8 @@ import type {
   StageId,
 } from '../src/protocol/index.ts';
 import { chainOf } from '../src/stages.ts';
+import * as filters from '../src/texts/filters.ts';
+import * as stageTexts from '../src/texts/stages.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { fileOf } from './view.ts';
 
@@ -103,9 +105,12 @@ describe('a chain as text', () => {
 
   it('a chain that does not compile has no text', () => {
     for (const within of [[], [link(' ')]]) {
-      expect(() => joinedText(within)).toThrow(refusal('filter', 'Expected a field or a value'));
+      expect(() => joinedText(within)).toThrow(refusal('filter', filters.expectedFieldOrValue));
     }
-    const wrong = refusal('filter', 'Expected a value after "=="', { link: 1, span: { start: 4, end: 4 } });
+    const wrong = refusal('filter', filters.expectedValueAfter('=='), {
+      link: 1,
+      span: { start: 4, end: 4 },
+    });
     expect(() => joinedText([link('a'), rest('b ==')])).toThrow(wrong);
   });
 });
@@ -187,17 +192,17 @@ it('a record that is too large counts as in the program', () => {
 
 it('a wrong link is named', () => {
   const at = (link: number | undefined) =>
-    refusal('filter', 'Expected a value after "=="', { link, span: { start: 4, end: 4 } });
+    refusal('filter', filters.expectedValueAfter('=='), { link, span: { start: 4, end: 4 } });
   expect(() => conditionOf('a', [link('a'), rest('b ==')])).toThrow(at(1));
   expect(() => conditionOf('b ==', [link('a')])).toThrow(at(undefined));
-  expect(() => conditionOf('', [link(' ')])).toThrow(refusal('filter', 'Expected a field or a value'));
+  expect(() => conditionOf('', [link(' ')])).toThrow(refusal('filter', filters.expectedFieldOrValue));
   expect(() => conditionOf('', [link('/(/')])).toThrow(refusal('regex', expect.any(String), { link: 0 }));
 });
 
 const patterns = (count: number, pattern = '/a/') => new Array(count).fill(pattern).join(' or ');
 
 it('patterns count in the whole chain', () => {
-  const tooMany = 'These stages have more than 100 regular expressions';
+  const tooMany = filters.tooManyStagePatterns(100);
   expect(conditionOf('', [link(patterns(60)), rest(patterns(40))])).not.toBeNull();
   const spanOf41 = { start: 40 * 7, end: 40 * 7 + 3 };
   expect(() => conditionOf('', [link(patterns(60)), link(patterns(41))])).toThrow(
@@ -213,7 +218,7 @@ it('patterns count in the whole chain', () => {
   expect(() => joinedText([forty, forty, forty])).toThrow(inThird);
   // One filter alone says it as the program does.
   expect(conditionOf(patterns(100), [])).not.toBeNull();
-  const alone = 'This filter has more than 100 regular expressions';
+  const alone = filters.tooManyPatterns(100);
   expect(() => conditionOf(patterns(101), [])).toThrow(
     refusal('regex', alone, { span: { start: 700, end: 703 } }),
   );
@@ -223,13 +228,13 @@ it('a chain has limits', () => {
   const deep = (count: number) => new Array<StageFilter>(count).fill(link('a'));
   expect(conditionOf('a', deep(STAGE_DEPTH))).not.toBeNull();
   expect(() => conditionOf('', deep(STAGE_DEPTH + 1))).toThrow(
-    refusal('stage_refused', 'A chain has at most 20 stages'),
+    refusal('stage_refused', stageTexts.chainTooDeep(20)),
   );
   // Each é has two bytes.
   const half = `"${'é'.repeat(STAGE_TEXTS_BYTES / 4 - 1)}"`;
   expect(conditionOf('', [link(half), link(half)])).not.toBeNull();
   expect(() => conditionOf('', [link(half), link(`${half} `)])).toThrow(
-    refusal('filter', 'The filters of these stages are too long together'),
+    refusal('filter', stageTexts.filtersTooLongTogether),
   );
 });
 
@@ -329,11 +334,11 @@ it('a stage and its rest have one filter', () => {
   tree.edit(1, 'd');
   expect(texts()).toEqual(['d', 'd', 'b', 'a']);
   for (const stage of [1, 2]) {
-    refused(tree, () => tree.edit(stage, 'b '), 'stage_refused', 'There is a stage with this filter already');
+    refused(tree, () => tree.edit(stage, 'b '), 'stage_refused', stageTexts.sameFilter);
   }
   // Also when only the rest is there.
   tree.remove(1);
-  refused(tree, () => tree.edit(3, 'd'), 'stage_refused', 'There is a stage with this filter already');
+  refused(tree, () => tree.edit(3, 'd'), 'stage_refused', stageTexts.sameFilter);
 });
 
 it('deleting takes all below', () => {
@@ -356,7 +361,7 @@ it('names are checked', () => {
   tree.rename(1, '😀'.repeat(64));
   expect(name()).toBe('😀'.repeat(64));
   for (const wrong of ['x'.repeat(65), 'a\nb', 'a\u{7f}']) {
-    refused(tree, () => tree.rename(1, wrong), 'bad_name', 'A name has 1 to 64 characters');
+    refused(tree, () => tree.rename(1, wrong), 'bad_name', stageTexts.nameLength(64));
   }
   tree.rename(1, '  ');
   expect(tree.tree()).toEqual([{ id: 1, text: 'a' }]);
@@ -368,11 +373,11 @@ it('names are checked', () => {
 it('the limits hold', () => {
   const deep = aTree();
   for (let level = 1; level <= STAGE_DEPTH; level++) deep.add('a', level > 1 ? level - 1 : undefined);
-  refused(deep, () => deep.add('a', STAGE_DEPTH), 'stage_refused', 'A chain has at most 20 stages');
+  refused(deep, () => deep.add('a', STAGE_DEPTH), 'stage_refused', stageTexts.chainTooDeep(20));
 
   const wide = aTree();
   for (let n = 1; n <= STAGES; n++) wide.add(`n == ${n}`);
-  const full = 'A list has at most 500 stages. Delete some first.';
+  const full = stageTexts.tooManyStages(500);
   refused(wide, () => wide.add('a'), 'stage_refused', full);
   expect(wide.add('n == 7')).toBe(7); // it is there
 
@@ -381,7 +386,7 @@ it('the limits hold', () => {
   long.add(text(STAGE_TEXTS_BYTES - 10));
   long.add('12345678');
   long.rename(2, 'é');
-  const tooLong = 'The filters of these stages are too long together. Delete some stages first.';
+  const tooLong = stageTexts.filtersTooLong;
   refused(long, () => long.add('1'), 'stage_refused', tooLong);
   refused(long, () => long.edit(2, '123456789'), 'stage_refused', tooLong);
   refused(long, () => long.rename(2, 'éa'), 'stage_refused', tooLong);
@@ -398,7 +403,7 @@ it('a stage that is gone', () => {
     () => tree.rename(2, 'b'),
     () => tree.remove(2),
   ]) {
-    refused(tree, run, 'stage_refused', 'This stage is no longer there');
+    refused(tree, run, 'stage_refused', stageTexts.gone);
   }
 });
 
@@ -407,11 +412,13 @@ it('a wrong filter becomes no stage', () => {
   tree.add('a');
   const wrong = { start: 4, end: 4 };
   for (const run of [() => tree.add('a ==', 1), () => tree.edit(1, 'a ==')]) {
-    expect(run).toThrow(refusal('filter', 'Expected a value after "=="', { span: wrong, link: undefined }));
+    expect(run).toThrow(
+      refusal('filter', filters.expectedValueAfter('=='), { span: wrong, link: undefined }),
+    );
   }
   expect(() => tree.add('/(/')).toThrow(refusal('regex', expect.any(String)));
   for (const run of [() => tree.add(' '), () => tree.edit(1, '')]) {
-    refused(tree, run, 'filter', 'A stage needs a filter');
+    refused(tree, run, 'filter', stageTexts.needsFilter);
   }
 });
 
@@ -580,7 +587,7 @@ it('a chain that is too long for one filter', async () => {
   const { tab } = start();
   const copy = (within: StageFilter[]) => tab.ask('stages.text', { within });
   expect((await copy([link('a'), rest('$line > 5')])).text).toBe('(a) and (not ($line > 5))');
-  const refusedCopy = refusal('filter', 'This chain is too long for one filter');
+  const refusedCopy = refusal('filter', stageTexts.tooLongForOneFilter);
   // The patterns stand in the copy twice, the parentheses get three more, the text is there twice.
   const onText = `${patterns(60)} or a`;
   const deep = `${'('.repeat(199)}a${')'.repeat(199)}`;
@@ -708,4 +715,15 @@ it('only a list that is there gets stages', async () => {
   await expect(change({ kind: 'delete', stage: 1 }, ['1'])).rejects.toMatchObject({ code: 'stage_refused' });
   expect(await treeOf(tab, 1, ['1'])).toEqual([]);
   expect(await change({ kind: 'add', text: 'a' }, INSIDE)).toMatchObject({ stage: 1 });
+});
+
+it('a list whose last id is given takes no more stages', async () => {
+  const place = { file: '/b.jsonl', container: [], fraction: 0 };
+  const { samples } = new DemoServer();
+  const path = `${samples[0]?.dir}${samples[0]?.name}`;
+  const stages = [{ id: 0xffff_ffff, text: 'a == 1', fraction: 0 }];
+  const view = { active: path, places: [{ ...place, file: path, stages }] };
+  const tab = connect(new DemoServer({ sessions: [{ name: 'one', files: [path], state: 'open', view }] }));
+  await expect(add(tab, 'b')).rejects.toEqual(refusal('stage_refused', stageTexts.noMoreIds));
+  await expect(treeOf(tab)).resolves.toHaveLength(1);
 });

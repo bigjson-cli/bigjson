@@ -41,7 +41,7 @@ const item = (label: string) =>
 const dialog = () => [...document.querySelectorAll('dialog')].at(-1) as HTMLDialogElement | undefined;
 const title = () => dialog()?.querySelector('h2')?.textContent;
 const input = () => dialog()?.querySelector('input.text-input') as HTMLInputElement;
-const primary = () => dialog()?.querySelector('footer .primary') as HTMLButtonElement;
+const primary = () => dialog()?.querySelector('footer [type=submit]') as HTMLButtonElement;
 const complaint = () => {
   const error = dialog()?.querySelector('.dialog-error') as HTMLElement | null;
   return error && !error.hidden ? error.textContent : null;
@@ -554,7 +554,11 @@ describe.each([
       enter();
       // The server names the next reason, and nothing is lost before the last yes.
       await until(() => title() === pending.switchAnywayTitle, 'the second question');
-      expect(asked()).toEqual([pending.switchAnywayTitle, ['An export is running.'], pending.switchAnyway]);
+      expect(asked()).toEqual([
+        pending.switchAnywayTitle,
+        [sessionTexts.exportRunning],
+        pending.switchAnyway,
+      ]);
       expect([shownName(), count()]).toEqual(['api errors', 1]);
       button(common.cancel, dialog() as HTMLElement).click();
       await settle();
@@ -996,7 +1000,7 @@ describe.each([
     askAbout('logs');
     expect(title()).toBe(texts.deleteTitle('logs'));
     expect(text()).toEqual([what(), texts.copiesOfPipe(1)]);
-    expect(primary().classList.contains('destructive')).toBe(true);
+    expect(primary().className).toBe('btn destructive'); // the colours of `primary` would hide its text
     dialog()?.close();
     askAbout('plain');
     await settle();
