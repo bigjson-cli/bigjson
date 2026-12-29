@@ -14,6 +14,7 @@ files::Files::stop f4de635533736acb
 files::Files::take_out_now df303bf43baddc19
 files::Files::try_to_add f58cdf26d2d853ad
 files::another_session 5860020246c28a37
+files::hub::Hub::remove_file 603562206b926114
 files::hub::Hub::remove_tab 229cd43f7972d8e7
 files::pending::question_for 01028e51b6ad9889
 files::restore::Files::allow c3a528dcfbda7379
@@ -24,6 +25,7 @@ files::restore::Files::mend c79eaca8538848ea
 files::restore::Files::open_files_of 1d38ef12756a0b17
 files::restore::Files::open_one 69d5913c075d3640
 files::restore::Files::open_wanted 34cd577c25d3e176
+files::restore::Files::place_at 56bb6cfac6940869
 files::restore::Files::remember 77fe781bd8e664e3
 files::restore::Files::take_in 98550fd5ebcec4b9
 files::restore::hand_over 5e3ddfaf01dbd5ef

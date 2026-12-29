@@ -633,64 +633,66 @@ R-11 | a new session that could not be opened, or for which the user is asked fi
 R-12 | a session that the command line makes stays when the program cannot start after that, as when its port is in use | fn server::start_with | at T-3
 R-13 | with a session the program starts also when none of its files can be opened | fn server::prepare | at T-3; T-6; A-7
 R-14 | names are compared in any case of the letters, and without white space around them | fn saved_sessions::names::same_name | at T-1; T-2; T-3; T-4; T-6; A-3; A-4
-R-15 | the id of a session is the name of its folder: at most 32 characters of the name, and 8 hex digits; it stays when the session is renamed | fn saved_sessions::names::new_folder_name | at T-1; T-4; A-3; A-4
+R-15 | the id of a session is the name of its folder: at most 32 characters of the name, and 8 hex digits; it stays when the session is renamed | fn saved_sessions::names::new_folder_name | at T-1; T-2; T-3; T-4; A-3; A-4
 R-16 | of several sessions with one name, --session opens the readable one that was used last, and says "{count:plain} sessions have the name {name}. The one that was used last is open." | fn server::open_session | at T-6
 R-17 | a session is a real folder in the folder of sessions, with a name of this form and a file session.jsonl; everything else there is not listed | fn saved_sessions::is_session | at T-19; T-20; A-1; A-2
 R-18 | a damaged session is listed under the name of its folder, with 0 files; its last use is that of the state when it can be read, else the time at which the state was changed | fn saved_sessions::SavedSessions::entry | at T-14; T-20; A-1; A-2
-R-19 | a session that is damaged and open elsewhere is shown as damaged, and cannot be deleted | fn saved_sessions::SavedSessions::entry | at T-16; T-17; A-1
+R-19 | a session that is damaged and open elsewhere is shown as damaged, and cannot be deleted | fn saved_sessions::SavedSessions::entry | at T-14; T-16; T-17; A-1; A-2
 R-20 | the session that is open here is taken from memory: a state on the disk that somebody has damaged meanwhile is written over | fn saved_sessions::SavedSessions::look | at T-14; A-1; A-6
 R-21 | the lock is one of the system; opening tries it for 200 milliseconds, and at least 20 times | fn saved_sessions::lock::take | at T-4; T-5; T-6; T-17; A-3
 R-22 | where the system has no locks, the session opens, and the terminal says "The folder of the session {name} knows no locks. Do not open it in another bigjson at the same time: both would lose changes." | fn session::saved::no_locks | at T-1; T-2; T-3; T-5; T-6
 R-23 | a file of a session that is not is_own is held, unless it lies in the project of is_project, also at the end of its links; a copy that is a link is always held | fn saved_sessions::SavedSessions::load | at T-5; T-6; A-7
-R-24 | a held file stays held in the state until the user opens it, names it on the command line, or takes it out, also when the session counts as the user's own by then | fn files::restore::Files::allow | at T-5; T-6; A-7; A-8; A-10
+R-24 | a held file stays held in the state until the user opens it, names it on the command line, or takes it out, also when the session counts as the user's own by then | fn files::restore::Files::allow | at T-5; T-6; A-7; A-8; A-9; A-10
 R-25 | the user who opens a missing file by hand is not asked about links out of the project | fn files::restore::Files::open_one | at A-8; A-9
 R-26 | a file that cannot be opened again is no refusal of session.mend: it stays missing, with the new reason | fn files::restore::Files::take_in | at A-8; A-9
 R-27 | a missing file that is moved to the place of a file that is open leaves the session, and gives that one its places if it has none | fn files::restore::hand_over | at A-9
 R-28 | with is_given, the path of a file below the folder around the folder of sessions is stored relative to it | fn saved_sessions::project::Place::text_of | at A-6; A-7
-R-29 | when the state is too large, these go one after the other: filters and queries without a star, places without stages, other places, the files that were added last | fn saved_sessions::content::Content::fitted | at A-6
+R-29 | when the state is too large, these go one after the other: filters and queries without a star, places without stages, other places, the files that were added last | fn saved_sessions::content::Content::fitted | at T-4; A-3; A-4; A-6
 R-30 | of each file at most 20 places are kept | fn saved_sessions::content::cut | at A-5; A-6
 R-31 | only a tab in which the user did something since the session was opened saves what it shows | fn session#Session.#saveSoon | at A-5
 R-32 | session.save for another session than the open one is answered, and does nothing | fn session::saved::keep_view | at A-5
 R-33 | a tab has at most 256 requests at once; one more is refused with "Too many requests of this tab are waiting" | fn session::tab::Tab::begin
 R-34 | sessions are opened, made and mended one after the other | fn session::switch::Context::in_turn | at T-1; T-2; T-5; T-7; A-8; A-9; A-10
-R-35 | a failure that comes up later is told on the page and in the terminal; of several, the page tells the first three and the number of the others | fn session::saved::Current::tell; server::in_short | at A-6; A-7; A-11
-R-36 | the drawer `Indexes` asks for a session before it indexes a field, and indexes it when the session is made | fn indexpanel#mountIndexes | at T-1; T-2
-R-37 | when the system gives no more file handles, a file that fails to open is missing with "The system lets bigjson open no more files", and those behind it are not tried | fn files::restore::Files::open_wanted | at A-7
+R-35 | a failure that comes up later is told on the page and in the terminal; of several, the page tells the first three and the number of the others | fn session::saved::Current::tell; server::in_short | at T-2; T-8; A-6; A-11
+R-36 | the drawer `Indexes` asks for a session before it indexes a field, and indexes it when the session is made | fn indexpanel#mountIndexes | at T-2
+R-37 | when the system gives no more file handles, a file that fails to open is missing with "The system lets bigjson open no more files", and those behind it are not tried | fn files::restore::Files::open_wanted | at A-7; A-8; A-9
 R-38 | with --session-dir, that folder takes the place of `sessions` in everything that this map says | fn server::open_sessions | at T-3; T-6; A-2
 R-39 | the dialog of sessions shows no files, size and last use of a damaged session | fn sessionspanel#openList | at A-1
 R-40 | the empty screen shows 0 files and the last use of a damaged session | fn topbar#mountGoOn | at A-1
 R-41 | the list of --sessions shows 0 files, the size and the last use of a damaged session | fn server::line_of | at A-2
 R-42 | the dialog of the storage shows the sizes of the indexes and of the copies of a damaged session, as those of the others | fn storagepanel#showStorage | at A-13
 R-43 | a file that is held, or whose link leads out of the project, reaches the page with `held` as MissingFile.why, and not with the error code | fn session::saved::Current::is_missing | at A-7
-R-44 | without a session and with a file that was piped in, or while data still arrives, the page asks "Standard input is open" also when an export is the reason | fn sessionspanel#askBusy | at T-1; T-5
+R-44 | without a session and with a file that was piped in, or while data still arrives, the page asks "Standard input is open" also when an export is the reason | fn sessionspanel#askBusy | at T-1; T-5; T-7
 R-45 | with a session open, the page asks "An export is running" also when the reason is a file that was piped in, whose data has ended, and that is in no session | fn sessionspanel#askBusy | at T-1; T-5; T-7
 R-46 | while a file is being saved, the page asks "A file is being saved", with the button "Stop the save and switch" and the sentence of the server, also for another reason than pending changes; not when the session cannot be saved | fn sessionspanel#askBusy | at T-1; T-5; T-7
-R-47 | the name of a damaged session counts as taken when it can still be read, also when the list shows the name of its folder | fn saved_sessions::SavedSessions::check_free | at T-1; T-2; T-4; A-3; A-4
+R-47 | the name of a damaged session counts as taken when it can still be read, also when the list shows the name of its folder | fn saved_sessions::SavedSessions::check_free | at T-1; T-2; T-3; T-4; T-6; A-3; A-4
 R-48 | a state that could not be written is not tried again by itself: only after the next change, before the session is left, and when the program ends | fn session::saved::Current::write_now; session::saved::Current::write_when_due | at T-1; T-2; T-5; T-7; T-9; A-6
-R-49 | the session stays open when a tab, also the last one, is closed or loses its connection | fn files::hub::Hub::remove_tab | at T-7; T-9; T-12
-R-50 | at the start with --session, the terminal says how many files are held, and for each other file that is missing why it is not open | fn server::restore | at T-6; A-7
+R-49 | the session stays open when a tab, also the last one, is closed or loses its connection | fn files::hub::Hub::remove_tab | at T-4; T-5; T-6; T-7; T-9; T-12; T-17; A-3
+R-50 | at the start with --session, the terminal says how many files are held, and for each other file that is missing why it is not open | fn server::restore | at T-3; T-6; A-7
 R-51 | when the lists of a changed document are not found in time, the terminal says "The list {name} in {file} was not found in time, so its place is not restored." | fn files::restore::Files::keep_later | at A-7
 R-52 | when it is not known whether the lists of a document have moved, the terminal says "Whether the lists in {file} are still where they were was not found out in time. Their places stay as they are, and the next start looks again." | fn files::restore::Files::keep_later | at A-7
-R-53 | a file whose link leads out of the project is shown as "not opened: somebody else made this session" and counts in the banner, also in a session of the user | fn sidebar#reasonOf; banner#mountHeldBanner | at A-7
+R-53 | a file whose link leads out of the project is shown as "not opened: somebody else made this session" and counts in the banner, also in a session of the user | fn sidebar#reasonOf; banner#mountHeldBanner | at A-7; A-8
 R-54 | with eight sessions or more, the dialog of sessions has a search in their names and in the names of their first three files | fn sessionspanel#openList | at A-1
 R-55 | with no session in the folder, --sessions says "There are no sessions in {folder}" | fn server::list_sessions | at A-2
 R-56 | the refusal of a damaged session has its name when that can still be read, else the name of its folder | fn saved_sessions::SavedSessions::load | at T-4; T-5; T-6; A-3
-R-57 | a session is not is_own when its state was changed by something else than bigjson, its folder has another name than before, another user made it, or the secret of the user is a new one; other line ends are no reason | fn saved_sessions::content::is_sealed; saved_sessions::session_seal | at T-5; T-6; A-7
-R-58 | a file that was piped in and is in no session goes into a session that is made with the open files, when its data has ended | fn files::switch::Files::make_from_open | at T-2
+R-57 | a session is not is_own when its state was changed by something else than bigjson, its folder has another name than before, another user made it, or the secret of the user is a new one; other line ends are no reason | fn saved_sessions::content::is_sealed; saved_sessions::session_seal | at T-5; T-6; T-19; A-7; A-8
+R-58 | a file that was piped in and is in no session goes into a session that is made with the open files, when its data has ended | fn files::switch::Files::make_from_open | at T-1; T-2; T-5; T-7
 R-59 | --session with a name that no session has makes a new session, also with the name that a renamed session had before | fn server::open_session | at T-3; A-3; A-4
-R-60 | the .gitignore leaves out the indexes, the copies and the lock of every session: through Git another user gets the state with its paths and filters, and a copy is missing there | fn saved_sessions::SavedSessions::ignore_values | at T-1; T-2; T-3; A-7
+R-60 | the .gitignore leaves out the indexes, the copies and the lock of every session: through Git another user gets the state with its paths and filters, and a copy is missing there | fn saved_sessions::SavedSessions::ignore_values | at T-1; T-2; T-3; T-4; T-5; T-6; T-19; A-7
+R-61 | the open files are the same in all tabs: a file that is closed in one tab is closed in all, and is out of the session | fn files::hub::Hub::remove_file | at A-12
+R-62 | a file that was closed or taken out comes back into the session only when it is opened again, and then without the places, filters and stages that the session had for it | fn session::saved::Current::take_out; files::restore::Files::place_at | at A-10; A-11; A-12
 
 ## effects
 E-1 | an export runs, and the user says yes to a switch | it ends with "Another session was opened" (exports) | fn session::tab::Tab::stop_exports | at T-1; T-5; T-7
 E-2 | a session is opened, left or made in one tab | all other tabs show the same; when one was opened or made, a tab that did not ask for it says "Session {name} was opened in another tab", and nothing when it was left (sessions) | fn session#Session.#takeSession | at T-1; T-2; T-5; T-7
-E-3 | a session is open, and a filter or a query is used or gets a star | the history of the session changes, and that of the user does not (filters) | fn session::saved::Current::change_history | at T-5; T-7
+E-3 | a session is open, and a filter or a query is used or gets a star | the history of the session changes, and that of the user does not (filters) | fn session::saved::Current::change_history | at T-5; T-6; T-7
 E-4 | a session is made | it starts with the filters and queries that have a star in the history of the session that is open; without one, and on the command line, in that of the user (filters) | fn session::switch::starred | at T-1; T-2; T-3
 E-5 | a file is another one than the session knew | the banner "This file changed since the session was used. The place can differ." stands above its records until it is closed or the file is read again (files) | fn banner#mountSinceBanner; session::saved::Current::has_changed | at A-7
-E-6 | a session with held files is opened | the banner "This session was made by somebody else. {count:file} were not opened." stands above the records or on the empty screen, with `Show them` for their paths and `Open them all` (files) | fn banner#mountHeldBanner | at T-5; A-7
-E-7 | no file of the open session is open | the empty screen says "None of the files of this session could be opened" when some are missing, else "{name} has no files yet" (files) | fn topbar#mountGoOn | at T-5; A-7; A-10; A-12
+E-6 | a session with held files is opened | the banner "This session was made by somebody else. {count:file} were not opened." stands above the records or on the empty screen, with `Show them` for their paths and `Open them all` (files) | fn banner#mountHeldBanner | at T-5; T-6; A-7; A-8
+E-7 | no file of the open session is open | the empty screen says "None of the files of this session could be opened" when some are missing, else "{name} has no files yet" (files) | fn topbar#mountGoOn | at T-1; T-3; T-5; T-6; A-7; A-10; A-12
 E-8 | a session is left with "Leave the session", after a yes to a question | the page says "Left {name}."; else "Left {name}. Everything in it is saved." (sessions) | fn sessionspanel#switchTo | at T-7
 E-9 | the program ends while a session is open | the page offers the command with --session, and with --session-dir when that was given; when a name in it cannot be written safely, it says "Start it again with this session." (sessions) | fn banner#startCommand | at T-9; T-10
-E-10 | a dropped file is being copied while another session is opened | the copy fails with "Another session was opened during the copy. Drop the file again." (files) | fn browse::upload::Upload::look_at_session | at T-1; T-5; T-7
+E-10 | a dropped file is being copied while another session is opened | the copy fails with "Another session was opened during the copy. Drop the file again." (files) | fn browse::upload::Upload::look_at_session | at T-1; T-2; T-5; T-7
 E-11 | another session is being opened, or an empty one made | the tab that asked for it shows "Opening {name}…" (sessions) | fn sessionspanel#mountSessions | at T-1; T-5
 
 ## fields
