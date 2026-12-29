@@ -337,8 +337,10 @@ pub(super) struct Held<'a> {
     /// The text, with U+FFFD for what is not UTF-8.
     readable: OnceCell<Cow<'a, str>>,
     /// What `json` has made of texts inside of it, by the place of each.
-    made: OnceCell<Box<RefCell<Vec<(*const u8, Shared)>>>>,
+    made: OnceCell<Box<MadeValues>>,
 }
+
+type MadeValues = RefCell<Vec<(*const u8, Shared)>>;
 
 /// Where a part of a condition is tested. It is on the stack at each level of
 /// nesting, so it is small.
@@ -1057,6 +1059,74 @@ mod tests {
             let found = result(condition, record);
             assert_eq!(found, Truth::from(*expected), "{condition} on {record}");
         }
+    }
+
+    /// Only the text of the record stays where it is as long as the record is tested.
+    #[test]
+    fn a_made_text_is_not_found_by_its_place() {
+        fn kept<'a>(value: Val<'_>) -> Val<'a> {
+            match value {
+                Val::Made(kind, made) => Val::Made(kind, made),
+                other => panic!("{other:?} has no text of its own"),
+            }
+        }
+        let cancel = Cancel::new();
+        let (watch, held) = (Watch::new(&cancel), Held::default());
+        let whole = br#"["\n1", "\n1"]"#;
+        let record = Record {
+            subject: subject(whole),
+            text: Some(whole),
+            bytes: whole.len() as u64,
+            valid: true,
+            held: &held,
+            start: Start {
+                paths: &[],
+                found: Found::Item,
+                item: None,
+            },
+            names: &[],
+            watch: &watch,
+        };
+        fn text(json: &[u8]) -> Val<'_> {
+            Val::Json(ValueKind::String, json)
+        }
+        let count = || held.made.get().map_or(0, |made| made.borrow().len());
+
+        let first = kept(record.parsed::<Core>(text(&whole[1..6])));
+        let again = kept(record.parsed::<Core>(text(&whole[1..6])));
+        assert_eq!(count(), 1, "the same one");
+        let other = kept(record.parsed::<Core>(text(&whole[8..13])));
+        assert_eq!(count(), 2, "one at another place");
+        drop((first, again, other));
+
+        let mut elsewhere = br#""\n1""#.to_vec();
+        let first = kept(record.parsed::<Core>(text(&elsewhere)));
+        elsewhere[3] = b'2';
+        let second = kept(record.parsed::<Core>(text(&elsewhere)));
+        let json = |value: &Val<'_>| value.json().expect("it has JSON").1.to_vec();
+        assert_eq!((json(&first), json(&second)), (b"1".into(), b"2".into()));
+        assert_eq!(count(), 0, "what nobody has is forgotten");
+    }
+
+    #[test]
+    fn a_text_as_a_number() {
+        check(
+            r#"{"s":["12.50"," +3\n",".5","-0","1e400","0x1","1 2",""],"n":1e400,"w":10e-1}"#,
+            &[
+                ("count(s, exists(number)) == 0", true),
+                ("count(s, number(.) is number) == 4", true),
+                ("sum(s[*], number(.)) != 0", false),
+                ("number(s[0]) + number(s[1]) + number(s[2]) == 16", true),
+                // Too large as a text, but not as a number.
+                ("type(number(s[4])) == \"missing\"", true),
+                ("number(n) == n and number(n) is integer", true),
+                // As it is written, also through both.
+                (
+                    "text(number(w)) == \"10e-1\" and text(number(s[0])) == \"12.5\"",
+                    true,
+                ),
+            ],
+        );
     }
 
     #[test]
