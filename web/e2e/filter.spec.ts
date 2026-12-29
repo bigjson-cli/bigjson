@@ -52,10 +52,10 @@ const skipElsewhere = () =>
     'Only Linux can drop a file from the page cache. Elsewhere the pass is done before a hand can act.',
   );
 
-/** Opens the Open dialog of a loaded page and opens a file from the disk, not from the memory. */
 /** The note while a search runs; its group is the count. */
-const CHECKED = new RegExp(records.searchingChecked(7).replace('7', '([\\d,]+)'));
+const CHECKED = records.searchingChecked(7).replace('7', '([\\d,]+)');
 
+/** Opens the Open dialog of a loaded page and opens a file from the disk, not from the memory. */
 async function openFromDisk(page: Page, path: string): Promise<void> {
   await page.locator('#empty-open').click();
   await page.getByRole('combobox', { name: pending.path }).fill(path);
@@ -136,12 +136,12 @@ test('finds one match at the end', async ({ page, run }) => {
   await expect(first.locator('.num')).toHaveText(/^(≈?1)?$/);
   // What was read while opening is taken out again, so that the search takes long.
   dropFromMemory(path);
-  await page.evaluate(() => {
+  await page.evaluate((note) => {
     const seen = { searched: new Set<string>(), counting: new Set<string>() };
     Object.assign(window, { seen });
     const look = () => {
       const view = document.querySelector('#viewport')?.textContent ?? '';
-      const searched = CHECKED.exec(view)?.[1];
+      const searched = new RegExp(note).exec(view)?.[1];
       if (searched) seen.searched.add(searched);
       const status = document.querySelector('#st-count')?.textContent ?? '';
       if (status.startsWith('counting…')) seen.counting.add(status);
@@ -151,7 +151,7 @@ test('finds one match at the end', async ({ page, run }) => {
       childList: true,
       characterData: true,
     });
-  });
+  }, CHECKED);
   await filterBy(page, 'needle == true');
   await expect(rows(page).filter({ hasText: '"needle"' })).toBeVisible({ timeout: 300_000 });
   await expect(count(page)).toContainText('1 match', { timeout: 300_000 });
