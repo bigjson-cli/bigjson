@@ -9,7 +9,7 @@
 //! worked out once and kept: see [`Over::unit`].
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use crate::cancel::Cancel;
 use crate::container::{
@@ -74,6 +74,22 @@ impl Touch {
 
 fn span_of(record: &Record) -> Option<Span> {
     record.text_end.map(|end| Span::new(record.start, end))
+}
+
+/// The places for the long records of all chunks whose marks are worked out, by whichever
+/// thread: many at once would take the memory of a record each. A thread that has one here asks
+/// for no other one here: what lies in a record is walked with places of its own, see
+/// [`Settling::each`].
+static ROOM: LazyLock<(Mutex<()>, LongRecords)> = LazyLock::new(Default::default);
+
+/// How a chunk is walked with them.
+fn in_room(cancel: &Cancel) -> Walk<'_> {
+    let (alone, long) = &*ROOM;
+    Walk {
+        cancel,
+        alone,
+        long,
+    }
 }
 
 /// Gets a record, its place in the chunk, and its text in the file if that was read.
@@ -224,13 +240,7 @@ impl Holders {
         cancel: &Cancel,
         each: &mut EachOf<'_>,
     ) -> Result<(), Error> {
-        let alone = Mutex::new(());
-        let how = Walk {
-            cancel,
-            alone: &alone,
-            long: &LongRecords::default(),
-        };
-        self.container.walk(chunk, how, &mut |walked| {
+        self.container.walk(chunk, in_room(cancel), &mut |walked| {
             let stands = Stands::InChunk(chunk.span.start, walked.position);
             let of = Of::record(self.list, &walked.record);
             // The end of a record that is still being indexed is that of the file.
@@ -262,13 +272,7 @@ impl Holders {
         cancel: &Cancel,
         each: &mut dyn FnMut(&Record, u32),
     ) -> Result<(), Error> {
-        let alone = Mutex::new(());
-        let how = Walk {
-            cancel,
-            alone: &alone,
-            long: &LongRecords::default(),
-        };
-        self.container.walk(chunk, how, &mut |walked| {
+        self.container.walk(chunk, in_room(cancel), &mut |walked| {
             each(&walked.record, walked.position);
             Ok(())
         })?;
@@ -1165,14 +1169,19 @@ impl Differs for Between {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
     use super::*;
     use crate::doc::Containers;
     use crate::doc::value::Sizes;
     use crate::jsonl::Lines;
     use crate::kind::FileKind;
+    use crate::limits::{LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE};
+    use crate::overlay::Frozen;
     use crate::overlay::changes::join::{Put, Swap};
-    use crate::overlay::changes::{Changes, NewChange, Step};
-    use crate::path::{ContainerPath, PathStep};
+    use crate::overlay::changes::{Action, Changes, NewChange, Step};
+    use crate::path::{ContainerPath, FieldPath, FieldStep, PathStep};
     use crate::source::ReadAt;
 
     fn numbers(chance: &mut u64, below: u64) -> u64 {
@@ -1213,6 +1222,76 @@ mod tests {
             first += u64::from(count.expect("the file can be read"));
         }
         all
+    }
+
+    /// A file that notes how many long records are held when somebody reads it.
+    struct Watched {
+        text: Vec<u8>,
+        most: AtomicUsize,
+    }
+
+    impl ReadAt for Watched {
+        fn size(&self) -> u64 {
+            self.text.size()
+        }
+
+        fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+            self.most.fetch_max(ROOM.1.taken(), Ordering::AcqRel);
+            self.text.read_at(offset, buffer)
+        }
+    }
+
+    /// Bulk changes are worked out on the whole text of a record, by many threads at once. They
+    /// have the places for that together.
+    #[test]
+    fn long_records_are_held_in_one_room() {
+        const RECORDS: usize = 2 * LONG_RECORDS_AT_ONCE;
+        let line = format!("[{}]\n", "1".repeat(LONG_RECORD_ABOVE_BYTES as usize + 1));
+        let bytes = Arc::new(Watched {
+            text: line.repeat(RECORDS).into_bytes(),
+            most: AtomicUsize::new(0),
+        });
+        let lines = Lines::new(Arc::<Watched>::clone(&bytes), 0, None);
+        lines.index(&Cancel::new()).expect("an index");
+        let file: Arc<dyn Container> = Arc::new(lines);
+        let root = Place {
+            path: ContainerPath::File,
+            container: Arc::clone(&file),
+        };
+        // A line is longer than a chunk, so no two of them begin in one.
+        let starts = (0..RECORDS as u64).map(|at| at * line.len() as u64);
+        let index_of = |start| file.chunk_at(start).expect("it is indexed");
+        let chunks: Vec<Chunk> = starts
+            .map(|start| file.chunk(index_of(start)).expect("a chunk"))
+            .collect();
+        let set = chunks.iter().map(|chunk| (*chunk, 1, vec![0])).collect();
+        let mut changes = Changes::new(Arc::clone(&file), FileKind::Jsonl);
+        let step = Step::Bulk {
+            at: root.clone(),
+            set: Frozen::from_positions(set, Vec::new()),
+            action: Action::Set {
+                path: FieldPath(vec![FieldStep::Position(0)]),
+                text: "2".to_owned(),
+            },
+            label: "".into(),
+        };
+        let prepared = changes
+            .prepare(step, &Cancel::new())
+            .expect("it can be made");
+        changes.apply(prepared);
+        let laid = changes.overlay().over(&root);
+        thread::scope(|scope| {
+            for chunk in &chunks {
+                let laid = &laid;
+                scope.spawn(move || {
+                    let marks = laid.marks(chunk, &Cancel::new()).expect("the marks");
+                    assert_eq!(marks.expect("it is touched").touched, [1]);
+                });
+            }
+        });
+        // Whoever reads such a record holds a place, and there are no others than in the room.
+        let most = bytes.most.load(Ordering::Acquire);
+        assert!((1..=LONG_RECORDS_AT_ONCE).contains(&most), "{most}");
     }
 
     /// Records go over the borders of chunks, and one can lie in many of them. The marks are
