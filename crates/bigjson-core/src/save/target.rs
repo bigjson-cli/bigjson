@@ -1,5 +1,6 @@
 //! The file that a writer makes: it has a name of its own until it is complete.
 
+use std::ffi::OsStr;
 use std::fs::{self, File, Metadata, OpenOptions, TryLockError as NoLock};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
@@ -568,24 +569,48 @@ fn beginning_of(target: &Path) -> Option<String> {
     Some(format!(".{name}{MARK}"))
 }
 
+/// What a temporary name begins with, for whatever target it was made. `None`: it is no
+/// temporary name.
+fn beginning_in(name: &OsStr) -> Option<&str> {
+    let rest = name.to_str()?.strip_suffix(ENDING)?;
+    let (beginning, number) = rest.split_at_checked(rest.len().checked_sub(16)?)?;
+    let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    let is_ours = number.bytes().all(is_digit)
+        && beginning
+            .strip_suffix(MARK)
+            .is_some_and(|name| name.starts_with('.'));
+    is_ours.then_some(beginning)
+}
+
+/// Keeps a file that is read from being [cleared](clear) away, until it is closed. Somebody
+/// can have opened what a crash has left, to rescue it. The files of all others get no lock.
+#[cfg(unix)]
+pub(crate) fn keep(file: &File, path: &Path) {
+    if path.file_name().and_then(beginning_in).is_some() {
+        // A file that is still written has the lock of its writer. Some network drives know
+        // no locks, and nothing is cleared there.
+        let _ = file.try_lock_shared();
+    }
+}
+
+/// On Windows [`clear`] leaves a file that is open, and a lock would stop its writer.
+#[cfg(not(unix))]
+pub(crate) fn keep(_file: &File, _path: &Path) {}
+
 /// Everything in the folder of `target` that has a temporary name for it.
 fn leftovers_of(target: &Path) -> impl Iterator<Item = PathBuf> {
     let beginning = beginning_of(target);
     let entries = fs::read_dir(folder_of(target)).into_iter().flatten();
     entries.flatten().filter_map(move |entry| {
         let name = entry.file_name();
-        let number = name
-            .to_str()?
-            .strip_prefix(beginning.as_deref()?)?
-            .strip_suffix(ENDING)?;
-        let is_digit = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-        let is_ours = number.len() == 16 && number.bytes().all(is_digit);
+        let is_ours = beginning_in(&name)? == beginning.as_deref()?;
         is_ours.then(|| entry.path())
     })
 }
 
 /// Deletes what a crash has left of earlier writers of this target: files with a temporary
-/// name that nobody writes any more. What cannot be deleted stays.
+/// name that nobody writes any more, and no bigjson [reads](keep). What cannot be deleted
+/// stays.
 pub(super) fn clear(target: &Path, system: System) {
     for path in leftovers_of(target) {
         if fs::symlink_metadata(&path).is_ok_and(|facts| facts.is_file()) {
@@ -594,8 +619,9 @@ pub(super) fn clear(target: &Path, system: System) {
     }
 }
 
-/// Whoever writes a temporary file holds its lock, and the system lets go of it when that
-/// program ends. A lock that cannot be had, for whatever reason, means: leave it.
+/// Whoever writes a temporary file holds its lock, and so does whoever [reads](keep) it. The
+/// system lets go of it when that program ends. A lock that cannot be had, for whatever
+/// reason, means: leave it.
 #[cfg(unix)]
 fn delete_unused(path: &Path, system: System) {
     // Some network drives give a lock only to those who may write. But the file can have got

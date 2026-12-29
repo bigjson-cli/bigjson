@@ -16,6 +16,7 @@ import type { Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
 import { shareWriter, totalOf } from './suggestbar.ts';
 import { hasChanges } from './texts/pending.ts';
+import * as sidebar from './texts/sidebar.ts';
 
 const CARD_DELAY = 350; // ms of rest on a field before its card opens
 const CARD_DELAY_AGAIN = 80; // the same, when a card is open already
@@ -224,7 +225,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
   /** `Find it…` has picked a file. The picker stays with the reason when nothing is sent. */
   async function move(from: string, to: string): Promise<void> {
     if (await mendOnce(session, [from], 'move', to)) return;
-    throw new RequestError('busy', 'bigjson is still opening this file. Try again in a moment.');
+    throw new RequestError('busy', sidebar.stillOpening);
   }
 
   function showMenu(row: MissingRow, anchor: HTMLElement): void {

@@ -1,7 +1,11 @@
 // "Export matching records" with the real program: to a path, as a download, and
 // what the reviews of the server found.
+
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
+import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as pending from '../src/texts/pending.ts';
 import { expect, filterBy, matches, openPage, test } from './page.ts';
 import { dropFromMemory, generate } from './program.ts';
 
@@ -34,14 +38,12 @@ const writeTo = (page: Page, path: string) =>
 const exportButton = (page: Page) => dialog(page).getByRole('button', { name: 'Export', exact: true });
 
 /** The message after the dialog, or the program's refusal inside it. */
-const told = (page: Page) => page.getByText(/^Exported \d/);
+const told = (page: Page) => page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`));
 
 test('exports lines', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   const found = await filtered(page);
-  await expect(dialog(page).locator('.affected')).toHaveText(
-    `${found.toLocaleString('en-US')} records to export`,
-  );
+  await expect(dialog(page).locator('.affected')).toHaveText(exportTexts.toExport(found));
   const path = testInfo.outputPath('matches.jsonl');
   await writeTo(page, path);
   await exportButton(page).click();
@@ -54,7 +56,7 @@ test('exports an array', async ({ page, run }, testInfo) => {
   const found = await filtered(page);
   const path = testInfo.outputPath('matches.json');
   await writeTo(page, path);
-  await dialog(page).getByRole('combobox', { name: 'Format' }).selectOption('json');
+  await dialog(page).getByRole('combobox', { name: exportTexts.formatLabel }).selectOption('json');
   await expect(dialog(page)).toContainText('broken records are left out');
   await exportButton(page).click();
   const message = (await told(page).textContent()) ?? '';
@@ -90,10 +92,10 @@ test('asks before it replaces', async ({ page, run }, testInfo) => {
   const found = await filtered(page);
   await writeTo(page, path);
   await exportButton(page).click();
-  const question = page.getByRole('dialog', { name: 'Replace the file' });
-  await expect(question).toContainText('again.jsonl exists. Replace it?');
+  const question = page.getByRole('dialog', { name: exportTexts.replaceTitle });
+  await expect(question).toContainText(exportTexts.exists('again.jsonl'));
   expect(readFileSync(path, 'utf8')).toBe('old\n');
-  await question.getByRole('button', { name: 'Replace' }).click();
+  await question.getByRole('button', { name: pending.replace }).click();
   await expect(told(page)).toContainText(path);
   expect(nonEmpty(readFileSync(path, 'utf8'))).toHaveLength(found);
 });
@@ -151,7 +153,7 @@ test('stops a waiting export', async ({ page, run, context }, testInfo) => {
   for (const other of others) await exportButton(other).click();
   await exportButton(page).click();
   await expect(dialog(page)).toContainText('Exporting…');
-  await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await dialog(page).getByRole('button', { name: common.cancel }).click();
   await expect(dialog(page)).toHaveCount(0);
   // It was stopped while it waited: the two still run.
   for (const other of others) await expect(dialog(other)).toContainText('Exporting…');

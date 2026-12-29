@@ -209,7 +209,7 @@ describe.each([
     backend.reply = ({ op }) => (op === 'storage.clear' ? 'hold' : undefined);
     clear(1).click();
     backend.lose();
-    await until(() => complaint() === 'The connection to bigjson was lost.', 'the reason');
+    await until(() => complaint() === common.connectionLost, 'the reason');
     backend.reply = () => undefined;
     await until(() => complaint() === null, 'the reason to go');
     backend.reply = ({ op }) => (op === 'storage.clear' ? failure('internal', 'No.') : undefined);

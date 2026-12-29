@@ -202,7 +202,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
       answer = await session.changes.preview(place, action);
     } catch (error) {
       if (mine !== questions) return;
-      const refused = error instanceof RequestError ? error : new RequestError('internal', String(error));
+      const refused =
+        error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
       if (refused.code === 'cancelled' || refused.code === 'not_open') return;
       // The page has checked the other fields, so a change that cannot be made has a wrong path.
       failure = { key, message: told(refused.message), isOfPath: refused.code === 'change_refused' };

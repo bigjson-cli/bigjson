@@ -17,6 +17,7 @@ import type {
   ViewRecord,
 } from '../src/protocol/index.ts';
 import * as editing from '../src/texts/editing.ts';
+import * as records from '../src/texts/records.ts';
 import type { Op } from '../src/transport.ts';
 import type { Windows } from '../src/windows.ts';
 import { failure, until } from './backend.ts';
@@ -1091,7 +1092,7 @@ describe('after a save each place is where it was', () => {
     expect(one.places).toEqual([root]);
     await topIs(page, 199);
     await until(() => notices.length > 0, 'the message');
-    expect(notices).toEqual(['This part of the file is gone.']);
+    expect(notices).toEqual([records.partGone]);
   });
   it.each(['index.progress', 'files.updated'])(
     'a list in a document waits until the file is indexed again: %s',
@@ -1132,7 +1133,7 @@ describe('after a save each place is where it was', () => {
       else backend.push({ ev: news, file: info.id, ...isDone });
       await until(() => Boolean(place.windows), 'the list again');
       expect(place.filter?.text).toBe('total > 2');
-      expect(notices).not.toContain('This part of the file is gone.');
+      expect(notices).not.toContain(records.partGone);
     },
   );
   it('a list in a document, saved by the demo server', async () => {
@@ -1175,7 +1176,7 @@ describe('after a save each place is where it was', () => {
     }
     await until(() => place.windows !== null && texts().length === 2, 'the list again');
     expect(place.filter?.text).toBe('total > 2');
-    expect(notices).not.toContain('This part of the file is gone.');
+    expect(notices).not.toContain(records.partGone);
   });
   it('a list without a view follows its record', async () => {
     const page = await showAt200();
