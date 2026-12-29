@@ -82,6 +82,8 @@ interface Row {
   revert: HTMLButtonElement;
   /** The entry that it shows, as JSON text. */
   of: string;
+  /** The change state of the answer that brought it. */
+  rev: number | undefined;
 }
 
 /** `save`: the key, the button of the bar and that of the drawer. */
@@ -268,6 +270,7 @@ export function mountPending(session: Session, actions: PendingActions): { save(
       ...filtersOf(entry).map((text) => h('code.where', {}, text)),
       ...('before' in entry ? [part('before', entry.before)] : []),
       ...('after' in entry ? [part('after', entry.after)] : []),
+      ...(entry.rests ? [h('p.form-note', {}, pending.rests)] : []),
     );
   }
 
@@ -275,6 +278,8 @@ export function mountPending(session: Session, actions: PendingActions): { save(
     const { seq } = entry;
     const text = JSON.stringify(entry);
     const known = rows.get(seq);
+    const rev = of?.pending.entriesRev;
+    if (known) known.rev = rev;
     if (known?.of === text) return known;
     const made: Row = known ?? {
       el: h('li.change'),
@@ -284,11 +289,11 @@ export function mountPending(session: Session, actions: PendingActions): { save(
           type: 'button',
           'aria-label': pending.revertChange,
           title: pending.revert,
-          onclick: () => void session.changes.revert(seq),
+          onclick: () => void session.changes.revert(seq, made.rev),
         },
         icon('revert'),
       ),
-      of: text,
+      ...{ of: text, rev },
     };
     made.of = text;
     fill(made, entry);

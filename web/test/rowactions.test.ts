@@ -858,6 +858,54 @@ async function withMenu(file: SampleFile, options: DemoOptions = {}) {
   return { ...shown, offers, choose, openMenu, container, id, change, sent, notices, buttons };
 }
 
+it('the menu keeps which value was picked, and when it was seen', async () => {
+  const text = '{"a":1,"b":{"a":2},"a":[3],"a":4}';
+  const page = await withMenu(fileOf([text, text]));
+  const { session, rows, items, backend } = page;
+  const rename = vi.spyOn(session.editors?.editor as RecordEditor, 'rename');
+  const parts = (path: ValuePath) => [
+    ...(rows()[1] as Element).querySelectorAll<HTMLElement>(`[data-path='${keyOf(path)}']`),
+  ];
+  const chosen = async (part: HTMLElement | undefined) => {
+    part?.click();
+    button('More', $('viewport')).click();
+    items()
+      .find(({ textContent }) => textContent === editing.renameKey)
+      ?.click();
+    await settle();
+    return rename.mock.lastCall;
+  };
+  const id = page.id(1);
+  // Of the list, a click on either bracket.
+  const [first, start, end, last] = parts(['a']);
+  for (const [part, nth] of [
+    [first, 1],
+    [start, 2],
+    [end, 2],
+    [last, 3],
+  ] as const) {
+    expect(await chosen(part)).toEqual([expect.objectContaining({ id, nth, rev: 0 }), ['a']]);
+  }
+  expect((await chosen(parts(['b', 'a'])[0]))?.[0].nth).toBeUndefined();
+
+  // The file is read again while the menu is open.
+  first?.click();
+  button('More', $('viewport')).click();
+  const remove = items().find(({ textContent }) => textContent === editing.deleteRecord);
+  const zoom = items().find(({ textContent }) => textContent === 'Zoom in');
+  expect(zoom).toBeUndefined();
+  Object.assign(backend.server.file(1), { rev: 30 });
+  backend.server.pending.forget(1);
+  // The page has the new rows by then.
+  const { windows } = session.place ?? {};
+  vi.spyOn(windows as NonNullable<typeof windows>, 'seenRev').mockReturnValue(31);
+  remove?.click();
+  await settle();
+  expect(backend.requests('change.add').at(-1)).toMatchObject({ change: { kind: 'delete', id }, rev: 0 });
+  expect(backend.server.pending.count(backend.server.file(1))).toBe(0);
+  expect(page.notices).toEqual(['This list is not open']);
+});
+
 describe('the menu knows what is possible', () => {
   const ON = {
     [editing.editRecord]: true,

@@ -601,7 +601,8 @@ it('what is not a scalar opens the editor', async () => {
   const { editing: rows } = page;
   const line = page.line(0);
   for (const path of [[], ['user'], ['tags']]) rows.edit(line, path);
-  expect(opened.mock.calls).toEqual([[line], [line], [line]]);
+  const seen = { ...line, rev: 0 };
+  expect(opened.mock.calls).toEqual([[seen], [seen], [seen]]);
   page.viewport.focus();
   await page.key('ArrowDown');
   await page.key('Enter');
@@ -620,6 +621,63 @@ it('what is not a scalar opens the editor', async () => {
   await broken.key('ArrowDown');
   await broken.key('Enter');
   expect(raw).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'raw' }));
+});
+
+describe('of names that occur more than once', () => {
+  const DOUBLED = '{"a":1,"a":{"b":2,"b":3},"c":4,"a":5}';
+
+  it('the one that was clicked is renamed', async () => {
+    const page = await show([DOUBLED, '{"a":6}']);
+    const renamed = vi.spyOn(page.editor, 'rename');
+    page.viewport.focus();
+    await page.key('ArrowDown');
+    await page.key('ArrowRight', { shiftKey: true });
+    // The lines: the bracket, a, a with b, b and its bracket, c, a, the bracket, and the next record.
+    const rename = (row: number) => {
+      const line = page.line(row);
+      page.editing.rename(line, line.path);
+      return renamed.mock.lastCall?.[0].nth;
+    };
+    expect(page.line(2).path).toEqual(['a']);
+    expect([1, 2, 5, 6, 7].map(rename)).toEqual([1, 2, 2, undefined, 3]);
+    expect(renamed.mock.lastCall).toEqual([expect.objectContaining({ id: '0', rev: 0 }), ['a']]);
+    // A path cannot tell in which `a` this one is, so the record is edited.
+    const opened = vi.spyOn(page.editor, 'open');
+    renamed.mockClear();
+    page.editing.rename(page.line(3), ['a', 'b']);
+    expect([renamed.mock.calls.length, opened.mock.calls.length]).toEqual([0, 1]);
+    // One name that is there once.
+    page.editing.rename(page.line(9), ['a']);
+    expect(renamed.mock.lastCall?.[0].nth).toBeUndefined();
+    // The same of a record that is cut: the name can come once more where nobody sees it.
+    const { windows } = page.session.place ?? {};
+    const real = windows?.record.bind(windows);
+    vi.spyOn(windows as NonNullable<typeof windows>, 'record').mockImplementation((id) => {
+      const record = real?.(id) ?? null;
+      return record && { ...record, cut: true };
+    });
+    page.editing.rename(page.line(9), ['a']);
+    expect(renamed.mock.lastCall?.[0].nth).toBe(1);
+  });
+
+  it('and it is the one that has the new name then', async () => {
+    const page = await show([DOUBLED]);
+    page.viewport.focus();
+    await page.key('ArrowDown');
+    await page.key('ArrowRight', { shiftKey: true });
+    // As the field for the new name does it.
+    vi.spyOn(page.editor, 'rename').mockImplementation((line, path) => {
+      void page.session.changes.rename(line, path, 'new');
+    });
+    page.editing.rename(page.line(2), ['a']);
+    await settle();
+    const { text } = (await page.other.ask('record.get', {
+      file: page.file,
+      container: [],
+      record: '0',
+    })) as { text: string };
+    expect(text.trim()).toBe('{"a":1,"new":{"b":2,"b":3},"c":4,"a":5}');
+  });
 });
 
 it('a name that occurs twice', async () => {

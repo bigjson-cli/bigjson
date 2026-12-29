@@ -715,6 +715,90 @@ describe('find leads into a record with changes', () => {
   });
 });
 
+describe('the server is told in which state a record was seen', () => {
+  const revs = ({ backend }: Pick<Page, 'backend'>, op: 'change.add' | 'container.find') =>
+    backend.requests(op).map(({ rev }) => rev);
+
+  it('that of the answer, and not the newest that the tab has heard of', async () => {
+    const page = await show();
+    const { changes, updated, answers, one } = page;
+    answers['change.add'] = () => ({ seq: 1 });
+    answers['container.find'] = () => ({ container: ['0'] });
+    // The rows are not asked for again: nothing in them has changed.
+    updated(9, 1, []);
+    expect(one.place.windows?.rev).toBe(9);
+    await changes.add(set('0'));
+    // A line that somebody has kept since.
+    await changes.add(set('0'), { ...lineOf('0'), rev: 3 });
+    // It is that of its own record alone.
+    await changes.add(set(idAt(page, 2)), { ...lineOf('0'), rev: 3 });
+    // The start is no record.
+    await changes.add({ kind: 'insert', container: [], after: null, text: '1' });
+    expect(revs(page, 'change.add')).toEqual([0, 3, 0, undefined]);
+    await changes.find('0', []);
+    await changes.find('0', [], 3);
+    expect(revs(page, 'container.find')).toEqual([0, 3]);
+    expect(changes.seen(lineOf('0'))).toEqual({ ...lineOf('0'), rev: 0 });
+    expect(changes.seen({ ...lineOf('0'), rev: 3 }).rev).toBe(3);
+  });
+  it('that of the record, and not of its entry in a newer list', async () => {
+    const { changes, backend, answers } = await show();
+    answers['change.list'] = () => listed(50, [deleted(40, '0')]);
+    answers['change.revert'] = () => ({});
+    await changes.restore('0');
+    await changes.restore('0', 7);
+    await changes.revert(40, 50);
+    await changes.revert(40);
+    expect(backend.requests('change.revert').map(({ rev }) => rev)).toEqual([0, 7, 50, undefined]);
+  });
+  it('an editor has the state of the new file after a save', async () => {
+    const page = await showAt200();
+    const { changes, one, viewId, progress, updated, answers } = page;
+    answers['change.add'] = () => ({ seq: 1 });
+    const replace = (id: RecordId): Change => ({ kind: 'replace', container: [], id, text: '{}' });
+    const [from, to] = [idAt(page, 202), idAt(page, 205)];
+    changes.openEditor(from, 'typed', false);
+    updated(12, 2, []);
+    await changes.add(replace(from));
+    progress(100, { done: true, anchors: [anchorOf(viewId, [], idAt(page, 200), { [from]: to })] });
+    // Before the first answer of the new view is here: a save makes one step.
+    await changes.add(replace(to));
+    expect(revs(page, 'change.add')).toEqual([0, 13]);
+    // With nothing to save there may be no new state. The row tells it.
+    await until(() => Boolean(one.place.windows?.record(to)), 'the row');
+    progress(100, { done: true, anchors: [anchorOf(viewOf(one.place), [], to, { [to]: to })] });
+    await until(() => Boolean(one.place.windows?.record(to)), 'the row once more');
+    await changes.add(replace(to));
+    expect(revs(page, 'change.add').at(-1)).toBe(0);
+  });
+  it('a zoom into what was seen before the file was read again', async () => {
+    const page = await show();
+    const { session, one, backend, refuse, notices } = page;
+    Object.assign(backend.server.file(one.info.id), { rev: 20 });
+    await session.reload(one);
+    await until(() => Boolean(one.place.windows?.record('0')), 'the rows');
+    session.zoomIn({ ...lineOf('0'), path: ['items'], kind: 'open', rev: 4 });
+    // The rows would lead to the list of another record.
+    expect(one.place.path).toEqual([]);
+    await refuse('container.find', 'not_open');
+    expect(revs(page, 'container.find')).toEqual([4]);
+    expect([one.place.path, notices]).toEqual([[], ['The server says not_open.']]);
+    session.zoomIn({ ...lineOf('0'), path: ['items'], kind: 'open', rev: 21 });
+    expect(one.place.path).toEqual(['0', 'items']);
+  });
+});
+
+it('a rename names the member that was clicked', async () => {
+  const { changes, answers, backend } = await show();
+  answers['change.add'] = () => ({ seq: 1 });
+  await changes.rename({ ...lineOf('0'), nth: 2, rev: 0 }, ['items', 0, 'a'], 'b');
+  await changes.rename(lineOf('0'), ['n'], 'm');
+  expect(backend.requests('change.add').map(({ change }) => change)).toEqual([
+    { kind: 'rename', container: [], id: '0', path: ['items', 0, 'a'], to: 'b', nth: 2 },
+    { kind: 'rename', container: [], id: '0', path: ['n'], to: 'm' },
+  ]);
+});
+
 describe('bulk changes', () => {
   it('what the view on the screen counts', async () => {
     const { changes, one, backend, answer, refuse } = await show();
@@ -1488,6 +1572,23 @@ describe('the record of the editor goes away', () => {
     await until(() => one.place.editor === null, 'the end of the draft');
     expect(notices).toEqual([editing.draftLost]);
   });
+  it('the one before a new one goes, and that finds another place', async () => {
+    const page = await show();
+    const { changes, one, answers, updated, notices } = page;
+    const at = (number: number) => idAt(page, number);
+    changes.openEditor(at(5), 'typed', true);
+    answers['record.get'] = ({ record }: RequestMessage & { record?: RecordId }) =>
+      record === at(3) ? { rev: 4, text: '{}', bytes: 2, valid: true } : failure('bad_id');
+    updated(4, 2, [at(5)]);
+    await until(() => one.place.editor?.id === at(3), 'the next one above');
+    expect(one.place.editor).toEqual({ id: at(3), isNew: true, text: 'typed' });
+    // None is left.
+    await until(() => one.place.windows?.next('0', -1) === 'end', 'the start');
+    answers['record.get'] = () => failure('bad_id');
+    updated(5, 2, null);
+    await until(() => one.place.editor?.id === null, 'the start of the list');
+    expect(notices).toEqual([]);
+  });
   it('it had gone when the editor was opened', async () => {
     const { one, changes, answers, updated, backend, notices } = await show();
     const asked = () => backend.requests('record.get').filter(({ record }) => record === '0');
@@ -1544,6 +1645,12 @@ describe('saved while an editor is open', () => {
     await until(() => Boolean(one.place.windows), 'the view');
     page.updated(9, 1, []);
     progress(100, { done: true, anchors: [anchorOf(viewOf(one.place), [], idAt(page, 200))] });
+    if (isNew) {
+      // Nobody knows what stands above it: it goes to where the user is.
+      expect(one.place.editor).toEqual({ id: idAt(page, 200), isNew, text: 'typed' });
+      expect(notices).toEqual([]);
+      return;
+    }
     expect(one.place.editor).toBeNull();
     expect(notices).toEqual([editing.draftLost]);
     changes.closeEditor();
@@ -1580,6 +1687,46 @@ describe('saved while an editor is open', () => {
     });
     await session.setFilter('');
     expect(atOnce).toBe(before);
+  });
+  it('of a new record, and the records above it are deleted', async () => {
+    const page = await showAt200();
+    const { changes, one, viewId, progress, notices, backend } = page;
+    const at = (number: number) => idAt(page, number);
+    changes.openEditor(at(202), 'typed', true);
+    // The server is asked at once for all that can come in the place of that one, the nearest first.
+    const { keep = [] } = backend.requests('view.hint').findLast(({ view }) => view === viewId) ?? {};
+    expect(keep.slice(0, 4)).toEqual([202, 201, 200, 199].map(at));
+    const { editor } = one.place;
+    if (editor) editor.text = 'typed more';
+    const ids = { [at(203)]: '3', [at(198)]: '98', [at(199)]: '99' };
+    progress(100, { done: true, anchors: [anchorOf(viewId, [], '3', ids)] });
+    expect(one.place.editor).toEqual({ id: '99', isNew: true, text: 'typed more' });
+    expect(notices).toEqual([]);
+  });
+  it('of a new record, and nothing is left above it', async () => {
+    const page = await show();
+    const { changes, one, progress, updated, notices } = page;
+    updated(3, 2, []);
+    await until(() => one.place.windows?.next('0', -1) === 'end', 'the start');
+    const [second, third] = [idAt(page, 2), idAt(page, 3)];
+    changes.openEditor(second, 'typed', true);
+    const anchor = anchorOf(viewOf(one.place), [], '0', { [third]: '0' });
+    progress(100, { done: true, anchors: [anchor] });
+    // It is the first one then, and does not stand behind the one that was below it.
+    expect(one.place.editor).toEqual({ id: null, isNew: true, text: 'typed' });
+    expect(notices).toEqual([]);
+  });
+  it('and a filter hides what stands above', async () => {
+    const page = await show();
+    const { changes, session, one, progress, updated } = page;
+    updated(3, 2, []);
+    await session.setFilter('n > 100');
+    const first = idAt(page, 102);
+    await until(() => one.place.windows?.next(first, -1) === 'end', 'the first match');
+    changes.openEditor(first, 'typed', true);
+    progress(100, { done: true, anchors: [anchorOf(viewOf(one.place), [], '55')] });
+    // Not the start of the file, which is far away.
+    expect(one.place.editor).toMatchObject({ id: '55' });
   });
   it('of a new record at the start', async () => {
     const page = await showAt200();

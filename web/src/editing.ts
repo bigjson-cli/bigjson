@@ -10,6 +10,7 @@ import { h, say } from './doors.ts';
 import type { FileTab, LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
+import { occurrenceOf } from './lines.ts';
 import type { RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
 import type { RecordEditor } from './recordeditor.ts';
 import { findValue } from './rowactions.ts';
@@ -94,12 +95,6 @@ function isJson(text: string): boolean {
     return false;
   }
 }
-
-/**
- * Which of several values with the same path a line shows: see `LineRef.key`. On the one line of a
- * closed record nobody can tell, so it counts as the first.
- */
-const timeOf = ({ key, path }: LineRef): number => Number(key.slice(keyOf(path).length + 1)) || 1;
 
 export function mountEditing(session: Session, editor: RecordEditor): Editing {
   const viewport = $('viewport');
@@ -411,7 +406,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     wanted = own;
     const { value, times, isUnclear } = findValue(session, line, path);
     if (!value) return; // behind the end of a line that is cut
-    const isOther = timeOf(line) !== times;
+    const isOther = occurrenceOf(line) !== times;
     const isPart = value.is === 'part' && value.kind !== 'string';
     const isFull = value.is === 'text' && /^[[{]/.test(value.text);
     if (value.is === 'broken' || isPart || isFull || isUnclear || isOther) {
@@ -484,7 +479,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
         return;
       }
       moveOnFrom(line.id, place);
-      await changes.revert(seq);
+      await changes.revert(seq, line.rev);
       return;
     }
     await changes.add({ kind: 'delete', container: place.path, id: line.id }, line);
@@ -499,8 +494,25 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   }
 
   async function restore(line: LineRef): Promise<void> {
-    await changes.restore(line.id);
+    await changes.restore(line.id, line.rev);
     session.view.sayCurrent?.();
+  }
+
+  /**
+   * Of members with one name only the one that was clicked is renamed. A path cannot lead to one in
+   * the first of two objects with the same name: there the record is edited.
+   */
+  function rename(line: LineRef, path: ValuePath): void {
+    const { times, isUnclear } = findValue(session, line, path);
+    if (isUnclear) {
+      editor.open(line);
+      return;
+    }
+    const isCut = session.place?.windows?.record(line.id)?.cut ?? false;
+    const { nth = occurrenceOf(line), ...one } = line;
+    // Of a record that is not here whole nobody knows whether the name comes once more.
+    const isOneOfMany = path.length > 0 && (times > 1 || nth > 1 || isCut);
+    editor.rename(isOneOfMany ? { ...one, nth } : one, path);
   }
 
   return {
@@ -511,22 +523,22 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     edit(line, path) {
       if (NOT_EDITED.has(line.kind) || !changes.mayEdit(line.id)) return;
       if (line.kind === 'lazy') session.tell(editing.zoomToEdit);
-      else void editValue(line, path);
+      else void editValue(changes.seen(line), path);
     },
     editRecord(line) {
-      if (changes.mayEdit(line.id)) editor.open(line);
+      if (changes.mayEdit(line.id)) editor.open(changes.seen(line));
     },
     insertBelow(line) {
-      if (mayChange()) editor.insert(line, false);
+      if (mayChange()) editor.insert(changes.seen(line), false);
     },
     insertAbove(line) {
-      if (mayChange()) editor.insert(line, true);
+      if (mayChange()) editor.insert(changes.seen(line), true);
     },
     rename(line, path) {
-      if (changes.mayEdit(line.id)) editor.rename(line, path);
+      if (changes.mayEdit(line.id)) rename(changes.seen(line), path);
     },
-    duplicate: (line) => void duplicate(line),
-    remove: (line) => void remove(line),
-    restore: (line) => void restore(line),
+    duplicate: (line) => void duplicate(changes.seen(line)),
+    remove: (line) => void remove(changes.seen(line)),
+    restore: (line) => void restore(changes.seen(line)),
   };
 }
