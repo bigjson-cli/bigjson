@@ -441,3 +441,22 @@ fn a_path_leads_to_its_value_in_any_order() {
         ]
     );
 }
+
+/// Small and large objects are gone through in two ways.
+#[test]
+fn a_key_that_comes_again_hides_the_one_before() {
+    let schema = json!({ "additionalProperties": { "type": "number" }, "maxProperties": 1 });
+    for count in [2, 8, 9, 50] {
+        let mut limits = schema.clone();
+        limits["maxProperties"] = json!(count);
+        let read = Schema::read(&limits.to_string()).expect("a schema");
+        let names: Vec<String> = (0..count).map(|name| format!("\"k{name}\":1")).collect();
+        // The first and the second name are there before with a text.
+        let record = format!(r#"{{"k1":"","\u006b0":"",{}}}"#, names.join(","));
+        assert_eq!(explain(&read, &record, 20), Checked::Fits, "{count}");
+        let record = format!(r#"{{{},"\u006b1":""}}"#, names.join(","));
+        let said = violations(&read, &record, 20);
+        assert_eq!(said.kinds, ["* · type"], "{count}");
+        assert_eq!(said.first.len(), 1);
+    }
+}
