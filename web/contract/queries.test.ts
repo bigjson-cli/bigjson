@@ -494,6 +494,7 @@ describe('the editor and the preview', () => {
       '$.filter(n in [1, -"a"])|',
       '$.filter(a[-] == 2)|',
       '$.filter(a[-x] == 2)|',
+      '$.filter($record[-] == 2)|',
       '$.filter(a[-1.5] == 2)|',
       '$.filter(a matches /^.$/-1)|',
       '$.filter(a matches /x/ + "b")|',
@@ -509,7 +510,7 @@ describe('the editor and the preview', () => {
 
   it('an analysis of a query is equal', async () => {
     let [columns, errors, offers] = [0, 0, 0];
-    expect(TEXTS.events.length + TEXTS.orders.length).toBe(60);
+    expect(TEXTS.events.length + TEXTS.orders.length).toBe(61);
     for (const name of DATASETS) {
       for (const marked of TEXTS[name]) {
         const cursor = marked.indexOf('|');
@@ -519,6 +520,8 @@ describe('the editor and the preview', () => {
           const answer = await same(async (tab) => {
             const { file, container } = await listOf(tab, name);
             await tab.view(file, container);
+            // The program does not wait for it, and offers no fields before.
+            await tab.ask('profile.get', { file, container });
             const asked = { file, container, text, cursor, format };
             const { tokens, error, columns, whole, completions } = await tab.ask('query.analyze', asked);
             return { text, tokens, error, columns, whole, labels: completions.map(({ label }) => label) };
@@ -611,6 +614,8 @@ describe('the editor and the preview', () => {
         'nothing ',
         'nothing.a == ',
       ],
+      // A `.` alone, a name in quotes and an open path.
+      ...['. ', '. == ', '."user-agent" ', '."user-agent" == ', 'items[*].', 'items[*]. ', '$record[-'],
       // Brackets that hold no step end no path.
       ...['a[.] ', 'a[b.] ', 'level in [.5] ', 'a[-1] ', 'a[1] ', 'a[1.*] '],
     ],

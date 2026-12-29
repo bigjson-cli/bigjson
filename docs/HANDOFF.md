@@ -33,10 +33,10 @@ Plans, all in `docs/superpowers/plans/`:
 | Branch | Package | State |
 |---|---|---|
 | `claude/p3-f2-views`, pull request 186 | f2: views follow changes | reviewed, ready |
-| `claude/p3-p-outputs` | p: exports and bulk preview with changes | being mended after the second look |
+| `claude/p3-p-outputs` | p: exports and bulk preview with changes | mended, third look |
 | `claude/p3-g1-save` | g1: Save | reviewed, ready |
 | `claude/p3-g2-save-as` | g2: Save as | reviewed, being mended; built on g1 |
-| `claude/p3-q-quitting` | q: quitting and leaving with changes | mended, second look; holds g1 |
+| `claude/p3-q-quitting` | q: quitting and leaving with changes | reviewed, one sentence is being mended; holds g1 |
 | `claude/p4-a1-reading`, `claude/p4-b-inference` | a1 and b: a schema is read, and made from the profile | reviewed, ready |
 | `claude/p4-a2-checking` | a2: a record is checked | in review; built on a1 |
 | `claude/lang-l3c-program-3` | l3c, round 3 | after f2 |
@@ -106,9 +106,9 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 
 **One filter syntax is held by one set of cases:** `crates/bigjson-core/tests/one_syntax.rs` and `web/test/one-syntax.test.ts` run every case of Conditions in a query too, and hold a list of what is left out, with reasons. `web/contract/queries.test.ts` compares program and demo: results, messages with their places, colours, and completion. More random cases: `PROPTEST_CASES=6000` for `one_syntax` and `queries_property`, `BIGJSON_RANDOM=20` for `web/test/one-syntax.test.ts` and `web/test/demo-query-conditions.test.ts`.
 
-**Last run of all checks**, on `b3f87c6`: 2,626 Rust tests passed, 0 failed, 3 ignored; text tools 31; page 2,991; contract 46; end to end in Chromium 115; builds, formatting, type check and lints clean.
+**Last run of all checks**, on `01d48ba`: 2,812 Rust tests passed, 0 failed, 4 ignored; text tools 31; page 3,787; contract 50; end to end in Chromium 136; builds, formatting, type check and lints clean.
 
-**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`, `edits_can_be_stopped`, `a_program_that_ends_badly_is_told`; web `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
+**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`, `edits_can_be_stopped`, `memory_stays_within_its_limit`, `a_program_that_ends_badly_is_told`; web `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`, `random steps keep a sound tree`, and the two of `filterbar` about Escape; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
 
 ## Rules of the owner (in force)
 
