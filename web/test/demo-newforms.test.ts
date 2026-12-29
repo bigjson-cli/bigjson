@@ -98,6 +98,7 @@ describe('$index and $name', () => {
     ] as const) {
       expect([condition, errorOf(condition).start]).toEqual([condition, start]);
     }
+    expect(errorOf(`$${name}`).message).toBe(filters.onlyInItems('any, all, count', 'sum', `$${name}`));
     expect(() => compile(`all(a, len($${name}) == 1)`)).not.toThrow();
     expect(() => compile(`sum(a, $${name}) == 1`)).not.toThrow();
     expect(errorOf(`exists($${name})`)).toBeDefined();

@@ -1,7 +1,7 @@
 // What conditions in the demo server learn for one filter syntax: arithmetic, and the
 // seam that the query language uses: cut, read and test.
 import { describe, expect, it } from 'vitest';
-import { compile, type Look, testOf } from '../src/demo/evaluate.ts';
+import { compile, Kept, type Look, testOf } from '../src/demo/evaluate.ts';
 import { Budget, Stop } from '../src/demo/queries/values.ts';
 import { cut, QueryError, readCondition } from '../src/demo/query.ts';
 import { utf8Length } from '../src/demo/text.ts';
@@ -92,6 +92,25 @@ describe('the cut', () => {
     expect(found.tokens.at(-1)?.end).toBe(found.close);
   });
 
+  it('asks the caller about each pattern, in turn, in the place of the limit of a condition', () => {
+    const asked: string[] = [];
+    const text = '$.filter(a matches /x/ and b matches /yy/g)';
+    const found = cut(text, 9, (body) => {
+      asked.push(body);
+      return body === 'yy' ? filters.patternTooLarge : null;
+    });
+    expect(asked).toEqual(['x', 'yy']);
+    expect(found.problem).toMatchObject({
+      message: filters.patternTooLarge,
+      start: 37,
+      end: 42,
+      code: 'regex',
+    });
+    const long = `$.filter(a matches /${'a.'.repeat(5_000)}/)`;
+    expect(cut(long, 9).problem?.message).toBe(filters.patternTooLarge);
+    expect(cut(long, 9, () => null).problem?.message).not.toBe(filters.patternTooLarge);
+  });
+
   it('has no close when the call is not closed', () => {
     expect(of('$.filter(a and (b)').close).toBeNull();
   });
@@ -168,7 +187,7 @@ describe('the reader', () => {
 
 describe('the test', () => {
   const RECORD = '{"limit":5,"items":[{"price":7},{"price":1}],"sku":"a"}';
-  const record = tested(RECORD);
+  const record = { line: 1, bytes: utf8Length(RECORD), raw: RECORD };
   const run = (condition: string, look: Partial<Look>, names: string[] = []) => {
     const text = `$.filter(${condition})`;
     const reading = readCondition(text, cut(text, 9), { names, place: 'method' });
@@ -199,6 +218,38 @@ describe('the test', () => {
   it('has the position, and the facts of the record', () => {
     expect(run('$index == 3', { index: 3 })).toBe(true);
     expect(run('$line == 1 and $bytes > 10 and $valid and $raw contains "sku"', {})).toBe(true);
+  });
+
+  it('parses a value that looks share once', () => {
+    const [value, kept] = [new Kept('{"price":7}'), new Kept(RECORD)];
+    const budget = new Budget();
+    const reads: number[] = [];
+    const counting = {
+      spend: (steps: number) => budget.spend(steps),
+      make: (bytes: number) => budget.make(bytes),
+      read: (bytes: number) => reads.push(bytes),
+    };
+    const look = { value, search: 'item' as const, budget: counting, record: { ...record, value: kept } };
+    for (let at = 0; at < 3; at++) {
+      expect(run('price > 5 and $record.limit == 5', look)).toBe(true);
+    }
+    expect(reads.filter((bytes) => bytes === RECORD.length)).toHaveLength(1);
+    expect(reads.filter((bytes) => bytes === value.json.length)).toHaveLength(1);
+    // A condition that needs the order of names reads it once more, and only once.
+    const names = new Kept('{"o":{"b":0,"1":0}}');
+    reads.length = 0;
+    const second = () => run('any(o, $name == "1" and $index == 1)', { ...look, value: names });
+    expect([run('any(o, $name == "1")', { ...look, value: names }), second(), second()]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(reads.filter((bytes) => bytes === names.json.length)).toHaveLength(2);
+  });
+
+  it('takes the values of names as they are kept', () => {
+    const r = new Kept(RECORD);
+    expect(run('. < r.limit', { value: '4', search: 'item', name: () => r }, ['r'])).toBe(true);
   });
 
   it('spends the steps of the caller, and its limit is not a false', () => {

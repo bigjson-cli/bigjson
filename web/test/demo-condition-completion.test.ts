@@ -1,7 +1,7 @@
 // Completion for the forms of one filter syntax, in the filter bar and inside of a
 // query (Conditions reference, 13; Queries reference, 15.3).
 import { describe, expect, it } from 'vitest';
-import { complete, type InQuery, type Known } from '../src/demo/query.ts';
+import { complete, type Inside, type Known } from '../src/demo/query.ts';
 import type { Field, ValueType } from '../src/protocol/index.ts';
 import type { Text } from '../src/text.ts';
 
@@ -31,9 +31,9 @@ const known: Known = {
 };
 
 /** The labels at the end of the text. */
-const at = (text: string, inQuery?: InQuery) =>
+const at = (text: string, inQuery?: Inside) =>
   complete(text, text.length, known, inQuery).map(({ label }) => label);
-const metas = (text: string, inQuery?: InQuery) => at(text, inQuery).filter((label) => label.startsWith('$'));
+const metas = (text: string, inQuery?: Inside) => at(text, inQuery).filter((label) => label.startsWith('$'));
 
 const OUTSIDE = ['$line', '$bytes', '$valid', '$raw'];
 
@@ -127,10 +127,10 @@ describe('the functions and the places', () => {
 
 describe('inside of a query', () => {
   const names = (detail: string) => detail as Text;
-  const query = (from: number, more: Partial<InQuery> = {}): InQuery => ({
+  const query = (from: number, more: Partial<Inside> = {}): Inside => ({
     from,
     names: [],
-    method: false,
+    place: 'step' as const,
     isRecord: true,
     record: known.fields,
     ...more,
@@ -145,7 +145,11 @@ describe('inside of a query', () => {
 
   it('has the names before the fields, and their members', () => {
     const r = { name: 'r', detail: names('record'), fields: known.fields };
-    const inside = query('$.map(r => r.items.filter('.length, { names: [r], method: true, isRecord: false });
+    const inside = query('$.map(r => r.items.filter('.length, {
+      names: [r],
+      place: 'method',
+      isRecord: false,
+    });
     const offers = at('$.map(r => r.items.filter(', inside);
     expect(offers[0]).toBe('r');
     expect(metas('$.map(r => r.items.filter(', inside)).toEqual(['$record.', '$index', ...OUTSIDE]);
@@ -158,5 +162,25 @@ describe('inside of a query', () => {
   it('offers `$record.` behind a step that gives something else', () => {
     expect(metas('$.filter(', query(9))).toEqual(OUTSIDE);
     expect(metas('$.filter(', query(9, { isRecord: false }))).toEqual(['$record.', ...OUTSIDE]);
+  });
+
+  it('knows `.` and a name alone, and offers neither as a field', () => {
+    const value = (path: string, text: string) => ({
+      ...field(path, 'string'),
+      top: [{ value: JSON.stringify(text), share: 1 }],
+    });
+    const x = { name: 'x', detail: names('item'), fields: [], value: value('x', 'of x') };
+    const inside = query(9, { value: value('.', 'of the dot'), names: [x], place: 'method' });
+    expect(at('$.filter(. == ', inside)).toEqual(['"of the dot"']);
+    expect(at('$.filter(x == ', inside)).toEqual(['"of x"']);
+    expect(at('$.filter(x ', inside)).toContain('startswith');
+    expect(at('$.filter(x ', inside)).not.toContain('>');
+    expect(at('$.filter(', inside).filter((label) => label === '.' || label === 'x')).toEqual(['x']);
+  });
+
+  it('puts the detail of the caller in the place of type and share', () => {
+    const told = { ...field('a', 'string'), detail: 'a text of the query' };
+    const offers = complete('$.filter(', 9, { ...known, fields: [told] }, query(9));
+    expect(offers[0]).toMatchObject({ label: 'a', detail: 'a text of the query' });
   });
 });

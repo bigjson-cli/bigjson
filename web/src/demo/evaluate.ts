@@ -70,18 +70,45 @@ export function compile(text: string): Condition {
   };
 }
 
+/**
+ * The JSON of a value that several looks share. It is parsed, and counted, once: again only
+ * when a later condition needs the order of names.
+ */
+export class Kept {
+  readonly json: string;
+  #parsed: { value: unknown } | undefined;
+  #isOrdered = false;
+
+  constructor(json: string) {
+    this.json = json;
+  }
+
+  read(isOrdered: boolean, budget: Spend): unknown {
+    if (!this.#parsed) {
+      budget.read(this.json.length);
+      this.#parsed = { value: parseValue(this.json, isOrdered) };
+      this.#isOrdered = isOrdered;
+    } else if (isOrdered && !this.#isOrdered) {
+      budget.read(this.json.length);
+      noteOrder(this.#parsed.value, this.json);
+      this.#isOrdered = true;
+    }
+    return this.#parsed.value;
+  }
+}
+
 /** What a condition in a query looks at. */
 export interface Look {
   /** The value, as JSON. `undefined`: it is not there. */
-  value: string | undefined;
+  value: string | Kept | undefined;
   /** Whether a text alone looks at this text, or searches the value as an item of `any`. */
   search: 'record' | 'item';
-  /** The record of the file. It is a valid one. */
-  record: Pick<Tested, 'line' | 'bytes' | 'raw' | 'key'>;
+  /** The record of the file. It is a valid one. `value`: its JSON, so that it is parsed once. */
+  record: Pick<Tested, 'line' | 'bytes' | 'raw' | 'key'> & { value?: Kept };
   /** In a method: the position in the list. */
   index?: number;
   /** The JSON of the value of a name. `undefined`: it is not there. */
-  name?: (name: string) => string | undefined;
+  name?: (name: string) => string | Kept | undefined;
   budget?: Spend;
 }
 
@@ -91,18 +118,17 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
   const isOrdered = has(tree, needsOrder);
   return (look) => {
     const { budget = FREE } = look;
-    const read = (json: string | undefined): unknown => {
-      if (json === undefined) return undefined;
-      budget.read(json.length);
-      return parseValue(json, isOrdered);
-    };
+    const read = (json: string | Kept | undefined): unknown =>
+      json === undefined
+        ? undefined
+        : (typeof json === 'string' ? new Kept(json) : json).read(isOrdered, budget);
     const names = new Map<string, unknown>();
     let whole: { value: unknown } | undefined;
     const record: Tested = {
       ...look.record,
       state: 'valid',
       get value() {
-        whole ??= { value: read(look.record.raw) };
+        whole ??= { value: read(look.record.value ?? look.record.raw) };
         return whole.value;
       },
     };
