@@ -131,7 +131,7 @@ impl Bulk {
     /// the same path and the same set are known to hold all of them.
     pub fn takes(&self, name: &str, earlier: &Self) -> bool {
         let is_taken = match &self.action {
-            Action::Rename { to, .. } if to == name => false,
+            // One that gives the same name again makes the field itself.
             Action::Remove { path } | Action::Rename { path, .. } => {
                 let around = earlier
                     .path()

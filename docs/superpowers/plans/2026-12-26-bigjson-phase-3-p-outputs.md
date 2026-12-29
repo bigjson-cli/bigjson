@@ -23,7 +23,7 @@
 - **One state for all that leaves.** An export and its preview take the `Moment` once, when the request is worked on: with a filter from `Filter::again_at`, without one from `Files::moment`. The choice, the texts, the new records and the numbers of what was left out are of this moment.
 - **`Taken` holds the moment.** The command gives it that of the file on the disk.
 - **The columns of a table without a query are of the moment of its rows.** Without a change they come from the profile that everybody has. With changes a profile is taken over the moment of the rows, also for single changes, of which the shared one knows nothing. A sample does not see every record, so the fields of the records that were changed on their own, and of the new ones, are put behind those of the sample: of 20,000 changed records and 200 MiB at most. The last profile is kept with its `rev`, so a preview for each key and the export behind it cost one sample.
-- **A bulk change names its field itself.** The name that a pending `set` or `rename` makes in the records is a column, wherever its records lie. When the export has none of these records, or a later change has taken the name out of them, the column can be empty. Only when the later one has the very same records the name goes. A bulk change of the records around a list is seen by the records that it has touched, 20,000 at most.
+- **A bulk change names its field itself.** The name that a pending `set` or `rename` makes in the records is a column, wherever its records lie. When the export has none of these records, or a later change has taken the name out of them, the column can be empty. Only when the later one has the very same records the name goes. A bulk change of the records around a list names its field, too, when its set has the record of the list and its path goes through a list of that name.
 - **The sample of a table belongs to the container.** It goes on when its preview has given up after 2 seconds, one at a time for each container, and stops when the file is closed. A step makes its result old. A file that grows is sampled anew after a tenth more, as for the fields that everybody sees.
 - **What the filter could not test** is counted as the records look now: a record marked deleted is not among them, and one that has grown above the limit is.
 - **An export that ends with `too_large`** says that a record has too many pending changes. No file stays.
@@ -83,6 +83,7 @@
 
 - [x] `a_table_has_the_field_of_a_bulk_change_outside_of_the_sample`; in the core `a_table_knows_the_bulk_changes_outside_of_a_sample`, `a_table_keeps_a_field_that_was_taken_out_in_one_chunk`
 - [x] `a_sample_for_a_table_goes_on_without_its_preview`
+- [x] `a_table_of_a_list_knows_the_bulk_changes_around_it`, `a_sample_during_which_the_index_ends`
 - [x] For guards without a test: `so_much_is_read_beside_a_sample`, `a_new_record_above_the_limit_has_no_columns`, `a_profile_for_a_table_gets_old`, and a second filter in `a_record_that_has_grown_is_tested_by_its_size_of_now`. The wait of a preview for the index of a small file is gone: the first profile waits for it already
 
 ## End
