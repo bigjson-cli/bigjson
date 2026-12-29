@@ -68,9 +68,9 @@ On 4 processors, with the release program, the file in memory.
 - **A bulk change in all records:** 1,000,000 records (82 MB) are saved in 0.38 s with at most 58 MiB of memory; 5,000,000 (415 MB) in 1.76 s with 75 MiB. Each line was read again by another program.
 - **One changed value** in 70 MB: 0.07 to 0.11 s.
 - **300 times `SIGKILL`** at a random moment of a save: the old file 190 times, with one temporary file beside it in 176 of them, and the new one 110 times. Never anything else, and the next save cleared up.
-- **The places after a save** against a model: 336 seeds of 7 kinds of files, up to three saves each.
+- **The places after a save** against a model: 330 seeds of 7 kinds of files, up to three saves each.
 
 ## At the end
 
 - [x] Take each guard out once and see a test fail
-- [ ] Join `main`, or the head of `claude/p3-f2-views`; all checks; one push; the report
+- [x] Join `main`, or the head of `claude/p3-f2-views`; all checks; one push; the report
