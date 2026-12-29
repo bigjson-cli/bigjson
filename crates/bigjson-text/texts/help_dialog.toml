@@ -195,3 +195,15 @@ text = "Move in a menu or the file list"
 [into_card]
 kind = "help"
 text = "Into the card of a field and back"
+
+# The two things of a filter inside of a query that surprise, below the keys.
+
+[query_filter_alone]
+kind = "help"
+where = "below the keys"
+text = 'Write .filter(.) to keep the values that are there: ".filter(Boolean)" looks for a field with the name "Boolean"'
+
+[query_filter_name]
+kind = "help"
+where = "below the keys"
+text = 'Write .filter(level == "error"): a filter on "r.level" looks for a field with the name "r"'

@@ -2,15 +2,27 @@
 // Exports with a query (design spec, section 11a), in the page of the real program: the field for
 // the query, its preview, tables, and the history of queries.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import type { Locator, Page } from '@playwright/test';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as queries from '../src/texts/queries.ts';
-import { expect, filterBy, matches, openPage, saveAs, savedSessions, sessionButton, test } from './page.ts';
-import { dropFromMemory, generate } from './program.ts';
+import {
+  expect,
+  filterBy,
+  matches,
+  openPage,
+  saveAs,
+  savedSessions,
+  sessionButton,
+  test,
+  zoomIntoOrders,
+} from './page.ts';
+import { dropFromMemory, generate, type Program, type StartOptions } from './program.ts';
+
+type Run = (options?: Partial<StartOptions>) => Promise<Program>;
 
 const twoThousand = () => generate('events.jsonl', { records: 2_000 });
 const large = () => generate('events.jsonl', { size: '2GiB' });
@@ -160,7 +172,7 @@ test('keeps queries in a session', async ({ page, run }, testInfo) => {
   // Written, before the program ends.
   await expect
     .poll(() => JSON.stringify(savedSessions(first).get('work')?.view.places ?? []))
-    .toContain('$.filter(l');
+    .toContain('$.filter(level');
   await first.stop();
 
   const second = await run({ args: ['--session', 'work'] });
@@ -349,4 +361,116 @@ test('fits a narrow window', async ({ page, run }) => {
   // Whatever is wrong with the query, the buttons at the foot can be reached.
   await button(page, common.cancel).click();
   await expect(dialog(page)).toHaveCount(0);
+});
+
+/** What an export of the list on screen writes: with `query`, or of the records as they are filtered. */
+async function exported(page: Page, query: string, path: string): Promise<unknown[]> {
+  await openExport(page);
+  await field(page).fill(query);
+  await writeTo(page, path);
+  await expect(button(page, exportTexts.doExport)).toBeEnabled();
+  await button(page, exportTexts.doExport).click();
+  await expect(dialog(page)).toHaveCount(0);
+  return linesOf(path).map((line) => JSON.parse(line) as unknown);
+}
+
+const orders = () => generate('orders.json', { dataset: 'orders', records: 200 });
+
+for (const { name, open, filter } of [
+  {
+    name: 'a file of lines',
+    open: async (page: Page, run: Run) => openPage(page, await run({ files: [twoThousand()] })),
+    filter:
+      '(level == "error" or status >= 500) and any(items, price * qty > 20) or number(latency_ms) > 4000',
+  },
+  {
+    name: 'a list inside of a document',
+    open: async (page: Page, run: Run) => {
+      await openPage(page, await run({ files: [orders()] }));
+      await zoomIntoOrders(page);
+    },
+    filter: 'sum(lines, qty * unit_price) > 200 and status != "cancelled"',
+  },
+  {
+    name: 'an object',
+    open: async (page: Page, run: Run, testInfo: TestInfo) => {
+      const path = testInfo.outputPath('users.json');
+      writeFileSync(path, '{"user_1":{"n":5},"other":{"n":7},"user_2":{"n":1},"user_3":{"n":9}}\n');
+      await openPage(page, await run({ files: [path] }));
+    },
+    filter: '$key startswith "user_" and n > 2',
+  },
+]) {
+  test(`one filter in the bar and in the query writes the same records of ${name}`, async ({
+    page,
+    run,
+  }, testInfo) => {
+    await open(page, run, testInfo);
+    const inQuery = await exported(page, `$.filter(${filter})`, testInfo.outputPath('query.jsonl'));
+    await filterBy(page, filter);
+    const found = await matches(page);
+    const inBar = await exported(page, '', testInfo.outputPath('bar.jsonl'));
+    expect(found).toBeGreaterThan(0);
+    expect(inBar).toHaveLength(found);
+    expect(inQuery).toEqual(inBar);
+  });
+}
+
+test('tells how to write a filter in place of a function', async ({ page, run }) => {
+  await openPage(page, await run({ files: [twoThousand()] }));
+  await openExport(page);
+  const marked = () =>
+    dialog(page)
+      .locator('.query-copy .wrong')
+      .allTextContents()
+      .then((parts) => parts.join(''));
+  await field(page).fill('$.filter(r => r.level == "error")');
+  await expect(error(page)).toHaveText(`${queries.writeOnlyCondition('filter')} (line 1, column 10)`);
+  expect(await marked()).toBe('r =>');
+  await expect(button(page, exportTexts.doExport)).toBeDisabled();
+  await field(page).fill('$.map(r => ({big: r.items.some((x, i) => x.qty > i)}))');
+  await expect(error(page)).toHaveText(`${queries.writeOnlyCondition('some')} (line 1, column 32)`);
+  expect(await marked()).toBe('(x, i) =>');
+  // A long filter over several lines: the place is counted in the line.
+  await field(page).fill(
+    '$.filter(\n  level == "error"\n  and latency_ms > 500\n  and any(items, price >)\n)',
+  );
+  await expect(error(page)).toContainText('(line 4, column 25)');
+  await field(page).fill(
+    '$.filter(\n  level == "error"\n  and latency_ms > 500\n  and any(items, price > 1)\n)',
+  );
+  await expect(error(page)).toBeHidden();
+  await expect(button(page, exportTexts.doExport)).toBeEnabled();
+  await expect(preview(page)).toContainText('"level":"error"');
+});
+
+test('completes a field, an operator and a value inside of a filter', async ({ page, run }) => {
+  await openPage(page, await run({ files: [twoThousand()] }));
+  await openExport(page);
+  await field(page).focus();
+  await page.keyboard.type('$.filter(lev');
+  await coloured(page, 'lev');
+  await expect(completions(page).first()).toContainText('level');
+  await page.keyboard.press('Tab');
+  await expect(field(page)).toHaveValue('$.filter(level ');
+  await expect(completions(page).filter({ hasText: '==' }).first()).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(field(page)).toHaveValue('$.filter(level == ');
+  // By the pointer.
+  await completions(page).filter({ hasText: '"error"' }).click();
+  await expect(field(page)).toHaveValue('$.filter(level == "error"');
+  await page.keyboard.type(')');
+  await expect(preview(page)).toContainText('"level":"error"');
+  // The colours are those of the filter bar.
+  const colours = () =>
+    dialog(page)
+      .locator('.query-copy [class^="t-"]')
+      .evaluateAll((spans) => spans.map((span) => `${span.className.slice(2)} ${span.textContent}`));
+  await expect.poll(colours).toEqual(expect.arrayContaining(['field level', 'op ==', 'string "error"']));
+  // Inside of a method the fields of the item are offered, and before them the name of the function.
+  await field(page).fill('');
+  await field(page).focus();
+  await page.keyboard.type('$.map(r => r.items.filter(pri');
+  await coloured(page, 'pri');
+  await expect(completions(page).first()).toContainText('price');
 });

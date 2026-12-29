@@ -122,6 +122,12 @@ pub static PAGE_UP_DOWN: Text = Text::fixed("Page up, down");
 /// help: Previous, next line
 pub static PREVIOUS_NEXT_LINE: Text = Text::fixed("Previous, next line");
 
+/// help: Write .filter(.) to keep the values that are there: ".filter(Boolean)" looks for a field with the name "Boolean"
+pub static QUERY_FILTER_ALONE: Text = Text::fixed("Write .filter(.) to keep the values that are there: \".filter(Boolean)\" looks for a field with the name \"Boolean\"");
+
+/// help: Write .filter(level == "error"): a filter on "r.level" looks for a field with the name "r"
+pub static QUERY_FILTER_NAME: Text = Text::fixed("Write .filter(level == \"error\"): a filter on \"r.level\" looks for a field with the name \"r\"");
+
 /// label: Shift click
 pub static SHIFT_CLICK: Text = Text::fixed("Shift click");
 

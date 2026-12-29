@@ -101,8 +101,8 @@ pub static HELP_OUT: Text = Text::fixed("Write to this file instead of standard 
 /// help: Replace the file of --out if it exists
 pub static HELP_OVERWRITE: Text = Text::fixed("Replace the file of --out if it exists");
 
-/// help: Write what this query makes of the records, such as '$.map(r => ({{id: r.id}}))'. Without a query they are written as they are
-pub static HELP_QUERY: Text = Text::fixed("Write what this query makes of the records, such as '$.map(r => ({id: r.id}))'. Without a query they are written as they are");
+/// help: Write what this query makes of the records, such as '$.filter(level == "error").map(r => r.id)'. Without a query they are written as they are
+pub static HELP_QUERY: Text = Text::fixed("Write what this query makes of the records, such as '$.filter(level == \"error\").map(r => r.id)'. Without a query they are written as they are");
 
 /// help: Read the query from this file
 pub static HELP_QUERY_FILE: Text = Text::fixed("Read the query from this file");

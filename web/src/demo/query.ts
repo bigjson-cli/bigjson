@@ -1424,8 +1424,10 @@ function operands(at: Cursor, space: string): Offer[] {
     return lower !== needle && lower !== written && lower.split('.').concat(lower).some(starts);
   });
   /** Without its dot a path would be a name of the query, or begin with a bracket. */
-  const ofItem = (path: string, first: FieldStep) =>
-    first === EACH || inside?.names.some(({ name }) => name === first) ? `.${path}` : path;
+  const ofItem = (path: string, first: FieldStep) => {
+    const isOther = first === EACH || inside?.names.some(({ name }) => name === first);
+    return isOther && !path.startsWith('.') ? `.${path}` : path;
+  };
   // Those that start with the typed text come before those with a later part that does.
   const offered = [
     ...fields.filter(({ path }) => starts(path)),
