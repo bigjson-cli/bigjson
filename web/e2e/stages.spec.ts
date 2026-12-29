@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as records from '../src/texts/records.ts';
@@ -932,8 +933,8 @@ test('the keys of stages', async ({ page, run }) => {
   const press = (key: string) => page.keyboard.press(key);
   await test.step('what the dialog says', async () => {
     await press('?');
-    const says = (text: string) => dialog(page, 'Keyboard shortcuts').getByText(text, { exact: true });
-    for (const text of ['Make the filter a stage', 'Apply and make it a stage', 'The tree of stages']) {
+    const says = (text: string) => dialog(page, helpDialog.title).getByText(text, { exact: true });
+    for (const text of [helpDialog.makeStage, helpDialog.applyAndStage, helpDialog.treeOfStages]) {
       await expect(says(text)).toBeVisible();
     }
     await press('Escape');

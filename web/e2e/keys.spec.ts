@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import {
@@ -51,7 +52,7 @@ const LISTED = [
   'Shift →',
   /click$/,
   'Enter',
-  'Double-click',
+  helpDialog.doubleClick,
   'Enter',
   'Esc',
   /Enter$/,
@@ -65,7 +66,7 @@ const LISTED = [
   'Shift S',
   'I',
   '?',
-  'Shift click',
+  helpDialog.shiftClick,
   'Shift Enter',
   'Esc',
   '↑ ↓ Home End',
@@ -117,9 +118,9 @@ test('every shortcut', async ({ page, run }) => {
 
   await test.step('?, the list itself, and Esc', async () => {
     await press('?');
-    await expect(dialog('Keyboard shortcuts').locator('kbd')).toHaveText(LISTED);
+    await expect(dialog(helpDialog.title).locator('kbd')).toHaveText(LISTED);
     await press('Escape');
-    await expect(dialog('Keyboard shortcuts')).toHaveCount(0);
+    await expect(dialog(helpDialog.title)).toHaveCount(0);
   });
 
   await test.step('Ctrl O or ⌘O opens files', async () => {
