@@ -43,9 +43,15 @@ it('there are 257 of them', () => {
   expect(cases).toHaveLength(257);
 });
 
+/**
+ * A case that the design of one filter syntax changes (2.3: `any` goes over the values of an
+ * object), until the file of the cases says so itself.
+ */
+const CHANGED: Record<string, boolean> = { 'any(user, . == 1)': true };
+
 describe('the cases that the preview passes', () => {
   it.each(cases.map((one) => [`${one.condition} — ${one.note}`, one] as const))('%s', (_, one) => {
-    expect(resultOf(one)).toBe(one.expect);
+    expect(resultOf(one)).toBe(CHANGED[one.condition] ?? one.expect);
   });
 });
 
