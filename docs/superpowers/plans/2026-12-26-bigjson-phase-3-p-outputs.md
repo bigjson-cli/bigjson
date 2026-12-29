@@ -8,7 +8,7 @@
 
 - `CORE/src/save/ordered/{work,tests}.rs`: the two points from the review of e. `CORE/src/save/ordered/preview.rs`: a place for long records.
 - `CORE/src/overlay/changes/trial.rs`, new: what a bulk change would do to one record. It uses what is there: `bulk.rs`, `read.rs`, `laid.rs` and `single.rs` open one function each to it. `CORE/src/overlay/changes.rs`: `Entry::text`, the whole text of a change.
-- `CORE/src/overlay.rs` and `overlay/changes/laid.rs`: `Laid::changed_alone`. `CORE/src/profile.rs`: `profile_of_table`. `CORE/src/pass.rs` and `pass/{board,chunk,new,state}.rs`: `Count::large`.
+- `CORE/src/overlay.rs` and `overlay/changes/laid.rs`: `Laid::changed_alone` and `Laid::made_by_bulks`, with two functions in `bulk.rs`. `CORE/src/profile.rs`: `profile_of_table`. `CORE/src/pass.rs` and `pass/{board,chunk,new,state}.rs`: `Count::large`.
 - `PROG/src/protocol/changes.rs` and `web/src/protocol/index.ts`: `BulkPreviewAnswer::too_large`. `web/src/demo/{passes,pending}.ts`: the same in the demo server.
 - `CORE/src/container.rs`: `room_for`, for the memory of long texts.
 - `PROG/src/files/pending.rs`: `PendingNow::bulk_rev`. `PROG/src/files/track.rs`: one accessor. `PROG/src/session/filter.rs`: `action_of` for this package, and `Filter::again`, which nobody calls any more, is gone. `PROG/src/session/changes.rs`: `shown` for this package. `PROG/tests/requests.rs`: two requests are no stubs any more.
@@ -23,6 +23,8 @@
 - **One state for all that leaves.** An export and its preview take the `Moment` once, when the request is worked on: with a filter from `Filter::again_at`, without one from `Files::moment`. The choice, the texts, the new records and the numbers of what was left out are of this moment.
 - **`Taken` holds the moment.** The command gives it that of the file on the disk.
 - **The columns of a table without a query are of the moment of its rows.** Without a change they come from the profile that everybody has. With changes a profile is taken over the moment of the rows, also for single changes, of which the shared one knows nothing. A sample does not see every record, so the fields of the records that were changed on their own, and of the new ones, are put behind those of the sample: of 20,000 changed records and 200 MiB at most. The last profile is kept with its `rev`, so a preview for each key and the export behind it cost one sample.
+- **A bulk change names its field itself.** The name that a pending `set` or `rename` makes in the records is a column, wherever its records lie. When the export has none of these records, or a later change has taken the name out of them, the column can be empty. Only when the later one has the very same records the name goes. A bulk change of the records around a list is seen by the records that it has touched, 20,000 at most.
+- **The sample of a table belongs to the container.** It goes on when its preview has given up after 2 seconds, one at a time for each container, and stops when the file is closed. A step makes its result old. A file that grows is sampled anew after a tenth more, as for the fields that everybody sees.
 - **What the filter could not test** is counted as the records look now: a record marked deleted is not among them, and one that has grown above the limit is.
 - **An export that ends with `too_large`** says that a record has too many pending changes. No file stays.
 - **The preview of a bulk change shows the first three of the set**, as the spec and decision 18 say, whether or not they have the field. Rows marked deleted or only kept are passed over; it looks at 1,000 rows at most and for 2 seconds, and says then what it has.
@@ -77,6 +79,12 @@
 - [x] For guards that no test noticed: a part of a list is deleted after an error (`a_full_disk_is_told_in_words`), `a_long_filter_leaves_whole`, `a_record_that_has_grown_is_tested_by_its_size_of_now`, `an_index_that_fails_ends_a_preview` and `nobody_waits_for_an_index_that_has_ended`, `a_number_that_is_known_late`, `a_record_with_too_many_changes_is_shown_by_its_beginning`
 - [x] `a_preview_while_it_counts` took the first chunk that came to the gate for the first one of the file; `a_preview_in_a_list_and_an_object` did not wait for the index
 
+### 7. From the second look at p
+
+- [x] `a_table_has_the_field_of_a_bulk_change_outside_of_the_sample`; in the core `a_table_knows_the_bulk_changes_outside_of_a_sample`, `a_table_keeps_a_field_that_was_taken_out_in_one_chunk`
+- [x] `a_sample_for_a_table_goes_on_without_its_preview`
+- [x] For guards without a test: `so_much_is_read_beside_a_sample`, `a_new_record_above_the_limit_has_no_columns`, `a_profile_for_a_table_gets_old`, and a second filter in `a_record_that_has_grown_is_tested_by_its_size_of_now`. The wait of a preview for the index of a small file is gone: the first profile waits for it already
+
 ## End
 
 - [x] The previews of the demo server and the program side by side, for j
@@ -114,6 +122,8 @@ The last number is from two measurements: 242 to 251 MB here, and 254 to 316 MB 
 **Where the memory of long records comes from.** With an allocator that gives large pieces back at once, two bulk changes and a query need 158 MB. The rest is not in use: a bulk change reads the record and makes its new text in memory of its own, and the C library of Linux keeps freed pieces up to 32 MiB for each thread. More threads keep more. Such a text now asks for a piece above that size, as the places for long records do. Before, two bulk changes and a query took 284 to 391 MB. What is left are the outputs of the threads.
 
 **The columns of a table** of 300,000 records of 940 bytes: without a change the first preview takes 110 ms and an export 265 ms, as before. After one change the next preview takes 129 ms, and each one after it 1 ms.
+
+**When the sample takes longer than a preview waits**: 40,000 records of 7.5 KB with 660 values each, after one edit. The sample takes 3.1 s. The first preview ends after 2 s without a text, the second one has it after 1.1 s, and all others take 2 ms. The program has 25 MB before, 71 MB at most and 51 MB after it.
 
 **The list of 100,000 changes** with 1,000 characters each: 111 MB in 0.3 s, and 1 MB more memory while it is written.
 
