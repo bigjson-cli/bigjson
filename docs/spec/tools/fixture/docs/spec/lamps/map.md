@@ -1,0 +1,83 @@
+# map: lamps
+release bigjson=0123456789abcdef0123456789abcdef01234567
+
+## about
+lamps | The lamps, in the list at the left, --lamp
+
+## options
+--read-only | no lamp can be switched
+
+## objects
+files | a lamp lights the files
+
+## collections
+lamp=<folder of lamps>/<name>/lamp.jsonl
+
+## statuses
+off "Off" open
+on "On" open
+broken - closed
+
+## kinds
+given "From the command line" | --lamp named it
+
+## terms
+"lamp" | Lamp | a thing that shines
+
+## codes
+not_found | "There is no lamp {name}" | text lamps.no_such_lamp
+busy | "{count:plain} lamps are on" | text lamps.lamps_on
+
+## transitions
+
+### T-1 off>on "Switch on"
+actor: person
+api: lamp.switch
+perm: not --read-only
+who: any tab
+screen: the list of lamps
+fn: lamps::request; lamps::Lamps::switch_on
+read: lamp.list [name, state]
+look: the word behind the name
+g1 * not_found | the lamp is there | LampInfo.name | text lamps.no_such_lamp | fn lamps::Lamps::find
+g2 given page | the user has said yes | LampInfo.state | text lamps.sure | fn lampspanel#ask
+w: lamp.usedAt=<now>
+ev: lamp.updated
+fx: the files are lit (files)
+
+### T-2 on>off "Switch off"
+actor: person
+api: lamp.switch
+perm: any
+fn: lamps::Lamps::switch_off
+look: the word behind the name
+g1 * busy | no export needs the light | LampInfo.state | text lamps.lamps_on | fn lamps::Lamps::switch_off
+
+### T-3 off,on>broken
+actor: system
+when: the bulb burns out
+fn: lamps::Lamps::burn
+w: lamp.state=broken
+
+## actions
+
+### A-1 "Rename"
+actor: person
+api: lamp.rename
+perm: any
+fn: lamps::Lamps::rename
+
+## rules
+R-1 | a name has at most 8 characters | fn lamps::checked
+
+## effects
+E-1 | switching on | the files are counted again (files) | fn lampspanel#Panel.refresh
+
+## fields
+lamp.usedAt | number | when it was switched last
+LampInfo.state | LampState | the status
+LampListAnswer.lamps.name | string | the name
+
+## events
+lamp.updated | "The lamp changed" | after a switch
+lamp.gone | nothing | when a lamp is taken away
