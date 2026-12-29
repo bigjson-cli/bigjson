@@ -112,7 +112,8 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
 
 test('every shortcut', async ({ page, run }) => {
   const path = generate('orders.json', { dataset: 'orders', records: 2_000 });
-  await openPage(page, await run({ files: [path], cwd: dirname(path) }));
+  // With editing, so that the list has every key that the page knows.
+  await openPage(page, await run({ files: [path], cwd: dirname(path), env: { BIGJSON_EDITING: 'yes' } }));
   const dialog = (name: string) => page.getByRole('dialog', { name });
   const press = (key: string) => page.keyboard.press(key);
 
