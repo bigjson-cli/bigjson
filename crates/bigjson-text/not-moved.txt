@@ -44,7 +44,6 @@
 54 web/src/indexpanel.ts
 52 web/src/layout.ts
 2 web/src/lines.ts
-14 web/src/openfiles.ts
 1 web/src/panels.ts
 5 web/src/render.ts
 27 web/src/rowactions.ts

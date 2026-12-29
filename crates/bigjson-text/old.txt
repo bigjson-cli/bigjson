@@ -91,6 +91,7 @@ records.only_container
 records.part_gone
 records.unnumbered
 sessions.open_elsewhere
+sidebar.first_entries
 stages.chain_too_deep
 stages.file_changed
 stages.rest_of
