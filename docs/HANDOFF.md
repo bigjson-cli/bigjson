@@ -56,33 +56,29 @@ Known, not mended, in no package of a plan. The owner asked not to widen the wor
 - **A repaired index can still hide a loss** when the file has grown by a whole chunk since: see p of phase 5 in the notes.
 - **The normal Linux build passes 250 MB** in about half of the runs with 15 threads on lines of 15 to 60 MiB (302 MB at most); the shipped build never did (212 MB at most). On a busy machine both do.
 
-## Open decisions for the owner
+## Decisions of the owner
 
-Each stands as it is built until the owner says otherwise. "Advice" is that of the reviewer and the coordinator.
+On 2026-12-29 the owner took the advice on all 19 decisions that were open here. The numbers are the old ones.
 
-| # | Question | Now | Advice |
-|---|---|---|---|
-| 1 | One of two members with the same name is renamed on the screen | both are renamed | only the one that was clicked; through a bulk change all |
-| 2 | A change whose target is gone rests: it stays in the list and is not saved, and nobody is told | no mark | mark it in the list (a small change of a seam) |
-| 3 | A draft of a new record, when another tab deletes and saves its neighbor | thrown away | keep |
-| 4 | "The record that you were editing is gone." is also said after a reload, when nobody knows | as written | "The file was saved or read again, and your text for a record is lost." |
-| 5 | The words `folded` and `unfolded` for screen readers are not in the dictionary | in `old.txt` | add them |
-| 6 | Page Up, Page Down, Space, End and zoom say nothing to a screen reader | silent | decide after the VoiceOver try |
-| 7 | NVDA and JAWS keep the arrow keys unless the records have the role `application` | a region | decide after the VoiceOver try |
-| 8 | A change can carry the `rev` in which the page saw the record, so that a crossing reload can never hit another record | not sent; 0 of 4,880 edits lost in the review | yes: a small package for protocol, page and demo |
-| 9 | At the limit of memory, the sentence proposes to discard, which frees nothing at once | as written | "There is no room for more pending changes. Save, or undo some." |
-| 10 | Decision 10 of plan 3: "numbers of new records are never used again". After a reload they are | they restart | change the words of the decision |
-| 11 | Save as onto the own path, when the file was deleted meanwhile | refused, and Save too | allow it in g2 |
-| 12 | A rename onto a name that exists removes the other member, by the spec | the dialog does not say it | one line in the dialog, later |
-| 13 | A refused value that was already left is lost; only the reason is told | as built | say that the text is lost, later |
-| 14 | Memory for a filter over chunks with changes: up to 4 bits for each record, where the spec says 1 | as built | accept, one sentence in the spec |
-| 15 | Marks on the scrollbar above 16,384 matches can stand a thousandth too early after changes | as built | accept |
-| 16 | A suggestion `missing(…)` can be untrue for records with more than 100,000 values | as built | accept |
-| 17 | Records just above 64 KiB are indexed 1.2 to 1.9 times slower since e; everything else about twice as fast | as built | accept |
-| 18 | Spec 18 asks for 1 GB/s of indexing. A document reaches 1.11 to 1.16 on a 2.3 GHz Xeon and 0.88 to 0.93 on a 2.1 GHz one | missed on the slower one | "lines at least 1 GB/s, a document at least 0.5 GB/s on one core" (question 8 of plan 5 accepted that speed) |
-| 19 | Spec 18: a filter that an index answers takes under 100 ms for each GB. A text search over values that are all different takes 169 to 236 | missed for that kind | "under 100 ms for a value or a range, under 300 ms for a text search over values that are all different" |
+| # | Decided | Who does it |
+|---|---|---|
+| 1 | A rename on the screen renames only the member that was clicked; a bulk change renames all | package "answers" |
+| 2 | A change whose target is gone is marked in the list | package "answers" |
+| 3 | The draft of a new record stays when another tab deletes the record beside it and saves | package "answers" |
+| 4 | "The file was saved or read again, and your text for a record is lost." | package "answers" |
+| 5 | `folded` and `unfolded` go into the dictionary | package "answers" |
+| 6, 7 | Whether Page Up, Page Down, Space, End and zoom are said, and whether the records get the role `application`: after the owner has tried VoiceOver | the owner, then a package |
+| 8 | `rev` in `change.add`, `change.revert` and `container.find` | package "answers" |
+| 9 | "There is no room for more pending changes. Save, or undo some." | package "answers" |
+| 10 | Numbers of new records start again after a reload: the words of decision 10 of plan 3 are corrected | done |
+| 11 | Save as onto the own path is allowed when the file was deleted meanwhile | g2 |
+| 12, 13 | One line in the rename dialog about the member that goes; and the page says that a refused value that was left is lost | j of phase 3 |
+| 14, 18, 19 | Up to 4 bits for each record over changes; targets for indexing and for filters that indexes answer | done, in the spec |
+| 15, 16, 17 | Accepted as built: marks a thousandth too early, an untrue `missing(…)` above 100,000 values, slower indexing just above 64 KiB | none |
 
-**How to begin to use bigjson** is open too. The two ways named to the owner: build it from source (README, "For contributors"), or a first release on npm of a `main` that is whole. A release needs the owner's word three times: for the lookup of the package name, for the paid `release.yml` run, and for the publishing.
+The package "answers" is small and stands in no plan; the owner approved it with these answers. Its texts and fields are in sections 10 and 12 of the spec. Branch: `claude/p3-answers`.
+
+**How to begin to use bigjson** is still open. The two ways named to the owner: build it from source (README, "For contributors"), or a first release on npm of a `main` that is whole. A release needs the owner's word three times: for the lookup of the package name, for the paid `release.yml` run, and for the publishing.
 
 ## How the work is run
 
