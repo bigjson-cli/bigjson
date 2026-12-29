@@ -1,6 +1,6 @@
 # Queries: language reference
 
-Date: 2026-12-25. Test cases: [2026-12-25-bigjson-queries-cases.json](2026-12-25-bigjson-queries-cases.json), described in section 17. Everything that is not the language (which records an export takes, the dialog, the command `bigjson export`, the protocol) is in [2026-12-23-bigjson-design.md](2026-12-23-bigjson-design.md), section 11a. The language of the filter bar is another one: [2026-12-23-bigjson-conditions-reference.md](2026-12-23-bigjson-conditions-reference.md), called "Conditions reference" here.
+Date: 2026-12-25. Test cases: [2026-12-25-bigjson-queries-cases.json](2026-12-25-bigjson-queries-cases.json), described in section 17. Everything that is not the language (which records an export takes, the dialog, the command `bigjson export`, the protocol) is in [2026-12-23-bigjson-design.md](2026-12-23-bigjson-design.md), section 11a. The language of the filter bar is Conditions: [2026-12-23-bigjson-conditions-reference.md](2026-12-23-bigjson-conditions-reference.md), called "Conditions reference" here. Since 2026-12-29, by the owner's decision on [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md), it is a part of this language too: wherever a query asks whether to keep a record or an item, a condition stands (6.2 to 6.4).
 
 How to read this document:
 
@@ -11,14 +11,15 @@ How to read this document:
 | Word | Meaning |
 |---|---|
 | query | The text `$…`, and what is read from it |
-| step | `.filter(f)`, `.map(f)` or `.flatMap(f)` behind the `$` |
+| step | `.filter(c)`, `.map(f)` or `.flatMap(f)` behind the `$` |
+| condition | The text in the `( )` of `filter`, `some`, `every` and `find`, in the language of the Conditions reference |
 | output | What a query makes: one line of a JSONL file, one item of an array, one row of a table |
 | not there | The value `undefined`: what a member, an item or a calculation gives that does not exist |
 | made value | A list, an object, a text or a number that the query has built. The others are handed on as they are written in the file |
 
 ## 1. Overview
 
-A query says what an export makes of each record. `$` stands for the records of the view; behind it come steps. Each step has a function that gets one record, or what the step before made of it. A query never changes data, and a query that can be read runs over every record: what cannot be answered is *not there*, never an error.
+A query says what an export makes of each record. `$` stands for the records of the view; behind it come steps. A `map` or a `flatMap` has a function that gets one record, or what the step before made of it; a `filter` has a condition that is tested on it. A query never changes data, and a query that can be read runs over every record: what cannot be answered is *not there*, never an error.
 
 The record of these examples is
 
@@ -30,18 +31,21 @@ The record of these examples is
 |---|---|---|
 | 1 | `$.map(r => r.id)` | `7` |
 | 2 | `$.map(r => ({time: r.ts, who: r.user.id}))` | `{"time":"2026-12-15T08:30:00Z","who":"u-1"}` |
-| 3 | `$.filter(r => r.level == "error").map(r => r.user.name ?? "unknown")` | `"unknown"` |
+| 3 | `$.filter(level == "error").map(r => r.user.name ?? "unknown")` | `"unknown"` |
 | 4 | `$.flatMap(r => r.tags)` | `"api"` and `"eu"`, two outputs |
 | 5 | `$.flatMap(r => r.items.map(i => ({id: r.id, sku: i.sku, sum: i.qty * i.price})))` | `{"id":7,"sku":"A1","sum":19}` and `{"id":7,"sku":"B2","sum":120}` |
 | 6 | `$.map(r => r.items.reduce((sum, i) => sum + i.qty * i.price, 0))` | `139` |
 | 7 | ``$.map(r => `${r.user.id} took ${r.latency_ms} ms`)`` | `"u-1 took 1520 ms"` |
 | 8 | `$.map(r => ({...r.user, path: r.path.split("?")[0]}))` | `{"id":"u-1","name":null,"path":"/v1/orders"}` |
-| 9 | `$.filter(r => r.items.some(i => i.price > 100)).map(r => r.items.length)` | `2` |
+| 9 | `$.filter(any(items, price > 100)).map(r => r.items.length)` | `2` |
 | 10 | `$.map(r => ({line: $line, ok: is(r.ts, "date-time") && /^\/v1\//.test(r.path)}))` | `{"line":1,"ok":true}` |
+| 11 | `$.map(r => ({id: r.id, dear: r.items.filter(price > 100).map(i => i.sku)}))` | `{"id":7,"dear":["B2"]}` |
 
 `$` alone, an empty text and a text of comments only are no query: the export then writes the records themselves (section 10).
 
 ## 2. Text
+
+This section is about the text outside of conditions. Inside of one the text is read as the Conditions reference, 2, says; 6.3 tells where it begins and ends.
 
 - A query is UTF-8 text of at most 256 KiB. Positions count UTF-16 units from 0, as in Conditions. For the user a place is a line and a column, both from 1; a line ends with `\n`, and the `\r` before it belongs to the line. Every message is shown as `MESSAGE (line 2, column 14)`, in the page and in the terminal, also for a text of one line.
 - White space is that of Conditions (`\s` of JavaScript). It separates tokens and means nothing else; a line break too.
@@ -75,6 +79,8 @@ A `.` with a digit behind it is a `.` when the token before it ends a value, and
 
 ### 2.2 Colours
 
+Inside of a condition the colours are those of Conditions. Its `(` and `)` are those of a call, `punct`.
+
 The kind of a token follows from the tokens around it alone, also in a text that cannot be read. The first row that fits counts:
 
 | Token | Kind in the protocol |
@@ -97,8 +103,9 @@ The kind of a token follows from the tokens around it alone, also in a text that
 ## 3. Grammar
 
 ```ebnf
-query      = "$" , { "." , STEP , "(" , arrow , [ "," ] , ")" } ;
-STEP       = "filter" | "map" | "flatMap" ;
+query      = "$" , { "." , step } ;
+step       = ( "map" | "flatMap" ) , "(" , arrow , [ "," ] , ")"
+           | "filter" , "(" , CONDITION , ")" ;
 arrow      = ( NAME | "(" , NAME , { "," , NAME } , ")" ) , "=>" , value ;
 
 value      = else , [ "?" , value , ":" , value ] ;
@@ -113,6 +120,7 @@ unary      = ( "!" | "-" ) , unary | postfix ;
 postfix    = primary , { access } ;
 access     = ( "." | "?." ) , WORD
            | [ "?." ] , "[" , value , "]"
+           | ( "." | "?." ) , ( "filter" | "some" | "every" | "find" ) , "(" , CONDITION , ")"
            | ( "." | "?." ) , METHOD , "(" , [ argument , { "," , argument } , [ "," ] ] , ")" ;
 argument   = value | arrow ;
 
@@ -130,6 +138,8 @@ member     = ( WORD | TEXT ) , ":" , value        (* {a: x, "odd name": x} *)
 template   = "`" , { CHARACTERS | "${" , value , "}" } , "`" ;
 call       = FUNCTION , "(" , [ value , { "," , value } , [ "," ] ] , ")" ;
 ```
+
+`CONDITION` is `condition` of the Conditions reference, 3, with what 6.4 adds. No `,` can stand behind it.
 
 Precedence, tightest first:
 
@@ -150,15 +160,15 @@ Precedence, tightest first:
 
 Rules that the grammar does not show:
 
-- **Names.** The function of a step takes exactly one name. That of `map filter flatMap some every find` takes one or two: the item, and its position from 0. That of `reduce` takes two or three: the result so far, the item, its position. A name holds inside its arrow only; an inner one hides an outer one of the same name. These words cannot be names: `true false null undefined in is Number String JSON Object Array Math typeof instanceof`, and the words of statements in section 11.
+- **Names.** The function of a step takes exactly one name. That of the methods `map` and `flatMap` takes one or two: the item, and its position from 0. That of `reduce` takes two or three: the result so far, the item, its position. A name holds inside its arrow only, also in the conditions there (6.4); an inner one hides an outer one of the same name. These words cannot be names: `true false null undefined in is Number String JSON Object Array Math typeof instanceof`, and the words of statements in section 11.
 - **What begins an arrow:** a word, `$` or a `$` name directly before `=>`, or a `(` when a `=>` stands behind the bracket that closes it. A closing bracket closes the last open one when it is of its kind, and is passed over otherwise: `(r}) =>` begins an arrow, `({a}{) =>` does not. `5 => 1` and `"a" => 1` begin none, and neither does a word behind a `.`: `r.a => 5`. This holds wherever a value can begin, also behind a `-`. There is no comma behind the last name.
-- **An arrow stands only** as the function of a step, as the first argument of `map filter flatMap some every find`, and as that of `reduce`. A `{` directly behind `=>` is an error that tells to write `({ … })`.
+- **An arrow stands only** in `map` and `flatMap`, the steps and the methods, and as the first argument of `reduce`. `filter`, `some`, `every` and `find` take a condition and no function; an arrow at its beginning has a message of its own (6.3). A `{` directly behind `=>` is an error that tells to write `({ … })`.
 - **`??` beside `&&` or `||`** needs parentheses, as in JavaScript.
 - **Comparisons** of one level cannot be chained: `a < b < c` and `a == b == c` are errors. `a < b == c` is allowed.
 - **A regular expression** stands only before `.test(…)`, with a `.` and with its call.
 - **The name of a function** with a dot, such as `Math.max`, is written with `.` and not with `?.`. Blanks around the dot change nothing, and the messages leave them out.
 - **No names in `[ ]` in an object** (`{[x]: 1}`): `Object.fromEntries` makes such objects. No destructuring, no default values, no spread in a call.
-- At most 200 levels of nesting, counted so: one level for each `( )` around a value, `[ ]` of a list or an access, `{ }`, `${ }`, `!`, unary `-`, and `? :`, for what stands behind its `?` and behind its `:`, so each `? :` behind the `:` of another one goes one level deeper; and one for a call of a function, a method or a step, with its brackets, its arguments and its arrow together. The step itself is the first level. The token that goes too deep is the opening bracket, the `!`, the `-` or the `?`. A chain is no nesting, however long it is: `a + a + a`, `a && b && c`, `a ?? b ?? c`, `r.a.b.c`, `x.trim().trim()`, and steps behind each other. At most 16 regular expressions.
+- At most 200 levels of nesting, counted so: one level for each `( )` around a value, `[ ]` of a list or an access, `{ }`, `${ }`, `!`, unary `-`, and `? :`, for what stands behind its `?` and behind its `:`, so each `? :` behind the `:` of another one goes one level deeper; and one for a call of a function, a method or a step, with its brackets, its arguments and its arrow together. A condition does not count here: it has 200 levels of its own (Conditions reference, 14.6), so the whole call of `filter`, `some`, `every` and `find` is one level. The step itself is the first level. The token that goes too deep is the opening bracket, the `!`, the `-` or the `?`. A chain is no nesting, however long it is: `a + a + a`, `a && b && c`, `a ?? b ?? c`, `r.a.b.c`, `x.trim().trim()`, and steps behind each other. At most 16 regular expressions, those of the conditions among them.
 
 | Query | What it shows |
 |---|---|
@@ -239,8 +249,8 @@ The record is `{"n": 5, "big": 9223372036854775807, "s": "a", "h": 1e400}`.
 
 | Operator | Result |
 |---|---|
-| `==`, `===` | the same. True when both are of the same kind and have the same value: numbers as the Conditions reference, 14.3 (`1 == 1.0`; two exact integers exactly, any other pair as doubles, so `1e400 == 1e500` is true), texts character by character, lists item by item, objects by names and values in any order. `undefined == undefined` and `null == null` are true, `null == undefined` is false. Never an error, never a conversion |
-| `!=`, `!==` | the opposite |
+| `==`, `===` | the same. True when both are of the same kind and have the same value: numbers as the Conditions reference, 14.3 (`1 == 1.0`; two exact integers exactly, any other pair as doubles, so `1e400 == 1e500` is true), texts character by character, lists item by item, objects by names and values in any order. `null == null` is true, `null == undefined` is false. **When one side is not there, `==` is false, also when both are not there**, as in Conditions. The word `undefined` on one side asks for just that: `r.a == undefined` is true when `r.a` is not there, and `undefined == undefined` is true. Parentheses around the word change nothing; a value that only turns out to be not there, such as `r.b ?? undefined`, is not the word. Never an error, never a conversion |
+| `!=`, `!==` | the opposite: true when one side is not there, and `r.a != undefined` is true when `r.a` is there |
 | `< <= > >=` | two numbers in the same way; two texts by code points, a prefix first. Any other pair: `false` |
 | `"k" in o` | whether the object `o` has the member. `false` when `o` is no object or the left side is no text |
 | `!a` | `true` when `a` is *empty*, otherwise `false` |
@@ -249,17 +259,80 @@ The record is `{"n": 5, "big": 9223372036854775807, "s": "a", "h": 1e400}`.
 | `c ? a : b` | `b` when `c` is empty, otherwise `a` |
 | `a ?? b` | `b` when `a` is not there or `null`, otherwise `a` |
 
+Inside of lists and objects and in `includes`, values that are not there equal each other: `[r.x] == [r.y]` is true when neither is there.
+
 ### 6.1 Empty values
 
 **Empty** are: not there, `null`, `false`, a number that equals `0`, `""`. `!`, `&&`, `||` and `? :` ask for it, `??` does not. All five do as JavaScript does, so that `r.name || "unknown"` and `!r.deleted` mean what everybody expects.
 
-### 6.2 Functions that decide
-
-**Only `true` keeps.** `filter`, `some`, `every` and `find` ask their function a question, and only `true` is a yes; a number, a text or a value that is not there is a no, unlike JavaScript. `!!r.name` turns a value into `true` or `false`.
-
 Of `&& || ?? ? :` only the side that is needed is worked out.
 
-### 6.3 Examples
+### 6.2 Conditions decide
+
+Whether a record or an item is kept is asked in the language of the filter bar. The same text means the same in both places.
+
+| Place | Takes |
+|---|---|
+| the step `.filter(…)` | a condition |
+| the methods `.filter(…)`, `.some(…)`, `.every(…)`, `.find(…)` of a list | a condition |
+| the steps `.map(…)`, `.flatMap(…)`, and the methods `map`, `flatMap`, `reduce` | a function |
+
+```
+$.filter(level == "error" and latency_ms > 500).map(r => ({id: r.id}))
+$.map(r => ({id: r.id, dear: r.items.filter(price > 100).map(i => i.sku)}))
+```
+
+They keep what the condition is true for, by the rules of the Conditions reference: a value alone means "there, and not `null` or `false`", so `$.filter(n)` keeps a record whose `n` is 0; a value that is not there equals nothing; a calculation without a result fails every test on it. What the methods give for a value that is no list is said in section 8: they do not go over the members of an object, as `any`, `all`, `count` and `sum` of a condition do.
+
+What a condition cannot say (cut or join texts, round a number, look up a member whose name stands in another one, `? :`) a `map` before the filter can make: `$.map(r => ({r: r, day: r.ts.slice(0, 10)})).filter(day == "2026-12-15").map(x => x.r)`.
+
+### 6.3 The text of a condition
+
+- **Where it is.** It begins behind the `(` of a word `filter`, `some`, `every` or `find` that stands behind a `.` or `?.`, whatever stands before that; comments and white space of the query can stand between the word and the `(`. It ends at the `)` that closes this `(`. **[filled in]** That `)` is found by counting `(` and `)` alone, over the tokens of the condition: one in a text or a pattern does not count, and an open `[` does not matter.
+- **How it is read.** As the Conditions reference, 2 and 3, says, with its texts, dates, patterns and `$` names. There are no comments in it: `//` is an empty pattern or a division, and `===` is `==` and `=`. There is no `,` behind it.
+- **The old form.** When the text begins with a name, or with names in `( )` with `,` between them, and `=>` follows, the error is `Write only the condition, such as .filter(level == "error")`, with the word that was typed in place of `filter`. The span runs from the first name, or from the `(` around the names, to the end of the `=>`. White space can stand between them, but not inside of `=>`. **[filled in]** Every word is a name here, also `count` or `in`; a `$` name is none, and `( )` without a name is no old form.
+- **Which error.** Tokens that cannot be read come before the grammar, as in section 11, and of all of them in the query and in its conditions the leftmost is the error. The old form counts as such a token, at its place. Then the first place that does not fit counts, in the query or in a condition.
+- **The errors of a condition** have the messages of the Conditions reference, 12 and 14, with their places counted in the whole query.
+- **At the end.** What the reader of a condition finds "at the end" it finds at the `)`: `$.filter(a >)` is `Expected a value after ">"` at the `)`, and `$.filter()` is `Expected a field or a value` there. A quote or a pattern that is not closed takes the rest of the query with it, and its span ends there.
+- **Without the `)`** the condition goes on to the end of the query. **[filled in]** Its own error counts first, and is then at the end of the query as in section 11: `$.filter(a >` is `Expected a value after ">"`. When the condition is whole, the error is `Missing ")"` at that end. In a template it takes the `}` and the backquote with it, so the template is what is not closed.
+
+| Query | Message | Start, end |
+|---|---|---|
+| `$.filter()` | `Expected a field or a value` | 9, 10 |
+| `$.filter(a >  ).map(r => r.a)` | `Expected a value after ">"` | 14, 15 |
+| `$.filter(a == 1` | `Missing ")"` | 15, 15 |
+| `$.filter(a[1)` | `Missing "]"` | 12, 13 |
+| `$.filter(r => r.level == "error")` | `Write only the condition, such as .filter(level == "error")` | 9, 13 |
+| `$.map(r => r.l.every((x, i) => i < 3))` | `Write only the condition, such as .every(level == "error")` | 21, 30 |
+| `$.filter(level == "error).map(r => r.a)` | `Missing closing quote` | 18, 39 |
+| `$.filter(a == 1,)` | `Expected "and" or "or" before ","` | 15, 16 |
+| `$.filter(user-agent == "curl")` | `Write ."user-agent" for a field with a hyphen in its name, or put spaces around "-" to subtract` | 9, 19 |
+
+### 6.4 What a condition looks at
+
+| In | `.` and the paths | Text search (a bare string or pattern) |
+|---|---|---|
+| a step `filter`, when every step before it is `filter` | the record, as in the filter bar | the text of the record |
+| a step `filter` behind another step | what that step gave | as in an item of `any` (Conditions reference, 9): the text itself, or the compact JSON |
+| a method | the item of the list | the same |
+
+- **Made values.** A value that a query has made is looked at as the JSON that `JSON.stringify` writes of it, as `is` does (section 9): a member that is not there is no member, and in a list it is `null`. **[filled in]** That holds for the values of the names around the condition too. A value that is not there is missing, and text search in it is false.
+- **The record.** `$record`, `$line`, `$bytes`, `$key` and `$raw` are those of the record of the file, in every step and in every method. Behind a `map` `$record` is therefore not the same as `.`. `$valid` is always true: a broken record never enters a query.
+- **`$index`** is allowed in a condition of a method, also outside of `any` and the others, and is there the position in the list, from 0. In a step it is an error, with the message of the Conditions reference, 14.10. Inside of `any`, `all`, `count` and `sum` it is theirs.
+- **`$name`** is missing in a method, and an error in a step. Inside of `any` and the others, over an object, it is the name of the member.
+- **Names of the functions around it.** In `$.map(r => r.items.filter(price > r.limit))` the `r` is that of the `map`: a path that begins with a name that holds there begins at its value. The path can be the name alone. `.r` and `."r"` are the member `r` of the item. An inner name hides an outer one of the same name. The names hold everywhere in the condition, also inside of `any`. A word that is a keyword or a value in Conditions (`and`, `contains`, `matches` …) stays one, so such a name cannot be used in a condition, and a word before a `(` stays a function. A step has no function around it: no name holds in its condition.
+
+The record is `{"limit": 10, "r": 9, "items": [{"price": 20, "r": 7}, {"price": 5, "r": 10}]}`.
+
+| `f` of `$.map(r => f)` | Gives | |
+|---|---|---|
+| `r.items.filter(price > r.limit).length` | `1` | `r` is the record |
+| `r.items.filter(price > $record.limit).length` | `1` | the same without the name |
+| `r.items.find(.r == r.limit).price` | `5` | `.r` is the member of the item |
+| `r.items.filter($index > 0).length` | `1` | the position in the list |
+| `[r.none, 1].filter(missing(.)).length` | `1` | an item that is not there |
+
+### 6.5 Examples
 
 The record is `{"n": 0, "one": 1.0, "s": "", "nil": null, "l": [], "o": {"a": 1, "b": [2]}, "t": "b"}`.
 
@@ -268,7 +341,9 @@ The record is `{"n": 0, "one": 1.0, "s": "", "nil": null, "l": [], "o": {"a": 1,
 | `r.one == 1` | `true` | by value |
 | `r.one == "1"` | `false` | never a conversion |
 | `r.o == {b: [2], a: 1}` | `true` | by content, names in any order |
-| `r.x == r.y` | `true` | both are not there |
+| `r.x == r.y` | `false` | what is not there equals nothing |
+| `r.x == undefined` | `true` | the word asks whether it is not there |
+| `r.x != r.n` | `true` | one side is not there |
 | `r.nil == r.x` | `false` | `null` is a value |
 | `r.t > "a"` | `true` | texts by code points |
 | `r.t > 1` | `false` | different kinds |
@@ -316,13 +391,13 @@ The record is `{"o": {"a": 1, "0": "zero", "length": 9}, "l": [10, 20], "s": "h�
 | Method | On a list | On a text |
 |---|---|---|
 | `map(f)` | a list with `f` of each item; a result that is not there stays in its place | not there |
-| `filter(f)` | the items for which `f` is `true` | not there |
+| `filter(c)` | the items for which the condition `c` is true | not there |
 | `flatMap(f)` | as `map`, but the items of a result that is a list are put in one by one, one level deep | not there |
-| `some(f)` | whether `f` is `true` for one; `false` for an empty list | not there |
-| `every(f)` | whether `f` is `true` for all; `true` for an empty list | not there |
-| `find(f)` | the first item for which `f` is `true`, or not there | not there |
+| `some(c)` | whether `c` is true for one; `false` for an empty list | not there |
+| `every(c)` | whether `c` is true for all; `true` for an empty list | not there |
+| `find(c)` | the first item for which `c` is true, or not there | not there |
 | `reduce(f, start)` | `f` of the result so far and each item. Without `start`, the first item is the start, and the first position that `f` gets is 1; with `start` it is 0. An empty list without `start` gives not there | not there |
-| `includes(x)` | whether an item equals `x` by `==` | whether the text `x` occurs |
+| `includes(x)` | whether an item equals `x` by `==`, but a value that is not there equals another one | whether the text `x` occurs |
 | `at(i)` | the item at `i`; a negative one counts from the end | the character, in the same way |
 | `slice(from, to)` | the items from `from` up to `to`, without it. Both may be left out; negative ones count from the end; out of range they are cut | the characters, in the same way |
 | `concat(x, …)` | the list, and behind it the items of each argument that is a list, and each other argument itself. Any number of arguments | not there |
@@ -345,10 +420,10 @@ The signatures as the messages write them. `[ ]` marks what may be left out here
 
 | | |
 |---|---|
-| Methods | `map(f)` `filter(f)` `flatMap(f)` `some(f)` `every(f)` `find(f)` `reduce(f, start)`, `[start]` · `includes(x)` · `at(i)` · `slice(from, to)`, `[from] [to]` · `concat(x, …)`, none or more · `join(s)`, `[s]` · `startsWith(x)` `endsWith(x)` · `toLowerCase()` `toUpperCase()` `trim()` · `split(s)` · `replaceAll(a, b)` · `padStart(n, s)`, `[s]` |
+| Methods | `map(f)` `flatMap(f)` `reduce(f, start)`, `[start]` · `filter(condition)` `some(condition)` `every(condition)` `find(condition)` · `includes(x)` · `at(i)` · `slice(from, to)`, `[from] [to]` · `concat(x, …)`, none or more · `join(s)`, `[s]` · `startsWith(x)` `endsWith(x)` · `toLowerCase()` `toUpperCase()` `trim()` · `split(s)` · `replaceAll(a, b)` · `padStart(n, s)`, `[s]` |
 | Functions | `Number(x)` `String(x)` · `Object.keys(o)` `Object.values(o)` `Object.entries(o)` `Object.fromEntries(l)` · `JSON.parse(s)` `JSON.stringify(x)` · `Array.isArray(x)` · `Math.floor(n)` `Math.ceil(n)` `Math.round(n)` `Math.trunc(n)` `Math.abs(n)` · `Math.min(n, …)` `Math.max(n, …)`, one or more · `is(x, "kind")` · `/…/.test(s)` |
 
-A method that takes a function and has no argument at all gives `Expected a function such as r => r.id`; every other wrong number gives `"X" is written …`, with `X` as `slice`, `Math.min`, `test`.
+`filter`, `some`, `every` and `find` have no message about a wrong number: what does not fit is an error of the condition (6.3). A method that takes a function and has no argument at all gives `Expected a function such as r => r.id`; every other wrong number gives `"X" is written …`, with `X` as `slice`, `Math.min`, `test`.
 
 ### 8.2 Examples
 
@@ -357,11 +432,11 @@ The record is `{"n": [3, 1, 2], "t": ["a", "b", "a"], "s": "Ab, cd", "p": " x ",
 | Method | On a list | Gives | On a text | Gives |
 |---|---|---|---|---|
 | `map` | `r.n.map((x, i) => x * i)` | `[0,1,4]` | `r.s.map(x => x)` | not there |
-| `filter` | `r.n.filter(x => x > 1)` | `[3,2]` | `r.s.filter(x => true)` | not there |
+| `filter` | `r.n.filter(. > 1)` | `[3,2]` | `r.s.filter(true)` | not there |
 | `flatMap` | `r.n.flatMap(x => [x, x])` | `[3,3,1,1,2,2]` | `r.s.flatMap(x => [x])` | not there |
-| `some` | `r.n.some(x => x == 2)` | `true` | `r.s.some(x => true)` | not there |
-| `every` | `r.n.every(x => x > 1)` | `false` | `r.s.every(x => true)` | not there |
-| `find` | `r.n.find(x => x < 3)` | `1` | `r.s.find(x => true)` | not there |
+| `some` | `r.n.some(. == 2)` | `true` | `r.s.some(true)` | not there |
+| `every` | `r.n.every(. > 1)` | `false` | `r.s.every(true)` | not there |
+| `find` | `r.n.find(. < 3)` | `1` | `r.s.find(true)` | not there |
 | `reduce` | `r.n.reduce((sum, x) => sum + x, 0)` | `6` | `r.s.reduce((a, x) => x, 0)` | not there |
 | `includes` | `r.t.includes("b")` | `true` | `r.s.includes("b, c")` | `true` |
 | `at` | `r.n.at(-1)` | `2` | `r.s.at(-1)` | `"d"` |
@@ -432,7 +507,7 @@ The record is `{"n": -2.5, "s": " 12.50 ", "t": "2026-12-15", "o": {"b": 1.0, "a
 
 A query is run on one record at a time, and no step sees another record.
 
-- `$` gives the records. `.filter(f)` hands on the value for which `f` is `true`, `.map(f)` the result of `f`, `.flatMap(f)` each item of a result that is a list, and any other result itself.
+- `$` gives the records. `.filter(c)` hands on the value for which the condition `c` is true (6.2), `.map(f)` the result of `f`, `.flatMap(f)` each item of a result that is a list, and any other result itself.
 - A value that is not there goes through the steps like any other. Only at the end it matters: under "Leave it out" an output that is not there is no output, otherwise it is the chosen value.
 - A record that is not one valid JSON value never enters the query; it counts in `skipped`. A record above 64 MiB counts in `failed`, also when only its beginning is known, so that nobody can say whether it is valid, and so does one that breaks a limit of section 14: then none of its outputs is written.
 - An empty text, a text of white space and comments only, and `$` alone, with white space and comments around it or without, are no query, as long as they have at most 256 KiB; a longer text is the error `This query is too long`, whatever it holds. Without a query the records are written as they are, white space included, but in JSONL each line feed inside of a record becomes a blank, and the export is one of section 11 of the [design document](2026-12-23-bigjson-design.md), or, for a table, one with the query of section 12.
@@ -441,15 +516,17 @@ A query is run on one record at a time, and no step sees another record.
 |---|---|---|
 | `$.map(r => r.a)` | `1` | no output |
 | `$.map(r => r.a).map(x => x ?? 0)` | `1` | `0` |
-| `$.filter(r => r.a)` | no output: `1` is not `true` | no output |
-| `$.filter(r => r.a == 1)` | `{"a":1}` | no output |
+| `$.filter(a)` | `{"a":1}`: `a` is there, and not `null` or `false` | no output |
+| `$.filter(a == 1)` | `{"a":1}` | no output |
+| `$.filter(a != 1)` | no output | `{"b":[1,2]}` |
+| `$.map(r => r.a).filter(missing(.)).map(x => 0)` | no output | `0` |
 | `$.flatMap(r => r.b)` | no output | `1` and `2` |
 | `$.flatMap(r => r.b ?? [])` | no output | `1` and `2` |
 | `$.flatMap(r => r.a)` | `1` | no output |
 
 ## 11. Errors
 
-`X` is a token as typed, a text with its quotes; a template in a wrong place stands there, and is marked, with its first run of characters and the backquotes beside it: `` `x `` for `` `x${1}` ``, `` `x` `` for `` `x` ``. Its `${` and `}` are tokens for what stands inside. The quotes of a message stand around that: `Unexpected ""a""`. One error at a time, in the order of the Conditions reference, 12: the problem of a token whose place begins leftmost; otherwise the first place that does not fit; and after that, for a table, the columns. Tokens that cannot be read are those of the first six rows below, a character that starts no token (`#`, `@`, `\`, a control character), and the seventeenth pattern; every other message comes from the reader of the grammar. Of several problems the one that begins leftmost is the error. A text, a template, a pattern or a comment that is never closed, and a text that a line break ends, begins with its first character, so it goes before everything that is wrong inside of it: `` `a${r.b` `` without its `}` is an outer template that is not closed, and `"a\qb` without its quote a missing quote. To find the end of a template the reading goes on behind what cannot be read: behind the character, the escape or the closed literal, and at the line break that ends a text. What is never closed takes the rest of the text with it. Of one pattern there is one message, the first of these: it is the seventeenth; a flag; a repeated flag; what comes first in the pattern itself, read from the left, where a bracket that is not closed is seen at the end only. A `\` before a digit is a back-reference, also in `[…]`; one by a name, `\k<a>`, is a pattern that is not valid. "End" is the length of the text without the white space and the comments at its end.
+`X` is a token as typed, a text with its quotes; a template in a wrong place stands there, and is marked, with its first run of characters and the backquotes beside it: `` `x `` for `` `x${1}` ``, `` `x` `` for `` `x` ``. Its `${` and `}` are tokens for what stands inside. The quotes of a message stand around that: `Unexpected ""a""`. One error at a time, in the order of the Conditions reference, 12: the problem of a token whose place begins leftmost; otherwise the first place that does not fit; and after that, for a table, the columns. Tokens that cannot be read are those of the first six rows below, a character that starts no token (`#`, `@`, `\`, a control character), and the seventeenth pattern; and in a condition those of the Conditions reference, 12.1, and the old form (6.3). Every other message comes from the reader of the grammar. Of several problems the one that begins leftmost is the error. A text, a template, a pattern or a comment that is never closed, and a text that a line break ends, begins with its first character, so it goes before everything that is wrong inside of it: `` `a${r.b` `` without its `}` is an outer template that is not closed, and `"a\qb` without its quote a missing quote. To find the end of a template the reading goes on behind what cannot be read: behind the character, the escape or the closed literal, and at the line break that ends a text. What is never closed takes the rest of the text with it. Of one pattern there is one message, the first of these: it is the seventeenth; a flag; a repeated flag; what comes first in the pattern itself, read from the left, where a bracket that is not closed is seen at the end only. A `\` before a digit is a back-reference, also in `[…]`; one by a name, `\k<a>`, is a pattern that is not valid. "End" is the length of the text without the white space and the comments at its end.
 
 | Message | When | Span |
 |---|---|---|
@@ -457,20 +534,22 @@ A query is run on one record at a time, and no step sees another record.
 | `A text in quotes ends with its line. Write \n, or use backquotes` | a line break in `"…"`, also behind a `\` | the text up to the line break, without the `\r` of `\r\n` |
 | `This text has an escape that is not known` | `"\q"`, `"\x4"`, `"\u12"`, `"\u{110000}"` | the `\` and the character behind it, which is the `\r` before a `\r\n`; a closed `\u{H…}` with at least one digit as a whole |
 | the messages of the Conditions reference, 14.5 | a pattern | the literal |
+| the messages of the Conditions reference, 12 and 14 | in a condition, by 6.3. For its patterns the limits of a query hold, with the messages of this table and of section 14 | as there, counted in the whole query |
+| `Write only the condition, such as .filter(level == "error")` | `=>` behind the names at the beginning of a condition (6.3), with the word that was typed: `.some(…)` | from the first name, or the `(` around the names, to the end of the `=>` |
 | `"01" is not a number. Write it as JSON does: 1, 0.5, 1e3` | also `.5`, `0x10`, `1_000`, `10n`: the number as far as it can be read, and the run of letters, digits, `_` and `.` that touches it | all of it |
 | `"1e400" is too large for a number` | | the number |
 | `Unexpected "X"` | a character that starts no token; one of `; ** & \| ^ ~ << >>` anywhere in a function and behind the name of a step, in place of `Missing …` and `Expected a value …`; where a member of an object must begin, a token that begins none: `{5: 1}`, `{a: 1, , b: 2}`; and a token where none fits and no other message does | it |
 | `Expected a query such as $.map(r => r.id)` | the first token is not `$` | it |
 | `"X" is no step. The steps are filter, map and flatMap, and each works on one record by itself` | `$.sort(…)`, `$.reduce(…)`, `$.length` | the word |
 | `Expected .filter(…), .map(…) or .flatMap(…)` | something other than a `.` directly behind `$`; something other than a word behind the `.` of a step | the token, or end |
-| `Expected a function such as r => r.id` | the argument of a step or of a method that takes a function is none, or there is none. Whatever stands there, this message goes before that of the token itself: `.map(function…`, `.map(Math.pow)`, `.map(Number.max)`, `.map(Number + 1)`, `.map(;)`; the next row is the only other one | its first token, or the `)`, or end |
+| `Expected a function such as r => r.id` | the argument of `map`, `flatMap` or `reduce` is no function, or there is none. Whatever stands there, this message goes before that of the token itself: `.map(function…`, `.map(Math.pow)`, `.map(Number.max)`, `.map(Number + 1)`, `.map(;)`; the next row is the only other one | its first token, or the `)`, or end |
 | `Write a function here, such as x => Number(x)` | the name of a function alone: `.map(Number)`, `.map(Math.floor)`, before `)`, `,` or the end of the text | the name |
 | `A function takes plain names, such as r => r.id` | `() =>`, `({a}) =>`, `([a]) =>`, `(a = 1) =>`, `(a,) =>`, `a$b =>`, `$x =>` | the first token that does not fit |
 | `"in" cannot be a name` | a word that section 3 keeps, and that is none of a statement, as a name of a function | the word |
 | `This function has the name "x" twice` | `(x, x) =>` | the second one |
 | `This function takes one name` · `… one or two names: the item and its position` · `… two or three names: the result so far, the item and its position` | too many or too few names | the names, from the first to the last, without the `( )` around them |
 | `Put ( ) around the object: r => ({ … })` | `{` behind `=>` | the `{` |
-| `A function can stand only in map, filter, flatMap, some, every, find and reduce` | an arrow elsewhere. It goes before what is wrong with its names | what stands for the arrow's names, in the same way; for `()` the `)` |
+| `A function can stand only in map, flatMap and reduce` | an arrow elsewhere, but not in a condition. It goes before what is wrong with its names | what stands for the arrow's names, in the same way; for `()` the `)` |
 | `Expected a value after "X"` | nothing, or a token that begins no value, where one must stand: `r.a +`, `[1, , 2]`, `Math.max(...r.l)` | the token found there, or end |
 | `Expected a name after "."` | behind `.` or `?.` of a value, not of a step; the message has the `.` for both | the `.` or `?.` |
 | `Missing "X"` | a bracket, `:` or `(` that must come. In `{…}` a word is short for `a: a` only before `,` or `}` and when it can be a name, otherwise the `:` is missing: `{r.a}`, `{null}`, `{a$b}`. The name of a function in a value needs its `(`: `r => Number`. When the text ends inside of an object where a member or a `,` could come, the `}` is missing; directly behind a word that begins a member it is the `:`: `({a`. Only objects have this rule: when the text ends behind `[`, behind the `(` of a call, or behind a `,` there, a value is expected | the token found there, or end |
@@ -486,7 +565,7 @@ A query is run on one record at a time, and no step sees another record.
 | `"X" is not part of this language: a query has no statements` | `const let var if else for while do return function class switch throw try new delete await async yield` where a value or a name is expected | the word |
 | `Use is(x, "string") in place of typeof` | `typeof`, `instanceof`, also behind a value and behind the name of a step: `$.map typeof` | the word |
 | `The names in an object are fixed. Use Object.fromEntries for others` | `{[x]: 1}` | the `[` |
-| `Unknown field "$foo". Use $line, $key, $bytes` | also `$valid`, `$raw` | the word |
+| `Unknown field "$foo". Use $line, $key, $bytes` | outside of conditions, also `$valid`, `$raw`, `$record`, `$index`, `$name` | the word |
 | `"$" stands only at the start. Inside a function use its name, such as r` | | the `$` |
 | `"$line" needs a name here, such as {line: $line}` | `{$line}`, `{$key}`, `{$bytes}`; the name in the example is that of the word without its `$` | the word |
 | `This query is nested too deeply` | | the token that goes too deep |
@@ -498,7 +577,7 @@ A query is run on one record at a time, and no step sees another record.
 
 ### 11.1 The order inside of a function
 
-- The arguments of a call are read before they are counted, so an error inside of them comes first: `r.s.at(x, 1)` is `Unknown name "x"`. The arguments of a step are read and counted as those of a method.
+- The arguments of a call are read before they are counted, so an error inside of them comes first: `r.s.at(x, 1)` is `Unknown name "x"`. The arguments of a step are read and counted as those of a method. A condition is read whole when its place comes.
 - A word before a `(` is the name of a function, also when it is a name that holds there: `r(1)` is `Unknown function "r"`. `in`, `true`, `false`, `null` and `undefined` are none, `typeof` and the words of statements keep their own messages, so `null(1)` is `Missing ")"`. `Math.` without a word is `Unknown function "Math"`. Only `Number String JSON Object Array Math is` stand before a dot in the name of a function; a name with one of them that is not known is an unknown function with or without its `(`: `Number.max`, `is.a`. But `Date.parse(…)` is `Unknown name "Date"`.
 - The type of `is` is looked at after the arguments were read and counted: `is(r.a, string)` is `Unknown name "string"`, and `is(r.a, "strin", 1)` a wrong number.
 - In `{…}` a `$` or a word that begins with `$` gives its own message before `,` or `}`, and is otherwise a word whose `:` is missing. For a word of a statement the `:` is missing in any case: `{delete}`.
@@ -533,7 +612,7 @@ The text tells them by this rule, and by nothing else:
 1. The steps are looked at from the end. `filter` steps are passed over: they hand on what they get. The last other step decides. Without one there are no columns.
 2. For `map(f)`: the body of `f` must be a *fixed object*. For `flatMap(f)`: a fixed object or a *fixed list*.
 3. A fixed object is `{…}`, with any parentheses around it, that has at least one member. Its members give the columns in their order. A member whose value is itself a fixed object gives the columns of that one, each with the name in front: `who.id`. Any other member gives one column. `...x` is allowed only when `x` is a fixed object; its columns come at that place. A name that comes twice keeps its first place and takes its last value, as the object does.
-4. A fixed list is, with any parentheses around it, `[…]` with at least one item, or one of `l.map(f)` and `l.flatMap(f)` with a fixed object, or for `flatMap` also a fixed list, as the body of `f`; and `l.filter(f)` and `l.slice(…)` of a fixed list. `?.` is as `.` here too, and every item must be a fixed object: with a `...` or any other value among them the list is none. Where several objects stand side by side in `[…]`, all of them must give the same columns in the same order, compared by the names that lead to a value and not by the joined name: `{"a.b": 1}` and `{a: {b: 1}}` differ.
+4. A fixed list is, with any parentheses around it, `[…]` with at least one item, or one of `l.map(f)` and `l.flatMap(f)` with a fixed object, or for `flatMap` also a fixed list, as the body of `f`; and `l.filter(c)` and `l.slice(…)` of a fixed list. `?.` is as `.` here too, and every item must be a fixed object: with a `...` or any other value among them the list is none. Where several objects stand side by side in `[…]`, all of them must give the same columns in the same order, compared by the names that lead to a value and not by the joined name: `{"a.b": 1}` and `{a: {b: 1}}` differ.
 5. Two columns that would have the same name, such as `{"a.b": 1, a: {b: 2}}`, are an error.
 
 `c ? {…} : {…}` and `x ?? {…}` give no columns: the choice belongs inside the object.
@@ -541,11 +620,11 @@ The text tells them by this rule, and by nothing else:
 | Query | Columns |
 |---|---|
 | `$.map(r => ({a: r.a, b: {c: r.c}}))` | `a`, `b.c` |
-| `$.map(r => ({a: r.a})).filter(x => x.a > 1)` | `a`: the `map` decides |
+| `$.map(r => ({a: r.a})).filter(a > 1)` | `a`: the `map` decides |
 | `$.flatMap(r => r.items.map(i => ({id: r.id, sku: i.sku})))` | `id`, `sku` |
 | `$.flatMap(r => [{a: 1, b: 2}, {a: 3, b: 4}])` | `a`, `b` |
 | `$.map(r => ({a: 1, ...{b: 2, a: 3}}))` | `a`, `b`, and `a` is 3 |
-| `$.map(r => r)`, `$.filter(r => r.a == 1)` | none |
+| `$.map(r => r)`, `$.filter(a == 1)` | none |
 | `$.map(r => ({...r, x: 1}))` | none: the text does not tell the names of `r` |
 | `$.map(r => r.ok == true ? {a: 1} : {a: 2})` | none. Write `$.map(r => ({a: r.ok == true ? 1 : 2}))` |
 | `$.map(r => ({"a.b": 1, a: {b: 2}}))` | an error: two columns have the name `a.b` |
@@ -616,9 +695,11 @@ A limit that a record breaks ends the work on that record only. The next one is 
 
 The columns of a table are counted in one walk in their order: a name that comes again takes the place of the first one and is one column, and several objects in a `[…]` count once. At one and the same column the number of columns speaks first, then the length of the names, then a doubled name; a doubled name counts in the length until it is reached. Objects in a `[…]` that do not have the same columns are refused before anything is counted. Without a table there are no such errors: the same query is read for JSONL.
 
+**In a condition** these limits hold: its text is a part of the 256 KiB; it has 200 levels of its own; its patterns count among the 16, in the order of the text, and **[filled in]** each has at most 8 KiB, with the messages of this table. The limits for the text and the patterns of a filter in the bar (Conditions reference, 14.5 and 14.6) are never reached here.
+
 ### 14.1 What a step of work is
 
-One for each part of the query that is worked out, each time it is: a literal, a name, an access, an operator, a call, a list, an object. One for each item or member that a method, a function, `...`, `==` or `in` goes over; `some`, `every`, `find` and `includes` end at the item that decides, and those behind it cost nothing. One for each KiB begun of a text or of JSON that is read through: decoding, comparing, searching, changing the case. One for each 32 bytes begun of a text that is made. A search with a regular expression counts by the units of `Watch` in `src/cond/watch.rs`; the demo counts one for each KiB. The program and the demo server need not agree on the exact number, so no case comes closer to the limit than a factor of 3. `JSON.parse`, `Number` of a text and the formats of `is` cost more steps in the demo, so a record that does very much of these can fail there and not in the program.
+One for each part of the query that is worked out, each time it is: a literal, a name, an access, an operator, a call, a list, an object. One for each item or member that a method, a function, `...`, `==` or `in` goes over; `some`, `every`, `find` and `includes` end at the item that decides, and those behind it cost nothing. One for each KiB begun of a text or of JSON that is read through: decoding, comparing, searching, changing the case. One for each 32 bytes begun of a text that is made. A search with a regular expression counts by the units of `Watch` in `src/cond/watch.rs`; the demo counts one for each KiB. The work of a condition counts among the 10,000,000 steps of the record, by the units of `Watch`; the demo counts one for each value that is looked at, and one for each KiB. Writing a made value as JSON for a condition counts as making a text does. The program and the demo server need not agree on the exact number, so no case comes closer to the limit than a factor of 3. `JSON.parse`, `Number` of a text and the formats of `is` cost more steps in the demo, so a record that does very much of these can fail there and not in the program.
 
 ### 14.2 Memory
 
@@ -627,6 +708,8 @@ The values of one record take less than about 1 GiB in the worst case that a que
 ### 14.3 Whole records
 
 A query that needs the record itself, and not only some of its fields, has it built in memory and is slower. The analysis says `whole` when the record itself stands in one of these places: behind `...`; on a side of a calculation or a comparison, `in` included; before `[x]` when `x` is no text and no number of the query; before a method; as an argument of a function, of a method or of `test`; in `${…}`. The record itself is the name of the function of a step, as long as all steps before it are `filter`. In every other place it is `false`: `r => r`, `{all: r}`, `r.a`, `r ?? 1`, `!r`. A record that is put into a list or an object first is not followed.
+
+The condition of a step never sets `whole`: it is tested on the text of the record, as the filter bar is. A condition of a method sets it when a name of the record stands in it alone, without a step behind it: `r.items.filter(. == r)`. **[filled in]** `$record`, `$raw` and text search never set it. `$line` in a condition needs the number of the record, as elsewhere.
 
 ## 15. Completion
 
@@ -638,19 +721,20 @@ Only the text before the cursor counts. The typed part is the word that touches 
 
 | Place | Offers, in this order |
 |---|---|
-| the text is empty | `query`: the query from the fields, with the label `Start from the fields`, when there is one; `$.map(r => `, `$.filter(r => ` |
+| the text is empty | `query`: the query from the fields, with the label `Start from the fields`, when there is one; `$.map(r => `, `$.filter(` |
 | behind `$.` or a step and `.` | the three steps: `map(`, `filter(`, `flatMap(`, kind `method` |
 | behind `x.` or `x?.` | the members of `x` that are known, kind `field`, with type and share as in the Conditions reference, 13.3; then the methods that fit its kinds, with their signature, kind `method`. For an object there are no methods |
 | inside `x["` | the members |
 | where a value can stand | the names that hold there, the inner ones first, kind `field`, detail `record`, `item`, `position` or `result so far`; `$line`, `$bytes`, and in an object container `$key`, kind `record`; the functions of section 9, kind `function` |
 | behind `==`, `!=` and a member that is known | first the values of the profile, as in the Conditions reference, 13.3, then as above |
 | the second argument of `is(` | the kinds, with quotes, kind `type` |
-| the first argument of a method that takes a function | `x => `, kind `query`, with a name that is free: `x`, `y`, `z` |
+| the first argument of `map`, `flatMap` and `reduce`, the methods | `x => `, kind `query`, with a name that is free: `x`, `y`, `z` |
+| inside a condition | 15.3 |
 | inside a comment, a text, a number, a pattern | nothing |
 
 ### 15.2 What is known of a value
 
-What is known of `x`: the name of the first step is the record of the profile; `r.a.b` its fields; the name in `r.items.map(x => …)`, and in the other methods that take a function, the items of `r.items`; behind a `.map(r => ({…}))` the members of that object, each with what is known of its value; the result of `filter`, `find`, `slice`, `at`, `concat` what is known of the receiver or its items. For anything else nothing is known: then all methods are offered and no member. A member whose name is no word is put in as `["user-agent"]`, and the `.` before it is replaced.
+What is known of `x`: the name of the first step is the record of the profile; `r.a.b` its fields; the name in `r.items.map(x => …)` and in `flatMap`, and the second one in `reduce`, the items of `r.items`; behind a `.map(r => ({…}))` the members of that object, each with what is known of its value; the result of `filter`, `find`, `slice`, `at`, `concat` what is known of the receiver or its items. For anything else nothing is known: then all methods are offered and no member. A member whose name is no word is put in as `["user-agent"]`, and the `.` before it is replaced.
 
 | Text, `\|` is the cursor | Offered first |
 |---|---|
@@ -658,8 +742,20 @@ What is known of `x`: the name of the first step is the record of the profile; `
 | `$.map(r => r.us\|` | the members of the record that begin with `us` |
 | `$.map(r => r.items.map(x => x.\|` | the members of the items |
 | `$.map(r => ({a: r.user})).map(x => x.a.\|` | the members of `user` |
-| `$.filter(r => r.level == \|` | the values of `level` |
+| `$.filter(\|` | the fields of the record |
+| `$.filter(level == \|` | the values of `level` |
+| `$.map(r => r.items.filter(\|` | `r`, then the fields of the items |
+| `$.map(r => r.items.filter(price > r.li\|` | the members of the record that begin with `li` |
+| `$.map(r => ({a: r.user})).filter(a.\|` | the members of `user` |
 | `$.map(r => is(r.ts, \|` | `"string"`, `"number"` and the other kinds |
+
+### 15.3 Inside a condition
+
+The completion is that of the Conditions reference, 13, with its offers, their order and their details, for the text of the condition up to the cursor. Three things are different:
+
+- In place of the profile stands what is known of the value that the condition looks at, by 15.2: the record in a first step, what the step before gave in a later one, the items of the list in a method. When nothing is known of it, no field is offered.
+- Before the fields come the names that hold there, the inner ones first, kind `field`, with the details of 15.1: `record`, `item`, `position` or `result so far`. Behind such a name and a `.` come the members that are known of its value; no methods, for a condition has none.
+- **[filled in]** `$record.` is offered wherever `.` is not the record: in a method, and in a step behind a `map` or a `flatMap`. `$index` is offered everywhere in a method. Behind `$record.` come the fields of the profile.
 
 ## 16. Where it differs from JavaScript
 
@@ -667,8 +763,8 @@ Where this table is silent, a query gives what JavaScript gives, when `$` is the
 
 | # | About | Here | In JavaScript |
 |---|---|---|---|
-| 1 | `filter`, `some`, `every`, `find` | only `true` is a yes | whatever is not empty |
-| 2 | `==`, `includes`, `!=` | never convert; lists and objects by content | convert; the same object only |
+| 1 | `filter`, `some`, `every`, `find` | take a condition, and no function; what it says is in the Conditions reference | take a function; whatever is not empty is a yes |
+| 2 | `==`, `includes`, `!=` | never convert; lists and objects by content. What is not there equals nothing, not even another value that is not there; only the word `undefined` asks for it | convert; the same object only. `undefined == undefined` and `null == undefined` are true |
 | 3 | `<` and the like between different kinds | `false` | convert |
 | 4 | A calculation without a result, `1 + "a"`, `1 / 0` | not there, and so left out | `NaN`, `"1a"`, `Infinity`; in JSON `null` |
 | 5 | Whole numbers above 2^53 | exact | rounded |
@@ -694,7 +790,7 @@ Where this table is silent, a query gives what JavaScript gives, when `$` is the
 | 25 | Escapes in texts; a `\r` by itself in a template | an unknown one is an error; it stays | the character itself; a line feed |
 | 26 | Regular expressions | Conditions reference, 14.5 | its own syntax |
 
-Besides, the language has parts that JavaScript does not know: `$line`, `$key`, `$bytes` and `is`; and JavaScript has much that this language refuses when the query is read (section 11). An export also writes tables, has a setting for values that are not there, and leaves out broken records.
+Besides, the language has parts that JavaScript does not know: conditions, `$line`, `$key`, `$bytes` and `is`; and JavaScript has much that this language refuses when the query is read (section 11). An export also writes tables, has a setting for values that are not there, and leaves out broken records.
 
 ### 16.1 Patterns in the demo
 
@@ -734,25 +830,27 @@ The demo needs a browser that knows the flag `v` of regular expressions: Chrome 
 ```json
 {"query": "$.map(r => r.a)", "records": ["{\"a\":1.0}", "{\"b\":2}", "{\"a\":null}"], "expect": "1.0\nnull\n", "note": "digits stay; not there gives no output", "js": false}
 {"query": "$.map(r => r.name || \"unknown\")", "records": ["{\"name\":\"Ann\"}", "{\"name\":\"\"}", "{}"], "expect": "\"Ann\"\n\"unknown\"\n\"unknown\"\n", "note": "|| as in JavaScript", "js": true}
-{"query": "$.filter(r => r.n).map(r => r.n)", "records": ["{\"n\":1}", "{\"n\":true}"], "expect": "true\n", "note": "only true keeps", "js": false}
+{"query": "$.filter(n > 1).map(r => r.n)", "records": ["{\"n\":1}", "{\"n\":2}"], "expect": "2\n", "note": "a condition keeps; difference 1", "js": false}
 {"query": "$.map(r => ({a: r.a, b: {c: r.c}}))", "records": ["{\"a\":\"=1+1\",\"c\":\"x,\\\"y\\\"\"}", "{\"a\":-5}"], "format": "csv", "expect": "a,b.c\r\n'=1+1,\"x,\"\"y\"\"\"\r\n-5,\r\n", "columns": ["a", "b.c"], "note": "guard, quotes, an empty cell", "js": false}
 {"query": "$.map(r => r.a", "records": [], "error": {"message": "Missing \")\"", "start": 14, "end": 14}, "note": "the end of the text", "js": false}
 ```
 
 A case whose `query` is no query (`$`, blank, a comment only) is an export without one: whoever runs the cases asks `is_all` first and takes that way. For a text above 256 KiB `is_all` says no, and reading it gives the error.
 
-A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `$key`, `$bytes` and no `is`. Node runs it by `vm.runInNewContext('(' + query + '\n)', {$: records})` with the parsed records as an array, and writes each result with `JSON.stringify`, leaving out `undefined`.
+A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `$key`, `$bytes`, no `is`, and none of `filter`, `some`, `every` and `find`: an engine cannot run a condition. Node runs it by `vm.runInNewContext('(' + query + '\n)', {$: records})` with the parsed records as an array, and writes each result with `JSON.stringify`, leaving out `undefined`.
 
 | What the case gives | `js: true` | `js: false` | Total |
 |---|---|---|---|
-| `expect`, JSONL | 285 | 298 | 583 |
+| `expect`, JSONL | 259 | 390 | 649 |
 | `expect`, JSON | 0 | 9 | 9 |
-| `expect`, CSV | 0 | 60 | 60 |
+| `expect`, CSV | 0 | 63 | 63 |
 | `expect`, TSV | 0 | 8 | 8 |
-| `error` | 0 | 291 | 291 |
-| Total | 285 | 666 | 951 |
+| `error` | 0 | 349 | 349 |
+| Total | 259 | 819 | 1078 |
 
-8 cases have broken records, and 9 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
+10 cases have broken records, and 10 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
+
+Besides, both programs run every case of the Conditions reference as `$.filter(` + the condition + `)`, by its section 17.1, which has the rule for the place of an error and what is left out; and random conditions on random records, as the filter, as the step and as the method.
 
 ### 17.2 The generated outputs
 
@@ -760,7 +858,8 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 
 - A fixed seed. 40 records with fields of known types: whole numbers, fractions, texts with escapes and characters outside ASCII but none outside the first plane, truth values, `null`, lists of numbers, of texts and of objects, nested objects, and three fields that are only sometimes there.
 - 400 queries: 40 written by hand, of the kind that a user writes, and 360 made at random from the grammar with one to three steps and up to four levels, typed, so that every operator, method and function of sections 6 to 9 stands in at least five of them, except `is`, `$line`, `$key` and `$bytes`, which an engine does not know.
-- The generator avoids each row of section 16: `==` and `includes` get numbers, texts, truth values and `null` of the same kind and never a list or an object, `in` gets objects and names that no object has by itself, arguments have the kind that section 8 and section 9 name, positions are whole; numbers stay below 2^53 and every calculation has a result, a field that can be missing is read with `?.` or `??`, functions that decide give `true` or `false`, names in objects never look like numbers. A query for which Node throws is made again.
+- **Conditions.** At least 200 of the queries hold a condition, in the four places of 6.2, and each form that JavaScript can say stands in at least five. The generator makes a condition as a tree and writes it twice: as a condition into the file, and as a JavaScript function for Node alone. The two texts are made from the tree and never from each other, so Node stays the judge.
+- The generator avoids each row of section 16: `==` and `includes` get numbers, texts, truth values and `null` of the same kind and never a list or an object, `in` gets objects and names that no object has by itself, a value that can be not there stands on no side of `==` and `!=`, arguments have the kind that section 8 and section 9 name, positions are whole; numbers stay below 2^53 and every calculation has a result, a field that can be missing is read with `?.` or `??`, names in objects never look like numbers. A query for which Node throws is made again.
 - `web/test/query-generated.test.ts` makes the file anew and compares it, so it cannot be changed by hand.
 
 Both implementations must give these outputs, byte for byte.

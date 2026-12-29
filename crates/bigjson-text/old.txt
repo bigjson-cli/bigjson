@@ -96,6 +96,7 @@ queries.unknown_name
 queries.unknown_name_hyphen
 queries.unknown_type
 records.about
+records.click_value
 records.no_file_open
 records.not_open
 records.not_read_yet
