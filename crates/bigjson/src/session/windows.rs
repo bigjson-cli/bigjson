@@ -33,6 +33,8 @@ use crate::protocol::{
 #[derive(Clone, Copy, Debug)]
 struct Search {
     from: RowPlace,
+    /// The place of the thumb from which `from` was made, until something was found.
+    fraction: Option<f64>,
     direction: Direction,
     /// Records that may still be sent.
     left: usize,
@@ -74,6 +76,10 @@ pub(super) async fn answer(
     };
     let search = Search {
         from: place(&request.from, &*view.track)?,
+        fraction: match request.from {
+            WindowFrom::Fraction(fraction) => Some(fraction),
+            WindowFrom::Id(_) | WindowFrom::Number(_) => None,
+        },
         direction: match request.dir {
             protocol::Direction::Forward => Direction::Forward,
             protocol::Direction::Backward => Direction::Backward,
@@ -335,6 +341,7 @@ fn start_of(over: Over<'_>, search: Search, cancel: &Cancel) -> Result<Start, Er
         inclusive: true,
         ..search
     };
+    let search = among_new(over, search, cancel)?;
     let (search, found) = match rows_from(over, one(search), cancel) {
         Err(error) => {
             let search = beside_gone(over, search, error)?;
@@ -353,6 +360,32 @@ fn start_of(over: Over<'_>, search: Search, cancel: &Cancel) -> Result<Start, Er
         (None, End::End) => Ok(Start::Nowhere(drawn(over, search, found, cancel)?)),
         (None, _) => Ok(Start::Ahead),
     }
+}
+
+/// In a container without records of the file each place in it leads to the first new record,
+/// also the end. There the thumb goes through the new ones. Blocks.
+fn among_new(
+    (container, laid): Over<'_>,
+    search: Search,
+    cancel: &Cancel,
+) -> Result<Search, Error> {
+    let progress = container.progress();
+    let Some(fraction) = search.fraction else {
+        return Ok(search);
+    };
+    if !progress.done || progress.records > 0 {
+        return Ok(search);
+    }
+    let inserted = laid.inserted(cancel)?;
+    let at = (fraction * inserted.len() as f64) as usize;
+    Ok(match inserted.get(at).or(inserted.last()) {
+        Some(new) => Search {
+            from: RowPlace::New(new.id),
+            fraction: None,
+            ..search
+        },
+        None => search,
+    })
 }
 
 /// A new record is not there any more: a step took it away while the page asked from it. Then
@@ -415,6 +448,7 @@ fn find(over: Over<'_>, mut search: Search, cancel: &Cancel) -> Result<Part, Err
     if search.left == 0 {
         return Ok(Part::empty(None, search));
     }
+    search = among_new(over, search, cancel)?;
     let found = match rows_from(over, search, cancel) {
         Err(error) => {
             search = beside_gone(over, search, error)?;
@@ -461,14 +495,15 @@ pub(super) fn rows_or_ahead(
     cancel: &Cancel,
 ) -> Result<Option<FoundRows>, Error> {
     let before = container.progress();
-    match (rows(container, laid, query, cancel), query.from) {
-        (Ok(found), _) => Ok(Some(found)),
-        (Err(error), RowPlace::File(Place::Record(offset)))
-            if is_ahead(&error, offset, before, container) =>
-        {
-            Ok(None)
-        }
-        (Err(error), _) => Err(error),
+    // Next to a new record stands the one that it follows.
+    let named = match query.from {
+        RowPlace::File(Place::Record(offset)) => Some(offset),
+        RowPlace::New(record::RecordId::Inserted { after, .. }) => after,
+        RowPlace::File(_) | RowPlace::New(_) => None,
+    };
+    match (rows(container, laid, query, cancel), named) {
+        (Err(error), Some(offset)) if is_ahead(&error, offset, before, container) => Ok(None),
+        (found, _) => found.map(Some),
     }
 }
 
@@ -525,6 +560,7 @@ fn drawn(
     };
     let rest = last.map_or(search, |last| Search {
         from: last,
+        fraction: None,
         left,
         inclusive: false,
         ..search
@@ -543,7 +579,7 @@ mod tests {
         Chunk, Chunks, Extent, Found, Progress, Query, Record, SyntaxError, Walk, Walked,
     };
     use bigjson_core::kind::ContainerKind;
-    use bigjson_core::overlay::Untouched;
+    use bigjson_core::overlay::{Inserted, Look, Marks, Now, Untouched};
     use bigjson_core::record::RecordNumber;
     use bigjson_core::source::ReadAt;
     use bigjson_core::span::Span;
@@ -601,16 +637,24 @@ mod tests {
                     place: start.to_string(),
                 });
             }
-            let first = start / 2 + u64::from(!query.inclusive);
-            let records = (first..self.items).take(query.count).map(|at| Record {
+            let record = |at| Record {
                 start: 2 * at + 1,
                 number: RecordNumber::Exact(at + 1),
                 key: None,
                 text_start: 2 * at + 1,
                 text_end: Some(2 * at + 2),
-            });
+            };
+            let (at, beside) = (start / 2, u64::from(!query.inclusive));
+            let count = query.count as u64;
+            let records = match query.direction {
+                Direction::Forward => at + beside..self.items.min(at + beside + count),
+                Direction::Backward => {
+                    let end = (at + 1).saturating_sub(beside);
+                    end.saturating_sub(count)..end
+                }
+            };
             Ok(Found {
-                records: records.collect(),
+                records: records.map(record).collect(),
                 end: End::Pending,
             })
         }
@@ -653,6 +697,7 @@ mod tests {
     fn search(from: u64, left: usize) -> Search {
         Search {
             from: RowPlace::File(Place::Record(from)),
+            fraction: None,
             direction: Direction::Forward,
             left,
             inclusive: true,
@@ -707,5 +752,66 @@ mod tests {
             &Cancel::new(),
         );
         assert!(behind.is_err());
+    }
+
+    /// Only new records.
+    struct New(Vec<Inserted>);
+
+    impl Laid for New {
+        fn is_empty(&self) -> bool {
+            false
+        }
+
+        fn marks(&self, _: &Chunk, _: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+            Ok(None)
+        }
+
+        fn now(&self, _: &Record, _: Look, _: &Cancel) -> Result<Option<Now>, Error> {
+            Ok(None)
+        }
+
+        fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+            Ok(&self.0)
+        }
+
+        fn deleted(&self) -> u64 {
+            0
+        }
+    }
+
+    /// A list is opened again, and the index has not come to the record that a new one follows.
+    /// The new one is there all the same, and nothing goes on beside it.
+    #[test]
+    fn a_new_record_ahead_of_the_index_is_not_gone() {
+        let new = |sequence| Inserted {
+            id: record::RecordId::Inserted {
+                after: Some(9),
+                sequence,
+            },
+            after: Some(9),
+            text: Arc::from(&b"0"[..]),
+        };
+        let laid = New(vec![new(3), new(2), new(1)]);
+        for (direction, expected) in [
+            (Direction::Forward, &["9+2", "9+1", "11"][..]),
+            (Direction::Backward, &["7", "9", "9+3", "9+2"]),
+        ] {
+            let search = Search {
+                from: RowPlace::New(laid.0[1].id),
+                direction,
+                ..search(0, expected.len())
+            };
+            let ahead = (&HalfRead { items: 2 } as &dyn Container, &laid as &dyn Laid);
+            let part = find(ahead, search, &Cancel::new()).expect("it is no error yet");
+            assert_eq!(part.end, Some(WindowEnd::Pending));
+            assert!(matches!(
+                start_of(ahead, search, &Cancel::new()),
+                Ok(Start::Ahead)
+            ));
+            let there = (&HalfRead { items: 9 } as &dyn Container, &laid as &dyn Laid);
+            let part = find(there, part.rest, &Cancel::new()).expect("it reads");
+            let ids: Vec<&str> = part.records.iter().map(|one| &*one.id.0).collect();
+            assert_eq!(ids, expected);
+        }
     }
 }

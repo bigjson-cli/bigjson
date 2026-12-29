@@ -664,6 +664,44 @@ fn a_window_starts_at_a_new_record() {
     }
 }
 
+/// The thumb goes through a list that has nothing but new records.
+#[test]
+fn the_thumb_goes_through_new_records() {
+    let server = server(Hooks::default());
+    let mut page = Page::new(&server, "a.jsonl", "[]\n");
+    let list = json!(["0"]);
+    let all = page.view(list.clone());
+    let insert = |page: &mut Page, number: usize| {
+        let text = number.to_string();
+        page.add(json!({ "kind": "insert", "container": list, "after": null, "text": text }));
+    };
+    for number in (0..10).rev() {
+        insert(&mut page, number);
+    }
+    let fields = json!({
+        "file": page.file["id"], "container": list, "spec": { "mode": "filter", "text": ". != 9" },
+    });
+    let some = page.tab.ask("view.open", fields)["view"].take();
+    page.counted(&some);
+    for (view, last) in [(&all, 9), (&some, 8)] {
+        for (fraction, at) in [(0.0, 0), (0.5, 5), (0.99, 9), (1.0, 9)] {
+            let mut texts = |dir: i32| -> Vec<u64> {
+                let (rows, _) = page.rows_from(view, json!({ "fraction": fraction }), dir);
+                let text = |row: &Value| row["text"].as_str().and_then(|text| text.parse().ok());
+                rows.iter()
+                    .map(|row| text(row).expect("a number"))
+                    .collect()
+            };
+            assert_eq!(texts(1), (at..=last).collect::<Vec<_>>(), "{fraction}");
+            assert_eq!(
+                texts(-1),
+                (0..=at.min(last)).collect::<Vec<_>>(),
+                "{fraction}"
+            );
+        }
+    }
+}
+
 /// Another tab takes a new record back from which this one scrolls on.
 #[test]
 fn a_row_that_is_gone_leads_to_its_neighbour() {
