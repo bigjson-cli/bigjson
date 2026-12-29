@@ -19,7 +19,7 @@ import type {
   SaveProgress,
   ValuePath,
 } from './protocol/index.ts';
-import { data } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import type { Fields, Op } from './transport.ts';
 
@@ -32,6 +32,8 @@ export interface Pending {
   readonly redoable: boolean;
   /** `null`: they were not asked for since the last change. Oldest first. */
   readonly entries: readonly ChangeEntry[] | null;
+  /** The change state of the answers that brought `entries`. */
+  readonly entriesRev?: number;
   /** So many older ones are not in `entries`. */
   readonly older: number;
   /** From 0 to 1 while a save runs. */
@@ -133,6 +135,8 @@ export class Changes {
   #preview: AbortController | null = null;
   /** The place that has the editor. */
   #edited: TabPlace | null = null;
+  /** The change state in which the user has seen the record of the editor. */
+  #editedRev: number | undefined;
 
   constructor(host: ChangeHost) {
     this.#host = host;
@@ -177,9 +181,31 @@ export class Changes {
     const { editor, path } = place ?? {};
     if (place?.file !== file || !path || !editor?.id) return;
     if (touched && !touched.includes(editor.id)) return;
-    const fields = { file: file.info.id, container: path, record: editor.id };
-    const error = await this.#host.client.request('record.get', fields).then(() => null, asError);
-    if (error?.code === 'bad_id' && place.editor === editor) this.dropEditor(file);
+    const isGone = async (record: RecordId): Promise<boolean> => {
+      const fields = { file: file.info.id, container: path, record };
+      const error = await this.#host.client.request('record.get', fields).then(() => null, asError);
+      return error?.code === 'bad_id';
+    };
+    if (!(await isGone(editor.id)) || place.editor !== editor) return;
+    // A new one goes behind the nearest record above that is there still.
+    const { ids, isAll } = place.above;
+    for (const id of editor.isNew ? ids : []) {
+      const isAlsoGone = await isGone(id);
+      if (place.editor !== editor) return;
+      if (isAlsoGone) continue;
+      this.#moveEditor(place, id);
+      return;
+    }
+    if (editor.isNew && isAll) this.#moveEditor(place, null);
+    else this.dropEditor(file, editing.draftGone);
+  }
+
+  #moveEditor(place: TabPlace, id: RecordId | null): void {
+    if (!place.editor) return;
+    place.editor = { ...place.editor, id };
+    this.#editedRev = id === null ? undefined : place.windows?.seenRev(id);
+    this.#host.hint(place.file);
+    this.#host.changed(place.file);
   }
 
   /** `save.progress`. */
@@ -210,6 +236,12 @@ export class Changes {
 
   /** The new file is there. At once: whatever is asked for with an old id leads to another record. */
   #saved(file: TabFile, anchors: readonly SavedAnchor[]): void {
+    if (this.#edited?.file === file) {
+      // A save makes one step, and with it the ids are others: the editor has a new one then. With
+      // nothing to save nobody knows whether there is a new state; the next view tells.
+      const { count, rev } = file.pending;
+      this.#editedRev = count > 0 ? Math.max(rev, this.#edited.windows?.rev ?? 0) + 1 : undefined;
+    }
     this.#forgetAll(file);
     this.#host.moveTo(file, anchors);
     this.#host.changed(file);
@@ -354,19 +386,53 @@ export class Changes {
   }
 
   /**
-   * Adds a change to a record of the container on the screen. `pin` keeps its place. Resolves
-   * with the id of a new record, `''` for any other change, and `null` when it was refused.
+   * The same line with the change state in which it is on the screen now. Whoever lets time pass
+   * between what the user has chosen and the change keeps this one: the file can be read again or
+   * saved meanwhile, and then the same id is another record.
+   */
+  seen(line: LineRef): LineRef {
+    const rev = line.rev ?? this.#host.place?.windows?.seenRev(line.id);
+    return rev === undefined ? line : { ...line, rev };
+  }
+
+  /** What the server is told of that. `undefined`: no record is named, or nobody knows. */
+  #revOf(place: TabPlace | null, change: Change, line?: LineRef): number | undefined {
+    if (change.kind === 'bulk') return undefined; // it names a view
+    const id = change.kind === 'insert' ? change.after : change.id;
+    if (id === null) return undefined;
+    if (line?.rev !== undefined && line.id === id) return line.rev;
+    const isOfEditor = place?.editor?.id === id && place === this.#edited;
+    return (isOfEditor ? this.#editedRev : undefined) ?? place?.windows?.seenRev(id);
+  }
+
+  /**
+   * Gives a member another name: only the one that the line shows, when several have its name.
+   * `line` is that of `Editing.rename`. Resolves as `add`.
+   */
+  rename(line: LineRef, path: ValuePath, to: string): Promise<RecordId | null> {
+    const { place } = this.#host;
+    if (!place) return Promise.resolve(null);
+    const { id, nth } = line;
+    const change = { kind: 'rename' as const, container: place.path, id, path, to };
+    return this.add({ ...change, ...(nth !== undefined && { nth }) }, line);
+  }
+
+  /**
+   * Adds a change to a record of the container on the screen. `pin` keeps its place, and tells when
+   * the user has seen it: see `seen`. Resolves with the id of a new record, `''` for any other
+   * change, and `null` when it was refused.
    */
   async add(change: Change, pin?: LineRef): Promise<RecordId | null> {
     const file = this.#host.active;
     if (!file || !this.#mayChange(file)) return null;
+    const rev = this.#revOf(this.#host.place, change, pin);
     const held = pin && { line: pin, isAnswered: false };
     if (held) this.#pins.set(file, held);
     const letGo = () => {
       if (this.#pins.get(file) === held) this.#pins.delete(file);
     };
     try {
-      const seq = await this.#send(file, change);
+      const seq = await this.#send(file, change, rev);
       if (seq.isMade && held) held.isAnswered = true;
       else letGo();
       return seq.id;
@@ -378,11 +444,9 @@ export class Changes {
   }
 
   /** `isMade`: not when the text differed in its spacing only. Then no event comes. */
-  async #send(file: TabFile, change: Change): Promise<{ id: RecordId; isMade: boolean }> {
-    const { seq, id = '' } = await this.#run(
-      file,
-      this.#sent(file, 'change.add', { file: file.info.id, change }),
-    );
+  async #send(file: TabFile, change: Change, rev?: number): Promise<{ id: RecordId; isMade: boolean }> {
+    const fields = { file: file.info.id, change, ...(rev !== undefined && { rev }) };
+    const { seq, id = '' } = await this.#run(file, this.#sent(file, 'change.add', fields));
     if (seq > 0) this.#isBehind.add(file);
     return { id, isMade: seq > 0 };
   }
@@ -439,11 +503,12 @@ export class Changes {
   discard(): Promise<void> {
     return this.#step('change.discard');
   }
-  revert(seq: number): Promise<void> {
-    return this.#step('change.revert', { seq });
+  /** `rev`: the change state in which the user has seen the change, or the record that it is about. */
+  revert(seq: number, rev?: number): Promise<void> {
+    return this.#step('change.revert', { seq, ...(rev !== undefined && { rev }) });
   }
 
-  async #step(op: Step, more: { seq?: number } = {}): Promise<void> {
+  async #step(op: Step, more: { seq?: number; rev?: number } = {}): Promise<void> {
     const file = this.#host.active;
     if (!file || !this.#mayChange(file)) return;
     try {
@@ -455,17 +520,21 @@ export class Changes {
     }
   }
 
-  /** Takes back what has deleted a record: its own change, or tells that it was a bulk one. */
-  async restore(id: RecordId): Promise<void> {
+  /**
+   * Takes back what has deleted a record: its own change, or tells that it was a bulk one. `rev`: the
+   * change state in which the user has seen the record; the entry can be of a newer file.
+   */
+  async restore(id: RecordId, rev?: number): Promise<void> {
     const file = this.#host.active;
     if (!file || !this.#mayChange(file)) return;
+    const seen = rev ?? this.#host.place?.windows?.seenRev(id);
     let isBulk = false;
     try {
       await this.#untilSure(file);
       for (let before: number | undefined; ; ) {
         const { changes, older = 0 } = await this.#page(file, before);
         const own = changes.findLast((entry) => entry.kind === 'delete' && entry.id === id);
-        if (own) return await this.revert(own.seq);
+        if (own) return await this.revert(own.seq, seen);
         isBulk ||= changes.some((entry) => entry.kind === 'bulk' && entry.action.op === 'delete');
         before = changes[0]?.seq;
         if (older === 0 || before === undefined) break;
@@ -529,7 +598,7 @@ export class Changes {
       rev = answer.rev;
       const { undoable, redoable } = answer;
       file.pending = {
-        ...{ ...file.pending, undoable, redoable, entries, older },
+        ...{ ...file.pending, undoable, redoable, entries, entriesRev: rev, older },
         ...{ count: entries.length + older, rev: Math.max(rev, file.pending.rev) },
       };
       if (answer.changes.length === 0) break;
@@ -640,6 +709,7 @@ export class Changes {
     if (!place) return;
     if (this.#edited) this.#edited.editor = null;
     this.#edited = place;
+    this.#editedRev = id === null ? undefined : place.windows?.seenRev(id);
     place.editor = { id, isNew, text };
     // Another tab can save at any moment, and only the server can say where the record is then.
     this.#host.hint(place.file);
@@ -658,21 +728,23 @@ export class Changes {
     this.#host.changed(place.file);
   }
 
-  /** The file was read again: nobody knows whether its ids lead to the same records. */
-  dropEditor(file: TabFile): void {
+  /** Most often the file was read again: nobody knows whether its ids lead to the same records. */
+  dropEditor(file: TabFile, reason: Text = editing.draftLost): void {
     if (this.#edited?.file !== file || !this.#edited.editor) return;
     this.closeEditor();
-    this.#host.tell(editing.draftLost);
+    this.#host.tell(reason);
   }
 
   /**
    * The path in the file of a value that is shown in a record. `null`: it is not in the file
-   * yet, which was told.
+   * yet, which was told. `rev`: the change state in which the user has seen the record.
    */
-  async find(id: RecordId, path: ValuePath): Promise<ContainerPath | null> {
+  async find(id: RecordId, path: ValuePath, rev?: number): Promise<ContainerPath | null> {
     const { place } = this.#host;
     if (!place) return null;
-    const fields = { file: place.file.info.id, container: place.path, record: id, path };
+    const seen = rev ?? place.windows?.seenRev(id);
+    const of = { file: place.file.info.id, container: place.path, record: id, path };
+    const fields = { ...of, ...(seen !== undefined && { rev: seen }) };
     try {
       return (await this.#host.client.request('container.find', fields)).container;
     } catch (error) {

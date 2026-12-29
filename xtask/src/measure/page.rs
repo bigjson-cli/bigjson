@@ -64,6 +64,14 @@ fn target() -> PathBuf {
     env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from)
 }
 
+/// Judges how a program has ended that was stopped.
+fn ended(status: ExitStatus, was_asked: bool) -> Result<(), Failed> {
+    if status.success() || !was_asked {
+        return Ok(());
+    }
+    Err(Failed(format!("the program ended with {status}")))
+}
+
 /// A failure of the disk, with what was being done.
 pub fn failed(what: &str) -> impl FnOnce(io::Error) -> Failed + '_ {
     move |error| Failed(format!("{what}: {error}"))
@@ -201,13 +209,10 @@ impl Page {
         Self::start(program, &[OsStr::new("--no-cache")], data)
     }
 
-    /// Asks the program to end. Anything but the code 0 is a failure.
+    /// Asks the program to end. Anything but the code 0 is then a failure. On Windows it
+    /// cannot be asked, and is ended at once.
     pub fn stop(self) -> Result<(), Failed> {
-        let status: ExitStatus = self.driven.stop()?;
-        if status.success() {
-            return Ok(());
-        }
-        Err(Failed(format!("the program ended with {status}")))
+        ended(self.driven.stop()?, cfg!(unix))
     }
 
     /// The time since the program was started, on the clock of `Driven::came`.
@@ -575,6 +580,22 @@ fn number_after(text: &str, name: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_exit_code_counts_where_the_program_was_asked_to_end() {
+        let ends_with = |code: &str| {
+            let mut shell = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+            shell.args([if cfg!(windows) { "/C" } else { "-c" }, code]);
+            shell.status().expect("a shell runs")
+        };
+        let (well, badly) = (ends_with("exit 0"), ends_with("exit 1"));
+        assert!(ended(well, true).is_ok());
+        let said = ended(badly, true).unwrap_err().0;
+        assert!(said.starts_with("the program ended with "), "{said}");
+        // Ended at once, as on Windows: the code is that of the end, not of the program.
+        assert!(ended(badly, false).is_ok());
+        assert!(ended(well, false).is_ok());
+    }
 
     #[test]
     fn places_are_the_same_each_time() {

@@ -16,6 +16,11 @@ use super::views::SchemaShow;
 pub struct ChangeAdd {
     pub file: FileId,
     pub change: Change,
+    /// The `rev` of the answer in which the page saw the record. When the file was read again or
+    /// saved since, the answer is `not_open`: the same id can be another record by now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rev: Option<u64>,
 }
 
 /// The answer to `change.add`.
@@ -33,8 +38,11 @@ pub struct ChangeAddAnswer {
 /// `to` is a name, unescaped.
 ///
 /// - `set`: replaces the value that `path` leads to.
-/// - `rename`: renames the key that `path` leads to. An empty `path` renames the
-///   member itself, in an object container.
+/// - `rename`: renames the key that `path` leads to. An empty `path` renames
+///   only the member that `id` names, in an object container; an `nth` beside it
+///   must be its own number. With a `path`, `nth` says which of the members with
+///   the last name is meant, from 1 in the order of the text; without it all of
+///   them are renamed.
 /// - `replace`: replaces the whole record.
 /// - `insert`: inserts a new record after the record `after`; `null` is the start.
 /// - `duplicate`: inserts a copy of a record after it.
@@ -54,6 +62,9 @@ pub enum Change {
         id: RecordId,
         path: ValuePath,
         to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        nth: Option<u64>,
     },
     Replace {
         container: ContainerPath,
@@ -117,6 +128,10 @@ pub struct ChangeRevert {
     pub file: FileId,
     /// From the answer to `change.add` or `change.list`.
     pub seq: u64,
+    /// The `rev` of the answer in which the page saw the change: see [`ChangeAdd`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rev: Option<u64>,
 }
 
 /// `change.list`: the pending changes, for the Changes drawer. Phase 3.
@@ -150,6 +165,10 @@ pub struct ChangeListAnswer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ChangeEntry {
     pub seq: u64,
+    /// The value or the record that it belongs to is gone, so Save leaves it out.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub rests: bool,
     #[serde(flatten)]
     pub what: ChangeSummary,
 }
@@ -341,6 +360,10 @@ pub struct ContainerFind {
     pub record: RecordId,
     /// As the record looks now. Empty: the record itself.
     pub path: ValuePath,
+    /// The `rev` of the answer in which the page saw the record: see [`ChangeAdd`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rev: Option<u64>,
 }
 
 /// The answer to `container.find`. A value that is not in the file: error `container_gone`.

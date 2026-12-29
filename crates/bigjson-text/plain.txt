@@ -204,6 +204,7 @@ flag
 flatmap
 fn
 focus
+folded
 folders
 followed
 follows
@@ -580,6 +581,7 @@ typeof
 types
 unchanged
 unexpected
+unfolded
 unknown
 unless
 until

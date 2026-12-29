@@ -170,6 +170,10 @@ export class Windows {
 
   /** The newest change state that is known here, from an event or from an answer. */
   #rev = 0;
+  /** That of the first answer, of the last one, and of the last that brought each record. */
+  #first: number | undefined;
+  #answered: number | undefined;
+  readonly #seen = new Map<RecordId, number>();
   /**
    * The records are of an older one. Those that were touched since, as far as that is known;
    * `null`: any. The part on the screen is asked for again when the view looks at it.
@@ -796,11 +800,45 @@ export class Windows {
 
   // --------------------------------------------------------------- the stretch
 
+  /**
+   * The change state of the answer that brought a record, or else of the last answer of this view.
+   * A view ends when the file is read again or saved, so all its answers are of one file: this number
+   * tells the server which one the user has seen. `rev` does not, as events raise it, too.
+   */
+  seenRev(id: RecordId): number | undefined {
+    return this.#seen.get(id) ?? this.#answered;
+  }
+
+  /** Whether a record that was seen in this state is one of the file that this view shows. */
+  isOfThis(rev: number): boolean {
+    return this.#first !== undefined && rev >= this.#first;
+  }
+
+  /**
+   * The records above one that is here, from the nearest on, at most so many. `isAll`: there are no
+   * others in the list. `null`: it is not here.
+   */
+  above(id: RecordId, most: number): { ids: RecordId[]; isAll: boolean } | null {
+    const at = this.#positions.get(id);
+    if (at === undefined) return null;
+    const from = Math.max(0, at - most);
+    const ids = this.#records.slice(from, at).map((record) => record.id);
+    const { ended, isUnsure } = this.#edges[-1];
+    // Under a filter there can be others that it hides. Above the first one there is nothing, also
+    // when nobody has asked for it yet.
+    const isTop = this.#records[0]?.number === 1 || (ended && !isUnsure && !this.#isFiltered);
+    return { ids: ids.reverse(), isAll: from === 0 && isTop };
+  }
+
   #setRecords(records: ViewRecord[]): void {
     const before = this.#records;
     this.#records = records;
     this.#positions = new Map(records.map(({ id }, position) => [id, position]));
-    for (const { id } of before) if (!this.#positions.has(id)) this.#forgetOpened(id);
+    for (const { id } of before) {
+      if (this.#positions.has(id)) continue;
+      this.#forgetOpened(id);
+      this.#seen.delete(id);
+    }
     if (records.length === 0) {
       this.#resetEdge(1);
       this.#resetEdge(-1);
@@ -1124,7 +1162,10 @@ export class Windows {
           this.#rev = part.rev;
           this.#outdateOpenings(null);
         }
+        this.#first ??= part.rev;
+        this.#answered = part.rev;
         on.part(part, isOld);
+        for (const { id } of part.records) if (this.#positions.has(id)) this.#seen.set(id, part.rev);
         if (isNews) this.#outdateOthers(part.records);
         // First, because it may begin higher up than what this answer has brought.
         if (!this.#isOver) this.#goOnRereading();

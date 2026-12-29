@@ -131,6 +131,9 @@ pub static REPLACE: Text = Text::fixed("Replace");
 /// question: {file:apart} exists. Replace it?
 pub fn replace_file(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("{file} exists. Replace it?")) }
 
+/// hint: Its value or record is gone. Save leaves this change out.
+pub static RESTS: Text = Text::fixed("Its value or record is gone. Save leaves this change out.");
+
 /// action: Revert
 pub static REVERT: Text = Text::fixed("Revert");
 

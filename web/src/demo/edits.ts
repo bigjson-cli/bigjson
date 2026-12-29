@@ -14,12 +14,16 @@ export interface Splice {
   from: number;
   to: number;
   text: string;
-  /** Of a new member: where its object starts. */
+  /** Of the value of a member, one that is there or a new one: where its object starts. */
   owner?: number;
 }
 
-/** What is done to the values that a path leads to: `Act` in the core. */
-export type Act = { do: 'set'; text: string } | { do: 'remove' } | { do: 'rename'; to: string };
+/**
+ * What is done to the values that a path leads to: `Act` in the core. `isOne`: only the one member
+ * that a change of one record is about gets the name.
+ */
+export type Act =
+  { do: 'set'; text: string } | { do: 'remove' } | { do: 'rename'; to: string; isOne?: boolean };
 
 /** The text with its splices, which are in order and do not overlap. */
 export function applied(text: string, splices: readonly Splice[]): string {
@@ -38,7 +42,7 @@ const SPACE = ' \t\r\n';
 const isSpace = (char: string | undefined) => char !== undefined && SPACE.includes(char);
 
 /** A name as JSON text. `JSON.stringify` also writes half a surrogate pair as an escape. */
-const nameText = (name: string): string => JSON.stringify(wellFormed(name));
+export const nameText = (name: string): string => JSON.stringify(wellFormed(name));
 
 export function isJson(text: string): boolean {
   try {
@@ -189,11 +193,12 @@ function visit(
   path: readonly Step[],
   what: Act,
   splices: Splice[],
+  owner?: number,
 ): void {
   const [step, ...rest] = path;
   if (step === undefined) {
     if (what.do === 'set' && !isSameButForSpace(record.slice(from, to), what.text)) {
-      splices.push({ from, to, text: what.text });
+      splices.push({ from, to, text: what.text, ...(owner !== undefined && { owner }) });
     }
     return;
   }
@@ -213,7 +218,7 @@ function visit(
   if (rest.length > 0 || what.do === 'set') {
     // A path leads to the last member with a name.
     const member = children.findLast(isNamed(step));
-    if (member) visit(record, from + member.valueStart, from + member.end, rest, what, splices);
+    if (member) visit(record, from + member.valueStart, from + member.end, rest, what, splices, from);
     else if (rest.length === 0 && what.do === 'set')
       splices.push(added(record, from, to, children, step, what.text));
     return;

@@ -1014,7 +1014,7 @@ A change in `change.add`. `path` in a single change is a list of keys and positi
 | `kind` | Fields |
 |---|---|
 | `set` | `container`, `id`, `path`, `text` |
-| `rename` | `container`, `id`, `path`, `to`, `nth?`; an empty `path` renames the member itself, in an object container. `nth` says which of the members with this name is meant, from 1 in the order of the text; without it all of them are renamed |
+| `rename` | `container`, `id`, `path`, `to`, `nth?`; an empty `path` renames only the member that `id` names, in an object container; an `nth` beside it must be its own number. With a `path`, `nth` says which of the members with the last name is meant, from 1 in the order of the text; without it all of them are renamed |
 | `replace` | `container`, `id`, `text` |
 | `insert` | `container`, `after` (an id, or `null` for the start), `text` |
 | `duplicate` | `container`, `id` |

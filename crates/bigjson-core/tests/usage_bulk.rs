@@ -870,13 +870,14 @@ fn so_many_records_are_named() {
     assert_eq!(named(&open, 100_000), Some(100_000));
 }
 
-/// A new name is for all members with the old one. Which there are depends on the bulk changes
-/// before it, also in the outermost object.
+/// A member on the screen is renamed alone, also when a bulk change has hidden another one with its
+/// name. By a path, a new name is for all members with the old one, and which there are depends on
+/// the bulk changes before it.
 #[test]
-fn a_doubled_name_that_comes_back_is_renamed() {
+fn a_doubled_name_that_comes_back_keeps_its_name() {
     for (text, saved) in [
-        ("{\"a\":1,\"a\":2}", "{\"b\":1,\"b\":2}"),
-        ("[{\"a\":1,\"a\":2}]", "[{\"b\":1,\"b\":2}]"),
+        ("{\"a\":1,\"a\":2}", "{\"a\":1,\"b\":2}"),
+        ("[{\"a\":1,\"a\":2}]", "[{\"a\":1,\"b\":2}]"),
     ] {
         let mut open = document(text);
         let object = if text.starts_with('[') {
@@ -890,6 +891,12 @@ fn a_doubled_name_that_comes_back_is_renamed() {
         open.revert(deleted);
         assert_eq!(open.saved(), saved);
     }
+    let mut open = document("[{\"a\":1,\"a\":2}]");
+    let (root, object) = (open.root(), open.inside(1, &[]));
+    let deleted = open.bulk(&object, &[0], Action::Delete);
+    open.change(&root, 1, rename(&[key("a")], "b"));
+    open.revert(deleted);
+    assert_eq!(open.saved(), "[{\"b\":1,\"b\":2}]");
 }
 
 /// When a change is taken back, an earlier one can delete what a later one has in its set. It
@@ -2200,4 +2207,177 @@ fn a_path_of_the_tests_is_what_it_says() {
     ];
     assert_eq!(field("a[][-1].b").0, steps);
     assert_eq!(field("").0, []);
+}
+
+/// The numbers of the changes that rest, in their order.
+fn resting(open: &Opened) -> Vec<u64> {
+    let all: Vec<u64> = open.changes.list().map(|entry| entry.seq).collect();
+    let resting = open.changes.resting(&all, &Cancel::new());
+    let resting = resting.expect("nothing stops it");
+    all.into_iter()
+        .filter(|seq| resting.contains(seq))
+        .collect()
+}
+
+/// A change whose value or record is gone rests, and nothing is kept of it: undo and redo tell
+/// it anew.
+#[test]
+fn a_change_without_its_target_is_told() {
+    let text = "{\"a\":{\"b\":1},\"c\":[1,2]}\n{\"a\":2}\n{\"a\":3}\n";
+    let mut open = lines(text);
+    let root = open.root();
+    let list = open.inside(0, &[key("c")]);
+    let one = find(text, "1,2");
+    // Of a value, a name and an item, each with a later change that takes it away.
+    let value = open.change(&root, 0, set(&[key("a"), key("b")], "7"));
+    let name = open.change(&root, 0, rename(&[key("a"), key("b")], "d"));
+    let item = open.change(&list, one, replace("8"));
+    let new = open.new_record(&list, None, insert("0"));
+    let made = new_seq(&open);
+    assert_eq!(resting(&open), []);
+    let away = open.change(&root, 0, set(&[key("a")], "0"));
+    assert_eq!(resting(&open), [value, name]);
+    open.change(&list, one, NewChange::Delete);
+    assert_eq!(resting(&open), [value, name, item]);
+    open.add(&list, Some(new), NewChange::Delete)
+        .expect("deleted");
+    assert_eq!(resting(&open), [value, name, item, made]);
+    // All of it is in a record that is deleted, and so is what has deleted the item.
+    let last = open.change(&root, 0, NewChange::Delete);
+    assert_eq!(
+        resting(&open),
+        (value..last).collect::<Vec<_>>(),
+        "all but the last"
+    );
+    assert!(open.undo() && open.undo() && open.undo());
+    assert_eq!(resting(&open), [value, name]);
+    open.revert(away);
+    assert_eq!(resting(&open), []);
+    assert!(open.undo());
+    assert_eq!(resting(&open), [value, name]);
+    // A number that is not pending is none.
+    let none = open.changes.resting(&[99, 0], &Cancel::new());
+    assert_eq!(none.expect("nothing stops it").len(), 0);
+}
+
+fn new_seq(open: &Opened) -> u64 {
+    open.changes.list().last().expect("a change").seq
+}
+
+/// A change that an earlier one has carried, when that is taken back.
+#[test]
+fn a_change_whose_ground_is_taken_back_is_told() {
+    let mut open = lines("{\"a\":1}\n{\"a\":2}\n");
+    let root = open.root();
+    let ground = open.change(&root, 0, set(&[key("a")], "{\"b\":1}"));
+    let on_it = open.change(&root, 0, set(&[key("a"), key("b")], "2"));
+    open.revert(ground);
+    assert_eq!(resting(&open), [on_it]);
+    // Its value is there, and only its name is taken: that is no value that is gone.
+    let mut open = lines("{\"a\":1,\"b\":2}\n");
+    let root = open.root();
+    let first = open.change(&root, 0, rename(&[key("b")], "c"));
+    open.change(&root, 0, rename(&[key("a")], "b"));
+    open.revert(first);
+    assert_eq!(open.seen(&root), [untouched("{\"a\":1,\"b\":2}")]);
+    assert_eq!(resting(&open), []);
+}
+
+/// A bulk change rests with its list, or with the last record of its set.
+#[test]
+fn a_bulk_change_without_its_records_is_told() {
+    let text = "{\"a\":1,\"l\":[{\"x\":1},{\"x\":2}]}\n{\"a\":2}\n{\"a\":3}\n{\"a\":4}\n";
+    let mut open = lines(text);
+    let root = open.root();
+    let starts: Vec<u64> = records(&root).iter().map(|record| record.start).collect();
+    let new = open.new_record(&root, None, insert("{\"a\":0}"));
+    let applied = open.try_bulk(&root, set_of(&root, &[1, 2], &[new]), set_all("a", "9"));
+    let all = applied.expect("made").seq.expect("a number");
+    let first = all - 1;
+    open.change(&root, starts[1], NewChange::Delete);
+    assert_eq!(resting(&open), []);
+    let deletes = open.bulk(&root, &[2, 3], Action::Delete);
+    // The new one is left.
+    assert_eq!(resting(&open), []);
+    let gone = open.change_new(&root, new, NewChange::Delete);
+    assert_eq!(resting(&open), [first, all]);
+    open.revert(gone);
+    assert_eq!(resting(&open), []);
+    assert!(open.undo());
+    open.revert(deletes);
+    assert_eq!(resting(&open), [first]);
+    // One that deletes does so itself, and it rests when what it deletes was never made.
+    let mut open = lines(text);
+    let root = open.root();
+    let new = open.new_record(&root, None, insert("1"));
+    let made = new_seq(&open);
+    let applied = open.try_bulk(&root, set_of(&root, &[], &[new]), Action::Delete);
+    let delete = applied.expect("made").seq.expect("a number");
+    assert_eq!(resting(&open), [made]);
+    open.revert(made);
+    assert_eq!(resting(&open), [delete]);
+    // The list goes: with a value around it, with its record, and by a bulk change.
+    let mut open = lines(text);
+    let root = open.root();
+    let list = open.inside(0, &[key("l")]);
+    let inside = open.bulk(&list, &[0, 1], set_all("x", "5"));
+    let ways: [&dyn Fn(&mut Opened) -> u64; 4] = [
+        &|open| open.change(&root, 0, set(&[key("l")], "0")),
+        &|open| open.change(&root, 0, NewChange::Delete),
+        &|open| open.bulk(&root, &[0], remove_all("l")),
+        &|open| open.bulk(&root, &[0], Action::Delete),
+    ];
+    for way in ways {
+        assert_eq!(resting(&open), []);
+        way(&mut open);
+        assert_eq!(resting(&open), [inside]);
+        assert!(open.undo());
+    }
+}
+
+/// A file that cannot be read any more once `is_gone` is set.
+struct Failing {
+    bytes: Vec<u8>,
+    is_gone: AtomicU64,
+}
+
+impl ReadAt for Failing {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        if self.is_gone.load(Ordering::Relaxed) == 1 {
+            return Err(Error::Changed);
+        }
+        self.bytes.read_at(offset, buffer)
+    }
+}
+
+/// The list of changes comes also when the file cannot be read: what is not known does not
+/// rest. Whoever goes away is not kept.
+#[test]
+fn what_cannot_be_read_does_not_rest() {
+    let file = Arc::new(Failing {
+        bytes: b"{\"a\":1}\n{\"a\":2}\n".to_vec(),
+        is_gone: AtomicU64::new(0),
+    });
+    let mut open = lines_of(Arc::<Failing>::clone(&file));
+    let root = open.root();
+    let first = open.change(&root, 0, set(&[key("a")], "3"));
+    open.change(&root, 0, replace("[]"));
+    let second = open.change(&root, 8, set(&[key("a")], "3"));
+    let removed = open.bulk(&root, &[1], remove_all("a"));
+    assert_eq!(resting(&open), [first, second]);
+    file.is_gone.store(1, Ordering::Relaxed);
+    // What the bulk change makes of the second line, only the file tells.
+    assert_eq!(resting(&open), [first]);
+    assert_eq!(
+        open.changes.list().last().map(|entry| entry.seq),
+        Some(removed)
+    );
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let stopped = open.changes.resting(&[first], &cancel);
+    assert!(matches!(stopped, Err(Error::Cancelled)));
 }
