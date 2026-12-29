@@ -8,6 +8,7 @@ import type { FileTab, TabPlace } from '../src/files.ts';
 import { applyFilter } from '../src/filterbar.ts';
 import type { ContainerPath, Stage, StageChange, StageFilter } from '../src/protocol/index.ts';
 import { chainOf } from '../src/stages.ts';
+import * as common from '../src/texts/common.ts';
 import type { ServerMessage } from '../src/transport.ts';
 import { failure, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
@@ -1288,7 +1289,7 @@ it('a stage that this tab has deleted itself, and never heard of it', async () =
     await settle();
     return { ...{ place, stages, change }, notices: notices.splice(0) };
   };
-  const lost = 'The connection to bigjson was lost.';
+  const lost = common.connectionLost;
   // The one on the screen lies below it; and it was the only one.
   const above = await deletes([add(ODD), add('n > 100', 1), add('n > 200', 2)], 3, 2);
   expect(above.notices).toEqual([lost]);
@@ -2061,7 +2062,7 @@ describe('changes of this tab whose answer was lost', () => {
     await running;
     backend.keepsBack = () => false;
     await until(() => backend.count('stages.get') > asked, 'the question');
-    expect(notices.splice(0)).toEqual(['The connection to bigjson was lost.']);
+    expect(notices.splice(0)).toEqual([common.connectionLost]);
     const end = async () => {
       backend.release();
       await until(() => JSON.stringify(place.stages) === JSON.stringify(tree()), 'the tree');

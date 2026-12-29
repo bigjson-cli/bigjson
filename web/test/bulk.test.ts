@@ -14,6 +14,7 @@ import type {
 } from '../src/protocol/index.ts';
 import { isQuery } from '../src/session.ts';
 import { labelOf } from '../src/stages.ts';
+import * as common from '../src/texts/common.ts';
 import { failure, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -267,7 +268,7 @@ it('the result is told after the dialog has closed', async () => {
 
 it('an export can be stopped', async () => {
   const written = { records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' };
-  const cancelled = failure('cancelled', 'The request was stopped.');
+  const cancelled = failure('cancelled', common.requestStopped);
   const ends = [
     [cancelled, null],
     // It was done before the server read the `cancel`.
@@ -485,7 +486,7 @@ describe('the end of a stopped export', () => {
 
   it('it was stopped in time', async () => {
     const { fail, dialogs, toast } = await stopping();
-    fail(new RequestError('cancelled', 'The request was stopped.'));
+    fail(new RequestError('cancelled', common.requestStopped));
     await settle();
     expect([dialogs().length, toast()]).toEqual([0, null]);
   });

@@ -18,6 +18,7 @@ import type {
   ValuePath,
 } from '../src/protocol/index.ts';
 import { type ExportSettings, type GoTarget, Session } from '../src/session.ts';
+import { told } from '../src/text.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 
@@ -1227,7 +1228,7 @@ describe('copying', () => {
     const byBrowser = 'The browser did not allow copying';
     for (const takesPromise of [true, false]) {
       clipboard({ takesPromise });
-      await session.copyText(Promise.reject(new RequestError('filter', tooLong)));
+      await session.copyText(Promise.reject(new RequestError('filter', told(tooLong))));
       clipboard({ takesPromise, refuses: true });
       await session.copyText(Promise.resolve('x'));
     }

@@ -11,6 +11,7 @@ import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry } from '../src/indexpanel.ts';
 import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
@@ -234,7 +235,7 @@ describe.each([
     path.dispatchEvent(new Event('input'));
     await until(() => primary().disabled === false, 'the selection');
     primary().click();
-    await until(() => (dialog()?.textContent ?? '').includes('still opening this file'), 'the reason');
+    await until(() => (dialog()?.textContent ?? '').includes(sidebar.stillOpening), 'the reason');
     expect([backend.count('session.mend'), title()]).toEqual([1, 'Open files']);
   });
 

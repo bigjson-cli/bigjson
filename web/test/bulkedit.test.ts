@@ -6,6 +6,7 @@ import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { BulkPreviewAnswer, RecordId, Stage, ViewCount } from '../src/protocol/index.ts';
+import { told } from '../src/text.ts';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
@@ -515,7 +516,7 @@ it('a late refusal of an older preview changes nothing', async () => {
   expect(waiting).toHaveLength(2);
   waiting[1]?.resolve({ count: 12, complete: true, samples: [] });
   await pass(0);
-  waiting[0]?.reject(new RequestError('changed', 'The file has changed'));
+  waiting[0]?.reject(new RequestError('changed', told('The file has changed')));
   await pass(0);
   expect([of.problem(), of.add().disabled]).toEqual([null, false]);
 });
