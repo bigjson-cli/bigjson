@@ -50,3 +50,83 @@ text = "Only an array or an object can be opened on its own."
 [number_unknown]
 kind = "error"
 text = "This can be opened as soon as the number of the record is known."
+
+# The view of the records, `dataview.ts`.
+
+[search_on]
+kind = "action"
+where = "after a search that was stopped"
+text = "Search on"
+
+[searching_checked]
+kind = "status"
+where = "a note over the records"
+text = "searching… {count:number} records checked"
+
+[reading_file]
+kind = "status"
+where = "a note over the records"
+text = "reading the file…"
+
+[searching]
+kind = "status"
+text = "searching…"
+
+[search_stopped]
+kind = "status"
+text = "search stopped"
+
+[search_stopped_checked]
+kind = "status"
+text = "search stopped · {count:number} records checked"
+
+[scroll_tip]
+kind = "hint"
+where = "beside the thumb of the scrollbar while it is dragged"
+text = "record {number} · {share}"
+
+[no_match]
+kind = "empty"
+text = "No record matches the filter"
+
+[no_records_left]
+kind = "empty"
+where = "in the place of the records of a stage"
+text = "No records are left at this stage"
+
+[back_to]
+kind = "action"
+where = "before the name of the stage above"
+text = "Back to "
+
+# The rows of the records, `render.ts`.
+
+[show_more]
+kind = "action"
+where = "after a value that is cut"
+text = "Show more"
+
+[copy_value]
+kind = "action"
+where = "after a value, and beside a line"
+text = "Copy value"
+
+[more_bytes]
+kind = "part"
+where = "after a value that is cut"
+text = "… +{size:bytes}"
+
+[item_count]
+kind = "part"
+where = "after a list"
+text = "{count:item}"
+
+[key_count]
+kind = "part"
+where = "after an object"
+text = "{count:key}"
+
+[count_and_size]
+kind = "part"
+where = "after a list or an object, with its bytes"
+text = "{count:text} · {size:bytes}"

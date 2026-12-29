@@ -2,6 +2,7 @@
 // open at a time; it closes on Esc and on a press outside, and gives the focus
 // back to where it was.
 import { h, icon } from './dom.ts';
+import * as common from './texts/common.ts';
 
 const GAP = 4; // between a popover and its anchor
 const MARGIN = 8; // to the edge of the window
@@ -208,7 +209,7 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
         h('h2', {}, title),
         h(
           'button.icon-btn.dialog-close',
-          { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: close },
+          { type: 'button', 'aria-label': common.close, title: common.close, onclick: close },
           icon('close'),
         ),
       ),

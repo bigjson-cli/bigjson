@@ -6,6 +6,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as queries from '../src/texts/queries.ts';
 import { expect, filterBy, matches, openPage, saveAs, savedSessions, sessionButton, test } from './page.ts';
 import { dropFromMemory, generate } from './program.ts';
@@ -28,7 +30,7 @@ const told = (page: Page): Locator =>
   page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`));
 
 async function openExport(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('button', { name: layout.exportButton }).click();
   await expect(dialog(page)).toBeVisible();
 }
 
@@ -53,7 +55,7 @@ const eventsOf = (path: string) =>
 test('writes a query with completion', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   await openExport(page);
-  await expect(dialog(page)).toContainText('All records');
+  await expect(dialog(page)).toContainText(filterBar.allRecords);
   // Without a query the records are as they are.
   await expect(preview(page)).toContainText('"service":');
   await field(page).focus();
@@ -202,7 +204,7 @@ test('stops an export with a query', async ({ page, run }, testInfo) => {
 test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   const press = (key: string) => page.keyboard.press(key);
-  await page.getByRole('button', { name: 'Export…' }).focus();
+  await page.getByRole('button', { name: layout.exportButton }).focus();
   await press('Enter');
   await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toBeFocused();
   await format(page).focus();
@@ -273,7 +275,7 @@ test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   expect(linesOf(path)[0]).toBe('level,late\r');
 
   // What was exported last is in the field again. The clock and its star, by keyboard.
-  await page.getByRole('button', { name: 'Export…' }).focus();
+  await page.getByRole('button', { name: layout.exportButton }).focus();
   await press('Enter');
   await expect(field(page)).toHaveValue(/latency_ms/);
   await button(page, exportTexts.recentQueries).focus();
@@ -287,7 +289,7 @@ test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   await expect(recent).toHaveCount(0);
   await press('Escape');
   await expect(dialog(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Export…' })).toBeFocused();
+  await expect(page.getByRole('button', { name: layout.exportButton })).toBeFocused();
 });
 
 test('fits a narrow window', async ({ page, run }) => {

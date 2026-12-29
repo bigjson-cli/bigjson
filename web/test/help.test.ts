@@ -21,7 +21,7 @@ const [, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 afterEach(closePages);
 afterEach(() => save.mockClear());
 
-const help = () => document.querySelector('dialog[aria-label="Keyboard shortcuts"]');
+const help = () => document.querySelector(`dialog[aria-label="${helpDialog.title}"]`);
 /** The groups of the dialog, each with its keys and what they do. */
 const groups = () =>
   [...(help()?.querySelectorAll('section') ?? [])].map((group) => ({
@@ -47,37 +47,43 @@ it('the shortcuts dialog lists what works', async () => {
   ]);
   expect(keys).toEqual(
     expect.arrayContaining([
-      ['/', 'Focus the filter'],
-      ['Enter', 'Apply the filter'],
-      ['Tab', 'Accept a completion'],
-      ['↓', 'Open completion'],
-      ['Ctrl Space', 'Open completion'],
-      ['↑ ↓ Enter', 'Move in the completion list, accept'],
-      ['Esc', 'Back to the applied filter'],
-      ['Shift click', 'Add a condition with "and"'],
-      ['N', 'Make the filter a stage'],
-      ['Ctrl Enter', 'Apply and make it a stage'],
-      ['T', 'The tree of stages'],
-      ['↑ ↓', 'Previous, next line'],
-      ['Space', 'Page down (Shift: up)'],
-      ['PgUp PgDn', 'Page up, down'],
-      ['Home End', 'First, last record'],
-      ['G', 'Go to a record or percentage'],
-      ['Backspace', 'Back to the parent list'],
-      ['→ ←', 'Unfold, fold'],
-      ['Alt click', 'Unfold a record fully'],
-      ['Ctrl O', 'Open files'],
-      ['Ctrl Enter', 'Export, in the export dialog'],
-      ['Shift S', 'All sessions'],
-      ['I', 'Indexes of the container on screen'],
-      ['?', 'This list'],
-      ['Esc', 'Close a menu, dialog or card'],
-      ['↑ ↓ Home End', 'Move in a menu or the file list'],
-      ['→ ←', 'Into the card of a field and back'],
+      ['/', helpDialog.focusFilter],
+      ['Enter', helpDialog.applyFilter],
+      ['Tab', helpDialog.acceptCompletion],
+      ['↓', helpDialog.openCompletion],
+      ['Ctrl Space', helpDialog.openCompletion],
+      ['↑ ↓ Enter', helpDialog.moveInCompletions],
+      ['Esc', helpDialog.backToApplied],
+      [helpDialog.shiftClick, helpDialog.addConditionWithAnd],
+      ['N', helpDialog.makeStage],
+      ['Ctrl Enter', helpDialog.applyAndStage],
+      ['T', helpDialog.treeOfStages],
+      ['↑ ↓', helpDialog.previousNextLine],
+      ['Space', helpDialog.pageDown],
+      ['PgUp PgDn', helpDialog.pageUpDown],
+      ['Home End', helpDialog.firstLast],
+      ['G', helpDialog.goTo],
+      ['Backspace', helpDialog.backToParent],
+      ['→ ←', helpDialog.unfoldFold],
+      [helpDialog.altClick, helpDialog.unfoldRecord],
+      ['Ctrl O', helpDialog.openFiles],
+      ['Ctrl Enter', helpDialog.exportKeys],
+      ['Shift S', helpDialog.allSessions],
+      ['I', helpDialog.indexes],
+      ['?', helpDialog.thisList],
+      ['Esc', helpDialog.closeMenu],
+      ['↑ ↓ Home End', helpDialog.moveInMenu],
+      ['→ ←', helpDialog.intoCard],
     ]),
   );
   expect(keys).toHaveLength(40);
-  expect(groups().map(({ title }) => title)).toEqual(['Filter', 'Move', 'Fold', helpDialog.edit, 'General']);
+  expect(groups().map(({ title }) => title)).toEqual([
+    helpDialog.groupFilter,
+    helpDialog.groupMove,
+    helpDialog.groupFold,
+    helpDialog.edit,
+    helpDialog.groupGeneral,
+  ]);
   expect(groups()[1]?.keys).toContainEqual(['. ,', helpDialog.nextValue]);
   expect(groups()[2]?.keys).toContainEqual(['Shift →', helpDialog.unfoldRecord]);
   expect(groups()[4]?.keys).toContainEqual(['Shift Enter', helpDialog.addWithAnd]);
@@ -320,5 +326,10 @@ it('read-only has no keys of editing', async () => {
   expect(isTaken('y', ctrl)).toBe(false);
   expect(calls()).toEqual([0, 0, 0]);
   $('show-help').click();
-  expect(groups().map(({ title }) => title)).toEqual(['Filter', 'Move', 'Fold', 'General']);
+  expect(groups().map(({ title }) => title)).toEqual([
+    helpDialog.groupFilter,
+    helpDialog.groupMove,
+    helpDialog.groupFold,
+    helpDialog.groupGeneral,
+  ]);
 });

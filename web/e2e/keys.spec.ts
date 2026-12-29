@@ -4,6 +4,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as helpDialog from '../src/texts/help_dialog.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import {
   answered,
@@ -50,7 +52,7 @@ const LISTED = [
   'Shift →',
   /click$/,
   'Enter',
-  'Double-click',
+  helpDialog.doubleClick,
   'Enter',
   'Esc',
   /Enter$/,
@@ -64,7 +66,7 @@ const LISTED = [
   'Shift S',
   'I',
   '?',
-  'Shift click',
+  helpDialog.shiftClick,
   'Shift Enter',
   'Esc',
   '↑ ↓ Home End',
@@ -81,7 +83,7 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   const box = page.getByRole('dialog', { name: exportTexts.title });
   const field = box.getByRole('combobox', { name: 'Query' });
   const main = box.getByRole('button', { name: exportTexts.doExport, exact: true });
-  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('button', { name: layout.exportButton }).click();
   // Nothing while the button is off.
   await field.fill('$.map(r => x)');
   await expect(main).toBeDisabled();
@@ -102,7 +104,7 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   // With `--read-only` it is the download.
   const program = await run({ files, args: ['--read-only'], data: testInfo.outputPath('read-only') });
   await openPage(page, program);
-  await page.getByRole('button', { name: 'Export…' }).click();
+  await page.getByRole('button', { name: layout.exportButton }).click();
   const download = page.waitForEvent('download');
   await field.press('ControlOrMeta+Enter');
   expect((await download).suggestedFilename()).toMatch(/events\.export\.jsonl$/);
@@ -116,9 +118,9 @@ test('every shortcut', async ({ page, run }) => {
 
   await test.step('?, the list itself, and Esc', async () => {
     await press('?');
-    await expect(dialog('Keyboard shortcuts').locator('kbd')).toHaveText(LISTED);
+    await expect(dialog(helpDialog.title).locator('kbd')).toHaveText(LISTED);
     await press('Escape');
-    await expect(dialog('Keyboard shortcuts')).toHaveCount(0);
+    await expect(dialog(helpDialog.title)).toHaveCount(0);
   });
 
   await test.step('Ctrl O or ⌘O opens files', async () => {
@@ -276,7 +278,7 @@ test('every shortcut', async ({ page, run }) => {
   });
 
   const input = query(page);
-  const list = page.getByRole('listbox', { name: 'Completions' });
+  const list = page.getByRole('listbox', { name: layout.completions });
   const applied = 'status == "paid"';
 
   await test.step('/ focuses the filter', async () => {
@@ -419,7 +421,7 @@ test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) =
   await page.keyboard.press('.');
   expect(await box(name)).not.toEqual(start);
   // With `Wrap` everything is on the screen anyway.
-  await page.getByRole('button', { name: 'Wrap' }).click();
+  await page.getByRole('button', { name: layout.wrap }).click();
   await expect(picked(page)).toHaveText(['2']);
   await expect(code).not.toHaveAttribute('style', /text-indent/);
   await page.locator('#viewport').focus();
@@ -427,7 +429,7 @@ test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) =
   await expect(picked(page)).toHaveText([/^"x/]);
   await expect(code).not.toHaveAttribute('style', /text-indent/);
   await page.keyboard.press('.');
-  await page.getByRole('button', { name: 'Wrap' }).click();
+  await page.getByRole('button', { name: layout.wrap }).click();
   await expect(code).toHaveAttribute('style', /text-indent: -/);
   await expect.poll(() => picked(page).evaluate(isPainted)).toBe(true);
   // The start of the line is there again when the pick is gone.
@@ -458,7 +460,7 @@ test.describe('a picked value is brought into the view', () => {
     const vals = Array.from({ length: 10_000 }, (_, n) => n);
     const path = linesOf(testInfo.outputPath('tall.jsonl'), [JSON.stringify({ vals, end: 1 })]);
     await open(page, run({ files: [path] }));
-    await toggle(page, 'Wrap');
+    await toggle(page, layout.wrap);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press(',');
     await isSeen(page);
@@ -476,7 +478,7 @@ test.describe('a picked value is brought into the view', () => {
     const many = JSON.stringify(Object.fromEntries(Array.from({ length: 80 }, (_, n) => [`k${n}`, n])));
     const lines = Array.from({ length: 60 }, () => many);
     await open(page, run({ files: [linesOf(testInfo.outputPath('many.jsonl'), lines)] }));
-    await toggle(page, 'Wrap');
+    await toggle(page, layout.wrap);
     for (const width of [1_280, 1_000, 700]) {
       await page.setViewportSize({ width, height: 720 });
       await page.keyboard.press('Home');
@@ -497,7 +499,7 @@ test.describe('a picked value is brought into the view', () => {
     const many = JSON.stringify(Object.fromEntries(Array.from({ length: 80 }, (_, n) => [`k${n}`, n])));
     const lines = Array.from({ length: 60 }, () => many);
     await open(page, run({ files: [linesOf(testInfo.outputPath('many.jsonl'), lines)] }));
-    await toggle(page, 'Wrap');
+    await toggle(page, layout.wrap);
     await goTo(page, '30');
     await expect(current(page).locator('.num')).toHaveText('30');
     await screen(page);
@@ -561,7 +563,7 @@ test.describe('a picked value is brought into the view', () => {
     await expect(picked(page)).toHaveText([String(98 + onScreen)]);
     await isSeen(page);
     // Above it: the row has several lines, and the first has gone.
-    await toggle(page, 'Wrap');
+    await toggle(page, layout.wrap);
     await goTo(page, '50');
     await expect(current(page)).toContainText('{"n":49,');
     await screen(page);

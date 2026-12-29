@@ -5,8 +5,12 @@
 //! outputs ([`work`]). The thread that called writes: the bytes of the first chunk that
 //! is not finished go out as they come, and those of the others wait for their turn
 //! ([`desk`]).
+//!
+//! How a record looks with the pending changes is asked in [`now`]. A new record belongs to
+//! the chunk of the record that it follows.
 
 mod desk;
+pub(super) mod now;
 mod preview;
 #[cfg(test)]
 mod tests;
@@ -20,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use self::desk::{Desk, Next};
+use self::now::Changed;
 use self::work::Work;
 use super::sink::{Sink, Stream};
 use super::{Exported, Matching, Output, Told, into_file, records};
@@ -28,7 +33,7 @@ use crate::cond::STACK_BYTES;
 use crate::container::{Container, LongRecords};
 use crate::error::Error;
 use crate::kind::FileKind;
-use crate::overlay::Laid;
+use crate::overlay::{Laid, Untouched};
 use crate::pass::{Candidate, Filtered, RecordTest, read_record};
 use crate::rows::RowsInOrder;
 use crate::scan::validate_within;
@@ -220,9 +225,10 @@ pub struct Counted {
     /// Broken records that were left out.
     pub skipped: u64,
     /// Records that were left out for their size or their work. Also those that the
-    /// choice could not test for their size.
+    /// choice could not test for their size, and those with more changes than can be looked
+    /// at.
     pub failed: u64,
-    /// The number of the first one of these.
+    /// The number of the first one of these that is in the file. A new record has none.
     pub first_failed: Option<u64>,
 }
 
@@ -254,7 +260,7 @@ pub(super) fn made_through<O: Output>(
 ) -> Result<Counted, Error> {
     let Ordered {
         container,
-        laid: _,
+        laid,
         choice,
         maker,
         frame,
@@ -263,6 +269,7 @@ pub(super) fn made_through<O: Output>(
         before_finish,
     } = work;
     let extent = container.extent().span;
+    let changed = Changed::of(&**laid);
     let desk = Desk::new(threads.get(), cancel);
     let filter_needs_number = match choice {
         Choice::Every => false,
@@ -283,7 +290,15 @@ pub(super) fn made_through<O: Output>(
         To::File { path, overwrite } => into_file(
             |file| {
                 let sink = Sink::new(disk(file), path);
-                run(&work, threads, frame, extent, progress, sink, cancel)
+                run(
+                    (&work, changed.as_ref()),
+                    threads,
+                    frame,
+                    extent,
+                    progress,
+                    sink,
+                    cancel,
+                )
             },
             path,
             overwrite,
@@ -292,7 +307,15 @@ pub(super) fn made_through<O: Output>(
         ),
         To::Stream(stream) => {
             let sink = Sink::new(Stream(stream), Stream::name());
-            let done = run(&work, threads, frame, extent, progress, sink, cancel);
+            let done = run(
+                (&work, changed.as_ref()),
+                threads,
+                frame,
+                extent,
+                progress,
+                sink,
+                cancel,
+            );
             done.map(|(done, _)| done)
         }
     }
@@ -301,7 +324,7 @@ pub(super) fn made_through<O: Output>(
 /// Runs the threads and writes what they make. When it returns, also with a panic, all
 /// of them have ended. Also gives the size of what was written.
 fn run<W: Output>(
-    work: &Work<'_>,
+    (work, changed): (&Work<'_>, Option<&Changed<'_>>),
     threads: NonZeroUsize,
     frame: &Frame,
     extent: Span,
@@ -315,7 +338,9 @@ fn run<W: Output>(
         let _end = EndsThreads(work.desk);
         let threads = (0..threads.get()).filter(|_| {
             let thread = thread::Builder::new().stack_size(STACK_BYTES);
-            thread.spawn_scoped(scope, || work.run()).is_ok()
+            thread
+                .spawn_scoped(scope, || work.run_over(changed))
+                .is_ok()
         });
         // The system may give fewer threads, and the export needs one.
         if threads.count() == 0 {
@@ -451,11 +476,15 @@ pub(super) fn to_through<O: Output>(
 }
 
 /// [`export_to`] with the records as they look now. The bytes of a record that is not touched
-/// are the same.
+/// are the same. A row that is marked deleted or only kept is left out.
+///
+/// `rows` says of each record whether it has changes: one without a
+/// [`mark`](crate::rows::Row::mark) is written as it is in the file.
 ///
 /// # Errors
 ///
-/// As [`export`](super::export).
+/// As [`export`](super::export). [`Error::TooLarge`] when a record holds more than
+/// [`CURRENT_SPLICES_MAX`](crate::limits::CURRENT_SPLICES_MAX) changes.
 pub fn export_rows(
     container: &dyn Container,
     laid: &dyn Laid,
@@ -465,12 +494,29 @@ pub fn export_rows(
     progress: &mut dyn FnMut(f64),
     cancel: &Cancel,
 ) -> Result<Exported, Error> {
-    let _ = (container, laid, format, to, progress);
-    rows.next(cancel)?;
-    Err(Error::Fault)
+    let mut told = Told::new(container.extent().span, progress);
+    let from = (container, laid);
+    match to {
+        To::File { path, overwrite } => into_file(
+            |file| {
+                let sink = Sink::new(file, path);
+                records::write_rows(from, rows, format, sink, &mut told, cancel)
+            },
+            path,
+            overwrite,
+            &mut || Ok(()),
+            cancel,
+        ),
+        To::Stream(stream) => {
+            let sink = Sink::new(Stream(stream), Stream::name());
+            let done = records::write_rows(from, rows, format, sink, &mut told, cancel);
+            done.map(|(done, _)| done)
+        }
+    }
 }
 
-/// [`first_outputs`] with the records as they look now.
+/// [`first_outputs`] with the records as they look now, and `rows` as in [`export_rows`]. A
+/// record with too many changes is one that is too large.
 ///
 /// # Errors
 ///
@@ -484,9 +530,7 @@ pub fn first_of_rows(
     most: First,
     cancel: &Cancel,
 ) -> Result<Preview, Error> {
-    let _ = (container, laid, maker, frame, most);
-    rows.next(cancel)?;
-    Err(Error::Fault)
+    preview::first_of_rows((container, laid), rows, maker, frame, most, cancel)
 }
 
 /// How much a preview looks at, and how much it shows.
@@ -534,5 +578,6 @@ pub fn first_outputs(
     most: First,
     cancel: &Cancel,
 ) -> Result<Preview, Error> {
-    preview::first_outputs(container, matches, maker, frame, most, cancel)
+    let mut rows = preview::OfFile(matches);
+    first_of_rows(container, &Untouched, &mut rows, maker, frame, most, cancel)
 }

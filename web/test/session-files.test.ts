@@ -14,6 +14,7 @@ import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../sr
 import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as indexPanelTexts from '../src/texts/index_panel.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as texts from '../src/texts/sidebar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -451,7 +452,7 @@ describe.each([
     expect(big()).toBe('None of the files of this session could be opened');
     await session.openSession(null);
     await settle();
-    expect(big()).toBe('Drop JSON or JSONL files here');
+    expect(big()).toBe(layout.dropHere);
   });
 
   it('the empty screen goes on', async () => {

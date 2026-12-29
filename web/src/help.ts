@@ -1,65 +1,66 @@
 // The keyboard shortcuts: the global ones are handled here, all are listed here.
 // The keys of the records are handled by the data view.
-import { $, h, isMac, keyLabel } from './dom.ts';
+import { $, isMac, keyLabel } from './dom.ts';
+import { h, openDialog } from './doors.ts';
 import type { Editing } from './editing.ts';
-import { openDialog } from './layers.ts';
 import type { Session } from './session.ts';
-import { data } from './text.ts';
+import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
 import * as helpDialog from './texts/help_dialog.ts';
 import * as pending from './texts/pending.ts';
 
-type Group = [string, [string, string][]];
+type Group = [Text, [Text, Text][]];
 
 const shortcuts = (isReadOnly: boolean): Group[] => [
   [
-    'Filter',
+    helpDialog.groupFilter,
     [
-      ['/', 'Focus the filter'],
-      ['Enter', 'Apply the filter'],
-      ['Tab', 'Accept a completion'],
-      ['↓', 'Open completion'],
-      ['Ctrl Space', 'Open completion'],
-      ['↑ ↓ Enter', 'Move in the completion list, accept'],
-      ['Esc', 'Back to the applied filter'],
-      ['N', 'Make the filter a stage'],
-      [keyLabel('Enter'), 'Apply and make it a stage'],
+      [data('/'), helpDialog.focusFilter], // not a text: the name of a key
+      [data('Enter'), helpDialog.applyFilter], // not a text: the name of a key
+      [data('Tab'), helpDialog.acceptCompletion], // not a text: the name of a key
+      [data('↓'), helpDialog.openCompletion], // not a text: the name of a key
+      [data('Ctrl Space'), helpDialog.openCompletion], // not a text: the name of a key
+      [data('↑ ↓ Enter'), helpDialog.moveInCompletions], // not a text: the names of keys
+      [data('Esc'), helpDialog.backToApplied], // not a text: the name of a key
+      [data('N'), helpDialog.makeStage], // not a text: the name of a key
+      [data(keyLabel('Enter')), helpDialog.applyAndStage], // not a text: the name of a key
     ],
   ],
   [
-    'Move',
+    helpDialog.groupMove,
     [
-      ['↑ ↓', 'Previous, next line'],
+      [data('↑ ↓'), helpDialog.previousNextLine], // not a text: the names of keys
       [data('. ,'), helpDialog.nextValue], // not a text: the name of a key
-      ['Space', 'Page down (Shift: up)'],
-      ['PgUp PgDn', 'Page up, down'],
-      ['Home End', 'First, last record'],
-      ['G', 'Go to a record or percentage'],
-      ['Backspace', 'Back to the parent list'],
-      ['T', 'The tree of stages'],
+      [data('Space'), helpDialog.pageDown], // not a text: the name of a key
+      [data('PgUp PgDn'), helpDialog.pageUpDown], // not a text: the names of keys
+      [data('Home End'), helpDialog.firstLast], // not a text: the names of keys
+      [data('G'), helpDialog.goTo], // not a text: the name of a key
+      [data('Backspace'), helpDialog.backToParent], // not a text: the name of a key
+      [data('T'), helpDialog.treeOfStages], // not a text: the name of a key
     ],
   ],
   [
-    'Fold',
+    helpDialog.groupFold,
     [
-      ['→ ←', 'Unfold, fold'],
+      [data('→ ←'), helpDialog.unfoldFold], // not a text: the names of keys
       [data('Shift →'), helpDialog.unfoldRecord], // not a text: the name of a key
-      [isMac ? '⌥ click' : 'Alt click', 'Unfold a record fully'],
+      [isMac ? helpDialog.optionClick : helpDialog.altClick, helpDialog.unfoldRecord],
     ],
   ],
   ...(isReadOnly ? [] : [editing()]),
   [
-    'General',
+    helpDialog.groupGeneral,
     [
-      [keyLabel('O'), 'Open files'],
-      [keyLabel('Enter'), 'Export, in the export dialog'],
-      ['Shift S', 'All sessions'],
-      ['I', 'Indexes of the container on screen'],
-      ['?', 'This list'],
-      ['Shift click', 'Add a condition with "and"'],
+      [data(keyLabel('O')), helpDialog.openFiles], // not a text: the name of a key
+      [data(keyLabel('Enter')), helpDialog.exportKeys], // not a text: the name of a key
+      [data('Shift S'), helpDialog.allSessions], // not a text: the name of a key
+      [data('I'), helpDialog.indexes], // not a text: the name of a key
+      [data('?'), helpDialog.thisList], // not a text: the name of a key
+      [helpDialog.shiftClick, helpDialog.addConditionWithAnd],
       [data('Shift Enter'), helpDialog.addWithAnd], // not a text: the name of a key
-      ['Esc', 'Close a menu, dialog or card'],
-      ['↑ ↓ Home End', 'Move in a menu or the file list'],
-      ['→ ←', 'Into the card of a field and back'],
+      [data('Esc'), helpDialog.closeMenu], // not a text: the name of a key
+      [data('↑ ↓ Home End'), helpDialog.moveInMenu], // not a text: the names of keys
+      [data('→ ←'), helpDialog.intoCard], // not a text: the names of keys
     ],
   ],
 ];
@@ -72,18 +73,18 @@ const editing = (): Group => [
     [helpDialog.doubleClick, helpDialog.editValue],
     [data('Enter'), helpDialog.applyValue], // not a text: the name of a key
     [data('Esc'), helpDialog.leaveValue], // not a text: the name of a key
-    [keyLabel('Enter'), helpDialog.applyRecord],
+    [data(keyLabel('Enter')), helpDialog.applyRecord], // not a text: the name of a key
     [data('Esc'), helpDialog.leaveRecord], // not a text: the name of a key
-    [keyLabel('Z'), pending.undo],
-    [keyLabel('Z', true), pending.redo],
-    [keyLabel('Y'), pending.redo],
-    [keyLabel('S'), pending.save],
+    [data(keyLabel('Z')), pending.undo], // not a text: the name of a key
+    [data(keyLabel('Z', true)), pending.redo], // not a text: the name of a key
+    [data(keyLabel('Y')), pending.redo], // not a text: the name of a key
+    [data(keyLabel('S')), pending.save], // not a text: the name of a key
   ],
 ];
 
 function openHelp(isReadOnly: boolean): void {
   openDialog({
-    title: 'Keyboard shortcuts',
+    title: helpDialog.title,
     cls: 'wide',
     body: h(
       'div.shortcuts',
@@ -97,11 +98,12 @@ function openHelp(isReadOnly: boolean): void {
         ),
       ),
     ),
-    actions: [{ label: 'Close', primary: true }],
+    actions: [{ label: common.close, primary: true }],
   });
 }
 
 const isTyping = (target: EventTarget | null): boolean =>
+  // not a text: a selector of elements
   target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
 
 export interface Actions {

@@ -11,11 +11,35 @@ use crate::{Text, format};
 /// label: record ≈{number:number}
 pub fn about(number: u64) -> Text { let number = format::number(number); Text::made(format!("record ≈{number}")) }
 
+/// action: Back to 
+pub static BACK_TO: Text = Text::fixed("Back to ");
+
 /// error: The browser did not allow copying
 pub static COPY_REFUSED: Text = Text::fixed("The browser did not allow copying");
 
+/// action: Copy value
+pub static COPY_VALUE: Text = Text::fixed("Copy value");
+
+/// part: {count:text} · {size:bytes}
+pub fn count_and_size(count: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("{count} · {size}")) }
+
+/// part: {count:item}
+pub fn item_count(count: u64) -> Text { let count = format::counted(count, "item", "items"); Text::made(count) }
+
+/// part: {count:key}
+pub fn key_count(count: u64) -> Text { let count = format::counted(count, "key", "keys"); Text::made(count) }
+
+/// part: … +{size:bytes}
+pub fn more_bytes(size: u64) -> Text { let size = format::bytes(size); Text::made(format!("… +{size}")) }
+
 /// error: No file is open.
 pub static NO_FILE_OPEN: Text = Text::fixed("No file is open.");
+
+/// empty: No record matches the filter
+pub static NO_MATCH: Text = Text::fixed("No record matches the filter");
+
+/// empty: No records are left at this stage
+pub static NO_RECORDS_LEFT: Text = Text::fixed("No records are left at this stage");
 
 /// error: These records are not open.
 pub static NOT_OPEN: Text = Text::fixed("These records are not open.");
@@ -34,6 +58,30 @@ pub static ONLY_CONTAINER: Text = Text::fixed("Only an array or an object can be
 
 /// error: This part of the file is gone.
 pub static PART_GONE: Text = Text::fixed("This part of the file is gone.");
+
+/// status: reading the file…
+pub static READING_FILE: Text = Text::fixed("reading the file…");
+
+/// hint: record {number} · {share}
+pub fn scroll_tip(number: impl Display, share: impl Display) -> Text { Text::made(format!("record {number} · {share}")) }
+
+/// action: Search on
+pub static SEARCH_ON: Text = Text::fixed("Search on");
+
+/// status: search stopped
+pub static SEARCH_STOPPED: Text = Text::fixed("search stopped");
+
+/// status: search stopped · {count:number} records checked
+pub fn search_stopped_checked(count: u64) -> Text { let count = format::number(count); Text::made(format!("search stopped · {count} records checked")) }
+
+/// status: searching…
+pub static SEARCHING: Text = Text::fixed("searching…");
+
+/// status: searching… {count:number} records checked
+pub fn searching_checked(count: u64) -> Text { let count = format::number(count); Text::made(format!("searching… {count} records checked")) }
+
+/// action: Show more
+pub static SHOW_MORE: Text = Text::fixed("Show more");
 
 /// action: Unfold fully
 pub static UNFOLD_FULLY: Text = Text::fixed("Unfold fully");
