@@ -19,6 +19,7 @@ import type {
 } from '../src/protocol/index.ts';
 import { type ExportSettings, type GoTarget, Session } from '../src/session.ts';
 import { told } from '../src/text.ts';
+import * as recordTexts from '../src/texts/records.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 
@@ -167,10 +168,10 @@ it('zoom goes through every level', async () => {
   const id = await recordAt(session, 0);
   session.zoomIn(line(id, ['lines'], 'folded'));
   await isOpen(session);
-  expect(labels(session)).toEqual(['orders.json', 'orders', 'record 1', 'lines']);
+  expect(labels(session)).toEqual(['orders.json', 'orders', recordTexts.numbered(1), 'lines']);
   expect(session.place?.path.slice(1)).toEqual([0, 'lines']);
   for (const expected of [
-    ['orders.json', 'orders', 'record 1'],
+    ['orders.json', 'orders', recordTexts.numbered(1)],
     ['orders.json', 'orders'],
     ['orders.json'],
   ]) {
