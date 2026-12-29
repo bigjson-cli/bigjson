@@ -16,9 +16,9 @@ type Target = fn(&[u8]);
 const TARGETS: [(&str, Target, usize); 5] = [
     ("scan", bigjson_fuzz::scan, 300),
     ("document", bigjson_fuzz::document, 500),
-    ("conditions", bigjson_fuzz::conditions, 450),
-    ("queries", bigjson_fuzz::queries, 800),
-    ("query_run", bigjson_fuzz::query_run, 700),
+    ("conditions", bigjson_fuzz::conditions, 700),
+    ("queries", bigjson_fuzz::queries, 1_800),
+    ("query_run", bigjson_fuzz::query_run, 1_500),
 ];
 
 /// Runs on a thread with the stack of the main thread, on which the fuzzer runs.
@@ -131,6 +131,8 @@ fn the_oracles_can_fail() {
             ("cannot_match holds for no match", Conditions::CannotMatch),
             ("a chain is its links", Conditions::Links),
             ("a chain is its joined text", Conditions::Joined),
+            ("a query reads what the filter bar reads", Conditions::Query),
+            ("a query keeps the same records", Conditions::Step),
         ] {
             bigjson_fuzz::conditions_with(chain, None);
             fails(sentence, || {

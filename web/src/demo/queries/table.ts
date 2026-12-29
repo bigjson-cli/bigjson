@@ -48,12 +48,11 @@ function fixedList(node: Node): Shape | null {
   // `filter` and `slice` hand on what they get.
   const last = node.links.findLast(
     (link) =>
-      !(link.type === 'each' && link.name === 'filter') && !(link.type === 'method' && link.name === 'slice'),
+      !(link.type === 'ask' && link.name === 'filter') && !(link.type === 'method' && link.name === 'slice'),
   );
   if (!last) return fixedList(node.of);
   if (last.type !== 'each') return null;
-  if (last.name === 'map') return fixedObject(last.function.body);
-  return last.name === 'flatMap' ? fixedObjects(last.function.body) : null;
+  return last.name === 'map' ? fixedObject(last.function.body) : fixedObjects(last.function.body);
 }
 
 const fixedObjects = (node: Node): Shape | null => fixedObject(node) ?? fixedList(node);
@@ -81,7 +80,7 @@ function* pathsOf(shape: Shape, around: readonly string[] = []): Generator<strin
 
 /** The columns that the text of a query tells. Throws a `QueryError` when it tells none. */
 export function columnsOf(steps: readonly Step[]): Column[] {
-  const last = steps.findLast(({ name }) => name !== 'filter');
+  const last = steps.findLast((step) => step.name !== 'filter');
   const { start, end } = last ?? (steps.at(-1) as Step);
   const body = last?.function.body;
   const shape = body && (last.name === 'map' ? fixedObject(body) : fixedObjects(body));

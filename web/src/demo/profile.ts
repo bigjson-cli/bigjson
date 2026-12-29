@@ -160,7 +160,9 @@ function fieldsOf(node: Node, names: Name[], records: number): Field[] {
     const path: Name[] = [...names, name];
     if (name !== ITEMS || child.children.size === 0) {
       const base = name === ITEMS ? child.seen : inArray ? around : records;
-      fields.push(fieldOf(child, path, base));
+      // The value of an item is counted for its list, so it can have a share above 1.
+      const lists = node.types.get('array') ?? 1;
+      fields.push(fieldOf(child, path, base, name === ITEMS ? lists : base));
     }
     fields.push(...fieldsOf(child, path, records));
   }
@@ -175,11 +177,12 @@ function pathOf(names: Name[]): string {
   }, '');
 }
 
-function fieldOf(node: Node, names: Name[], base: number): Field {
+/** `base`: what the field is a share of. `valueBase`: the same for each of its values. */
+function fieldOf(node: Node, names: Name[], base: number, valueBase: number): Field {
   const top = [...(node.distinct ?? [])]
     .sort((a, b) => b[1] - a[1])
     .slice(0, TOP_VALUES)
-    .map(([value, count]) => ({ value, share: Math.min(1, count / base) }));
+    .map(([value, count]) => ({ value, share: count / valueBase }));
   const best = [...node.formats].sort((a, b) => b[1] - a[1])[0];
   const share = best && node.strings ? best[1] / node.strings : 0;
   const numbers = node.numbers.toSorted((a, b) => a - b);

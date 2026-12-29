@@ -270,11 +270,23 @@ code = "query"
 where = "under the query field"
 text = 'Unknown method "{name}". Did you mean "{meant}"?'
 
-[function_only_in_methods]
+[function_only_in_shaping]
 kind = "error"
 code = "query"
 where = "under the query field"
-text = "A function can stand only in map, filter, flatMap, some, every, find and reduce"
+text = "A function can stand only in map, flatMap and reduce"
+
+[write_only_condition]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Write only the filter, such as .{method}(level == "error")'
+
+[write_only_condition_without]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "Write only the filter, without {name} =>: level for {name}.level, and . for {name}"
 
 [fixed_names]
 kind = "error"

@@ -156,6 +156,12 @@ code = "filter"
 where = "under the filter field"
 text = 'Unknown field "{source}". Use {known}'
 
+[only_in_items]
+kind = "error"
+code = "filter"
+where = "under the filter field"
+text = '"{name}" stands only inside {functions} and {last}'
+
 [expected_value_after]
 kind = "error"
 code = "filter"
@@ -372,6 +378,26 @@ kind = "part"
 where = "beside an offer of the completion"
 text = "how many elements pass"
 
+[adds_up]
+kind = "part"
+where = "beside an offer of the completion"
+text = "a value of each item, added"
+
+[text_as_number]
+kind = "part"
+where = "beside an offer of the completion"
+text = "a text as a number"
+
+[value_as_text]
+kind = "part"
+where = "beside an offer of the completion"
+text = "a value as text"
+
+[json_in_text]
+kind = "part"
+where = "beside an offer of the completion"
+text = "the JSON inside a text"
+
 [false_for_broken]
 kind = "part"
 where = "beside an offer of the completion"
@@ -381,6 +407,16 @@ text = "false for broken lines"
 kind = "part"
 where = "beside an offer of the completion"
 text = "name of the member"
+
+[whole_record]
+kind = "part"
+where = "beside an offer of the completion"
+text = "the whole record"
+
+[position_from_0]
+kind = "part"
+where = "beside an offer of the completion"
+text = "position, from 0"
 
 [op_is_not]
 kind = "part"

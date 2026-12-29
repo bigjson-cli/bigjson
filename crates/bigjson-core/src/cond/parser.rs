@@ -8,12 +8,38 @@ use super::MetaField;
 use super::lexer::{Arithmetic, Keyword, Lexeme, Lexical, Mistake, is_space};
 use super::moment::{DayExists, moment};
 use super::number::Number;
-use super::tree::{Function, Kind, Literal, TextTest, Tree};
+use super::tree::{
+    Function, ItemField, Kind, Literal, Origin, RECORD, TextTest, Tree, dollar_names,
+};
 use crate::limits::{CONDITION_MAX_DEPTH, HINT_MAX_DISTANCE};
 use crate::path::FieldStep;
 
+/// What stands around a condition.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Around<'a> {
+    /// The names that hold there, the innermost first.
+    pub(super) names: &'a [&'a str],
+    /// `.` is something else than the record.
+    pub(super) has_value: bool,
+    /// What `.` is has a place in a list.
+    pub(super) is_item: bool,
+}
+
 /// Parses the tokens of `text`. The first mistake ends it.
 pub(super) fn parse(text: &str, tokens: &[Lexeme], day_exists: DayExists) -> Result<Tree, Mistake> {
+    let end = text.trim_end_matches(is_space).len();
+    parse_within(text, tokens, (end, end), Around::default(), day_exists)
+}
+
+/// The same for a condition inside of a longer text. `end` is what a mistake at its end
+/// marks.
+pub(super) fn parse_within(
+    text: &str,
+    tokens: &[Lexeme],
+    end: (usize, usize),
+    around: Around<'_>,
+    day_exists: DayExists,
+) -> Result<Tree, Mistake> {
     if let Some(mistake) = Mistake::first(tokens) {
         return Err(mistake);
     }
@@ -22,6 +48,9 @@ pub(super) fn parse(text: &str, tokens: &[Lexeme], day_exists: DayExists) -> Res
         tokens,
         at: 0,
         depth: 0,
+        inside: 0,
+        end,
+        around,
         day_exists,
     };
     let tree = parser.or().map_err(|mistake| *mistake)?;
@@ -38,6 +67,10 @@ struct Parser<'a> {
     at: usize,
     /// How many parentheses, calls, `not` and unary minus are open.
     depth: usize,
+    /// In how many calls that go over items this is, behind their first argument.
+    inside: usize,
+    end: (usize, usize),
+    around: Around<'a>,
     day_exists: DayExists,
 }
 
@@ -59,11 +92,11 @@ impl<'a> Parser<'a> {
 
     /// A mistake at a token, or at the end of the text when there is none.
     fn mistake(&self, message: Text, token: Option<&Lexeme>) -> Mistake {
-        let end = self.text.trim_end_matches(is_space).len();
+        let (start, end) = token.map_or(self.end, |token| (token.start, token.end));
         Mistake {
             message,
-            start: token.map_or(end, |token| token.start),
-            end: token.map_or(end, |token| token.end),
+            start,
+            end,
             pattern: false,
         }
     }
@@ -368,19 +401,41 @@ impl<'a> Parser<'a> {
                 self.at += 1;
                 Ok(Tree::Regex(Box::new(pattern.clone())))
             }
-            Lexical::Meta(name) => {
-                let known = MetaField::ALL.into_iter();
-                let Some(field) = known.clone().find(|field| field.name() == name) else {
-                    let known: Vec<_> = known.map(MetaField::name).collect();
-                    let source = self.source(token);
-                    return self.fail(filters::unknown_field(known.join(", "), source));
-                };
-                self.at += 1;
-                Ok(Tree::Meta(field))
-            }
-            Lexical::Field(_) | Lexical::Dot => self.path().map(Tree::Path),
+            Lexical::Meta(name) => self.dollar_name(token, name),
+            Lexical::Field(_) | Lexical::Dot => self.path(token),
             _ => self.no_operand(),
         }
+    }
+
+    fn dollar_name(&mut self, token: &Lexeme, name: &str) -> Parsed<Tree> {
+        if name == RECORD {
+            self.at += 1;
+            let steps = self.steps(Vec::new(), token.end)?;
+            // Where `.` is the record, both are the same path.
+            let is_far = self.inside > 0 || self.around.has_value;
+            let origin = if is_far { Origin::Record } else { Origin::Item };
+            return Ok(Tree::Path(origin, steps));
+        }
+        let mut meta = MetaField::ALL.into_iter();
+        if let Some(field) = meta.find(|field| field.name() == name) {
+            self.at += 1;
+            return Ok(Tree::Meta(field));
+        }
+        let mut item = ItemField::ALL.into_iter();
+        if let Some(field) = item.find(|field| field.name() == name) {
+            if self.inside == 0 && !self.around.is_item {
+                let over_items = Function::ALL.into_iter();
+                let over_items = over_items.filter(|function| function.goes_over_items());
+                let mut functions: Vec<_> = over_items.map(Function::name).collect();
+                let last = functions.pop().unwrap_or_default();
+                let functions = functions.join(", ");
+                return self.fail(filters::only_in_items(functions, last, field.name()));
+            }
+            self.at += 1;
+            return Ok(Tree::Item(field));
+        }
+        let known: Vec<_> = dollar_names().collect();
+        self.fail(filters::unknown_field(known.join(", "), self.source(token)))
     }
 
     fn no_operand(&self) -> Parsed<Tree> {
@@ -401,7 +456,10 @@ impl<'a> Parser<'a> {
         let mut arguments = Vec::new();
         if !matches!(self.kind(), Some(Lexical::Punctuation(')'))) {
             loop {
+                let is_inside = function.goes_over_items() && !arguments.is_empty();
+                self.inside += usize::from(is_inside);
                 arguments.push(self.or()?);
+                self.inside -= usize::from(is_inside);
                 if !self.take(',') {
                     break;
                 }
@@ -410,7 +468,16 @@ impl<'a> Parser<'a> {
         self.depth -= 1;
         self.expect(')')?;
         self.check(function, &arguments, token)?;
-        Ok(Tree::Call(function, arguments))
+        let call = Tree::Call(function, arguments);
+        if function != Function::Json {
+            return Ok(call);
+        }
+        let steps = self.steps(Vec::new(), self.tokens[self.at - 1].end)?;
+        Ok(if steps.is_empty() {
+            call
+        } else {
+            Tree::Path(Origin::Json(Box::new(call)), steps)
+        })
     }
 
     fn function(&self, token: &Lexeme, name: &str) -> Parsed<Function> {
@@ -432,7 +499,7 @@ impl<'a> Parser<'a> {
         let name = function.name();
         let fault = if arguments.len() != function.arguments().len() {
             filters::function_signature(name, function.signature())
-        } else if function.needs_path() && !matches!(arguments[0], Tree::Path(_)) {
+        } else if function.needs_path() && !arguments[0].is_path() {
             filters::needs_field_name(name)
         } else {
             return Ok(());
@@ -440,27 +507,35 @@ impl<'a> Parser<'a> {
         self.fail_at(fault, Some(token))
     }
 
-    /// The steps of a path. Its parts must touch.
-    fn path(&mut self) -> Parsed<Vec<FieldStep>> {
-        let mut steps = Vec::new();
-        let mut end = match self.token() {
-            Some(Lexeme {
-                kind: Lexical::Field(name),
-                end,
-                ..
-            }) => {
-                self.at += 1;
-                steps.push(FieldStep::Key(name.clone()));
-                *end
+    /// A path that begins with a name or with a `.`.
+    fn path(&mut self, first: &Lexeme) -> Parsed<Tree> {
+        let mut origin = Origin::Item;
+        let steps = if let Lexical::Field(name) = &first.kind {
+            self.at += 1;
+            let mut names = self.around.names.iter();
+            let steps = match names.position(|other| other == name) {
+                Some(place) => {
+                    origin = Origin::Name(place);
+                    Vec::new()
+                }
+                None => vec![FieldStep::Key(name.clone())],
+            };
+            self.steps(steps, first.end)?
+        } else if self.name_after_dot().is_some() {
+            self.steps(Vec::new(), first.start)?
+        } else {
+            // `.` alone: the record or the item itself. Of steps only `[` can follow it.
+            self.at += 1;
+            match self.kind() {
+                Some(Lexical::Punctuation('[')) => self.steps(Vec::new(), first.end)?,
+                _ => Vec::new(),
             }
-            Some(_) if self.name_after_dot().is_none() => {
-                // `.` alone: the record or the item itself.
-                self.at += 1;
-                return Ok(steps);
-            }
-            Some(token) => token.start,
-            None => return Ok(steps),
         };
+        Ok(Tree::Path(origin, steps))
+    }
+
+    /// More steps of a path that has come up to the place `end`. Its parts must touch.
+    fn steps(&mut self, mut steps: Vec<FieldStep>, mut end: usize) -> Parsed<Vec<FieldStep>> {
         while let Some(token) = self.token().filter(|token| token.start == end) {
             match token.kind {
                 Lexical::Dot => {
@@ -654,7 +729,18 @@ mod tests {
                 format!("({} {comparison:?} {})", shown(left), shown(right))
             }
             Tree::Literal(Literal::Number(number)) => number.as_double().to_string(),
-            Tree::Path(steps) => crate::path::FieldPath(steps.clone()).to_string(),
+            Tree::Path(origin, steps) => {
+                let path = crate::path::FieldPath(steps.clone());
+                match origin {
+                    Origin::Item => path.to_string(),
+                    Origin::Record => format!("$record {path}"),
+                    Origin::Name(place) => format!("name {place} {path}"),
+                    Origin::Json(call) => format!("{} {path}", shown(call)),
+                }
+            }
+            Tree::Call(function, arguments) => {
+                format!("{}{}", function.name(), all(arguments, ", "))
+            }
             Tree::Calculation(first, others) => {
                 others.iter().fold(shown(first), |left, (operator, right)| {
                     format!("({left} {operator:?} {})", shown(right))
@@ -663,6 +749,129 @@ mod tests {
             Tree::Negative(inner) => format!("(- {})", shown(inner)),
             Tree::Group(inner) => format!("[{}]", shown(inner)),
             other => format!("{other:?}"),
+        }
+    }
+
+    const DOLLAR_NAMES: &str = "$line, $bytes, $valid, $raw, $key, $record, $index, $name";
+
+    /// Where a path begins, and what stands where nothing is known.
+    #[test]
+    fn the_beginning_of_a_path() {
+        for (text, expected) in [
+            // Outside of the calls `$record` is the same as `.`.
+            ("$record.a", "a"),
+            ("$record", "."),
+            ("$RECORD[0]", "[0]"),
+            ("any($record.a, .b)", "any(a, b)"),
+            ("any(a, $record.b)", "any(a, $record b)"),
+            ("any(a, any($record.b, c))", "any(a, any($record b, c))"),
+            ("any(a, any(b, c)) or $record.d", "(any(a, any(b, c)) or d)"),
+            ("sum(a, $record.b)", "sum(a, $record b)"),
+            ("any(a, len($record))", "any(a, len($record .))"),
+            ("json(a).b[0]", "json(a) b[0]"),
+            ("json(a)[*]", "json(a) []"),
+            ("json(json(a).b).c", "json(json(a) b) c"),
+            ("json(a)", "json(a)"),
+            (".[0].a", "[0].a"),
+            (".[ -1 ]", "[-1]"),
+            (".[]", "[]"),
+        ] {
+            assert_eq!(shown(&tree(text)), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn names_around_a_condition() {
+        let inside = |text: &str, names: &[&str], has_value: bool, is_item: bool| {
+            let around = Around {
+                names,
+                has_value,
+                is_item,
+            };
+            let end = (text.len(), text.len());
+            parse_within(text, &tokens(text), end, around, day_exists)
+        };
+        let names = ["x", "r", "x", "in", "len"];
+        for (text, expected) in [
+            // The inner one of two.
+            ("x.a", "name 0 a"),
+            ("r", "name 1 ."),
+            ("r[*].a", "name 1 [].a"),
+            (".r", "r"),
+            (".\"r\"", "r"),
+            ("a.r", "a.r"),
+            ("any(r.a, r.b)", "any(name 1 a, name 1 b)"),
+            ("len(len)", "len(name 4 .)"),
+            ("$record.r", "$record r"),
+            ("$index", "Item(Index)"),
+            ("$name", "Item(Name)"),
+        ] {
+            let tree = inside(text, &names, true, true);
+            let tree = tree.unwrap_or_else(|mistake| panic!("{text}: {}", mistake.message));
+            assert_eq!(shown(&tree), expected, "{text}");
+        }
+        assert!(inside("in == 1", &names, true, true).is_err());
+        for text in ["$index == 0", "$name == 0"] {
+            let mistake = inside(text, &names, true, false).expect_err(text);
+            assert_eq!((mistake.start, mistake.end), (0, text.len() - 5), "{text}");
+        }
+    }
+
+    /// The whole sentences, because a value can stand at another place than it should.
+    #[test]
+    fn the_sentences_of_the_new_forms() {
+        for (text, message, start, end) in [
+            (
+                "$INDEX == 0",
+                "\"$index\" stands only inside any, all, count and sum",
+                0,
+                6,
+            ),
+            (
+                "any($name, true)",
+                "\"$name\" stands only inside any, all, count and sum",
+                4,
+                9,
+            ),
+            (
+                "any(a, any(b, $index)) and $index",
+                "\"$index\" stands only inside any, all, count and sum",
+                27,
+                33,
+            ),
+            (
+                "$recor.a",
+                "Unknown field \"$recor\". Use $line, $bytes, $valid, $raw, $key, $record, $index, $name",
+                0,
+                6,
+            ),
+            ("sum(a)", "\"sum\" is written sum(array, value)", 0, 3),
+            (
+                "jsn(a)",
+                "Unknown function \"jsn\". Did you mean \"json\"?",
+                0,
+                3,
+            ),
+        ] {
+            assert_eq!(mistake(text), (message.to_owned(), start, end), "{text}");
+        }
+        for text in [
+            "$record .a",
+            "$record.",
+            "json(a) .b",
+            "json(a).",
+            "len(a).b",
+            "text(a)[0]",
+            "(json(a)).b",
+            "$index[0]",
+            "any(a, $index.b)",
+            "any(a, exists($index))",
+            "exists(text(a))",
+            "exists((json(a)))",
+            ".[a]",
+            "..[0]",
+        ] {
+            mistake(text);
         }
     }
 
@@ -730,6 +939,8 @@ mod tests {
             (") a", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 1),
             ("and", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 3),
             ("[0]", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 1),
+            (". [0]", filters::expected_and_or_before_quoted("["), 2, 3),
+            ("..a", filters::expected_and_or_before_quoted("."), 1, 2),
             ("+5", filters::EXPECTED_FIELD_OR_VALUE.clone(), 0, 1),
             ("a >  ", filters::expected_value_after(">"), 3, 3),
             ("a and", filters::expected_value_after("and"), 5, 5),
@@ -795,7 +1006,6 @@ mod tests {
             ("a 'x'", filters::expected_and_or_before("'x'"), 2, 5),
             ("a .b", filters::expected_and_or_before_quoted("."), 2, 3),
             ("a [0]", filters::expected_and_or_before_quoted("["), 2, 3),
-            (".[0]", filters::expected_and_or_before_quoted("["), 1, 2),
             ("$raw[0]", filters::expected_and_or_before_quoted("["), 4, 5),
             (
                 "a matches \"x\" + 1",
@@ -856,16 +1066,11 @@ mod tests {
             ),
             (
                 "$Size > 1",
-                filters::unknown_field("$line, $bytes, $valid, $raw, $key", "$Size"),
+                filters::unknown_field(DOLLAR_NAMES, "$Size"),
                 0,
                 5,
             ),
-            (
-                "$",
-                filters::unknown_field("$line, $bytes, $valid, $raw, $key", "$"),
-                0,
-                1,
-            ),
+            ("$", filters::unknown_field(DOLLAR_NAMES, "$"), 0, 1),
             ("Lenght(#", filters::unexpected("#"), 7, 8),
             (
                 "Lenght([) > 1",

@@ -215,6 +215,17 @@ impl<'a> Structure<'a> {
         self.tokens.len()
     }
 
+    /// The condition that the text ends in: its token, which stands behind its `(`.
+    pub(super) fn open_condition(&self) -> Option<usize> {
+        let last = self.tokens.len().checked_sub(1)?;
+        matches!(self.tokens[last].kind, Lexical::Condition(_)).then_some(last)
+    }
+
+    /// Where a token begins, in bytes.
+    pub(super) fn start(&self, at: usize) -> usize {
+        self.tokens[at].start
+    }
+
     pub(super) fn token(&self, at: usize) -> Option<&Lexeme> {
         self.tokens.get(at)
     }
@@ -267,7 +278,7 @@ impl<'a> Structure<'a> {
             }
             Lexical::Characters { closes, .. } => *closes,
             Lexical::Symbol(symbol) => matches!(*symbol, ")" | "]" | "}"),
-            Lexical::Comment | Lexical::Bad(_) => false,
+            Lexical::Comment | Lexical::Condition(_) | Lexical::Bad(_) => false,
         }
     }
 
@@ -286,6 +297,13 @@ impl<'a> Structure<'a> {
     /// called there is a step.
     pub(super) fn is_behind_the_start(&self, at: usize) -> bool {
         self.around(at).is_none() && at > 0 && self.word(0) == Some("$")
+    }
+
+    /// Whether the step that is called at a place gets the record: whether all steps before it
+    /// are filters.
+    pub(super) fn gets_the_record(&self, call: usize) -> bool {
+        let mut names = (0..call - 1).filter(|at| self.around(*at).is_none());
+        names.all(|at| !self.is_behind_a_dot(at) || self.source(at) == "filter")
     }
 
     /// Whether a `[` begins a list. Behind a `.` it is nothing: a name is missing there.
@@ -418,6 +436,7 @@ impl<'a> Structure<'a> {
                 Callee::Step(_) => &[Record],
                 Callee::Method(Some(method)) => match method.what {
                     MethodKind::Each(_) => &[Item, Position],
+                    MethodKind::Keep(_) => &[],
                     MethodKind::Reduce => &[Result, Item, Position],
                     MethodKind::Plain(_) => &[],
                 },

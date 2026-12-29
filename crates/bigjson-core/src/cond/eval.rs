@@ -1,22 +1,23 @@
 //! Testing one record (Conditions reference, sections 5 to 11 and 14).
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use super::fan::{Change, Values, as_number, calculated, calculation, walk};
-use super::lexer::{Arithmetic, Comparison};
+use super::lexer::{Arithmetic, Comparison, is_space};
 use super::number::Number;
 use super::outside::{Outside, PickedItems};
-use super::program::{Items, Logic, Operand, Program, Test, TestKind};
+use super::program::{Each, Items, Logic, Operand, Program, Scope, Test, TestKind};
 use super::search::Search;
-use super::tree::{Function, Kind, Literal, TextTest};
-use super::value::{Val, compact, equal, is_unique, order};
+use super::tree::{Function, ItemField, Kind, Literal, TextTest};
+use super::value::{Shared, Val, compact, equal, is_unique, members, order};
 use super::watch::Watch;
 use super::{Content, MetaField, Subject, Tested};
 use crate::cancel::Cancel;
 use crate::error::Error;
+use crate::formats::Format;
 use crate::kind::ValueKind;
 use crate::path::PathStep;
 use crate::scan::Value;
@@ -82,20 +83,17 @@ fn finish<'a, O: Outside>(
         text,
         bytes,
         valid: valid.unwrap_or(false),
-        readable: OnceCell::new(),
+        held: &Held::default(),
+        start: Start {
+            paths: &program.scope.paths,
+            found: Found::In(text.unwrap_or_default(), found),
+            item: None,
+        },
+        names: &[],
         watch,
     };
-    let start = Start {
-        paths: &program.scope.paths,
-        found: Found::In(text.unwrap_or_default(), found),
-        item: None,
-    };
-    let place = Place {
-        record: &record,
-        start: &start,
-    };
     Tested {
-        truth: place.logic::<O>(&program.logic),
+        truth: record.place().logic::<O>(&program.logic),
         valid,
     }
 }
@@ -109,6 +107,7 @@ pub(super) struct Known<'r, 'a> {
     pub(super) valid: bool,
     pub(super) bytes: u64,
     pub(super) number: Option<u64>,
+    pub(super) held: &'r Held<'a>,
 }
 
 /// Tests one part of a condition on such a record. The caller sees to it that the
@@ -128,19 +127,16 @@ pub(super) fn test_known<'a, O: Outside>(
         text: Some(&[]),
         bytes: known.bytes,
         valid: known.valid,
-        readable: OnceCell::new(),
+        held: known.held,
+        start: Start {
+            paths: known.paths,
+            found: Found::Values(known.values),
+            item: None,
+        },
+        names: &[],
         watch,
     };
-    let start = Start {
-        paths: known.paths,
-        found: Found::Values(known.values),
-        item: None,
-    };
-    let place = Place {
-        record: &record,
-        start: &start,
-    };
-    match place.test::<O>(test) {
+    match record.place().test::<O>(test) {
         Truth::True => Some(true),
         Truth::False => Some(false),
         Truth::Unknown => None,
@@ -153,23 +149,118 @@ fn picked(text: &[u8], value: Option<Value>) -> Val<'_> {
     })
 }
 
-/// The record that is tested.
-struct Record<'a> {
+/// What a condition of a query looks at, once for all the values that it is asked of.
+pub(super) struct Surrounding<'r, 't, P> {
+    pub(super) program: &'t Program<P>,
+    /// It is a valid one.
+    pub(super) subject: Subject<'t>,
+    /// One value for each path of [`Program::scope`].
+    pub(super) found: &'r [Val<'t>],
+    /// The same for [`Program::names`].
+    pub(super) names: &'r [Val<'t>],
+    pub(super) watch: &'t Watch<'t>,
+    pub(super) held: Held<'t>,
+}
+
+impl<'t, P> Surrounding<'_, 't, P> {
+    /// Whether the condition is true. `value` is what its `.` is, and its place in a list.
+    /// `None`: it is the record.
+    pub(super) fn is_true<'a, O: Outside<Picker = P>>(
+        &self,
+        value: Option<(&'a Val<'a>, Option<u64>)>,
+    ) -> bool
+    where
+        't: 'a,
+    {
+        let text = match self.subject.content {
+            Content::Text(text) => text,
+            Content::TooLarge { .. } => &[],
+        };
+        let record = Record {
+            subject: self.subject,
+            text: Some(text),
+            bytes: text.len() as u64,
+            valid: true,
+            held: &self.held,
+            start: Start {
+                paths: &self.program.scope.paths,
+                found: Found::Values(self.found),
+                item: None,
+            },
+            names: self.names,
+            watch: self.watch,
+        };
+        let logic = &self.program.logic;
+        let (Some((value, index)), Some(scope)) = (value, &self.program.value) else {
+            return record.place().logic::<O>(logic).is_true();
+        };
+        let mut picked = Vec::new();
+        let start = Start {
+            paths: &scope.paths,
+            found: pick_in::<O>(scope, value, &mut picked, self.watch),
+            item: Some(Item {
+                value,
+                index,
+                name: None,
+            }),
+        };
+        let place = Place {
+            record: &record,
+            start: &start,
+        };
+        place.logic::<O>(logic).is_true()
+    }
+}
+
+/// What the paths of a scope lead to in an item. `picked` is where the places are kept.
+fn pick_in<'r, 'a, O: Outside>(
+    scope: &Scope<O::Picker>,
+    item: &'a Val<'_>,
+    picked: &'r mut Vec<Option<Value>>,
+    watch: &Watch<'_>,
+) -> Found<'r, 'a> {
+    match item.json() {
+        Some((ValueKind::Array | ValueKind::Object, json))
+            if scope.paths.iter().any(|path| !path.is_empty()) =>
+        {
+            picked.clear();
+            picked.resize(scope.paths.len(), None);
+            O::pick(&scope.picker, json, picked, watch);
+            Found::In(json, picked)
+        }
+        _ => Found::Item,
+    }
+}
+
+/// The record that is tested. `'t` is as long as its text is there; what is made while it
+/// is tested lives shorter.
+struct Record<'r, 'a> {
     subject: Subject<'a>,
     /// `None` when it is too large.
     text: Option<&'a [u8]>,
     bytes: u64,
     /// False also when nothing asked for it.
     valid: bool,
-    /// The text, with U+FFFD for what is not UTF-8. Made when it is needed.
-    readable: OnceCell<Cow<'a, str>>,
+    held: &'r Held<'a>,
+    /// Where the paths begin that begin at the record.
+    start: Start<'r, 'a>,
+    /// What the paths of [`Program::names`] lead to.
+    names: &'r [Val<'a>],
     watch: &'a Watch<'a>,
 }
 
-impl<'a> Record<'a> {
+impl<'a> Record<'_, 'a> {
+    /// Where the condition itself is tested.
+    fn place(&self) -> Place<'_, 'a, 'a> {
+        Place {
+            record: self,
+            start: &self.start,
+        }
+    }
+
     fn readable(&self) -> &Cow<'a, str> {
         let text = || String::from_utf8_lossy(self.text.unwrap_or_default());
-        self.readable.get_or_init(text)
+        self.held.readable.get_or_init(text)
     }
 
     fn meta(&self, field: MetaField) -> Val<'a> {
@@ -185,6 +276,35 @@ impl<'a> Record<'a> {
                 key.map_or(Val::Missing, Val::Text)
             }
         }
+    }
+
+    /// The value of `json`. Calls inside of each other can ask for the same text of the
+    /// record, up to the limit of nesting, so a copy that somebody still has is used again.
+    fn parsed<'v, O: Outside>(&self, text: Val<'v>) -> Val<'v>
+    where
+        'a: 'v,
+    {
+        let place = match &text {
+            // A text that was made can give its place to another one.
+            Val::Json(_, json) => {
+                let record = self.text.unwrap_or_default().as_ptr_range();
+                let place = json.as_ptr();
+                record.contains(&place).then_some(place)
+            }
+            _ => None,
+        };
+        let mut made = self.held.made.get_or_init(Box::default).borrow_mut();
+        made.retain(|(_, value)| value.is_there());
+        let mut known = made.iter();
+        let known = known.find(|(other, _)| Some(*other) == place);
+        if let Some(value) = known.and_then(|(_, value)| value.get()) {
+            return value;
+        }
+        let value = text.parsed::<O>(self.watch);
+        if let (Some(place), Some(shared)) = (place, value.shared()) {
+            made.push((place, shared));
+        }
+        value
     }
 
     /// Notes that the whole text is about to be gone through, and says whether to
@@ -206,11 +326,22 @@ impl<'a> Record<'a> {
     }
 }
 
+/// What is made of the text of a record when it is needed, and then used again.
+#[derive(Default)]
+pub(super) struct Held<'a> {
+    /// The text, with U+FFFD for what is not UTF-8.
+    readable: OnceCell<Cow<'a, str>>,
+    /// What `json` has made of texts inside of it, by the place of each.
+    made: OnceCell<Box<MadeValues>>,
+}
+
+type MadeValues = RefCell<Vec<(*const u8, Shared)>>;
+
 /// Where a part of a condition is tested. It is on the stack at each level of
 /// nesting, so it is small.
 #[derive(Clone, Copy)]
-struct Place<'r, 'a> {
-    record: &'r Record<'a>,
+struct Place<'r, 't, 'a> {
+    record: &'r Record<'r, 't>,
     start: &'r Start<'r, 'a>,
 }
 
@@ -219,8 +350,18 @@ struct Start<'r, 'a> {
     /// Those of [`Scope::paths`](super::program::Scope::paths).
     paths: &'a [Vec<PathStep>],
     found: Found<'r, 'a>,
-    /// The item, inside `any`, `all` and `count`.
-    item: Option<&'r Val<'a>>,
+    /// The item, inside of a call that goes over items.
+    item: Option<Item<'r, 'a>>,
+}
+
+/// An item, and what is known of it beside its value.
+#[derive(Clone, Copy)]
+struct Item<'r, 'a> {
+    value: &'r Val<'a>,
+    /// `$index`.
+    index: Option<u64>,
+    /// `$name`.
+    name: Option<&'r str>,
 }
 
 /// What the paths lead to.
@@ -236,21 +377,22 @@ enum Found<'r, 'a> {
 
 impl<'a> Start<'_, 'a> {
     /// What the path at this place leads to.
+    #[inline]
     fn value(&self, path: usize) -> Val<'a> {
         match (&self.found, self.item) {
             (Found::In(text, found), _) => picked(text, found[path]),
             (Found::Values(values), _) => values[path].clone(),
             (Found::Item, Some(item))
-                if self.paths[path].is_empty() || matches!(item, Val::NoNumber) =>
+                if self.paths[path].is_empty() || matches!(item.value, Val::NoNumber) =>
             {
-                item.clone()
+                item.value.clone()
             }
             (Found::Item, _) => Val::Missing,
         }
     }
 }
 
-impl<'a> Place<'_, 'a> {
+impl<'t: 'a, 'a> Place<'_, 't, 'a> {
     fn watch(self) -> &'a Watch<'a> {
         self.record.watch
     }
@@ -344,9 +486,15 @@ impl<'a> Place<'_, 'a> {
         right: &'a Operand<O::Picker>,
         test: impl Fn(&Val<'a>, &Val<'a>) -> bool,
     ) -> bool {
-        // The right side can hold further tests. The left one is only read after
-        // it, because reading can copy a text as large as the record.
-        let (left, right) = (self.operand::<O>(left), self.operand::<O>(right));
+        // A side can hold further tests. The other one is only worked out after it, because
+        // that can copy a text as large as the record.
+        let (left, right) = if left.holds_a_test() {
+            let left = self.operand::<O>(left);
+            (left, self.operand::<O>(right))
+        } else {
+            let right = self.operand::<O>(right);
+            (self.operand::<O>(left), right)
+        };
         let read = |values: Values<'a>| values.map(self.watch(), read::<O>);
         let (left, right) = (read(left), read(right));
         left.some_pair::<O>(&right, self.watch(), test)
@@ -376,7 +524,7 @@ impl<'a> Place<'_, 'a> {
     fn finds<O: Outside>(self, needle: &memchr::memmem::Finder<'_>) -> bool {
         match self.start.item {
             None => self.record.contains(needle),
-            Some(item) => item_text::<O>(item, self.watch())
+            Some(item) => item_text::<O>(item.value, self.watch())
                 .is_some_and(|text| needle.find(text.as_bytes()).is_some()),
         }
     }
@@ -386,7 +534,7 @@ impl<'a> Place<'_, 'a> {
             None => {
                 self.record.is_worked_on() && search.is_match(self.record.readable(), self.watch())
             }
-            Some(item) => item_text::<O>(item, self.watch())
+            Some(item) => item_text::<O>(item.value, self.watch())
                 .is_some_and(|text| search.is_match(&text, self.watch())),
         }
     }
@@ -404,6 +552,18 @@ impl<'a> Place<'_, 'a> {
             Operand::Path { start, rest } => {
                 return walk::<O>(self.start.value(*start), rest, self.watch());
             }
+            Operand::Item(field) => self.item_field(*field),
+            Operand::OfRecord { start, rest } => {
+                return walk::<O>(self.record.start.value(*start), rest, self.watch());
+            }
+            Operand::OfName { start, rest } => {
+                let value = self.record.names.get(*start);
+                let value = value.cloned().unwrap_or(Val::Missing);
+                return walk::<O>(value, rest, self.watch());
+            }
+            Operand::Inside(value, steps) => {
+                return self.operand::<O>(value).walk::<O>(steps, self.watch());
+            }
             Operand::Call(function, value) => return self.call::<O>(*function, value),
             Operand::Items(items) => self.items::<O>(items),
             Operand::Calculation(first, others) => return self.calculate::<O>(first, others),
@@ -414,6 +574,22 @@ impl<'a> Place<'_, 'a> {
             }
             Operand::Logic(logic) => Val::Boolean(self.logic::<O>(logic).is_true()),
         })
+    }
+
+    fn item_field(self, field: ItemField) -> Val<'a> {
+        let Some(item) = self.start.item else {
+            return Val::Missing;
+        };
+        match field {
+            ItemField::Index => {
+                let count = |index| Val::Number(Number::count(index));
+                item.index.map_or(Val::Missing, count)
+            }
+            ItemField::Name => {
+                let text = |name: &str| Val::Text(Cow::Owned(name.to_owned()));
+                item.name.map_or(Val::Missing, text)
+            }
+        }
     }
 
     /// The operands are read before anything is calculated, so that less is on
@@ -439,6 +615,12 @@ impl<'a> Place<'_, 'a> {
 
     fn call<O: Outside>(self, function: Function, value: &'a Operand<O::Picker>) -> Values<'a> {
         let (values, watch) = (self.operand::<O>(value), self.watch());
+        let values = match values {
+            Values::One(text) if function == Function::Json => {
+                return Values::One(self.record.parsed::<O>(text));
+            }
+            values => values,
+        };
         let is_present = |value: &Val<'a>| !matches!(value, Val::Missing | Val::NoNumber);
         let is_there = |value: &Val<'a>| !matches!(value, Val::Missing);
         // "No number" goes through every function.
@@ -458,63 +640,108 @@ impl<'a> Place<'_, 'a> {
             },
             Function::Lower => |value, watch| change_text::<O>(value, watch, str::to_lowercase),
             Function::Upper => |value, watch| change_text::<O>(value, watch, str::to_uppercase),
-            Function::Any | Function::All | Function::Count => |_, _| Val::Missing,
+            Function::Number => |value, watch| to_number::<O>(value, watch),
+            Function::Text => |value, watch| to_text::<O>(value, watch),
+            Function::Json => |value, watch| value.parsed::<O>(watch),
+            Function::Any | Function::All | Function::Count | Function::Sum => |_, _| Val::Missing,
         };
         values.map(watch, change)
     }
 
-    /// `any`, `all` and `count`.
+    /// `any`, `all`, `count` and `sum`.
     fn items<O: Outside>(self, items: &'a Items<O::Picker>) -> Val<'a> {
-        match self.operand::<O>(&items.array) {
+        let values = self.operand::<O>(&items.array);
+        let single = match &values {
+            Values::One(value) => value,
             // The values of `path[*]` are the items of the array.
-            Values::One(Val::Json(ValueKind::Array, json))
-            | Values::Items {
-                array: Val::Json(ValueKind::Array, json),
-                rest: [],
-            } => self.test_array::<O>(items, json),
-            Values::One(Val::NoNumber) => Val::NoNumber,
-            Values::One(_) if items.function == Function::Count => Val::Missing,
-            Values::One(_) => Val::Boolean(false),
-            fan => self.test_fan::<O>(items, &fan),
+            Values::Items { array, rest: [] } => array,
+            fan => return self.go_over_fan::<O>(items, fan),
+        };
+        match single {
+            Val::Json(ValueKind::Array, json) => self.go_over_array::<O>(items, json),
+            Val::Json(ValueKind::Object, json) => self.go_over_object::<O>(items, json),
+            // Its text is there until the end of this function, and no result holds it.
+            Val::Made(ValueKind::Array, made) => self.go_over_array::<O>(items, made.bytes()),
+            Val::Made(ValueKind::Object, made) => self.go_over_object::<O>(items, made.bytes()),
+            Val::NoNumber => Val::NoNumber,
+            _ => match items.function {
+                Function::Count | Function::Sum => Val::Missing,
+                _ => Val::Boolean(false),
+            },
         }
     }
 
     /// Tests the items of an array while it is read, which happens once.
-    fn test_array<O: Outside>(self, items: &'a Items<O::Picker>, array: &'a [u8]) -> Val<'a> {
+    fn go_over_array<O: Outside>(
+        self,
+        items: &'a Items<O::Picker>,
+        array: &'a [u8],
+    ) -> Val<'static> {
         let mut found = Vec::new();
         let mut values = O::items(&items.scope.picker, array, self.watch());
         let mut tally = Tally::new(items.function);
         // Each item, and the places for its fields.
         let work = 1 + items.scope.paths.len();
-        while let Some(item) = values.next(&mut found) {
-            let item = picked(array, Some(item));
-            let passes = self.item::<O>(items, &item, Found::In(array, &found));
-            if tally.is_decided_by(passes) || !self.watch().go_on(work) {
+        let mut index = 0;
+        while let Some(value) = values.next(&mut found) {
+            let value = picked(array, Some(value));
+            let item = Item {
+                value: &value,
+                index: Some(index),
+                name: None,
+            };
+            self.item::<O>(items, item, Found::In(array, &found), &mut tally);
+            if tally.is_decided() || !self.watch().go_on(work) {
+                break;
+            }
+            index += 1;
+        }
+        tally.result()
+    }
+
+    /// The same with the values of an object.
+    fn go_over_object<O: Outside>(
+        self,
+        items: &'a Items<O::Picker>,
+        object: &'a [u8],
+    ) -> Val<'static> {
+        let mut found = Vec::new();
+        let mut tally = Tally::new(items.function);
+        let work = 1 + items.scope.paths.len();
+        for ((name, value), index) in members::<O>(object, self.watch()).zip(0..) {
+            let value = picked(object, Some(value));
+            let item = Item {
+                value: &value,
+                index: Some(index),
+                name: Some(&name),
+            };
+            let places = pick_in::<O>(&items.scope, &value, &mut found, self.watch());
+            self.item::<O>(items, item, places, &mut tally);
+            if tally.is_decided() || !self.watch().go_on(work) {
                 break;
             }
         }
         tally.result()
     }
 
-    /// Tests the values of any other fan.
-    fn test_fan<O: Outside>(self, items: &'a Items<O::Picker>, fan: &Values<'a>) -> Val<'a> {
-        let paths = &items.scope.paths;
-        let is_deep = paths.iter().any(|path| !path.is_empty());
+    /// The same with the values of any other fan.
+    fn go_over_fan<O: Outside>(
+        self,
+        items: &'a Items<O::Picker>,
+        fan: &Values<'a>,
+    ) -> Val<'static> {
         let mut found = Vec::new();
         let mut tally = Tally::new(items.function);
-        let work = 1 + paths.len();
-        for item in fan.iter::<O>(self.watch()) {
-            let places = match item {
-                Val::Json(ValueKind::Array | ValueKind::Object, json) if is_deep => {
-                    found.clear();
-                    found.resize(paths.len(), None);
-                    O::pick(&items.scope.picker, json, &mut found, self.watch());
-                    Found::In(json, &found)
-                }
-                _ => Found::Item,
+        let work = 1 + items.scope.paths.len();
+        for (value, index) in fan.iter::<O>(self.watch()).zip(0..) {
+            let item = Item {
+                value: &value,
+                index: Some(index),
+                name: None,
             };
-            let passes = self.item::<O>(items, &item, places);
-            if tally.is_decided_by(passes) || !self.watch().go_on(work) {
+            let places = pick_in::<O>(&items.scope, &value, &mut found, self.watch());
+            self.item::<O>(items, item, places, &mut tally);
+            if tally.is_decided() || !self.watch().go_on(work) {
                 break;
             }
         }
@@ -524,9 +751,10 @@ impl<'a> Place<'_, 'a> {
     fn item<O: Outside>(
         self,
         items: &'a Items<O::Picker>,
-        item: &Val<'a>,
+        item: Item<'_, 'a>,
         found: Found<'_, 'a>,
-    ) -> bool {
+        tally: &mut Tally,
+    ) {
         let start = Start {
             paths: &items.scope.paths,
             found,
@@ -536,15 +764,28 @@ impl<'a> Place<'_, 'a> {
             record: self.record,
             start: &start,
         };
-        place.logic::<O>(&items.condition).is_true()
+        match &items.each {
+            Each::Test(logic) => tally.count(place.logic::<O>(logic).is_true()),
+            Each::Add(value) => place.add::<O>(value, tally),
+        }
+    }
+
+    fn add<O: Outside>(self, value: &'a Operand<O::Picker>, tally: &mut Tally) {
+        // One that is no number decides, and the values behind it are not needed.
+        self.read::<O>(value).some::<O>(self.watch(), |value| {
+            tally.add(as_number(value));
+            tally.is_decided()
+        });
     }
 }
 
-/// What is known of `any`, `all` or `count` so far.
+/// What is known of the result of `any`, `all`, `count` or `sum` so far.
 struct Tally {
     function: Function,
     passed: u64,
     failed: bool,
+    /// `None` when one of the values was no number, or their sum is none.
+    sum: Option<Number>,
 }
 
 impl Tally {
@@ -553,25 +794,36 @@ impl Tally {
             function,
             passed: 0,
             failed: false,
+            sum: Some(Number::count(0)),
         }
     }
 
-    /// Adds the result of an item, and says whether the other items matter no
-    /// more.
-    fn is_decided_by(&mut self, passes: bool) -> bool {
+    /// Adds the result of an item.
+    fn count(&mut self, passes: bool) {
         self.passed += u64::from(passes);
         self.failed |= !passes;
+    }
+
+    fn add(&mut self, number: Option<Number>) {
+        let add = |sum: Number| sum.calculate(Arithmetic::Add, number?);
+        self.sum = self.sum.and_then(add);
+    }
+
+    /// Whether the other items matter no more.
+    fn is_decided(&self) -> bool {
         match self.function {
-            Function::Any => passes,
-            Function::All => !passes,
+            Function::Any => self.passed > 0,
+            Function::All => self.failed,
+            Function::Sum => self.sum.is_none(),
             _ => false,
         }
     }
 
-    fn result<'a>(&self) -> Val<'a> {
+    fn result(&self) -> Val<'static> {
         match self.function {
             Function::Any => Val::Boolean(self.passed > 0),
             Function::All => Val::Boolean(!self.failed),
+            Function::Sum => calculated(self.sum),
             _ => Val::Number(Number::count(self.passed)),
         }
     }
@@ -650,8 +902,8 @@ pub(super) fn is_kind<O: Outside>(value: &Val<'_>, kind: Kind, watch: &Watch<'_>
         }
         Kind::Format(format) => text(&|text| O::has_format(format, text)),
         Kind::Json => text(&|text| O::is_json(text.as_bytes(), watch)),
-        Kind::Empty => match value {
-            Val::Json(ValueKind::Array | ValueKind::Object, json) => {
+        Kind::Empty => match value.json() {
+            Some((ValueKind::Array | ValueKind::Object, json)) => {
                 O::children(json, watch).next().is_none()
             }
             _ => text(&str::is_empty),
@@ -672,17 +924,64 @@ fn change_text<'a, O: Outside>(
     }
 }
 
+/// `number`: as `Number` of a query (Queries reference, section 9).
+fn to_number<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
+    if value.kind() == Some(ValueKind::Number) {
+        // As it is written, for `text` around it.
+        return value;
+    }
+    match value.read::<O>(watch) {
+        Val::Boolean(value) => Val::Number(Number::count(value.into())),
+        Val::Text(text) if watch.scans(text.as_bytes()) => {
+            let text = text.trim_matches(is_space);
+            if !O::has_format(Format::Numeric, text) {
+                return Val::Missing;
+            }
+            // JSON has no such sign.
+            let number = Number::written(text.strip_prefix('+').unwrap_or(text));
+            if number.as_double().is_finite() {
+                Val::Number(number)
+            } else {
+                Val::Missing
+            }
+        }
+        Val::NoNumber => Val::NoNumber,
+        _ => Val::Missing,
+    }
+}
+
+/// `text`: as `String` of a query. The value is as it is written, not read.
+fn to_text<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
+    let text = match &value {
+        Val::Text(_) | Val::NoNumber => return value,
+        Val::Json(ValueKind::String, _) | Val::Made(ValueKind::String, _) => {
+            return value.read::<O>(watch);
+        }
+        Val::Missing | Val::Moment(_) => return Val::Missing,
+        // One in the condition that is too large for a double. A calculation has none.
+        Val::Number(number) if !number.as_double().is_finite() => return Val::Missing,
+        Val::Number(number) => number.to_json(),
+        Val::Boolean(value) => value.to_string(),
+        Val::Null => ValueKind::Null.name().to_owned(),
+        Val::Json(_, json) if watch.scans(json) => compact(json),
+        Val::Made(_, made) if watch.scans(made.bytes()) => compact(made.bytes()),
+        Val::Json(..) | Val::Made(..) => return Val::Missing,
+    };
+    Val::Text(Cow::Owned(text))
+}
+
 fn length<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
-    let length = match value.read::<O>(watch) {
-        Val::Text(text) if watch.scans(text.as_bytes()) => text.chars().count(),
-        Val::Json(ValueKind::Array, json) => O::children(json, watch).count(),
-        Val::Json(_, json) => {
+    let value = value.read::<O>(watch);
+    let length = match (&value, value.json()) {
+        (Val::Text(text), _) if watch.scans(text.as_bytes()) => text.chars().count(),
+        (_, Some((ValueKind::Array, json))) => O::children(json, watch).count(),
+        (_, Some((_, json))) => {
             let names = O::children(json, watch).filter_map(|child| child.key);
             // A name that occurs twice counts once.
             let names: HashSet<_> = names.map(|key| O::decode(&json[key.range()])).collect();
             names.len()
         }
-        Val::NoNumber => return Val::NoNumber,
+        (Val::NoNumber, _) => return Val::NoNumber,
         _ => return Val::Missing,
     };
     Val::Number(Number::count(length as u64))
@@ -694,8 +993,7 @@ fn item_text<'t, O: Outside>(item: &'t Val<'_>, watch: &Watch<'_>) -> Option<Cow
     // Once to read the text, and once for what is done with it.
     let bytes = match item {
         Val::Text(text) => text.as_bytes(),
-        Val::Json(_, json) => json,
-        _ => &[],
+        _ => item.json().map_or(&[][..], |(_, json)| json),
     };
     if !(watch.scans(bytes) && watch.scans(bytes)) {
         return None;
@@ -703,8 +1001,8 @@ fn item_text<'t, O: Outside>(item: &'t Val<'_>, watch: &Watch<'_>) -> Option<Cow
     Some(match item {
         Val::Missing | Val::NoNumber | Val::Moment(_) => return None,
         Val::Text(text) => Cow::Borrowed(text),
-        Val::Json(ValueKind::String, json) => O::decode(json),
-        Val::Json(_, json) => Cow::Owned(compact(json)),
+        Val::Json(ValueKind::String, _) | Val::Made(ValueKind::String, _) => O::decode(bytes),
+        Val::Json(..) | Val::Made(..) => Cow::Owned(compact(bytes)),
         Val::Number(number) => Cow::Owned(number.to_json()),
         Val::Boolean(true) => Cow::Borrowed("true"),
         Val::Boolean(false) => Cow::Borrowed("false"),
@@ -758,6 +1056,78 @@ mod tests {
             let found = result(condition, record);
             assert_eq!(found, Truth::from(*expected), "{condition} on {record}");
         }
+    }
+
+    /// Only the text of the record stays where it is as long as the record is tested.
+    #[test]
+    fn a_made_text_is_not_found_by_its_place() {
+        fn kept<'a>(value: Val<'_>) -> Val<'a> {
+            match value {
+                Val::Made(kind, made) => Val::Made(kind, made),
+                other => panic!("{other:?} has no text of its own"),
+            }
+        }
+        let cancel = Cancel::new();
+        let (watch, held) = (Watch::new(&cancel), Held::default());
+        let whole = br#"["\n1", "\n1"]"#;
+        let record = Record {
+            subject: subject(whole),
+            text: Some(whole),
+            bytes: whole.len() as u64,
+            valid: true,
+            held: &held,
+            start: Start {
+                paths: &[],
+                found: Found::Item,
+                item: None,
+            },
+            names: &[],
+            watch: &watch,
+        };
+        fn text(json: &[u8]) -> Val<'_> {
+            Val::Json(ValueKind::String, json)
+        }
+        let count = || held.made.get().map_or(0, |made| made.borrow().len());
+
+        let first = kept(record.parsed::<Core>(text(&whole[1..6])));
+        let again = kept(record.parsed::<Core>(text(&whole[1..6])));
+        assert_eq!(count(), 1, "the same one");
+        let other = kept(record.parsed::<Core>(text(&whole[8..13])));
+        assert_eq!(count(), 2, "one at another place");
+        drop((first, again, other));
+
+        let mut elsewhere = br#""\n1""#.to_vec();
+        let first = kept(record.parsed::<Core>(text(&elsewhere)));
+        elsewhere[3] = b'2';
+        let second = kept(record.parsed::<Core>(text(&elsewhere)));
+        let json = |value: &Val<'_>| value.json().expect("it has JSON").1.to_vec();
+        assert_eq!((json(&first), json(&second)), (b"1".into(), b"2".into()));
+        assert_eq!(count(), 0, "what nobody has is forgotten");
+    }
+
+    #[test]
+    fn a_text_as_a_number() {
+        check(
+            r#"{"s":["12.50"," +3\n",".5","-0","1e400","0x1","1 2",""],"n":1e400,"w":10e-1}"#,
+            &[
+                ("count(s, exists(number)) == 0", true),
+                ("count(s, number(.) is number) == 4", true),
+                ("sum(s[*], number(.)) != 0", false),
+                ("number(s[0]) + number(s[1]) + number(s[2]) == 16", true),
+                // Too large as a text, but not as a number.
+                ("type(number(s[4])) == \"missing\"", true),
+                ("number(n) == n and number(n) is integer", true),
+                (
+                    "type(text(1e400)) == \"missing\" and text(n) == \"1e400\"",
+                    true,
+                ),
+                // As it is written, also through both.
+                (
+                    "text(number(w)) == \"10e-1\" and text(number(s[0])) == \"12.5\"",
+                    true,
+                ),
+            ],
+        );
     }
 
     #[test]
@@ -1287,7 +1657,7 @@ mod tests {
     fn the_cases_of_the_reference() {
         let cases = include_str!("../../tests/conditions/cases.json");
         let cases: Vec<serde_json::Value> = serde_json::from_str(cases).expect("it is JSON");
-        assert_eq!(cases.len(), 319);
+        assert_eq!(cases.len(), 506);
         for case in cases {
             let text = |name: &str| case[name].as_str().expect("a text");
             let (condition, record) = (text("condition"), text("record"));
@@ -1428,6 +1798,11 @@ mod tests {
             ("len($raw) == 1", 2),
             ("a is email", 2),
             ("a is empty", 1),
+            ("number(a) == 1", 2),
+            ("text(a) == \"q\"", 1),
+            ("text(c) == \"q\"", 1),
+            ("json(a) == 1", 2),
+            ("sum(c, .) == 1", 2),
             ("any(c, \"q\")", 2),
             ("any(c, /q/)", 2),
             ("c contains \"q\"", 2),
