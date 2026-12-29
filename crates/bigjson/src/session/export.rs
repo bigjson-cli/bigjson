@@ -18,7 +18,7 @@ use super::tab::Holder;
 use crate::browse::shown_path;
 use crate::export::{Plan, Settings, Taken, beside_index};
 use crate::failure::Failure;
-use crate::files::{File, Files, View, Waiter};
+use crate::files::{File, View, Waiter};
 use crate::prefs::check_query_length;
 use crate::protocol::{ErrorCode, Export, ExportAnswer, ExportFormat, ExportTarget, MissingValue};
 use crate::server::App;
@@ -53,10 +53,9 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
         view
     };
     // From here on nothing depends on the view: the user may close it.
-    let taken = taken_of(&app.files, &view)?;
     let name = download_name(&view, format);
     let (file, track) = (Arc::clone(&view.file), Arc::clone(&view.track));
-    drop(view);
+    let taken = taken_of(app, view).await?;
     // After the pass was opened, as for a view: an index that fails ends it.
     app.files.start_track(&track);
 
@@ -112,13 +111,21 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
     Ok(())
 }
 
-/// The records of a view, for somebody who goes on without it.
-pub(super) fn taken_of(files: &Files, view: &View) -> Result<Taken, Failure> {
-    let track = Arc::clone(&view.track);
-    match &view.filter {
-        Some(filter) => Taken::matching(files, track, filter),
-        None => Ok(Taken::every(track)),
-    }
+/// The records of a view as they look now, for somebody who goes on without it.
+pub(super) async fn taken_of(app: &App, view: Arc<View>) -> Result<Taken, Failure> {
+    let files = app.files.clone();
+    let take = move || {
+        let track = Arc::clone(&view.track);
+        match &view.filter {
+            Some(filter) => Taken::matching(&files, track, filter),
+            None => {
+                let moment = files.moment(&view.file, &track);
+                Ok(Taken::every(&files, track, moment))
+            }
+        }
+    };
+    // It can wait for another request that takes the filter to a new state.
+    app.work.run(&app.work.records, take).await?
 }
 
 /// What is to be made of the records, and the place of its query.
@@ -252,7 +259,7 @@ impl Job {
             None => {
                 let path = app.downloads.place()?;
                 let counted = write(&path, false).map_err(|error| match error {
-                    Error::Changed => taken.failure_of(error),
+                    Error::Changed | Error::TooLarge { .. } => taken.failure_of(error),
                     error => Failure::of_download(error),
                 })?;
                 if let Some(gate) = &app.hooks.offer_gate {

@@ -106,6 +106,9 @@ export const stoppedUnsaid: Text = /* @__PURE__ */ made(`Stopped.`);
 /** error: {option}: This query is too long */
 export const tooLongQuery = (option: string): Text => made(`${option}: This query is too long`);
 
+/** error: A record has changes at more than {limit:number} places, so it cannot be exported. Save the changes, then export. */
+export const tooManyChanges = (limit: number): Text => made(`A record has changes at more than ${formatCount(limit)} places, so it cannot be exported. Save the changes, then export.`);
+
 /** error: {max:plain} downloads are waiting already. Try again in a minute. */
 export const tooManyDownloads = (max: number): Text => made(`${max} downloads are waiting already. Try again in a minute.`);
 

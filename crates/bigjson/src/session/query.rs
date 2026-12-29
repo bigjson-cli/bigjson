@@ -10,15 +10,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, End, Found, Place, Query, Record};
+use bigjson_core::container::{Container, Direction, End, Place, Record};
 use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::FileKind;
 use bigjson_core::limits::{PREVIEW_OUTPUTS_MAX, PREVIEW_RECORDS_MAX, PREVIEW_TEXT_MAX_BYTES};
-use bigjson_core::pass::{Candidate, Search};
+use bigjson_core::overlay::{Laid, Mark};
+use bigjson_core::pass::Candidate;
 use bigjson_core::query::{self, Analysis};
 use bigjson_core::record::RecordNumber;
-use bigjson_core::save::{AsIs, First, Made, Maker, Matching, Preview, first_outputs};
+use bigjson_core::rows::{FoundRows, Row, RowOf, RowPlace, RowQuery, RowSearch, RowsInOrder};
+use bigjson_core::save::{
+    AsIs, First, Made, Maker, Matching, Preview, first_of_rows, first_outputs,
+};
 use bigjson_core::source::ReadAt;
 use bigjson_core::span::Span;
 use bigjson_core::table::{Form, Format, Frame, Missing};
@@ -29,7 +33,7 @@ use super::analyze::{completions, tokens, track, until_replaced};
 use super::export::taken_of;
 use super::requests::Context;
 use super::tab::{Call, Holder, Kind as Doing, Tab};
-use super::windows::is_ahead;
+use super::windows::rows_or_ahead;
 use crate::export::{Plan, Settings, Taken, moved};
 use crate::failure::Failure;
 use crate::files::{Files, lock};
@@ -202,9 +206,13 @@ async fn previewed(
     }
     let (plan, turn, place) = ready?;
 
-    let (file, taken) = (Arc::clone(&view.file), taken_of(files, &view)?);
+    let file = Arc::clone(&view.file);
     // The view may end. Then this request does too.
-    drop(view);
+    let taken = tokio::select! {
+        biased;
+        taken = taken_of(app, view) => taken?,
+        () = time.is_over() => return Ok(nothing_yet()),
+    };
     files.start_track(taken.track());
     let is_gone = Gone::default();
     let kept = Arc::new(Kept::default());
@@ -305,16 +313,9 @@ impl Look {
                 (Arc::new(AsIs(kind)), form.frame())
             }
         };
-        let source = taken.search().map_or_else(
-            || Source::Every {
-                from: Place::Offset(taken.track().extent().span.start),
-                inclusive: true,
-            },
-            Source::Matching,
-        );
         let beginning = Beginning {
             files: files.clone(),
-            source,
+            source: Source::NotYet,
             taken,
             found: VecDeque::new(),
             is_last: false,
@@ -343,12 +344,14 @@ impl Look {
             kept,
         } = self;
         let track = Arc::clone(beginning.taken.track());
+        let laid = Arc::clone(beginning.taken.laid());
         let maker = Keeping {
             maker: &*maker,
             kept: &kept,
             begun: beginning.files.hooks().previewed.clone(),
         };
-        let made = first_outputs(&*track, &mut beginning, &maker, &frame, MOST, &is_gone);
+        let rows = &mut beginning;
+        let made = first_of_rows(&*track, &*laid, rows, &maker, &frame, MOST, &is_gone);
         let counted = made.and_then(|preview| {
             // It wanted no more when there is no other reason.
             let end = beginning.end.unwrap_or(PreviewEnd::Limit);
@@ -511,8 +514,13 @@ impl Maker for Keeping<'_> {
 
 /// Where the records of a preview come from.
 enum Source {
-    Every { from: Place, inclusive: bool },
-    Matching(Search),
+    /// Nobody has asked for one.
+    NotYet,
+    Every {
+        from: RowPlace,
+        inclusive: bool,
+    },
+    Matching(Box<RowSearch>),
 }
 
 /// The first records of a view, one after the other.
@@ -521,13 +529,13 @@ struct Beginning {
     /// Dropped after what is asked of its pass.
     source: Source,
     taken: Taken,
-    found: VecDeque<Record>,
+    found: VecDeque<Row>,
     /// Nothing follows behind `found`.
     is_last: bool,
     needs_number: bool,
     /// How many it has handed out.
     given: u64,
-    /// Where the last one of them starts.
+    /// Where the last one of them starts that is in the file.
     last: u64,
     /// Why it has no more.
     end: Option<PreviewEnd>,
@@ -535,27 +543,29 @@ struct Beginning {
     failure: Option<Failure>,
 }
 
-impl Matching for Beginning {
-    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Record>>, Error> {
+impl RowsInOrder for Beginning {
+    fn next(&mut self, cancel: &Cancel) -> Result<Option<Vec<Row>>, Error> {
         loop {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
-            if let Some(&record) = self.found.front() {
+            if let Some(row) = self.found.front() {
                 // It is only asked whether there is one more.
                 if self.given >= PREVIEW_RECORDS_MAX {
                     self.end = Some(PreviewEnd::Limit);
                     return Ok(None);
                 }
-                if let Some(record) = self.finished(record, cancel)? {
+                if let Some(row) = self.finished(row, cancel)? {
                     self.found.pop_front();
                     self.given += 1;
-                    self.last = record.start;
+                    if let RowOf::File(record) = &row.of {
+                        self.last = record.start;
+                    }
                     if let Some(gate) = &self.files.hooks().preview_gate {
                         // As a drive that hangs: nothing stops that.
                         gate.wait(&Cancel::new());
                     }
-                    return Ok(Some(vec![record]));
+                    return Ok(Some(vec![row]));
                 }
             } else if self.is_last {
                 self.end = Some(PreviewEnd::All);
@@ -575,64 +585,79 @@ impl Matching for Beginning {
 impl Beginning {
     /// Looks for the next records. Returns whether anything is new.
     fn look(&mut self, cancel: &Cancel) -> Result<bool, Error> {
+        if let Source::NotYet = self.source {
+            // Here, and not before: it can test the new records, which takes this thread.
+            self.source = match self.taken.search()? {
+                Some(search) => Source::Matching(Box::new(search)),
+                None => Source::Every {
+                    from: RowPlace::File(Place::Offset(self.taken.track().extent().span.start)),
+                    inclusive: true,
+                },
+            };
+        }
         let found = match &mut self.source {
+            Source::NotYet => None,
             Source::Matching(search) => Some(search.next(RECORDS_AT_ONCE, cancel)?),
             Source::Every { from, inclusive } => {
-                let query = Query {
-                    from: *from,
-                    direction: Direction::Forward,
-                    count: RECORDS_AT_ONCE,
-                    inclusive: *inclusive,
-                };
-                let found = known(&**self.taken.track(), &query, cancel)?;
-                if let Some(last) = found.as_ref().and_then(|found| found.records.last()) {
-                    (*from, *inclusive) = (Place::Record(last.start), false);
+                let of = (&**self.taken.track() as _, &**self.taken.laid());
+                let found = known(of, (*from, *inclusive), RECORDS_AT_ONCE, cancel)?;
+                if let Some(last) = found.as_ref().and_then(|found| found.rows.last()) {
+                    (*from, *inclusive) = (place_of(last), false);
                 }
                 found
             }
         };
-        let Some(Found { records, end }) = found else {
+        let Some(FoundRows { rows, end }) = found else {
             return Ok(false);
         };
         self.is_last = end == End::End;
-        self.found.extend(records);
-        Ok(self.is_last || !self.found.is_empty())
+        let is_new = !rows.is_empty();
+        // An export has nothing to do with the others.
+        let counts = |row: &Row| !row.is_kept && row.mark != Some(Mark::Deleted);
+        self.found.extend(rows.into_iter().filter(counts));
+        Ok(self.is_last || is_new)
     }
 
     /// The record with all that has to be known of it: its end, and its number if the
     /// query reads that. `None` when the index has to go on first.
-    fn finished(&self, record: Record, cancel: &Cancel) -> Result<Option<Record>, Error> {
-        let is_finished = |record: &Record| {
-            record.text_end.is_some() && (!self.needs_number || record.number.exact().is_some())
+    fn finished(&self, row: &Row, cancel: &Cancel) -> Result<Option<Row>, Error> {
+        let is_finished = |row: &Row| match &row.of {
+            RowOf::File(record) => {
+                record.text_end.is_some() && (!self.needs_number || record.number.exact().is_some())
+            }
+            RowOf::New(_) => true,
         };
-        if is_finished(&record) {
-            return Ok(Some(record));
+        if is_finished(row) {
+            return Ok(Some(row.clone()));
         }
-        let query = Query {
-            from: Place::Record(record.start),
-            direction: Direction::Forward,
-            count: 1,
-            inclusive: true,
-        };
-        let found = known(&**self.taken.track(), &query, cancel)?;
-        Ok(found.and_then(|found| found.records.into_iter().find(is_finished)))
+        let of = (&**self.taken.track() as _, &**self.taken.laid());
+        let found = known(of, (place_of(row), true), 1, cancel)?;
+        Ok(found.and_then(|found| found.rows.into_iter().find(is_finished)))
+    }
+}
+
+fn place_of(row: &Row) -> RowPlace {
+    match &row.of {
+        RowOf::File(record) => RowPlace::File(Place::Record(record.start)),
+        RowOf::New(new) => RowPlace::New(new.id),
     }
 }
 
 /// Asks for records from one on that was there. `None` when the index has to go on first: one
 /// from the cache was thrown away, and the new one has not come so far.
 fn known(
-    container: &dyn Container,
-    query: &Query,
+    (container, laid): (&dyn Container, &dyn Laid),
+    (from, inclusive): (RowPlace, bool),
+    count: usize,
     cancel: &Cancel,
-) -> Result<Option<Found>, Error> {
-    let before = container.progress();
-    match (container.records(query, cancel), query.from) {
-        (Err(error), Place::Record(offset)) if is_ahead(&error, offset, before, container) => {
-            Ok(None)
-        }
-        (found, _) => found.map(Some).map_err(moved),
-    }
+) -> Result<Option<FoundRows>, Error> {
+    let query = RowQuery {
+        from,
+        direction: Direction::Forward,
+        count,
+        inclusive,
+    };
+    rows_or_ahead(container, laid, &query, cancel).map_err(moved)
 }
 
 #[cfg(test)]
@@ -642,6 +667,7 @@ mod tests {
     use bigjson_core::doc::Containers;
     use bigjson_core::kind::ContainerKind;
     use bigjson_core::limits::{MESSAGE_MAX_BYTES, QUERY_MAX_BYTES};
+    use bigjson_core::overlay::Untouched;
     use bigjson_core::path::{FieldPath, FieldStep};
     use bigjson_core::profile::{Field, Profile, SeenType};
 
@@ -662,13 +688,8 @@ mod tests {
     #[test]
     fn a_record_that_is_gone_or_not_there_yet() {
         let ask = |container: &dyn Container| {
-            let query = Query {
-                from: Place::Record(2),
-                direction: Direction::Forward,
-                count: 1,
-                inclusive: true,
-            };
-            known(container, &query, &Cancel::new())
+            let from = RowPlace::File(Place::Record(2));
+            known((container, &Untouched), (from, true), 1, &Cancel::new())
         };
         let text = b"[ 1, 2]".to_vec();
         let source: Arc<dyn ReadAt> = Arc::new(text.clone());
@@ -676,7 +697,7 @@ mod tests {
         assert!(matches!(ask(&*document), Ok(None)));
         document.index(&Cancel::new()).expect("it is JSON");
         let found = ask(&*document).expect("it is there").expect("it is known");
-        assert_eq!(found.records.len(), 1);
+        assert_eq!(found.rows.len(), 1);
         let lines = Lines::new(Arc::new(text), 0, None);
         assert!(matches!(ask(&lines), Err(Error::Changed)));
     }

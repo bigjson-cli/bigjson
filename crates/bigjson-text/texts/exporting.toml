@@ -178,3 +178,9 @@ kind = "error"
 code = "bad_request"
 where = "the value that stands for one that is not there"
 text = "This value is too long"
+
+[too_many_changes]
+kind = "error"
+code = "too_large"
+where = "an export that meets a record with pending changes at more than so many places"
+text = "A record has changes at more than {limit:number} places, so it cannot be exported. Save the changes, then export."

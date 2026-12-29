@@ -110,6 +110,9 @@ pub static STOPPED_UNSAID: Text = Text::fixed("Stopped.");
 /// error: {option}: This query is too long
 pub fn too_long_query(option: impl Display) -> Text { Text::made(format!("{option}: This query is too long")) }
 
+/// error: A record has changes at more than {limit:number} places, so it cannot be exported. Save the changes, then export.
+pub fn too_many_changes(limit: u64) -> Text { let limit = format::number(limit); Text::made(format!("A record has changes at more than {limit} places, so it cannot be exported. Save the changes, then export.")) }
+
 /// error: {max:plain} downloads are waiting already. Try again in a minute.
 pub fn too_many_downloads(max: u64) -> Text { Text::made(format!("{max} downloads are waiting already. Try again in a minute.")) }
 

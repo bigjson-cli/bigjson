@@ -1164,3 +1164,58 @@ fn a_ready_preview_reads_no_large_record_again() {
     assert_eq!(facts(&answer), (20, 20, 0, 1, "limit"));
     assert_eq!(held.gate.read(), read);
 }
+
+/// With changes among the first records, in all formats, with a filter and without. The
+/// records marked deleted are not even counted as looked at.
+#[test]
+fn a_preview_is_the_beginning_of_an_export_with_changes() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
+    let some = tab.filter(&file, "n > 2");
+    tab.counted(&some);
+    let of = |kind: &str, id: &str| json!({ "kind": kind, "container": [], "id": id });
+    let mut changes = vec![
+        json!({ "kind": "set", "container": [], "id": "0", "path": ["n"], "text": "70" }),
+        json!({ "kind": "insert", "container": [], "after": null, "text": "{\"n\":100}" }),
+        json!({ "kind": "insert", "container": [], "after": "16", "text": "{\"n\": 101}" }),
+        json!({ "kind": "replace", "container": [], "id": "24", "text": "{\"n\":0}" }),
+        json!({ "kind": "rename", "container": [], "id": "32", "path": ["n"], "to": "m" }),
+    ];
+    changes.push(of("delete", "8"));
+    changes.push(of("delete", "40"));
+    for change in changes {
+        tab.ask(
+            "change.add",
+            json!({ "file": file["id"], "change": change }),
+        );
+    }
+    for (view, looked) in [(tab.view(&file), 9), (some, 7)] {
+        for (format, query) in [
+            ("jsonl", "$"),
+            ("json", "$"),
+            ("jsonl", "$.map(r => [$line, r])"),
+            ("csv", "$.map(r => ({n: r.n, m: r.m}))"),
+        ] {
+            let fields = on(&view, format, query);
+            let answer = preview(&mut tab, fields.clone());
+            assert_eq!(facts(&answer), (looked, looked, 0, 0, "all"), "{fields}");
+            let text = answer["text"].as_str().expect("a text");
+            let text = text.to_owned() + if format == "json" { "\n]\n" } else { "" };
+            assert_eq!(exported(&server, &mut tab, &fields), text, "{fields}");
+        }
+    }
+}
+
+/// The preview says what an export would leave out, as the records look now.
+#[test]
+fn a_preview_leaves_out_what_is_broken_now() {
+    let (_server, mut tab, file) = opened("a.jsonl", "1\n{\"n\":\n3\n", hooks());
+    let view = tab.view(&file);
+    let fields = json!({ "view": view["id"], "format": "json" });
+    let before = preview(&mut tab, fields.clone());
+    assert_eq!(facts(&before), (2, 3, 1, 0, "all"));
+    let mend = json!({ "kind": "replace", "container": [], "id": "2", "text": "2" });
+    tab.ask("change.add", json!({ "file": file["id"], "change": mend }));
+    let after = preview(&mut tab, fields);
+    assert_eq!(facts(&after), (3, 3, 0, 0, "all"));
+    assert_eq!(after["text"], "[\n1,\n2,\n3");
+}
