@@ -985,9 +985,9 @@ it('each entry does what it says', async () => {
   const page = await withMenu(numbered(50));
   const { session, choose, id, notices, rows, sent } = page;
   const editor = session.editors?.editor as RecordEditor;
-  const open = vi.spyOn(editor, 'open');
-  const insert = vi.spyOn(editor, 'insert');
-  const rename = vi.spyOn(editor, 'rename');
+  const open = vi.spyOn(editor, 'open').mockImplementation(() => {});
+  const insert = vi.spyOn(editor, 'insert').mockImplementation(() => {});
+  const rename = vi.spyOn(editor, 'rename').mockImplementation(() => {});
   const line = expect.objectContaining({ id: id(0), path: [] });
   await choose(0, editing.editRecord);
   expect(open.mock.calls).toEqual([[line]]);

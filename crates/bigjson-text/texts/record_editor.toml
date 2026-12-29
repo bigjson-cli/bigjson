@@ -1,0 +1,31 @@
+# The JSON editor in place of a record or as a new one, and the field for a new key.
+
+[record_as_json]
+kind = "reader"
+where = "the text area of the JSON editor"
+text = "Record as JSON"
+
+[valid_json]
+kind = "status"
+where = "below that text area"
+text = "Valid JSON"
+
+[apply]
+kind = "action"
+where = "button of the JSON editor"
+text = "Apply"
+
+[too_large_to_edit]
+kind = "error"
+where = "`Edit` on a record that is too large for the JSON editor"
+text = "This record has {bytes:bytes}, and the limit is {limit:bytes}. Edit single values."
+
+[rename_key]
+kind = "title"
+where = "the popover in which a key gets a new name"
+text = "Rename key"
+
+[new_key]
+kind = "reader"
+where = "the field of that popover"
+text = "New key"

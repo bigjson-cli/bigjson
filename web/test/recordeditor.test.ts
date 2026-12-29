@@ -1,0 +1,650 @@
+// @vitest-environment happy-dom
+// The JSON editor and Rename, on the real data view and the demo server. A second tab is a
+// connection of its own to the same server.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mountDataView } from '../src/dataview.ts';
+import type { SampleFile } from '../src/demo/data.ts';
+import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
+import { $ } from '../src/dom.ts';
+import type { Editing } from '../src/editing.ts';
+import type { FileTab, LineRef } from '../src/files.ts';
+import { keyOf } from '../src/folds.ts';
+import { buildLayout } from '../src/layout.ts';
+import { CHANGE_TEXT_MAX_BYTES as LIMIT } from '../src/limits.ts';
+import { mountPanels } from '../src/panels.ts';
+import type { Change, RecordId } from '../src/protocol/index.ts';
+import type { RecordEditor } from '../src/recordeditor.ts';
+import { Session } from '../src/session.ts';
+import * as editing from '../src/texts/editing.ts';
+import * as files from '../src/texts/files.ts';
+import * as recordEditor from '../src/texts/record_editor.ts';
+import { TestBackend, testClient, until } from './backend.ts';
+import { connect, settle } from './connect.ts';
+import { closePages } from './panels-page.ts';
+import { fileOf, giveSizes } from './view.ts';
+
+const open: Session[] = [];
+afterEach(() => {
+  closePages();
+  for (const { client } of open.splice(0)) client.close();
+});
+
+const FIRST = '{"level":"error","n":12,"user":{"id":7},"tags":["a",1]}';
+const TEXTS = [FIRST, ...Array.from({ length: 99 }, (_, n) => `{"n":${n},"level":"info"}`)];
+
+/** A document that is an object with these members. The records of `fileOf` are padded with spaces. */
+const documentOf = (members: Record<string, string>): SampleFile => ({
+  ...{ ...fileOf([]), name: 'a.json', kind: 'json' as const },
+  content: Object.entries(members).map(([key, value]) => ({ key, value })),
+});
+
+async function show(texts: readonly string[] | SampleFile = TEXTS, options: DemoOptions = {}) {
+  vi.unstubAllGlobals();
+  giveSizes();
+  document.body.replaceChildren();
+  const sample = 'content' in texts ? texts : fileOf(texts);
+  const backend = new TestBackend(
+    new DemoServer({
+      samples: [sample, { ...fileOf(['{"other":1}']), name: 'two.jsonl' }],
+      sessions: [],
+      ...options,
+    }),
+  );
+  buildLayout(document.body);
+  const session = new Session(testClient(backend));
+  open.push(session);
+  session.attach(mountDataView($('viewport'), session));
+  mountPanels(session);
+  const notices: (string | null)[] = [];
+  session.on('notice', () => notices.push(session.notice));
+  await session.start();
+  const viewport = $('viewport');
+  const rows = () => [...viewport.querySelectorAll<HTMLElement>('.flow .row')];
+  await until(() => rows().length > 0 || (Array.isArray(texts) && texts.length === 0), 'the rows');
+  await settle();
+  const box = () => viewport.querySelector<HTMLElement>('.flow .record-editor');
+  const area = () => {
+    const found = box()?.querySelector('textarea');
+    if (!found) throw new Error('no editor is open');
+    return found;
+  };
+  const button = (name: string, within: ParentNode = document.body) => {
+    const found = [...within.querySelectorAll('button')].find((one) => one.textContent === name);
+    if (!found) throw new Error(`no button ${name}`);
+    return found;
+  };
+  const press = async (name: string, within?: ParentNode) => {
+    button(name, within).click();
+    await settle();
+  };
+  const key = async (name: string, init: KeyboardEventInit = {}, target: Element = area()) => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    await settle();
+    return event;
+  };
+  const type = async (text: string) => {
+    area().value = text;
+    area().dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+  };
+  const file = session.active?.info.id ?? 0;
+  const id = (row: number) => session.view.lineAt(rows()[row] as Element)?.id ?? '';
+  const line = (row: number) => session.view.lineAt(rows()[row] as Element) as LineRef;
+  const other = connect(backend.server);
+  const page = {
+    ...{ backend, session, viewport, rows, box, area, button, press, key, type, notices, file, id, line },
+    editing: session.editors?.editing as Editing,
+    editor: session.editors?.editor as RecordEditor,
+    status: () => box()?.querySelector('[role=status]')?.textContent ?? '',
+    refusal: () => box()?.querySelector('[role=alert]:not([hidden])')?.textContent ?? null,
+    apply: () => button(recordEditor.apply, box() as HTMLElement),
+    changes: () => backend.requests('change.add').map(({ change }) => change),
+    textOf: (row: number) => rows()[row]?.querySelector('.code')?.textContent ?? '',
+    /** The text of a record as it looks now. */
+    async recordText(row: number): Promise<string> {
+      const answer = await other.ask('record.get', { file, container: [], record: page.id(row), full: true });
+      return 'text' in answer ? answer.text.trimEnd() : '';
+    },
+    async openOn(row: number): Promise<void> {
+      page.editing.editRecord(page.line(row));
+      await until(() => box() !== null, 'the editor');
+      await settle();
+    },
+    async fromOther(change: Change): Promise<void> {
+      await other.ask('change.add', { file, change });
+      await settle();
+    },
+    async step(op: 'change.discard' | 'change.undo'): Promise<void> {
+      await other.ask(op, { file });
+      await settle();
+    },
+    other,
+    current: () => viewport.querySelector('.flow .row.current .code')?.textContent ?? null,
+  };
+  return page;
+}
+
+describe('the editor opens on the record', () => {
+  it('shows the text of now, indented by two, with the focus in it', async () => {
+    const page = await show();
+    await page.openOn(0);
+    expect(page.area().value).toBe(
+      '{\n  "level": "error",\n  "n": 12,\n  "user": {\n    "id": 7\n  },\n  "tags": [\n    "a",\n    1\n  ]\n}',
+    );
+    expect(document.activeElement).toBe(page.area());
+    expect(page.area().getAttribute('aria-label')).toBe('Record as JSON');
+    expect([page.area().selectionStart, page.area().selectionEnd]).toEqual([0, 0]);
+    // The editor stands in place of the record.
+    expect(page.rows()[0]?.contains(page.box())).toBe(true);
+    expect(page.status()).toBe('Valid JSON');
+    expect(page.apply().disabled).toBe(false);
+  });
+
+  it('shows the changes that are pending', async () => {
+    const page = await show();
+    await page.fromOther({ kind: 'set', container: [], id: page.id(0), path: ['n'], text: '13' });
+    await page.openOn(0);
+    expect(page.area().value).toContain('"n": 13');
+  });
+
+  it('opens a broken record as it is', async () => {
+    const page = await show(fileOf(['{"a":1,,'], false));
+    await page.openOn(0);
+    expect(page.area().value.trimEnd()).toBe('{"a":1,,');
+    expect(page.apply().disabled).toBe(true);
+    expect(page.status()).toMatch(/^Not valid JSON: ./);
+  });
+
+  it('keeps empty lists and objects on one line', async () => {
+    const page = await show(['{"a":{},"b":[ ]}']);
+    await page.openOn(0);
+    expect(page.area().value).toBe('{\n  "a": {},\n  "b": []\n}');
+  });
+
+  it('is as high as its lines, from 5 to 22', async () => {
+    const page = await show(['{"a":1}', JSON.stringify(Array.from({ length: 100 }, () => 0))]);
+    await page.openOn(0);
+    expect(Number(page.area().rows)).toBe(5);
+    await page.press('Cancel');
+    await page.openOn(1);
+    expect(Number(page.area().rows)).toBe(22);
+  });
+});
+
+describe('apply is one change', () => {
+  it('by Ctrl Enter and by the button', async () => {
+    for (const how of ['key', 'meta', 'button'] as const) {
+      const page = await show();
+      await page.openOn(0);
+      const id = page.id(1) && page.backend.requests('record.get')[0]?.record;
+      await page.type('{\n  "n": 14\n}');
+      if (how === 'button') await page.press('Apply');
+      else await page.key('Enter', how === 'key' ? { ctrlKey: true } : { metaKey: true });
+      expect(page.changes()).toEqual([{ kind: 'replace', container: [], id, text: '{"n":14}' }]);
+      expect(page.box()).toBeNull();
+      expect(document.activeElement).toBe(page.viewport);
+      expect(page.textOf(0)).toContain('"n":14');
+      expect(page.current()).toContain('"n":14');
+    }
+  });
+
+  it('a change of the spacing alone records nothing', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type(`  ${page.area().value}  `);
+    await page.press('Apply');
+    expect(page.box()).toBeNull();
+    expect(page.session.active?.pending.count).toBe(0);
+  });
+
+  it('an unchanged draft sends nothing, also after another tab has changed the record', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.fromOther({
+      kind: 'set',
+      container: [],
+      id: page.backend.requests('record.get')[0]?.record as RecordId,
+      path: ['n'],
+      text: '99',
+    });
+    await page.press('Apply');
+    expect(page.changes()).toEqual([]);
+    expect(page.box()).toBeNull();
+    expect(page.textOf(0)).toContain('"n":99');
+  });
+
+  it('is off above the limit, with the size and the limit', async () => {
+    const page = await show();
+    await page.openOn(0);
+    const sized = (bytes: number) => JSON.stringify('a'.repeat(bytes - 2));
+    await page.type(sized(LIMIT));
+    expect(page.apply().disabled).toBe(false);
+    await page.type(sized(LIMIT + 1));
+    expect(page.apply().disabled).toBe(true);
+    expect(page.status()).toBe(files.tooLarge(LIMIT + 1, LIMIT));
+    await page.key('Enter', { ctrlKey: true });
+    expect(page.changes()).toEqual([]);
+    // Letters of more than one byte count with all of them.
+    await page.type(JSON.stringify('é'.repeat(LIMIT / 2)));
+    expect(page.apply().disabled).toBe(true);
+    // The indent does not count: what is sent has none.
+    await page.type(`{\n  "a": ${sized(LIMIT - 6)}\n}`);
+    expect(page.apply().disabled).toBe(false);
+  });
+});
+
+describe('the status says what is wrong', () => {
+  it('invalid, then valid', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type('{"a": }');
+    expect(page.status()).toMatch(/^Not valid JSON: /);
+    expect(page.apply().disabled).toBe(true);
+    await page.type('{"a": 1}');
+    expect(page.status()).toBe('Valid JSON');
+    expect(page.apply().disabled).toBe(false);
+  });
+
+  it('the first line of the message, 90 characters, without marks that turn the text', async () => {
+    const page = await show();
+    await page.openOn(0);
+    vi.spyOn(JSON, 'parse').mockImplementation(() => {
+      throw new SyntaxError(`\u202e${'x'.repeat(200)}`);
+    });
+    await page.type('{');
+    const message = page.status().slice('Not valid JSON: '.length);
+    expect(message.length).toBe(91); // 90 and `…`
+    expect(message.startsWith('\ufffd')).toBe(true);
+    vi.mocked(JSON.parse).mockImplementation(() => {
+      throw new SyntaxError('first line\nsecond line');
+    });
+    await page.type('{{');
+    expect(page.status()).toBe('Not valid JSON: first line');
+    vi.restoreAllMocks();
+  });
+});
+
+describe('Esc and Cancel drop it', () => {
+  it('nothing is sent, and the focus is on the line', async () => {
+    for (const how of ['Escape', 'Cancel']) {
+      const page = await show();
+      await page.openOn(1);
+      await page.type('{"changed":true}');
+      if (how === 'Cancel') await page.press('Cancel');
+      else await page.key('Escape');
+      expect(page.box()).toBeNull();
+      expect(page.changes()).toEqual([]);
+      expect(document.activeElement).toBe(page.viewport);
+      expect(page.current()).toContain('"n":0');
+    }
+  });
+
+  it('a key that is composing is left alone', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.key('Escape', { isComposing: true });
+    expect(page.box()).not.toBeNull();
+  });
+});
+
+describe('a refusal keeps the draft', () => {
+  it('when another tab has deleted the record', async () => {
+    const page = await show();
+    await page.openOn(0);
+    const id = page.backend.requests('record.get')[0]?.record as RecordId;
+    await page.type('{"mine":1}');
+    await page.fromOther({ kind: 'delete', container: [], id });
+    expect(page.area().value).toBe('{"mine":1}');
+    await page.press('Apply');
+    expect(page.area().value).toBe('{"mine":1}');
+    expect(page.refusal()).toBe(editing.isDeleted);
+    expect(page.area().readOnly).toBe(false);
+    expect(page.apply().disabled).toBe(false);
+    // The next letter takes the sentence away.
+    await page.type('{"mine":2}');
+    expect(page.refusal()).toBeNull();
+  });
+
+  it('when the server refuses it', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type('{"mine":1}');
+    page.backend.reply = (message) =>
+      message.op === 'change.add' ? { ev: 'error', code: 'change_refused', message: 'No room.' } : undefined;
+    await page.press('Apply');
+    expect(page.refusal()).toBe('No room.');
+    expect(page.area().value).toBe('{"mine":1}');
+    page.backend.reply = () => undefined;
+    await page.press('Apply');
+    expect(page.box()).toBeNull();
+    expect(page.textOf(0)).toContain('mine');
+  });
+
+  it('cannot be changed while it is on its way', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type('{"mine":1}');
+    page.backend.reply = (message) => (message.op === 'change.add' ? 'hold' : undefined);
+    await page.press('Apply');
+    expect(page.area().readOnly).toBe(true);
+    expect(page.apply().disabled).toBe(true);
+    await page.key('Enter', { ctrlKey: true });
+    await page.key('Escape');
+    await page.press('Cancel');
+    expect(page.box()).not.toBeNull();
+    page.backend.release();
+    await settle();
+    expect(page.changes()).toHaveLength(1);
+    expect(page.box()).toBeNull();
+  });
+});
+
+describe('hostile and unusual texts', () => {
+  const ODD =
+    '{"<img src=x onerror=alert(1)>":"‮⁦ \\u0000 \\n","big":9007199254740993,"one":1.0,"huge":1e400,"neg":-0,"lone":"\\ud800 \\udc00x","same":1,"same":2,"k":0}';
+
+  it('come back byte for byte when something else is changed', async () => {
+    const page = await show([ODD, '{}']);
+    await page.openOn(0);
+    const draft = page.area().value;
+    expect(draft).toContain('"big": 9007199254740993');
+    expect(draft).toContain('"one": 1.0');
+    expect(draft).toContain('"huge": 1e400');
+    expect(draft).toContain('"neg": -0');
+    expect(draft).toContain('‮⁦');
+    expect(page.box()?.querySelector('img')).toBeNull();
+    await page.type(draft.replace('"k": 0', '"k": 1'));
+    await page.press('Apply');
+    expect(await page.recordText(0)).toBe(ODD.replace('"k":0', '"k":1'));
+  });
+
+  it('a record of one line of 1 MiB opens', async () => {
+    const text = JSON.stringify('a'.repeat(LIMIT - 2));
+    const page = await show(documentOf({ a: text }));
+    await page.openOn(0);
+    expect(page.area().value).toBe(text);
+    expect(page.apply().disabled).toBe(false);
+  });
+
+  it('one byte more is refused before it is asked for', async () => {
+    const page = await show(documentOf({ a: JSON.stringify('a'.repeat(LIMIT - 1)) }));
+    page.editing.editRecord(page.line(0));
+    await settle();
+    expect(page.box()).toBeNull();
+    expect(page.backend.requests('record.get').filter((one) => one.full)).toEqual([]);
+    expect(page.notices).toContain(recordEditor.tooLargeToEdit(LIMIT + 1, LIMIT));
+    expect(recordEditor.tooLargeToEdit(LIMIT + 1, LIMIT)).toContain('Edit single values.');
+  });
+
+  it('a text that would grow too much by its indent stays as it is', async () => {
+    const deep = `${'['.repeat(3_000)}${']'.repeat(3_000)}`;
+    const page = await show([deep]);
+    await page.openOn(0);
+    expect(page.area().value).toBe(deep);
+  });
+});
+
+describe('the draft survives', () => {
+  const DRAFT = '{"mine": [1, 2]}';
+
+  async function draft() {
+    const page = await show();
+    await page.openOn(0);
+    await page.type(DRAFT);
+    page.area().setSelectionRange(3, 7);
+    return page;
+  }
+  type Page = Awaited<ReturnType<typeof draft>>;
+  const expectDraft = (page: Page) => {
+    expect(page.area().value).toBe(DRAFT);
+    expect([page.area().selectionStart, page.area().selectionEnd]).toEqual([3, 7]);
+  };
+  const wheel = async (page: Page, deltaY: number) => {
+    page.viewport.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
+    await settle();
+  };
+
+  it('scrolling away and back', async () => {
+    const page = await draft();
+    await wheel(page, 1_000);
+    expect(page.box()).toBeNull();
+    await wheel(page, -1_000);
+    expectDraft(page);
+    expect(document.activeElement).toBe(page.area());
+  });
+
+  it('another file and back', async () => {
+    const page = await draft();
+    const [first, second] = page.session.files;
+    page.session.activate(second as FileTab);
+    await until(() => page.textOf(0).includes('other'), 'the other file');
+    await settle();
+    expect(page.box()).toBeNull();
+    page.session.activate(first as FileTab);
+    await until(() => page.box() !== null, 'the editor again');
+    await settle();
+    expectDraft(page);
+  });
+
+  it('a change of another tab, of this record and of another one', async () => {
+    const page = await draft();
+    const record = page.backend.requests('record.get')[0]?.record as RecordId;
+    await page.fromOther({ kind: 'set', container: [], id: record, path: ['n'], text: '1' });
+    await page.fromOther({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '2' });
+    expectDraft(page);
+    await page.step('change.discard');
+    expectDraft(page);
+    await page.step('change.undo');
+    expectDraft(page);
+  });
+
+  it('a save of another tab, and applying then changes the same record', async () => {
+    const page = await draft();
+    await page.fromOther({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '500' });
+    await page.other.ask('save', { file: page.file });
+    await settle();
+    await until(() => page.box() !== null, 'the editor');
+    expect(page.area().value).toBe(DRAFT);
+    await page.press('Apply');
+    expect(page.textOf(0)).toBe(DRAFT.replace(/ /g, ''));
+    expect(page.textOf(1)).toContain('500');
+  });
+
+  it('a lost connection that comes back', async () => {
+    const page = await draft();
+    page.backend.lose();
+    await settle();
+    await until(() => page.session.client.state === 'open', 'the connection');
+    await settle();
+    await until(() => page.box() !== null, 'the editor');
+    expect(page.area().value).toBe(DRAFT);
+    await settle();
+    await page.press('Apply');
+    await until(() => page.textOf(0).includes('mine'), 'the change');
+  });
+
+  it('but a file that is read again takes it, with a word', async () => {
+    const page = await draft();
+    await page.other.ask('file.reload', { file: page.file, drop: 1_000_000 });
+    await settle();
+    await until(() => page.box() === null, 'no editor');
+    expect(page.notices).toContain(editing.draftLost);
+    expect(document.activeElement).not.toBeNull();
+  });
+
+  it('but not an insert that another tab takes back, which is told', async () => {
+    const page = await show();
+    await page.fromOther({ kind: 'insert', container: [], after: page.id(0), text: '{"x":1}' });
+    await page.openOn(1);
+    await page.type('{"x":2}');
+    await page.step('change.undo');
+    await until(() => page.box() === null, 'no editor');
+    expect(page.notices).toContain(editing.draftLost);
+    expect(document.activeElement).toBe(page.viewport);
+  });
+});
+
+describe('opening', () => {
+  it('a second editor takes the place of the first, with the text of its record', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type('{"mine":1}');
+    await page.openOn(2);
+    expect(page.area().value).toContain('"n": 1');
+    expect(page.viewport.querySelectorAll('textarea')).toHaveLength(1);
+  });
+
+  it('an answer that comes after the user went to another file opens nothing', async () => {
+    const page = await show();
+    const [, second] = page.session.files;
+    page.backend.reply = (message) => (message.op === 'record.get' && message.full ? 'hold' : undefined);
+    page.editing.editRecord(page.line(0));
+    await settle();
+    page.session.activate(second as FileTab);
+    await until(() => page.textOf(0).includes('other'), 'the other file');
+    page.backend.release();
+    await settle();
+    expect(page.box()).toBeNull();
+  });
+
+  it('only the newest of two is opened', async () => {
+    const page = await show();
+    page.backend.reply = (message) => (message.op === 'record.get' && message.full ? 'hold' : undefined);
+    page.editing.editRecord(page.line(0));
+    page.editing.editRecord(page.line(2));
+    await settle();
+    page.backend.release();
+    await settle();
+    expect(page.area().value).toContain('"n": 1');
+  });
+});
+
+describe('what happens meanwhile', () => {
+  const held = (page: Awaited<ReturnType<typeof show>>, op: string) => {
+    page.backend.reply = (message) => (message.op === op ? 'hold' : undefined);
+  };
+
+  it('of two records, the text of the one that was asked for last is shown', async () => {
+    const page = await show();
+    let first = 0;
+    // The answer to the first overtakes nothing: it comes after that to the second.
+    page.backend.keepsBack = (message) => {
+      first ||= page.backend.requests('record.get').find((one) => one.full)?.id ?? 0;
+      return !('ev' in message) && message.re === first;
+    };
+    page.editing.editRecord(page.line(0));
+    page.editing.editRecord(page.line(2));
+    await until(() => page.box() !== null, 'the editor');
+    page.backend.letIn();
+    await settle();
+    expect(page.area().value).toBe('{\n  "n": 1,\n  "level": "info"\n}');
+  });
+
+  it('an answer to an editor that another one has followed does not close that one', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type('{"mine":1}');
+    held(page, 'change.add');
+    await page.press('Apply');
+    page.backend.reply = () => undefined;
+    await page.openOn(1);
+    // The one before is still on its way.
+    expect(page.apply().disabled).toBe(true);
+    page.backend.release();
+    await settle();
+    expect(page.area().value).toContain('"n": 0');
+  });
+
+  it('typing after a save of another tab is kept', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.fromOther({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '500' });
+    await page.other.ask('save', { file: page.file });
+    await settle();
+    await until(() => page.box() !== null, 'the editor');
+    await page.type('{"after":1}');
+    const [first, second] = page.session.files;
+    page.session.activate(second as FileTab);
+    await until(() => page.textOf(0).includes('other'), 'the other file');
+    await page.openOn(0);
+    await page.press('Cancel');
+    page.session.activate(first as FileTab);
+    await settle();
+    // The second editor has taken the place of the first, see the report.
+    expect(page.box()).toBeNull();
+  });
+
+  it('the draft is the one of the place, also after a save', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.fromOther({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '500' });
+    await page.other.ask('save', { file: page.file });
+    await settle();
+    await until(() => page.box() !== null, 'the editor');
+    await page.type('{"after":1}');
+    expect(page.session.place?.editor?.text).toBe('{"after":1}');
+  });
+
+  it('a record that was deleted while its text was asked for is not opened', async () => {
+    const page = await show();
+    const id = page.id(0);
+    held(page, 'record.get');
+    page.editing.editRecord(page.line(0));
+    await settle();
+    await page.fromOther({ kind: 'delete', container: [], id });
+    page.backend.release();
+    await settle();
+    expect(page.box()).toBeNull();
+    expect(page.notices).toContain(editing.isDeleted);
+  });
+
+  it('a record that another tab has made too large is not opened', async () => {
+    const page = await show();
+    const id = page.id(0);
+    held(page, 'record.get');
+    page.editing.editRecord(page.line(0));
+    await settle();
+    const text = JSON.stringify({ a: 'a'.repeat(LIMIT - 100), b: 'x' });
+    await page.fromOther({ kind: 'replace', container: [], id, text });
+    await page.fromOther({
+      kind: 'set',
+      container: [],
+      id,
+      path: ['b'],
+      text: JSON.stringify('b'.repeat(200)),
+    });
+    page.backend.release();
+    await settle();
+    expect(page.box()).toBeNull();
+    expect(page.notices.some((one) => one?.includes('Edit single values.'))).toBe(true);
+  });
+
+  it('a key that is held applies once', async () => {
+    const page = await show();
+    await page.openOn(0);
+    await page.type('{"mine":1}');
+    await page.key('Enter', { ctrlKey: true, repeat: true });
+    expect(page.changes()).toEqual([]);
+  });
+
+  it('a text with line ends of Windows is shown with one kind of them', async () => {
+    const page = await show(fileOf(['{"a":1,\r\n,'], false));
+    await page.openOn(0);
+    expect(page.area().value.trimEnd()).toBe('{"a":1,\n,');
+  });
+});
+
+it('the line of a new editor is the one that Enter focuses', async () => {
+  const page = await show();
+  await page.openOn(0);
+  page.viewport.focus();
+  page.session.view.select?.({
+    id: page.backend.requests('record.get')[0]?.record as RecordId,
+    key: keyOf([]),
+    path: [],
+    kind: 'compact',
+  });
+  await page.key('Enter', {}, page.viewport);
+  expect(document.activeElement).toBe(page.area());
+});

@@ -1,0 +1,23 @@
+// Written from crates/bigjson-text/texts/. Do not edit.
+// To write it again: cargo texts
+
+import { formatBytes } from '../format.ts';
+import { made, type Text } from '../text.ts';
+
+/** action: Apply */
+export const apply: Text = /* @__PURE__ */ made(`Apply`);
+
+/** reader: New key */
+export const newKey: Text = /* @__PURE__ */ made(`New key`);
+
+/** reader: Record as JSON */
+export const recordAsJson: Text = /* @__PURE__ */ made(`Record as JSON`);
+
+/** title: Rename key */
+export const renameKey: Text = /* @__PURE__ */ made(`Rename key`);
+
+/** error: This record has {bytes:bytes}, and the limit is {limit:bytes}. Edit single values. */
+export const tooLargeToEdit = (bytes: number, limit: number): Text => made(`This record has ${formatBytes(bytes)}, and the limit is ${formatBytes(limit)}. Edit single values.`);
+
+/** status: Valid JSON */
+export const validJson: Text = /* @__PURE__ */ made(`Valid JSON`);

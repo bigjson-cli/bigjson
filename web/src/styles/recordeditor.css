@@ -1,1 +1,92 @@
 /* The JSON editor in place of a record, and the field for a new name. Package m of phase 3. */
+
+/* ------------------------------------------------------------- the editor */
+.record-editor {
+  position: relative;
+  padding: 4px 8px 4px calc(var(--digits, 9) * 1ch + 38px);
+}
+.row.k-editor.current {
+  background: none;
+}
+/* Where the numbers of the records stand. */
+.new-number {
+  position: absolute;
+  top: 4px;
+  right: calc(100% - var(--digits, 9) * 1ch - 32px);
+  color: var(--text-faint);
+  font: 13px / var(--line) var(--font-data);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.editor-box {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  /* The box is the edge of the text area. */
+  border: 1px solid var(--border-field);
+  border-radius: 5px;
+  background: var(--bg-input);
+}
+.editor-box:focus-within {
+  border-color: var(--focus);
+}
+.record-text {
+  width: 100%;
+  padding: 0 8px;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: 13px / var(--line) var(--font-data);
+  tab-size: 2;
+  /* A mark that turns the direction of the text turns no line of the page. */
+  unicode-bidi: isolate;
+}
+.editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 5px 0 8px;
+  border-top: 1px solid var(--border);
+  font: 13px / 1.4 var(--font-ui);
+}
+.editor-bar .form-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.record-editor .refusal {
+  padding: 2px 8px 0;
+  font-family: var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ the new name */
+.rename-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 260px;
+  max-width: 80vw;
+  padding: 8px;
+}
+.new-key {
+  padding: 3px 6px;
+  border: 1px solid var(--border-field);
+  border-radius: 4px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: 13px / 18px var(--font-data);
+}
+.rename-key .form-note {
+  overflow-wrap: anywhere;
+}
+.rename-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
