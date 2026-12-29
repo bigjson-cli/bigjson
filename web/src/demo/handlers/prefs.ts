@@ -1,5 +1,9 @@
 // The preferences of the demo: they are kept in memory, as long as the server runs.
 import type { HistoryEntry, PrefsSet } from '../../protocol/index.ts';
+import type { Text } from '../../text.ts';
+import * as filters from '../../texts/filters.ts';
+import * as queries from '../../texts/queries.ts';
+import * as terminal from '../../texts/terminal.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import {
   FILTER_BYTES,
@@ -14,8 +18,10 @@ import { isBlank, utf8Length } from '../text.ts';
 
 /** What is different between the two histories. */
 interface Rules {
-  /** Its texts, and the code of a refusal. */
+  /** The code of a refusal. */
   of: 'filter' | 'query';
+  tooLong: Text;
+  isFull: Text;
   /** Whether a text asks for no more than all records: it is not kept, and no mistake. */
   isNothing: (text: string) => boolean;
   /** Longest text. */
@@ -29,6 +35,8 @@ interface Rules {
 const RULES: Record<'history' | 'queries', Rules> = {
   history: {
     of: 'filter',
+    tooLong: filters.tooLong,
+    isFull: filters.historyFull,
     isNothing: isBlank,
     textBytes: FILTER_BYTES,
     most: FILTER_HISTORY_MAX,
@@ -36,6 +44,8 @@ const RULES: Record<'history' | 'queries', Rules> = {
   },
   queries: {
     of: 'query',
+    tooLong: queries.tooLong,
+    isFull: queries.historyFull,
     isNothing: isAll,
     textBytes: QUERY_BYTES,
     most: QUERY_HISTORY_MAX,
@@ -60,12 +70,12 @@ function withoutOldest(history: HistoryEntry[], { most, bytes: mostBytes }: Rule
 }
 
 function used(history: HistoryEntry[], text: string, rules: Rules): HistoryEntry[] {
-  const { of, textBytes, bytes, isNothing } = rules;
+  const { of, tooLong, isFull, textBytes, bytes, isNothing } = rules;
   if (isNothing(text)) return history;
-  if (utf8Length(text) > textBytes) throw new Refusal(of, `This ${of} is too long`);
+  if (utf8Length(text) > textBytes) throw new Refusal(of, tooLong);
   const known = history.find((entry) => entry.text === text);
   if (!known?.starred && bytesWithStar(history) + utf8Length(text) > bytes) {
-    throw new Refusal(of, `The ${of} history is full. Remove a starred ${of} first.`);
+    throw new Refusal(of, isFull);
   }
   return [known ?? { text, starred: false }, ...history.filter((entry) => entry !== known)];
 }
@@ -112,7 +122,8 @@ export default {
     const { key, value } = change;
     // The histories change in steps.
     if (['history', 'queries'].includes(key) || !Object.hasOwn(prefs, key))
-      throw new Refusal('bad_request', `There is no preference \`${key}\`.`);
+      // not a text: the words of the library with which the program reads a message
+      throw new Refusal('bad_request', terminal.messageUnreadable(`unknown variant \`${key}\``));
     Object.assign(prefs, { [key]: value });
     return {};
   },

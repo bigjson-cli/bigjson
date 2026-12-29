@@ -1,5 +1,7 @@
 // `export` and `export.preview`. Nothing is written in truth: an export only counts.
 import type { ExportAnswer, ExportPreviewAnswer, PreviewEnd } from '../../protocol/index.ts';
+import * as files from '../../texts/files.ts';
+import * as saving from '../../texts/saving.ts';
 import { wholeText } from '../containers.ts';
 import { type Call, type Handlers, Refusal } from '../handler.ts';
 import type { Index } from '../indexing.ts';
@@ -105,7 +107,7 @@ async function walk(
   const goesOnAfter = async (turn: Promise<void>): Promise<boolean> => {
     await (over ? Promise.race([turn, over]) : turn);
     // It is answered with this already. No file is left.
-    if (signal.aborted) throw new Refusal('cancelled', 'The request was stopped.');
+    if (signal.aborted) throw new Refusal('cancelled', files.stopped);
     return !isOver;
   };
 
@@ -201,9 +203,9 @@ export default {
     if (path !== undefined) {
       const name = path.slice(path.lastIndexOf('/') + 1);
       if (server.files.some((open) => open.path === path)) {
-        throw new Refusal('write_failed', `\`${name}\` is open here. Choose another name.`);
+        throw new Refusal('write_failed', saving.targetIsOpen(name));
       }
-      if (paths.has(path) && !overwrite) throw new Refusal('exists', `\`${name}\` exists. Replace it?`);
+      if (paths.has(path) && !overwrite) throw new Refusal('exists', files.exists(name));
     }
     if (!plan) {
       // The columns are those of the best sample.
