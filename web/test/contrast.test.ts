@@ -212,6 +212,26 @@ it('edges of fields and the thumb reach 3', () => {
   expect(short(3, pairs)).toEqual([]);
 });
 
+it('the outline of what has the focus reaches 3', () => {
+  const outlines = rules.flatMap(({ selectors, declarations }) => {
+    const color = /var\((--[\w-]+)\)/.exec(declarations.get('outline') ?? '')?.[1];
+    return color && selectors.some((one) => one.includes(':focus')) ? [{ selectors, color }] : [];
+  });
+  // That of everything, of the records and of the fields.
+  expect(outlines.length).toBeGreaterThan(3);
+  const pairs = outlines.flatMap(({ selectors, color }) =>
+    THEMES.flatMap((theme) =>
+      // Rows, the current one with it, and what lies above them.
+      ['--bg', '--bg-hover', '--bg-raised', '--bg-float'].map((name): [string, Color, Color] => [
+        `${theme} ${selectors} on ${name}`,
+        solid(theme, color),
+        solid(theme, name),
+      ]),
+    ),
+  );
+  expect(short(3, pairs)).toEqual([]);
+});
+
 it('every field has the edge that can be seen', () => {
   // What holds or is an `input` or a `textarea` with an edge of its own.
   const fields = [

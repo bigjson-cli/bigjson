@@ -15,7 +15,7 @@ import { ownName } from '../src/texts/saving.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
-import { fileOf } from './view.ts';
+import { endTimers, fileOf } from './view.ts';
 
 const tabs: TestTab[] = [];
 afterEach(() => {
@@ -439,6 +439,7 @@ describe('before changes are lost', () => {
   });
 
   it('leaving the page', async () => {
+    endTimers();
     const server = new DemoServer({ samples: [lines()] });
     const backend = new TestBackend(server);
     const session = startApp(document.body, backend);

@@ -24,6 +24,7 @@ import * as stageTexts from '../src/texts/stages.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
+import { endTimers } from './view.ts';
 
 const [events, orders, users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
 const PART_GONE = recordTexts.partGone;
@@ -1437,6 +1438,7 @@ describe('exports with queries', () => {
 });
 
 it('the page starts on the demo server', async () => {
+  endTimers();
   // happy-dom does not lay out the page, and without a height there is no room for rows.
   const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(440);
   const session = startApp(document.body, new TestBackend(new DemoServer()));
