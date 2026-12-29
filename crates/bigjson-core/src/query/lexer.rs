@@ -496,7 +496,7 @@ impl<'a, 'p> Lexer<'a, 'p> {
     /// What stands behind the `(` of a call that takes a condition, without its `)`.
     fn read_condition(&mut self, method: &str) {
         let old_form = old_form(self.rest()).map(|(start, end)| Mistake {
-            message: queries::write_only_condition(method),
+            message: only_condition(&self.rest()[start..end], method),
             start: self.at + start,
             end: self.at + end,
         });
@@ -597,6 +597,17 @@ fn old_form(text: &str) -> Option<(usize, usize)> {
     }
     let rest = rest.trim_start_matches(is_space).strip_prefix("=>")?;
     Some((start, text.len() - rest.len()))
+}
+
+/// The message for this old form. One name without `( )` stands in it, because what is left
+/// without the `r =>`, `r.a == 1`, is read and asks for a field `r`.
+fn only_condition(form: &str, method: &str) -> Text {
+    let names = form.trim_end_matches("=>").trim_end_matches(is_space);
+    if names.starts_with('(') {
+        queries::write_only_condition(method)
+    } else {
+        queries::write_only_condition_without(method, names)
+    }
 }
 
 /// The word at the start of a text, with all those that touch it with a hyphen between two:
@@ -935,10 +946,16 @@ mod tests {
             ("a or b => a", None),
             ("r = 1", None),
         ] {
-            for (word, message) in [
-                ("filter", queries::write_only_condition("filter")),
-                ("some", queries::write_only_condition("some")),
-            ] {
+            // One name alone is said, so that nobody keeps it in front of the fields.
+            let name = place.and_then(|place| place.strip_suffix("=>"));
+            let name = name.map(|name| name.trim_end_matches(is_space));
+            for word in ["filter", "some"] {
+                let message = match name {
+                    Some(name) if !name.starts_with('(') => {
+                        queries::write_only_condition_without(word, name)
+                    }
+                    _ => queries::write_only_condition(word),
+                };
                 let text = format!("é.{word}({form})");
                 let found = tokens(&text);
                 let old = Mistake::first(&found).filter(|first| first.message == message);
@@ -952,7 +969,7 @@ mod tests {
     /// Of a query and of its conditions.
     #[test]
     fn the_leftmost_mistake_counts() {
-        let old = queries::write_only_condition("filter");
+        let old = queries::write_only_condition_without("filter", "r");
         for (text, message, place) in [
             ("# a.filter(;)", queries::unexpected("#"), "#"),
             ("a.filter(;) #", queries::unexpected(";"), ";"),

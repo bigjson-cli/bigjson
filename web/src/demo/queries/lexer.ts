@@ -257,7 +257,15 @@ class Lexer {
       token.type === 'regex' || token.isOfPattern ? this.#patternIn(token) : token,
     );
     // The old form goes before what is wrong behind it.
-    if (found.arrow) this.#fail(queries.writeOnlyCondition(word), found.arrow.start, found.arrow.end);
+    if (found.arrow) {
+      const { start, end } = found.arrow;
+      const names = this.#text.slice(start, end - '=>'.length).trimEnd();
+      // One name alone is said: kept in front of the fields it would be a field.
+      const message = names.startsWith('(')
+        ? queries.writeOnlyCondition(word)
+        : queries.writeOnlyConditionWithout(word, names);
+      this.#fail(message, start, end);
+    }
     const bad = tokens.find(({ type }) => type === 'error');
     if (bad) this.#fail(bad.problem ?? '', bad.start, bad.end);
     const end = found.close ?? this.#text.length;
