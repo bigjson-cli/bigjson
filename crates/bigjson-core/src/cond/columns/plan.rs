@@ -3,7 +3,7 @@
 
 use super::Plan;
 use crate::cond::MetaField;
-use crate::cond::program::{Logic, Operand, Program, Test, TestKind};
+use crate::cond::program::{Each, Logic, Operand, Program, Test, TestKind};
 use crate::path::{FieldPath, FieldStep, PathStep};
 
 /// The indexed field that a path starts with.
@@ -124,8 +124,8 @@ impl Planner<'_> {
     }
 }
 
-/// `in_item`: inside the condition of `any`, `all` or `count`. A path and a text
-/// search look at the item there, but `$raw` is still the record.
+/// `in_item`: inside the second argument of `any`, `all`, `count` or `sum`. A path and a
+/// text search look at the item there, but `$raw` and `$record` are still the record.
 impl Reads {
     fn logic<P>(&mut self, logic: &Logic<P>, in_item: bool) {
         match logic {
@@ -155,19 +155,31 @@ impl Reads {
 
     fn operand<P>(&mut self, operand: &Operand<P>, in_item: bool) {
         match operand {
-            Operand::Literal(_) | Operand::Missing | Operand::Meta(MetaField::Valid) => {}
+            Operand::Literal(_)
+            | Operand::Missing
+            | Operand::Item(_)
+            | Operand::Meta(MetaField::Valid) => {}
             Operand::Meta(MetaField::Line) => self.line = true,
             Operand::Meta(MetaField::Bytes) => self.bytes = true,
-            Operand::Meta(MetaField::Raw | MetaField::Key) => self.record = true,
+            // Only a query has names, and no index serves one.
+            Operand::Meta(MetaField::Raw | MetaField::Key) | Operand::OfName { .. } => {
+                self.record = true;
+            }
+            Operand::OfRecord { start, .. } => self.paths.push(*start),
             Operand::Path { start, .. } => {
                 if !in_item {
                     self.paths.push(*start);
                 }
             }
-            Operand::Call(_, value) | Operand::Negative(value) => self.operand(value, in_item),
+            Operand::Call(_, value) | Operand::Negative(value) | Operand::Inside(value, _) => {
+                self.operand(value, in_item);
+            }
             Operand::Items(items) => {
                 self.operand(&items.array, in_item);
-                self.logic(&items.condition, true);
+                match &items.each {
+                    Each::Test(logic) => self.logic(logic, true),
+                    Each::Add(value) => self.operand(value, true),
+                }
             }
             Operand::Calculation(first, others) => {
                 self.operand(first, in_item);

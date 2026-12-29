@@ -64,14 +64,14 @@ fn the_number_of_cases_is_that_of_the_reference() {
     }
     let expected = [
         (("\"error\"".to_owned(), false), 7),
-        (("\"error\"".to_owned(), true), 36),
-        (("false".to_owned(), false), 23),
-        (("false".to_owned(), true), 89),
-        (("true".to_owned(), false), 32),
-        (("true".to_owned(), true), 132),
+        (("\"error\"".to_owned(), true), 64),
+        (("false".to_owned(), false), 61),
+        (("false".to_owned(), true), 97),
+        (("true".to_owned(), false), 139),
+        (("true".to_owned(), true), 133),
     ];
     assert_eq!(counts, BTreeMap::from(expected));
-    assert_eq!(counts.values().sum::<i32>(), 319);
+    assert_eq!(counts.values().sum::<i32>(), 501);
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn every_case_gives_its_result() {
         *counts.entry(found.to_string()).or_insert(0) += 1;
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    let expected = [("\"error\"", 43), ("false", 112), ("true", 164)];
+    let expected = [("\"error\"", 71), ("false", 158), ("true", 272)];
     let expected = expected.map(|(result, count)| (result.to_owned(), count));
     assert_eq!(counts, BTreeMap::from(expected));
 }
