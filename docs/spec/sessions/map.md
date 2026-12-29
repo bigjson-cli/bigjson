@@ -334,11 +334,11 @@ fx: pending changes are lost (editing)
 
 ### T-10 open>free
 actor: system
-when: the program is killed
+when: the program is killed, or the computer loses its power
 fn: saved_sessions::lock::take
 look: the list of --sessions
 w: lock=<given back by the system>
-fx: what was not written yet is missing; copies that the state does not name are deleted when the session is opened (files)
+fx: pending changes are lost (editing); what was not written yet is missing; copies that the state does not name are deleted when the session is opened (files)
 
 ### T-11 free>elsewhere
 actor: system
@@ -610,7 +610,7 @@ read: storage.get [unused]
 look: the size in this row
 g1 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 w: indexes=<all of a free session not used for 30 days, else those of files that a session does not have any more; none of a session that is damaged or open elsewhere>
-fx: the page says "Freed {size:bytes}" (sessions)
+fx: the page says "Freed {size:bytes}" (sessions); the indexes are built again when the session is opened (indexes)
 
 ### A-14 none
 actor: system
@@ -681,6 +681,8 @@ R-59 | --session with a name that no session has makes a new session, also with 
 R-60 | the .gitignore leaves out the indexes, the copies and the lock of every session: through Git another user gets the state with its paths and filters, and a copy is missing there | fn saved_sessions::SavedSessions::ignore_values | at T-1; T-2; T-3; T-4; T-5; T-6; T-19; A-7
 R-61 | the open files are the same in all tabs: a file that is closed in one tab is closed in all, and is out of the session | fn files::hub::Hub::remove_file | at A-12
 R-62 | a file that was closed or taken out comes back into the session only when it is opened again, and then without the places, filters and stages that the session had for it | fn session::saved::Current::take_out; files::restore::Files::place_at | at A-10; A-11; A-12
+R-63 | a new state is complete on the disk under another name before it takes the place of the old one, so a crash leaves the old one or the new one | fn saved_sessions::disk::Disk::replace_file | at T-10; A-6
+R-64 | two sessions have one name only when somebody copied the folder of one, or when two bigjson made them at the same moment | fn saved_sessions::SavedSessions::check_free | at T-6; T-19
 
 ## effects
 E-1 | an export runs, and the user says yes to a switch | it ends with "Another session was opened" (exports) | fn session::tab::Tab::stop_exports | at T-1; T-5; T-7

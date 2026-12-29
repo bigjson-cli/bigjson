@@ -69,6 +69,7 @@ saved_sessions::content::is_sealed bae9299324714351
 saved_sessions::content::no_room_for_trees 0105ceedfc7aa945
 saved_sessions::content::tidy a9fd8fc9721c3200
 saved_sessions::disk::Disk::remove_session 8c178b993c618425
+saved_sessions::disk::Disk::replace_file 8bad9b085bce943a
 saved_sessions::is_session d1b1b039aabd2a74
 saved_sessions::link_in 6db2291a45d458af
 saved_sessions::lock::is_taken 9e4e26dfe5346bb7
