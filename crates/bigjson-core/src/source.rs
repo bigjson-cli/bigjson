@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::error::Error;
 use crate::kind::FileKind;
 use crate::limits::{ENCODING_PROBE_BYTES, IDENTITY_PART_BYTES};
+use crate::save;
 use crate::span::Span;
 
 /// Bytes that can be read at any offset, from several threads at once.
@@ -160,6 +161,7 @@ impl SourceFile {
         // On Windows the standard library shares the handle for reading,
         // writing and deleting. That is its documented default.
         let file = File::open(path).map_err(|error| why_not_opened(path, error))?;
+        save::keep(&file, path);
         let identity = identity_of(&file, &file.metadata()?)?;
         Ok(Self { file, identity })
     }
