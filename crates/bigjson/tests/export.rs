@@ -1679,6 +1679,48 @@ fn a_filter_and_the_text_are_of_one_state() {
     }
 }
 
+/// Each step brings records into the filter or takes some out of it. An export right behind the
+/// step has the records that the view shows, with the texts that it shows.
+#[test]
+fn an_export_chooses_and_writes_what_the_view_shows() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
+    let (view, low) = (tab.filter(&file, "n > 5"), tab.filter(&file, "n in [2, 3]"));
+    tab.counted(&view);
+    tab.counted(&low);
+    let high = tab.filter(&file, "n in [6, 7]");
+    tab.counted(&high);
+    // Each line has 8 bytes.
+    let set_all =
+        |view: &Value, n: &str| bulk(view, json!({ "op": "set", "path": "n", "text": n }));
+    for (change, expected) in [
+        (set("0", json!(["n"]), "60"), &[60, 6, 7, 8, 9][..]),
+        (set_all(&low, "20"), &[60, 20, 20, 6, 7, 8, 9]),
+        (set_all(&high, "0"), &[60, 20, 20, 8, 9]),
+        (insert(Some("24"), "{\"n\":44}"), &[60, 20, 20, 44, 8, 9]),
+        (insert(None, "{\"n\":4}"), &[60, 20, 20, 44, 8, 9]),
+        (delete("56"), &[60, 20, 20, 44, 9]),
+    ] {
+        add(&mut tab, &file, change.clone());
+        let written: String = expected
+            .iter()
+            .map(|n| format!("{{\"n\":{n}}}\n"))
+            .collect();
+        for (query, text) in [("$", written.clone()), ("$.map(r => ({n: r.n}))", written)] {
+            let fields = json!({ "format": "jsonl", "query": query });
+            let (answer, found) = downloaded(&server, &mut tab, &view, fields);
+            assert_eq!(found, text, "{change}, {query}");
+            assert_eq!(answer["records"], expected.len());
+        }
+        let rows = shown(&mut tab, &view);
+        let numbers: Vec<Value> = rows.iter().map(|(value, _)| value["n"].clone()).collect();
+        assert_eq!(json!(numbers), json!(expected), "{change}");
+        // The next bulk change needs a count.
+        for one in [&low, &high] {
+            tab.count_that(one, "the count of now", |count| count["done"] == true);
+        }
+    }
+}
+
 /// Every kind of change, in all formats, with and without a filter and a query, to a path and
 /// as a download.
 #[test]
