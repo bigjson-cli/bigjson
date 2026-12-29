@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { lineOf, lockPath, namedFunctions } from './data.mjs';
 import { statusEnum } from './facts.mjs';
 import { list, stepsOf } from './map.mjs';
+import { pictureLockPath, picturesOf, readLock } from './pictures.mjs';
+import { idOf, quotes, words } from './words.mjs';
 
 const ACTORS = ['person', 'command line', 'system'];
 const TYPES = ['session', 'file', 'index', 'filter', 'export'];
@@ -242,7 +244,7 @@ function checkFlow(root, flow, maps, facts, report) {
     for (const type of node.types ?? []) if (!types.has(type)) report(line, `type \`${type}\` is not a feature`);
     if (!node.types?.length) report(line, `node \`${id}\` has no types`);
     if (node.actor !== undefined && !ACTORS.includes(node.actor)) report(line, `\`${node.actor}\` is none of: ${ACTORS.join(', ')}`);
-    if ((node.detail ?? '').length > 60) report(nodeLine(id, '"detail"'), `the detail of \`${id}\` has more than 60 characters`);
+    if ((words(facts, node.detail) ?? '').length > 60) report(nodeLine(id, '"detail"'), `the detail of \`${id}\` has more than 60 characters`);
     if (node.status !== undefined) {
       statusOf(node.status, nodeLine(id, '"status"'));
       if (shown.has(node.status)) report(line, `status \`${node.status}\` has two nodes`);
@@ -275,6 +277,19 @@ function checkFlow(root, flow, maps, facts, report) {
       report(nodeLine(node.id), `decision \`${node.id}\` has fewer than two branches with labels`);
     }
   }
+  // Words of the product are written with their ids, so that nobody has to look for them again.
+  const quoted = (value, near, isEdge) => {
+    const id = idOf(value);
+    if (id !== null) {
+      if (!facts.texts.has(id)) report(near, `text \`${id}\` is not in the catalogue`);
+      return;
+    }
+    const ids = quotes(facts, value, isEdge);
+    if (ids.length) report(near, `"${value}" is a text of the product: write it with its id, ${ids.map((each) => `"@${each}"`).join(' or ')}`);
+  };
+  quoted(data.name, 1, false);
+  for (const node of nodes) for (const value of [node.name, node.detail]) quoted(value, nodeLine(node.id), false);
+  for (const edge of edges) quoted(edge.label, lineOf(text, `"from": "${edge.from}", "to": "${edge.to}"`), true);
   const excused = new Set();
   for (const { value, reason } of data.not_shown) {
     const line = lineOf(text, `"${value}"`, '"not_shown"');
@@ -289,6 +304,29 @@ function checkFlow(root, flow, maps, facts, report) {
       const value = `${states.singular}:${status}`;
       if (!shown.has(value) && !excused.has(value)) report(lineOf(text, '"nodes"'), `status \`${value}\` has no node and no reason in not_shown`);
     }
+  }
+}
+
+function checkPictures(root, flow, maps, facts, report, reportLock) {
+  if (!flow.data) return;
+  const path = join(root, pictureLockPath(flow.file));
+  const locked = readLock(existsSync(path) ? readFileSync(path, 'utf8') : '');
+  const pictures = picturesOf(flow.data, maps, facts);
+  for (const [picture, { line }] of locked) if (!pictures.has(picture)) reportLock(line, `no node has the picture ${picture}`);
+  for (const [picture, { node, items }] of pictures) {
+    // A node that names no step has nothing that could change.
+    if (!items.size) continue;
+    // A line that cannot be read may be the one that changes the items.
+    if (maps.some((map) => map.errors.length)) continue;
+    const at = lineOf(flow.text, '"picture"', `"id": "${node.id}"`);
+    const lock = `run lock.mjs ${flow.file} ${picture}`;
+    const before = locked.get(picture)?.items;
+    if (!before) {
+      report(at, `the picture ${picture} is not in the lock: look at it, then ${lock}`);
+      continue;
+    }
+    const changed = [...new Set([...before.keys(), ...items.keys()])].filter((key) => before.get(key) !== items.get(key));
+    if (changed.length) report(at, `the picture ${picture} can be old: look at it, take it again if it is, then ${lock} (changed: ${changed.join(', ')})`);
   }
 }
 
@@ -311,7 +349,10 @@ export function checkData(root, facts, maps, flows) {
     checked(map.path, () => checkMap(map, facts, into(map.path)));
     checked(lockPath(map.feature), () => checkLock(root, map, facts, into(map.path), into(lockPath(map.feature))));
   }
-  for (const flow of flows) checked(flow.path, () => checkFlow(root, flow, maps, facts, into(flow.path)));
+  for (const flow of flows) {
+    checked(flow.path, () => checkFlow(root, flow, maps, facts, into(flow.path)));
+    checked(pictureLockPath(flow.file), () => checkPictures(root, flow, maps, facts, into(flow.path), into(pictureLockPath(flow.file))));
+  }
   // A status of a map that no flow knows at all.
   const known = new Set(flows.flatMap(({ data }) => [...(data?.nodes ?? []).map((n) => n.status), ...(data?.not_shown ?? []).map((n) => n.value)]));
   const unread = flows.some((flow) => !flow.data);

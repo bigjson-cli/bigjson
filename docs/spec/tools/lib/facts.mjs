@@ -1,6 +1,6 @@
 // What the code says: the only source of the names that a map and a flow may use.
 import { index, moduleOf } from './functions.mjs';
-import { lexRust, pairs } from './lex.mjs';
+import { lexRust, lexTs, pairs } from './lex.mjs';
 import { parseRust, unquote } from './rust.mjs';
 
 const TEXTS = 'crates/bigjson-text/texts/';
@@ -59,6 +59,33 @@ function requestsOf(text) {
   return requests;
 }
 
+/** `const UPPER_CASE = …;` at the top of a file of the page: its name and its value. */
+function topConstants(tokens) {
+  const found = [];
+  const match = pairs(tokens);
+  for (let i = 0; i < tokens.length; i++) {
+    if (match[i] > i) i = match[i];
+    else if (tokens[i].v === 'const' && /^[A-Z][A-Z0-9_]+$/.test(tokens[i + 1]?.v)) {
+      let end = i + 2;
+      while (end < tokens.length && tokens[end].v !== ';') end = match[end] > end ? match[end] + 1 : end + 1;
+      found.push([tokens[i + 1].v, tokens.slice(i + 2, end).map((t) => t.v).join(' ')]);
+      i = end;
+    }
+  }
+  return found;
+}
+
+/** The constants of the page, and which of them each file of the page uses. */
+function constantsOf(code) {
+  const files = code
+    .filter(([path]) => path.startsWith('web/src/') && !/^web\/src\/(demo|texts)\//.test(path))
+    .map(([path, text]) => [path.slice('web/src/'.length, -'.ts'.length), lexTs(text)]);
+  const values = new Map();
+  for (const [, tokens] of files) for (const [name, value] of topConstants(tokens)) values.set(name, `${values.get(name) ?? ''}${value}\n`);
+  const used = new Map(files.map(([file, tokens]) => [file, new Set(tokens.filter((t) => t.t === 'id' && values.has(t.v)).map((t) => t.v))]));
+  return { pageConstants: values, used };
+}
+
 const add = (map, key, values) => map.set(key, [...(map.get(key) ?? []), ...values]);
 
 export function factsOf(source) {
@@ -110,6 +137,7 @@ export function factsOf(source) {
   };
 
   return {
+    ...constantsOf(code),
     functions: index(code),
     texts,
     messages,

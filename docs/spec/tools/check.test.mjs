@@ -29,7 +29,7 @@ function project() {
   const root = mkdtempSync(join(tmpdir(), 'lamps-'));
   made.push(root);
   cpSync(join(here, 'fixture'), root, { recursive: true });
-  for (const [tool, ...args] of [['lock.mjs', 'lamps'], ['page.mjs']]) {
+  for (const [tool, ...args] of [['lock.mjs', 'lamps'], ['lock.mjs', 'lamp', 'lamp-off.png'], ['page.mjs']]) {
     const done = run(tool, root, ...args);
     assert.equal(done.status, 0, done.stdout + done.stderr);
   }
@@ -418,4 +418,89 @@ test('a name of a folder that only a test joins to a path is refused', () => {
   says(run('check.mjs', root).stdout, /file `attic` is in no constant of the code/);
   change(root, CODE, 'mod tests {\n', 'mod tests {\n    fn here(data: &Path) -> PathBuf {\n        data.join("attic")\n    }\n');
   says(run('check.mjs', root).stdout, /file `attic` is in no constant of the code/);
+});
+
+const TEXTS = 'crates/bigjson-text/texts/lamps.toml';
+const PANEL = 'web/src/lampspanel.ts';
+const LOCK = 'docs/flows/lamp.lock';
+
+test('a text of the product in a flow is written with its id, and the page shows its words', () => {
+  const root = project();
+  change(root, FLOW, '"label": "Make"', '"label": "@lamps.switch_now"');
+  change(root, FLOW, '"name": "Broken"', '"name": "@lamps.word_off"');
+  run('page.mjs', root);
+  const done = run('check.mjs', root);
+  assert.equal(done.status, 0, done.stdout);
+  const page = read(root, 'docs/flows/index.html');
+  assert.match(page, />Switch now</);
+  assert.doesNotMatch(page, /@lamps\./);
+});
+
+test('an id that the catalogue does not have', () => {
+  says(broken(FLOW, '"label": "Make"', '"label": "@lamps.gone"'), /lamp\.json:\d+: text `lamps\.gone` is not in the catalogue/);
+  says(broken(FLOW, '"Dark"', '"@lamps.gone"'), /text `lamps\.gone` is not in the catalogue/);
+});
+
+test('two words or more that are a text of the product want its id', () => {
+  says(broken(FLOW, '"label": "Make"', '"label": "Switch now"'), /lamp\.json:\d+: "Switch now" is a text of the product: write it with its id, "@lamps\.switch_now"/);
+  says(broken(FLOW, '"name": "Broken"', '"name": "From the command line"'), /"From the command line" is a text of the product: write it with its id, "@lamps\.from_command_line"/);
+});
+
+test('one word wants an id only as the label of an edge that is the word of a button', () => {
+  says(broken(FLOW, '"label": "Make"', '"label": "Dim"'), /"Dim" is a text of the product: write it with its id, "@lamps\.dim"/);
+  // A name of a step may be a single word of a button or of a status, and a word for a screen reader is no quote.
+  const root = project();
+  change(root, FLOW, '"name": "Broken"', '"name": "Dim"');
+  change(root, FLOW, '"label": "Make"', '"label": "Off"');
+  change(root, FLOW, '"A lamp"', '"Nothing leads on"');
+  run('page.mjs', root);
+  const done = run('check.mjs', root);
+  assert.equal(done.status, 0, done.stdout);
+});
+
+const old = /lamp\.json:\d+: the picture lamp-off\.png can be old: look at it, take it again if it is, then run lock\.mjs lamp lamp-off\.png/;
+
+test('a picture can be old when a function, a text or a constant of its steps has changed', () => {
+  says(broken(PANEL, 'name.length < 9', 'name.length < 10'), old);
+  const byFunction = broken(PANEL, 'name.length < 9', 'name.length < 10');
+  says(byFunction, /changed: function lampspanel#ask/);
+  says(broken(TEXTS, 'Switch "{name}" on?', 'Light "{name}"?'), /changed: text lamps\.sure/);
+  says(broken(PANEL, 'MOST_LAMPS = 3', 'MOST_LAMPS = 4'), /changed: constant MOST_LAMPS/);
+});
+
+test('a comment, or a text of no step of the node, leaves a picture as it is', () => {
+  const root = project();
+  change(root, PANEL, '  return name.length', '  // asked\n  return name.length');
+  change(root, TEXTS, 'text = "Switch now"', 'text = "Switch at once"');
+  run('lock.mjs', root, 'lamps');
+  run('page.mjs', root);
+  const done = run('check.mjs', root);
+  assert.equal(done.status, 0, done.stdout);
+});
+
+test('a picture that is not locked, a line of the lock that no node has, and no lock at all', () => {
+  const root = project();
+  change(root, LOCK, 'lamp-off.png function', 'lamp-gone.png function');
+  const output = run('check.mjs', root).stdout;
+  says(output, /lamp\.lock:\d+: no node has the picture lamp-gone\.png/);
+  says(output, old);
+  unlinkSync(join(root, LOCK));
+  says(run('check.mjs', root).stdout, /the picture lamp-off\.png is not in the lock: look at it, then run lock\.mjs lamp lamp-off\.png/);
+});
+
+test('a picture is locked only when it is named', () => {
+  const root = project();
+  change(root, PANEL, 'name.length < 9', 'name.length < 10');
+  run('lock.mjs', root, 'lamps');
+  const before = read(root, LOCK);
+  const none = run('lock.mjs', root, 'lamp');
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /name the pictures that you looked at/);
+  assert.equal(read(root, LOCK), before);
+  const unknown = run('lock.mjs', root, 'lamp', 'lamp-dim.png');
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /no node of this flow has the picture lamp-dim\.png/);
+  assert.equal(run('lock.mjs', root, 'lamp', 'docs/flows/pictures/lamp-off.png').status, 0);
+  assert.notEqual(read(root, LOCK), before);
+  assert.equal(run('check.mjs', root).status, 0);
 });

@@ -16,6 +16,7 @@ Every fact comes from the code at the commit in the line `release`. A fact that 
 | `docs/spec/tools/` | the checkers, their tests, and the script that builds the flow page |
 | `docs/flows/<flow>.json` | one flow, by hand |
 | `docs/flows/pictures/` | the pictures of the flows, from made-up data |
+| `docs/flows/<flow>.lock` | what each picture can show, as it was when somebody looked at it; written by a tool |
 | `docs/flows/index.html` | the flow page, built by a script and never by hand |
 
 ## Map
@@ -108,6 +109,7 @@ This shows the form; the map of sessions has the facts.
 - `not_shown` names each status of the features of this flow that has no node, with the reason `other flow`, `never set by the code` or `not this kind`.
 - A case of a status, such as the open session with files that cannot be saved, is a node without `status`. It needs a `name` and a `detail`, as every such node that is no decision.
 - `detail` has at most 60 characters, the main thing first.
+- A `name`, `detail` or `label` that is a text of the product is written as its id, `"@pending.switch_anyway"`; the page shows the words of the catalogue. The id is wanted for two words or more that are word for word a text, and for one word only as the label of an edge that is the word of a button (kind `action`). A single word as the name of a step, and a text of the kinds `reader`, `part` and `reason`, stay plain.
 
 ## Checks
 
@@ -118,9 +120,13 @@ This shows the form; the map of sessions has the facts.
 3. a function that is named does not exist, or its name fits several;
 4. the numbers of guards, transitions, actions, rules or effects have gaps; a node cannot be reached from the root; a decision has fewer than two branches with labels; an edge or a transition leads nowhere;
 5. a function that is named has changed since the lock was written: it prints the lines of the map that name it;
-6. `index.html` is not what the script builds from the data.
+6. `index.html` is not what the script builds from the data;
+7. a picture of a flow can be old: what it can show has changed since `docs/flows/<flow>.lock` was written. That is: the functions of the page and the texts, with their words, of the steps that its node names, and the constants of the page in the files of these functions and of the functions of the rules and effects of these steps.
 
 `node docs/spec/tools/lock.mjs <feature>` writes the lock. Read the function again first, and correct the lines that name it.
+
+`node docs/spec/tools/lock.mjs <flow> <picture> …` locks the pictures that it names. A picture is never locked again without looking at it; take it again first when it is old. A picture of a node that names no step is watched by nothing. A step that has no function of the page and no text shows nothing that can be watched either.
+
 
 ## How to use the tools
 
@@ -130,11 +136,12 @@ Node 22, no package. From the root of the repository:
 |---|---|
 | `node docs/spec/tools/check.mjs [--ref <commit>]` | all checks; `--ref` reads the code of that commit |
 | `node docs/spec/tools/lock.mjs <feature>` | writes `map.lock` |
+| `node docs/spec/tools/lock.mjs <flow> <picture> …` | writes `docs/flows/<flow>.lock` for pictures that were looked at |
 | `node docs/spec/tools/page.mjs [--single <file>]` | builds `docs/flows/index.html`, or one file with the pictures inside |
 | `node docs/spec/skill/lookup.mjs …` | answers for agents, see `skill/SKILL.md` |
 | `node --test docs/spec/tools/` | the tests of the tools |
 
-After a change of a map or a flow: `lock.mjs`, `page.mjs`, then `check.mjs`.
+After a change of a map or a flow: `lock.mjs`, `page.mjs`, then `check.mjs`. Lock a picture only after looking at it.
 
 How the checker reads a line:
 

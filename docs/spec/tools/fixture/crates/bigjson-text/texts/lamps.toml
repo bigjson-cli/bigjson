@@ -29,6 +29,18 @@ text = "The lamp {name} cannot be used: {reason:text}"
 kind = "reason"
 text = "its bulb is burnt"
 
+[switch_now]
+kind = "action"
+text = "Switch now"
+
+[dim]
+kind = "action"
+text = "Dim"
+
+[read_out]
+kind = "reader"
+text = "Nothing leads on"
+
 [word_off]
 kind = "status"
 text = "Off"

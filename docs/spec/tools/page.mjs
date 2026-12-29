@@ -9,6 +9,7 @@ import { factsOf } from './lib/facts.mjs';
 import { layout } from './lib/layout.mjs';
 import { list } from './lib/map.mjs';
 import { SCRIPT, STYLE, tokensStyle } from './lib/style.mjs';
+import { worded } from './lib/words.mjs';
 
 export const PAGE = 'docs/flows/index.html';
 const NODE_WIDTH = 210;
@@ -213,7 +214,7 @@ function flowPart(flow, at, { root, maps, facts, inline }) {
 }
 
 export function build({ root, source, facts, maps, flows, inline = false }) {
-  const shown = flows.filter((flow) => flow.data).map((flow) => flow.data);
+  const shown = flows.filter((flow) => flow.data).map((flow) => worded(flow.data, facts));
   const types = [...new Set(shown.flatMap((flow) => flow.nodes.flatMap((node) => node.types ?? [])))].sort();
   const filters = types.map((type) => `<label><input type="checkbox" value="${escape(type)}" checked> ${escape(type)}</label>`);
   return [
