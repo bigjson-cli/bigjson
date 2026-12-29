@@ -118,3 +118,29 @@ This shows the form; the map of sessions has the facts.
 6. `index.html` is not what the script builds from the data.
 
 `node docs/spec/tools/lock.mjs <feature>` writes the lock. Read the function again first, and correct the lines that name it.
+
+## How to use the tools
+
+Node 22, no package. From the root of the repository:
+
+| Command | What |
+|---|---|
+| `node docs/spec/tools/check.mjs [--ref <commit>]` | all checks; `--ref` reads the code of that commit |
+| `node docs/spec/tools/lock.mjs <feature>` | writes `map.lock` |
+| `node docs/spec/tools/page.mjs [--single <file>]` | builds `docs/flows/index.html`, or one file with the pictures inside |
+| `node docs/spec/skill/lookup.mjs …` | answers for agents, see `skill/SKILL.md` |
+| `node --test docs/spec/tools/` | the tests of the tools |
+
+After a change of a map or a flow: `lock.mjs`, `page.mjs`, then `check.mjs`.
+
+How the checker reads a line:
+
+- The status codes of a feature are the variants of the enum that is named after it, `SessionState` for `sessions`. A flow writes `session:<code>`.
+- An option is every `--word` of a map or a flow. Every `"<label>"` and event message is a whole text of the catalogue; the word of a term stands inside of one.
+- A guard's error code has to be that of its text, when the text has one.
+- A dotted name in `w:`, in the data of a guard or in `fields` is a field: after a collection, a field of any struct; after a type, a field of that type. In `read:`, the fields in `[ ]` are those of the answer.
+- A function is named once in one place, outside of tests. In the page a method is `<file>#<Class>.<name>`.
+- A node with a `status` has a `picture` or a `no_shot`.
+- A line of a map that does not fit its form is an error.
+
+Not checked, because the code does not say it: what a sentence claims (`about`, `objects`, what a guard demands, `who`, `screen`, `look`, `when`, the meaning of a term and its name in the code, `fx`, the effects, the meaning and type of a field), that the guards are all there and in the order of the server, and that a picture shows its state.
