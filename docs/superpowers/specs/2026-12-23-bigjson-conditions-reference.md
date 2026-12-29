@@ -2,6 +2,8 @@
 
 Date: 2026-12-23. Test cases: [2026-12-23-bigjson-conditions-cases.json](2026-12-23-bigjson-conditions-cases.json), described in section 17. Everything that is not the language (how a filter runs over a file, where a record starts and ends, the UI) is in [2026-12-23-bigjson-design.md](2026-12-23-bigjson-design.md).
 
+On 2026-12-29 the owner approved [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md): the language learned `$record`, `$index`, `$name`, `sum`, `number`, `text`, `json`, objects in `any`, `all` and `count`, and steps behind `.` (14.9 to 14.14), and it now stands inside of queries too, by the [Queries reference](2026-12-25-bigjson-queries-reference.md), 6.2 to 6.4.
+
 How to read this document:
 
 - **Sections 2 to 13 describe the preview** in `design/mockup/js/`, as its code behaves. The product does the same, except where a line is marked **[product]** or section 14 says otherwise.
@@ -25,6 +27,9 @@ A condition is a test on one record. bigjson shows the records for which it is t
 | 8 | `msg matches /time(d)? ?out/i` | `msg` matches the pattern, in any case |
 | 9 | `any(items, price > 100 and qty >= 2)` | one item passes both tests |
 | 10 | `(level == "warn" or level == "error") and count(items, qty > 1) >= 2 and $bytes > 900` | all three parts hold |
+| 11 **[product]** | `any(items, owner == $record.user)` | one item has the `owner` that is the `user` of the record |
+| 12 **[product]** | `sum(items, price * qty) > 1000` | the items are worth more than 1000 together |
+| 13 **[product]** | `json(payload).status == 500` | the text `payload` is JSON, and `status` in it is 500 |
 
 An empty condition is an error for the parser. The UI does not call the parser when the input holds only white space: no text means no filter.
 
@@ -63,12 +68,15 @@ Keywords, kinds, function names, `true`, `false`, `null` and `$` names ignore ca
 | `items[0]` | the item at position 0 |
 | `items[-1]` | counted from the end; `-1` is the last |
 | `items[*]`, `items[]` | every item. Both forms are the same |
-| `.` | the record itself, or the item itself inside `any`, `all`, `count` |
+| `.` | the record itself, or the item itself inside `any`, `all`, `count`, `sum` |
+| `.[0]`, `.[-1]`, `.[*]`, `.[]` **[product]** | an item of the record, or of the item, when that is a list. See 14.14 |
+| `$record`, `$record.user.id`, `$record[0]` **[product]** | the record, also inside `any`, `all`, `count`, `sum`. See 14.9 |
+| `json(payload).status`, `json(payload)[0]` **[product]** | steps from the value that `json` gives. See 14.13 |
 
 - The parts of a path must touch: `a .b`, `a. b` and `a [0]` are errors. White space inside the brackets is allowed: `a[ 0 ]`.
 - A quoted segment follows the rules of strings (2.3), so `'…'` works too.
 - A position is a number literal without a fractional part. `a[1.0]` is `a[1]`; `a[1.5]` is an error.
-- `.[0]` and `[0]` are errors. A record that is an array is reached with `any(., …)`, `. contains …` and `len(.)`.
+- `[0]` is an error, and in the preview `.[0]` too. A record that is an array is reached with `any(., …)`, `. contains …`, `len(.)` and **[product]** `.[0]`.
 - A name that starts with a digit or holds a hyphen needs quotes: `."2fa"`.
 
 ### 2.3 Strings
@@ -116,7 +124,7 @@ Its value is a moment in whole milliseconds; more digits of the second are cut o
 
 ### 2.7 `$` names
 
-`$` and ASCII letters. The known ones are in section 8.
+`$` and ASCII letters. The known ones are in section 8. **[product]** `$record` begins a path (2.2).
 
 ### 2.8 Symbols and operators
 
@@ -161,7 +169,11 @@ item       = literal                                    (* preview: NUMBER may s
            | "-" , NUMBER ;                             (* product *)
 call       = FUNCTION , "(" , [ or , { "," , or } ] , ")" ;
 
-path       = "." | ( NAME | "." , segment ) , { "." , segment | "[" , step , "]" } ;
+path       = "." | ( NAME | "." , segment ) , steps
+           | "." , "[" , step , "]" , steps             (* product *)
+           | "$record" , steps                          (* product *)
+           | "json" , "(" , or , ")" , steps ;          (* product *)
+steps      = { "." , segment | "[" , step , "]" } ;
 segment    = NAME | STRING ;
 step       = [ "*" ] | integer ;
 integer    = [ "-" ] , NUMBER ;
@@ -170,6 +182,8 @@ integer    = [ "-" ] , NUMBER ;
 Rules the grammar does not show:
 
 - The number of arguments and what each may be are checked after parsing the call (section 7).
+- **[product]** `json(…)` is read as any other call, with its arguments; the steps behind its `)` must touch it.
+- **[product]** `$index` and `$name` stand only behind the first `,` of a call of `any`, `all`, `count` or `sum` (14.10).
 - After `contains`, `icontains`, `startswith` and `endswith`, a regular expression is an error.
 - A list holds literals only: no path, no regular expression, no list, no comma at the end. An empty list is allowed.
 
@@ -360,7 +374,7 @@ A function takes exactly the arguments shown. Three kinds of argument:
 
 | Argument | What may stand there |
 |---|---|
-| path | a path only. `exists($line)`, `exists((a))` and `exists("a")` are errors |
+| path | a path only (2.2), **[product]** also `$record…` and `json(…)…`. `exists($line)`, `exists((a))` and `exists("a")` are errors |
 | value, array | any operand. A lone path or string is taken as a value, not as a test. A whole test is allowed and gives a boolean: `type(a > 1) == "boolean"` |
 | condition | a whole condition, with `and`, `or`, `not`. A bare string is a text search (section 9) |
 
@@ -377,13 +391,19 @@ A function takes exactly the arguments shown. Three kinds of argument:
 | `any(array, condition)` | true when some item passes | not an array: false. Empty: false |
 | `all(array, condition)` | true when every item passes | not an array: false. **Empty: true** |
 | `count(array, condition)` | the number of items that pass | not an array: missing, so `count(x, …) == 0` is **false** when `x` is missing |
+| `sum(array, value)` **[product]** | the values of all items added up, see 14.12 | not an array: missing. Empty: 0 |
+| `number(value)` **[product]** | the number that a text holds, see 14.13 | missing |
+| `text(value)` **[product]** | the value as text, see 14.13 | missing |
+| `json(value)` **[product]** | the value of the JSON that a text holds, see 14.13 | missing |
+
+**[product]** For `any`, `all`, `count` and `sum` an object is as good as an array: they go over the values of its members (14.11).
 
 "Missing" as a result behaves like a missing path: `len(5) != 3` is true, `len(5) == 3` is false.
 
-**Inside `any`, `all` and `count`:**
+**Inside `any`, `all` and `count`, and `sum` [product]:**
 
-- Every path starts at the item. `.` is the item. The fields of the record cannot be reached.
-- `$` fields are still those of the record.
+- Every path starts at the item. `.` is the item. The fields of the record cannot be reached in the preview; **[product]** `$record.user` reaches them (14.9).
+- `$` fields are still those of the record. **[product]** `$index` and `$name` are those of the item (14.10).
 - Calls can be nested; the inner one starts at the inner item.
 - The condition is turned into true or false by section 10: `any(items, sku)` is true when some item has a `sku` that is not `null` or `false`.
 
@@ -406,8 +426,9 @@ A path with `[*]` gives a fan: one value for each item, in order.
 | `is not` | **some** value is not of the kind | false |
 | `exists` | some value is present | false |
 | `missing` | no value is present | true |
-| `len type lower upper` | a new fan, the function applied to each value | empty fan |
-| `any all count` | the values are the items, missing ones included | as for an empty array |
+| `len type lower upper`, `number text json` **[product]** | a new fan, the function applied to each value | empty fan |
+| `any all count`, `sum` **[product]** | the values are the items, missing ones included | as for an empty array |
+| the second argument of `sum` **[product]** | each value is added | adds nothing |
 | a bare path, `and`, `or`, `not` | some value is true by section 10 | false |
 | arithmetic **[product]** | a new fan, see 14.1 | empty fan |
 
@@ -433,8 +454,10 @@ Take care with these:
 | `$valid` | boolean | false when the record is not valid JSON |
 | `$raw` | text | the raw text of the record |
 | `$key` **[product]** | text | see 14.4 |
+| `$index` **[product]** | number | position of the item, from 0, only inside `any`, `all`, `count`, `sum`. See 14.10 |
+| `$name` **[product]** | text | name of the member, in the same places. See 14.10 |
 
-They have no steps: `$raw[0]` and `$line.x` are errors. They are operands like a path, but `exists` and `missing` do not accept them. In the preview `$raw` is the compact JSON of generated records.
+They have no steps: `$raw[0]` and `$line.x` are errors. They are operands like a path, but `exists` and `missing` do not accept them. **[product]** `$record` is none of them: it begins a path (14.9). In the preview `$raw` is the compact JSON of generated records.
 
 **[product]**
 
@@ -462,6 +485,7 @@ A string alone where a test is expected is a text search: `"connection reset"`, 
 - It is plain text: names of members, punctuation and numbers are found too.
 - The raw text has JSON escapes in it. A value with a line break holds the two characters `\n`, so `"a\nb"` does not find it; `m contains "a\nb"` does.
 - `"abc"` is the same as `$raw contains "abc"`, and `/abc/` the same as `$raw matches /abc/`, outside `any`, `all` and `count`.
+- **[product]** Inside `sum` the item is searched in the same way, when a string stands there as a test: `sum(items, "a" or "b")`. That gives a boolean, so it is of no use there. Over an object the item is the value of the member (14.11).
 
 **Highlighting.** Compiling also returns the texts to mark in the view (`textTerms`), in the order of the condition: every bare string (`ignoreCase: false`), every bare regular expression, the pattern of every `matches`, and the right side of `contains` (`ignoreCase: false`) and `icontains` (`ignoreCase: true`) when it is a string literal. Terms under `not` are included. `startswith` and `endswith` give none.
 
@@ -479,7 +503,8 @@ This holds for paths, `$` fields, functions, literals and parentheses. `count(it
 
 A record that is not valid JSON has no fields. A test that reads one cannot be answered, not even by `missing`. Its result is **unknown**.
 
-- Unknown is decided on the text of the condition, not on the data. A test is unknown when any path stands anywhere inside it: on either side, in a function argument, in the condition of `any`, `all` or `count`, or in parentheses. `.` is a path.
+- Unknown is decided on the text of the condition, not on the data. A test is unknown when any path stands anywhere inside it: on either side, in a function argument, in the condition of `any`, `all` or `count`, in the value of `sum`, or in parentheses. `.` is a path.
+- **[product]** `$record` is a path. `json(…)` is unknown only when a path stands in its argument: `missing(json($raw).level)` is answered, and true (14.13).
 - "Test" here is the smallest part between `and`, `or`, `not` and the parentheses around them.
 - At the end, unknown counts as false: the record is not shown.
 - **[product]** A record too large to test ([design document](2026-12-23-bigjson-design.md), section 8) has no known content. Every test on it is unknown except those on `$line`, `$bytes` and `$key`. So `$valid`, `$raw` and text search are unknown too, and so is a test that combines one of them, or a path, with `$line`, `$bytes` or `$key`. The logic below is the same.
@@ -559,9 +584,10 @@ An error has a message and a span: `start` (first character) and `end` (after th
 | `Expected a list such as ["a", "b"] after "in"` | `a in 5`, `a in (1)`, `a in` | the token found there, or end |
 | `Expected a value in the list` | `a in [1, ]`, `a in [b]`, `a in [/x/]`, `a in [` | the token found there, or end |
 | `"X" is not a real date` | see 2.5 | the date |
-| `Unknown field "X". Use $line, $bytes, $valid, $raw` | an unknown `$` name, also `$` alone. **[product]** the list ends in `, $key` | the name |
+| `Unknown field "X". Use $line, $bytes, $valid, $raw` | an unknown `$` name, also `$` alone. **[product]** the list is `$line, $bytes, $valid, $raw, $key, $record, $index, $name` | the name |
+| **[product]** `"$index" stands only inside any, all, count and sum` | `$index`, or `$name` with that name, in any other place (14.10) | the name |
 | `Unknown function "X".` + hint | a word followed by `(` that is no function | the word |
-| `"len" is written len(value)` | the wrong number of arguments. The signature is that of 7.2: `exists(path)`, `any(array, condition)` and so on | the function name |
+| `"len" is written len(value)` | the wrong number of arguments. The signature is that of 7.2: `exists(path)`, `any(array, condition)`, `sum(array, value)` and so on | the function name |
 | `"exists" needs a field name` | the argument of `exists` or `missing` is not a path | the function name |
 | `Expected a field name after "."` | `a.`, `a. b`, `a.0` | the dot |
 | `Expected a position such as [0], or [*]` | `a[x]`, `a["b"]`, `a[1.5]`, `a[` | the token in the brackets, or end |
@@ -578,7 +604,7 @@ The hint is ` Did you mean "Y"?` with a space before it, or nothing. The word, i
 |---|---|
 | Unknown operator | `in is and or contains icontains startswith endswith matches` |
 | Unknown type | the kinds in the order of section 6.3 |
-| Unknown function | `exists missing len type lower upper any all count` |
+| Unknown function | `exists missing len type lower upper any all count`, **[product]** and behind them `sum number text json` |
 
 1. Find the known word with the smallest edit distance (insert, delete, replace, each 1). On a tie the earlier one wins.
 2. If the distance is at most 2 and smaller than the length of the known word, that is `Y`.
@@ -616,7 +642,7 @@ The place is found from the tokens before the typed part. The first line that fi
 | `in` | value as a list |
 | a comparison, `contains`, `icontains`, `startswith`, `endswith`, `matches` | value, for the path before it |
 | another keyword (`and`, `or`, `not`), `(`, `,` | operand |
-| `)` that closes `len type lower upper count` | operator |
+| `)` that closes `len type lower upper count`, **[product]** `sum number text json` | operator |
 | any other `)` | connector |
 | a literal, a regular expression or a kind | connector |
 | a path on the right side of a comparison | connector |
@@ -642,6 +668,8 @@ Details:
 - **A finished field name.** When the typed part is a whole field and nothing else fits, the operators for it are offered at the cursor with a space on both sides: `level` offers ` == `. The typed text is not replaced.
 - **Values.** Those of the profile, at most 12, most frequent first, whose text contains the typed text. `detail` is the share. After a text operator only text values. After `matches` nothing. For a number field without listed values, and only while nothing is typed: minimum, median, p95 and maximum. After `$valid ==`: `false` ("broken lines"), then `true` ("readable records").
 - **Inside `any`, `all`, `count`**, after the comma, only the fields of the items are offered, relative to the item: `any(items, pr` offers `price`. For `.` the values of the items are used.
+- **[product]** The same holds inside `sum`, and over an object for the fields of its members. In these places, and only there, the `$` fields begin with `$record.`, `$index` and, over an object, `$name`. `$record.` is put in without a space behind it.
+- **[product]** Behind `$record.` come the fields of the record. Behind `json(…).` comes nothing.
 
 Texts in `detail`:
 
@@ -654,8 +682,10 @@ Texts in `detail`:
 | `lower`, `upper` | text in lower case, text in upper case |
 | `any`, `all`, `count` | some element passes, every element passes, how many elements pass |
 | `$line`, `$bytes`, `$valid`, `$raw` | record number, size of the record, false for broken lines, the raw text |
+| `sum`, `number`, `text`, `json` **[product]** | adds up a value of each element, a text as a number, a value as text, the JSON inside a text |
+| `$record`, `$index`, `$name` **[product]** | the whole record, position, from 0, name of the member |
 
-(The detail of `len` is "length of text, array, object".)
+(The detail of `len` is "length of text, array, object", and that of `$index` "position, from 0".)
 
 `kind` is `field`, `function`, `record` (`$` fields), `operator`, `value` or `type`.
 
@@ -666,6 +696,9 @@ Texts in `detail`:
 | `$valid` | `== !=` |
 | `$line`, `$bytes` | `> >= < <= == != in` |
 | `$raw` | `contains matches startswith endswith` |
+| `$index` **[product]** **[filled in]** | as `$line` |
+| `$name` **[product]** **[filled in]** | as `$key` (14.4) |
+| `$record.…` **[product]** | as that field of the record |
 | any other | `== !=`; `> >= < <=` if numbers were seen; `contains` if text or arrays were seen; `startswith endswith matches` if text was seen; `in` if text or numbers were seen; `is`; `== null` |
 | a function result or an unknown field | as for a field with text and numbers |
 
@@ -681,7 +714,7 @@ The product may do better here; it must not do worse.
 
 ## 14. Product rules
 
-Everything here applies to the product only. Unmarked rules are the designer's decisions. Lines and sections marked **[filled in]** settle a point which those decisions left open and which the implementation cannot avoid. The designer accepted them on 2026-12-23, so they are as binding as the rest.
+Everything here applies to the product only. Unmarked rules are the designer's decisions. Lines and sections marked **[filled in]** settle a point which those decisions left open and which the implementation cannot avoid. The designer accepted them on 2026-12-23, so they are as binding as the rest. Sections 14.9 to 14.14 came on 2026-12-29 with [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md), which the owner approved; **[filled in]** marks there what that design left open.
 
 ### 14.1 Arithmetic
 
@@ -812,7 +845,7 @@ What this changes against the preview, besides the errors:
 |---|---|
 | A regular expression used as a value: `a == /x/`, `len((/x/))`, `/x/ is object` | counts as missing. In the preview `a == /x/` is true for an empty object, and `/x/ is object` is true |
 | A date literal used other than in 5.3: `2026-12-15 is object`, `len(2026-12-15)` | counts as missing. In the preview it is an object with two members. Alone as a condition it stays true |
-| A regular expression alone as the argument of `len type lower upper any all count` | counts as missing. In the preview it is a text search and gives a boolean |
+| A regular expression alone as the argument of `len type lower upper any all count sum number text json` | counts as missing. In the preview it is a text search and gives a boolean |
 | Text search in an item that is missing: `any(items[*].name, "x")` | false for that item. In the preview the bare string makes the **whole condition** false, and a bare pattern searches the text `undefined` |
 | Compact JSON of an item (section 9) | members in the order of the file, numbers as written in the file. The preview reorders keys that look like numbers and writes `1.0` as `1` |
 | `$raw`, `$bytes`, text search | the current text of the record, as in the table of section 8: without the line break that ends it (`\n` or `\r\n`), white space inside it included, pending changes applied. In an object container it is the text of the member's value |
@@ -840,6 +873,89 @@ The day must exist in its month. February has 29 days in a leap year: a year tha
 
 Four parts with dots between them. Each part is `0`, or starts with 1 to 9 and is at most 255. The expression is `^(?:P\.){3}P$`, where `P` stands for `(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)`. `0.0.0.0` is an address, `01.2.3.4` is not.
 
+### 14.9 `$record`
+
+The record that is tested. Path steps follow it as they follow a name: `$record.user.id`, `$record."user-agent"`, `$record.tags[0]`, `$record.items[*].sku`, `$record[0]`. The parts must touch, as in 2.2, and case is ignored, as for every `$` name.
+
+- Outside of `any`, `all`, `count` and `sum` it is the same as `.`. Its use is inside of them, where every other path begins at the item: `any(items, owner == $record.user)`. In calls inside of each other it is always the record, never the item of the outer call.
+- It is a path in every rule about paths. `exists($record.user)` is allowed, `$record` alone is a value that is there, and a test with it is unknown on a broken record and on one too large to test.
+- In a stage it is the record of the list that the stage is about, not the one around it. In a query it is the record of the file, in every step (Queries reference, 6.4).
+
+| Condition | On `{"user": "ann", "items": [{"owner": "bob"}, {"owner": "ann"}]}` |
+|---|---|
+| `any(items, owner == $record.user)` | true |
+| `any(items, owner == user)` | false: `user` is looked for in the item |
+| `all(items, owner == $record.user)` | false |
+
+### 14.10 `$index` and `$name`
+
+Inside of `any`, `all`, `count` and `sum`, for the innermost of them:
+
+| Name | Value |
+|---|---|
+| `$index` | the position of the item, from 0, as in `items[0]` |
+| `$name` | over an object: the name of the member, as text, after its escapes are read. Over a list, and over a fan, it is missing |
+
+- Over a fan (7.3) the position is that of the value in the fan; missing values count. Over an object it is that of the member, by 14.11.
+- "Inside" is everything behind the first `,` of the call. The first argument belongs to what is around the call: in `any(rows, any(cells, …))` a `$index` in the first argument of the inner call would be the position of the row.
+- In every other place they are errors at the name, also in the first argument of the outermost call: `"$index" stands only inside any, all, count and sum`, and the same with `"$name"`. The error comes when the name is read, so before the arguments of the call around it are counted. **[filled in]** The message has the name in lower case.
+- They are values like `$line`: no steps, and not for `exists` and `missing`.
+- `$key` stays the name of the record in its container.
+
+| Condition | On `{"env": {"PATH": "x", "HOME": "y"}, "tags": ["a", "b"]}` |
+|---|---|
+| `any(tags, $index == 1 and . == "b")` | true |
+| `any(env, $name == "HOME")` | true |
+| `any(env, $index == 1 and $name == "HOME")` | true |
+| `any(tags, $name is string)` | false: a list has no names |
+
+### 14.11 Objects in `any`, `all`, `count` and `sum`
+
+They go over the values of its members: `any(prices, . > 100)`. Every path starts at the value.
+
+- A name that occurs twice counts once, at its first place, with its last value.
+- `{}` is as `[]`: `any` is false, `all` is true, `count` and `sum` are 0.
+- For every value that is neither a list nor an object the table of 7.2 stays: `any` and `all` are false, `count` and `sum` are missing.
+- `[*]` still opens lists only: `any(prices[*], …)` is false for an object. The values of a fan are the items themselves, so an object among them is an item and is not opened.
+- Text search in a member looks at its value, by the table of section 9, and not at its name.
+
+### 14.12 `sum(array, value)`
+
+`sum(items, price * qty) > 1000`. The second argument is a value of the item, not a condition: a lone string is no text search, and a whole test gives a boolean, which is no number.
+
+- The values are added from left to right by the rules of `+` (14.1), starting at 0. When the value is a fan, each of its values is added; an empty fan adds nothing.
+- One value that is missing or no number makes the whole sum "no number", so every test on it is false, also `!=`. A sum that left it out would look right and be wrong. `sum(items, number(price))` adds up numbers in texts.
+- An empty list or object: 0. Neither a list nor an object: missing, as for `count`. So `sum(x, …) != 0` is true when `x` is missing.
+- The average is `sum(items, price) / count(items, true)`.
+
+| Condition | `[{"price": 10}, {"price": 20}]` | `[{"price": 10}, {}]` | `[]` | `items` missing |
+|---|---|---|---|---|
+| `sum(items, price) == 30` | true | false | false | false |
+| `sum(items, price) != 30` | false | false | true | true |
+| `sum(items, price) == 0` | false | false | true | false |
+
+### 14.13 `number(value)`, `text(value)`, `json(value)`
+
+| Function | Result | Otherwise |
+|---|---|---|
+| `number` | a number as it is; a text, without white space around it, that has the format `numeric` (6.2), as that number, exact as 14.3 says; `true` is 1, `false` is 0 | missing, also for `""`, `null`, and a text whose number is too large for a double |
+| `text` | a text as it is; a number of the record as it is written; `"true"`, `"false"`, `"null"`; a list or an object as its compact JSON: without white space outside of texts, and otherwise as it is written, with its digits, its escapes and its doubled names | missing for missing |
+| `json` | the value of a text that is valid JSON, white space around it allowed; its numbers keep their digits | missing |
+
+These are `Number`, `String` and `JSON.parse` of the Queries reference, 9.
+
+- **[filled in]** A calculated number, one of a `$` name and one that stands in the condition are written as a calculated number of a query (Queries reference, 5): `text(1.0)` is `"1"`, `text(price * 2)` is `"3"` for `1.5`.
+- **Steps behind `json`.** Path steps can touch the `)` of `json`, and of no other function: `json(payload).status == 500`, `any(json(payload).items, qty > 1)`, `json(payload)[0]`. Behind any other `)` they give `Expected "and" or "or" before "."`, and so do steps that do not touch.
+- **`exists` and `missing`** take such a path: `missing(json(payload).status)` is true when `payload` is missing, is no JSON, or has no such member. **[filled in]** They take `json(…)` without steps too: `exists(json(payload))` asks whether the text is JSON.
+- **[filled in] Broken records.** A test is unknown when a path stands in the argument of `json`, as in that of every function. The steps behind it read nothing of the record, so `json($raw).level` can be asked: `json($raw)` is missing for a broken record.
+- On a fan each of the three gives a new fan, as `len` does, and the steps behind `json` go on from each value. "No number" (14.1) goes through all three, and through the steps behind `json`.
+- A regular expression or a date literal as the argument counts as missing (14.6). A lone string is a value: `number("5")` is 5.
+- Without a `(` behind them `sum`, `number`, `text` and `json` are field names, as `len` is.
+
+### 14.14 Steps behind `.`
+
+`.[0]`, `.[-1]`, `.[*]` and `.[]` are allowed, and further steps behind them: `any(pairs, .[0] == "a" and .[1] > 1)`. The `[` must touch the `.`. `[0]` at the start of a path stays an error.
+
 ## 15. Preview and product
 
 | # | Point | Preview | Product | Section |
@@ -853,7 +969,7 @@ Four parts with dots between them. Each part is `0`, or starts with 1 to 9 and i
 | 7 | `is integer` | judged after rounding; `9007199254740992.5` is, `1e400` is not | judged as written; the reverse | 14.3 |
 | 8 | order of text | UTF-16 units | code points | 14.3 |
 | 9 | `$key` | error | name of the member | 14.4 |
-| 10 | message for an unknown `$` name | four names | five names | 12.2 |
+| 10 | message for an unknown `$` name | four names | eight names | 12.2 |
 | 11 | regular expression syntax | JavaScript, with look-around and back-references | Rust `regex` | 14.5 |
 | 12 | regular expression flags | `i m s u v d`; `g` and `y` ignored; `x` an error | `i m s x`; all others an error | 14.5 |
 | 13 | characters in patterns | UTF-16 units, ASCII `\d \w` | code points, Unicode `\d \w` | 14.5 |
@@ -870,6 +986,13 @@ Four parts with dots between them. Each part is `0`, or starts with 1 to 9 and i
 | 24 | `is ipv4` | `01.2.3.4` is accepted | no leading zeros | 14.8 |
 | 25 | `$line` of an inserted record | the number of the record beside it | missing | 8, 14.6 |
 | 26 | records too large to test | do not occur | only `$line`, `$bytes` and `$key` are known | 11 |
+| 27 | `$record` | error | the record, also inside `any`, `all`, `count`, `sum` | 14.9 |
+| 28 | `$index`, `$name` | errors | position of the item, name of the member | 14.10 |
+| 29 | `any`, `all`, `count` over an object | "not an array" | they go over the values of its members | 14.11 |
+| 30 | `sum(array, value)` | unknown function | adds up a value of each item | 14.12 |
+| 31 | `number(value)`, `text(value)`, `json(value)` | unknown functions | turn a value into another one | 14.13 |
+| 32 | steps behind the `)` of `json` | error | a path from the value of the JSON | 14.13 |
+| 33 | `.[0]`, `.[*]` | errors | an item, or every item, of the record or the item | 14.14 |
 
 Decided rules on which the two already agree: `len` in code points, items and members; `1 == 1.0`; `1.0` and `1e2` are integers; no normalisation; default Unicode case mapping; `matches` searches anywhere; the last of two equal keys counts; `x != v` is true when `x` is missing.
 
@@ -879,7 +1002,7 @@ Mind one difference. A JSON Schema keyword passes when the value is missing or h
 
 ### 16.1 JSON Schema validation keywords
 
-Rows marked **P** need arithmetic and run only in the product.
+Rows marked **P** need arithmetic or a rule of 14.9 to 14.14, and run only in the product.
 
 | Keyword | Condition |
 |---|---|
@@ -900,6 +1023,10 @@ Rows marked **P** need arithmetic and run only in the product.
 | `items` | `all(items, price is number and qty >= 1)` |
 | `prefixItems` | `point[0] is number and point[1] is number` |
 | `minProperties`, `maxProperties` | `len(user) >= 1 and len(user) <= 20` |
+| `propertyNames` **P** | `all(user, $name matches /^[a-z_]+$/)` |
+| `patternProperties` **P** | `all(env, not ($name startswith "N_") or . is number)` |
+| `additionalProperties: false` **P** | `all(user, $name in ["id", "email"])` |
+| `additionalProperties` with a schema **P** | `all(user, $name in ["id", "email"] or . is string)` |
 | `required` | `exists(id) and exists(user.email)` |
 | `dependentRequired` | `missing(card) or exists(address)` |
 | `dependentSchemas` | `missing(card) or address.zip is string` |
@@ -912,7 +1039,9 @@ Rows marked **P** need arithmetic and run only in the product.
 
 `multipleOf` with fractions follows IEEE arithmetic: `0.3 % 0.1 == 0` is false.
 
-Conditions cannot say `propertyNames`, `patternProperties`, `additionalProperties`, `unevaluatedProperties` and `unevaluatedItems`: there is no way to go over the names of an object, except over the container itself with `$key`. The formats that have no kind (`time`, `duration`, `hostname`, `ipv6`, `uri-reference`, `iri`, `json-pointer`, `regex` and others) need `matches`.
+For the record itself `.` stands in the place of `user`: `all(., $name in ["id", "email"])`. Beside `patternProperties` the patterns stand in the condition for `additionalProperties` too: `all(user, $name in ["id"] or $name startswith "N_")`.
+
+Conditions cannot say `unevaluatedProperties` and `unevaluatedItems`: a condition does not know which members and items another part of it has looked at. Neither can they say a schema that refers to itself (`$ref` to a part that holds it), because no condition goes down to every depth. The formats that have no kind (`time`, `duration`, `hostname`, `ipv6`, `uri-reference`, `iri`, `json-pointer`, `regex` and others) need `matches`.
 
 ### 16.2 validator.js
 
@@ -937,7 +1066,7 @@ Conditions cannot say `propertyNames`, `patternProperties`, `additionalPropertie
 | `isISO8601`, `isRFC3339` | `ts is date-time` |
 | `isDate` | `day is date` |
 | `isAfter`, `isBefore` | `ts > 2026-12-15 and ts < 2026-12-16` |
-| `isJSON` | `payload is json` |
+| `isJSON` | `payload is json`; what stands in it: `json(payload).status == 500` **P** |
 | `isAlpha`, `isAlphanumeric` | `code matches /^[A-Za-z]+$/`, `code matches /^[A-Za-z0-9]+$/` |
 | `isLowercase`, `isUppercase` | `code == lower(code)`, `code == upper(code)` |
 | `isHexadecimal` | `hash matches /^[0-9a-f]+$/i` |
@@ -957,6 +1086,9 @@ The kinds follow section 6, not the options and details of validator.js. Checks 
 | compare two fields | `shipped_at < created_at` |
 | calculate with fields **P** | `total != price * qty` |
 | compare two parts of a record | `count(items, qty > 1) == len(items)` |
+| compare an item with its record **P** | `any(items, owner == $record.user)` |
+| add up the items **P** | `total != sum(items, price * qty)` |
+| the order of items **P** | `all(steps, no == $index + 1)` |
 | search everything | `"connection reset"`, `/time ?out/i` |
 | find broken records | `$valid == false` |
 | size and place of a record | `$bytes > 1000000`, `$line > 500000` |
@@ -978,9 +1110,25 @@ For an error, `preview: true` says only that both refuse the condition. The mess
 
 | `expect` | `preview: true` | `preview: false` | Total |
 |---|---|---|---|
-| `true` | 132 | 32 | 164 |
-| `false` | 89 | 23 | 112 |
-| `"error"` | 36 | 7 | 43 |
-| Total | 257 | 62 | 319 |
+| `true` | 133 | 139 | 272 |
+| `false` | 97 | 61 | 158 |
+| `"error"` | 64 | 7 | 71 |
+| Total | 294 | 207 | 501 |
 
-All 257 `preview: true` cases were run against the preview on 2026-12-23, and all passed. The `preview: false` cases cannot be confirmed there. Object containers, records with pending changes, inserted records and records too large to test do not fit this form; they need tests of their own.
+All 294 `preview: true` cases were run against the preview on 2026-12-29, and all passed. The `preview: false` cases cannot be confirmed there. The cases from `any(items, owner == $record.user)` on came with [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md); of the older ones `any(user, . == 1)` changed then, by 14.11. Object containers, records with pending changes, inserted records and records too large to test do not fit this form; they need tests of their own.
+
+### 17.1 Each case inside of a query
+
+A condition means the same in the filter bar and in a query, and the cases prove it: the program and the demo server run each case twice, as a condition, and as the query `$.filter(` + the condition + `)` on the same record.
+
+- **A result.** The query writes one output when the case expects `true`, and none when it expects `false`. The output is the record as compact JSON.
+- **An error.** The message is the same. The place in the query is `start + 9` to `end + 9`, with two exceptions, where L is the length of the condition, white space at its end included:
+  1. An error at the end of the condition, one with `start == end`, stands in the query at the `)`: L + 9 to L + 10.
+  2. `Missing closing quote` and `Missing closing "/"` run to the end of the query: `start + 9` to L + 10.
+- **Left out** are only these:
+  1. Records that are not valid JSON. The query must skip them: no output, and `skipped` is 1.
+  2. Conditions whose `(` and `)` do not close one another, counted over the tokens of section 2.
+  3. **[filled in]** Texts that begin as the old form of a query does, `r => …`: a query has a message of its own for them (Queries reference, 6.3).
+  4. **[filled in]** Conditions beyond a limit that only queries have: more than 16 regular expressions, one of more than 8 KiB, or a query of more than 256 KiB with the condition in it (Queries reference, 14). No case is one.
+
+Random conditions on random records are compared in the same way in both programs: the filter, `$.filter(…)`, and `$.map(r => [r].some(…))`, the method on a list that holds the record; the name of the function is one that no path of the condition begins with. The method leaves out text search, which looks at the text of the record in one place and at compact JSON in the other, and `$index` and `$name` outside of the four functions.
