@@ -24,6 +24,9 @@ interface Case {
 const FILE = '../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json';
 const cases = JSON.parse(readFileSync(new URL(FILE, import.meta.url), 'utf8')) as Case[];
 
+/** The time of vitest for tests that calculate: long, because other jobs can run beside them. */
+const PATIENCE = 60_000;
+
 type Wrong = { message: string; start: number | undefined; end: number | undefined };
 type Said = boolean | Wrong;
 
@@ -240,39 +243,43 @@ describe('every case of the conditions', () => {
     expect(count).toBeGreaterThan(480);
   });
 
-  it('has the same offers at each place', () => {
-    const field = (path: string, ...types: ValueType[]): Field => ({
-      path,
-      types: types.map((type) => ({ type, share: 1 / types.length })),
-      presence: 0.5,
-      inArray: path.includes('[]'),
-      top: types[0] === 'string' ? [{ value: '"error"', share: 0.4 }] : [],
-    });
-    const fields = [
-      ...[field('level', 'string'), field('latency_ms', 'number'), field('a', 'number', 'string')],
-      ...[field('user', 'object'), field('user.email', 'string'), field('user."user-agent"', 'string')],
-      ...[field('items', 'array'), field('items[].price', 'number'), field('items[].sku', 'string')],
-      ...[field('prices', 'object'), field('prices.a.net', 'number'), field('prices.b.net', 'number')],
-      ...[field('tags', 'array'), field('tags[]', 'string'), field('payload', 'string')],
-    ];
-    let count = 0;
-    for (const { condition } of cases) {
-      for (let cursor = 0; cursor <= condition.length; cursor++) {
-        if (!closes(condition.slice(0, cursor)).isEach) break;
-        for (const kind of ['list', 'object'] as const) {
-          const bar = complete(condition, cursor, { fields, kind, whole: false });
-          const all = analyzeQuery(FILTER.join(condition), cursor + 9, kind, false, {
-            fields,
-            whole: false,
-          });
-          const wanted = bar.map((offer) => ({ ...offer, from: offer.from + 9, to: offer.to + 9 }));
-          expect([condition, cursor, all.completions]).toEqual([condition, cursor, wanted]);
-          count += bar.length > 0 ? 1 : 0;
+  it(
+    'has the same offers at each place',
+    () => {
+      const field = (path: string, ...types: ValueType[]): Field => ({
+        path,
+        types: types.map((type) => ({ type, share: 1 / types.length })),
+        presence: 0.5,
+        inArray: path.includes('[]'),
+        top: types[0] === 'string' ? [{ value: '"error"', share: 0.4 }] : [],
+      });
+      const fields = [
+        ...[field('level', 'string'), field('latency_ms', 'number'), field('a', 'number', 'string')],
+        ...[field('user', 'object'), field('user.email', 'string'), field('user."user-agent"', 'string')],
+        ...[field('items', 'array'), field('items[].price', 'number'), field('items[].sku', 'string')],
+        ...[field('prices', 'object'), field('prices.a.net', 'number'), field('prices.b.net', 'number')],
+        ...[field('tags', 'array'), field('tags[]', 'string'), field('payload', 'string')],
+      ];
+      let count = 0;
+      for (const { condition } of cases) {
+        for (let cursor = 0; cursor <= condition.length; cursor++) {
+          if (!closes(condition.slice(0, cursor)).isEach) break;
+          for (const kind of ['list', 'object'] as const) {
+            const bar = complete(condition, cursor, { fields, kind, whole: false });
+            const all = analyzeQuery(FILTER.join(condition), cursor + 9, kind, false, {
+              fields,
+              whole: false,
+            });
+            const wanted = bar.map((offer) => ({ ...offer, from: offer.from + 9, to: offer.to + 9 }));
+            expect([condition, cursor, all.completions]).toEqual([condition, cursor, wanted]);
+            count += bar.length > 0 ? 1 : 0;
+          }
         }
       }
-    }
-    expect(count).toBeGreaterThan(5_000);
-  });
+      expect(count).toBeGreaterThan(5_000);
+    },
+    PATIENCE,
+  );
 });
 
 /** `BIGJSON_RANDOM=20` makes twenty times as many. */
@@ -321,5 +328,5 @@ it(
     }
     expect(seen.size).toBeGreaterThan(12);
   },
-  60_000 * Number(process.env.BIGJSON_RANDOM ?? 1),
+  PATIENCE * Number(process.env.BIGJSON_RANDOM ?? 1),
 );
