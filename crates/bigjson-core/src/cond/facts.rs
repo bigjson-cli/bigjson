@@ -317,6 +317,21 @@ mod tests {
             ("(a + -b) * 2 in [1]", vec!["a", "b"]),
             ("type(a or not b) == \"boolean\"", vec!["a", "b"]),
             ("$line == 1", vec![]),
+            // The record from inside of a call.
+            (
+                "any(items, owner == $record.user)",
+                vec!["items", "items[].owner", "user"],
+            ),
+            ("any(a, any($record.b, c))", vec!["a", "b", "b[].c"]),
+            ("any(a, any($record.b, $record.c.d))", vec!["a", "b", "c.d"]),
+            ("any(5, $record)", vec!["."]),
+            ("$record.a", vec!["a"]),
+            ("sum(a, b * $index)", vec!["a", "a[].b"]),
+            (".[0].a", vec!["[0].a"]),
+            // What stands in the text is no field.
+            ("json(p).a == 1 and json(p.q)[0]", vec!["p", "p.q"]),
+            ("any(json(p).items, qty > $record.min)", vec!["p", "min"]),
+            ("json($raw).a == 1", vec![]),
         ] {
             let found: Vec<_> = of(text).0.fields.iter().map(ToString::to_string).collect();
             assert_eq!(found, fields, "{text}");
@@ -390,6 +405,13 @@ mod tests {
             ("any(a, \"x\")", vec![]),
             ("any(a, $bytes > 1)", vec![MetaField::Bytes]),
             ("\"x\" == a", vec![]),
+            (
+                "json($raw).a and any(a, sum($record.b, $line))",
+                vec![MetaField::Line, MetaField::Raw],
+            ),
+            ("any(a, $index == 1 and $name == \"b\")", vec![]),
+            // A text alone is a value there, and no search.
+            ("sum(a, \"x\") == 1", vec![]),
         ] {
             assert_eq!(of(text).0.meta, meta, "{text}");
         }
@@ -414,6 +436,9 @@ mod tests {
             ["a\n false", "b false"]
         );
         assert!(shown("a startswith \"x\" or a endswith \"y\" or a == \"z\"").is_empty());
+        // In the text of JSON and in an item that is added.
+        assert_eq!(shown("json(a).b contains \"c\""), ["c false"]);
+        assert!(shown("sum(a, \"x\") == 1").is_empty());
         assert!(shown("a contains b or a contains 5 or len(\"x\") == 1").is_empty());
     }
 }

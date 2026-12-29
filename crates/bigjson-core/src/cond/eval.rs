@@ -1,7 +1,7 @@
 //! Testing one record (Conditions reference, sections 5 to 11 and 14).
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -12,7 +12,7 @@ use super::outside::{Outside, PickedItems};
 use super::program::{Each, Items, Logic, Operand, Program, Scope, Test, TestKind};
 use super::search::Search;
 use super::tree::{Function, ItemField, Kind, Literal, TextTest};
-use super::value::{Val, compact, equal, is_unique, members, order};
+use super::value::{Shared, Val, compact, equal, is_unique, members, order};
 use super::watch::Watch;
 use super::{Content, MetaField, Subject, Tested};
 use crate::cancel::Cancel;
@@ -83,7 +83,7 @@ fn finish<'a, O: Outside>(
         text,
         bytes,
         valid: valid.unwrap_or(false),
-        readable: OnceCell::new(),
+        held: &Held::default(),
         start: Start {
             paths: &program.scope.paths,
             found: Found::In(text.unwrap_or_default(), found),
@@ -107,6 +107,7 @@ pub(super) struct Known<'r, 'a> {
     pub(super) valid: bool,
     pub(super) bytes: u64,
     pub(super) number: Option<u64>,
+    pub(super) held: &'r Held<'a>,
 }
 
 /// Tests one part of a condition on such a record. The caller sees to it that the
@@ -126,7 +127,7 @@ pub(super) fn test_known<'a, O: Outside>(
         text: Some(&[]),
         bytes: known.bytes,
         valid: known.valid,
-        readable: OnceCell::new(),
+        held: known.held,
         start: Start {
             paths: known.paths,
             found: Found::Values(known.values),
@@ -150,42 +151,18 @@ fn picked(text: &[u8], value: Option<Value>) -> Val<'_> {
 
 /// What a condition of a query looks at, once for all the values that it is asked of.
 pub(super) struct Surrounding<'r, 't, P> {
-    program: &'t Program<P>,
-    record: Record<'r, 't>,
+    pub(super) program: &'t Program<P>,
+    /// It is a valid one.
+    pub(super) subject: Subject<'t>,
+    /// One value for each path of [`Program::scope`].
+    pub(super) found: &'r [Val<'t>],
+    /// The same for [`Program::names`].
+    pub(super) names: &'r [Val<'t>],
+    pub(super) watch: &'t Watch<'t>,
+    pub(super) held: Held<'t>,
 }
 
-impl<'r, 't, P> Surrounding<'r, 't, P> {
-    /// `found` and `names` have one value for each path of [`Program::scope`] and of
-    /// [`Program::names`]. The record is valid.
-    pub(super) fn new(
-        program: &'t Program<P>,
-        subject: Subject<'t>,
-        found: &'r [Val<'t>],
-        names: &'r [Val<'t>],
-        watch: &'t Watch<'t>,
-    ) -> Self {
-        let text = match subject.content {
-            Content::Text(text) => text,
-            Content::TooLarge { .. } => &[],
-        };
-        let start = Start {
-            paths: &program.scope.paths,
-            found: Found::Values(found),
-            item: None,
-        };
-        let record = Record {
-            subject,
-            text: Some(text),
-            bytes: text.len() as u64,
-            valid: true,
-            readable: OnceCell::new(),
-            start,
-            names,
-            watch,
-        };
-        Self { program, record }
-    }
-
+impl<'t, P> Surrounding<'_, 't, P> {
     /// Whether the condition is true. `value` is what its `.` is, and its place in a list.
     /// `None`: it is the record. `found` has one value for each path of [`Program::value`],
     /// when the caller knows them.
@@ -197,16 +174,34 @@ impl<'r, 't, P> Surrounding<'r, 't, P> {
     where
         't: 'a,
     {
+        let text = match self.subject.content {
+            Content::Text(text) => text,
+            Content::TooLarge { .. } => &[],
+        };
+        let record = Record {
+            subject: self.subject,
+            text: Some(text),
+            bytes: text.len() as u64,
+            valid: true,
+            held: &self.held,
+            start: Start {
+                paths: &self.program.scope.paths,
+                found: Found::Values(self.found),
+                item: None,
+            },
+            names: self.names,
+            watch: self.watch,
+        };
         let logic = &self.program.logic;
         let (Some((value, index)), Some(scope)) = (value, &self.program.value) else {
-            return self.record.place().logic::<O>(logic).is_true();
+            return record.place().logic::<O>(logic).is_true();
         };
         let mut picked = Vec::new();
         let start = Start {
             paths: &scope.paths,
             found: match found {
                 Some(found) => Found::Values(found),
-                None => pick_in::<O>(scope, value, &mut picked, self.record.watch),
+                None => pick_in::<O>(scope, value, &mut picked, self.watch),
             },
             item: Some(Item {
                 value,
@@ -215,7 +210,7 @@ impl<'r, 't, P> Surrounding<'r, 't, P> {
             }),
         };
         let place = Place {
-            record: &self.record,
+            record: &record,
             start: &start,
         };
         place.logic::<O>(logic).is_true()
@@ -251,8 +246,7 @@ struct Record<'r, 'a> {
     bytes: u64,
     /// False also when nothing asked for it.
     valid: bool,
-    /// The text, with U+FFFD for what is not UTF-8. Made when it is needed.
-    readable: OnceCell<Cow<'a, str>>,
+    held: &'r Held<'a>,
     /// Where the paths begin that begin at the record.
     start: Start<'r, 'a>,
     /// What the paths of [`Program::names`] lead to.
@@ -271,7 +265,7 @@ impl<'a> Record<'_, 'a> {
 
     fn readable(&self) -> &Cow<'a, str> {
         let text = || String::from_utf8_lossy(self.text.unwrap_or_default());
-        self.readable.get_or_init(text)
+        self.held.readable.get_or_init(text)
     }
 
     fn meta(&self, field: MetaField) -> Val<'a> {
@@ -287,6 +281,35 @@ impl<'a> Record<'_, 'a> {
                 key.map_or(Val::Missing, Val::Text)
             }
         }
+    }
+
+    /// The value of `json`. Calls inside of each other can ask for the same text of the
+    /// record, up to the limit of nesting, so a copy that somebody still has is used again.
+    fn parsed<'v, O: Outside>(&self, text: Val<'v>) -> Val<'v>
+    where
+        'a: 'v,
+    {
+        let place = match &text {
+            // A text that was made can give its place to another one.
+            Val::Json(_, json) => {
+                let record = self.text.unwrap_or_default().as_ptr_range();
+                let place = json.as_ptr();
+                record.contains(&place).then_some(place)
+            }
+            _ => None,
+        };
+        let mut made = self.held.made.get_or_init(Box::default).borrow_mut();
+        made.retain(|(_, value)| value.is_there());
+        let mut known = made.iter();
+        let known = known.find(|(other, _)| Some(*other) == place);
+        if let Some(value) = known.and_then(|(_, value)| value.get()) {
+            return value;
+        }
+        let value = text.parsed::<O>(self.watch);
+        if let (Some(place), Some(shared)) = (place, value.shared()) {
+            made.push((place, shared));
+        }
+        value
     }
 
     /// Notes that the whole text is about to be gone through, and says whether to
@@ -307,6 +330,17 @@ impl<'a> Record<'_, 'a> {
                     && found(self.readable().as_bytes())))
     }
 }
+
+/// What is made of the text of a record when it is needed, and then used again.
+#[derive(Default)]
+pub(super) struct Held<'a> {
+    /// The text, with U+FFFD for what is not UTF-8.
+    readable: OnceCell<Cow<'a, str>>,
+    /// What `json` has made of texts inside of it, by the place of each.
+    made: OnceCell<Box<MadeValues>>,
+}
+
+type MadeValues = RefCell<Vec<(*const u8, Shared)>>;
 
 /// Where a part of a condition is tested. It is on the stack at each level of
 /// nesting, so it is small.
@@ -348,6 +382,7 @@ enum Found<'r, 'a> {
 
 impl<'a> Start<'_, 'a> {
     /// What the path at this place leads to.
+    #[inline]
     fn value(&self, path: usize) -> Val<'a> {
         match (&self.found, self.item) {
             (Found::In(text, found), _) => picked(text, found[path]),
@@ -456,9 +491,15 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
         right: &'a Operand<O::Picker>,
         test: impl Fn(&Val<'a>, &Val<'a>) -> bool,
     ) -> bool {
-        // The right side can hold further tests. The left one is only read after
-        // it, because reading can copy a text as large as the record.
-        let (left, right) = (self.operand::<O>(left), self.operand::<O>(right));
+        // A side can hold further tests. The other one is only worked out after it, because
+        // that can copy a text as large as the record.
+        let (left, right) = if left.holds_a_test() {
+            let left = self.operand::<O>(left);
+            (left, self.operand::<O>(right))
+        } else {
+            let right = self.operand::<O>(right);
+            (self.operand::<O>(left), right)
+        };
         let read = |values: Values<'a>| values.map(self.watch(), read::<O>);
         let (left, right) = (read(left), read(right));
         left.some_pair::<O>(&right, self.watch(), test)
@@ -579,6 +620,12 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
 
     fn call<O: Outside>(self, function: Function, value: &'a Operand<O::Picker>) -> Values<'a> {
         let (values, watch) = (self.operand::<O>(value), self.watch());
+        let values = match values {
+            Values::One(text) if function == Function::Json => {
+                return Values::One(self.record.parsed::<O>(text));
+            }
+            values => values,
+        };
         let is_present = |value: &Val<'a>| !matches!(value, Val::Missing | Val::NoNumber);
         let is_there = |value: &Val<'a>| !matches!(value, Val::Missing);
         // "No number" goes through every function.
@@ -916,6 +963,8 @@ fn to_text<'a, O: Outside>(value: Val<'a>, watch: &'a Watch<'a>) -> Val<'a> {
             return value.read::<O>(watch);
         }
         Val::Missing | Val::Moment(_) => return Val::Missing,
+        // One in the condition that is too large for a double. A calculation has none.
+        Val::Number(number) if !number.as_double().is_finite() => return Val::Missing,
         Val::Number(number) => number.to_json(),
         Val::Boolean(value) => value.to_string(),
         Val::Null => ValueKind::Null.name().to_owned(),
@@ -1012,6 +1061,78 @@ mod tests {
             let found = result(condition, record);
             assert_eq!(found, Truth::from(*expected), "{condition} on {record}");
         }
+    }
+
+    /// Only the text of the record stays where it is as long as the record is tested.
+    #[test]
+    fn a_made_text_is_not_found_by_its_place() {
+        fn kept<'a>(value: Val<'_>) -> Val<'a> {
+            match value {
+                Val::Made(kind, made) => Val::Made(kind, made),
+                other => panic!("{other:?} has no text of its own"),
+            }
+        }
+        let cancel = Cancel::new();
+        let (watch, held) = (Watch::new(&cancel), Held::default());
+        let whole = br#"["\n1", "\n1"]"#;
+        let record = Record {
+            subject: subject(whole),
+            text: Some(whole),
+            bytes: whole.len() as u64,
+            valid: true,
+            held: &held,
+            start: Start {
+                paths: &[],
+                found: Found::Item,
+                item: None,
+            },
+            names: &[],
+            watch: &watch,
+        };
+        fn text(json: &[u8]) -> Val<'_> {
+            Val::Json(ValueKind::String, json)
+        }
+        let count = || held.made.get().map_or(0, |made| made.borrow().len());
+
+        let first = kept(record.parsed::<Core>(text(&whole[1..6])));
+        let again = kept(record.parsed::<Core>(text(&whole[1..6])));
+        assert_eq!(count(), 1, "the same one");
+        let other = kept(record.parsed::<Core>(text(&whole[8..13])));
+        assert_eq!(count(), 2, "one at another place");
+        drop((first, again, other));
+
+        let mut elsewhere = br#""\n1""#.to_vec();
+        let first = kept(record.parsed::<Core>(text(&elsewhere)));
+        elsewhere[3] = b'2';
+        let second = kept(record.parsed::<Core>(text(&elsewhere)));
+        let json = |value: &Val<'_>| value.json().expect("it has JSON").1.to_vec();
+        assert_eq!((json(&first), json(&second)), (b"1".into(), b"2".into()));
+        assert_eq!(count(), 0, "what nobody has is forgotten");
+    }
+
+    #[test]
+    fn a_text_as_a_number() {
+        check(
+            r#"{"s":["12.50"," +3\n",".5","-0","1e400","0x1","1 2",""],"n":1e400,"w":10e-1}"#,
+            &[
+                ("count(s, exists(number)) == 0", true),
+                ("count(s, number(.) is number) == 4", true),
+                ("sum(s[*], number(.)) != 0", false),
+                ("number(s[0]) + number(s[1]) + number(s[2]) == 16", true),
+                // Too large as a text, but not as a number.
+                ("type(number(s[4])) == \"missing\"", true),
+                ("number(n) == n and number(n) is integer", true),
+                (
+                    "type(text(1e400)) == \"missing\" and text(n) == \"1e400\"",
+                    true,
+                ),
+                // As it is written, also through both.
+                (
+                    "text(number(w)) == \"10e-1\" and text(number(s[0])) == \"12.5\"",
+                    true,
+                ),
+            ],
+        );
     }
 
     #[test]
@@ -1682,6 +1803,11 @@ mod tests {
             ("len($raw) == 1", 2),
             ("a is email", 2),
             ("a is empty", 1),
+            ("number(a) == 1", 2),
+            ("text(a) == \"q\"", 1),
+            ("text(c) == \"q\"", 1),
+            ("json(a) == 1", 2),
+            ("sum(c, .) == 1", 2),
             ("any(c, \"q\")", 2),
             ("any(c, /q/)", 2),
             ("c contains \"q\"", 2),

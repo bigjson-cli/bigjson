@@ -870,7 +870,11 @@ impl Operand {
         one(match self {
             Self::Null => Found::Value(Json::Null),
             Self::Boolean(value) => Found::Value(Json::Boolean(*value)),
-            Self::Number(number) => Found::Value(Json::Number(*number)),
+            // It counts as calculated, and is not written as it stands there.
+            Self::Number(number) => match number.exact {
+                Some(exact) => Found::Exact(exact),
+                None => Found::Double(number.text.parse().expect("it is a number")),
+            },
             Self::Exact(number) => Found::Exact(*number),
             Self::Text(text) => Found::Value(Json::Text(text)),
             Self::Date(_, moment) => Found::Moment(*moment),
@@ -1133,6 +1137,8 @@ fn written(value: &Found) -> Option<String> {
         }
         Found::Owned(text) => Some(text.clone()),
         Found::Exact(number) => Some(number.to_string()),
+        // None of these is too large, except for one in the condition.
+        Found::Double(number) if number.is_infinite() => None,
         // As JavaScript writes it.
         Found::Double(number) if !(1e-6..1e21).contains(&number.abs()) => {
             let text = format!("{number:e}");
@@ -1419,7 +1425,8 @@ fn is_kind(value: &Found, kind: &str) -> bool {
     match (kind, value) {
         ("integer", Found::Value(Json::Number(number))) => number.whole,
         ("integer", Found::Exact(_)) => true,
-        ("integer", Found::Double(value)) => value.fract() == 0.0,
+        // One that is too large has been written without a fraction here.
+        ("integer", Found::Double(value)) => value.fract() == 0.0 || value.is_infinite(),
         ("empty", Found::Value(Json::Array(items))) => items.is_empty(),
         ("empty", Found::Value(Json::Object(members))) => members.is_empty(),
         ("empty", other) => text_of(other) == Some(""),

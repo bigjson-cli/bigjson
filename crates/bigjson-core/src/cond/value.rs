@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, DefaultHasher, Hash, Hasher, RandomState};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::moment::moment;
 use super::number::Number;
@@ -58,7 +58,37 @@ impl Made {
     }
 }
 
+/// A value that `json` has made, for as long as somebody else has it.
+pub(super) struct Shared {
+    kind: ValueKind,
+    text: Weak<String>,
+    span: Span,
+}
+
+impl Shared {
+    pub(super) fn is_there(&self) -> bool {
+        self.text.strong_count() > 0
+    }
+
+    pub(super) fn get<'a>(&self) -> Option<Val<'a>> {
+        let (text, span) = (self.text.upgrade()?, self.span);
+        Some(Val::Made(self.kind, Made { text, span }))
+    }
+}
+
 impl<'a> Val<'a> {
+    /// To find it again. `None` when it holds no text of its own.
+    pub(super) fn shared(&self) -> Option<Shared> {
+        match self {
+            Self::Made(kind, Made { text, span }) => Some(Shared {
+                kind: *kind,
+                text: Rc::downgrade(text),
+                span: *span,
+            }),
+            _ => None,
+        }
+    }
+
     pub(super) fn literal(literal: &'a Literal) -> Self {
         match literal {
             Literal::String(text) => Self::Text(Cow::Borrowed(text)),
@@ -70,25 +100,39 @@ impl<'a> Val<'a> {
     }
 
     /// The same value, read from its JSON unless it is an array or an object.
+    #[inline]
     pub(super) fn read<O: Outside>(self, watch: &Watch<'_>) -> Self {
         match self {
-            Self::Json(ValueKind::String | ValueKind::Number, json) if !watch.scans(json) => {
-                Self::Missing
-            }
-            Self::Json(ValueKind::String, json) => Self::Text(O::decode(json)),
-            Self::Json(ValueKind::Number, json) => Self::Number(number(json)),
-            Self::Json(ValueKind::Boolean, json) => Self::Boolean(json.starts_with(b"t")),
-            Self::Json(ValueKind::Null, _) => Self::Null,
-            Self::Made(ValueKind::Array | ValueKind::Object, _) => self,
-            // It outlives the text that it was read from.
-            Self::Made(kind, made) => match Val::Json(kind, made.bytes()).read::<O>(watch) {
-                Val::Text(text) => Self::Text(Cow::Owned(text.into_owned())),
-                Val::Number(number) => Self::Number(number),
-                Val::Boolean(value) => Self::Boolean(value),
-                Val::Null => Self::Null,
-                _ => Self::Missing,
-            },
+            Self::Json(kind, json) => Self::read_json::<O>(kind, json, watch),
+            Self::Made(kind, made) => Self::read_made::<O>(kind, made, watch),
             other => other,
+        }
+    }
+
+    fn read_json<O: Outside>(kind: ValueKind, json: &'a [u8], watch: &Watch<'_>) -> Self {
+        match kind {
+            ValueKind::String | ValueKind::Number if !watch.scans(json) => Self::Missing,
+            ValueKind::String => Self::Text(O::decode(json)),
+            ValueKind::Number => Self::Number(number(json)),
+            ValueKind::Boolean => Self::Boolean(json.starts_with(b"t")),
+            ValueKind::Null => Self::Null,
+            ValueKind::Array | ValueKind::Object => Self::Json(kind, json),
+        }
+    }
+
+    /// On its own, because values of the record are read far more often.
+    #[inline(never)]
+    fn read_made<O: Outside>(kind: ValueKind, made: Made, watch: &Watch<'_>) -> Self {
+        if matches!(kind, ValueKind::Array | ValueKind::Object) {
+            return Self::Made(kind, made);
+        }
+        // It outlives the text that it was read from.
+        match Val::read_json::<O>(kind, made.bytes(), watch) {
+            Val::Text(text) => Self::Text(Cow::Owned(text.into_owned())),
+            Val::Number(number) => Self::Number(number),
+            Val::Boolean(value) => Self::Boolean(value),
+            Val::Null => Self::Null,
+            _ => Self::Missing,
         }
     }
 
@@ -154,11 +198,10 @@ impl<'a> Val<'a> {
     pub(super) fn is_true(&self) -> bool {
         match self {
             Self::Missing | Self::NoNumber | Self::Null | Self::Boolean(false) => false,
-            _ => match self.json() {
-                Some((ValueKind::Null, _)) => false,
-                Some((ValueKind::Boolean, json)) => json.starts_with(b"t"),
-                _ => true,
-            },
+            Self::Json(ValueKind::Null, _) | Self::Made(ValueKind::Null, _) => false,
+            Self::Json(ValueKind::Boolean, json) => json.starts_with(b"t"),
+            Self::Made(ValueKind::Boolean, made) => made.bytes().starts_with(b"t"),
+            _ => true,
         }
     }
 
@@ -946,6 +989,79 @@ mod tests {
                 let mut others = others.filter(|&&other| other != at);
                 !others.any(|&other| equal_json::<O>(all[at], all[other], watch))
             })
+    }
+
+    fn json(json: &str) -> Val<'_> {
+        Val::Json(
+            kind_of(json.as_bytes()).expect("it is a value"),
+            json.as_bytes(),
+        )
+    }
+
+    /// A text without an escape gives a value inside of the record, any other one a value
+    /// with a text of its own. Both are the same value.
+    #[test]
+    fn the_value_of_a_text() {
+        let cancel = Cancel::new();
+        let watch = Watch::new(&cancel);
+        for (literal, value) in [
+            (r#"" [1, [2 , 3], {} ] ""#, Some("[1, [2 , 3], {} ]")),
+            (
+                r#""\n[1,\"a,]\",[2],{\"b\":[]} ]\t""#,
+                Some(r#"[1,"a,]",[2],{"b":[]} ]"#),
+            ),
+            (r#""\u0035""#, Some("5")),
+            (r#""\"\\n\"""#, Some(r#""\n""#)),
+            (r#""[1""#, None),
+            (r#""{a:1}""#, None),
+            (r#""1 2""#, None),
+            (r#""""#, None),
+            ("5", None),
+        ] {
+            let found = json(literal).parsed::<Core>(&watch);
+            let bytes = found.json().map(|(_, json)| json);
+            assert_eq!(bytes, value.map(str::as_bytes), "{literal}");
+            let Some(value) = value.map(json) else {
+                continue;
+            };
+            assert_eq!(found.kind(), value.kind());
+            assert_eq!(matches!(found, Val::Made(..)), literal.contains('\\'));
+            let read = |value: Val<'_>| format!("{:?}", value.read::<Core>(&watch));
+            if value.items::<Core>(&watch).is_none() {
+                assert_eq!(read(found), read(value));
+                continue;
+            }
+            let items = |value: &Val<'_>| -> Vec<Vec<u8>> {
+                let items = value.items::<Core>(&watch).expect("a list");
+                items
+                    .map(|item| item.json().expect("it has JSON").1.to_vec())
+                    .collect()
+            };
+            assert_eq!(items(&found), items(&value), "{literal}");
+        }
+        // The items of a made list end with the signal.
+        let list = format!(r#""\n[{}1]""#, "1,".repeat(9_999));
+        let made = json(&list).parsed::<Core>(&watch);
+        assert_eq!(made.items::<Core>(&watch).expect("a list").count(), 10_000);
+        let watch = Watch::limited(&cancel, 100);
+        assert_eq!(made.items::<Core>(&watch).expect("a list").count(), 100);
+    }
+
+    #[test]
+    fn each_member_comes_once() {
+        let cancel = Cancel::new();
+        let watch = Watch::new(&cancel);
+        let object = r#"{"a":1,"b":2,"\u0061":3,"c":4,"b":5,"a":6,"":7}"#;
+        let found = members::<Core>(object.as_bytes(), &watch);
+        let found: Vec<_> = found
+            .map(|(name, value)| (name.into_owned(), &object[value.span.range()]))
+            .collect();
+        let expected = [("a", "6"), ("b", "5"), ("c", "4"), ("", "7")];
+        assert_eq!(
+            found,
+            expected.map(|(name, value)| (name.to_owned(), value))
+        );
+        assert_eq!(members::<Core>(b"{ }", &watch).count(), 0);
     }
 
     #[test]
