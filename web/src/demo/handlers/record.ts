@@ -44,9 +44,18 @@ export default {
   },
 } satisfies Handlers;
 
+/**
+ * What Rust writes with a `\` in a text for a developer: also signs that nobody sees, that turn
+ * the direction of a text, or that change the letter before them.
+ */
+const ESCAPED = /["\\]|(?! )[\p{C}\p{Z}\p{Grapheme_Extend}]/gu;
+const SHORT: Record<string, string> = { '\0': '0', '\t': 't', '\n': 'n', '\r': 'r', '"': '"', '\\': '\\' };
+const quoted = (name: string): string =>
+  `"${name.replace(ESCAPED, (sign) => `\\${SHORT[sign] ?? `u{${sign.codePointAt(0)?.toString(16)}}`}`)}"`;
+
 /** As the core names a value: `0 → "user" → 3`. */
 const placeOf = ({ id }: DemoRecord, steps: ValuePath): string =>
-  [id, ...steps.map((step) => JSON.stringify(step))].join(' → ');
+  [id, ...steps.map((step) => (typeof step === 'string' ? quoted(step) : step))].join(' → ');
 
 /** The value at a path in a record. */
 function valueAt(record: DemoRecord, steps: ValuePath): DemoRecord {

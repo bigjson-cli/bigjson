@@ -721,7 +721,10 @@ const REFUSALS = [
   'a folder as a file: is_folder',
   'a folder with a slash: is_folder',
   'a folder that is not there: not_found',
+  'a folder with a slash that is not there: not_found',
   'a file as a folder: not_found',
+  'a file with a slash as a folder: not_found',
+  'the first folder as a file: is_folder',
   'a file that is not open: not_open',
   'a view that is not open: not_open',
   'a record that is gone: bad_id',
@@ -809,16 +812,26 @@ async function refusalsOf(server: Server, large: string): Promise<Record<string,
     folder: places.folder,
   });
   await note('a folder that is not there', tab.ask('fs.list', { path: '/no/such', all: false }));
+  await note(
+    'a folder with a slash that is not there',
+    tab.ask('fs.list', { path: '/no/such/', all: false }),
+  );
   await note('a file as a folder', tab.ask('fs.list', { path: places.file, all: false }), {
     file: places.file,
   });
+  await note('a file with a slash as a folder', tab.ask('fs.list', { path: `${places.file}/`, all: false }), {
+    file: places.file,
+  });
+  await note('the first folder as a file', tab.ask('file.open', { path: '/' }));
   await note('a file that is not open', tab.ask('view.open', { file: 999_999, container: [], spec: null }));
   await note('a view that is not open', window(tab, 999_999, { fraction: 0 }, 1, 1));
 
   // No record starts inside the first line.
-  await note('a record that is gone', tab.ask('record.get', { ...record, record: '1' }));
-  await note('a place that is gone', window(tab, view, { id: '1' }, 1, 1));
-  await note('a value that is gone', tab.ask('record.get', { ...record, path: ['user', 'a "b"', 3] }), {
+  await note('a record that is gone', tab.ask('record.get', { ...record, record: '2' }));
+  await note('a place that is gone', window(tab, view, { id: '2' }, 1, 1));
+  // With signs that a sentence cannot show as they are.
+  const ODD_NAME = 'a "b\\c"\u202e\t\n\0\u001b\u00a0e\u0301\u3164 é😀\'';
+  await note('a value that is gone', tab.ask('record.get', { ...record, path: ['user', ODD_NAME, 3] }), {
     id: `${record.record} →`,
   });
   await note('a list that is gone', tab.view(file, [record.record, 'status']));

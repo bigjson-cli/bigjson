@@ -58,9 +58,9 @@ it('a field with a wrong value', async () => {
 
 it('a value that is gone is named by the way to it', async () => {
   const { ask } = connect();
-  const path = ['user', 'no "name"', 3];
+  const path = ['user', 'no "name"\u202e', 3];
   await expect(ask('record.get', { file: 1, container: [], record: '0', path })).rejects.toEqual(
-    refusal('bad_id', files.badId('0 → "user" → "no \\"name\\"" → 3')),
+    refusal('bad_id', files.badId('0 → "user" → "no \\"name\\"\\u{202e}" → 3')),
   );
 });
 

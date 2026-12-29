@@ -98,8 +98,9 @@ export default {
     const disk = diskOf(server);
     const folder = path === '' ? START : path.replace(/(.)\/+$/, '$1');
     if (!disk.folders.has(folder)) {
-      if (disk.files.has(folder)) throw new Refusal('not_found', paths.notAFolder(folder));
-      throw new Refusal('not_found', files.notFound(folder));
+      // As it was asked for: a file has no slash at its end.
+      if (disk.files.has(path)) throw new Refusal('not_found', paths.notAFolder(path));
+      throw new Refusal('not_found', files.notFound(path));
     }
     const entries = entriesOf(disk, folder).filter(
       ({ kind, name }) => all || kind === 'folder' || isJson(name),
