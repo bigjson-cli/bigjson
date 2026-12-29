@@ -20,6 +20,7 @@ import { Session } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
@@ -995,7 +996,7 @@ it.each([
   entry?.click();
   await settle();
   // Nobody can say any more which of the three was meant.
-  expect([rename.mock.calls.length, notices]).toEqual(isOwn ? [0, [editing.valueGone]] : [1, []]);
+  expect([rename.mock.calls.length, notices]).toEqual(isOwn ? [0, [recordEditor.menuOutdated]] : [1, []]);
 });
 
 it.each([
@@ -1027,7 +1028,7 @@ it.each([
   await settle();
   other.transport.close();
   expect(rename.mock.calls.length).toBe(times);
-  expect(notices).toEqual(times === 0 ? [editing.valueGone] : []);
+  expect(notices).toEqual(times === 0 ? [recordEditor.menuOutdated] : []);
   if (times > 0) expect(rename.mock.lastCall).toEqual([expect.objectContaining({ id, nth: 2 }), ['a']]);
 });
 

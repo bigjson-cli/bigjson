@@ -15,6 +15,7 @@ import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as filterBar from './texts/filter_bar.ts';
+import * as recordEditor from './texts/record_editor.ts';
 import * as records from './texts/records.ts';
 import * as suggestions from './texts/suggestions.ts';
 import type { Opened, Windows } from './windows.ts';
@@ -421,7 +422,7 @@ export function mountRowActions(session: Session): void {
       const isSeen = !now?.cut || (!windows()?.isOutdated && windows()?.seenRev(line.id) === line.rev);
       // Which of several members with one name was clicked is known only of the text of before.
       if (now?.text === record.text && isSeen) rows.rename(line, path);
-      else session.tell(editing.valueGone);
+      else session.tell(recordEditor.menuOutdated);
     };
     return [
       item(editing.editRecord, !isDeleted && !isLazy, rows.editRecord),

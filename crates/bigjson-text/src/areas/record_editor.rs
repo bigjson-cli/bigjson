@@ -11,6 +11,12 @@ use crate::{Text, format};
 /// action: Apply
 pub static APPLY: Text = Text::fixed("Apply");
 
+/// notification: This menu is out of date. Open it again to rename the key.
+pub static MENU_OUTDATED: Text = Text::fixed("This menu is out of date. Open it again to rename the key.");
+
+/// notification: The record was changed, and your text for the new name is lost
+pub static NAME_LOST: Text = Text::fixed("The record was changed, and your text for the new name is lost");
+
 /// reader: New key
 pub static NEW_KEY: Text = Text::fixed("New key");
 

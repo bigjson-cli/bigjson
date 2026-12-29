@@ -35,3 +35,13 @@ kind = "error"
 code = "bad_request"
 where = "below the text or the new key, when a change fails and nothing says why"
 text = "This change cannot be made. Your text stays here."
+
+[name_lost]
+kind = "notification"
+where = "the record was changed while the field for a new key was open"
+text = "The record was changed, and your text for the new name is lost"
+
+[menu_outdated]
+kind = "notification"
+where = "`Rename key…` of a menu that was opened before the record was changed"
+text = "This menu is out of date. Open it again to rename the key."
