@@ -239,6 +239,7 @@ const OTHERS = [
   ['an action without its statuses', MAP, '### A-1 off,on ', '### A-1 ', /map\.md:\d+: this line cannot be read/],
   ['an action in a status that is not there', MAP, '### A-1 off,on', '### A-1 off,dim', /status `dim` is not in the section statuses/],
   ['a block of the command line with a request', MAP, 'api: --lamp', 'api: lamp.list', /the address of a block of the command line is an option, not `lamp\.list`/],
+  ['a short option that the command line does not have', MAP, 'api: --lamp', 'api: -z', /option `-z` is not in the command line/],
   ['an option as the address of a person', MAP, 'api: lamp.rename', 'api: --lamp', /request `--lamp` is not in the code/],
   ['a second text of a guard that is not there', MAP, 'sure_title; lamps.word_on', 'sure_title; lamps.word_dim', /text `lamps\.word_dim` is not in the catalogue/],
   ['a node without a status and without a detail', FLOW, '"detail": "It is in the list", ', '', /node `start` has no status and no detail/],
