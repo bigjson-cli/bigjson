@@ -1,5 +1,6 @@
 //! What `measure` and `large` do with the program: they speak with it as a page does.
 
+use std::cell::RefCell;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -163,6 +164,60 @@ pub fn part(of: u64, share: f64) -> u64 {
     (of as f64 * share) as u64
 }
 
+/// Every look at an answer that a command has: what it says is not believed without them.
+///
+/// With `spoiled` each of them finds a fault, so that a test sees all that there are: one that
+/// was taken out is missing then.
+#[derive(Default)]
+pub struct Looks {
+    spoiled: bool,
+    wrong: RefCell<Vec<String>>,
+}
+
+impl Looks {
+    pub fn new(spoiled: bool) -> Self {
+        Self {
+            spoiled,
+            wrong: RefCell::default(),
+        }
+    }
+
+    /// Whether something is as it has to be, and what is said when it is not.
+    pub fn is_so(&self, is_right: bool, fault: &str) {
+        if is_right == self.spoiled {
+            self.wrong.borrow_mut().push(fault.to_owned());
+        }
+    }
+
+    /// A number that is known from elsewhere.
+    pub fn is_known(&self, what: &str, found: &Value, known: u64) {
+        let known = known + u64::from(self.spoiled);
+        if found.as_u64() != Some(known) {
+            let fault = format!("{what}: {found}, and it should be {known}");
+            self.wrong.borrow_mut().push(fault);
+        }
+    }
+
+    /// A time that a command does not accept, however busy the machine is.
+    pub fn is_within(&self, what: &str, took: Duration, most: Duration) {
+        let most = if self.spoiled { Duration::ZERO } else { most };
+        if took > most {
+            let fault = format!("{what} took {:.1} ms", took.as_secs_f64() * 1e3);
+            self.wrong.borrow_mut().push(fault);
+        }
+    }
+
+    pub fn found_nothing(&self) -> bool {
+        self.wrong.borrow().is_empty()
+    }
+
+    /// Everything that was wrong since the last time.
+    pub fn take(&self) -> Option<String> {
+        let wrong = self.wrong.take();
+        (!wrong.is_empty()).then(|| wrong.join("; "))
+    }
+}
+
 /// What a filter has found.
 pub struct Count {
     pub matched: u64,
@@ -202,6 +257,17 @@ impl Page {
             zero,
             process: child(program),
         })
+    }
+
+    /// Over a program of a test.
+    #[cfg(test)]
+    #[allow(dead_code, reason = "used by tests/drive.rs")]
+    pub fn over(driven: Driven) -> Self {
+        Self {
+            driven,
+            zero: Instant::now(),
+            process: None,
+        }
     }
 
     /// As `start`, without a cache, so that each start reads its files anew.
@@ -595,6 +661,35 @@ mod tests {
         // Ended at once, as on Windows: the code is that of the end, not of the program.
         assert!(ended(badly, false).is_ok());
         assert!(ended(well, false).is_ok());
+    }
+
+    #[test]
+    fn a_look_finds_what_is_wrong() {
+        let at = Duration::from_millis;
+        let see = |looks: &Looks| {
+            looks.is_so(true, "it is so");
+            looks.is_known("a number", &json!(3), 3);
+            looks.is_within("it", at(300), at(300));
+        };
+        let looks = Looks::new(false);
+        see(&looks);
+        assert!(looks.found_nothing());
+        assert_eq!(looks.take(), None);
+        looks.is_so(false, "it is not so");
+        looks.is_known("a number", &json!(4), 3);
+        looks.is_known("no number", &json!(null), 0);
+        looks.is_within("it", at(301), at(300));
+        assert!(!looks.found_nothing());
+        let all = "it is not so; a number: 4, and it should be 3; \
+                   no number: null, and it should be 0; it took 301.0 ms";
+        assert_eq!(looks.take().as_deref(), Some(all));
+        assert_eq!(looks.take(), None);
+
+        // Each one is seen, and nothing is right.
+        let spoiled = Looks::new(true);
+        see(&spoiled);
+        let all = "it is so; a number: 3, and it should be 4; it took 300.0 ms";
+        assert_eq!(spoiled.take().as_deref(), Some(all));
     }
 
     #[test]

@@ -72,6 +72,14 @@ fn xtask(folder: &Path, args: &[&str]) -> Ended {
         panic!("xtask {args:?} did not end within {COMMAND_TIME_MAX:?}");
     };
     let output = output.expect("its output can be read");
+    // The program that it measured has ended, also when something was wrong. `kill -0` finds
+    // whoever is left in the group.
+    let left = Command::new("sh")
+        .args(["-c", &format!("kill -s 0 -- -{id} 2>/dev/null")])
+        .status();
+    if cfg!(unix) {
+        assert!(!left.expect("sh runs").success(), "a program goes on");
+    }
     let text = |bytes| String::from_utf8(bytes).expect("text");
     Ended {
         status: output.status,
@@ -114,12 +122,26 @@ fn line<'a>(table: &'a str, step: &str) -> &'a str {
     line.unwrap_or_else(|| panic!("no line for {step:?} in\n{table}"))
 }
 
+/// The names in a folder, in their order.
+fn names(folder: &Path) -> Vec<String> {
+    let entries = fs::read_dir(folder).expect("a folder").flatten();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.file_name().into_string().expect("text"))
+        .collect();
+    names.sort();
+    names
+}
+
 /// Runs `large` on 60 MB in a folder with a file of somebody else.
 fn large(more: &[&str]) -> Option<(tempfile::TempDir, Ended)> {
+    large_of("60MB", more)
+}
+
+fn large_of(size: &str, more: &[&str]) -> Option<(tempfile::TempDir, Ended)> {
     let program = program()?;
     let folder = folder();
     fs::write(folder.path().join("mine"), "x").unwrap();
-    let mut args = vec!["large", "--program", &program, "--size", "60MB"];
+    let mut args = vec!["large", "--program", &program, "--size", size];
     args.extend(["--folder", ".", "--write", "out/table.md"]);
     args.extend(more);
     let ended = xtask(folder.path(), &args);
@@ -160,6 +182,114 @@ fn a_wrong_count_fails_the_job() {
     // Those that compare with the generator, and no other: each step stands alone.
     let expected = ["wait for the index", "count what the generator knows"];
     assert_eq!(failed(&table(folder.path())), expected);
+    // What was wrong does not leave the files behind.
+    assert_eq!(names(folder.path()), ["mine", "out"]);
+}
+
+/// Every number and every state that `large` looks at, by its step. A look that was taken out
+/// is missing here, and with it what would have told a wrong answer.
+#[test]
+fn every_look_of_the_large_job_can_fail() {
+    // Fields can be indexed from 256 MiB on.
+    let Some((folder, ended)) = large_of("300MB", &["--spoil", "looks"]) else {
+        return;
+    };
+    assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
+    let table = table(folder.path());
+    let looks: [(&str, &[&str]); 12] = [
+        (
+            "open and jump",
+            &["the first window took", "half took", "the end took"],
+        ),
+        ("wait for the index", &["records: ", "bytes: "]),
+        (
+            "count what the generator knows",
+            &[
+                "$valid == false: ",
+                "latency_ms is string: ",
+                "missing(user.id): ",
+            ],
+        ),
+        (
+            "scroll while counting",
+            &["a window while scrolling took", "tested records: "],
+        ),
+        (
+            "cancel a count",
+            &[
+                "the count tested every record all the same",
+                "the count went on after it was cancelled",
+            ],
+        ),
+        (
+            "find the last line",
+            &["number of the match: ", "matches: "],
+        ),
+        (
+            "export matches",
+            &[
+                "exported records: ",
+                "lines of the export: ",
+                "wrong lines of the export: ",
+            ],
+        ),
+        (
+            "export with a query",
+            &[
+                "exported records: ",
+                "lines of the export: ",
+                "wrong lines of the export: ",
+            ],
+        ),
+        (
+            "a session with field indexes",
+            &[
+                r#"an index answered level == "warn" and latency_ms > 900 without one"#,
+                r#"no index had a part in level == "warn" and latency_ms > 900"#,
+                "latency_ms <= 20: ",
+            ],
+        ),
+        (
+            "50 stages, killed",
+            &[
+                "stages: ",
+                "the stage of the place is another one",
+                "the anchor of the place is another one",
+                "the fraction of the place is another one",
+                "the stages of the place is another one",
+                "the stages are others than before",
+                "records of the stage: ",
+                "the place leads to another record",
+            ],
+        ),
+        (
+            "a document",
+            &[
+                "orders: ",
+                "long notes: ",
+                "the document has other members: ",
+            ],
+        ),
+        (
+            "long records",
+            &[
+                "long records: ",
+                "the field list is empty",
+                "the field list of long records took",
+            ],
+        ),
+    ];
+    for (step, faults) in looks {
+        let line = line(&table, step);
+        for fault in faults {
+            // As a whole look, and not as the end of another one.
+            let is_there = [format!("**failed**: {fault}"), format!("; {fault}")]
+                .iter()
+                .any(|look| line.contains(look));
+            assert!(is_there, "{step}: no look says {fault:?}:\n{line}");
+        }
+    }
+    assert_eq!(names(folder.path()), ["mine", "out"]);
 }
 
 #[test]
@@ -186,8 +316,11 @@ fn the_files_stay_when_that_is_asked() {
         return;
     };
     assert_eq!(ended.code(), Some(0), "{}{}", ended.out, ended.problems);
-    let file = folder.path().join("bigjson-large/events.jsonl");
-    assert!(fs::metadata(file).unwrap().len() >= 60_000_000);
+    let own = folder.path().join("bigjson-large");
+    assert!(fs::metadata(own.join("events.jsonl")).unwrap().len() >= 60_000_000);
+    // The exports, the document and the long records went with their steps: with 10 GB they
+    // would take as much again.
+    assert_eq!(names(&own), ["data", "events.jsonl"]);
 }
 
 #[test]
@@ -220,6 +353,87 @@ fn measure_writes_its_rows() {
     assert!(row.contains("| 2 |"), "{row}");
     // The command that takes them again.
     assert!(table.contains("--size 20MB --runs 2 --only 'filter: two'"));
+}
+
+/// As for `large`: every look of each group of rows. Those that take the file out of memory
+/// need a disk that does so.
+#[test]
+fn every_look_of_the_rows_can_fail() {
+    if !cfg!(target_os = "linux") {
+        return; // the others do not tell what was read from the disk
+    }
+    let Some(program) = program() else {
+        return;
+    };
+    const READS: &str = "the file was where it should be";
+    let looks: [(&str, &[&str]); 11] = [
+        ("open in memory", &[READS]),
+        ("jump in memory", &[READS]),
+        ("jump while counting", &[READS]),
+        ("scroll alone", &[READS]),
+        (
+            "index in memory",
+            &[READS, "the index did not read all of the file"],
+        ),
+        (
+            "index document",
+            &[READS, "the index did not read all of the document"],
+        ),
+        (
+            "filter: a pattern",
+            &[READS, "a pattern and lower() matches nothing"],
+        ),
+        (
+            "fields: ts",
+            &[
+                READS,
+                "an index had a part in the filter",
+                "the index did not answer a range of dates",
+                "the index did not answer a text in it",
+            ],
+        ),
+        (
+            "session in memory",
+            &[READS, "the session has no index of the file"],
+        ),
+        (
+            "long lines of 4 to 8 MiB",
+            &[READS, "the filter did not match every long record"],
+        ),
+        (
+            "export of large outputs",
+            &[
+                READS,
+                "the export is too short",
+                "records of the export failed",
+            ],
+        ),
+    ];
+    let folder = folder();
+    for (group, faults) in looks {
+        // Fields can be indexed from 256 MiB on.
+        let mut args = vec!["measure", "--program", &program, "--size", "300MB"];
+        args.extend(["--runs", "1", "--write", "out/table.md", "--spoil"]);
+        args.extend(["--only", group]);
+        let ended = xtask(folder.path(), &args);
+        assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
+        let table = table(folder.path());
+        let begins = format!("- `{group}` failed: ");
+        let line = table.lines().find(|line| line.starts_with(&begins));
+        let line = line.unwrap_or_else(|| panic!("{group} did not fail:\n{table}"));
+        for fault in faults {
+            assert!(line.contains(fault), "no look says {fault:?}: {line}");
+        }
+        // No row is made of it.
+        assert!(!table.contains(" | 1 | "), "{table}");
+        // The files of the rows stay for the next time, and nothing else does.
+        for name in names(&folder.path().join("target/gen/measure")) {
+            let is_made = ["events-", "orders-", "long-"]
+                .iter()
+                .any(|begins| name.starts_with(begins));
+            assert!(is_made && !name.ends_with(".part"), "{group} left {name}");
+        }
+    }
 }
 
 #[test]

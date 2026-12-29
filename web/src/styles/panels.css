@@ -125,6 +125,7 @@
 
 /* ------------------------------------------------------------- breadcrumb */
 .crumbs button {
+  min-height: 24px;
   padding: 2px 4px;
   border-radius: 3px;
   color: var(--text-muted);
