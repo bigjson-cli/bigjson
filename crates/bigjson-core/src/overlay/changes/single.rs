@@ -343,7 +343,7 @@ impl Text {
             let Which::File(at) = *which else {
                 return false;
             };
-            if self.own.is_some() || at < self.base.start || at >= self.base.end {
+            if at < self.base.start || at >= self.base.end {
                 return false;
             }
             let after = (self.pieces).partition_point(|piece| piece.splice.span.start <= at);

@@ -870,13 +870,14 @@ fn so_many_records_are_named() {
     assert_eq!(named(&open, 100_000), Some(100_000));
 }
 
-/// A new name is for all members with the old one. Which there are depends on the bulk changes
-/// before it, also in the outermost object.
+/// A member on the screen is renamed alone, also when a bulk change has hidden another one with its
+/// name. By a path, a new name is for all members with the old one, and which there are depends on
+/// the bulk changes before it.
 #[test]
-fn a_doubled_name_that_comes_back_is_renamed() {
+fn a_doubled_name_that_comes_back_keeps_its_name() {
     for (text, saved) in [
-        ("{\"a\":1,\"a\":2}", "{\"b\":1,\"b\":2}"),
-        ("[{\"a\":1,\"a\":2}]", "[{\"b\":1,\"b\":2}]"),
+        ("{\"a\":1,\"a\":2}", "{\"a\":1,\"b\":2}"),
+        ("[{\"a\":1,\"a\":2}]", "[{\"a\":1,\"b\":2}]"),
     ] {
         let mut open = document(text);
         let object = if text.starts_with('[') {
@@ -890,6 +891,12 @@ fn a_doubled_name_that_comes_back_is_renamed() {
         open.revert(deleted);
         assert_eq!(open.saved(), saved);
     }
+    let mut open = document("[{\"a\":1,\"a\":2}]");
+    let (root, object) = (open.root(), open.inside(1, &[]));
+    let deleted = open.bulk(&object, &[0], Action::Delete);
+    open.change(&root, 1, rename(&[key("a")], "b"));
+    open.revert(deleted);
+    assert_eq!(open.saved(), "[{\"b\":1,\"b\":2}]");
 }
 
 /// When a change is taken back, an earlier one can delete what a later one has in its set. It
