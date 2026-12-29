@@ -407,7 +407,7 @@ export class TabPlace implements Place {
   moveTo(anchors: readonly SavedAnchor[]): void {
     const saved = this.anchorIn(anchors);
     const ids = idsOf(saved);
-    const { anchor, current, editor } = this;
+    const { anchor, current, editor, above } = this;
     const at = anchor && ids.get(anchor.id);
     if (anchor && at !== undefined && at !== null) {
       this.anchor = { ...anchor, id: at };
@@ -424,11 +424,12 @@ export class TabPlace implements Place {
     this.folds = this.folds.movedTo(ids);
     // Before the first record is there still.
     let id = editor?.id ? ids.get(editor.id) : editor?.id;
-    if (editor?.isNew && id === undefined && saved) {
+    if (editor?.isNew && saved) {
+      const left = above.ids.flatMap((one) => ids.get(one) ?? []);
       // The nearest record above that is left, or else the one beside the top of the screen.
-      const { ids: above, isAll } = this.above;
-      const next = above.find((one) => ids.has(one));
-      id = next !== undefined ? ids.get(next) : isAll ? null : saved.anchor;
+      if (id === undefined) id = left.shift() ?? (above.isAll ? null : saved.anchor);
+      // The next save can come before the user looks here again.
+      if (id) this.#above = { of: id, ids: left, isAll: above.isAll };
     }
     this.editor = editor && id !== undefined ? { ...editor, id } : null;
     for (const [stage, { fraction }] of this.left) this.left.set(stage, { anchor: null, fraction });

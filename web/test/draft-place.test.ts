@@ -2,7 +2,7 @@
 // The editor of a new record is open, and another tab deletes the records above it and saves. The
 // text stays behind the nearest record that is left, or at the start, wherever the user looks.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ContainerPath, RecordId } from '../src/protocol/index.ts';
+import type { Change, ContainerPath, RecordId } from '../src/protocol/index.ts';
 import { until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, showView } from './view.ts';
@@ -93,4 +93,44 @@ it.each(all)('%s, screen at %s, behind %i, %i deleted', async (list, screen, abo
   const now = await read(session.place?.path ?? []);
   expect(editor?.id === null ? null : now.find(({ id }) => id === editor?.id)?.name).toBe(left);
   expect(session.notice).toBeNull();
+});
+
+it.each([
+  [1, [1], null],
+  [2, [2], 1],
+  [2, [1, 2], null],
+  [3, [2, 3], 1],
+  [150, [150], 149],
+])('behind %i, a save, the screen far away, %j deleted, a save', async (above, gone, left) => {
+  const page = await twoTabs('plain');
+  const { session, other, read, numbers } = page;
+  const show = async (number: number) => {
+    session.goTo({ number });
+    await until(() => numbers().includes(String(number)), `${number}`);
+    await settle();
+  };
+  const save = async () => {
+    const { windows } = session.place ?? {};
+    await other.ask('save', { file: 1 });
+    await until(() => session.place?.windows !== windows && Boolean(session.place?.windows), 'the new view');
+    await settle();
+  };
+  const idOf = async (name: number) => (await read([])).find((one) => one.name === name)?.id ?? '';
+  const change = async (made: Change) => {
+    await other.ask('change.add', { file: 1, change: made });
+    await settle();
+  };
+  if (above > 100) await show(above);
+  session.changes.openEditor(await idOf(above), '{"new":1}', true);
+  await settle();
+  // The rows above the draft are not on the screen of the next view.
+  await show(280);
+  // Each record behind the first one has another id then.
+  await change({ kind: 'set', container: [], id: await idOf(1), path: ['longer'], text: '1' });
+  await save();
+  for (const name of gone) await change({ kind: 'delete', container: [], id: await idOf(name) });
+  await save();
+  const { editor } = session.place ?? {};
+  const now = await read([]);
+  expect(editor?.id === null ? null : now.find(({ id }) => id === editor?.id)?.name).toBe(left);
 });
