@@ -50,7 +50,7 @@ pub use chain::{ChainError, Link, compile_chain, joined_text};
 pub use columns::{ChunkColumns, Decided, Plan, field_path};
 #[allow(unused_imports, reason = "queries need them")]
 pub(crate) use complete::{
-    KnownName, Shape, Surroundings, complete_within, percent, quoted, share_text, type_name,
+    About, KnownName, Shape, Surroundings, complete_within, percent, quoted, share_text, type_name,
 };
 pub(crate) use figures::figures;
 #[allow(unused_imports, reason = "queries need it")]

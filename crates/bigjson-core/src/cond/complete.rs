@@ -26,16 +26,45 @@ pub(crate) enum Shape<'a> {
     /// The records of a list.
     Records(&'a Profile),
     /// Each field with its path from the value on, those that belong together behind each
-    /// other. `None` for one of which only the name is known.
+    /// other.
     #[allow(dead_code, reason = "conditions inside of queries need it")]
     Fields {
-        fields: Vec<(Cow<'a, [FieldStep]>, Option<&'a Field>)>,
+        fields: Vec<(Cow<'a, [FieldStep]>, About<'a>)>,
         /// Whether the shares are exact: [`Profile::whole`].
         is_whole: bool,
     },
 }
 
-type Fields<'s, 'a> = Box<dyn Iterator<Item = (&'s [FieldStep], Option<&'a Field>)> + 's>;
+/// What is known of a field beside its path.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum About<'a> {
+    /// What the profile has: its types, its share and its values.
+    Field(&'a Field),
+    /// Only a note for the offer, such as "obj". It may be empty.
+    #[allow(dead_code, reason = "conditions inside of queries need it")]
+    Detail(&'a str),
+}
+
+impl<'a> About<'a> {
+    fn field(self) -> Option<&'a Field> {
+        match self {
+            Self::Field(field) => Some(field),
+            Self::Detail(_) => None,
+        }
+    }
+
+    fn detail(self, is_whole: bool) -> String {
+        match self {
+            Self::Field(field) => {
+                let share = share_text(field.presence, is_whole);
+                format!("{} · {share}", type_name(field))
+            }
+            Self::Detail(detail) => detail.to_owned(),
+        }
+    }
+}
+
+type Fields<'s, 'a> = Box<dyn Iterator<Item = (&'s [FieldStep], About<'a>)> + 's>;
 
 impl<'a> Shape<'a> {
     fn fields(&self) -> Fields<'_, 'a> {
@@ -44,7 +73,7 @@ impl<'a> Shape<'a> {
             Self::Records(profile) => {
                 let profile: &'a Profile = profile;
                 let fields = profile.fields.iter();
-                Box::new(fields.map(|field| (&field.path.0[..], Some(field))))
+                Box::new(fields.map(|field| (&field.path.0[..], About::Field(field))))
             }
             Self::Fields { fields, .. } => {
                 Box::new(fields.iter().map(|(path, field)| (&path[..], *field)))
@@ -720,7 +749,7 @@ struct Cursor<'a> {
 struct Named<'s, 'a> {
     /// Its path from there.
     path: &'s [FieldStep],
-    field: Option<&'a Field>,
+    about: About<'a>,
 }
 
 impl<'a> Cursor<'a> {
@@ -760,16 +789,13 @@ impl<'a> Cursor<'a> {
         }
         let mut later = Vec::new();
         let is_whole = self.from(root).is_some_and(|(shape, _)| shape.is_whole());
-        for Named { path, field } in self.fields(root) {
+        for Named { path, about } in self.fields(root) {
             let label = FieldPath(path.to_vec()).to_string();
             let lower = label.to_lowercase();
             if lower == needle || lower == typed {
                 continue;
             }
-            let detail = field.map_or(String::new(), |field| {
-                let share = share_text(field.presence, is_whole);
-                format!("{} · {share}", type_name(field))
-            });
+            let detail = about.detail(is_whole);
             let label = if root == Root::Here {
                 label
             } else {
@@ -897,9 +923,9 @@ impl<'a> Cursor<'a> {
             return false;
         };
         let mut fields = shape.fields();
-        fields.any(|(path, field)| match behind(path, way) {
+        fields.any(|(path, about)| match behind(path, way) {
             Some([FieldStep::Key(_), ..]) => true,
-            Some([]) => field.is_some_and(|field| {
+            Some([]) => about.field().is_some_and(|field| {
                 let mut types = field.types.iter();
                 types.any(|(seen, _)| *seen == SeenType::Object)
             }),
@@ -913,12 +939,12 @@ impl<'a> Cursor<'a> {
         let (shape, way) = self.from(root).unwrap_or((&Shape::Nothing, &[]));
         let mut seen = HashSet::new();
         let has_twins = way.contains(&Way::Items);
-        shape.fields().filter_map(move |(path, field)| {
+        shape.fields().filter_map(move |(path, about)| {
             let path = behind(path, way)?;
             // Inside a call only the members of the items are offered.
             let is_member = way.is_empty() || matches!(path.first(), Some(FieldStep::Key(_)));
             let is_new = is_member && !path.is_empty() && (!has_twins || seen.insert(path));
-            is_new.then_some(Named { path, field })
+            is_new.then_some(Named { path, about })
         })
     }
 
@@ -926,7 +952,7 @@ impl<'a> Cursor<'a> {
         let (shape, way) = self.from(root)?;
         let mut fields = shape.fields();
         let found = fields.find(|(path, _)| behind(path, way) == Some(steps));
-        found.and_then(|(_, field)| field)
+        found.and_then(|(_, about)| about.field())
     }
 
     fn operators(&self, subject: &Subject) -> Vec<Completion> {
@@ -1680,10 +1706,10 @@ mod tests {
         let profile = profile();
         let items: Vec<_> = profile.fields[10..]
             .iter()
-            .map(|field| (Cow::Borrowed(&field.path.0[2..]), Some(field)))
+            .map(|field| (Cow::Borrowed(&field.path.0[2..]), About::Field(field)))
             .collect();
         let made = Shape::Fields {
-            fields: vec![(vec![key("n")].into(), None)],
+            fields: vec![(vec![key("n")].into(), About::Detail("obj"))],
             is_whole: true,
         };
         let known = |name, detail, value: &Shape<'static>| KnownName {
@@ -1730,7 +1756,38 @@ mod tests {
         assert!(labels(&around, "r.ok ").contains(&"== null".to_owned()));
         let offers = complete_within("(", &around);
         assert_eq!((&*offers[0].insert, &*offers[0].detail), ("x ", "item"));
-        assert_eq!(complete_within("x.", &around)[0].detail, "");
+        assert_eq!(complete_within("x.", &around)[0].detail, "obj");
+
+        // A path that begins with a dot of its own.
+        let mut agent = field(vec![key("user-agent")], 1.0, &[SeenType::String]);
+        agent.values = values(&[(text("curl"), 0.5)]);
+        let mut and = field(vec![key("and")], 1.0, &[SeenType::String]);
+        and.values = values(&[(text("x"), 0.5)]);
+        let odd = Profile {
+            fields: vec![agent, and],
+            ..Profile::default()
+        };
+        let odd = Shape::Records(&odd);
+        let odd = Surroundings {
+            looks: Looks::Item,
+            value: odd.clone(),
+            record: odd.clone(),
+            names: vec![KnownName {
+                name: "r",
+                detail: "record",
+                value: odd.clone(),
+            }],
+            container: ContainerKind::List,
+        };
+        for start in ["$record", "r", ""] {
+            let offered = [".\"user-agent\"", ".and"].map(|path| format!("{start}{path}"));
+            if !start.is_empty() {
+                assert_eq!(labels(&odd, &format!("{start}.")), offered);
+            }
+            let [agent, and] = offered;
+            assert_eq!(labels(&odd, &format!("{agent} == ")), ["\"curl\""]);
+            assert_eq!(labels(&odd, &format!("{and} == ")), ["\"x\""]);
+        }
 
         around.looks = Looks::Value;
         let all = labels(&around, "$");
