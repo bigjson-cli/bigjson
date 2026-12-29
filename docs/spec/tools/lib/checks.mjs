@@ -52,9 +52,9 @@ function checkMap(map, facts, report) {
     if (!found) report(line, `text \`${id}\` is not in the catalogue`);
     return found;
   };
-  const code = (line, name, message) => {
+  // The code of a text in the catalogue is not always the one that is sent, so only its name counts.
+  const code = (line, name) => {
     if (!facts.codes.has(name)) report(line, `error code \`${name}\` is not in the code`);
-    else if (message?.code && message.code !== name) report(line, `text ${message.area}.${message.id} has the code \`${message.code}\`, not \`${name}\``);
   };
   const field = (line, ref) => {
     const wrong = DOTTED.test(ref) && wrongField(ref, map, facts);
@@ -97,7 +97,7 @@ function checkMap(map, facts, report) {
   }
   for (const { line, cells: [name, message, id] } of rows('codes')) {
     const found = text(line, id);
-    code(line, name, found);
+    code(line, name);
     if (found && !found.forms.includes(message)) report(line, `the message is not that of text ${id}`);
   }
 
@@ -135,9 +135,10 @@ function checkMap(map, facts, report) {
     numbered(block.guards, (n) => `g${n}`, report);
     for (const guard of block.guards) {
       for (const kind of guard.kinds) if (!kinds.has(kind)) report(guard.line, `kind \`${kind}\` is not in the section kinds`);
-      const messages = guard.texts.map((id) => text(guard.line, id));
-      for (const id of guard.pages) text(guard.line, id);
-      if (guard.code !== 'page') for (const message of messages.length ? messages : [undefined]) code(guard.line, guard.code, message);
+      for (const id of [...guard.texts, ...guard.pages]) text(guard.line, id);
+      if (guard.code === '-') {
+        if (props.actor?.value !== 'command line') report(guard.line, '`-` in the place of an error code is for the command line only');
+      } else if (guard.code !== 'page') code(guard.line, guard.code);
       for (const ref of guard.data) field(guard.line, ref);
     }
   }

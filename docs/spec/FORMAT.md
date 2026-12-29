@@ -72,7 +72,7 @@ This shows the form; the map of sessions has the facts.
 - `perm:` `any`, or the options that forbid it, as `not --read-only`.
 - `fn:` where the request comes in, then the function that does it.
 - `read:` a request whose answer shows what the guards ask, with the fields in `[ ]`. `look:` where a person sees the same thing. One of the two is enough.
-- **Guards** `g1` … `gn` stand in the order in which the server checks them: the first that fails is the message that the user sees. One line is: `g<n> <* or kinds> <error code> | <what must be true> | <data it looks at> | text <area>.<id> | fn <function that decides>`. When the page shows other words than the server, `page <area>.<id>` stands behind `text`. A guard whose failure shows no text has `text -`. Several ids are separated by `; `. A check that only the page makes has the word `page` where the error code stands.
+- **Guards** `g1` … `gn` stand in the order in which the server checks them: the first that fails is the message that the user sees. One line is: `g<n> <* or kinds> <error code> | <what must be true> | <data it looks at> | text <area>.<id> | fn <function that decides>`. When the page shows other words than the server, `page <area>.<id>` stands behind `text`. A guard whose failure shows no text has `text -`. Several ids are separated by `; `. A check that only the page makes has the word `page` where the error code stands; a refusal of the command line, which has no error code, has `-` there.
 - A question ("Stop it and switch") is a guard too: what must be true is "nothing runs, or the user has said yes". `text` is the sentence of the server and `page` the title of the dialog.
 - `w:` what is written, `ev:` the events, `fx:` what happens in other features, with the feature in `( )`. A line that has nothing is left out.
 - The transitions of the system are there too, and so are cancel, undo and failure in the middle.
@@ -139,7 +139,8 @@ How the checker reads a line:
 
 - The status codes of a feature are the variants of the enum that is named after it, `SessionState` for `sessions`. A flow writes `session:<code>`.
 - An option is every `--word` of a map or a flow. Every `"<label>"` and event message is a whole text of the catalogue; the word of a term stands inside of one.
-- A guard's error code has to be that of its text, when the text has one.
+- An error code has to be one of the protocol. That it is the one that is sent is not checked: the code of a text in the catalogue can be replaced on the way.
+- A name of `collections` is a string constant of the code, or a text given to `.join("…")`.
 - A dotted name in `w:`, in the data of a guard or in `fields` is a field: after a collection, a field of any struct; after a type, a field of that type. In `read:`, the fields in `[ ]` are those of the answer.
 - A function is named once in one place, outside of tests. In the page a method is `<file>#<Class>.<name>`.
 - A node with a `status` has a `picture` or a `no_shot`.

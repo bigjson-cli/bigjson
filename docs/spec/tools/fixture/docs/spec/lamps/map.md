@@ -12,6 +12,7 @@ files | a lamp lights the files
 
 ## collections
 lamp=<folder of lamps>/<name>/lamp.jsonl
+shelf=<data>/shelf
 
 ## statuses
 off "Off" open
@@ -74,6 +75,7 @@ g1 * not_found | the lamp is still there | LampInfo.name | text - | fn lamps::La
 actor: command line
 api: --lamp
 fn: lamps::request
+g1 * - | a name is given | --lamp | text lamps.burnt | fn lamps::request
 
 ## rules
 R-1 | a name has at most 8 characters | fn lamps::checked

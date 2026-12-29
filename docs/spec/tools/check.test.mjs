@@ -125,9 +125,9 @@ test('a picture that is not there', () => {
   says(broken(FLOW, 'lamp-off.png', 'lamp-dim.png'), /lamp\.json:\d+: picture `lamp-dim\.png` is not in docs\/flows\/pictures/);
 });
 
-test('an error code that the code does not have, or that is not that of the text', () => {
+test('an error code that the code does not have', () => {
   says(broken(MAP, 'g1 * busy', 'g1 * tired'), /map\.md:\d+: error code `tired` is not in the code/);
-  says(broken(MAP, 'g1 * busy', 'g1 * not_found'), /map\.md:\d+: text lamps\.lamps_on has the code `busy`, not `not_found`/);
+  says(broken(MAP, 'g1 * busy', 'g1 * -'), /map\.md:\d+: `-` in the place of an error code is for the command line only/);
 });
 
 test('a message that is not copied exactly', () => {
