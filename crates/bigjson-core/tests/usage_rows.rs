@@ -6,6 +6,7 @@ mod ordered_support;
 mod overlay_support;
 mod pass_support;
 
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
@@ -19,7 +20,7 @@ use bigjson_core::container::{
 };
 use bigjson_core::doc::{Content, OutlinePart, draw};
 use bigjson_core::error::{Error, ErrorCode};
-use bigjson_core::kind::ContainerKind;
+use bigjson_core::kind::{ContainerKind, FileKind};
 use bigjson_core::limits::{
     CHANGED_PATHS_MAX, COPY_MAX_BYTES, CURRENT_SPLICES_MAX, KIB, MIB, ONE_LINE_MAX_BYTES,
 };
@@ -27,11 +28,13 @@ use bigjson_core::overlay::changes::{Action, NewChange, Overlay, Place};
 use bigjson_core::overlay::{Frozen, Inserted, Laid, Look, Mark, Marks, Now};
 use bigjson_core::pass::{Candidate, Filtered, Passes, Question, RecordTest, Verdict};
 use bigjson_core::path::PathStep;
+use bigjson_core::profile::profile_over;
 use bigjson_core::record::RecordId;
 use bigjson_core::rows::{
     DrawnRow, FoundRows, Row, RowOf, RowPlace, RowQuery, RowSearch, RowsInOrder, draw_row,
     every_row, matching_rows, read_row, rows,
 };
+use bigjson_core::save::{AsIs, Choice, Ordered, To, export_made};
 use bigjson_core::scan::Validity;
 use bigjson_core::source::ReadAt;
 use bigjson_core::span::Span;
@@ -958,6 +961,58 @@ fn a_pass_needs_the_new_records() {
         let error = rows.next(&Cancel::new()).expect_err("one read");
         assert_eq!(error.code(), ErrorCode::Changed);
     }
+}
+
+/// An export that cannot read whether there are new records fails, and a profile, too: a file
+/// without them would look like a whole one.
+#[test]
+fn an_export_needs_the_new_records() {
+    let text = "{\"list\":[1,2],\"n\":1}\n";
+    let bytes = Arc::new(FailsOnce(text.into(), AtomicBool::new(false)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let laid = View::of(&open, &list).laid;
+    let export = || {
+        let mut out = Vec::new();
+        let work = Ordered {
+            container: &list.container,
+            laid: &laid,
+            choice: Choice::Every,
+            maker: &AsIs(FileKind::Jsonl),
+            frame: &ordered_support::of_lines(),
+            threads: NonZeroUsize::MIN,
+            progress: &mut |_| (),
+            before_finish: &mut || Ok(()),
+        };
+        let done = export_made(work, To::Stream(&mut out), &Cancel::new());
+        done.map(|_| String::from_utf8(out).expect("UTF-8"))
+    };
+    let profile = || profile_over(&*list.container, &*laid, &Cancel::new());
+    let code = |error: Error| error.code();
+    bytes.1.store(true, Ordering::SeqCst);
+    assert_eq!(export().map_err(code), Err(ErrorCode::Changed));
+    bytes.1.store(true, Ordering::SeqCst);
+    let refused = profile().map(|profile| profile.sampled);
+    assert_eq!(refused.map_err(code), Err(ErrorCode::Changed));
+    assert_eq!(export().map_err(code), Ok("0\n1\n2\n".to_owned()));
+    assert_eq!(profile().expect("it reads").sampled, 3);
+
+    // Without a record of the file nothing else is read before them.
+    let bytes = Arc::new(FailsOnce(
+        text.replace("1,2", "").into(),
+        AtomicBool::new(false),
+    ));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let laid = View::of(&open, &list).laid;
+    bytes.1.store(true, Ordering::SeqCst);
+    let refused = profile_over(&*list.container, &*laid, &Cancel::new());
+    let refused = refused.map(|profile| profile.sampled);
+    assert_eq!(refused.map_err(code), Err(ErrorCode::Changed));
 }
 
 /// Whoever asks for a count can hold a lock, and the disk can hang. So also the record around
