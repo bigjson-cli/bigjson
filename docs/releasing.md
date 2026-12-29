@@ -12,7 +12,7 @@ A version consists of six npm packages: `@bigjson/cli`, which holds a small laun
 
 The names were looked up on 2026-12-29. No package has the name `bigjson`, but `big-json` exists since 2017, and npm most likely refuses a new name that differs from another one by punctuation alone. So the plain name is not used: the package is `@bigjson/cli`, and it is started with `npx @bigjson/cli`. The scope `@bigjson` exists, with no public package in it, and is yours. An organization that has public packages only is free. Nobody has checked yet that you may publish there:
 
-1. In a terminal:
+1. In a terminal, with Node 22 or later (`node --version`):
 
    ```sh
    npm login
@@ -141,7 +141,7 @@ Once, for each of the six packages, on npm: the package → **Settings → Trust
 
 Then make the variable `NPM_PUBLISH` of step 5. Publishing like this needs npm 11.5.1 and Node 22.14 or later. The workflow takes Node 24, which brings one that is new enough **(not checked)**.
 
-From then on a version is: the coordinator raises it, you push the tag, GitHub builds, tests and checks, you approve `publish` on the page of the run, and it goes up. In a private repository nobody asks: the tag alone publishes. Before you push it or approve, compare the commit as in step 7. The order is: the platforms first, then the workflow waits until npm shows all five, for 30 minutes at most, and `@bigjson/cli` last. No run by hand is needed before, but it is wise after large changes.
+From then on a version is: the coordinator raises it, you push the tag, GitHub builds, tests and checks, you approve `publish` on the page of the run, and it goes up. In a private repository nobody asks: the tag alone publishes. Tag only the hash that the coordinator gave you, and before you approve compare the commit of the run with it, as in step 7. The order is: the platforms first, then the workflow waits until npm shows all five, for 30 minutes at most, and `@bigjson/cli` last. No run by hand is needed before, but it is wise after large changes.
 
 ## For the coordinator
 
