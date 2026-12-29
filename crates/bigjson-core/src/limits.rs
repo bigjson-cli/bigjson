@@ -222,7 +222,7 @@ pub const SCHEMA_PATTERNS_MAX_BYTES: u64 = 16 * KIB;
 
 /// What a value in the text of a schema takes at most in memory, as a guess for the room that
 /// a schema needs before it is read.
-pub const SCHEMA_VALUE_BYTES: u64 = 256;
+pub const SCHEMA_VALUE_BYTES: u64 = 384;
 
 /// Most steps of work on one record, beside [`SCHEMA_STEPS_PER_VALUE`] (spec section 20).
 pub const SCHEMA_MAX_STEPS: u64 = 10_000_000;

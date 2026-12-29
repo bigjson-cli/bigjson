@@ -193,7 +193,12 @@ pub(crate) struct Objects {
     pub(crate) required: NameList,
     /// `dependentRequired`, in the order of the schema.
     pub(crate) required_with: Box<[(Box<str>, NameList)]>,
-    pub(crate) properties: HashMap<Box<str>, NodeId>,
+    /// In a box: a map takes 48 bytes, also in all the schemas that have none.
+    #[expect(
+        clippy::box_collection,
+        reason = "it is the map itself that is large here"
+    )]
+    pub(crate) properties: Option<Box<HashMap<Box<str>, NodeId>>>,
     /// `patternProperties`, in the order of the schema.
     pub(crate) patterns: Box<[(Expression, NodeId)]>,
     /// `additionalProperties`.
@@ -357,6 +362,8 @@ pub(super) fn outline(text: &str) -> Result<Outline> {
     let tape = cut(text)?;
     let bytes = text.as_bytes();
     let mut patterns = Vec::new();
+    // A longer one is refused by its length.
+    let can_be_compiled = |source: &Cow<'_, str>| source.len() as u64 <= SCHEMA_PATTERN_MAX_BYTES;
     // Any object can be a schema when a reference leads there, and references are not followed
     // here. So a text in an `enum` can be named, too.
     for (at, item) in (0..).zip(tape.items()) {
@@ -366,18 +373,18 @@ pub(super) fn outline(text: &str) -> Result<Outline> {
         for kid in tape.kids(at) {
             match Keyword::named(&tape.name(bytes, kid)) {
                 Some(Keyword::Pattern) => {
-                    patterns.extend(tape.text(bytes, kid).map(Cow::into_owned));
+                    patterns.extend(tape.text(bytes, kid).filter(can_be_compiled));
                 }
                 Some(Keyword::PatternProperties) if tape.kind(kid) == ValueKind::Object => {
                     let names = tape.kids(kid).map(|one| tape.name(bytes, one));
-                    patterns.extend(names.map(Cow::into_owned));
+                    patterns.extend(names.filter(can_be_compiled));
                 }
                 _ => {}
             }
         }
     }
     Ok(Outline {
-        patterns,
+        patterns: patterns.into_iter().map(Cow::into_owned).collect(),
         values: tape.len() as u64,
     })
 }
@@ -401,7 +408,9 @@ fn note_lookups(_count: usize) {
 
 /// What is inside of an object or a list that a reference went through.
 enum Table<'t> {
-    Names(HashMap<Cow<'t, str>, ItemId>),
+    /// Sorted, and of two equal ones the last one behind the other. A map would take twice the
+    /// room, beside that of `properties`.
+    Names(Vec<(Cow<'t, str>, ItemId)>),
     Items(Vec<ItemId>),
 }
 
@@ -1009,7 +1018,8 @@ impl<'t> Reader<'t> {
         }
         if let Some(at) = words.get(Keyword::Properties) {
             let named = self.named(at, resource)?.into_iter();
-            objects.properties = named.map(|(name, _, node)| (name.into(), node)).collect();
+            let named = named.map(|(name, _, node)| (name.into(), node));
+            objects.properties = Some(Box::new(named.collect()));
         }
         if let Some(at) = words.get(Keyword::PatternProperties) {
             let named = self.named(at, resource)?.into_iter();
@@ -1149,17 +1159,25 @@ impl<'t> Reader<'t> {
                 };
             }
             place.insert(if is_list {
-                Table::Items(kids.inspect(|_| note_lookups(1)).collect())
+                let mut items = Vec::with_capacity(kids.clone().count());
+                items.extend(kids);
+                note_lookups(items.len());
+                Table::Items(items)
             } else {
-                let names = kids.map(|kid| {
-                    note_lookups(1);
-                    (self.tape.name(self.text, kid), kid)
-                });
-                Table::Names(names.collect())
+                let mut names = Vec::with_capacity(kids.clone().count());
+                names.extend(kids.map(|kid| (self.tape.name(self.text, kid), kid)));
+                note_lookups(names.len());
+                names.sort_unstable();
+                Table::Names(names)
             });
         }
         match self.tables.get(&of)? {
-            Table::Names(names) => names.get(step).copied(),
+            Table::Names(names) => {
+                note_lookups(names.len().ilog2() as usize);
+                let behind = names.partition_point(|(name, _)| **name <= *step);
+                let (name, kid) = names[..behind].last()?;
+                (*name == step).then_some(*kid)
+            }
             Table::Items(items) => items.get(position?).copied(),
         }
     }

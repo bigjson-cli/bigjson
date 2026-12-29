@@ -74,10 +74,22 @@ pub struct Schema {
 /// See [`Schema::outline`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outline {
-    /// The regular expressions in it: at least all that are compiled when it is read.
+    /// The regular expressions in it: at least all that are compiled when it is read. Texts
+    /// that are only data can be among them, in an `enum` for example, because references are
+    /// not followed here. So there can be more than
+    /// [`SCHEMA_PATTERNS_MAX`](crate::limits::SCHEMA_PATTERNS_MAX), and the schema can still
+    /// be fine.
+    ///
+    /// [`Schema::read`] never compiles more than that number, and refuses the next one with
+    /// its own sentence. So who makes room guesses each of these alone and takes the sum of the
+    /// `SCHEMA_PATTERNS_MAX` largest guesses, not of all, and does not refuse for the number.
     pub patterns: Vec<String>,
     /// How many values its text has. Each takes at most
-    /// [`SCHEMA_VALUE_BYTES`](crate::limits::SCHEMA_VALUE_BYTES) once it is read.
+    /// [`SCHEMA_VALUE_BYTES`](crate::limits::SCHEMA_VALUE_BYTES) while it is read and after.
+    ///
+    /// Long names and addresses come on top of that: a name of 1 MB is one value. Who makes room
+    /// adds 24 bytes for each byte of the text. An `$id` that is nothing but slashes takes about
+    /// 23 while it is read, and all else far less.
     pub values: u64,
 }
 

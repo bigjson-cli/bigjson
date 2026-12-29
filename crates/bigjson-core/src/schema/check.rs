@@ -804,9 +804,7 @@ impl<'a> Run<'a> {
         if marks && objects.others.is_some() {
             self.mark(Marks::mark_all);
         }
-        if !objects.properties.is_empty()
-            || !objects.patterns.is_empty()
-            || objects.others.is_some()
+        if objects.properties.is_some() || !objects.patterns.is_empty() || objects.others.is_some()
         {
             for (index, member) in members.iter().enumerate() {
                 if !self.check_member(objects, member, index, place, marks)? {
@@ -909,7 +907,8 @@ impl<'a> Run<'a> {
     ) -> Asked {
         let mut fits = true;
         let mut is_known = false;
-        if let Some(&id) = objects.properties.get(&*member.name) {
+        let properties = objects.properties.as_deref();
+        if let Some(&id) = properties.and_then(|known| known.get(&*member.name)) {
             is_known = true;
             fits = self.check(id, member.at, &place.below(&member.name), false)?;
         }

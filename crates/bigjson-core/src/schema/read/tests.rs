@@ -171,9 +171,10 @@ fn what_objects_are_asked() {
         .map(|(name, others)| (&**name, others.join(" ")))
         .collect();
     assert_eq!(with, [("c", "d e".to_owned()), ("z", "x w".to_owned())]);
-    assert_eq!(objects.properties.len(), 2);
-    assert_eq!(tree.mark(objects.properties["a"]), "2");
-    assert_eq!(tree.mark(objects.properties["b"]), "1");
+    let properties = objects.properties.as_ref().expect("`properties`");
+    assert_eq!(properties.len(), 2);
+    assert_eq!(tree.mark(properties["a"]), "2");
+    assert_eq!(tree.mark(properties["b"]), "1");
     let patterns = objects.patterns.iter();
     let patterns: Vec<_> = patterns
         .map(|(one, id)| {
@@ -406,5 +407,9 @@ fn an_outline_has_what_is_compiled() {
     let found = outline(text).expect("it is JSON");
     assert_eq!(found.patterns, ["a", "b\n", "c", "d", "e"]);
     assert_eq!(found.values, 12);
+    // One that is too long is refused before it is compiled.
+    let longest = "a".repeat(usize::try_from(SCHEMA_PATTERN_MAX_BYTES).unwrap());
+    let text = format!(r#"{{"pattern":"{longest}","patternProperties":{{"{longest}a":{{}}}}}}"#);
+    assert_eq!(outline(&text).expect("it is JSON").patterns, [longest]);
     assert!(matches!(outline("{"), Err(SchemaError::NotJson { .. })));
 }
