@@ -269,62 +269,62 @@ text = "readable records"
 
 [minimum]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "minimum"
 
 [median]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "median"
 
 [p95]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "p95"
 
 [maximum]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "maximum"
 
 [type_mix]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "mix"
 
 [type_str]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "str"
 
 [type_int]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "int"
 
 [type_num]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "num"
 
 [type_bool]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "bool"
 
 [type_arr]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "arr"
 
 [type_obj]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "obj"
 
 [type_null]
 kind = "part"
-where = "beside an offer of the completion"
+where = "beside an offer of the completion, and in the list and the card of fields of the sidebar"
 text = "null"
 
 [field_present]
