@@ -3,6 +3,7 @@ use std::thread;
 
 use serde_json::json;
 
+use super::found::{PASSED, WRITTEN};
 use super::*;
 use crate::cond::STACK_BYTES;
 
@@ -306,4 +307,58 @@ fn values_are_equal_as_in_the_filter() {
         }
     }
     assert!(same > texts.len() + 20, "{same}");
+}
+
+/// A record can break a schema a million times. What costs much for each time is done once.
+#[test]
+fn many_violations_are_short_work() {
+    const OBJECTS: usize = 100;
+    let breaks = |schema: &serde_json::Value, record: &str| {
+        let schema = Schema::read(&schema.to_string()).expect("a schema");
+        let left = &mut u64::MAX.clone();
+        match schema.explain(record.as_bytes(), 20, left, &Cancel::new()) {
+            Ok(Checked::Breaks(violations)) => violations,
+            other => panic!("{other:?}"),
+        }
+    };
+    let record = list(OBJECTS, |_| "{}".to_owned());
+    for (names, has_others) in [(500, false), (3_000, true)] {
+        let required: Vec<String> = (0..names).map(|name| format!("k{name}")).collect();
+        WRITTEN.set(0);
+        let said = breaks(&json!({ "items": { "required": required } }), &record);
+        assert_eq!(
+            (said.kinds.len(), said.has_others),
+            (names.min(1_000), has_others)
+        );
+        // Behind the first one that is too much, no name matters any more.
+        assert_eq!(WRITTEN.get(), names.min(1_001));
+    }
+
+    const ITEMS: usize = 10_000;
+    let record = list(ITEMS, |number| usize::from(number + 50 < ITEMS).to_string());
+    PASSED.set(0);
+    let said = breaks(&json!({ "items": { "minimum": 1 } }), &record);
+    assert_eq!(said.first.len(), 20);
+    assert!(PASSED.get() < ITEMS, "{}", PASSED.get());
+}
+
+#[test]
+fn hidden_members_are_left_out_whatever_their_hash_is() {
+    let names = ["a", "b", "a", "c", "b", "a", "d"];
+    let hashes: [fn(&str) -> u64; 2] = [|_| 7, |name| u64::from(name.as_bytes()[0])];
+    for hash in hashes {
+        let members = names.iter().zip(0..);
+        let mut members: Vec<_> = members
+            .map(|(&name, at)| Member {
+                name: name.into(),
+                at,
+            })
+            .collect();
+        leave_out_hidden(&mut members, hash);
+        let left: Vec<_> = members
+            .iter()
+            .map(|member| (&*member.name, member.at))
+            .collect();
+        assert_eq!(left, [("c", 3), ("b", 4), ("a", 5), ("d", 6)]);
+    }
 }

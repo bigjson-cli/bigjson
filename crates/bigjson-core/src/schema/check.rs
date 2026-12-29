@@ -23,8 +23,8 @@ use self::marks::Marks;
 use super::decimal::Decimal;
 use super::formats::TextFormat;
 use super::read::{
-    Arrays, Dynamic, ItemId, Joins, Node, NodeId, Numbers, Objects, Side, Texts, Tree, Types,
-    short_name,
+    Arrays, Dynamic, Expression, ItemId, Joins, Node, NodeId, Numbers, Objects, Side, Texts, Tree,
+    Types, short_name,
 };
 use super::tape::{Filled, Tape};
 use super::{Checked, Schema};
@@ -122,6 +122,7 @@ impl Schema {
             depth: 0,
             found: Some(Found::new(most)),
             marks: Vec::new(),
+            searched: Vec::new(),
         };
         let fits = run.check(0, 0, &Place::record(), false);
         let found = run.found.take();
@@ -169,6 +170,8 @@ struct Run<'a> {
     /// What was looked at in the values that are being checked, the innermost one last. Only
     /// schemas with `unevaluatedItems` or `unevaluatedProperties` add one.
     marks: Vec<Marks>,
+    /// The regular expressions that were used for this record: at most 100.
+    searched: Vec<ItemId>,
 }
 
 impl<'a> Run<'a> {
@@ -554,7 +557,7 @@ impl<'a> Run<'a> {
             return Ok(false);
         }
         if let Some(expression) = &texts.pattern
-            && !expression.pattern.search.is_match(&text, self.watch)
+            && !self.finds(expression, &text)
         {
             let tree = self.tree;
             self.tell(at, place, "pattern", || {
@@ -564,6 +567,18 @@ impl<'a> Run<'a> {
             fits = false;
         }
         Ok(fits)
+    }
+
+    /// Whether a regular expression finds something. When the steps are used up it can say no.
+    fn finds(&mut self, expression: &Expression, text: &str) -> bool {
+        let search = &expression.pattern.search;
+        if !self.searched.contains(&expression.at) {
+            // Whoever searches first makes ready what all searches need, and that counts as
+            // work. It must not count here: a record takes the same steps each time.
+            search.is_match("", &Watch::new(self.watch.cancel()));
+            self.searched.push(expression.at);
+        }
+        search.is_match(text, self.watch)
     }
 
     fn number_text(&self, at: ItemId) -> Result<&'a str, Stop> {
@@ -772,7 +787,9 @@ impl<'a> Run<'a> {
             });
         }
         if members.len() > COMPARED_MAX {
-            leave_out_hidden(&mut members);
+            // Nobody who writes a file knows which names have the same hash.
+            let keys = RandomState::new();
+            leave_out_hidden(&mut members, |name| keys.hash_one(name));
             return Ok(members);
         }
         let mut at = 0;
@@ -917,7 +934,7 @@ impl<'a> Run<'a> {
                 return Ok(false);
             }
             self.steps(1)?;
-            if expression.pattern.search.is_match(&member.name, self.watch) {
+            if self.finds(expression, &member.name) {
                 is_known = true;
                 fits &= self.check(*id, member.at, &place.any_name(), false)?;
             }
@@ -977,9 +994,11 @@ impl<'a> Run<'a> {
                 depth: self.depth,
                 found: None,
                 marks: Vec::new(),
+                searched: std::mem::take(&mut self.searched),
             };
             let is_allowed = run.check(id, 0, &Place::record(), false)?;
             self.resources = run.resources;
+            self.searched = run.searched;
             if !is_allowed {
                 self.tell(member.at, place, "propertyNames", || {
                     reasons::key_not_allowed(short_name(&member.name))
@@ -1189,11 +1208,9 @@ fn equals((one, other): (Number, Number)) -> bool {
     one.equals(other)
 }
 
-/// Leaves out each member whose name comes again behind it, by a hash of the names: nobody who
-/// writes a file knows which names have the same one.
-fn leave_out_hidden(members: &mut Vec<Member<'_>>) {
-    let keys = RandomState::new();
-    let hashes = members.iter().map(|member| keys.hash_one(&*member.name));
+/// Leaves out each member whose name comes again behind it.
+fn leave_out_hidden(members: &mut Vec<Member<'_>>, hash: impl Fn(&str) -> u64) {
+    let hashes = members.iter().map(|member| hash(&member.name));
     let mut hashes: Vec<(u64, u32)> = hashes.zip(0..).collect();
     hashes.sort_unstable();
     let mut hidden = Vec::new();

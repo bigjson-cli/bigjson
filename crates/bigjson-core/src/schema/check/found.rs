@@ -17,6 +17,14 @@ use crate::limits::{
 };
 use crate::path::{FieldPath, FieldStep, PathStep};
 
+#[cfg(test)]
+thread_local! {
+    /// How many names this thread has written anew for a kind.
+    pub(super) static WRITTEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Over how many values it has gone in search of the way to a violation.
+    pub(super) static PASSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The names on the way from the record to a value, as they stand in a kind.
 pub(super) struct Place<'p> {
     around: Option<&'p Place<'p>>,
@@ -116,6 +124,8 @@ impl Names {
 
 /// A name as a way that begins with it has it.
 fn alone(name: &str) -> Box<str> {
+    #[cfg(test)]
+    WRITTEN.set(WRITTEN.get() + 1);
     let alone = FieldPath(vec![FieldStep::Key(name.to_owned())]).to_string();
     if alone.starts_with(".\"") {
         // Not as a path of the filter has it: a kind has all short escapes of JSON.
@@ -233,6 +243,8 @@ impl Ways {
             let last = self.last.get(&here).copied();
             let (mut position, mut kid) = last.filter(|&(_, kid)| kid <= at).unwrap_or(first);
             while tape.item(kid).next <= at {
+                #[cfg(test)]
+                PASSED.set(PASSED.get() + 1);
                 kid = tape.item(kid).next;
                 position += 1;
             }
