@@ -112,6 +112,9 @@ export const tooManyDownloads = (max: number): Text => made(`${max} downloads ar
 /** error: {option}: {name} cannot be read: {error:system} */
 export const unreadableFile = (error: string, name: string, option: string): Text => made(`${option}: ${name} cannot be read: ${error}`);
 
+/** error: This value is too long */
+export const valueTooLong: Text = /* @__PURE__ */ made(`This value is too long`);
+
 /** notification: Wrote {count:record}. */
 export const wrote = (count: number): Text => made(`Wrote ${plural(count, 'record', 'records')}.`);
 

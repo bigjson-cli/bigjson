@@ -116,6 +116,9 @@ pub fn too_many_downloads(max: u64) -> Text { Text::made(format!("{max} download
 /// error: {option}: {name} cannot be read: {error:system}
 pub fn unreadable_file(error: impl Display, name: impl Display, option: impl Display) -> Text { Text::made(format!("{option}: {name} cannot be read: {error}")) }
 
+/// error: This value is too long
+pub static VALUE_TOO_LONG: Text = Text::fixed("This value is too long");
+
 /// notification: Wrote {count:record}.
 pub fn wrote(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("Wrote {count}.")) }
 
