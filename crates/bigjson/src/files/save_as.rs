@@ -49,13 +49,13 @@ pub(super) struct Target {
 /// [given it back](super::Hub::give_path_back) yet: not under the hub.
 pub(super) struct Taken<'a> {
     files: &'a Files,
-    by: FileId,
+    ticket: u64,
     pub path: PathBuf,
 }
 
 impl Drop for Taken<'_> {
     fn drop(&mut self) {
-        self.files.hub().give_path_back(self.by);
+        self.files.hub().let_go_of(self.ticket);
     }
 }
 
@@ -147,24 +147,25 @@ impl Files {
 
     /// Nobody else opens this path or takes it until the result is dropped.
     pub(super) fn take(&self, path: &Path, by: &File) -> Result<Taken<'_>, Failure> {
-        if !self.hub().take_path(path, by.id) {
-            return Err(is_open(path));
-        }
+        let ticket = self.hub().take_path(path, by.id);
+        let ticket = ticket.ok_or_else(|| is_open(path))?;
         Ok(Taken {
             files: self,
-            by: by.id,
+            ticket,
             path: path.to_owned(),
         })
     }
 
     /// Whether bigjson keeps files of its own there. It deletes them by its own rules.
-    fn is_in_own_folder(&self, path: &Path) -> bool {
+    pub(super) fn is_in_own_folder(&self, path: &Path) -> bool {
         let folders = self.folders();
         let own = [
             &folders.index,
             &folders.copies,
             &folders.downloads(),
             &folders.config,
+            &folders.data,
+            // Another one with `--session-dir`.
             &folders.sessions,
         ];
         own.iter().any(|own| path.starts_with(canonical(own))) || is_in_session_folder(path)
@@ -267,10 +268,13 @@ impl Files {
         } = read;
         let Some(current) = session else { return };
         // Without a seat the session refuses it, and says why.
-        let key = file.key().or_else(|| FileKey::random().ok());
-        let Some(key) = key else { return };
+        let seat = file.seat();
+        let key = seat.as_ref().map(|seat| seat.key.clone());
+        let Some(key) = key.or_else(|| FileKey::random().ok()) else {
+            return;
+        };
         let new = entry(current, &key, &file.path, file.given.kind);
-        Self::moves_to(current, old, &new, moved);
+        Self::moves_to(current, old, (&new, seat.as_deref()), moved);
     }
 
     /// The same when nobody can read the new file: it is missing in the session. Gives its
@@ -284,7 +288,8 @@ impl Files {
         let seat = Self::seat_for_new(current, old, path)?;
         let new = entry(current, &seat.key, path, Some(old.kind));
         let _turn = current.trees_turn();
-        Self::moves_to(current, old, &new, &Moved::as_a_whole(Since::Changed));
+        let moved = Moved::as_a_whole(Since::Changed);
+        Self::moves_to(current, old, (&new, Some(&seat)), &moved);
         Some(new)
     }
 

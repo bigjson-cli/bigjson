@@ -236,16 +236,54 @@ fn a_path_is_taken_once() {
     let new = folder.path().join("c.jsonl");
     let mut hub = files.hub();
     // One that is open, but for the file itself.
-    assert!(!hub.take_path(b.path(), a.id()));
-    assert!(hub.take_path(a.path(), a.id()));
+    assert!(hub.take_path(b.path(), a.id()).is_none());
+    assert!(hub.take_path(a.path(), a.id()).is_some());
     hub.give_path_back(a.id());
-    assert!(hub.take_path(&new, a.id()));
-    assert!(!hub.take_path(&new, b.id()));
+    let first = hub.take_path(&new, a.id()).expect("it is free");
+    assert!(hub.take_path(&new, b.id()).is_none());
     // Only who has it gives it back.
     hub.give_path_back(b.id());
     assert!(hub.is_taken(&new));
     hub.give_path_back(a.id());
-    assert!(hub.take_path(&new, b.id()));
+    // The same path for the same file, before the first save has let go.
+    let second = hub.take_path(&new, a.id()).expect("it is free");
+    hub.let_go_of(first);
+    assert!(hub.is_taken(&new));
+    hub.let_go_of(second);
+    assert!(hub.take_path(&new, b.id()).is_some());
     drop(hub);
+    files.stop();
+}
+
+/// Each folder of bigjson, wherever the system wants it.
+#[test]
+fn no_folder_of_ours_is_for_the_user() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = std::fs::canonicalize(folder.path()).expect("it is there");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let folders = Folders {
+        index: root.join("cache/index"),
+        copies: root.join("other cache/copies"),
+        config: root.join("config"),
+        data: root.join("data"),
+        sessions: root.join("my sessions"),
+        ..Folders::under(&root, &root)
+    };
+    let own = [
+        folders.index.clone(),
+        folders.copies.clone(),
+        folders.downloads(),
+        folders.config.clone(),
+        folders.data.clone(),
+        folders.sessions.clone(),
+    ];
+    let access = Access::new(&[], &folders).expect("no roots");
+    let files = Files::new(folders, access, false, Work::new(), Hooks::default());
+    for own in own {
+        assert!(files.is_in_own_folder(&own.join("a.jsonl")), "{own:?}");
+        let beside = own.with_extension("b").join("a.jsonl");
+        assert!(!files.is_in_own_folder(&beside), "{beside:?}");
+    }
     files.stop();
 }

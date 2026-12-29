@@ -243,6 +243,30 @@ const UNTIL_RENAME: [SaveStep; 11] = [
 
 // ------------------------------------------------------------------ Save as
 
+/// The reason is that of the system: nobody has put another file there.
+#[test]
+fn a_folder_that_goes_away_during_the_save() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Rename, &gate),
+        ..Hooks::default()
+    });
+    fs::create_dir(server.path("folder")).expect("a folder");
+    let mut page = Page::new(&server, "a.jsonl", "1\n");
+    page.change("2");
+    let id = page.send("folder/b.jsonl", false);
+    wait_until("the rename", || gate.waiting() == 1);
+    fs::rename(server.path("folder"), server.path("moved")).expect("it moves");
+    gate.open();
+    let path = shown(&server.path("folder/b.jsonl"));
+    let reason = fs::metadata(&path).expect_err("nothing is there");
+    let expected = said("write_failed", &files::cannot_be_written(&*path, reason));
+    assert_eq!(page.error(id), expected);
+    assert_eq!(page.pending(), 1);
+    assert_eq!(read(&server.path("a.jsonl")), "1\n");
+}
+
 #[test]
 fn save_as_moves_the_file() {
     let server = Place::new().start_with(&[], quiet(Hooks::default()));
@@ -1044,7 +1068,11 @@ fn a_file_that_is_gone_or_changed() {
     assert_eq!(page.not_saved_as(&new, false).0, "changed");
     // Nothing is written, so nothing is told.
     page.tab.settle();
-    assert_eq!(page.tab.names(), Vec::<String>::new());
+    let names = page.tab.names();
+    assert!(
+        !names.iter().any(|name| name.contains("save.")),
+        "{names:?}"
+    );
     close(page, true);
 
     // The same in the middle of a log, together with growth, while the save writes. It has
@@ -1111,18 +1139,13 @@ fn a_new_file_that_nobody_can_read() {
     let gate = Gate::new();
     let _open = OpenAtEnd(gate.clone());
     gate.open();
-    let held = gate.clone();
     let place = Place::new();
     let path = place.write("a.jsonl", "1\n2\n");
     let server = place.start_with(
         &["--session", "s"],
         quiet(Hooks {
             saved_faults: Some(Arc::clone(&faults)),
-            swap: Some(Arc::new(move |has_ended| {
-                if has_ended {
-                    held.wait(&Cancel::new());
-                }
-            })),
+            swap: held_behind(&gate),
             ..Hooks::default()
         }),
     );
@@ -1154,6 +1177,56 @@ fn a_new_file_that_nobody_can_read() {
     gate.open();
     let mut other = Page::at(server.tab(), hello["files"][0].clone());
     assert_eq!(other.texts(), ["4", "2"]);
+}
+
+/// Holds each save when the new file is in its place here, and before the session knows it.
+fn held_behind(gate: &Gate) -> Option<Arc<dyn Fn(bool) + Send + Sync>> {
+    let gate = gate.clone();
+    Some(Arc::new(move |has_ended| {
+        if has_ended {
+            gate.wait(&Cancel::new());
+        }
+    }))
+}
+
+/// The file is saved again while the first save is still ending: that one does not give the
+/// path of the second away.
+#[test]
+fn a_second_save_as_keeps_its_path() {
+    let (first, second) = (Gate::new(), Gate::new());
+    let _open = [OpenAtEnd(first.clone()), OpenAtEnd(second.clone())];
+    second.open();
+    let server = server(Hooks {
+        swap: held_behind(&first),
+        save_watch: held_at(SaveStep::Rename, &second),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n");
+    let mut other = Page::new(&server, "other.jsonl", "5\n");
+    page.save_as("b.jsonl", false);
+    second.close();
+    let id = page.send("c.jsonl", false);
+    wait_until("the second rename", || second.waiting() == 1);
+    first.open();
+    // The end of the first one.
+    let until = std::time::Instant::now() + support::PATIENCE;
+    let b = shown(&server.path("b.jsonl"));
+    while !other
+        .tab
+        .ask("fs.recent", json!({}))
+        .to_string()
+        .contains(&b)
+    {
+        assert!(
+            std::time::Instant::now() < until,
+            "the first save does not end"
+        );
+    }
+    let expected = said("write_failed", &saving::target_is_open("c.jsonl"));
+    assert_eq!(other.not_saved_as("c.jsonl", true), expected);
+    second.open();
+    page.saved(id);
+    assert_eq!(read(&server.path("c.jsonl")), "1\n");
 }
 
 // ------------------------------------------------------------------- copies
@@ -1489,6 +1562,12 @@ fn a_target_in_a_folder_of_bigjson() {
     }
     assert_eq!(read(&session.join("session.jsonl")), state);
     assert_eq!(read(&copy), "1\n2\n");
+    // The secret of the user: without it no session opens.
+    let key = folders.data.join("key");
+    let secret = fs::read(&key).expect("a secret");
+    let expected = said("write_failed", &saving::TARGET_IN_OWN_FOLDER);
+    assert_eq!(plain.not_saved_as(&shown(&key), true), expected);
+    assert!(fs::read(&key).expect("a secret") == secret);
     // Beside a session in a project everything is the user's.
     plain.save_as("project/b.jsonl", false);
 
@@ -1503,6 +1582,30 @@ fn a_target_in_a_folder_of_bigjson() {
     );
     page.save_as("c.jsonl", false);
     assert_eq!(read(&there), "1\n");
+}
+
+/// What was a free path when the save began can lead to bigjson's own files at its end.
+#[cfg(unix)]
+#[test]
+fn a_target_that_becomes_a_link() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Write(0), &gate),
+        ..Hooks::default()
+    });
+    let copies = server.place.folders().copies;
+    fs::create_dir_all(&copies).expect("a folder");
+    fs::write(copies.join("theirs"), "7\n").expect("it is written");
+    let mut page = Page::new(&server, "a.jsonl", "1\n");
+    let id = page.send("b.jsonl", true);
+    wait_until("the save", || gate.waiting() == 1);
+    std::os::unix::fs::symlink(copies.join("theirs"), server.path("b.jsonl")).expect("a link");
+    gate.open();
+    let expected = said("write_failed", &saving::TARGET_IN_OWN_FOLDER);
+    assert_eq!(page.error(id), expected);
+    assert!(server.path("b.jsonl").is_symlink());
+    assert_eq!(read(&copies.join("theirs")), "7\n");
 }
 
 /// The path of an open file is where a link leads, and a second name is one more name.
@@ -1784,6 +1887,40 @@ fn a_session_takes_the_new_file() {
     assert_eq!(state_in(&folder)["files"], json!([]));
     page.save_as("b.jsonl", false);
     wait_until("the state", || names_in(&state_in(&folder)) == ["b.jsonl"]);
+}
+
+/// The new file is closed as soon as the save has answered, and in the second round opened again
+/// at once. The session has it only when it is open.
+#[test]
+fn a_file_that_is_closed_right_after() {
+    for is_opened_again in [false, true] {
+        let gate = Gate::new();
+        let _open = OpenAtEnd(gate.clone());
+        let place = Place::new();
+        let path = place.write("a.jsonl", "1\n2\n");
+        let hooks = quiet(Hooks {
+            swap: held_behind(&gate),
+            ..Hooks::default()
+        });
+        let server = place.start_with(&["--session", "s"], hooks);
+        let mut page = Page::of(server.tab(), &path);
+        support::session::save(&mut page.tab, &path, &[place_in(&path, &json!([]), 0.5)]);
+        let id = page.send("b.jsonl", false);
+        assert_eq!(page.tab.answer(id).get("ev"), None);
+        wait_until("the end of the save", || gate.waiting() == 1);
+        page.tab.ask("file.close", page.of_file());
+        if is_opened_again {
+            page.tab.open(&shown(&server.path("b.jsonl")));
+        }
+        gate.open();
+        drop(page);
+        let place = server.stop();
+        let state = support::session::state(&place);
+        let expected: &[&str] = if is_opened_again { &["b.jsonl"] } else { &[] };
+        assert_eq!(names_in(&state), expected);
+        assert_eq!(state["view"]["places"], json!([]));
+        assert_eq!(read(&place.path("b.jsonl")), "1\n2\n");
+    }
 }
 
 /// The name of the new file can speak for another kind than that of the old one.

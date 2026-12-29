@@ -840,15 +840,28 @@ impl Files {
     /// here: so it does in the session, with its places, stages and indexes on fields. `new` is
     /// the entry for it, and `moved` says where its lists are. The caller holds
     /// [`Current::trees_turn`], and tells the pages which files are missing afterwards.
-    pub(super) fn moves_to(current: &Current, old: &File, new: &SavedFile, moved: &Moved) {
+    ///
+    /// `seat` is that of the new file. When that was closed already, it does not come into the
+    /// session: a page can close it as soon as it has the answer. Without one it stays outside,
+    /// and the session says why.
+    pub(super) fn moves_to(
+        current: &Current,
+        old: &File,
+        (new, new_seat): (&SavedFile, Option<&Seat>),
+        moved: &Moved,
+    ) {
         let seat = old.seat();
         if let Some(seat) = &seat {
-            // Nothing more is kept of it.
+            // Nothing more is kept of it. It can also be on its way into the state just now.
             seat.has_left.store(true, Ordering::Release);
         }
         let before = seat.map(|seat| seat.key.clone());
         let mut gone: Vec<FileKey> = Vec::new();
         current.locked().change(|state| {
+            // In here: who closes it notes that first, and then takes it out of the state.
+            if new_seat.is_some_and(|seat| seat.has_left.load(Ordering::Acquire)) {
+                return;
+            }
             let is_before = |file: &SavedFile| Some(&file.key) == before.as_ref();
             let at = state.files.iter().position(is_before);
             let known = at.map(|at| state.files[at].clone());
@@ -885,6 +898,10 @@ impl Files {
             tidy_names(state, current);
         });
         gone.extend(before);
+        if new_seat.is_none() {
+            // There can be room by now.
+            gone.push(new.key.clone());
+        }
         current.locked().change(|state| {
             // The session may have no room for it, or no name.
             if !state.files.iter().any(|file| file.key == new.key) {
@@ -1584,7 +1601,8 @@ mod tests {
                 .iter()
                 .position(|it| Some(&it.key) == file.key().as_ref());
             let new = new_at(&format!("new{count}.jsonl"));
-            Files::moves_to(&current, &file, &new, &Moved::nothing());
+            let seat = Seat::new(new.key.clone(), false);
+            Files::moves_to(&current, &file, (&new, Some(&seat)), &Moved::nothing());
             let after = current.locked().state().files;
             assert!(current.locked().refused().is_empty());
             // The first time the file has left the session, and the second one is one more.
@@ -1602,6 +1620,74 @@ mod tests {
                 stand_in: None,
             });
         }
+        files.stop();
+    }
+
+    /// The index folder of a file that has moved goes with the next state, and stays away.
+    #[test]
+    fn nothing_more_is_kept_of_a_file_that_has_moved() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let path = folder.path().join("a.jsonl");
+        fs::write(&path, "1\n").expect("it is written");
+        let file = files.open(&path, None).expect("it opens");
+        let current = files.current().expect("a session");
+        let kept = file.index_folder().expect("a session has one");
+        assert!(kept.path().exists());
+        let new_path = folder.path().join("b.jsonl");
+        let seat = Files::seat_for_new(&current, &file, &new_path).expect("there is room");
+        let new = SavedFile {
+            key: seat.key.clone(),
+            place: FilePlace::Path(new_path.clone()),
+            kind: None,
+            origin: Origin::Named,
+            is_held: false,
+            indexed: Vec::new(),
+        };
+        Files::moves_to(&current, &file, (&new, Some(&seat)), &Moved::nothing());
+        current.write();
+        assert!(!kept.path().exists());
+        // Whoever has opened it comes to the state only now, and a writing of it, too.
+        files.remember(&current, &file, None, Origin::Named, Moved::nothing());
+        file.keep_from_now();
+        assert!(!kept.path().exists());
+        let state = current.locked().state();
+        assert_eq!(
+            state.files.iter().map(|it| &it.key).collect::<Vec<_>>(),
+            [&seat.key]
+        );
+
+        // A file outside of a session that is full has no place there either.
+        *lock(&file.session) = None;
+        let has_seat = || Files::seat_for_new(&current, &file, &new_path).is_some();
+        assert!(has_seat());
+        current.locked().change(|state| {
+            while state.files.len() < SESSION_FILES_MAX {
+                state.files.push(SavedFile {
+                    key: FileKey::random().expect("a key"),
+                    place: FilePlace::Path(folder.path().join(state.files.len().to_string())),
+                    ..new.clone()
+                });
+            }
+        });
+        assert!(!has_seat());
+        // And when there is room again before it comes: it has no seat, so nobody would take
+        // it out when it is closed.
+        current.locked().change(|state| drop(state.files.pop()));
+        let before = current.locked().state().files;
+        let late = SavedFile {
+            key: FileKey::random().expect("a key"),
+            ..new
+        };
+        Files::moves_to(&current, &file, (&late, None), &Moved::nothing());
+        let left = current.locked().state().files;
+        assert!(!left.iter().any(|it| it.key == late.key));
+        assert!(
+            before.len() - left.len() <= 1,
+            "only what was at its path goes"
+        );
         files.stop();
     }
 

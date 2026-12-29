@@ -49,9 +49,9 @@ pub(crate) struct Hub {
     views: HashMap<ViewId, Arc<View>>,
     /// The stages of the containers that some tab has shown.
     pub trees: Trees,
-    /// Paths to which a Save as is just giving a new file, with the file that is saved: see
-    /// [`take_path`](Self::take_path).
-    taken: Vec<(FileId, PathBuf)>,
+    /// Paths to which a Save as is just giving a new file: see [`take_path`](Self::take_path).
+    taken: Vec<TakenPath>,
+    last_taken: u64,
     last_file: u64,
     last_view: u64,
     last_tab: u64,
@@ -66,6 +66,13 @@ pub(crate) struct Hub {
     /// They are closed, and those of the other session are not open yet. Until then no
     /// page hears of a part of them.
     is_switching: bool,
+}
+
+struct TakenPath {
+    /// The same file can be saved again before the end of its last save has let go.
+    ticket: u64,
+    by: FileId,
+    path: PathBuf,
 }
 
 /// A container on the screen of one tab.
@@ -138,25 +145,35 @@ impl Hub {
 
     /// Keeps a path for the new file that a Save as is about to give this name. Until
     /// [`give_path_back`](Self::give_path_back) nobody else opens or takes it: what was read
-    /// there before is gone by then. `false`: another file is open there, or somebody else has
-    /// the path.
-    pub(super) fn take_path(&mut self, path: &Path, by: FileId) -> bool {
+    /// there before is gone by then. Gives a ticket for [`let_go_of`](Self::let_go_of). `None`:
+    /// another file is open there, or somebody else has the path.
+    pub(super) fn take_path(&mut self, path: &Path, by: FileId) -> Option<u64> {
         let is_open = self.files.iter().any(|it| it.path == path && it.id != by);
         if is_open || self.is_taken(path) {
-            return false;
+            return None;
         }
-        self.taken.push((by, path.to_owned()));
-        true
+        self.last_taken += 1;
+        self.taken.push(TakenPath {
+            ticket: self.last_taken,
+            by,
+            path: path.to_owned(),
+        });
+        Some(self.last_taken)
     }
 
     pub(super) fn is_taken(&self, path: &Path) -> bool {
-        self.taken.iter().any(|(_, taken)| taken == path)
+        self.taken.iter().any(|taken| taken.path == path)
     }
 
     /// In the step in which the save of this file is answered: whoever hears of it can open the
     /// new file at once.
     pub(super) fn give_path_back(&mut self, of: FileId) {
-        self.taken.retain(|(by, _)| *by != of);
+        self.taken.retain(|taken| taken.by != of);
+    }
+
+    /// At the end of a save, whatever has become of it.
+    pub(super) fn let_go_of(&mut self, ticket: u64) {
+        self.taken.retain(|taken| taken.ticket != ticket);
     }
 
     /// The caller has looked whether the path is [taken](Self::is_taken).

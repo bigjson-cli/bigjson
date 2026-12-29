@@ -74,3 +74,12 @@ With the release program on 4 processors, a file of about 45 MB with one changed
 - [x] The real program: `SIGKILL` at random moments of a Save as, many times; the borders by hand
 - [x] Take each guard out once and see a test fail
 - [x] Join `claude/p3-g1-save`; all checks; one push; the report
+
+## After the review
+
+- [x] A file that is closed right after Save as does not come back into the session: `a_file_that_is_closed_right_after`
+- [x] A save that is still ending gives only its own path back: `a_second_save_as_keeps_its_path`
+- [x] The secret of the user, in the data folder, is no target: `a_target_in_a_folder_of_bigjson`
+- [x] A folder that is moved away during the save is told as the system tells it (one line in `CORE/src/save/target.rs`): `a_folder_that_goes_away_during_the_save`, `a_new_file_that_is_gone`
+- [x] Guards that had no test: `a_target_that_becomes_a_link`, `no_folder_of_ours_is_for_the_user`, `nothing_more_is_kept_of_a_file_that_has_moved`
+- [x] Join `claude/p3-g1-save` with `main` in it; all checks; one push
