@@ -11,8 +11,8 @@ use crate::{Text, format};
 /// part: a link
 pub static A_LINK: Text = Text::fixed("a link");
 
-/// help: View, filter and edit very large JSON and JSONL files in the browser
-pub static ABOUT: Text = Text::fixed("View, filter and edit very large JSON and JSONL files in the browser");
+/// help: View, filter and export very large JSON and JSONL files in the browser
+pub static ABOUT: Text = Text::fixed("View, filter and export very large JSON and JSONL files in the browser");
 
 /// error: The address cannot be used: {error:system}. Choose another with --host or --port.
 pub fn address_unusable(error: impl Display) -> Text { Text::made(format!("The address cannot be used: {error}. Choose another with --host or --port.")) }
@@ -107,8 +107,8 @@ pub static HELP_QUERY: Text = Text::fixed("Write what this query makes of the re
 /// help: Read the query from this file
 pub static HELP_QUERY_FILE: Text = Text::fixed("Read the query from this file");
 
-/// help: No editing and no saving
-pub static HELP_READ_ONLY: Text = Text::fixed("No editing and no saving");
+/// help: Never write to your files. An export can only be downloaded
+pub static HELP_READ_ONLY: Text = Text::fixed("Never write to your files. An export can only be downloaded");
 
 /// help: With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links
 pub static HELP_RECURSIVE: Text = Text::fixed("With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links");

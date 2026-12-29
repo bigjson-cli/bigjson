@@ -47,7 +47,7 @@ export function mountBulkEdit(session: Session, openExport: () => void): void {
 
   function show(): void {
     const { place } = session;
-    button.hidden = session.readOnly || !place;
+    button.hidden = !session.canEdit || !place;
     button.disabled = !canChange();
     if (place && !place.filter) sayAs(button, 'title', texts.applyFirst);
     else button.removeAttribute('title');
