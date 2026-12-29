@@ -333,11 +333,11 @@ describe('what stays in place', () => {
     await goTo(shown, { number: 205 });
     shown.wheel(-5 * LINE + 5); // up, until the reading is seen, and a part of the line above it
     await settle();
-    expect(shown.texts().slice(0, 3)).toEqual(['[', 'reading…', '"record 201"']);
+    expect(shown.texts().slice(0, 3)).toEqual(['[', recordTexts.reading, '"record 201"']);
     const line = shown.line(2);
     const y = shown.y(line);
     shown.backend.release();
-    await until(() => shown.texts()[1] !== 'reading…');
+    await until(() => shown.texts()[1] !== recordTexts.reading);
     expect(shown.y(line)).toBe(y);
     expect(shown.texts().slice(0, 2)).toEqual(['1999', ']']);
     shown.wheel(-LINE);
@@ -364,7 +364,12 @@ describe('what stays in place', () => {
     await goTo(shown, { number: 206 });
     shown.wheel(-6 * LINE + 5);
     await settle();
-    expect(shown.texts().slice(0, 4)).toEqual(['reading…', '[', 'reading…', '"record 202"']);
+    expect(shown.texts().slice(0, 4)).toEqual([
+      recordTexts.reading,
+      '[',
+      recordTexts.reading,
+      '"record 202"',
+    ]);
     const line = shown.line(1); // the first line of the lower record
     const y = shown.y(line);
     // Both answers in one turn, the lower record first: no frame comes between them.
@@ -374,7 +379,7 @@ describe('what stays in place', () => {
       const facts = { rev: 0, bytes: list.length, valid: true };
       shown.backend.push({ re: request?.id, ...facts, text: list });
     }
-    await until(() => !shown.texts().includes('reading…'), 'the texts');
+    await until(() => !shown.texts().includes(recordTexts.reading), 'the texts');
     await settle();
     expect(shown.y(line)).toBe(y);
     // The upper list has grown upwards, out of the view.
@@ -792,7 +797,7 @@ describe('what is kept', () => {
     shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
     shown.session.toggleFold(shown.line(0));
     await settle();
-    expect(shown.texts()[1]).toBe('reading…');
+    expect(shown.texts()[1]).toBe(recordTexts.reading);
     expect(shown.backend.count('cancel')).toBe(0);
     shown.session.toggleFold(shown.line(0));
     await settle();
@@ -1300,7 +1305,7 @@ describe('what a screen reader is told', () => {
     // Its text is cut: how many items there are, nobody knows yet.
     expect(await heard(shown, 'ArrowDown')).toBe('Record 1, folded');
     expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded');
-    expect(await heard(shown, 'ArrowDown')).toBe('reading…');
+    expect(await heard(shown, 'ArrowDown')).toBe(recordTexts.reading);
     shown.backend.release();
     await until(() => shown.rows().length > 10, 'the items');
     await goTo(shown, 'first');
@@ -1326,7 +1331,7 @@ describe('what a screen reader is told', () => {
     expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded'); // the outline is cut
     expect(await heard(shown, 'ArrowDown')).toBe('text, a text of 5.2 MB');
     expect(await heard(shown, 'ArrowDown')).toBe('many, folded, 1,234 items');
-    expect(await heard(shown, 'ArrowDown')).toBe('Zoom in to see all');
+    expect(await heard(shown, 'ArrowDown')).toBe(recordTexts.zoomToSeeAll);
 
     // A list in it that is still being read is one value of it, and its lines are not.
     vi.spyOn(
@@ -1343,7 +1348,7 @@ describe('what a screen reader is told', () => {
       place().folds.setOpen(shown.line(0).id, ['many'], true);
     });
     await settle();
-    expect(shown.texts()).toContain('reading…');
+    expect(shown.texts()).toContain(recordTexts.reading);
     await goTo(shown, 'first');
     // It is unfolded already: `→` changes nothing, and it is said again.
     expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded, 2 keys');
@@ -1361,7 +1366,7 @@ describe('what a screen reader is told', () => {
     shown.session.foldAll(false);
     await settle();
     for (let i = 0; i < 3; i++) shown.key('ArrowDown');
-    expect(await heard(shown, 'ArrowDown')).toBe('Syntax error at byte 9: unexpected character');
+    expect(await heard(shown, 'ArrowDown')).toBe(recordTexts.syntaxError(9, 'unexpected character'));
   });
 
   it('a fault is one line, and cut', async () => {
@@ -1372,7 +1377,7 @@ describe('what a screen reader is told', () => {
     shown.session.foldAll(false);
     await settle();
     for (let i = 0; i < 3; i++) shown.key('ArrowDown');
-    const start = 'Syntax error at byte 9: a \ufffd';
+    const start = recordTexts.syntaxError(9, 'a \ufffd');
     expect(await heard(shown, 'ArrowDown')).toBe(`${start}${'x'.repeat(300 - start.length)}…`);
 
     const texts = { text: '{', valid: false, reason } as unknown as SampleRecord;
