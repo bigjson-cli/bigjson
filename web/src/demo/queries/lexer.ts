@@ -120,9 +120,6 @@ function endOfPattern(text: string, at: number): number {
 
 // ------------------------------------------------------------------ pieces
 
-// TEXT r1: `Write only the condition, such as .filter(level == "error")`, with the word.
-const writeOnlyTheCondition = (_word: string): Text => '' as unknown as Text;
-
 /** What cannot be read. */
 interface Problem extends TextRange {
   message: string;
@@ -260,7 +257,7 @@ class Lexer {
       token.type === 'regex' || token.isOfPattern ? this.#patternIn(token) : token,
     );
     // The old form goes before what is wrong behind it.
-    if (found.arrow) this.#fail(writeOnlyTheCondition(word), found.arrow.start, found.arrow.end);
+    if (found.arrow) this.#fail(queries.writeOnlyCondition(word), found.arrow.start, found.arrow.end);
     const bad = tokens.find(({ type }) => type === 'error');
     if (bad) this.#fail(bad.problem ?? '', bad.start, bad.end);
     const end = found.close ?? this.#text.length;

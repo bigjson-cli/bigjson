@@ -469,10 +469,10 @@ class Parser {
   /** Fails at the names of a function that stands where none can. */
   #failFunction(): never {
     const close = this.#closing.get(this.#at);
-    if (this.#symbol !== '(' || close === undefined) this.#fail(queries.functionOnlyInMethods);
+    if (this.#symbol !== '(' || close === undefined) this.#fail(queries.functionOnlyInShaping);
     const first = this.#lexemes[this.#at + 1] as Lexeme;
     const last = this.#lexemes[Math.max(close - 1, this.#at + 1)] as Lexeme;
-    this.#fail(queries.functionOnlyInMethods, { start: first.start, end: last.end });
+    this.#fail(queries.functionOnlyInShaping, { start: first.start, end: last.end });
   }
 
   // ---------------------------------------------------------- the levels

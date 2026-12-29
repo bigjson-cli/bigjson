@@ -215,7 +215,7 @@ describe('reading', () => {
       ['$.map(r => r.l.map((item, i) => itm))', queries.unknownNameMeant('item', 'itm'), 32, 35],
       ['$.map((a, b) => a)', queries.takesOneName, 7, 11],
       // Functions elsewhere.
-      ['$.map(r => [() => 1])', queries.functionOnlyInMethods, 13, 14],
+      ['$.map(r => [() => 1])', queries.functionOnlyInShaping, 13, 14],
       ['$.map(5 => 1)', queries.expectedFunction, 6, 7],
       // The end of the text.
       ['$.map(', queries.expectedFunction, 6, 6],
