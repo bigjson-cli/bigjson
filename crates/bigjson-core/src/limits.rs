@@ -222,7 +222,7 @@ pub const SCHEMA_PATTERNS_MAX_BYTES: u64 = 16 * KIB;
 
 /// What a value in the text of a schema takes at most in memory, as a guess for the room that
 /// a schema needs before it is read.
-pub const SCHEMA_VALUE_BYTES: u64 = 256;
+pub const SCHEMA_VALUE_BYTES: u64 = 384;
 
 /// Most violations listed for one record (spec section 12, "Requests").
 pub const VIOLATIONS_PER_RECORD_MAX: usize = 20;

@@ -31,8 +31,9 @@
 - **Names of dynamic anchors get numbers**, so a2 looks up two numbers and no text.
 - **An object or a list that a reference goes through** is gone through when it has at most 8 values, and gets a table otherwise. A table for each small object would take more memory than the guess allows.
 - **`$id: "."` and the like**, which resolve to nothing, start a resource that no address finds.
+- **After the review:** the map of `properties` stands in a box, so the keywords for objects take less in each schema that has only one of them; the table of a large object is a sorted list of its exact length and no second map.
 - **A text above 4 GiB** is refused as too long, because places are kept in 32 bits. The server asks for 1 MiB long before.
-- **An outline names every text that stands under a key `pattern`**, also in data, because it does not follow references. So it can name more than the schema compiles, never less.
+- **An outline names every text that stands under a key `pattern`**, also in data, because it does not follow references. So it can name more than the schema compiles, never less; one above 8 KiB is left out, because it is refused by its length. Who makes room takes the sum of the 100 largest guesses.
 
 ## Task 1: what is read and what is refused
 
@@ -66,9 +67,9 @@ On the machine of the session, 4 cores, release build.
 | What | Result |
 |---|---|
 | A schema of 1 MB as people write them: 10,000 fields and more, with `type`, `format`, `$ref` | read in 15 to 18 ms, 6 MiB; its outline in 4 ms |
-| 39 shapes of 1 MiB that take much in one way each | read in at most 75 ms |
-| The most memory for each value of the text | 238 bytes, for `not` in `not` 130,000 deep; the others are below 210. So `SCHEMA_VALUE_BYTES` stays 256 |
-| What this guess does not hold | the bytes of long names, which the tree keeps, and an `$id` with 500,000 parts: up to 13 bytes for each byte of the text while it is read |
+| 51 shapes of up to 1 MiB that take much in one way each | the 32 that were timed in the release build: read in at most 75 ms |
+| The most memory for each value of the text | 244 bytes, for `additionalProperties` in one another 41,000 deep; `if` and `not` 130,000 deep have 243 and 240. The review found up to 341 before the mend below, so `SCHEMA_VALUE_BYTES` is 384 and not 256 |
+| What this guess does not hold | long names, which the tree keeps, and addresses while they are read: an `$id` of 1 MiB of slashes takes 23 bytes for each byte of the text, one with 500,000 parts 12. Who makes room adds 24 |
 | The worst schema within the limits | 100 times `\pL{240}`, 2.4 KB: 6.9 s and 1.2 GB, all of it for compiling. A filter with as many has the same |
 
 ## Then

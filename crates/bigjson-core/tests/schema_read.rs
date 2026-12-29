@@ -432,10 +432,16 @@ mod memory {
 
     /// Shapes with few values and much text: names are kept, and the parts of an address are
     /// needed for a while. The guess for the values alone does not hold them.
-    const LONG: [&str; 3] = ["one long name", "long names", "a long path"];
+    const LONG: [&str; 5] = [
+        "one long name",
+        "long names",
+        "a long path",
+        "a path of slashes",
+        "a path of points",
+    ];
 
     /// What a byte of the text takes at most in these.
-    const TEXT_BYTE: u64 = 16;
+    const TEXT_BYTE: u64 = 24;
 
     /// The memory of this process now, and the most that it ever was, in bytes.
     fn memory(which: &str) -> u64 {
@@ -467,6 +473,18 @@ mod memory {
         filled(r#"{"allOf":["#, |_| one.to_owned(), "]}")
     }
 
+    /// Schemas in one another, each in the keyword of the one around it.
+    fn deep(word: &str, levels: usize) -> String {
+        let open = format!(r#"{{"{word}":"#).repeat(levels);
+        format!("{open}true{}", "}".repeat(levels))
+    }
+
+    fn properties(count: usize) -> String {
+        let names: Vec<String> = (0..count).map(|n| format!(r#""{n:x}":true"#)).collect();
+        let names = names.join(",");
+        format!(r##"{{"properties":{{{names}}},"items":{{"$ref":"#/properties/a"}}}}"##)
+    }
+
     fn definitions(one: &str) -> String {
         filled(r#"{"$defs":{"#, |n| format!(r#""{n:x}":{one}"#), "}}")
     }
@@ -475,7 +493,7 @@ mod memory {
     type Shape = (&'static str, fn() -> String);
 
     /// Texts of 1 MiB that take much memory in one way each.
-    const SHAPES: [Shape; 39] = [
+    const SHAPES: [Shape; 51] = [
         ("empty objects", || all_of("{}")),
         ("true", || all_of("true")),
         ("minLength", || all_of(r#"{"minLength":1}"#)),
@@ -568,6 +586,54 @@ mod memory {
             let steps: Vec<String> = (0..30_000).map(step).collect();
             let last = steps.len();
             format!(r#"{{"$defs":{{{},"{last:x}":true}}}}"#, steps.join(","))
+        }),
+        ("deep additionalProperties", || {
+            deep("additionalProperties", 41_000)
+        }),
+        ("deep propertyNames", || deep("propertyNames", 55_000)),
+        ("deep items", || deep("items", 95_000)),
+        ("deep if", || deep("if", 130_000)),
+        // So many names that a map has just doubled, and a table for a reference beside it.
+        ("28,673 names and a reference", || properties(28_673)),
+        ("57,345 names and a reference", || properties(57_345)),
+        ("40,000 anchors", || {
+            let one = |n| format!(r#"{{"$dynamicAnchor":"{n:x}"}}"#);
+            let all: Vec<String> = (0..40_000).map(one).collect();
+            format!(
+                r##"{{"allOf":[{},{{"$dynamicRef":"#a"}}]}}"##,
+                all.join(",")
+            )
+        }),
+        ("28,673 names", || {
+            let one = |n| format!(r#"{{"$id":"{n:x}","$anchor":"a"}}"#);
+            let all: Vec<String> = (0..28_673).map(one).collect();
+            format!(r#"{{"allOf":[{}]}}"#, all.join(","))
+        }),
+        ("names and references in one", || {
+            // Each object has 9 names, and a reference goes through it.
+            let one = |n: usize| {
+                let names: Vec<String> = (0..8).map(|m| format!(r#""{m}":true"#)).collect();
+                let names = names.join(",");
+                format!(r##"{{"properties":{{{names},"r":{{"$ref":"#/x/{n}/properties/0"}}}}}}"##)
+            };
+            let all: Vec<String> = (0..7_000).map(one).collect();
+            format!(
+                r##"{{"$ref":"#/x/0","x":[{}],"items":{{"$ref":"#/y"}},"y":{{"allOf":[{}]}}}}"##,
+                all.join(","),
+                (1..7_000)
+                    .map(|n| format!(r##"{{"$ref":"#/x/{n}"}}"##))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        }),
+        ("a path of slashes", || {
+            format!(r#"{{"$id":"{}"}}"#, "/".repeat(1_048_000))
+        }),
+        ("a path of points", || {
+            format!(r#"{{"$id":"{}"}}"#, "../".repeat(340_000))
+        }),
+        ("names in required", || {
+            filled(r#"{"required":["#, |n| format!(r#""{n:x}""#), "]}")
         }),
         ("one long name", || {
             definitions(&format!(r#"{{"{}":1}}"#, "n".repeat(1_000)))
