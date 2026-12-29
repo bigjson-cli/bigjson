@@ -830,7 +830,15 @@ it('the strip stays folded', async () => {
       history: [],
       queries: [],
     };
-    const hello = { version: '', run: server.run, readOnly: true, editing: true, roots: [], limits: {}, files: [] };
+    const hello = {
+      version: '',
+      run: server.run,
+      readOnly: true,
+      editing: true,
+      roots: [],
+      limits: {},
+      files: [],
+    };
     made.reply = ({ op }) => (op === 'prefs.get' ? prefs : op === 'hello' ? hello : undefined);
   });
   shownViews.push(again);

@@ -447,7 +447,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   // -------------------------------------------------------------- whole records
 
   function mayChange(): boolean {
-    if (session.readOnly || !session.active) return false;
+    if (!session.canEdit || !session.active) return false;
     if (session.active.pending.saving === null) return true;
     session.tell(editing.waitForSave);
     return false;

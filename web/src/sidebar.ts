@@ -409,7 +409,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
       row.open.setAttribute('aria-current', String(isActive));
       sayAs(row.open, 'title', data(info.path));
       say(row.name, data(info.name));
-      row.changed.hidden = session.readOnly || file.pending.count === 0;
+      row.changed.hidden = !session.canEdit || file.pending.count === 0;
       sayAs(row.close, 'aria-label', texts.closeNamed(info.name));
       // The index of the records comes first; then those of the fields.
       const building = indexed < 1 ? null : buildingText(session, file);
