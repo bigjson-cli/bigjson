@@ -435,7 +435,7 @@ fn single_changes_of_a_list_in_a_record() {
 #[test]
 fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
     let text: String = (0..30_000)
-        .map(|n| format!("{{\"n\":{:05}}}\n", n + 10_000))
+        .map(|n| format!("{{\"n\":\"{n:030}\"}}\n"))
         .collect();
     let mut file = overlay_support::lines(&text);
     let root = file.root();
@@ -445,7 +445,7 @@ fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
         assert_eq!(paths(&of_table(&file)), expected, "{action:?}");
     };
     then(&some, set_all("reviewed", "true"), &["n", "reviewed"]);
-    // Nothing new in the record itself: `n` is a number, and it stays the same field.
+    // Nothing new in the record itself: `n` is a text, and it stays the same field.
     then(&some, set_all("n.x", "1"), &["n", "reviewed"]);
     then(
         &some,
@@ -481,7 +481,7 @@ fn a_table_knows_the_bulk_changes_outside_of_a_sample() {
     assert_eq!(paths(&of_table(&file)), expected);
     // The same in one chunk, and not in all of them.
     assert!(overlay_support::chunks(&root).len() > 1);
-    file.bulk(&root, &[140, 29_990], set_all("far", "1"));
+    file.bulk(&root, &[140, 29_995], set_all("far", "1"));
     file.bulk(&root, &[140], overlay_support::remove_all("far"));
     assert_eq!(paths(&of_table(&file)).last().expect("a name"), "far");
 }
