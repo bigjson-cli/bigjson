@@ -670,7 +670,7 @@ While a save runs, the file can be read and scrolled, and changes to it are refu
 
 ## 11a. Export with a query
 
-**Approved by the owner on 2026-12-25.** He decided: a language of bigjson's own that looks like JavaScript; it does not replace the filter bar; `filter`, `map` and `flatMap` over the records, each record by itself; a setting for values that are not there; broken records are left out; JSONL, JSON, CSV and TSV. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below. **On 2026-12-29 he changed one point:** a query asks whether to keep something in the language of the filter bar, by the design [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md). The example and the decisions below say it as it is now.
+**Approved by the owner on 2026-12-25.** He decided: a language of bigjson's own that looks like JavaScript; it does not replace the filter bar; `filter`, `map` and `flatMap` over the records, each record by itself; a setting for values that are not there; broken records are left out; JSONL, JSON, CSV and TSV. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below. **On 2026-12-29 he changed one point:** a query asks whether to keep something in the language of the filter bar, by the design [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md), which is built. The example and the decisions below say it as it is now.
 
 An export so far writes whole records ([section 11](#11-save)). With a **query** it writes what the query makes of each record: some of its fields, under other names, in another structure, or one output for each item of a list in it.
 
