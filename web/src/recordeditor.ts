@@ -336,7 +336,10 @@ export function mountRecordEditor(session: Session): RecordEditor {
     // The user can have gone elsewhere meanwhile, or begun something else. After a save or a
     // reload there is another view, and the id can lead to another record.
     const isHere = session.place === place && place.windows === windows && wanted === own;
-    if (!answer || !isHere || document.activeElement !== before) return;
+    const now = document.activeElement;
+    // What the user types into meanwhile is not left. A button that goes, or a row, is no reason.
+    const isElsewhere = now !== before && now?.matches('input, textarea, select, dialog *');
+    if (!answer || !isHere || isElsewhere) return;
     if (answer.bytes > limit()) {
       tooLarge(answer.bytes);
       return;
@@ -366,8 +369,9 @@ export function mountRecordEditor(session: Session): RecordEditor {
     const name = path.length === 0 ? record?.key : path.at(-1);
     const row = session.view.elementOf(line);
     if (!place || !record || typeof name !== 'string' || !row) return;
-    // A field of one line would lose the line breaks of such a name.
-    if (/[\r\n]/.test(name)) {
+    // A field of one line would lose the line breaks of such a name. The editor of a record
+    // shows the names in it, but not that of the record itself.
+    if (path.length > 0 && /[\r\n]/.test(name)) {
       void open(line);
       return;
     }
@@ -376,6 +380,8 @@ export function mountRecordEditor(session: Session): RecordEditor {
       'aria-label': recordEditor.newKey,
     });
     input.value = name;
+    // Without the line breaks that such a field leaves out.
+    const before = input.value;
     const note = h('p.form-note.bad', { role: 'alert', hidden: true });
     const confirm = h('button.btn.primary', { type: 'button', onclick: () => void send() }, common.rename);
     const close = h('button.btn', { type: 'button', onclick: () => popover.close() }, common.cancel);
@@ -402,7 +408,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     async function send(): Promise<void> {
       if (naming !== own || input.readOnly) return;
       const to = input.value;
-      if (to === name) {
+      if (to === before) {
         done();
         return;
       }
