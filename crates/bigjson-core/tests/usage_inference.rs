@@ -184,6 +184,9 @@ fn a_type_that_is_left_out_has_no_keywords() {
     assert_eq!(rare("[1]"), integer);
     // No `format` without `string`, whatever the one text is.
     assert_eq!(rare(r#""ada@example.com""#), integer);
+    // No `enum` without `string`.
+    let nulls = of_field(repeated("null", 99).chain(repeated("\"a\"", 1)));
+    assert_eq!(nulls, one_field(r#"{"type":"null"}"#));
 }
 
 #[test]
@@ -337,8 +340,9 @@ fn a_name_twice_in_an_object_is_in_all_of_them() {
 #[test]
 fn a_field_that_was_counted_nowhere_is_left_out() {
     // The first `a` does not count, so nothing is counted for `a.x`.
-    let schema = schema_of(&of_records([r#"{"a":{"x":1},"a":2}"#]));
-    let wanted = r#""type":"object","properties":{"a":{"type":"integer"}},"required":["a"]"#;
+    let schema = schema_of(&of_records([r#"{"a":{"x":1},"a":{"y":2}}"#]));
+    let wanted = r#""type":"object","properties":{"a":{"type":"object",
+        "properties":{"y":{"type":"integer"}},"required":["y"]}},"required":["a"]"#;
     assert_eq!(schema, expected(wanted));
 }
 
