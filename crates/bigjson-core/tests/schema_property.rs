@@ -622,6 +622,388 @@ fn explain(schema: &Schema, record: &str, most: usize) -> Checked {
     checked.expect("nobody stops it")
 }
 
+// ------------------------------------------------------------------ a plain reader
+
+/// What the oracle cannot read or counts in another way. The generator puts a mark in its
+/// place, and the text gets this.
+const NUMBERS: [(i64, &str); 7] = [
+    (900_001, "1e400"),
+    (900_002, "9007199254740993"),
+    (900_003, "9007199254740992"),
+    (900_004, "9007199254740992.0"),
+    (900_005, "1e-300"),
+    (900_006, "0.01"),
+    (900_007, "123456789012345678901234567890.5"),
+];
+const HALVES: [(&str, &str); 3] = [
+    ("HALF ONE", "\\ud83d"),
+    ("HALF TWO", "\\ude00"),
+    ("HALF THREE", "\\ufffd"),
+];
+
+/// The text of a value with marks.
+fn unmarked(value: &Value) -> String {
+    with_meant(value.to_string())
+}
+
+fn with_meant(mut text: String) -> String {
+    for (mark, meant) in NUMBERS {
+        text = text.replace(&mark.to_string(), meant);
+    }
+    for (mark, meant) in HALVES {
+        text = text.replace(mark, meant);
+    }
+    text
+}
+
+/// A number as it is written.
+fn written(value: &Value) -> Option<String> {
+    let number = value.as_number()?.to_string();
+    let mark = NUMBERS.iter().find(|(mark, _)| mark.to_string() == number);
+    Some(mark.map_or(number, |(_, meant)| (*meant).to_owned()))
+}
+
+/// What a text says: half a pair is U+FFFD.
+fn said(text: &str) -> String {
+    let marks = HALVES.iter();
+    marks.fold(text.to_owned(), |text, (mark, _)| {
+        text.replace(mark, "\u{fffd}")
+    })
+}
+
+/// Section 6 of the reference on the digits: the digits without zeros at both ends, and the
+/// power of ten.
+fn digits(number: &str) -> (String, i32) {
+    let number = number.trim_start_matches('-');
+    let (number, power) = number.split_once('e').unwrap_or((number, "0"));
+    let (before, after) = number.split_once('.').unwrap_or((number, ""));
+    let all = format!("{before}{after}");
+    let short = all.trim_end_matches('0');
+    let power: i32 = power.parse().unwrap();
+    let power = power + i32::try_from(all.len() - short.len()).unwrap()
+        - i32::try_from(after.len()).unwrap();
+    (short.trim_start_matches('0').to_owned(), power)
+}
+
+fn is_whole(number: &str) -> bool {
+    let (digits, power) = digits(number);
+    digits.is_empty() || power >= 0
+}
+
+fn is_multiple(value: &str, step: &str) -> bool {
+    let ((a, p), (b, q)) = (digits(value), digits(step));
+    if a.is_empty() {
+        return true;
+    }
+    if a.len() > 30 || b.len() > 30 {
+        let times = value.parse::<f64>().unwrap() / step.parse::<f64>().unwrap();
+        return times.is_infinite() || times.fract() == 0.0;
+    }
+    // A division as it is done on paper, one digit after another.
+    let zeros = usize::try_from(p - q);
+    let step: u128 = b.parse().unwrap();
+    zeros.is_ok_and(|zeros| {
+        let all = a.bytes().chain(std::iter::repeat_n(b'0', zeros));
+        all.fold(0, |rest, digit| {
+            (rest * 10 + u128::from(digit - b'0')) % step
+        }) == 0
+    })
+}
+
+fn order(a: &str, b: &str) -> std::cmp::Ordering {
+    let exact = |number: &str| {
+        let (digits, power) = digits(number);
+        let sign = if number.starts_with('-') { "-" } else { "" };
+        let zeros = "0".repeat(usize::try_from(power).ok().filter(|&zeros| zeros < 25)?);
+        let whole: i128 = format!("{sign}0{digits}{zeros}").parse().ok()?;
+        (i128::from(i64::MIN)..=i128::from(u64::MAX))
+            .contains(&whole)
+            .then_some(whole)
+    };
+    match (exact(a), exact(b)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        _ => a
+            .parse::<f64>()
+            .unwrap()
+            .partial_cmp(&b.parse().unwrap())
+            .unwrap(),
+    }
+}
+
+fn is_same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(_), Value::Number(_)) => {
+            order(&written(a).unwrap(), &written(b).unwrap()).is_eq()
+        }
+        (Value::String(a), Value::String(b)) => said(a) == said(b),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(name, a)| b.get(name).is_some_and(|b| is_same(a, b)))
+        }
+        _ => a == b,
+    }
+}
+
+/// A check as the reference says it, word by word, without a thought for time.
+struct Plain<'r> {
+    root: &'r Value,
+    /// The resources on the way.
+    way: Vec<&'static str>,
+    /// How many schemas may still be asked: one can double the work at each level.
+    left: usize,
+}
+
+/// The items or names that were looked at.
+type Seen = BTreeSet<String>;
+
+impl<'r> Plain<'r> {
+    /// Whether the value fits, and what was looked at if so. `None` when it does not end.
+    fn fits(&mut self, at: (&'static str, &'r Value), value: &Value) -> Option<(bool, Seen)> {
+        if self.way.len() > 60 {
+            return None;
+        }
+        self.left = self.left.checked_sub(1)?;
+        self.way.push(at.0);
+        let said = self.asked(at, value);
+        self.way.pop();
+        said
+    }
+
+    fn asked(&mut self, at: (&'static str, &'r Value), value: &Value) -> Option<(bool, Seen)> {
+        let (from, schema) = at;
+        let Some(words) = schema.as_object() else {
+            return Some((schema == &json!(true), Seen::new()));
+        };
+        let word = |name: &str| words.get(name);
+        let count = |name: &str| word(name).and_then(Value::as_u64);
+        let list = |name: &str| word(name).and_then(Value::as_array).into_iter().flatten();
+        let object = |name: &str| word(name).and_then(Value::as_object).into_iter().flatten();
+        let (mut fits, mut seen) = (true, Seen::new());
+
+        if let Some(types) = word("type") {
+            let has = |name: &str| match types {
+                Value::Array(all) => all.iter().any(|one| one == name),
+                one => one == name,
+            };
+            fits &= match value {
+                Value::Null => has("null"),
+                Value::Bool(_) => has("boolean"),
+                Value::Number(_) => {
+                    has("number") || has("integer") && is_whole(&written(value).unwrap())
+                }
+                Value::String(_) => has("string"),
+                Value::Array(_) => has("array"),
+                Value::Object(_) => has("object"),
+            };
+        }
+        if word("enum").is_some() {
+            fits &= list("enum").any(|one| is_same(one, value));
+        }
+        fits &= word("const").is_none_or(|one| is_same(one, value));
+
+        if let Some(number) = written(value) {
+            let compared =
+                |name: &str| word(name).map(|limit| order(&number, &written(limit).unwrap()));
+            fits &= compared("minimum").is_none_or(|order| order.is_ge());
+            fits &= compared("exclusiveMinimum").is_none_or(|order| order.is_gt());
+            fits &= compared("maximum").is_none_or(|order| order.is_le());
+            fits &= compared("exclusiveMaximum").is_none_or(|order| order.is_lt());
+            let step = word("multipleOf").map(|step| written(step).unwrap());
+            fits &= step.is_none_or(|step| is_multiple(&number, &step));
+        }
+        if let Value::String(text) = value {
+            let text = said(text);
+            let length = text.chars().count() as u64;
+            fits &= count("minLength").is_none_or(|least| length >= least);
+            fits &= count("maxLength").is_none_or(|most| length <= most);
+            fits &= word("pattern").is_none_or(|pattern| finds(pattern.as_str().unwrap(), &text));
+        }
+        if let Value::Array(items) = value {
+            let length = items.len() as u64;
+            fits &= count("minItems").is_none_or(|least| length >= least);
+            fits &= count("maxItems").is_none_or(|most| length <= most);
+            if word("uniqueItems") == Some(&json!(true)) {
+                let twice = |at: usize| items[..at].iter().any(|one| is_same(one, &items[at]));
+                fits &= !(0..items.len()).any(twice);
+            }
+            let first: Vec<&'r Value> = list("prefixItems").collect();
+            for (place, item) in items.iter().enumerate() {
+                if let Some(schema) = first.get(place).copied().or(word("items")) {
+                    seen.insert(place.to_string());
+                    fits &= self.fits((from, schema), item)?.0;
+                }
+            }
+            if let Some(schema) = word("contains") {
+                let mut found = 0;
+                for (place, item) in items.iter().enumerate() {
+                    if self.fits((from, schema), item)?.0 {
+                        found += 1;
+                        seen.insert(place.to_string());
+                    }
+                }
+                fits &= found >= count("minContains").unwrap_or(1);
+                fits &= count("maxContains").is_none_or(|most| found <= most);
+            }
+        }
+        if let Value::Object(members) = value {
+            let length = members.len() as u64;
+            let has = |name: &Value| members.contains_key(name.as_str().unwrap());
+            fits &= count("minProperties").is_none_or(|least| length >= least);
+            fits &= count("maxProperties").is_none_or(|most| length <= most);
+            fits &= list("required").all(has);
+            for (name, others) in object("dependentRequired") {
+                let others = others.as_array().unwrap();
+                fits &= !members.contains_key(name) || others.iter().all(has);
+            }
+            for (name, member) in members {
+                let mut asked: Vec<&'r Value> = Vec::new();
+                asked.extend(
+                    object("properties")
+                        .find(|(known, _)| *known == name)
+                        .map(|one| one.1),
+                );
+                let patterns =
+                    object("patternProperties").filter(|(source, _)| finds(source, name));
+                asked.extend(patterns.map(|one| one.1));
+                if asked.is_empty() {
+                    asked.extend(word("additionalProperties"));
+                }
+                for schema in asked {
+                    seen.insert(name.clone());
+                    fits &= self.fits((from, schema), member)?.0;
+                }
+                if let Some(schema) = word("propertyNames") {
+                    fits &= self.fits((from, schema), &json!(name))?.0;
+                }
+            }
+        }
+
+        // Those that look at the same value.
+        let mut all: Vec<(&'static str, &'r Value)> = Vec::new();
+        if let Value::Object(members) = value {
+            let schemas =
+                object("dependentSchemas").filter(|(name, _)| members.contains_key(*name));
+            all.extend(schemas.map(|(_, schema)| (from, schema)));
+        }
+        if let Some(reference) = word("$ref") {
+            all.push(target_from(self.root, from, reference.as_str().unwrap()));
+        }
+        if let Some(reference) = word("$dynamicRef").and_then(Value::as_str) {
+            // Each resource has the anchor `d`, so the first one on the way is meant.
+            let is_dynamic = reference.ends_with("#d");
+            all.push(if is_dynamic {
+                target_from(self.root, self.way[0], "#d")
+            } else {
+                target_from(self.root, from, reference)
+            });
+        }
+        all.extend(list("allOf").map(|schema| (from, schema)));
+        if let Some(schema) = word("if") {
+            let (is_so, looked) = self.fits((from, schema), value)?;
+            seen.extend(if is_so { looked } else { Seen::new() });
+            let next = word(if is_so { "then" } else { "else" });
+            all.extend(next.map(|schema| (from, schema)));
+        }
+        for schema in all {
+            let (is_one, looked) = self.fits(schema, value)?;
+            fits &= is_one;
+            seen.extend(if is_one { looked } else { Seen::new() });
+        }
+        for name in ["anyOf", "oneOf"] {
+            if word(name).is_none() {
+                continue;
+            }
+            let mut found = 0;
+            for schema in list(name) {
+                let (is_one, looked) = self.fits((from, schema), value)?;
+                if is_one {
+                    found += 1;
+                    seen.extend(looked);
+                }
+            }
+            fits &= found == 1 || name == "anyOf" && found > 1;
+        }
+        if let Some(schema) = word("not") {
+            fits &= !self.fits((from, schema), value)?.0;
+        }
+
+        // What nothing has looked at.
+        let rest: Vec<(String, &Value)> = match value {
+            Value::Array(items) => {
+                let items = items.iter().enumerate();
+                items
+                    .map(|(place, item)| (place.to_string(), item))
+                    .collect()
+            }
+            Value::Object(members) => members
+                .iter()
+                .map(|(name, value)| (name.clone(), value))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let name = if value.is_array() {
+            "unevaluatedItems"
+        } else {
+            "unevaluatedProperties"
+        };
+        if let Some(schema) = word(name) {
+            for (place, inside) in rest {
+                if seen.insert(place) {
+                    fits &= self.fits((from, schema), inside)?.0;
+                }
+            }
+        }
+        Some((fits, seen))
+    }
+}
+
+/// The four expressions of the generator, and its two names of `patternProperties`.
+fn finds(source: &str, text: &str) -> bool {
+    match source {
+        "^a" => text.starts_with('a'),
+        "b$" => text.ends_with('b'),
+        "^$" => text.is_empty(),
+        "a{2}" => text.contains("aa"),
+        "b" => text.contains('b'),
+        other => panic!("{other}"),
+    }
+}
+
+/// Puts marks in the place of some numbers, and of some texts where they are data. Takes out
+/// what the plain reader does not know: formats.
+fn mark(choices: &mut Choices<'_>, value: &mut Value, is_data: bool) {
+    const WITH_NUMBER: [&str; 6] = [
+        "const",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+    ];
+    match value {
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| mark(choices, item, is_data)),
+        Value::Object(members) => {
+            members.remove("format");
+            for (name, value) in members.iter_mut() {
+                let name = name.as_str();
+                let is_inside = value.is_array() || value.is_object();
+                if is_data || is_inside || WITH_NUMBER.contains(&name) {
+                    mark(choices, value, is_data || name == "enum" || name == "const");
+                }
+            }
+        }
+        Value::Number(_) if choices.one_in(2) => *value = json!(choices.of(&NUMBERS).0),
+        Value::String(_) if is_data && choices.one_in(3) => *value = json!(choices.of(&HALVES).0),
+        _ => {}
+    }
+}
+
 // ------------------------------------------------------------------ the tests
 
 #[test]
@@ -687,6 +1069,53 @@ fn random_schemas_agree_with_the_oracle() {
     let all = count(&FITS) + count(&BREAKS);
     assert!(count(&FITS) * 10 > all && count(&BREAKS) * 10 > all);
     assert!(count(&READ) > count(&CIRCLES) && count(&UNTESTED) * 20 < all);
+}
+
+/// What no other program reads or counts as bigjson does: numbers above every double and just
+/// beside each other, small steps, half pairs, and names that are there twice.
+#[test]
+fn random_schemas_agree_with_a_plain_reader() {
+    on_random(|numbers| {
+        let mut choices = Choices::new(numbers);
+        let (mut schema, mut records) = drawn(numbers);
+        if leads_back(&schema) {
+            return Ok(());
+        }
+        let plain = |schema: &Value, record: &Value| {
+            let mut reader = Plain {
+                root: schema,
+                way: Vec::new(),
+                left: 20_000,
+            };
+            Some(reader.fits(("root", schema), record)?.0)
+        };
+        // Without marks the reader itself is checked by the oracle.
+        let mut nothing = Choices::new(&[]);
+        mark(&mut nothing, &mut schema, false);
+        let oracle = oracle(&schema).map_err(TestCaseError::fail)?;
+        for record in &records {
+            if let Some(fits) = plain(&schema, record) {
+                prop_assert_eq!(oracle.is_valid(record), fits, "{}\n{}", schema, record);
+            }
+        }
+        mark(&mut choices, &mut schema, false);
+        let text = unmarked(&schema);
+        let read = Schema::read(&text).map_err(|error| TestCaseError::fail(error.to_string()))?;
+        for record in &mut records {
+            mark(&mut choices, record, true);
+            let Some(fits) = plain(&schema, record) else {
+                continue;
+            };
+            let mut spaced = String::new();
+            respaced(&mut choices, record, &mut spaced);
+            for record in [unmarked(record), with_meant(spaced)] {
+                let said = explain(&read, &record, 20);
+                prop_assert_ne!(&said, &Checked::Untested);
+                prop_assert_eq!(said == Checked::Fits, fits, "{}\n{}", text, record);
+            }
+        }
+        Ok(())
+    });
 }
 
 /// Values that are wrong for each keyword.
@@ -868,8 +1297,9 @@ fn respaced(choices: &mut Choices<'_>, value: &Value, out: &mut String) {
     };
     let text = |choices: &mut Choices<'_>, text: &str, out: &mut String| {
         out.push('"');
+        let is_marked = text.starts_with("HALF");
         for letter in text.chars() {
-            if choices.one_in(3) {
+            if !is_marked && choices.one_in(3) {
                 let mut units = [0; 2];
                 for unit in letter.encode_utf16(&mut units) {
                     out.push_str(&format!("\\u{unit:04X}"));
