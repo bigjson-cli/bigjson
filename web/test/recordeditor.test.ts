@@ -761,17 +761,69 @@ describe('a text that comes late', () => {
     expect(page.area().value).toBe('{"typed":1}');
   });
 
-  it('does not take the focus from a field into which the user types', async () => {
+  /** `Edit` by a button beside the line, which has the focus until the text is there. */
+  async function editByButton() {
     const page = await show();
     held(page);
+    const pencil = document.body.appendChild(document.createElement('button'));
+    pencil.focus();
     page.editing.editRecord(page.line(0));
     await settle();
-    const elsewhere = document.body.appendChild(document.createElement('input'));
-    elsewhere.focus();
+    return { page, pencil };
+  }
+
+  it.each([
+    [
+      'the wheel was turned, and the button is gone',
+      async (page: Awaited<ReturnType<typeof show>>, pencil: HTMLButtonElement) => {
+        page.viewport.dispatchEvent(
+          new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true }),
+        );
+        pencil.remove();
+      },
+    ],
+    [
+      'another row was clicked',
+      async (page: Awaited<ReturnType<typeof show>>) => {
+        page.viewport.focus();
+        page
+          .rows()[2]
+          ?.querySelector('.code')
+          ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      },
+    ],
+    [
+      'a click went into nothing',
+      async (_: Awaited<ReturnType<typeof show>>, pencil: HTMLButtonElement) => pencil.blur(),
+    ],
+  ])('opens when %s', async (_, meanwhile) => {
+    const { page, pencil } = await editByButton();
+    await meanwhile(page, pencil);
+    await settle();
+    page.backend.release();
+    await until(() => page.box() !== null, 'the editor');
+  });
+
+  it.each(['input', 'textarea', 'select'])('leaves a focus in a %s alone', async (tag) => {
+    const { page } = await editByButton();
+    const field = document.body.appendChild(document.createElement(tag));
+    field.focus();
     page.backend.release();
     await settle();
     expect(page.box()).toBeNull();
-    expect(document.activeElement).toBe(elsewhere);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('leaves an open dialog alone', async () => {
+    const { page } = await editByButton();
+    const dialog = document.body.appendChild(document.createElement('dialog'));
+    const button = dialog.appendChild(document.createElement('button'));
+    dialog.showModal();
+    button.focus();
+    page.backend.release();
+    await settle();
+    expect(page.box()).toBeNull();
+    expect(document.activeElement).toBe(button);
   });
 
   it('an unchanged Apply of a second record undoes no change of another tab', async () => {
@@ -1070,6 +1122,19 @@ describe('a key gets a new name', () => {
     await until(() => page.box() !== null, 'the editor');
     expect(popover()).toBeNull();
     expect(page.area().value).toBe('{\n  "a\\nb": 1\n}');
+  });
+
+  it('of a record of a document whose name has a line break keeps the field', async () => {
+    const page = await show(documentOf({ 'a\nb': '{"x":1}' }));
+    await rename(page, 0, []);
+    expect(page.box()).toBeNull();
+    expect(popover()).not.toBeNull();
+    // The field cannot show the break, and looking at the name does not change it.
+    await page.key('Enter', {}, input());
+    expect(page.changes()).toEqual([]);
+    await rename(page, 0, []);
+    await enter(page, 'c');
+    expect(changesOf(page)).toEqual([[[], 'c']]);
   });
 
   it('a hostile name is text', async () => {
