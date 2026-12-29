@@ -11,14 +11,18 @@ import { list } from './lib/map.mjs';
 import { SCRIPT, STYLE, tokensStyle } from './lib/style.mjs';
 
 export const PAGE = 'docs/flows/index.html';
-const NODE_WIDTH = 188;
+const NODE_WIDTH = 210;
 
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** A sentence of a map without its backticks; what stood between them looks like a label. */
+const rich = (value) => escape(value).replace(/`([^`]+)`/g, '<span class="ui">$1</span>').replaceAll('`', '');
+const bare = (value) => String(value ?? '').replaceAll('`', '');
 
 /** A text in lines of at most `most` letters, broken between words. */
 function wrap(value, most) {
   const lines = [];
-  for (const word of String(value ?? '').split(/\s+/).filter(Boolean)) {
+  for (const word of bare(value).split(/\s+/).filter(Boolean)) {
     for (const piece of word.match(new RegExp(`.{1,${most}}`, 'gu'))) {
       if (lines.length && lines.at(-1).length + piece.length < most) lines[lines.length - 1] += ` ${piece}`;
       else lines.push(piece);
@@ -53,7 +57,7 @@ function seen(facts, { texts, pages }) {
 }
 
 const row = (name, value) => (value ? `<dt>${name}</dt><dd>${value}</dd>` : '');
-const lines = (items) => (items.length ? `<ul>${items.map((item) => `<li>${escape(item)}</li>`).join('')}</ul>` : '');
+const lines = (items) => (items.length ? `<ul>${items.map((item) => `<li>${rich(item)}</li>`).join('')}</ul>` : '');
 
 function blockOf(ref, maps, facts) {
   const [feature, id] = ref.split(':');
@@ -61,18 +65,20 @@ function blockOf(ref, maps, facts) {
   if (!block) return '';
   const names = statusNames(maps);
   const { props, guards } = block;
-  const said = (key) => escape(props[key]?.value ?? '');
+  const said = (key) => rich(props[key]?.value ?? '');
+  const option = props.actor?.value === 'command line' ? props.api?.value : undefined;
+  const title = block.label ?? option ?? (props.when ? `By itself: ${props.when.value}` : id);
   const from = block.from.map((s) => names(s, feature)).join(', ');
   const way = block.to ? `${from} → ${names(block.to, feature)}` : from === 'nothing' ? '' : `in: ${from}`;
   const who = [props.actor?.value, props.who?.value, props.perm && props.perm.value !== 'any' ? props.perm.value : ''].filter(Boolean).join('; ');
   const required = guards.map((guard) => {
-    const only = guard.kinds.length ? `<em>${escape(guard.kinds.join(', '))} only:</em> ` : '';
-    return `<li>${only}${escape(guard.must)}<span class="if-not">If not: ${seen(facts, guard)}</span></li>`;
+    const only = guard.kinds.length ? `<em>${rich(guard.kinds.join(', '))} only:</em> ` : '';
+    return `<li>${only}${rich(guard.must)}<span class="if-not">If not: ${seen(facts, guard)}</span></li>`;
   });
   return [
-    `<section><h3>${escape(block.label ?? (props.when ? `By itself: ${props.when.value}` : id))}</h3>`,
+    `<section><h3>${rich(title)}</h3>`,
     `<p class="way">${escape(way)}${way ? ' · ' : ''}${escape(ref)}</p><dl>`,
-    row('Who', escape(who)),
+    row('Who', rich(who)),
     row('Where', said('screen')),
     row('When', said('when')),
     row('Required', required.length ? `<ol>${required.join('')}</ol>` : 'Nothing'),
@@ -93,50 +99,80 @@ function picture(node, root, inline) {
   return `<img src="${from}" alt="${escape(`${node.name}: how it looks`)}" loading="lazy">`;
 }
 
+/** A rectangle of the drawing. */
+const rect = ({ x, y, w, h }, radius, kind = '') => `<rect${kind ? ` class="${kind}"` : ''} x="${x}" y="${y}" width="${w}" height="${h}" rx="${radius}"/>`;
+const button = (kind, data, name) => `<g class="${kind}" role="button" tabindex="0" ${data} aria-label="${escape(bare(name))}">`;
+
 function drawing(flow, at) {
   const nodes = flow.nodes.map((node) => {
-    const name = wrap(node.name, 22);
-    const detail = wrap(node.detail, 28);
+    const name = wrap(node.name, 24);
+    const detail = wrap(node.detail, 32);
     return { id: node.id, node, name, detail, w: NODE_WIDTH, h: 20 + name.length * 18 + detail.length * 16 };
   });
-  const known = new Set(nodes.map((n) => n.id));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
   const edges = flow.edges
-    .filter((edge) => known.has(edge.from) && known.has(edge.to))
+    .filter((edge) => byId.has(edge.from) && byId.has(edge.to))
     .map((edge) => {
       const label = wrap(edge.label, 20);
-      return { from: edge.from, to: edge.to, label, w: Math.ceil(Math.max(2, ...label.map((l) => l.length)) * 7) + 12, h: label.length * 15 + 6 };
+      const stub = wrap(`${edge.label} → ${byId.get(edge.to).node.name}`, 30);
+      return { from: edge.from, to: edge.to, text: edge.label, label, stub, stubH: stub.length * 14 + 8, w: Math.ceil(Math.max(2, ...label.map((l) => l.length)) * 7) + 12, h: label.length * 15 + 6 };
     });
   const made = layout({ nodes, edges, root: flow.root });
-  const types = (id) => escape((nodes.find((n) => n.id === id).node.types ?? []).join(' '));
-  const lineParts = [];
-  const labelParts = [];
-  made.edges.forEach((drawn, i) => {
-    const data = `data-from="${escape(drawn.from)}" data-to="${escape(drawn.to)}"`;
+  const types = (id) => escape((byId.get(id).node.types ?? []).join(' '));
+  const between = (e) => `data-from="${escape(e.from)}" data-to="${escape(e.to)}"`;
+  const paths = made.edges.map((drawn) => {
     const way = drawn.points.map(([x, y], k) => `${k ? 'L' : 'M'}${x} ${y}`).join('');
-    lineParts.push(`<path class="edge" ${data} d="${way}" marker-end="url(#tip-${at})"/>`);
-    const { x, y, w, h } = drawn.label;
-    labelParts.push(`<g class="label" ${data}><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/>${written(edges[i].label, x + w / 2, y + 14, 15, 'on-edge')}</g>`);
+    return `<path class="edge" ${between(drawn)} d="${way}" marker-end="url(#tip-${at})"/>`;
   });
-  const boxParts = made.nodes.map((box, i) => {
-    const { node, name, detail } = nodes[i];
+  const labels = made.edges.map((drawn) => {
+    const { x, y, w } = drawn.label;
+    return `<g class="label" ${between(drawn)}>${rect(drawn.label, 3)}${written(edges[drawn.index].label, x + w / 2, y + 14, 15, 'on-edge')}</g>`;
+  });
+  const steps = made.nodes.map((box) => {
+    const { node, name, detail } = byId.get(box.id);
     const x = box.x + box.w / 2;
-    return [
-      `<g class="node${node.decision ? ' decision' : ''}" tabindex="0" role="button" aria-label="${escape(node.name)}" data-node="${escape(node.id)}" data-types="${types(node.id)}">`,
-      `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="${node.decision ? 18 : 5}"/>`,
-      written(name, x, box.y + 22, 18, 'name'),
-      written(detail, x, box.y + 22 + name.length * 18, 16, 'detail'),
+    const id = `data-node="${escape(node.id)}"`;
+    const body = { x: box.x, y: box.body.y, w: box.w, h: box.body.h };
+    const radius = node.decision ? 18 : 5;
+    const parts = [
+      `<g class="step${node.decision ? ' decision' : ''}" ${id} data-types="${types(node.id)}">`,
+      rect(box, radius, 'card'),
+      `${button('node', id, node.name)}${rect(body, radius, 'hit')}`,
+      written(name, x, body.y + 22, 18, 'name'),
+      written(detail, x, body.y + 22 + name.length * 18, 16, 'detail'),
       '</g>',
-    ].join('');
+    ];
+    if (box.incoming) {
+      const said = `${box.incoming.count} more ${box.incoming.count === 1 ? 'comes' : 'come'} here`;
+      parts.push(`${button('come', id, `${said}: ${node.name}`)}${rect(box.incoming, 3)}${written([said], x, box.incoming.y + 13, 14, 'count')}</g>`);
+    }
+    for (const stub of made.stubs.filter((s) => s.from === box.id)) {
+      const edge = edges[stub.index];
+      parts.push(`${button('stub', between(stub), `${edge.text} → ${byId.get(stub.to).node.name}`)}${rect(stub, 3)}${written(edge.stub, x, stub.y + 15, 14, 'on-edge')}</g>`);
+    }
+    parts.push('</g>');
+    return parts.join('');
   });
   const root = made.nodes.find((box) => box.id === flow.root);
   return [
-    `<svg width="${made.width}" height="${made.height}" viewBox="0 0 ${made.width} ${made.height}" data-root="${root ? Math.round(root.x + root.w / 2) : 0}" role="group" aria-label="${escape(flow.name)}">`,
+    `<svg width="${made.width}" height="${made.height}" viewBox="0 0 ${made.width} ${made.height}" data-root="${root ? Math.round(root.x + root.w / 2) : 0}" role="group" aria-label="${escape(bare(flow.name))}">`,
     `<defs><marker id="tip-${at}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="tip" d="M0 0L8 4L0 8z"/></marker></defs>`,
-    ...lineParts,
-    ...labelParts,
-    ...boxParts,
+    ...paths,
+    ...labels,
+    ...steps,
     '</svg>',
   ].join('\n');
+}
+
+/** Every line of a step, each as a button that opens the step at its other end. */
+function ways(flow, node) {
+  const names = new Map(flow.nodes.map((n) => [n.id, n.name]));
+  const listed = (title, end, other) => {
+    const found = flow.edges.filter((edge) => edge[end] === node.id && names.has(edge[other]));
+    const items = found.map((edge) => `<li><button type="button" class="goto" data-goto="${escape(edge[other])}"><b>${rich(edge.label)}</b> ${rich(names.get(edge[other]))}</button></li>`);
+    return `<h3>${title}</h3>${items.length ? `<ul>${items.join('')}</ul>` : '<p class="facts">Nothing</p>'}`;
+  };
+  return `<nav class="ways">${listed('Comes from', 'to', 'from')}${listed('Goes on to', 'from', 'to')}</nav>`;
 }
 
 function flowPart(flow, at, { root, maps, facts, inline }) {
@@ -146,22 +182,24 @@ function flowPart(flow, at, { root, maps, facts, inline }) {
     const [type, status] = String(value).split(':');
     return names(status, featureOf(type));
   };
-  const details = flow.nodes.map((node, i) => {
-    const facts1 = [node.actor, node.status && `status ${statusName(node.status)}`, ...(node.types ?? [])].filter(Boolean);
+  const details = flow.nodes.map((node) => {
+    const about = [node.actor, node.status && `status ${statusName(node.status)}`, ...(node.types ?? [])].filter(Boolean);
     return [
       `<template data-for="${escape(node.id)}">`,
-      `<h2 tabindex="-1">${escape(node.name)}</h2>`,
-      `<p class="facts">${escape(facts1.join(' · '))}</p>`,
-      node.detail ? `<p>${escape(node.detail)}</p>` : '',
+      `<h2 tabindex="-1">${rich(node.name)}</h2>`,
+      `<p class="facts">${escape(about.join(' · '))}</p>`,
+      node.detail ? `<p>${rich(node.detail)}</p>` : '',
+      ways(flow, node),
       ...(node.transitions ?? []).map((ref) => blockOf(ref, maps, facts)),
       picture(node, root, inline),
       '</template>',
     ].join('\n');
   });
-  const without = (flow.not_shown ?? []).map(({ value, reason }) => `<li>${escape(statusName(value))} <span>(${escape(value)})</span>: ${escape(reason)}</li>`);
+  const without = (flow.not_shown ?? []).map(({ value, reason }) => `<li>${escape(statusName(value))} <span>(${escape(value)})</span>: ${rich(reason)}</li>`);
+  const size = (value, label, on) => `<button type="button" class="size" data-size="${value}" aria-pressed="${on}">${label}</button>`;
   return [
     `<section class="flow" id="flow-${escape(flow.id)}">`,
-    `<h2>${escape(flow.name)}</h2>`,
+    `<div class="head"><h2>${rich(flow.name)}</h2><div class="sizes">${size('whole', 'Whole flow', false)}${size('readable', 'Readable size', true)}</div></div>`,
     '<div class="both">',
     `<div class="chart">\n${drawing(flow, at)}\n</div>`,
     '<aside class="details" hidden><button type="button" class="close">Close</button><div class="body" aria-live="polite"></div></aside>',

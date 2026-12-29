@@ -1,4 +1,4 @@
-// A layered drawing, top to bottom. Every edge has a column of its own through the layers that
+// A layered drawing, top to bottom, of the lines that lead on over one or two rows. Every edge has a column of its own through the layers that
 // it passes, and its label is a box in one of them, so that no line crosses a box. Lines run
 // down in the columns and sideways only in the gaps between layers.
 
@@ -6,6 +6,12 @@ const APART = 16;
 const LANE = 9;
 const MARGIN = 12;
 const LOOP = 30;
+/** A line over more rows than this is not drawn: it becomes a stub. */
+const FAR = 2;
+/** The count of what comes in by stubs, and the room around a stub, in a card. */
+const COUNT = 20;
+const INSET = 8;
+const BETWEEN = 4;
 
 /** The edges that close a circle, seen from the root. */
 function backEdges(ids, edges, root) {
@@ -127,8 +133,10 @@ function portsOf(item, columns) {
 }
 
 /**
- * `nodes`: {id, w, h}; `edges`: {from, to, w, h} with the size of the label; `root`: an id.
- * Gives the same with places: nodes and labels {x, y, w, h}, edges with `points`.
+ * `nodes`: {id, w, h}; `edges`: {from, to, w, h, stubH} with the size of the label and the
+ * height of its stub; `root`: an id. Gives places {x, y, w, h}: of the cards of the nodes, of
+ * the drawn edges with their `points` and labels, and of the stubs. `index` is the place of
+ * an edge in `edges`.
  */
 export function layout({ nodes, edges, root }) {
   const items = nodes.map((node) => ({ node, rank: 0, up: [], down: [], w: node.w, h: node.h, room: node.w }));
@@ -139,6 +147,21 @@ export function layout({ nodes, edges, root }) {
     return { edge, upper: byId.get(upper), lower: byId.get(lower), reversed: back.has(edge) };
   });
   rank(items, chains);
+  // What goes back, or over more than two rows, is not drawn: a stub in the card of its node.
+  for (const c of chains) c.stub = c.upper !== c.lower && (c.reversed || (c.lower.rank - c.upper.rank) / 2 > FAR);
+  const stubsOf = new Map(items.map((item) => [item, []]));
+  const coming = new Map(items.map((item) => [item, 0]));
+  for (const c of chains) {
+    if (!c.stub) continue;
+    stubsOf.get(byId.get(c.edge.from)).push(c);
+    const to = byId.get(c.edge.to);
+    coming.set(to, coming.get(to) + 1);
+  }
+  for (const item of items) {
+    const stubs = stubsOf.get(item);
+    item.above = coming.get(item) ? COUNT : 0;
+    item.h = item.above + item.node.h + stubs.reduce((sum, c) => sum + c.edge.stubH + BETWEEN, 0) + (stubs.length ? INSET - BETWEEN : 0);
+  }
 
   const layers = [];
   const enter = (item) => {
@@ -152,7 +175,7 @@ export function layout({ nodes, edges, root }) {
     seen.add(item);
     enter(item);
     for (const c of chains) {
-      if (c.upper !== item || c.upper === c.lower) continue;
+      if (c.upper !== item || c.upper === c.lower || c.stub) continue;
       const label = c.upper.rank + 2 * Math.floor((c.lower.rank - c.upper.rank) / 4) + 1;
       c.way = [c.upper];
       for (let r = c.upper.rank + 1; r < c.lower.rank; r++) {
@@ -217,7 +240,8 @@ export function layout({ nodes, edges, root }) {
   const top = (item) => tops[item.rank];
   const boxOf = (item) => ({ x: item.x - item.w / 2, y: top(item), w: item.w, h: item.h });
 
-  const drawn = chains.map((c) => {
+  const drawn = chains.flatMap((c, index) => {
+    if (c.stub) return [];
     const { from, to } = c.edge;
     if (!c.way) {
       const item = c.upper;
@@ -225,7 +249,7 @@ export function layout({ nodes, edges, root }) {
       const [right, above, step] = [item.x + item.w / 2, top(item), item.h / (item.loops.length * 2 + 1)];
       const out = right + LOOP / 2 + at * 4;
       const points = [[right, above + step * (2 * at + 1)], [out, above + step * (2 * at + 1)], [out, above + step * (2 * at + 2)], [right, above + step * (2 * at + 2)]];
-      return { from, to, points, label: { x: right + LOOP, y: above + at * c.edge.h, w: c.edge.w, h: c.edge.h } };
+      return { index, from, to, points, label: { x: right + LOOP, y: above + at * c.edge.h, w: c.edge.w, h: c.edge.h } };
     }
     const points = [[c.xs[0], top(c.way[0]) + c.way[0].h]];
     for (let i = 1; i < c.way.length; i++) {
@@ -239,12 +263,22 @@ export function layout({ nodes, edges, root }) {
       points.push([c.xs[i], top(item)]);
       if (i < c.way.length - 1) points.push([c.xs[i], top(item) + heights[item.rank]]);
     }
-    if (c.reversed) points.reverse();
-    return { from, to, points, label: boxOf(c.label) };
+    return { index, from, to, points, label: boxOf(c.label) };
   });
 
-  const boxes = items.map((item) => ({ id: item.node.id, ...boxOf(item) }));
+  const stubs = [];
+  const boxes = items.map((item) => {
+    const card = boxOf(item);
+    let below = card.y + item.above + item.node.h;
+    for (const c of stubsOf.get(item)) {
+      stubs.push({ index: chains.indexOf(c), from: c.edge.from, to: c.edge.to, x: card.x + INSET, y: below, w: card.w - 2 * INSET, h: c.edge.stubH });
+      below += c.edge.stubH + BETWEEN;
+    }
+    const incoming = item.above ? { count: coming.get(item), x: card.x + INSET, y: card.y + BETWEEN / 2, w: card.w - 2 * INSET, h: COUNT - BETWEEN / 2 } : null;
+    return { id: item.node.id, row: item.rank / 2, ...card, body: { y: card.y + item.above, h: item.node.h }, incoming };
+  });
+  stubs.sort((a, b) => a.index - b.index);
   const all = [...boxes, ...drawn.map((e) => e.label)];
   const width = Math.ceil(Math.max(0, ...all.map((b) => b.x + b.w), ...drawn.flatMap((e) => e.points.map((p) => p[0]))) + MARGIN);
-  return { width, height: Math.ceil(y), nodes: boxes, edges: drawn };
+  return { width, height: Math.ceil(y), nodes: boxes, edges: drawn, stubs };
 }

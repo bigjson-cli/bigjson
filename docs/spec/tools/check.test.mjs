@@ -313,6 +313,44 @@ test('a function inside of another one is named by the outer one', () => {
   says(run('check.mjs', root).stdout, /function `lamps::short` does not exist: it stands inside of `lamps::checked`, name that one/);
 });
 
+const part = (page, pattern) => [...page.matchAll(pattern)].map((m) => m[1]);
+
+test('the page draws what goes on, and makes a stub of what goes back', () => {
+  const page = read(project(), 'docs/flows/index.html');
+  const lines = part(page, /<path class="edge" (data-from="[^"]*" data-to="[^"]*")/g);
+  const stubs = part(page, /<g class="stub" role="button" tabindex="0" (data-from="[^"]*" data-to="[^"]*")/g);
+  assert.deepEqual(stubs.sort(), ['data-from="old" data-to="on"', 'data-from="on" data-to="off"']);
+  assert.equal(lines.length + stubs.length, JSON.parse(read(here, 'fixture/docs/flows/lamp.json')).edges.length);
+  assert.match(page, /aria-label="Switch off → Off"/);
+  assert.match(page, /<g class="come" role="button" tabindex="0" data-node="off"[^>]*>.*?>1 more comes here</s);
+});
+
+test('the panel says where a step comes from and where it goes, each a button', () => {
+  const page = read(project(), 'docs/flows/index.html');
+  const panel = /<template data-for="on">([\s\S]*?)<\/template>/.exec(page)[1];
+  const [, comes, goes] = /Comes from([\s\S]*?)Goes on to([\s\S]*?)<\/nav>/.exec(panel);
+  assert.deepEqual(part(comes, /data-goto="([^"]*)"/g), ['off', 'old']);
+  assert.deepEqual(part(goes, /data-goto="([^"]*)"/g), ['off', 'old']);
+  assert.match(comes, /<button type="button" class="goto" data-goto="old"><b>No<\/b> Is the bulb old\?<\/button>/);
+});
+
+test('no backtick of a map is shown, and a block of the command line has its option as title', () => {
+  const root = project();
+  change(root, FLOW, '["lamps:T-1", "lamps:A-1"]', '["lamps:T-1", "lamps:A-2"]');
+  change(root, MAP, 'A-2 none "Name a lamp"', 'A-2 none');
+  run('page.mjs', root);
+  const page = read(root, 'docs/flows/index.html');
+  assert.match(page, /the <span class="ui">Lamps<\/span> list/);
+  assert.doesNotMatch(page.replace(/<(script|style)>[\s\S]*?<\/\1>/g, ''), /`/);
+  assert.match(page, /<h3>--lamp<\/h3>/);
+});
+
+test('the page has the two buttons for its size', () => {
+  const page = read(project(), 'docs/flows/index.html');
+  assert.match(page, /<button type="button" class="size" data-size="whole" aria-pressed="false">Whole flow<\/button>/);
+  assert.match(page, /<button type="button" class="size" data-size="readable" aria-pressed="true">Readable size<\/button>/);
+});
+
 test('the page shows the title of a question with its sentence, and where nothing is shown', () => {
   const page = read(project(), 'docs/flows/index.html');
   assert.match(page, /If not: “Switching on” \/ “On” — “Switch &#34;\{name\}&#34; on\?”/);

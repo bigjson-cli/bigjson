@@ -38,7 +38,7 @@ actor: person
 api: lamp.switch
 perm: not --read-only
 who: any tab
-screen: the list of lamps
+screen: the `Lamps` list
 fn: lamps::request; lamps::Lamps::switch_on
 read: lamp.list [name, state]
 look: the word behind the name
