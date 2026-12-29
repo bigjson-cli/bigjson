@@ -61,6 +61,10 @@ launcher.install_again
 launcher.no_program
 launcher.report_it
 launcher.supported
+layout.collapse_all
+layout.colours
+layout.expand_all
+layout.or_run
 paths.bad_entry
 paths.not_a_list
 queries.dollar_only_at_start

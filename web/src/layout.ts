@@ -3,7 +3,11 @@
 // without the parts of later phases.
 import type { Text } from './text.ts';
 import * as bulkEdit from './texts/bulk_edit.ts';
+import * as common from './texts/common.ts';
+import * as filterBar from './texts/filter_bar.ts';
+import * as layout from './texts/layout.ts';
 import * as pending from './texts/pending.ts';
+import * as suggestions from './texts/suggestions.ts';
 
 /**
  * Makes the page in `root`, the empty `<body>`. Of its two `main` elements one is hidden:
@@ -22,6 +26,10 @@ const SIGNS: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', 
 export function text(message: Text): string {
   return message.replace(/[&<>"]/g, (sign) => SIGNS[sign] ?? sign);
 }
+
+/** The name of the product in the top bar, its first letter in bold. */
+const WORDMARK = '<b>b</b>igjson'; // not a text: the name of the product
+const NAME = 'bigjson'; // not a text: the name of the product
 
 const MARKUP = `
 <svg class="sprite" aria-hidden="true">
@@ -50,9 +58,9 @@ const MARKUP = `
 </svg>
 
 <header class="topbar">
-  <button class="icon-btn" id="toggle-side" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded="true"><svg class="i"><use href="#i-sidebar"/></svg></button>
-  <h1 class="said">bigjson</h1>
-  <span class="wordmark" aria-hidden="true"><b>b</b>igjson</span>
+  <button class="icon-btn" id="toggle-side" aria-label="${text(layout.toggleSidebar)}" title="${text(layout.toggleSidebar)}" aria-expanded="true"><svg class="i"><use href="#i-sidebar"/></svg></button>
+  <h1 class="said">${NAME}</h1>
+  <span class="wordmark" aria-hidden="true">${WORDMARK}</span>
   <button class="btn" id="session-button" type="button" aria-haspopup="menu" aria-expanded="false" hidden><svg class="i"><use href="#i-layers"/></svg><span class="session-name"></span><svg class="i"><use href="#i-down"/></svg></button>
   <i class="vr"></i>
   <span class="top-file">
@@ -60,66 +68,66 @@ const MARKUP = `
     <span class="badge" id="file-format"></span>
   </span>
   <span class="grow"></span>
-  <button class="btn" id="open-files">Open… <kbd id="open-key"></kbd></button>
-  <button class="icon-btn" id="show-help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><svg class="i"><use href="#i-help"/></svg></button>
-  <button class="icon-btn" id="toggle-theme" aria-label="Switch theme" title="Switch theme"><svg class="i for-dark"><use href="#i-sun"/></svg><svg class="i for-light"><use href="#i-moon"/></svg></button>
+  <button class="btn" id="open-files">${text(layout.openButton)} <kbd id="open-key"></kbd></button>
+  <button class="icon-btn" id="show-help" aria-label="${text(layout.keyboardShortcuts)}" title="${text(layout.keyboardShortcuts)}"><svg class="i"><use href="#i-help"/></svg></button>
+  <button class="icon-btn" id="toggle-theme" aria-label="${text(layout.switchTheme)}" title="${text(layout.switchTheme)}"><svg class="i for-dark"><use href="#i-sun"/></svg><svg class="i for-light"><use href="#i-moon"/></svg></button>
 </header>
 
 <div class="main" id="main">
-  <aside class="sidebar" aria-label="Files and fields">
-    <div class="side-head"><h2>Files</h2><span class="count" id="file-count"></span><span class="grow"></span><button class="icon-btn" id="add-file" aria-label="Open files" title="Open files"><svg class="i"><use href="#i-plus"/></svg></button></div>
-    <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden>
+  <aside class="sidebar" aria-label="${text(layout.sidebar)}">
+    <div class="side-head"><h2>${text(layout.files)}</h2><span class="count" id="file-count"></span><span class="grow"></span><button class="icon-btn" id="add-file" aria-label="${text(layout.openFiles)}" title="${text(layout.openFiles)}"><svg class="i"><use href="#i-plus"/></svg></button></div>
+    <input class="field-search" id="file-search" type="search" placeholder="${text(layout.findFile)}" aria-label="${text(layout.findFile)}" autocomplete="off" spellcheck="false" hidden>
     <ul class="files" id="files"></ul>
     <button class="btn close-listed" id="close-listed" type="button" hidden></button>
-    <div class="drop-hint">Drop files anywhere to open</div>
+    <div class="drop-hint">${text(layout.dropHint)}</div>
     <section class="stages-panel" id="stages-panel" hidden>
-      <div class="side-head"><h2 id="stages-title">Stages</h2><span class="count" id="stage-count"></span></div>
+      <div class="side-head"><h2 id="stages-title">${text(layout.stages)}</h2><span class="count" id="stage-count"></span></div>
       <ul class="stage-tree" id="stage-tree" role="tree" aria-labelledby="stages-title"></ul>
     </section>
-    <div class="side-head fields-head"><h2>Fields</h2><span class="count" id="field-count"></span></div>
-    <input class="field-search" id="field-search" type="search" placeholder="Find a field" aria-label="Find a field" autocomplete="off" spellcheck="false">
+    <div class="side-head fields-head"><h2>${text(layout.fields)}</h2><span class="count" id="field-count"></span></div>
+    <input class="field-search" id="field-search" type="search" placeholder="${text(layout.findField)}" aria-label="${text(layout.findField)}" autocomplete="off" spellcheck="false">
     <ul class="fields" id="fields"></ul>
   </aside>
 
   <main class="content" id="content">
     <div class="filterbar">
-      <nav class="stage-chain" id="stage-chain" aria-label="Stages" hidden></nav>
+      <nav class="stage-chain" id="stage-chain" aria-label="${text(layout.stages)}" hidden></nav>
       <div class="filter-row">
         <div class="query" id="query-box">
           <div class="query-field">
             <div class="query-mirror" id="query-mirror" aria-hidden="true"></div>
-            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+            <input class="query-input" id="query" aria-label="${text(layout.filter)}" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
           </div>
           <span class="summary" id="filter-summary"></span>
-          <button class="icon-btn" id="filter-clear" aria-label="Clear the filter" title="Clear" hidden><svg class="i"><use href="#i-close"/></svg></button>
-          <button class="icon-btn" id="filter-history" aria-label="Recent filters" title="Recent filters"><svg class="i"><use href="#i-clock"/></svg></button>
-          <button class="icon-btn" id="filter-help" aria-label="Filter syntax" title="Filter syntax"><svg class="i"><use href="#i-help"/></svg></button>
+          <button class="icon-btn" id="filter-clear" aria-label="${text(layout.clearFilter)}" title="${text(layout.clear)}" hidden><svg class="i"><use href="#i-close"/></svg></button>
+          <button class="icon-btn" id="filter-history" aria-label="${text(filterBar.recentFilters)}" title="${text(filterBar.recentFilters)}"><svg class="i"><use href="#i-clock"/></svg></button>
+          <button class="icon-btn" id="filter-help" aria-label="${text(filterBar.syntax)}" title="${text(filterBar.syntax)}"><svg class="i"><use href="#i-help"/></svg></button>
         </div>
-        <button class="btn" id="next-stage" type="button" disabled>Next stage</button>
-        <button class="btn" id="bulk-edit" disabled>Export…</button>
+        <button class="btn" id="next-stage" type="button" disabled>${text(layout.nextStage)}</button>
+        <button class="btn" id="bulk-edit" disabled>${text(layout.exportButton)}</button>
         <button class="btn" id="bulk-menu" type="button" aria-haspopup="menu" aria-expanded="false" hidden>${text(bulkEdit.bulkEdit)} <svg class="i"><use href="#i-down"/></svg></button>
       </div>
       <div class="filter-error" id="filter-error" role="alert" hidden></div>
       <i class="count-progress" id="count-progress" hidden></i>
     </div>
     <div class="suggest" id="suggest">
-      <span class="label">Suggested</span>
+      <span class="label">${text(layout.suggested)}</span>
       <div class="chips" id="chips"></div>
-      <button class="icon-btn" id="fold-strip" aria-label="Show or hide suggestions" aria-expanded="true" title="Hide suggestions"><svg class="i"><use href="#i-up"/></svg></button>
+      <button class="icon-btn" id="fold-strip" aria-label="${text(layout.toggleSuggestions)}" aria-expanded="true" title="${text(suggestions.hideSuggestions)}"><svg class="i"><use href="#i-up"/></svg></button>
     </div>
     <div class="toolbar">
-      <nav class="crumbs" id="crumbs" aria-label="Place in the file"></nav>
+      <nav class="crumbs" id="crumbs" aria-label="${text(layout.placeInFile)}"></nav>
       <span class="grow"></span>
-      <button class="icon-btn" id="collapse-all" aria-label="Collapse all" title="Collapse all"><svg class="i"><use href="#i-collapse"/></svg></button>
-      <button class="icon-btn" id="expand-all" aria-label="Expand all" title="Expand all"><svg class="i"><use href="#i-expand"/></svg></button>
-      <div class="seg stepper" id="depth" role="group" aria-label="How deep records open">
-        <button data-depth="1">1</button><button data-depth="2">2</button><button data-depth="3">3</button><button data-depth="all">All</button>
+      <button class="icon-btn" id="collapse-all" aria-label="${text(layout.collapseAll)}" title="${text(layout.collapseAll)}"><svg class="i"><use href="#i-collapse"/></svg></button>
+      <button class="icon-btn" id="expand-all" aria-label="${text(layout.expandAll)}" title="${text(layout.expandAll)}"><svg class="i"><use href="#i-expand"/></svg></button>
+      <div class="seg stepper" id="depth" role="group" aria-label="${text(layout.depth)}">
+        <button data-depth="1">1</button><button data-depth="2">2</button><button data-depth="3">3</button><button data-depth="all">${text(layout.allLevels)}</button>
       </div>
       <i class="vr"></i>
-      <button class="toggle" id="toggle-colours" aria-pressed="true">Colours</button>
-      <button class="toggle" id="toggle-wrap" aria-pressed="false">Wrap</button>
+      <button class="toggle" id="toggle-colours" aria-pressed="true">${text(layout.colours)}</button>
+      <button class="toggle" id="toggle-wrap" aria-pressed="false">${text(layout.wrap)}</button>
     </div>
-    <div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records"></div>
+    <div class="viewport" id="viewport" tabindex="0" role="region" aria-label="${text(layout.records)}"></div>
     <div class="pending" id="pending" role="group" aria-label="${text(pending.bar)}" hidden>
       <i class="progress" id="pending-progress" hidden></i>
       <span id="pending-text" role="status"></span>
@@ -132,11 +140,11 @@ const MARKUP = `
       <button class="btn primary" id="pending-save" type="button">${text(pending.save)} <kbd></kbd></button>
     </div>
   </main>
-  <main class="empty" id="empty" aria-label="No open files" hidden>
+  <main class="empty" id="empty" aria-label="${text(layout.noOpenFiles)}" hidden>
     <div class="empty-target">
-      <p class="big">Drop JSON or JSONL files here</p>
-      <button class="btn" id="empty-open">Open files…</button>
-      <p class="muted">or run: <code id="empty-command"></code></p>
+      <p class="big">${text(layout.dropHere)}</p>
+      <button class="btn" id="empty-open">${text(layout.openFilesButton)}</button>
+      <p class="muted">${text(layout.orRun)} <code id="empty-command"></code></p>
       <div class="go-on" id="go-on" hidden></div>
     </div>
   </main>
@@ -145,10 +153,10 @@ const MARKUP = `
 
 <footer class="statusbar">
   <span class="st-group"><span id="st-format"></span><i class="vr"></i><span id="st-records"></span><i class="vr"></i><span id="st-size"></span><i class="vr"></i><span id="st-index"></span></span>
-  <span class="st-group st-filter" id="st-filter" hidden><i class="vr"></i><span id="st-count"></span><button id="st-cancel">Cancel</button><span id="st-from-index" hidden></span><button id="st-index-hint" type="button" hidden></button></span>
+  <span class="st-group st-filter" id="st-filter" hidden><i class="vr"></i><span id="st-count"></span><button id="st-cancel">${text(common.cancel)}</button><span id="st-from-index" hidden></span><button id="st-index-hint" type="button" hidden></button></span>
   <span class="grow"></span>
-  <span class="st-group"><button id="st-position" title="Go to a record"></button></span>
+  <span class="st-group"><button id="st-position" title="${text(layout.goToRecord)}"></button></span>
 </footer>
 
-<div class="drop-overlay" id="drop-overlay" hidden><strong>Drop to open</strong><span class="muted">JSON, JSONL, NDJSON · any size</span></div>
+<div class="drop-overlay" id="drop-overlay" hidden><strong>${text(layout.dropToOpen)}</strong><span class="muted">${text(layout.dropFormats)}</span></div>
 `;

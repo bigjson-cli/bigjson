@@ -17,6 +17,7 @@ pub mod help_dialog;
 pub mod index_panel;
 pub mod indexes;
 pub mod json;
+pub mod layout;
 pub mod paths;
 pub mod pending;
 pub mod queries;

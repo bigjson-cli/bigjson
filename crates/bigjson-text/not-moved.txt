@@ -42,7 +42,7 @@
 2 web/src/dom.ts
 39 web/src/help.ts
 52 web/src/indexpanel.ts
-52 web/src/layout.ts
+1 web/src/layout.ts
 2 web/src/lines.ts
 1 web/src/panels.ts
 5 web/src/render.ts
