@@ -5,6 +5,10 @@ pub fn request(lamps: &Lamps, name: &str) -> Result<(), Failure> {
     lamps.switch_on(name)
 }
 
+pub fn shelf(data: &Path) -> PathBuf {
+    data.join("shelf")
+}
+
 pub struct Lamps;
 
 struct Lamp {

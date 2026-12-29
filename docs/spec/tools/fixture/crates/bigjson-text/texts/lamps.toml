@@ -16,6 +16,19 @@ other = "{count:plain} lamps are on"
 kind = "question"
 text = 'Switch "{name}" on?'
 
+[sure_title]
+kind = "title"
+text = "Switching on"
+
+[cannot_be_used]
+kind = "error"
+code = "busy"
+text = "The lamp {name} cannot be used: {reason:text}"
+
+[burnt]
+kind = "reason"
+text = "its bulb is burnt"
+
 [word_off]
 kind = "status"
 text = "Off"

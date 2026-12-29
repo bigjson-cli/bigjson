@@ -125,9 +125,9 @@ test('a picture that is not there', () => {
   says(broken(FLOW, 'lamp-off.png', 'lamp-dim.png'), /lamp\.json:\d+: picture `lamp-dim\.png` is not in docs\/flows\/pictures/);
 });
 
-test('an error code that the code does not have, or that is not that of the text', () => {
+test('an error code that the code does not have', () => {
   says(broken(MAP, 'g1 * busy', 'g1 * tired'), /map\.md:\d+: error code `tired` is not in the code/);
-  says(broken(MAP, 'g1 * busy', 'g1 * not_found'), /map\.md:\d+: text lamps\.lamps_on has the code `busy`, not `not_found`/);
+  says(broken(MAP, 'g1 * busy', 'g1 * -'), /map\.md:\d+: `-` in the place of an error code is for the command line only/);
 });
 
 test('a message that is not copied exactly', () => {
@@ -235,6 +235,14 @@ const OTHERS = [
   ['a status that has a way on and is closed', MAP, 'on "On" open', 'on "On" closed', /status `on` is open: a transition leads on from it/],
   ['a term that no text has', MAP, '"lamp" | Lamp', '"lantern" | Lamp', /"lantern" stands in no text of the catalogue/],
   ['a block without an actor', MAP, 'actor: system\n', '', /map\.md:\d+: T-3 has no actor/],
+  ['an action with an arrow', MAP, '### A-1 off,on', '### A-1 off>on', /map\.md:\d+: this line cannot be read/],
+  ['an action without its statuses', MAP, '### A-1 off,on ', '### A-1 ', /map\.md:\d+: this line cannot be read/],
+  ['an action in a status that is not there', MAP, '### A-1 off,on', '### A-1 off,dim', /status `dim` is not in the section statuses/],
+  ['a block of the command line with a request', MAP, 'api: --lamp', 'api: lamp.list', /the address of a block of the command line is an option, not `lamp\.list`/],
+  ['a short option that the command line does not have', MAP, 'api: --lamp', 'api: -z', /option `-z` is not in the command line/],
+  ['an option as the address of a person', MAP, 'api: lamp.rename', 'api: --lamp', /request `--lamp` is not in the code/],
+  ['a second text of a guard that is not there', MAP, 'sure_title; lamps.word_on', 'sure_title; lamps.word_dim', /text `lamps\.word_dim` is not in the catalogue/],
+  ['a node without a status and without a detail', FLOW, '"detail": "It is in the list", ', '', /node `start` has no status and no detail/],
   ['an actor that is none', MAP, 'actor: system', 'actor: nobody', /`nobody` is none of: person, command line, system/],
   ['a read of another form', MAP, 'read: lamp.list [name, state]', 'read: the list of lamps', /map\.md:\d+: this line cannot be read/],
   ['a read of a request that is not there', MAP, 'read: lamp.list', 'read: lamp.all', /request `lamp\.all` is not in the code/],
@@ -273,4 +281,17 @@ test('a status of a map that no flow knows', () => {
   unlinkSync(join(root, FLOW));
   unlinkSync(join(root, 'docs/flows/index.html'));
   says(run('check.mjs', root).stdout, /map\.md:\d+: status `lamp:off` is in no flow and without a reason/);
+});
+
+test('a function inside of another one is named by the outer one', () => {
+  const root = project();
+  change(root, CODE, 'name.len() <= 8', 'fn short() {}\n    name.len() <= 8');
+  change(root, MAP, 'fn lamps::checked', 'fn lamps::short');
+  says(run('check.mjs', root).stdout, /function `lamps::short` does not exist: it stands inside of `lamps::checked`, name that one/);
+});
+
+test('the page shows the title of a question with its sentence, and where nothing is shown', () => {
+  const page = read(project(), 'docs/flows/index.html');
+  assert.match(page, /If not: “Switching on” \/ “On” — “Switch &#34;\{name\}&#34; on\?”/);
+  assert.match(page, /If not: nothing is shown/);
 });

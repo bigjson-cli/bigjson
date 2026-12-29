@@ -52,9 +52,9 @@ function checkMap(map, facts, report) {
     if (!found) report(line, `text \`${id}\` is not in the catalogue`);
     return found;
   };
-  const code = (line, name, message) => {
+  // The code of a text in the catalogue is not always the one that is sent, so only its name counts.
+  const code = (line, name) => {
     if (!facts.codes.has(name)) report(line, `error code \`${name}\` is not in the code`);
-    else if (message?.code && message.code !== name) report(line, `text ${message.area}.${message.id} has the code \`${message.code}\`, not \`${name}\``);
   };
   const field = (line, ref) => {
     const wrong = DOTTED.test(ref) && wrongField(ref, map, facts);
@@ -97,7 +97,7 @@ function checkMap(map, facts, report) {
   }
   for (const { line, cells: [name, message, id] } of rows('codes')) {
     const found = text(line, id);
-    code(line, name, found);
+    code(line, name);
     if (found && !found.forms.includes(message)) report(line, `the message is not that of text ${id}`);
   }
 
@@ -110,8 +110,11 @@ function checkMap(map, facts, report) {
     }
     if (!props.actor) report(block.line, `${block.id} has no actor`);
     else if (!ACTORS.includes(props.actor.value)) report(props.actor.line, `\`${props.actor.value}\` is none of: ${ACTORS.join(', ')}`);
-    for (const request of list(props.api?.value ?? '')) {
-      if (!request.startsWith('-') && !facts.requests.has(request)) report(props.api.line, `request \`${request}\` is not in the code`);
+    for (const address of list(props.api?.value ?? '')) {
+      if (props.actor?.value !== 'command line') {
+        if (!facts.requests.has(address)) report(props.api.line, `request \`${address}\` is not in the code`);
+      } else if (!address.startsWith('-')) report(props.api.line, `the address of a block of the command line is an option, not \`${address}\``);
+      else if (!facts.options.has(address)) report(props.api.line, `option \`${address}\` is not in the command line`);
     }
     if (props.read) {
       const found = /^([\w.]+)(?: \[(.*)\])?$/.exec(props.read.value);
@@ -132,9 +135,10 @@ function checkMap(map, facts, report) {
     numbered(block.guards, (n) => `g${n}`, report);
     for (const guard of block.guards) {
       for (const kind of guard.kinds) if (!kinds.has(kind)) report(guard.line, `kind \`${kind}\` is not in the section kinds`);
-      const message = text(guard.line, guard.text);
-      if (guard.page) text(guard.line, guard.page);
-      if (guard.code !== 'page') code(guard.line, guard.code, message);
+      for (const id of [...guard.texts, ...guard.pages]) text(guard.line, id);
+      if (guard.code === '-') {
+        if (props.actor?.value !== 'command line') report(guard.line, '`-` in the place of an error code is for the command line only');
+      } else if (guard.code !== 'page') code(guard.line, guard.code);
       for (const ref of guard.data) field(guard.line, ref);
     }
   }
@@ -152,7 +156,8 @@ function checkMap(map, facts, report) {
 
   for (const [name, lines] of namedFunctions(map)) {
     const found = facts.functions.get(name) ?? [];
-    if (found.length === 0) report(lines[0], `function \`${name}\` does not exist`);
+    const outer = facts.functions.inside.get(name);
+    if (found.length === 0) report(lines[0], `function \`${name}\` does not exist${outer ? `: it stands inside of \`${outer}\`, name that one` : ''}`);
     if (found.length > 1) report(lines[0], `function \`${name}\` is ambiguous: ${found.length} functions have this name`);
   }
 }
@@ -210,6 +215,7 @@ function checkFlow(root, flow, maps, facts, report) {
     if (byId.has(id)) report(line, `two nodes have the id \`${id}\``);
     byId.set(id, node);
     if (!node.name) report(line, `node \`${id}\` has no name`);
+    if (node.status === undefined && !node.decision && !node.detail) report(line, `node \`${id}\` has no status and no detail`);
     for (const type of node.types ?? []) if (!types.has(type)) report(line, `type \`${type}\` is not a feature`);
     if (!node.types?.length) report(line, `node \`${id}\` has no types`);
     if (node.actor !== undefined && !ACTORS.includes(node.actor)) report(line, `\`${node.actor}\` is none of: ${ACTORS.join(', ')}`);

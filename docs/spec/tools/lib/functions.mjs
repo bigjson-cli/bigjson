@@ -33,19 +33,27 @@ export function functionsOf(path, text) {
   return found.map(({ tokens, ...f }) => ({ ...f, path, print: fingerprint(tokens) }));
 }
 
-/** All functions by name. A function inside of another one stands only where no other has its name. */
+/**
+ * All functions by name. A function inside of another one has no name of its own: `inside`
+ * gives for its name the one that stands around it.
+ */
 export function index(files) {
   const byName = new Map();
+  byName.inside = new Map();
   for (const [path, text] of files) {
-    for (const f of functionsOf(path, text)) {
+    const all = functionsOf(path, text);
+    for (const f of all) {
+      if (f.nested) {
+        const around = all.find((o) => !o.nested && o.start <= f.start && f.end <= o.end);
+        if (around) {
+          byName.inside.set(f.name, around.name);
+          continue;
+        }
+      }
       const list = byName.get(f.name);
       if (list) list.push(f);
       else byName.set(f.name, [f]);
     }
-  }
-  for (const [name, list] of byName) {
-    const outer = list.filter((f) => !f.nested);
-    if (outer.length > 0) byName.set(name, outer);
   }
   return byName;
 }

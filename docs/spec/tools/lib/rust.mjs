@@ -227,9 +227,8 @@ export function parseRust(text, modules = []) {
         }
         for (; at < to && v(at) !== ';'; at++) {
           if (match[at] <= at) continue;
-          const before = out.functions.length;
+          // Not inside of a function, so it keeps its name.
           items(at + 1, match[at], path, type);
-          for (const inner of out.functions.slice(before)) inner.nested = true;
           at = match[at];
         }
         i = at;
