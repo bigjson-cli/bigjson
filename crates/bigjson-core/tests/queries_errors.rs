@@ -88,7 +88,7 @@ fn every_error_case_has_its_message_and_its_place() {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-        assert_eq!(count, 349);
+        assert_eq!(count, 350);
     });
 }
 

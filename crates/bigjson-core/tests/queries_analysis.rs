@@ -1161,6 +1161,11 @@ fn a_condition_has_the_offers_of_conditions() {
             ("$.flatMap(r => r.items).filter(", &["exists(path)"]),
             // Behind a name and behind `$record`.
             ("$.map(r => r.items.filter(qty > r.la", &["r.latency_ms"]),
+            // An inner name hides an outer one, and what is known of that.
+            (
+                "$.map(r => r.items.map(r => r.parts.some(r.",
+                &["r.sku", "r.qty", "r.parts"],
+            ),
             (
                 "$.map(r => r.items.filter(sku == r.level or r.level == ",
                 &["\"info\""],

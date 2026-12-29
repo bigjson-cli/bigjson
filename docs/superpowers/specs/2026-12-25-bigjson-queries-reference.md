@@ -290,7 +290,7 @@ What a condition cannot say (cut or join texts, round a number, look up a member
 
 - **Where it is.** It begins behind the `(` of a word `filter`, `some`, `every` or `find` that stands behind a `.` or `?.`, whatever stands before that; comments and white space of the query can stand between the word and the `(`. It ends at the `)` that closes this `(`. **[filled in]** That `)` is found by counting `(` and `)` alone, over the tokens of the condition: one in a text or a pattern does not count, and an open `[` does not matter.
 - **How it is read.** As the Conditions reference, 2 and 3, says, with its texts, dates, patterns and `$` names. There are no comments in it: `//` is an empty pattern or a division, and `===` is `==` and `=`. There is no `,` behind it.
-- **The old form.** When the text begins with a name, or with names in `( )` with `,` between them, and `=>` follows, the error is `Write only the filter, such as .filter(level == "error")`, with the word that was typed in place of `filter`. When one name stands there without `( )`, the message says it: `Write only the filter, without r => and r., such as .filter(level == "error")`, because `r.a == 1` alone is read, and asks for a field `r`. The span runs from the first name, or from the `(` around the names, to the end of the `=>`. White space can stand between them, but not inside of `=>`. **[filled in]** Every word is a name here, also `count` or `in`; a `$` name is none, and `( )` without a name is no old form.
+- **The old form.** When the text begins with a name, or with names in `( )` with `,` between them, and `=>` follows, the error is `Write only the filter, such as .filter(level == "error")`, with the word that was typed in place of `filter`. When only one name stands there, also in `( )`, the error is `Write only the filter, without r =>: level for r.level, and . for r`, with that name in place of `r`, because `r.a == 1` and `r == 1` alone are read, and ask for a field `r`. The span runs from the first name, or from the `(` around the names, to the end of the `=>`. White space can stand between them, but not inside of `=>`. **[filled in]** Every word is a name here, also `count` or `in`; a `$` name is none, and `( )` without a name is no old form.
 - **Which error.** Tokens that cannot be read come before the grammar, as in section 11, and of all of them in the query and in its conditions the leftmost is the error. The old form counts as such a token, at its place. Then the first place that does not fit counts, in the query or in a condition.
 - **The errors of a condition** have the messages of the Conditions reference, 12 and 14, with their places counted in the whole query.
 - **At the end.** What the reader of a condition finds "at the end" it finds at the `)`: `$.filter(a >)` is `Expected a value after ">"` at the `)`, and `$.filter()` is `Expected a field or a value` there. A quote or a pattern that is not closed takes the rest of the query with it, and its span ends there.
@@ -302,7 +302,7 @@ What a condition cannot say (cut or join texts, round a number, look up a member
 | `$.filter(a >  ).map(r => r.a)` | `Expected a value after ">"` | 14, 15 |
 | `$.filter(a == 1` | `Missing ")"` | 15, 15 |
 | `$.filter(a[1)` | `Missing "]"` | 12, 13 |
-| `$.filter(r => r.level == "error")` | `Write only the filter, without r => and r., such as .filter(level == "error")` | 9, 13 |
+| `$.filter(r => r.level == "error")` | `Write only the filter, without r =>: level for r.level, and . for r` | 9, 13 |
 | `$.map(r => r.l.every((x, i) => i < 3))` | `Write only the filter, such as .every(level == "error")` | 21, 30 |
 | `$.filter(level == "error).map(r => r.a)` | `Missing closing quote` | 18, 39 |
 | `$.filter(a == 1,)` | `Expected "and" or "or" before ","` | 15, 16 |
@@ -535,8 +535,8 @@ A query is run on one record at a time, and no step sees another record.
 | `This text has an escape that is not known` | `"\q"`, `"\x4"`, `"\u12"`, `"\u{110000}"` | the `\` and the character behind it, which is the `\r` before a `\r\n`; a closed `\u{H…}` with at least one digit as a whole |
 | the messages of the Conditions reference, 14.5 | a pattern | the literal |
 | the messages of the Conditions reference, 12 and 14 | in a condition, by 6.3. For its patterns the limits of a query hold, with the messages of this table and of section 14 | as there, counted in the whole query |
-| `Write only the filter, without r => and r., such as .filter(level == "error")` | `=>` behind one name without `( )` at the beginning of a condition (6.3), with the name and the word that were typed: `.some(…)` | from the name to the end of the `=>` |
-| `Write only the filter, such as .filter(level == "error")` | `=>` behind the names in `( )` at the beginning of a condition (6.3), with the word that was typed: `.some(…)` | from the `(` to the end of the `=>` |
+| `Write only the filter, without r =>: level for r.level, and . for r` | `=>` behind one name, also in `( )`, at the beginning of a condition (6.3), with the name that was typed | from the name, or the `(` before it, to the end of the `=>` |
+| `Write only the filter, such as .filter(level == "error")` | `=>` behind two or more names in `( )` at the beginning of a condition (6.3), with the word that was typed: `.some(…)` | from the `(` to the end of the `=>` |
 | `"01" is not a number. Write it as JSON does: 1, 0.5, 1e3` | also `.5`, `0x10`, `1_000`, `10n`: the number as far as it can be read, and the run of letters, digits, `_` and `.` that touches it | all of it |
 | `"1e400" is too large for a number` | | the number |
 | `Unexpected "X"` | a character that starts no token; one of `; ** & \| ^ ~ << >>` anywhere in a function and behind the name of a step, in place of `Missing …` and `Expected a value …`; where a member of an object must begin, a token that begins none: `{5: 1}`, `{a: 1, , b: 2}`; and a token where none fits and no other message does | it |
@@ -846,8 +846,8 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 | `expect`, JSON | 0 | 9 | 9 |
 | `expect`, CSV | 0 | 63 | 63 |
 | `expect`, TSV | 0 | 8 | 8 |
-| `error` | 0 | 349 | 349 |
-| Total | 259 | 819 | 1078 |
+| `error` | 0 | 350 | 350 |
+| Total | 259 | 820 | 1079 |
 
 10 cases have broken records, and 10 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
 

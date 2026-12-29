@@ -1087,6 +1087,9 @@ describe('the offers inside of a condition', () => {
   it('what is known of a name and of the record of the file', () => {
     expect(putIn('$.map(r => r.items.filter(r.us', 'field')).toEqual(['r.user', 'r.user.id', 'r.user.name']);
     expect(putIn('$.map(r => r.items.filter(qty > r.lat', 'field')).toEqual(['qty > r.latency_ms']);
+    // An inner name hides an outer one, and what is known of that.
+    const ofItem = ['r.sku', 'r.qty', 'r.parts', 'r.parts[].size'];
+    expect(putIn('$.map(r => r.items.map(r => r.parts.some(r.', 'field')).toEqual(ofItem);
     expect(putIn('$.map(r => r.items.filter($record.lat', 'field')).toEqual(['$record.latency_ms']);
     // Where the record is not `.`.
     const records = (text: string) =>
