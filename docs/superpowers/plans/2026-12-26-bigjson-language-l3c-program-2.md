@@ -32,14 +32,14 @@ and the tests that name their sentences.
 Each has two commits: first the texts move and the tests pass unchanged, then the tests
 name the messages.
 
-- [ ] 0. Build the release program of the start commit, for the proof.
-- [ ] 1. Core: `source.rs`, `save/sink.rs`, `error.rs`, `fields*`
-- [ ] 2. `server.rs`
-- [ ] 3. `server/{program,work}.rs`
-- [ ] 4. `export/command.rs`
-- [ ] 5. `files/{restore,switch}.rs`
-- [ ] 6. `session/{export,saved,switch,tab}.rs`
-- [ ] 7. `not_open`
-- [ ] 8. `not-moved.txt`, `old.txt`
-- [ ] 9. The proof that no word changed
-- [ ] 10. Merge `origin/main`, all checks, one push
+- [x] 0. Build the release program of the start commit, for the proof.
+- [x] 1. Core: `source.rs`, `save/sink.rs`, `error.rs`, `fields*`
+- [x] 2. `server.rs`
+- [x] 3. `server/{program,work}.rs`
+- [x] 4. `export/command.rs`
+- [x] 5. `files/{restore,switch}.rs`
+- [x] 6. `session/{export,saved,switch,tab}.rs`
+- [x] 7. `not_open`
+- [x] 8. `not-moved.txt`, `old.txt`
+- [x] 9. The proof that no word changed
+- [x] 10. Merge `origin/main`, all checks, one push
