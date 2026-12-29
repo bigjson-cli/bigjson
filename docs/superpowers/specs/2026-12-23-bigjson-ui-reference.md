@@ -1,5 +1,7 @@
 # bigjson UI reference: what the approved preview does
 
+Since 2026-12-29 the look (colours, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behaviour.
+
 Date: 2026-12-23. Source: `design/mockup/` (`index.html`, `css/`, the non-test modules in `js/`).
 
 This document describes the preview as built. It is for the people who port it to TypeScript and the people who test the port. Data in the preview is simulated; section 12 lists what must not be ported as product behaviour. `(not confirmed)` marks a behaviour that depends on the browser and was not settled by reading the code. **[product]** marks what the preview does not have and the product adds.
@@ -60,40 +62,20 @@ With no file open, these are hidden: top-bar file name and badge, filter bar, su
 
 The theme is `data-theme="dark"` or `"light"` on the root element. On load: the stored choice (`localStorage` key `bigjson-theme`), else `light` if the system prefers light, else `dark`. It is set before the first paint.
 
-| Token | Dark | Light |
-|---|---|---|
-| `--bg` | `#0d0f12` | `#ffffff` |
-| `--bg-raised` | `#14171c` | `#f5f6f8` |
-| `--bg-float` | `#1a1e25` | `#ffffff` |
-| `--bg-hover` | `#1c2027` | `#eceef2` |
-| `--bg-active` | `#242a34` | `#e1e5ea` |
-| `--bg-input` | `#0a0c0f` | `#ffffff` |
-| `--border` | `#262b34` | `#e1e4e9` |
-| `--border-strong` | `#3a4250` | `#c5cbd4` |
-| `--text` | `#e4e7ec` | `#1a1d21` |
-| `--text-muted` | `#9aa3b2` | `#5b6471` |
-| `--text-faint` | `#76808f` | `#68707e` |
-| `--accent` | `#3ddc97` | `#087a4e` |
-| `--accent-hover` | `#5ee6ab` | `#066a43` |
-| `--accent-fg` | `#06281a` | `#ffffff` |
-| `--accent-soft` | `rgba(61, 220, 151, 0.13)` | `rgba(8, 122, 78, 0.10)` |
-| `--focus` | `#3ddc97` | `#087a4e` |
-| `--syn-key` | `#8fb8ff` | `#1f5fbf` |
-| `--syn-string` | `#e6c384` | `#8a5a00` |
-| `--syn-number` | `#c9a5ff` | `#7a3ec2` |
-| `--syn-bool` | `#ff9b7a` | `#c2410c` |
-| `--syn-null` | `#8a93a3` | `#68707e` |
-| `--syn-punct` | `#6f7887` | `#737c89` |
-| `--added` | `#3fb950` | `#1a7f37` |
-| `--modified` | `#e3b341` | `#9a6700` |
-| `--deleted` | `#f85149` | `#cf222e` |
-| `--danger` | `#ff6b6b` | `#cf222e` |
-| `--warn` | `#e3b341` | `#9a6700` |
-| `--mark-bg` | `rgba(255, 214, 102, 0.26)` | `#fff1b8` |
-| `--mark-line` | `rgba(255, 214, 102, 0.6)` | `#e5c13a` |
-| `--shadow-float` | `0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04)` | `0 8px 28px rgba(16, 24, 40, 0.14), 0 0 0 1px rgba(16, 24, 40, 0.06)` |
-| `--scroll-thumb` | `rgba(154, 163, 178, 0.32)` | `rgba(91, 100, 113, 0.3)` |
-| `--scroll-thumb-hover` | `rgba(154, 163, 178, 0.5)` | `rgba(91, 100, 113, 0.5)` |
+The values are in `web/src/styles/tokens.css`, which has both themes. A change of the look is made in the design first, then in `tokens.css`.
+
+| Tokens | What they are for |
+|---|---|
+| `--bg*` | backgrounds: the page, raised bars, floating boxes, a hovered and an active row, fields |
+| `--border*` | lines between parts, stronger lines, and the edge of a field |
+| `--text*` | words: normal, muted and faint |
+| `--accent*`, `--focus` | the accent, its hover, the words on it, its soft tint, and the focus outline |
+| `--syn-*` | the colours of keys and values in data |
+| `--added`, `--modified`, `--deleted` | the marks of pending changes |
+| `--danger`, `--warn` | errors and warnings |
+| `--mark-*` | found text and its line |
+| `--shadow-float`, `--scroll-thumb*` | the shadow of floating boxes, and the thumb of the scrollbar |
+| `--font-*` | the fonts of the interface, of sentences to be read, and of data |
 
 `color-scheme` is set to match the theme.
 
@@ -101,8 +83,6 @@ Other variables:
 
 | Name | Value |
 |---|---|
-| `--font-ui` | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif` |
-| `--font-data` | `ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace` |
 | `--line` | `22px` (the same value is `LINE` in `js/scroller.js`) |
 | `--digits` | set on the data view from the record total; CSS fallback 9 |
 | `--d` | nesting depth of a line, set per line |
@@ -127,7 +107,8 @@ Other variables:
 | Row reason `.why` | UI 12px / 22px |
 | `no longer matches` | UI 11px / 22px |
 | Dialog heading | 14px, weight 600 |
-| Empty-state headline | 15px |
+| Empty-state headline | text font 17px |
+| Sentences of the dialogs | text font 14px / 1.5 (`code` inside them keeps the data font) |
 | Drop overlay headline | 18px, weight 600 |
 | `kbd` | 12px |
 

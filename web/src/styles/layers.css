@@ -220,6 +220,10 @@ code {
 .dialog-body > p {
   margin: 0;
 }
+/* The sentences of a dialog. */
+.dialog p:not([class]) {
+  font: 14px / 1.5 var(--font-text);
+}
 .dialog footer {
   display: flex;
   justify-content: flex-end;
