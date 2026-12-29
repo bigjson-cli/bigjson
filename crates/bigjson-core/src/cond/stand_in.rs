@@ -71,9 +71,9 @@ impl Outside for StandIn {
         Cow::Owned(decoded)
     }
 
-    /// Only the texts that the unit tests use.
+    /// Only the texts that the unit tests use, but any number: `number` asks for it.
     fn has_format(format: Format, text: &str) -> bool {
-        const TABLE: [(Format, &str); 14] = [
+        const TABLE: [(Format, &str); 12] = [
             (Format::Email, "a.b+c@mail.example.com"),
             (Format::Uuid, "7C9E6679-7425-40de-944b-e07fc1f90ae7"),
             (Format::DateTime, "2026-12-15T08:30:00.123Z"),
@@ -86,11 +86,25 @@ impl Outside for StandIn {
             (Format::Url, "https://example.com/a?b=c"),
             (Format::Int, "-42"),
             (Format::Int, "1"),
-            (Format::Numeric, "4.2e3"),
-            (Format::Numeric, "1"),
         ];
+        if format == Format::Numeric {
+            return is_numeric(text);
+        }
         TABLE.contains(&(format, text))
     }
+}
+
+fn is_numeric(text: &str) -> bool {
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let unsigned = |text: &str| text.strip_prefix(['+', '-']).unwrap_or(text).to_owned();
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, unsigned(exponent)),
+        None => (text, "0".to_owned()),
+    };
+    let mantissa = unsigned(mantissa);
+    let (before, after) = mantissa.split_once('.').unwrap_or((&mantissa, ""));
+    let has_digits = !(before.is_empty() && after.is_empty() || exponent.is_empty());
+    has_digits && digits(before) && digits(after) && digits(&exponent)
 }
 
 struct Items<'a> {

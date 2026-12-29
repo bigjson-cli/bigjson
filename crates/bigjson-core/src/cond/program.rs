@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::mem::take;
 use std::sync::Arc;
 
 use memchr::memmem::Finder;
@@ -18,23 +17,40 @@ use super::MetaField;
 use super::lexer::{Arithmetic, Comparison};
 use super::outside::Outside;
 use super::search::Search;
-use super::tree::{Function, Kind, Literal, TextTest, Tree};
+use super::tree::{Function, ItemField, Kind, Literal, Origin, TextTest, Tree};
 use crate::path::{FieldStep, PathStep};
 
 /// A condition that is ready.
 pub(super) struct Program<P> {
     pub(super) logic: Logic<P>,
+    /// The paths that start at the record, also those inside of calls.
     pub(super) scope: Scope<P>,
+    /// Those that start at the value that the condition looks at, when that is something
+    /// else than the record.
+    pub(super) value: Option<Scope<P>>,
+    /// Those that start at the names around the condition, each once.
+    pub(super) names: Vec<NamePath>,
     /// Whether the result can depend on the record being valid.
     pub(super) checks: bool,
 }
 
 /// The paths that start at the same place: the record, or the item of one call
-/// of `any`, `all` or `count`.
+/// of `any`, `all`, `count` or `sum`.
 pub(super) struct Scope<P> {
     pub(super) picker: P,
     /// The parts of the paths that the picker gets, each once.
     pub(super) paths: Vec<Vec<PathStep>>,
+}
+
+/// What a condition of a query reads of a name that holds around it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NamePath {
+    /// The place of the name among those that hold, from the inside.
+    pub(crate) name: usize,
+    /// The steps to the value that is needed, up to the first `[*]` or negative position.
+    pub(crate) steps: Vec<PathStep>,
+    /// The name also stands there without any step behind it.
+    pub(crate) is_alone: bool,
 }
 
 /// Tests, joined.
@@ -94,15 +110,28 @@ pub(super) enum Operand<P> {
     /// A regular expression where a value is expected: it counts as missing.
     Missing,
     Meta(MetaField),
+    Item(ItemField),
     Path {
         /// Which entry of [`Scope::paths`] the path starts with.
         start: usize,
         /// The steps after that.
         rest: Vec<FieldStep>,
     },
+    /// The same from the record on, inside of a call.
+    OfRecord {
+        start: usize,
+        rest: Vec<FieldStep>,
+    },
+    /// The same from a name on. `start` is an entry of [`Program::names`].
+    OfName {
+        start: usize,
+        rest: Vec<FieldStep>,
+    },
+    /// Steps into each value of an operand.
+    Inside(Box<Operand<P>>, Vec<FieldStep>),
     /// A function of one value.
     Call(Function, Box<Operand<P>>),
-    /// `any`, `all` or `count`.
+    /// `any`, `all`, `count` or `sum`.
     Items(Box<Items<P>>),
     Calculation(Box<Operand<P>>, Vec<(Arithmetic, Operand<P>)>),
     Negative(Box<Operand<P>>),
@@ -113,18 +142,49 @@ pub(super) enum Operand<P> {
 pub(super) struct Items<P> {
     pub(super) function: Function,
     pub(super) array: Operand<P>,
-    pub(super) condition: Logic<P>,
+    pub(super) each: Each<P>,
     pub(super) scope: Scope<P>,
+}
+
+/// What is worked out for each item.
+pub(super) enum Each<P> {
+    Test(Logic<P>),
+    /// A value to add.
+    Add(Operand<P>),
 }
 
 /// Makes a condition ready.
 pub(super) fn program<O: Outside>(tree: &Tree) -> Program<O::Picker> {
+    built::<O>(tree, false)
+}
+
+/// The same for a condition whose `.` is something else than the record.
+pub(super) fn program_of_value<O: Outside>(tree: &Tree) -> Program<O::Picker> {
+    built::<O>(tree, true)
+}
+
+fn built<O: Outside>(tree: &Tree, has_value: bool) -> Program<O::Picker> {
     let mut builder = Builder::<O>::default();
+    if has_value {
+        builder.inside.push(Paths::default());
+    }
     let logic = builder.logic(tree);
+    let value = builder.inside.pop();
+    let mut names: Vec<_> = builder.names.into_iter().collect();
+    names.sort_unstable_by_key(|(_, (place, _))| *place);
+    let names = names
+        .into_iter()
+        .map(|((name, steps), (_, is_alone))| NamePath {
+            name,
+            steps,
+            is_alone,
+        });
     Program {
         logic,
+        value: value.map(Paths::scope::<O>),
+        scope: builder.record.scope::<O>(),
+        names: names.collect(),
         checks: builder.checks,
-        scope: builder.paths.scope::<O>(),
     }
 }
 
@@ -151,8 +211,13 @@ impl Paths {
 }
 
 struct Builder<O> {
-    /// The paths of the scope that is being built.
-    paths: Paths,
+    /// The paths that start at the record.
+    record: Paths,
+    /// Those of the scopes that are being built inside of it, the innermost last.
+    inside: Vec<Paths>,
+    /// The paths that start at names: the place of each, and whether one of them has no
+    /// step at all.
+    names: HashMap<(usize, Vec<PathStep>), (usize, bool)>,
     /// What the outermost test that is being built holds so far. `None` between
     /// the tests.
     uses: Option<Uses>,
@@ -163,7 +228,9 @@ struct Builder<O> {
 impl<O> Default for Builder<O> {
     fn default() -> Self {
         Self {
-            paths: Paths::default(),
+            record: Paths::default(),
+            inside: Vec::new(),
+            names: HashMap::new(),
             uses: None,
             checks: false,
             outside: PhantomData,
@@ -259,8 +326,9 @@ impl<O: Outside> Builder<O> {
                 });
                 Operand::Meta(*field)
             }
-            Tree::Path(steps) => self.path(steps),
-            Tree::Call(function, arguments) if function.tests_items() => {
+            Tree::Item(field) => Operand::Item(*field),
+            Tree::Path(origin, steps) => self.path(origin, steps),
+            Tree::Call(function, arguments) if function.goes_over_items() => {
                 self.items(*function, arguments)
             }
             Tree::Call(function, arguments) => {
@@ -284,7 +352,11 @@ impl<O: Outside> Builder<O> {
         Operand::Calculation(first, ready)
     }
 
-    fn path(&mut self, steps: &[FieldStep]) -> Operand<O::Picker> {
+    fn path(&mut self, origin: &Origin, steps: &[FieldStep]) -> Operand<O::Picker> {
+        if let Origin::Json(call) = origin {
+            // The steps read nothing of the record. What the text comes from can be a path.
+            return Operand::Inside(Box::new(self.operand(call)), steps.to_vec());
+        }
         self.note(|uses| uses.path = true);
         self.checks = true;
         let picked = |step: &FieldStep| match step {
@@ -294,21 +366,42 @@ impl<O: Outside> Builder<O> {
         };
         let start: Vec<_> = steps.iter().map_while(picked).collect();
         let rest = steps[start.len()..].to_vec();
-        Operand::Path {
-            start: self.paths.place(start),
-            rest,
+        match origin {
+            Origin::Name(name) => {
+                let next = self.names.len();
+                let known = self.names.entry((*name, start));
+                let (start, is_alone) = known.or_insert((next, false));
+                *is_alone |= steps.is_empty();
+                Operand::OfName {
+                    start: *start,
+                    rest,
+                }
+            }
+            Origin::Record => Operand::OfRecord {
+                start: self.record.place(start),
+                rest,
+            },
+            _ => {
+                let paths = self.inside.last_mut().unwrap_or(&mut self.record);
+                let start = paths.place(start);
+                Operand::Path { start, rest }
+            }
         }
     }
 
     fn items(&mut self, function: Function, arguments: &[Tree]) -> Operand<O::Picker> {
         let array = self.operand(&arguments[0]);
-        let around = take(&mut self.paths);
-        let condition = self.logic(&arguments[1]);
-        let paths = std::mem::replace(&mut self.paths, around);
+        self.inside.push(Paths::default());
+        let each = if function == Function::Sum {
+            Each::Add(self.operand(&arguments[1]))
+        } else {
+            Each::Test(self.logic(&arguments[1]))
+        };
+        let paths = self.inside.pop().unwrap_or_default();
         Operand::Items(Box::new(Items {
             function,
             array,
-            condition,
+            each,
             scope: paths.scope::<O>(),
         }))
     }

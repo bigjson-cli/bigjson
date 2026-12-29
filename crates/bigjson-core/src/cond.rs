@@ -12,6 +12,8 @@ mod eval;
 mod facts;
 mod fan;
 mod figures;
+#[allow(dead_code, reason = "conditions inside of queries need it")]
+pub(crate) mod inside;
 mod lexer;
 mod moment;
 mod needs;

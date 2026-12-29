@@ -45,6 +45,9 @@ export const fixedNames: Text = /* @__PURE__ */ made(`The names in an object are
 /** error: A function can stand only in map, filter, flatMap, some, every, find and reduce */
 export const functionOnlyInMethods: Text = /* @__PURE__ */ made(`A function can stand only in map, filter, flatMap, some, every, find and reduce`);
 
+/** error: A function can stand only in map, flatMap and reduce */
+export const functionOnlyInShaping: Text = /* @__PURE__ */ made(`A function can stand only in map, flatMap and reduce`);
+
 /** error: "{name}" is written {signature} */
 export const functionSignature = (name: string, signature: string): Text => made(`"${name}" is written ${signature}`);
 
@@ -197,3 +200,6 @@ export const useIsNotTypeof: Text = /* @__PURE__ */ made(`Use is(x, "string") in
 
 /** error: Write a function here, such as x => Number(x) */
 export const writeAFunction: Text = /* @__PURE__ */ made(`Write a function here, such as x => Number(x)`);
+
+/** error: Write only the filter, such as .{method}(level == "error") */
+export const writeOnlyCondition = (method: string): Text => made(`Write only the filter, such as .${method}(level == "error")`);

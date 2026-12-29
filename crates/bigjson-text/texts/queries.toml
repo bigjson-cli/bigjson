@@ -276,6 +276,18 @@ code = "query"
 where = "under the query field"
 text = "A function can stand only in map, filter, flatMap, some, every, find and reduce"
 
+[function_only_in_shaping]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = "A function can stand only in map, flatMap and reduce"
+
+[write_only_condition]
+kind = "error"
+code = "query"
+where = "under the query field"
+text = 'Write only the filter, such as .{method}(level == "error")'
+
 [fixed_names]
 kind = "error"
 code = "query"
