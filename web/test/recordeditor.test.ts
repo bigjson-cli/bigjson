@@ -12,7 +12,7 @@ import { keyOf } from '../src/folds.ts';
 import { buildLayout } from '../src/layout.ts';
 import { CHANGE_TEXT_MAX_BYTES as LIMIT } from '../src/limits.ts';
 import { mountPanels } from '../src/panels.ts';
-import type { Change, RecordId } from '../src/protocol/index.ts';
+import type { Change, RecordId, ValuePath } from '../src/protocol/index.ts';
 import type { RecordEditor } from '../src/recordeditor.ts';
 import { Session } from '../src/session.ts';
 import * as editing from '../src/texts/editing.ts';
@@ -705,6 +705,140 @@ describe('what happens meanwhile', () => {
     const page = await show(fileOf(['{"a":1,\r\n,'], false));
     await page.openOn(0);
     expect(page.area().value.trimEnd()).toBe('{"a":1,\n,');
+  });
+});
+
+describe('a key gets a new name', () => {
+  const popover = () => document.querySelector<HTMLElement>('.popover');
+  const input = () => popover()?.querySelector<HTMLInputElement>('input') as HTMLInputElement;
+  const note = () => popover()?.querySelector('[role=alert]:not([hidden])')?.textContent ?? null;
+  type Page = Awaited<ReturnType<typeof show>>;
+
+  async function rename(page: Page, row: number, path: ValuePath, lineRow = row) {
+    // An unfolded record has a line for each member.
+    const line = page.line(lineRow);
+    page.editing.rename(line, path);
+    await settle();
+    return line;
+  }
+  async function enter(page: Page, name: string) {
+    input().value = name;
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+    await page.key('Enter', {}, input());
+  }
+  const changesOf = (page: Page) => page.changes().map((one) => one.kind === 'rename' && [one.path, one.to]);
+
+  it('of a member', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    expect(popover()?.getAttribute('aria-label')).toBe('Rename key');
+    expect(input().value).toBe('level');
+    expect(input().getAttribute('aria-label')).toBe('New key');
+    expect(document.activeElement).toBe(input());
+    await enter(page, 'severity');
+    expect(changesOf(page)).toEqual([[['level'], 'severity']]);
+    expect(popover()).toBeNull();
+    expect(document.activeElement).toBe(page.viewport);
+    expect(page.textOf(0)).toContain('"severity":"error"');
+  });
+
+  it('of a member that is a record of an object, by the button', async () => {
+    const page = await show(documentOf({ alpha: '1', beta: '2' }));
+    await rename(page, 0, []);
+    expect(input().value).toBe('alpha');
+    input().value = 'gamma';
+    await page.press('Rename', popover() as HTMLElement);
+    expect(changesOf(page)).toEqual([[[], 'gamma']]);
+    await until(() => (page.rows()[0]?.textContent ?? '').includes('gamma'), 'the new name');
+  });
+
+  it('a name that is there already stands at the field', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    await enter(page, 'n');
+    expect(note()).toBe('This object has this key already');
+    expect(input().value).toBe('n');
+    expect(input().readOnly).toBe(false);
+    expect(popover()).not.toBeNull();
+    await enter(page, 'severity');
+    expect(popover()).toBeNull();
+  });
+
+  it('an empty one is a name', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    await enter(page, '');
+    expect(changesOf(page)).toEqual([[['level'], '']]);
+    expect(page.textOf(0)).toContain('"":"error"');
+  });
+
+  it('Esc, Cancel and an unchanged name send nothing', async () => {
+    const page = await show();
+    for (const how of ['Escape', 'Cancel', 'Enter']) {
+      await rename(page, 0, ['level']);
+      if (how === 'Escape') await page.key('Escape', {}, input());
+      else if (how === 'Cancel') await page.press('Cancel', popover() as HTMLElement);
+      else await page.key('Enter', {}, input());
+      expect(popover()).toBeNull();
+    }
+    expect(page.changes()).toEqual([]);
+  });
+
+  it('of a doubled name, all of them', async () => {
+    const page = await show(['{"a":1,"b":2,"a":3}']);
+    await rename(page, 0, ['a']);
+    await enter(page, 'z');
+    expect(await page.recordText(0)).toBe('{"z":1,"b":2,"z":3}');
+  });
+
+  it('a name with a line break is not changed by looking at it', async () => {
+    const page = await show(['{"a\\nb":1}']);
+    await rename(page, 0, ['a\nb']);
+    await page.key('Enter', {}, input());
+    expect(page.changes()).toEqual([]);
+    expect(await page.recordText(0)).toBe('{"a\\nb":1}');
+  });
+
+  it('a hostile name is text', async () => {
+    const page = await show(['{"<img src=x onerror=alert(1)>‮⁦":1}']);
+    await rename(page, 0, ['<img src=x onerror=alert(1)>‮⁦']);
+    expect(document.querySelector('img')).toBeNull();
+    expect(input().value).toContain('<img');
+  });
+
+  it('a second tab that has deleted the record: the sentence at the field', async () => {
+    const page = await show();
+    const id = page.id(0);
+    await rename(page, 0, ['level']);
+    await page.fromOther({ kind: 'delete', container: [], id });
+    await enter(page, 'severity');
+    expect(note()).toBe(editing.isDeleted);
+    expect(input().value).toBe('severity');
+  });
+
+  it('a save of another tab closes the field with a word', async () => {
+    const page = await show();
+    await page.fromOther({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '500' });
+    await rename(page, 0, ['level']);
+    input().value = 'severity';
+    await page.other.ask('save', { file: page.file });
+    await until(() => popover() === null, 'no field');
+    expect(page.notices).toContain(editing.draftLost);
+    expect(page.changes()).toEqual([]);
+  });
+
+  it('a lost connection keeps the field', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    input().value = 'severity';
+    page.backend.lose();
+    expect(page.session.client.state).toBe('reconnecting');
+    await until(() => page.session.client.state === 'open', 'the connection');
+    await until(() => page.rows().length > 0, 'the rows');
+    await settle();
+    expect(input().value).toBe('severity');
+    await page.key('Enter', {}, input());
+    await until(() => page.textOf(0).includes('severity'), 'the new name');
   });
 });
 

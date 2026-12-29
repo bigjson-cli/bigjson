@@ -5,7 +5,7 @@
 // because the server does the spacing.
 import type { Editor } from './changes.ts';
 import { $ } from './dom.ts';
-import { h, say } from './doors.ts';
+import { h, openPopover, type Popover, say } from './doors.ts';
 import type { LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { tokensOf } from './jsontext.ts';
@@ -318,8 +318,109 @@ export function mountRecordEditor(session: Session): RecordEditor {
     show(line.id, text, false);
   }
 
-  session.on('changes place', sync);
+  // ------------------------------------------------------------- the new name
+
+  interface Naming {
+    readonly popover: Popover;
+    readonly place: Place;
+    readonly folds: Place['folds'];
+    windows: Place['windows'];
+    /** The connection was lost: another view comes that knows the same ids. */
+    isCut: boolean;
+  }
+  let naming: Naming | null = null;
+
+  function rename(line: LineRef, path: ValuePath): void {
+    const { place } = session;
+    const record = place?.windows?.record(line.id);
+    const name = path.length === 0 ? record?.key : path.at(-1);
+    const row = session.view.elementOf(line);
+    if (!place || !record || typeof name !== 'string' || !row) return;
+    const input = h('input.new-key', {
+      ...{ type: 'text', spellcheck: false, autocomplete: 'off', autocapitalize: 'off' },
+      'aria-label': recordEditor.newKey,
+    });
+    input.value = name;
+    // A line break cannot stand in this field, so what it holds at first is compared.
+    const before = input.value;
+    const note = h('p.form-note.bad', { role: 'alert', hidden: true });
+    const confirm = h('button.btn.primary', { type: 'button', onclick: () => void send() }, common.rename);
+    const close = h('button.btn', { type: 'button', onclick: () => popover.close() }, common.cancel);
+    const content = h('div.rename-key', {}, input, note, h('div.rename-bar', {}, close, confirm));
+    const anchor = row.querySelector('.code') ?? row;
+    const popover = openPopover(anchor, content, {
+      label: recordEditor.renameKey,
+      onClose: () => {
+        if (naming === own) naming = null;
+      },
+    });
+    const own: Naming = { popover, place, folds: place.folds, windows: place.windows, isCut: false };
+    naming = own;
+    input.select();
+    input.addEventListener('input', () => {
+      note.hidden = true;
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      if (!event.repeat) void send();
+    });
+
+    async function send(): Promise<void> {
+      if (naming !== own || input.readOnly) return;
+      const to = input.value;
+      if (to === before) {
+        done();
+        return;
+      }
+      input.readOnly = true;
+      confirm.disabled = true;
+      const change: Change = { kind: 'rename', container: own.place.path, id: line.id, path, to };
+      const made = await changes.add(change, line);
+      input.readOnly = false;
+      confirm.disabled = false;
+      if (naming !== own) return;
+      if (made === null) {
+        say(note, told(session.notice ?? ''));
+        note.hidden = false;
+        return;
+      }
+      done();
+      const renamed = path.length === 0 ? path : [...path.slice(0, -1), to];
+      session.view.select?.({ ...line, path: renamed, key: keyOf(renamed) });
+    }
+
+    function done(): void {
+      popover.close();
+      session.view.focus();
+      session.view.sayCurrent?.();
+    }
+  }
+
+  /** The file was saved or read again: the ids of now can lead to other records. */
+  function checkNaming(): void {
+    const own = naming;
+    if (!own) return;
+    const { place, folds, popover } = own;
+    const isSame = session.place?.folds === folds && (place.windows === own.windows || own.isCut);
+    if (!isSame) {
+      popover.close();
+      session.view.focus();
+      session.tell(editing.draftLost);
+    } else if (place.windows && place.windows !== own.windows) {
+      Object.assign(own, { windows: place.windows, isCut: false });
+    }
+  }
+
+  client.onState((state) => {
+    if (state !== 'open' && naming) naming.isCut = true;
+  });
+  session.on('changes place', () => {
+    checkNaming();
+    sync();
+  });
   session.on('frame', () => {
+    checkNaming();
     if (!isDrawn()) {
       isAway = true;
       return;
@@ -339,6 +440,6 @@ export function mountRecordEditor(session: Session): RecordEditor {
       sync();
       return root;
     },
-    rename: () => {},
+    rename,
   };
 }
