@@ -6,8 +6,10 @@ use super::{Plan, field_path};
 use crate::cancel::Cancel;
 use crate::column::Column;
 use crate::cond::facts::facts;
+use crate::cond::lexer::tokens;
 use crate::cond::needs::Needs;
-use crate::cond::outside::Core;
+use crate::cond::outside::{Core, Outside as _};
+use crate::cond::parser::{Around, parse_within};
 use crate::cond::program::program;
 use crate::cond::tree::Tree;
 use crate::cond::{Condition, ConditionError, compile, parse};
@@ -125,6 +127,25 @@ fn what_no_index_serves() {
             .plan(&[each, last])
             .is_none()
     );
+}
+
+/// A condition inside of a query can read a name, of which no index knows anything.
+#[test]
+fn a_name_of_a_query_is_no_field() {
+    let served = |text: &str| {
+        let around = Around {
+            names: &["r"],
+            ..Around::default()
+        };
+        let end = (text.len(), text.len());
+        let tree = parse_within(text, &tokens(text), end, around, Core::DAY_EXISTS);
+        let tree = tree.unwrap_or_else(|mistake| panic!("{text}: {}", mistake.message));
+        super::plan::plan(&program::<Core>(&tree), &fields("a r")).map(|plan| plan.fields)
+    };
+    assert_eq!(served("a == .r"), Some(vec![0, 1]));
+    for text in ["a == r", "a == r.r", "any(a, . == r.r)"] {
+        assert_eq!(served(text), None, "{text}");
+    }
 }
 
 #[test]
