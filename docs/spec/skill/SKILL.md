@@ -31,7 +31,10 @@ node docs/spec/skill/lookup.mjs find-all "<text>" [--full]
    counts for that kind only. The first guard that is not met is the cause. Its message has
    to be the one that the user saw; if it is another, say that the map and what the user
    saw do not fit.
-5. A block of `actions` is read in the same way. When no guard fails, say what the step
+5. A vague question ("it does not open", "my files are gone") has no message: go through all
+   guards of the step, also those with the code `page` (a button that is off, or nothing
+   happens) and those that are a question, and ask which of them the user sees.
+6. A block of `actions` is read in the same way. When no guard fails, say what the step
    changes (`w:`) and what else happens (`fx:`, `ev:`).
 
 ## The answer
