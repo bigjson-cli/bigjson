@@ -518,6 +518,17 @@ describe.each([
       ],
     ];
 
+    it('where no editing is offered, no question is about changes', async () => {
+      const { backend, session } = await open(three());
+      await changeIn(backend);
+      Object.assign(session.client.hello as object, { editing: false });
+      const listed = backend.count('change.list');
+      await pick(texts.leave);
+      await until(() => dialog() !== undefined, 'a question');
+      expect(title()).not.toBe(pending.switchWithChanges);
+      expect(backend.count('change.list')).toBe(listed);
+    });
+
     it.each(ways)('%s, with the sentence of the server', async (_way, ask, name) => {
       const { backend, session } = await open(three());
       await changeIn(backend);

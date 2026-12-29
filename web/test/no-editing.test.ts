@@ -11,7 +11,7 @@ import { mountPanels } from '../src/panels.ts';
 import { Session } from '../src/session.ts';
 import * as layout from '../src/texts/layout.ts';
 import { TestBackend, testClient, until } from './backend.ts';
-import { settle } from './connect.ts';
+import { connect, settle } from './connect.ts';
 import { closePages, press } from './panels-page.ts';
 import { fileOf, giveSizes } from './view.ts';
 
@@ -198,6 +198,27 @@ describe('a page without editing', () => {
     const event = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true });
     page.viewport.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('has no bar, no dot and no `Restore` for what another tab has changed', async () => {
+    const page = await show(false);
+    const other = connect(page.backend.server);
+    const file = page.session.active?.info.id ?? 0;
+    const id = page.session.view.lineAt(page.rows()[0] as Element)?.id ?? '';
+    await other.ask('change.add', { file, change: { kind: 'delete', container: [], id } });
+    await until(() => page.session.active?.pending.count === 1, 'the change');
+    await settle();
+    page.viewport.focus();
+    await page.key('ArrowDown');
+    await page.click(page.rows()[0]);
+    const actions = document.querySelector('.row-actions:not([hidden])');
+    expect(actions).not.toBeNull();
+    expect(actions?.querySelector<HTMLElement>('.restore')?.hidden).toBe(true);
+    expect($('pending').hidden).toBe(true);
+    expect([...document.querySelectorAll<HTMLElement>('#files .changed')].map((dot) => dot.hidden)).toEqual([
+      true,
+    ]);
+    other.transport.close();
   });
 
   it('with editing the same walk finds it', async () => {
