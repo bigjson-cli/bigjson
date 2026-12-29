@@ -139,6 +139,18 @@ pub(super) enum Operand<P> {
     Logic(Box<Logic<P>>),
 }
 
+impl<P> Operand<P> {
+    /// Whether another test stands in it. Its value is a small one then: a truth value or
+    /// a number, or a text of one.
+    pub(super) fn holds_a_test(&self) -> bool {
+        let mut inner = self;
+        while let Self::Call(_, value) | Self::Inside(value, _) = inner {
+            inner = value;
+        }
+        matches!(inner, Self::Items(_) | Self::Logic(_))
+    }
+}
+
 pub(super) struct Items<P> {
     pub(super) function: Function,
     pub(super) array: Operand<P>,

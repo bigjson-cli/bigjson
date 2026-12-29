@@ -103,7 +103,7 @@ const DATES: [&str; 12] = [
     "\"2026-12-15T24:00\"",
 ];
 
-const TEXTS: [&str; 17] = [
+const TEXTS: [&str; 19] = [
     "\"a\"",
     "\"\\u0061\"",
     "\"A\"",
@@ -121,6 +121,8 @@ const TEXTS: [&str; 17] = [
     "\"2026-02-30\"",
     "\"[1]\"",
     "\"a b\"",
+    "\"{\\\"b\\\":1,\\\"b\\\":2}\"",
+    "\" 12.50 \"",
 ];
 
 fn owned(texts: &'static [&'static str]) -> BoxedStrategy<String> {
@@ -386,6 +388,10 @@ fn on_record() -> BoxedStrategy<String> {
         "1 == 2",
         "$line in [101, 105]",
         "any(5, b)",
+        "missing(json($raw).a)",
+        "sum(json($raw), 1) > 1",
+        "any(5, $index == 1)",
+        "any($record.a, $raw contains \"1\")",
     ])
 }
 
@@ -418,7 +424,7 @@ impl Words {
         let name = self.paths[path];
         let literal = self.literal(path);
         let changed = prop_oneof![
-            select(&["lower", "upper", "len", "type"][..])
+            select(&["lower", "upper", "len", "type", "number", "text", "json"][..])
                 .prop_map(move |function| format!("{function}({name})")),
             (
                 select(&["+", "-", "*", "/", "%"][..]),
@@ -429,6 +435,10 @@ impl Words {
             Just(format!("({name} + $line)")),
             Just(format!("({name} == 1)")),
             Just(format!("lower(upper({name}))")),
+            Just(format!("json({name}).b")),
+            Just(format!("json(text({name}))[*]")),
+            Just(format!("sum({name}, .)")),
+            Just(format!("sum({name}, . + $record.a)")),
         ];
         if self.is_changed {
             prop_oneof![1 => Just(name.to_owned()), 4 => changed].boxed()
@@ -451,6 +461,12 @@ impl Words {
                 "$bytes > 30", "true", "any(., . == 1)", "not (. == \"a\")", "$key == \"a\"",
             ]),
             1 => literal.prop_map(|literal| format!(". in [{literal}, 5]")),
+            3 => owned(&[
+                ". == $record.a", "b == $record.b", "$record.c != .", "exists($record.a.b)",
+                "any($record.b, . == 1) or any(., . == $record.a)", "$record.a[*] == .",
+                "$index > 0", "$name == \"b\"", "$index == $record.b", "json(.) == 1",
+                "text(.) == text($record.b)", "sum($record.a, .) > 1", "len($record) > 2",
+            ]),
         ]
         .boxed()
     }
@@ -685,6 +701,7 @@ fn the_cases_are_hard_enough() {
     let strategy = cases();
     let (mut few, mut parent, mut changed, mut served) = (0, 0, 0, 0);
     let (mut by_summary, mut some_match, mut nothing_open, mut some_open) = (0, 0, 0, 0);
+    let mut of_record = 0;
     for _ in 0..CASES {
         let case = strategy.new_tree(&mut runner).expect("a case").current();
         let chunk = case.chunk();
@@ -693,7 +710,8 @@ fn the_cases_are_hard_enough() {
             && (case.condition.contains("a.b") || case.condition.contains("a["));
         parent += usize::from(is_parent);
         let around = [
-            "len(", "type(", "lower(", "upper(", " + ", " - ", " * ", "(- ",
+            "len(", "type(", "lower(", "upper(", "number(", "text(", "json(", "sum(", " + ", " - ",
+            " * ", "(- ",
         ];
         changed += usize::from(around.iter().any(|sign| case.condition.contains(sign)));
         let mut values = chunk.different_values();
@@ -704,6 +722,7 @@ fn the_cases_are_hard_enough() {
             continue;
         };
         served += 1;
+        of_record += usize::from(case.condition.contains("$record"));
         let decided = decided.expect("nothing fails here");
         let asked = chunk.asked();
         let is_read = asked.iter().any(|asked| matches!(asked, Asked::Column(_)));
@@ -722,6 +741,7 @@ fn the_cases_are_hard_enough() {
         ("some match", some_match, 300),
         ("nothing is open", nothing_open, 300),
         ("some are open", some_open, 100),
+        ("a call reads the record", of_record, 40),
     ];
     for (what, found, least) in shares {
         println!("{what}: {found} of {CASES}");

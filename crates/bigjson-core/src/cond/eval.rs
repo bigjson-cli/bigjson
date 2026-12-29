@@ -1,7 +1,7 @@
 //! Testing one record (Conditions reference, sections 5 to 11 and 14).
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
@@ -12,7 +12,7 @@ use super::outside::{Outside, PickedItems};
 use super::program::{Each, Items, Logic, Operand, Program, Scope, Test, TestKind};
 use super::search::Search;
 use super::tree::{Function, ItemField, Kind, Literal, TextTest};
-use super::value::{Val, compact, equal, is_unique, members, order};
+use super::value::{Shared, Val, compact, equal, is_unique, members, order};
 use super::watch::Watch;
 use super::{Content, MetaField, Subject, Tested};
 use crate::cancel::Cancel;
@@ -84,6 +84,7 @@ fn finish<'a, O: Outside>(
         bytes,
         valid: valid.unwrap_or(false),
         readable: OnceCell::new(),
+        made: RefCell::default(),
         start: Start {
             paths: &program.scope.paths,
             found: Found::In(text.unwrap_or_default(), found),
@@ -127,6 +128,7 @@ pub(super) fn test_known<'a, O: Outside>(
         bytes: known.bytes,
         valid: known.valid,
         readable: OnceCell::new(),
+        made: RefCell::default(),
         start: Start {
             paths: known.paths,
             found: Found::Values(known.values),
@@ -179,6 +181,7 @@ impl<'r, 't, P> Surrounding<'r, 't, P> {
             bytes: text.len() as u64,
             valid: true,
             readable: OnceCell::new(),
+            made: RefCell::default(),
             start,
             names,
             watch,
@@ -253,6 +256,8 @@ struct Record<'r, 'a> {
     valid: bool,
     /// The text, with U+FFFD for what is not UTF-8. Made when it is needed.
     readable: OnceCell<Cow<'a, str>>,
+    /// What `json` has made of texts of the record, by the place of each.
+    made: RefCell<Vec<(*const u8, Shared)>>,
     /// Where the paths begin that begin at the record.
     start: Start<'r, 'a>,
     /// What the paths of [`Program::names`] lead to.
@@ -287,6 +292,35 @@ impl<'a> Record<'_, 'a> {
                 key.map_or(Val::Missing, Val::Text)
             }
         }
+    }
+
+    /// The value of `json`. Calls inside of each other can ask for the same text of the
+    /// record, up to the limit of nesting, so a copy that somebody still has is used again.
+    fn parsed<'v, O: Outside>(&self, text: Val<'v>) -> Val<'v>
+    where
+        'a: 'v,
+    {
+        let place = match &text {
+            // A text that was made can give its place to another one.
+            Val::Json(_, json) => {
+                let record = self.text.unwrap_or_default().as_ptr_range();
+                let place = json.as_ptr();
+                record.contains(&place).then_some(place)
+            }
+            _ => None,
+        };
+        let mut made = self.made.borrow_mut();
+        made.retain(|(_, value)| value.is_there());
+        let mut known = made.iter();
+        let known = known.find(|(other, _)| Some(*other) == place);
+        if let Some(value) = known.and_then(|(_, value)| value.get()) {
+            return value;
+        }
+        let value = text.parsed::<O>(self.watch);
+        if let (Some(place), Some(shared)) = (place, value.shared()) {
+            made.push((place, shared));
+        }
+        value
     }
 
     /// Notes that the whole text is about to be gone through, and says whether to
@@ -456,9 +490,15 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
         right: &'a Operand<O::Picker>,
         test: impl Fn(&Val<'a>, &Val<'a>) -> bool,
     ) -> bool {
-        // The right side can hold further tests. The left one is only read after
-        // it, because reading can copy a text as large as the record.
-        let (left, right) = (self.operand::<O>(left), self.operand::<O>(right));
+        // A side can hold further tests. The other one is only worked out after it, because
+        // that can copy a text as large as the record.
+        let (left, right) = if left.holds_a_test() {
+            let left = self.operand::<O>(left);
+            (left, self.operand::<O>(right))
+        } else {
+            let right = self.operand::<O>(right);
+            (self.operand::<O>(left), right)
+        };
         let read = |values: Values<'a>| values.map(self.watch(), read::<O>);
         let (left, right) = (read(left), read(right));
         left.some_pair::<O>(&right, self.watch(), test)
@@ -579,6 +619,12 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
 
     fn call<O: Outside>(self, function: Function, value: &'a Operand<O::Picker>) -> Values<'a> {
         let (values, watch) = (self.operand::<O>(value), self.watch());
+        let values = match values {
+            Values::One(text) if function == Function::Json => {
+                return Values::One(self.record.parsed::<O>(text));
+            }
+            values => values,
+        };
         let is_present = |value: &Val<'a>| !matches!(value, Val::Missing | Val::NoNumber);
         let is_there = |value: &Val<'a>| !matches!(value, Val::Missing);
         // "No number" goes through every function.
@@ -1682,6 +1728,11 @@ mod tests {
             ("len($raw) == 1", 2),
             ("a is email", 2),
             ("a is empty", 1),
+            ("number(a) == 1", 2),
+            ("text(a) == \"q\"", 1),
+            ("text(c) == \"q\"", 1),
+            ("json(a) == 1", 2),
+            ("sum(c, .) == 1", 2),
             ("any(c, \"q\")", 2),
             ("any(c, /q/)", 2),
             ("c contains \"q\"", 2),

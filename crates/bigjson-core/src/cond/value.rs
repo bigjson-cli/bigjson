@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, DefaultHasher, Hash, Hasher, RandomState};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use super::moment::moment;
 use super::number::Number;
@@ -58,7 +58,37 @@ impl Made {
     }
 }
 
+/// A value that `json` has made, for as long as somebody else has it.
+pub(super) struct Shared {
+    kind: ValueKind,
+    text: Weak<String>,
+    span: Span,
+}
+
+impl Shared {
+    pub(super) fn is_there(&self) -> bool {
+        self.text.strong_count() > 0
+    }
+
+    pub(super) fn get<'a>(&self) -> Option<Val<'a>> {
+        let (text, span) = (self.text.upgrade()?, self.span);
+        Some(Val::Made(self.kind, Made { text, span }))
+    }
+}
+
 impl<'a> Val<'a> {
+    /// To find it again. `None` when it holds no text of its own.
+    pub(super) fn shared(&self) -> Option<Shared> {
+        match self {
+            Self::Made(kind, Made { text, span }) => Some(Shared {
+                kind: *kind,
+                text: Rc::downgrade(text),
+                span: *span,
+            }),
+            _ => None,
+        }
+    }
+
     pub(super) fn literal(literal: &'a Literal) -> Self {
         match literal {
             Literal::String(text) => Self::Text(Cow::Borrowed(text)),
@@ -946,6 +976,77 @@ mod tests {
                 let mut others = others.filter(|&&other| other != at);
                 !others.any(|&other| equal_json::<O>(all[at], all[other], watch))
             })
+    }
+
+    fn json(json: &str) -> Val<'_> {
+        Val::Json(
+            kind_of(json.as_bytes()).expect("it is a value"),
+            json.as_bytes(),
+        )
+    }
+
+    /// A text without an escape gives a value inside of the record, any other one a value
+    /// with a text of its own. Both are the same value.
+    #[test]
+    fn the_value_of_a_text() {
+        let cancel = Cancel::new();
+        let watch = Watch::new(&cancel);
+        for (literal, value) in [
+            (r#"" [1, [2 , 3], {} ] ""#, Some("[1, [2 , 3], {} ]")),
+            (
+                r#""\n[1,\"a,]\",[2],{\"b\":[]} ]\t""#,
+                Some(r#"[1,"a,]",[2],{"b":[]} ]"#),
+            ),
+            (r#""\u0035""#, Some("5")),
+            (r#""\"\\n\"""#, Some(r#""\n""#)),
+            (r#""[1""#, None),
+            (r#""""#, None),
+            ("5", None),
+        ] {
+            let found = json(literal).parsed::<Core>(&watch);
+            let bytes = found.json().map(|(_, json)| json);
+            assert_eq!(bytes, value.map(str::as_bytes), "{literal}");
+            let Some(value) = value.map(json) else {
+                continue;
+            };
+            assert_eq!(found.kind(), value.kind());
+            assert_eq!(matches!(found, Val::Made(..)), literal.contains('\\'));
+            let read = |value: Val<'_>| format!("{:?}", value.read::<Core>(&watch));
+            if value.items::<Core>(&watch).is_none() {
+                assert_eq!(read(found), read(value));
+                continue;
+            }
+            let items = |value: &Val<'_>| -> Vec<Vec<u8>> {
+                let items = value.items::<Core>(&watch).expect("a list");
+                items
+                    .map(|item| item.json().expect("it has JSON").1.to_vec())
+                    .collect()
+            };
+            assert_eq!(items(&found), items(&value), "{literal}");
+        }
+        // The items of a made list end with the signal.
+        let list = format!(r#""\n[{}1]""#, "1,".repeat(9_999));
+        let made = json(&list).parsed::<Core>(&watch);
+        assert_eq!(made.items::<Core>(&watch).expect("a list").count(), 10_000);
+        let watch = Watch::limited(&cancel, 100);
+        assert_eq!(made.items::<Core>(&watch).expect("a list").count(), 100);
+    }
+
+    #[test]
+    fn each_member_comes_once() {
+        let cancel = Cancel::new();
+        let watch = Watch::new(&cancel);
+        let object = r#"{"a":1,"b":2,"\u0061":3,"c":4,"b":5,"a":6,"":7}"#;
+        let found = members::<Core>(object.as_bytes(), &watch);
+        let found: Vec<_> = found
+            .map(|(name, value)| (name.into_owned(), &object[value.span.range()]))
+            .collect();
+        let expected = [("a", "6"), ("b", "5"), ("c", "4"), ("", "7")];
+        assert_eq!(
+            found,
+            expected.map(|(name, value)| (name.to_owned(), value))
+        );
+        assert_eq!(members::<Core>(b"{ }", &watch).count(), 0);
     }
 
     #[test]
