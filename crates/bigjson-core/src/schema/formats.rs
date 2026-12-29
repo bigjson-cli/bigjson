@@ -168,6 +168,7 @@ expression!(
     LATER_HOST,
     r"^[Vv][0-9A-Fa-f]+\.[A-Za-z0-9._~!$&'()*+,;=:-]+$"
 );
+// not a text: a regular expression
 expression!(
     URI_TEMPLATE,
     r##"^(?:[^\x00-\x20\x7F-\x9F"%<>\\^`{|}]|<pct>|\{[+#./;?&=,!@|]?<var>(?:,<var>)*\})*$"##
@@ -182,6 +183,7 @@ expression!(
 const PERCENT: &str = "%[0-9A-Fa-f]{2}";
 
 /// The parts of the grammar of RFC 3986, as the reference has them.
+// not a text: a regular expression
 const URI_PARTS: [(&str, &str); 8] = [
     (
         "<below>",
@@ -201,6 +203,7 @@ const URI_PARTS: [(&str, &str); 8] = [
         r"(?:[A-Za-z0-9._~!$&'()*+,;=:@/?<wide>-]|<pct>)*",
     ),
 ];
+// not a text: a regular expression
 const URI_WHOLE: &str =
     r"^[A-Za-z][A-Za-z0-9+.-]*:(?:<below>|<rooted>|<char>+(?:/<char>*)*)?<end>$";
 const URI_WITHOUT_SCHEME: &str = r"^(?:<below>|<rooted>|<first>+(?:/<char>*)*)?<end>$";
