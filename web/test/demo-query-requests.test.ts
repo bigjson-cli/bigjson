@@ -9,6 +9,9 @@ import { type ExportSettings, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { Completion, ContainerPath, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
+import * as exportDialog from '../src/texts/export_dialog.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
+import * as filters from '../src/texts/filters.ts';
 import * as queries from '../src/texts/queries.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { cases } from './queries/cases.ts';
@@ -143,7 +146,7 @@ describe('the editor', () => {
 
   it('every place has its offers', () => {
     const [query, ...begins] = offers('|');
-    expect(query).toMatchObject({ kind: 'query', label: 'Start from the fields', from: 0, to: 0 });
+    expect(query).toMatchObject({ kind: 'query', label: queries.startFromFields, from: 0, to: 0 });
     expect(query?.insert).toBe(queryFromFields(PROFILE));
     expect(begins.map(({ insert, kind }) => [insert, kind])).toEqual([
       ['$.map(r => ', 'query'],
@@ -151,7 +154,7 @@ describe('the editor', () => {
     ]);
     // Without fields there is no whole query, and the dialog can tell.
     for (const profile of [null, profileOf()]) {
-      expect(labels('|', profile)).not.toContain('Start from the fields');
+      expect(labels('|', profile)).not.toContain(queries.startFromFields);
       expect(offers('|', profile)).toHaveLength(2);
     }
     expect(labels('$|')).toEqual(['$.map(r => ', '$.filter(r => ']);
@@ -166,7 +169,14 @@ describe('the editor', () => {
     // Behind a dot.
     expect(labels('$.map(r => r.|')).toEqual(RECORD_LABELS);
     expect(offers('$.map(r => r?.lev|')).toEqual([
-      { label: 'level', insert: 'level', kind: 'field', detail: 'str · 50%', from: 14, to: 17 },
+      {
+        label: 'level',
+        insert: 'level',
+        kind: 'field',
+        detail: `${filters.typeStr} · 50%`,
+        from: 14,
+        to: 17,
+      },
     ]);
     expect(labels('$.map(r => r.level.|')).toEqual(TEXT_LABELS);
     expect(labels('$.map(r => r.items.|')).toEqual(LIST_LABELS);
@@ -209,16 +219,20 @@ describe('the editor', () => {
         .map(({ label, detail, kind }) => [label, detail, kind]),
     ).toEqual([
       ...[
-        ['x', 'item', 'field'],
-        ['n', 'position', 'field'],
-        ['sum', 'result so far', 'field'],
+        ['x', queries.nameItem, 'field'],
+        ['n', queries.namePosition, 'field'],
+        ['sum', queries.nameResult, 'field'],
       ],
       ...[
-        ['r', 'item', 'field'],
-        ['i', 'position', 'field'],
+        ['r', queries.nameItem, 'field'],
+        ['i', queries.namePosition, 'field'],
       ],
     ]);
-    expect(offers(inner)[5]).toMatchObject({ label: '$line', detail: 'record number', kind: 'record' });
+    expect(offers(inner)[5]).toMatchObject({
+      label: '$line',
+      detail: filterBar.recordNumber,
+      kind: 'record',
+    });
     // A name ends with its function.
     expect(labels('$.map(r => r.items.map(x => x.sku) + |')).toEqual(values);
     expect(labels('$.map(r => r.items.reduce((a, x) => a, |')).toEqual(values);
@@ -246,7 +260,7 @@ describe('the editor', () => {
       offers('$.filter(r => r.user_id != |')
         .slice(0, 5)
         .map(({ detail }) => detail),
-    ).toEqual(['minimum', 'median', 'p95', 'maximum', 'record']);
+    ).toEqual([filters.minimum, filters.median, filters.p95, filters.maximum, queries.nameRecord]);
     for (const text of ['r.level < |', '1 + r.level == |', 'r.level == r.level + |', 'r.none == |']) {
       expect(labels(`$.filter(r => ${text}`), text).toEqual(values);
     }
@@ -518,7 +532,7 @@ describe('the editor', () => {
 // ------------------------------------------------------------- as in the program
 
 const TOP_LABELS = 'id ts level user user-agent latency_ms code items tags ok mixed'.split(' ');
-const STARTS = ['Start from the fields', '$.map(r => ', '$.filter(r => '];
+const STARTS = [queries.startFromFields, '$.map(r => ', '$.filter(r => '];
 const STEPS = ['map(', 'filter(', 'flatMap('];
 const LEVELS = ['"info"', '"error"', JSON.stringify('a"\'\\\n')];
 const ITEM_LABELS = ['sku', 'qty', 'parts'];
@@ -780,22 +794,22 @@ describe('the offers of the program', () => {
     const described = (text: string) =>
       offersOf(text).map(({ label, kind, detail }) => [label, kind, detail]);
     expect(offersOf('').map(({ kind }) => kind)).toEqual(['query', 'query', 'query']);
-    expect(described('$.map(r => r.lat')).toEqual([['latency_ms', 'field', 'mix · ≈>99.9%']]);
+    expect(described('$.map(r => r.lat')).toEqual([['latency_ms', 'field', `${filters.typeMix} · ≈>99.9%`]]);
     const made =
       '$.map(r => ({a: r.level, b: {}, c: [1].filter(x => x), d: 1, e: r.none, f: r.items.slice(1), ...r.user}))';
     expect(described(`${made}.map(x => x.`)).toEqual([
-      ['a', 'field', 'str · 100%'],
-      ['b', 'field', 'obj'],
+      ['a', 'field', `${filters.typeStr} · 100%`],
+      ['b', 'field', filters.typeObj],
       ...['c', 'd', 'e'].map((name) => [name, 'field', '']),
-      ['f', 'field', 'arr'],
-      ['id', 'field', 'str · ≈50%'],
-      ['name', 'field', 'str · ≈40%'],
+      ['f', 'field', filters.typeArr],
+      ['id', 'field', `${filters.typeStr} · ≈50%`],
+      ['name', 'field', `${filters.typeStr} · ≈40%`],
     ]);
     expect(described('$.map(rr => rr.items.reduce((ra, rb, rc) => r').slice(0, 4)).toEqual([
-      ['ra', 'field', 'result so far'],
-      ['rb', 'field', 'item'],
-      ['rc', 'field', 'position'],
-      ['rr', 'field', 'record'],
+      ['ra', 'field', queries.nameResult],
+      ['rb', 'field', queries.nameItem],
+      ['rc', 'field', queries.namePosition],
+      ['rr', 'field', queries.nameRecord],
     ]);
     expect(described('$.filter(r => r.level == inf')).toEqual([['"info"', 'value', '≈91.4%']]);
     expect(offersOf('$.map(r => $', null, 'object').map(({ label }) => label)).toEqual([
@@ -1183,11 +1197,11 @@ describe('exports and previews', () => {
       [{ format: 'json', query: ' '.repeat(MOST + 1) }, 'query', queries.tooLong, undefined],
       [
         { format: 'json', query: '$.map(r => r)', missing: { value: 'nul' } },
-        ...(['bad_request', 'The value must be JSON: text needs double quotes', undefined] as const),
+        ...(['bad_request', exportDialog.notJson, undefined] as const),
       ],
       [
         { format: 'csv', missing: { value: '' } },
-        ...(['bad_request', 'The value must be JSON: text needs double quotes', undefined] as const),
+        ...(['bad_request', exportDialog.notJson, undefined] as const),
       ],
       [
         { format: 'jsonl', query: '$.x', missing: { value: 'nul' } },
@@ -1302,7 +1316,7 @@ it('queries have a history', async () => {
   expect(await letters()).toEqual([...'jihgfedc']);
   for (const letter of 'cdefghij') await star(text(letter), true);
   await expect(use('k')).rejects.toMatchObject({
-    ...{ code: 'query', message: 'The query history is full. Remove a starred query first.' },
+    ...{ code: 'query', message: queries.historyFull },
   });
   await use(text('c')); // one with a star needs no more room
   expect(await letters()).toEqual(Array.from('cjihgfed', (letter) => `${letter}*`));

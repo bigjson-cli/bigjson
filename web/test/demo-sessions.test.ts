@@ -234,7 +234,7 @@ it('a session from open files closes nothing', async () => {
 it('names are checked', async () => {
   const { tab } = start();
   const session = await idOf(tab, 'api errors');
-  const wrong = 'A name has 1 to 64 characters, without / and \\';
+  const wrong = sessionTexts.nameLength(64);
   const attempts = [
     (name: string) => tab.ask('session.create', { name, files: 'current' }),
     (name: string) => tab.ask('session.rename', { session, name }),
@@ -313,7 +313,7 @@ it('files that are not there can be mended', async () => {
     { path: '/nowhere.json', name: 'nowhere.json', why: 'not_found', message: expect.any(String) },
     {
       ...{ path: ORDERS, name: 'orders.json', why: 'held' },
-      message: 'Not opened: somebody else made this session',
+      message: fileTexts.madeByAnother,
     },
   ]);
   // What is on the screen does not make the place of a file go that is not there.
