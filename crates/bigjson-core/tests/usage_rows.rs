@@ -1,6 +1,8 @@
 //! How a caller uses `rows`: windows over the records with their pending changes, searches,
 //! the rows of an export, and the texts of rows.
 
+#[allow(dead_code, reason = "a part is enough here")]
+mod ordered_support;
 mod overlay_support;
 mod pass_support;
 
@@ -12,19 +14,27 @@ use std::time::{Duration, Instant};
 use Direction::{Backward, Forward};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{Chunk, Container, Direction, End, Place as At, Record};
+use bigjson_core::doc::{Content, OutlinePart, draw};
 use bigjson_core::error::{Error, ErrorCode};
-use bigjson_core::limits::MIB;
-use bigjson_core::overlay::changes::{NewChange, Overlay, Place};
-use bigjson_core::overlay::{Inserted, Laid, Look, Mark, Marks, Now};
+use bigjson_core::limits::{
+    CHANGED_PATHS_MAX, COPY_MAX_BYTES, CURRENT_SPLICES_MAX, KIB, MIB, ONE_LINE_MAX_BYTES,
+};
+use bigjson_core::overlay::changes::{Action, NewChange, Overlay, Place};
+use bigjson_core::overlay::{Frozen, Inserted, Laid, Look, Mark, Marks, Now};
 use bigjson_core::pass::{Candidate, Filtered, Passes, Question, RecordTest, Verdict};
+use bigjson_core::path::PathStep;
 use bigjson_core::record::RecordId;
 use bigjson_core::rows::{
-    FoundRows, Row, RowOf, RowPlace, RowQuery, RowSearch, RowsInOrder, every_row, matching_rows,
-    rows,
+    DrawnRow, FoundRows, Row, RowOf, RowPlace, RowQuery, RowSearch, RowsInOrder, draw_row,
+    every_row, matching_rows, read_row, rows,
 };
+use bigjson_core::scan::Validity;
+use bigjson_core::source::ReadAt;
 use bigjson_core::span::Span;
 use bigjson_core::truth::Truth;
-use overlay_support::{Opened, document, find, insert, item, key, lines, remove_all, replace, set};
+use overlay_support::{
+    Opened, document, find, insert, item, key, lines, remove_all, rename, replace, set, set_all,
+};
 use pass_support::{PATIENCE, Workers, wait_until_done, workers};
 
 // ------------------------------------------------------------------ the tools
@@ -839,6 +849,104 @@ fn a_change_far_inside_a_large_record_marks_it() {
     assert_eq!(marks(&found.rows), [None, Some(Mark::Edited), None]);
 }
 
+/// Bytes that count how often they are read.
+struct Counted(Vec<u8>, AtomicUsize);
+
+impl ReadAt for Counted {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.read_at(offset, buffer)
+    }
+}
+
+#[test]
+fn a_window_of_new_records_reads_nothing() {
+    let bytes = Arc::new(Counted(b"1\n2\n3\n".to_vec(), AtomicUsize::new(0)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let root = open.root();
+    let mut ids = Vec::new();
+    for _ in 0..10 {
+        ids.push(open.new_record(&root, Some(RecordId::File(2)), insert("22")));
+    }
+    let view = View::of(&open, &root);
+    let from = RowPlace::New(ids[4]);
+    let before = bytes.1.load(Ordering::SeqCst);
+    for direction in [Forward, Backward] {
+        for count in 1..=5 {
+            let (rows, end) = view.window(from, (direction, true), count);
+            assert_eq!((rows.len(), end), (count, End::More));
+        }
+    }
+    assert_eq!(bytes.1.load(Ordering::SeqCst), before);
+}
+
+/// The index of a document knows a record before it knows its chunk.
+#[test]
+fn a_large_record_is_marked_before_its_chunk_is_known() {
+    let unknown = |root: &Place, laid: &Arc<dyn Laid>| {
+        let cut = ordered_support::Cut::new(Arc::clone(&root.container), 1).knows(0, 0);
+        let laid = Arc::clone(laid);
+        let container = Arc::new(cut);
+        let mut rows = View { container, laid }.first(9);
+        rows.remove(0).mark
+    };
+    let mut open = document(&format!("[{}]", wide(65 * MIB)));
+    let root = open.root();
+    open.change(&root, 1, set(&[item(1)], "9"));
+    let laid = open.changes.overlay().over(&root);
+    assert_eq!(unknown(&root, &laid), Some(Mark::Edited));
+
+    // More changes than a record that is opened can have, all behind its first MiB.
+    let items = "1,".repeat(CURRENT_SPLICES_MAX);
+    let head = "p".repeat(size(MIB));
+    let mut open = document(&format!("[[\"{head}\",[{items}1]]]"));
+    let root = open.root();
+    let list = open.inside(1, &[item(1)]);
+    open.try_bulk(&list, every(&list), set_all("", "2"))
+        .expect("made");
+    let laid = open.changes.overlay().over(&root);
+    assert_eq!(unknown(&root, &laid), Some(Mark::Edited));
+    assert_eq!(View::of(&open, &root).first(1)[0].mark, Some(Mark::Edited));
+}
+
+/// An answer of the file ends early when it covers many bytes. The new rows behind its last
+/// record are still in it.
+#[test]
+fn a_window_ends_behind_a_large_record() {
+    let large = |letter: &str| format!("\"{letter}{}\"", "-".repeat(5 << 20));
+    let text = ["a", "b", "c"].map(large).join("\n");
+    let mut open = lines(&text);
+    let root = open.root();
+    let starts: Vec<u64> = overlay_support::records(&root)
+        .iter()
+        .map(|one| one.start)
+        .collect();
+    for start in &starts {
+        open.new_record(&root, Some(RecordId::File(*start)), insert("1"));
+    }
+    open.new_record(&root, None, insert("0"));
+    let view = View::of(&open, &root);
+    let short = |rows: Vec<String>| -> Vec<String> {
+        rows.iter()
+            .map(|row| row.chars().take(2).collect())
+            .collect()
+    };
+    let (rows, end) = view.window(TOP, (Forward, true), 9);
+    assert_eq!(
+        (short(rows), end),
+        (labels(&["0+", "\"a", "1+"]), End::More)
+    );
+    let (rows, end) = view.window(record(starts[2]), (Backward, true), 9);
+    assert_eq!((short(rows), end), (labels(&["\"c"]), End::More));
+    let all = ["0+", "\"a", "1+", "\"b", "1+", "\"c", "1+"];
+    assert_eq!(short(view.chain(TOP, (Forward, true), 9)), all);
+    assert_eq!(short(view.chain(BOTTOM, (Backward, true), 9)), all);
+}
+
 fn collected(rows: &mut dyn RowsInOrder) -> Vec<Row> {
     let mut all = Vec::new();
     while let Some(part) = rows.next(&Cancel::new()).expect("it reads") {
@@ -942,9 +1050,14 @@ fn a_long_export_comes_in_parts() {
         .chain(rest)
         .collect();
     let mut every = every_row(Arc::clone(&root.container), Arc::clone(&view.laid));
+    let cancelled = Cancel::new();
+    cancelled.cancel();
     let mut all = Vec::new();
     while let Some(part) = every.next(&Cancel::new()).expect("it reads") {
         assert!((1..=1_024).contains(&part.len()));
+        // Also where it has all that it needs and reads nothing.
+        let error = every.next(&cancelled).expect_err("it was stopped");
+        assert_eq!(error.code(), ErrorCode::Cancelled);
         all.extend(view.labels(&part));
     }
     assert_eq!(all, expected);
@@ -972,4 +1085,525 @@ fn an_export_ends_with_its_pass() {
         let error = rows.next(&Cancel::new()).expect_err("the pass has ended");
         assert_eq!(error.code(), ErrorCode::Changed);
     }
+}
+
+// ------------------------------------------------------------------ 2. texts
+
+impl View {
+    /// The rows from the first one on.
+    #[track_caller]
+    fn first(&self, count: usize) -> Vec<Row> {
+        self.ask(TOP, (Forward, true), count)
+            .expect("it reads")
+            .rows
+    }
+
+    #[track_caller]
+    fn draw(&self, row: &Row, whole: bool) -> DrawnRow {
+        let drawn = draw_row(&*self.container, &*self.laid, row, whole, &Cancel::new());
+        drawn.expect("it reads")
+    }
+
+    fn read(
+        &self,
+        row: &Row,
+        path: &[PathStep],
+        full: bool,
+    ) -> Result<bigjson_core::doc::Opened, Error> {
+        read_row(
+            &*self.container,
+            &*self.laid,
+            row,
+            path,
+            full,
+            &Cancel::new(),
+        )
+    }
+
+    #[track_caller]
+    fn text(&self, row: &Row, path: &[PathStep]) -> String {
+        let opened = self.read(row, path, false).expect("it reads");
+        let Content::Text(text) = opened.content else {
+            panic!("it is no text: {opened:?}");
+        };
+        assert_eq!(opened.bytes, text.len() as u64);
+        text
+    }
+}
+
+fn size(bytes: u64) -> usize {
+    usize::try_from(bytes).expect("it is in memory")
+}
+
+#[test]
+fn a_row_shows_the_text_of_now() {
+    let long = "p".repeat(size(2 * ONE_LINE_MAX_BYTES));
+    let texts = [
+        "{\"a\":1, \"b\":{\"c\":2}, \"a\":3}".to_owned(),
+        format!("{{\"p\":\"{long}\",\"z\":1}}"),
+        "{\"a\":7}".to_owned(),
+        "[1,2".to_owned(),
+    ];
+    let mut open = lines(&texts.join("\n"));
+    let root = open.root();
+    let starts: Vec<u64> = overlay_support::records(&root)
+        .iter()
+        .map(|one| one.start)
+        .collect();
+    open.change(&root, starts[0], set(&[key("a")], "\"new\""));
+    open.change(&root, starts[0], rename(&[key("b"), key("c")], "d"));
+    open.change(&root, starts[1], set(&[key("z")], "22"));
+    open.bulk(&root, &[0, 2], set_all("e", "[ 5 ]"));
+    let view = View::of(&open, &root);
+    let rows = view.first(4);
+    let drawn: Vec<DrawnRow> = rows.iter().map(|row| view.draw(row, false)).collect();
+
+    // Of the doubled names it is the last one. A new member is a change of its object.
+    let first = "{\"a\":1, \"b\":{\"d\":2}, \"a\":\"new\", \"e\":[ 5 ]}";
+    let one_line = "{\"a\":1,\"b\":{\"d\":2},\"a\":\"new\",\"e\":[5]}";
+    assert_eq!(drawn[0].drawn.line.text, one_line);
+    assert!(!drawn[0].drawn.line.cut);
+    assert_eq!(drawn[0].drawn.bytes, Some(first.len() as u64));
+    assert_eq!(drawn[0].drawn.validity, Validity::Valid);
+    let changed = |row: &DrawnRow| row.changed.clone();
+    let laid = overlay_support::now(
+        &open.changes.overlay(),
+        &root,
+        &overlay_support::records(&root)[0],
+    );
+    assert_eq!(changed(&drawn[0]), laid.expect("it is edited").changed);
+    assert!(changed(&drawn[0]).contains(&vec![key("a")]));
+    assert!(changed(&drawn[0]).contains(&vec![key("b"), key("d")]));
+    assert_eq!(view.draw(&rows[0], true).drawn.line.text, first);
+
+    // A change that is not on the screen is told.
+    let line = &drawn[1].drawn.line;
+    assert!(line.cut);
+    assert_eq!(line.text.len() as u64, ONE_LINE_MAX_BYTES);
+    assert_eq!(drawn[1].drawn.bytes, Some(texts[1].len() as u64 + 1));
+    assert_eq!(changed(&drawn[1]), [vec![key("z")]]);
+
+    assert_eq!(drawn[2].drawn.line.text, "{\"a\":7,\"e\":[5]}");
+    // One without changes is that of the file.
+    assert_eq!(
+        drawn[3].drawn,
+        draw(&*root.container, &overlay_support::records(&root)[3], false).expect("it reads")
+    );
+    assert_eq!(changed(&drawn[3]), Vec::<Vec<PathStep>>::new());
+
+    // With more ways than are told it is the whole record.
+    for (items, ways) in [
+        (CHANGED_PATHS_MAX, CHANGED_PATHS_MAX),
+        (CHANGED_PATHS_MAX + 1, 1),
+    ] {
+        let mut open = document(&format!("[[{}1]]", "1,".repeat(items - 1)));
+        let root = open.root();
+        open.bulk(&root, &[0], set_all("[]", "2"));
+        let view = View::of(&open, &root);
+        let drawn = view.draw(&view.first(1)[0], false);
+        assert_eq!(drawn.changed.len(), ways);
+        assert_eq!(drawn.changed[0].is_empty(), ways == 1);
+    }
+}
+
+#[test]
+fn a_new_name_of_a_member() {
+    let text = "{\"a\": 1, \"b\": {\"c\": 2}, \"d\": 3}";
+    let mut open = document(text);
+    let root = open.root();
+    let long = "n".repeat(size(ONE_LINE_MAX_BYTES) + 1);
+    open.change(&root, find(text, "\"a\""), rename(&[], "a \"new\" one"));
+    open.change(&root, find(text, "\"b\""), set(&[key("c")], "22"));
+    open.change(&root, find(text, "\"d\""), rename(&[], &long));
+    open.change(&root, find(text, "\"d\""), NewChange::Delete);
+    let view = View::of(&open, &root);
+    let rows = view.first(3);
+    let drawn: Vec<DrawnRow> = rows.iter().map(|row| view.draw(row, false)).collect();
+    let keys: Vec<_> = drawn.iter().map(|row| row.drawn.key.as_deref()).collect();
+    // Cut like one of the file.
+    let cut = format!("{}…", &long[1..]);
+    assert_eq!(keys, [Some("a \"new\" one"), Some("b"), Some(&*cut)]);
+    let lines: Vec<_> = drawn.iter().map(|row| &*row.drawn.line.text).collect();
+    assert_eq!(lines, ["1", "{\"c\":22}", "3"]);
+    assert_eq!(view.text(&rows[0], &[]), "1");
+    let marks: Vec<_> = rows.iter().map(|row| row.mark).collect();
+    let expected = [Mark::Edited, Mark::Edited, Mark::Deleted];
+    assert_eq!(marks, expected.map(Some));
+}
+
+#[test]
+fn a_deleted_row_shows_what_was_there() {
+    let mut open = lines("{\"a\":1}\n{\"a\":2}\n");
+    let root = open.root();
+    open.change(&root, 0, set(&[key("a")], "11"));
+    open.change(&root, 0, NewChange::Delete);
+    open.bulk(&root, &[1], Action::Delete);
+    let view = View::of(&open, &root);
+    let rows = view.first(2);
+    for (row, text) in rows.iter().zip(["{\"a\":11}", "{\"a\":2}"]) {
+        assert_eq!(row.mark, Some(Mark::Deleted));
+        assert_eq!(view.draw(row, false).drawn.line.text, text);
+        assert_eq!(view.text(row, &[]), text);
+    }
+}
+
+#[test]
+fn a_new_row_has_its_own_text() {
+    let mut open = document("[{\"a\": 1}]");
+    let root = open.root();
+    open.new_record(
+        &root,
+        Some(RecordId::File(1)),
+        insert("{\"b\": [1, {\"c\": 2}]}"),
+    );
+    let long = format!("\"{}\"", "p".repeat(size(ONE_LINE_MAX_BYTES)));
+    open.new_record(&root, None, insert(&long));
+    let view = View::of(&open, &root);
+    let rows = view.first(3);
+    let text = "{\"b\": [1, {\"c\": 2}]}";
+    let drawn = view.draw(&rows[2], false);
+    assert_eq!(drawn.drawn.line.text, "{\"b\":[1,{\"c\":2}]}");
+    assert_eq!(drawn.drawn.bytes, Some(text.len() as u64));
+    assert_eq!(
+        (drawn.drawn.key, drawn.drawn.validity),
+        (None, Validity::Valid)
+    );
+    // All of it is new, and its mark says so.
+    assert_eq!(drawn.changed, Vec::<Vec<PathStep>>::new());
+    assert_eq!(view.draw(&rows[2], true).drawn.line.text, text);
+    assert!(view.draw(&rows[0], false).drawn.line.cut);
+    assert_eq!(view.text(&rows[2], &[]), text);
+    assert_eq!(view.text(&rows[2], &[key("b"), item(1), key("c")]), "2");
+    let error = view
+        .read(&rows[2], &[key("x")], false)
+        .expect_err("it is not there");
+    assert_eq!(error.code(), ErrorCode::BadId);
+    assert!(
+        error.to_string().contains(&rows[2].id().to_string()),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_value_is_read_from_the_text_of_now() {
+    let mut open = lines("{\"a\":1,\"b\":{\"c\":2}}\n{\"a\":1}\n");
+    let root = open.root();
+    open.change(&root, 0, set(&[key("a")], "{\"new\":[7,8]}"));
+    open.change(&root, 0, rename(&[key("b")], "e"));
+    let view = View::of(&open, &root);
+    let rows = view.first(2);
+    assert_eq!(view.text(&rows[0], &[key("a"), key("new"), item(1)]), "8");
+    assert_eq!(view.text(&rows[0], &[key("e")]), "{\"c\":2}");
+    assert_eq!(view.text(&rows[1], &[key("a")]), "1");
+    let error = view
+        .read(&rows[0], &[key("b")], false)
+        .expect_err("it has another name");
+    assert_eq!(error.code(), ErrorCode::BadId);
+    assert!(error.to_string().contains("0 → \"b\""), "{error}");
+
+    // The size is that of now, whatever it is in the file.
+    let most = size(COPY_MAX_BYTES);
+    for (in_file, now, is_read) in [
+        (most - 1, "22", true),
+        (most, "22", false),
+        (most, "2", true),
+        (most + 1, "2", false),
+    ] {
+        let pad = "p".repeat(in_file - "{\"p\":\"\",\"n\":1}".len());
+        let mut open = lines(&format!("{{\"p\":\"{pad}\",\"n\":1}}\n"));
+        let root = open.root();
+        open.change(&root, 0, set(&[key("n")], now));
+        let view = View::of(&open, &root);
+        let row = &view.first(1)[0];
+        let bytes = (in_file + now.len() - 1) as u64;
+        match view.read(row, &[], true) {
+            Ok(opened) => {
+                assert!(is_read, "{in_file} {now}");
+                assert_eq!(opened.bytes, bytes);
+                let Content::Text(text) = opened.content else {
+                    panic!("it is no text");
+                };
+                assert!(text.ends_with(&format!("\"n\":{now}}}")));
+            }
+            Err(Error::TooLarge { bytes: told, limit }) => {
+                assert!(!is_read, "{in_file} {now}");
+                assert_eq!((told, limit), (bytes, COPY_MAX_BYTES));
+            }
+            Err(error) => panic!("{error}"),
+        }
+        let n = view.read(row, &[key("n")], true).expect("it is small");
+        assert_eq!(n.content, Content::Text(now.to_owned()));
+    }
+    // It becomes small enough only by the change.
+    let pad = "p".repeat(most);
+    let mut open = lines(&format!("{{\"p\":\"{pad}\",\"n\":1}}\n"));
+    let root = open.root();
+    open.change(&root, 0, set(&[key("p")], "0"));
+    let view = View::of(&open, &root);
+    let opened = view
+        .read(&view.first(1)[0], &[], true)
+        .expect("it is small now");
+    assert_eq!(
+        opened.content,
+        Content::Text("{\"p\":0,\"n\":1}".to_owned())
+    );
+}
+
+/// The parts of what is opened, with each stub as its way.
+fn outline(content: Content) -> Vec<String> {
+    let Content::Outline(outline) = content else {
+        panic!("it is no outline: {content:?}");
+    };
+    assert!(!outline.cut);
+    let part = |part| match part {
+        OutlinePart::Text(text) => text,
+        OutlinePart::Stub(stub) => format!("{:?} {}", stub.path, stub.bytes),
+    };
+    outline.parts.into_iter().map(part).collect()
+}
+
+/// `a` lies in the first MiB and `b` in the last one.
+fn seventy() -> String {
+    format!(
+        "{{\"a\":1,\"p\":\"{}\",\"b\":2}}",
+        "p".repeat(size(70 * MIB))
+    )
+}
+
+#[test]
+fn a_large_record_with_changes() {
+    if !alone("a_large_record_with_changes") {
+        return;
+    }
+    let text = seventy();
+    let mut open = lines(&format!("{text}\n1\n"));
+    let root = open.root();
+    open.change(&root, 0, set(&[key("a")], "11"));
+    open.change(&root, 0, set(&[key("b")], "22"));
+    // It is too large for this one.
+    open.bulk(&root, &[0, 1], set_all("c", "3"));
+    let view = View::of(&open, &root);
+    let before = held_from_now();
+    let row = &view.first(1)[0];
+    assert_eq!(row.mark, Some(Mark::Edited));
+    let drawn = view.draw(row, true);
+    assert!(drawn.drawn.line.text.starts_with("{\"a\":11,\"p\":\"ppp"));
+    assert!(drawn.drawn.line.cut);
+    assert_eq!(drawn.drawn.validity, Validity::Unchecked);
+    // Only its beginning was looked at, so the size is that in the file.
+    assert_eq!(drawn.drawn.bytes, Some(text.len() as u64));
+    assert_eq!(drawn.changed, [vec![key("a")]]);
+    let drawn = held("VmHWM:").saturating_sub(before);
+
+    let opened = view.read(row, &[], false).expect("it can be opened");
+    assert_eq!(opened.bytes, text.len() as u64 + 2);
+    assert_eq!(opened.validity, Validity::Valid);
+    let stub = format!("[Key(\"p\")] {}", 70 * MIB + 2);
+    let parts = ["{\"a\":11,\"p\":".to_owned(), stub, ",\"b\":22}".to_owned()];
+    assert_eq!(outline(opened.content), parts);
+    assert_eq!(view.text(row, &[key("b")]), "22");
+    let error = view
+        .read(row, &[], true)
+        .expect_err("it is too large to copy");
+    assert_eq!(error.code(), ErrorCode::TooLarge);
+    let most = held("VmHWM:").saturating_sub(before);
+    println!("a row held {drawn} bytes, with what was opened {most}");
+    assert!(drawn <= 8 * MIB, "{drawn}");
+    assert!(most <= 16 * MIB, "{most}");
+
+    open.bulk(&root, &[0], Action::Delete);
+    let view = View::of(&open, &root);
+    let row = &view.first(1)[0];
+    assert_eq!(row.mark, Some(Mark::Deleted));
+    assert!(
+        view.draw(row, false)
+            .drawn
+            .line
+            .text
+            .starts_with("{\"a\":11,")
+    );
+    assert_eq!(view.text(row, &[key("b")]), "22");
+}
+
+/// What a bulk change makes of long records is worked out for a few of them at a time.
+#[test]
+fn many_threads_draw_long_records() {
+    const THREADS: usize = 8;
+    if !alone("many_threads_draw_long_records") {
+        return;
+    }
+    let line = format!("{{\"a\":1,\"p\":\"{}\"}}\n", "p".repeat(size(15 * MIB)));
+    let mut open = lines(&line.repeat(THREADS));
+    let root = open.root();
+    let all: Vec<usize> = (0..THREADS).collect();
+    open.bulk(&root, &all, set_all("a", "2"));
+    let view = View::of(&open, &root);
+    let before = held_from_now();
+    thread::scope(|scope| {
+        for at in all {
+            let (view, start) = (&view, (at * line.len()) as u64);
+            scope.spawn(move || {
+                let found = view
+                    .ask(record(start), (Forward, true), 1)
+                    .expect("it reads");
+                let row = &found.rows[0];
+                let drawn = view.draw(row, false);
+                assert!(drawn.drawn.line.text.starts_with("{\"a\":2,"));
+                assert_eq!(view.text(row, &[key("a")]), "2");
+            });
+        }
+    });
+    let most = held("VmHWM:").saturating_sub(before);
+    println!("{THREADS} threads held {most} bytes");
+    // Each record is in memory a few times while it is worked out.
+    assert!(most <= 250 * MIB, "{most}");
+}
+
+/// When the changes in the first MiB make the text shorter, what was behind it comes near.
+/// The changes there are not known in a row, so it ends before.
+#[test]
+fn a_row_never_shows_an_old_value() {
+    let head = "p".repeat(size(MIB));
+    let rest = "r".repeat(size(65 * MIB));
+    let text = format!("{{\"a\":\"{head}\",\"b\":1,\"c\":1,\"d\":\"{rest}\"}}\n");
+    let mut open = lines(&text);
+    let root = open.root();
+    open.change(&root, 0, set(&[key("a")], "0"));
+    open.change(&root, 0, set(&[key("b")], "2"));
+    let view = View::of(&open, &root);
+    let row = &view.first(1)[0];
+    let drawn = view.draw(row, true).drawn;
+    assert_eq!((&*drawn.line.text, drawn.line.cut), ("{\"a\":0", true));
+    assert_eq!(drawn.validity, Validity::Unchecked);
+    assert_eq!(drawn.bytes, Some(text.len() as u64 - 1));
+
+    // The same in a record of less than 64 MiB with too many changes to open it.
+    let items = "1,".repeat(CURRENT_SPLICES_MAX);
+    let text = format!("{{\"a\":\"{head}\",\"b\":[{items}1]}}\n");
+    let mut open = lines(&text);
+    let root = open.root();
+    let list = open.inside(0, &[key("b")]);
+    open.change(&root, 0, set(&[key("a")], "0"));
+    open.try_bulk(&list, every(&list), set_all("", "2"))
+        .expect("made");
+    let view = View::of(&open, &root);
+    let row = &view.first(1)[0];
+    assert_eq!(row.mark, Some(Mark::Edited));
+    let drawn = view.draw(row, false).drawn;
+    assert!(!drawn.line.text.contains('1'), "{}", drawn.line.text);
+    assert!(drawn.line.text.starts_with("{\"a\":0") && drawn.line.cut);
+
+    // One that is known whole is shown whole, however much shorter it has got.
+    let mut open = lines(&format!("{{\"a\":\"{head}\",\"b\":1}}\n"));
+    let root = open.root();
+    open.change(&root, 0, set(&[key("a")], "0"));
+    let view = View::of(&open, &root);
+    let row = &view.first(1)[0];
+    let drawn = view.draw(row, false).drawn;
+    assert_eq!(
+        (&*drawn.line.text, drawn.line.cut),
+        ("{\"a\":0,\"b\":1}", false)
+    );
+    assert_eq!((drawn.bytes, drawn.validity), (Some(13), Validity::Valid));
+}
+
+/// All records of a container. `set_of` is slow for so many.
+fn every(at: &Place) -> Frozen {
+    let chunks = overlay_support::chunks(at);
+    let end = at.container.progress().records + 1;
+    let first = |chunk: &Chunk| chunk.first.expect("known");
+    let ends: Vec<u64> = chunks.iter().skip(1).map(first).chain([end]).collect();
+    let all = chunks.iter().zip(ends).map(|(chunk, end)| {
+        let count = u32::try_from(end - first(chunk)).expect("a chunk");
+        (*chunk, count, (0..count).collect())
+    });
+    Frozen::from_positions(all.collect(), Vec::new())
+}
+
+#[test]
+fn too_many_places() {
+    for more in [0, 1] {
+        let count = CURRENT_SPLICES_MAX + more;
+        let mut open = document(&format!("[7,[{}1]]", "1,".repeat(count - 1)));
+        let (root, list) = (open.root(), open.inside(3, &[]));
+        open.try_bulk(&list, every(&list), set_all("", "2"))
+            .expect("made");
+        let view = View::of(&open, &root);
+        let row = &view.first(2)[1];
+        assert_eq!(row.mark, Some(Mark::Edited));
+        let drawn = view.draw(row, false);
+        assert!(drawn.drawn.line.text.starts_with("[2,2,2") && drawn.drawn.line.cut);
+        assert_eq!(drawn.changed, [Vec::new()]);
+        let opened = view.read(row, &[item(0)], false);
+        if more == 0 {
+            assert_eq!(
+                opened.expect("it can be opened").content,
+                Content::Text("2".to_owned())
+            );
+        } else {
+            assert_eq!(
+                opened.expect_err("it has too many").code(),
+                ErrorCode::TooLarge
+            );
+        }
+    }
+}
+
+/// The index has found where a member starts and not where it ends.
+#[test]
+fn a_member_that_goes_on_can_be_drawn() {
+    let text = "{\"a\": {\"b\": 1, \"c\": 2}, \"d\": 3}";
+    let mut open = document(text);
+    let root = open.root();
+    open.change(&root, 1, set(&[key("b")], "11"));
+    let view = View::of(&open, &root);
+    let mut row = view.first(1).remove(0);
+    let RowOf::File(record) = &mut row.of else {
+        panic!("it is in the file");
+    };
+    record.text_end = None;
+    let drawn = view.draw(&row, false);
+    assert_eq!(drawn.drawn.line.text, "{\"b\":11,\"c\":2}");
+    assert_eq!((drawn.drawn.bytes, drawn.drawn.line.cut), (None, false));
+    assert_eq!(drawn.drawn.key.as_deref(), Some("a"));
+    assert_eq!(view.text(&row, &[]), "{\"b\": 11, \"c\": 2}");
+    assert_eq!(view.text(&row, &[key("b")]), "11");
+}
+
+/// Runs only its own test, in a process of its own: other tests take memory, too.
+fn alone(test: &str) -> bool {
+    const ALONE: &str = "BIGJSON_TEST_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let program = std::env::current_exe().expect("this program has a path");
+    let output = std::process::Command::new(program)
+        .args(["--exact", test, "--nocapture"])
+        .env(ALONE, "1")
+        .output()
+        .expect("the test starts once more");
+    let text = String::from_utf8_lossy(&output.stdout);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{text}\n{errors}");
+    assert!(text.contains("1 passed"), "{text}");
+    print!("{text}");
+    false
+}
+
+/// Bytes of memory of this process, from its status. 0 where nobody tells.
+fn held(name: &str) -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let line = status.lines().find_map(|line| line.strip_prefix(name));
+    let number = line.and_then(|line| line.split_whitespace().next());
+    number
+        .and_then(|number| number.parse::<u64>().ok())
+        .unwrap_or(0)
+        * KIB
+}
+
+/// Lets the peak begin at what is held now.
+fn held_from_now() -> u64 {
+    // Only Linux has it, and only there is it looked at.
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
+    held("VmHWM:")
 }

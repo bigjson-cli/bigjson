@@ -132,10 +132,10 @@ impl InRows {
     pub fn next(&mut self, most: usize, cancel: &Cancel) -> Result<FoundRows, Error> {
         let mut rows: Vec<Row> = Vec::new();
         let mut known = Known::default();
+        let laid = Arc::clone(&self.laid);
         // It moves on only when all has been read.
         let mut at = self.at;
         let end = loop {
-            let laid = Arc::clone(&self.laid);
             let new = self.news.get(at.new).copied();
             let new = new.map(|(index, is_kept)| (&laid.inserted()[index], is_kept));
             let record = self.found.get(at.file).copied();

@@ -11,10 +11,10 @@ use crate::rows::{FoundRows, Row, RowOf, RowPlace, RowQuery};
 
 pub(super) fn rows(over: Over<'_>, query: &RowQuery) -> Result<FoundRows, Error> {
     let inserted = over.laid.inserted();
-    if let RowPlace::New(id) = query.from {
-        index_of(inserted, id)?;
-    }
     if query.count == 0 {
+        if let RowPlace::New(id) = query.from {
+            index_of(inserted, id)?;
+        }
         return Ok(FoundRows {
             rows: Vec::new(),
             end: End::More,
@@ -145,10 +145,7 @@ impl<'a> Window<'a> {
             }
         };
         self.take(news);
-        // What follows is not asked for when there is no room for it.
-        if self.left() == 0 {
-            return Ok(End::More);
-        }
+        // Without room for one of them this reads nothing and says that there may be more.
         let found = self.ask(from, inclusive)?;
         for record in &found.records {
             if self.left() == 0 {

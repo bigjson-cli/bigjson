@@ -8,7 +8,10 @@ use crate::cancel::Cancel;
 use crate::container::{Chunk, Container, Direction, End, Place, Record};
 use crate::error::Error;
 use crate::jsonl::Lines;
-use crate::limits::{LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE, TESTED_ALONE_ABOVE_BYTES};
+use crate::limits::{
+    LONG_RECORD_ABOVE_BYTES, LONG_RECORDS_AT_ONCE, TESTED_ALONE_ABOVE_BYTES,
+    TESTED_RECORD_MAX_BYTES,
+};
 use crate::overlay::{Inserted, Laid, Look, Marks, Now};
 use crate::record::RecordId;
 use crate::rows::mark::ROOM;
@@ -140,6 +143,8 @@ struct Inside {
 
 /// Keeps whoever looks at a record until all others wait for a place.
 struct AtGate {
+    /// Whether it stands at `now` or at `marks`.
+    is_at_now: bool,
     inside: Mutex<Inside>,
     changed: Condvar,
     allowed: usize,
@@ -177,12 +182,16 @@ impl Laid for AtGate {
     }
 
     fn marks(&self, _: &Chunk, _: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
-        self.pass();
+        if !self.is_at_now {
+            self.pass();
+        }
         Ok(None)
     }
 
     fn now(&self, _: &Record, _: Look, _: &Cancel) -> Result<Option<Now>, Error> {
-        self.pass();
+        if self.is_at_now {
+            self.pass();
+        }
         Ok(None)
     }
 
@@ -195,34 +204,79 @@ impl Laid for AtGate {
     }
 }
 
-/// However many threads ask for rows, only a few long records are worked on at a time.
+/// Notes how many places are taken when it is asked.
+struct Notes(Mutex<Vec<usize>>);
+
+impl Laid for Notes {
+    fn is_empty(&self) -> bool {
+        false
+    }
+
+    fn marks(&self, _: &Chunk, _: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+        self.0.lock().expect("no panic").push(ROOM.1.taken());
+        Ok(None)
+    }
+
+    fn now(&self, _: &Record, _: Look, _: &Cancel) -> Result<Option<Now>, Error> {
+        self.0.lock().expect("no panic").push(ROOM.1.taken());
+        Ok(None)
+    }
+
+    fn inserted(&self) -> &[Inserted] {
+        &[]
+    }
+
+    fn deleted(&self) -> u64 {
+        0
+    }
+}
+
+/// However many threads ask for rows, only a few long records are worked on at a time. The
+/// room is one for the program, so one test looks at it.
 #[test]
 fn few_long_records_at_a_time() {
+    let line = |bytes: u64| lines(vec![b'1'; usize::try_from(bytes).expect("it is in memory")]);
+    let query = RowQuery {
+        from: RowPlace::File(Place::Offset(0)),
+        direction: Direction::Forward,
+        count: 1,
+        inclusive: true,
+    };
     let sizes = [
         (LONG_RECORD_ABOVE_BYTES + 1, LONG_RECORDS_AT_ONCE),
         (TESTED_ALONE_ABOVE_BYTES + 1, 1),
     ];
     for (bytes, allowed) in sizes {
-        let bytes = usize::try_from(bytes).expect("it is in memory");
-        let container = lines(vec![b'1'; bytes]);
-        let laid = AtGate {
-            inside: Mutex::default(),
-            changed: Condvar::new(),
-            allowed,
-        };
-        let query = RowQuery {
-            from: RowPlace::File(Place::Offset(0)),
-            direction: Direction::Forward,
-            count: 1,
-            inclusive: true,
-        };
-        thread::scope(|scope| {
-            for _ in 0..THREADS {
-                scope.spawn(|| rows(&*container, &laid, &query, &Cancel::new()).expect("a row"));
-            }
-        });
-        let inside = laid.inside.into_inner();
-        assert_eq!(inside.expect("no thread panicked").most, allowed);
+        for is_at_now in [true, false] {
+            let container = line(bytes);
+            let laid = AtGate {
+                is_at_now,
+                inside: Mutex::default(),
+                changed: Condvar::new(),
+                allowed,
+            };
+            thread::scope(|scope| {
+                for _ in 0..THREADS {
+                    scope
+                        .spawn(|| rows(&*container, &laid, &query, &Cancel::new()).expect("a row"));
+                }
+            });
+            let inside = laid.inside.into_inner();
+            assert_eq!(inside.expect("no thread panicked").most, allowed);
+        }
+    }
+
+    // One that is at the limit is short. A text above the largest is never in memory, so to
+    // look at its changes takes no place; its chunk can have others.
+    let places = [
+        (LONG_RECORD_ABOVE_BYTES, [0, 0]),
+        (TESTED_RECORD_MAX_BYTES, [1, 1]),
+        (TESTED_RECORD_MAX_BYTES + 1, [0, 1]),
+    ];
+    for (bytes, expected) in places {
+        let laid = Notes(Mutex::default());
+        rows(&*line(bytes), &laid, &query, &Cancel::new()).expect("a row");
+        assert_eq!(laid.0.into_inner().expect("no panic"), expected);
     }
     assert_eq!(ROOM.1.taken(), 0);
 }

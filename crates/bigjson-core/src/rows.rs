@@ -34,6 +34,7 @@
 //! | `window` | The rows of a view without a filter |
 //! | `search` | Those of one with it |
 //! | `every` | Those that an export writes |
+//! | `text` | The texts of rows |
 //! | `mark` | What the changes have done to a record, and the places for long ones |
 
 use std::sync::Arc;
@@ -53,6 +54,7 @@ mod place;
 mod search;
 #[cfg(test)]
 mod tests;
+mod text;
 mod window;
 
 use every::Merged;
@@ -132,7 +134,8 @@ pub struct FoundRows {
 /// is [`End::More`], and the caller asks again from the last row, whatever it is.
 /// [`End::End`] is only said when nothing follows. [`End::Pending`]: the index has to go on.
 /// New records are given without a copy of their texts, and a window costs what is in it,
-/// however many new records stand at its place.
+/// however many new records stand at its place. Only when these were put in without any order,
+/// the ids there are looked through for the one that is named.
 ///
 /// The mark of a record whose end the index has not found says only what lies in its first
 /// [`DRAW_CHECK_MAX_BYTES`](crate::limits::DRAW_CHECK_MAX_BYTES).
@@ -216,44 +219,62 @@ pub struct DrawnRow {
     pub changed: Vec<Vec<PathStep>>,
 }
 
-/// Makes the text of a row, as [`draw`](crate::doc::draw) does for a record of the file.
+/// Makes the text of a row, as [`draw`](crate::doc::draw) does for a record of the file: with
+/// the same limits, of the text as it looks now. The name of a member is the new one. A record
+/// that is marked deleted has the text that it had then.
+///
+/// `row` is one that was made with the same `laid`: what has no mark is drawn without a further
+/// look at the changes.
+///
+/// Of a record above [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES), and
+/// of one with more than [`CURRENT_SPLICES_MAX`](crate::limits::CURRENT_SPLICES_MAX) changes,
+/// only those in its first [`DRAW_CHECK_MAX_BYTES`](crate::limits::DRAW_CHECK_MAX_BYTES) are
+/// looked at. `changed` names only these, the size can be that in the file, and the text ends
+/// before a place where another change could be missing.
+///
+/// `changed` is empty for a new record: all of it is new. For names that an object has more
+/// than once a way leads to the last member with that name.
 ///
 /// # Errors
 ///
-/// Those of [`draw`](crate::doc::draw) and of [`Laid::now`].
+/// Those of [`draw`](crate::doc::draw) and of [`Laid::now`], but never for too many changes.
 pub fn draw_row(
     container: &dyn Container,
-    _laid: &dyn Laid,
+    laid: &dyn Laid,
     row: &Row,
     whole: bool,
-    _cancel: &Cancel,
+    cancel: &Cancel,
 ) -> Result<DrawnRow, Error> {
-    match &row.of {
-        RowOf::File(record) => Ok(DrawnRow {
-            drawn: crate::doc::draw(container, record, whole)?,
-            changed: Vec::new(),
-        }),
-        RowOf::New(_) => Err(Error::Fault),
-    }
+    let over = Over {
+        container,
+        laid,
+        cancel,
+    };
+    text::draw(over, row, whole)
 }
 
-/// Opens a row, or a value in it, as [`read_value`](crate::doc::read_value) does.
+/// Opens a row, or a value in it, as [`read_value`](crate::doc::read_value) does. `path` goes
+/// through the record as it looks now, and so do the ways of the stubs in an outline.
 ///
 /// # Errors
 ///
-/// Those of [`read_value`](crate::doc::read_value) and of [`Laid::now`].
+/// Those of [`read_value`](crate::doc::read_value) and of [`Laid::now`]: also
+/// [`Error::TooLarge`] for a record with more than
+/// [`CURRENT_SPLICES_MAX`](crate::limits::CURRENT_SPLICES_MAX) changes.
 pub fn read_row(
     container: &dyn Container,
-    _laid: &dyn Laid,
+    laid: &dyn Laid,
     row: &Row,
     path: &[PathStep],
     full: bool,
     cancel: &Cancel,
 ) -> Result<Opened, Error> {
-    match &row.of {
-        RowOf::File(record) => crate::doc::read_value(container, record, path, full, cancel),
-        RowOf::New(_) => Err(Error::Fault),
-    }
+    let over = Over {
+        container,
+        laid,
+        cancel,
+    };
+    text::read(over, row, path, full)
 }
 
 /// The records that an export writes: without those that are marked deleted or only kept,
