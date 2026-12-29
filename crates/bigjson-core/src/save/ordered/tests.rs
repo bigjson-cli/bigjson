@@ -836,12 +836,18 @@ fn a_record_slightly_above_a_chunk_has_a_place_for_its_marks() {
     // Exactly 4 MiB is not long yet.
     let border = [&short(20)[..], &slightly(0), &short(20)].join(",");
     let ordinary = vec!["x".repeat(1_000); 4_500].join(",");
+    // The index knows how many records these chunks have: lines of one byte, their line end,
+    // leave the least room to tell.
+    let empty = [&",".repeat(30)[..], &slightly(1), ",", &ordinary].concat();
+    let then_more = [&middle[..], &ordinary].join(",");
     let quoted = vec![format!("\"{}\"", "x".repeat(1_000)); 4_500].join(",");
     for (what, container, is_long) in [
         ("lines, first", of_lines(first.clone()), true),
         ("lines, middle", of_lines(middle.clone()), true),
         ("lines, last", of_lines(last.clone()), true),
         ("lines, border", of_lines(border.clone()), false),
+        ("lines, empty ones", of_lines(empty), true),
+        ("lines, a further chunk", of_lines(then_more), true),
         ("lines, ordinary", of_lines(ordinary), false),
         ("items, first", of_items(first), true),
         ("items, middle", of_items(middle), true),

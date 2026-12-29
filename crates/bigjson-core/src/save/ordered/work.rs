@@ -241,8 +241,11 @@ impl Work<'_> {
     fn changes_of<'c>(&self, chunk: &Chunk, changed: &Changed<'c>) -> Result<Here<'c>, Error> {
         let stop = self.desk.stop();
         let first_of = |index| self.container.chunk(index).and_then(|chunk| chunk.first);
-        let first = first_of(chunk.index);
-        if first.is_some() && first == first_of(chunk.index + 1) {
+        let (first, behind) = (first_of(chunk.index), first_of(chunk.index + 1));
+        let count = first
+            .zip(behind)
+            .map(|(first, behind)| behind.saturating_sub(first));
+        if count == Some(0) {
             // No record starts in it: a long line only goes on here.
             return Ok(changed.nothing());
         }
@@ -261,8 +264,12 @@ impl Work<'_> {
         };
         // No record of the chunk is longer than this.
         let most = Span::new(chunk.span.start, end.max(chunk.span.end)).len();
+        // Each of the others takes a byte at least. Beside a long one there is no room for as
+        // many as most chunks have, so there nobody has to look.
+        let beside = most.saturating_sub(LONG_RECORD_ABOVE_BYTES);
         let has_long = most > MARKED_ALONE_ABOVE_BYTES
-            || (most > LONG_RECORD_ABOVE_BYTES
+            || (beside > 0
+                && count.is_none_or(|count| count - 1 < beside)
                 && self.is_long_around(chunk.span.start + most / 2)?);
         let _held = self.how().hold_for(if has_long {
             most.min(TESTED_RECORD_MAX_BYTES)
