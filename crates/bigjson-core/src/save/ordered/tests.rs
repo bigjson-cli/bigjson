@@ -607,7 +607,8 @@ use changes::{Act, World};
 
 use super::now::Changed;
 use crate as base;
-use crate::container::{Chunk, Record};
+use crate::container::{Chunk, Record, Walk};
+use crate::limits::LONG_RECORDS_AT_ONCE;
 use crate::overlay::{Inserted, Laid, Look, Marks, Now};
 use crate::source::ReadAt;
 
@@ -807,6 +808,79 @@ fn the_last_line_of_a_file_can_be_long() {
     // The chunk of short lines, the one in which the long one starts, and the one in which it
     // ends: behind that nobody knows a number that would show that no record starts there.
     assert_eq!(*lock(&asked), [0, 1, 0]);
+}
+
+/// Others have all places but one. A record that needs a larger one than in the file gives
+/// the first one back before it asks again.
+#[test]
+fn a_changed_record_never_waits_for_a_second_place() {
+    let file = [text(5 << 20), text(1)].join(&b'\n');
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    let laid = World::new(&container)
+        .act([Act::Set(0, text(17 << 20))])
+        .laid;
+    let cancel = Cancel::new();
+    let desk = Desk::new(1, &cancel);
+    let (alone, long) = (Mutex::new(()), LongRecords::default());
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &alone,
+        long: &long,
+        is_one_thread: true,
+    };
+    let others = Walk {
+        cancel: &cancel,
+        alone: &alone,
+        long: &long,
+    };
+    let _places =
+        [(); LONG_RECORDS_AT_ONCE - 1].map(|()| others.hold_long().expect("there is one"));
+    assert_eq!(write_all(&work, Changed::of(&*laid).as_ref()), 2);
+}
+
+/// A record above 64 MiB is not read, and takes no place for that.
+#[test]
+fn a_record_that_is_not_read_has_no_place() {
+    let file = [text(65 << 20), text(1)].join(&b'\n');
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    let long = LongRecords::default();
+    let asked: Mutex<Vec<usize>> = Mutex::default();
+    let laid = Told {
+        laid: World::new(&container).act([Act::Set(0, text(2))]).laid,
+        told: |question| {
+            if question == Question::Now {
+                lock(&asked).push(long.taken());
+            }
+        },
+    };
+    let cancel = Cancel::new();
+    let desk = Desk::new(1, &cancel);
+    let work = Work {
+        container: &*container,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        needs_number: false,
+        end: container.extent().span.end,
+        desk: &desk,
+        alone: &Mutex::new(()),
+        long: &long,
+        is_one_thread: true,
+    };
+    assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 2);
+    assert_eq!(*lock(&asked), [0]);
+}
+
+/// Then nobody asks for each chunk.
+#[test]
+fn nothing_is_asked_without_changes() {
+    assert!(Changed::of(&crate::overlay::Untouched).is_none());
 }
 
 /// Runs one thread and writes what it makes, to nowhere.

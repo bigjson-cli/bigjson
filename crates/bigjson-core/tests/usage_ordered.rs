@@ -2780,6 +2780,45 @@ fn a_changed_member_with_a_long_name() {
     }
 }
 
+/// Bytes that keep the size of the largest read.
+struct Largest(Vec<u8>, Arc<AtomicU64>);
+
+impl ReadAt for Largest {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.1.fetch_max(buffer.len() as u64, Ordering::SeqCst);
+        self.0.read_at(offset, buffer)
+    }
+}
+
+/// A changed row is read in pieces, as one without changes.
+#[test]
+fn a_large_changed_row_is_not_read_at_once() {
+    let long = format!("\"{}\"\n", "x".repeat(3 * MIB as usize)).into_bytes();
+    let container = lines(long.clone());
+    let largest = Arc::new(AtomicU64::new(0));
+    let bytes = Largest(long.clone(), Arc::clone(&largest));
+    let cut: Arc<dyn Container> = Arc::new(Cut::new(container, 1).reads(bytes));
+    // Its text is that in the file.
+    let laid = world(&cut).act([Act::Rename(0, "other".to_owned())]).laid;
+    let rows = rows_of(&shown(&*cut, &*laid));
+    assert!(rows[0].mark.is_some());
+    largest.store(0, Ordering::SeqCst);
+    let (_, bytes) = {
+        let (mut out, cancel) = (Vec::new(), Cancel::new());
+        let to = To::Stream(&mut out);
+        let format = FileKind::Json;
+        let mut rows = Rows::of(&rows, 1);
+        let done = export_rows(&*cut, &*laid, &mut rows, format, to, &mut |_| (), &cancel);
+        (done.expect("it is written"), out)
+    };
+    assert_eq!(bytes.len(), long.len() - 1 + 5);
+    assert_eq!(largest.load(Ordering::SeqCst), MIB);
+}
+
 /// An export of rows hears of its end before each record with changes.
 #[test]
 fn an_export_of_rows_can_be_stopped() {
@@ -2846,6 +2885,10 @@ fn memory_stays_bounded_with_changes() {
             _ => Act::Insert(Some(at), b"3".to_vec()),
         }))
         .laid;
+    let mut all = World::new(&container);
+    let of_all = all
+        .act((0..RECORDS).map(|at| Act::Set(at, b"2".to_vec())))
+        .laid;
     let long = format!("\"{}\"", "x".repeat(3 * MIB as usize));
     let behind = lines(format!("{long}\n{}", "1\n".repeat(RECORDS)));
     let mut others = World::new(&behind);
@@ -2864,6 +2907,7 @@ fn memory_stays_bounded_with_changes() {
     };
     for (container, laid, choice, in_a_chunk) in [
         (&container, &laid, Choice::Every, 200),
+        (&container, &of_all, Choice::Every, 400),
         (&container, &laid, picked, 50),
         (&behind, &of_rest, Choice::Every, 500),
     ] {
