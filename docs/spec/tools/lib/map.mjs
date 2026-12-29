@@ -83,7 +83,11 @@ export function parseMap(text) {
         return;
       }
       const pair = /^(\w+): (.+)$/.exec(value);
-      if (!pair || !KEYS.includes(pair[1]) || block.props[pair[1]]) return wrong(line);
+      if (!pair || !KEYS.includes(pair[1]) || block.props[pair[1]]) {
+        const counted = /^g(\d+) /.exec(value);
+        if (counted) block.guards.push({ n: Number(counted[1]), line, unread: true, kinds: [], data: [], texts: [], pages: [], fns: [] });
+        return wrong(line);
+      }
       block.props[pair[1]] = { value: pair[2], line };
       return;
     }

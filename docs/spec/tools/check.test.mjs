@@ -127,7 +127,30 @@ test('a picture that is not there', () => {
 
 test('an error code that the code does not have', () => {
   says(broken(MAP, 'g1 * busy', 'g1 * tired'), /map\.md:\d+: error code `tired` is not in the code/);
-  says(broken(MAP, 'g1 * busy', 'g1 * -'), /map\.md:\d+: `-` in the place of an error code is for the command line only/);
+});
+
+test('an error code that is not that of the text', () => {
+  says(broken(MAP, 'g1 * busy', 'g1 * not_found'), /map\.md:\d+: text lamps\.lamps_on has the code `busy`, not `not_found`, and `lamps::Lamps::switch_off` sets no ErrorCode::NotFound/);
+  says(broken(MAP, 'busy | "{count:plain}', 'not_found | "{count:plain}'), /map\.md:\d+: text lamps\.lamps_on has the code `busy`, not `not_found`, and no guard with this text has it/);
+  says(broken(MAP, 'text lamps.lamps_on | fn', 'text lamps.lamps_on; lamps.no_such_lamp | fn'), /text lamps\.no_such_lamp has the code `not_found`, not `busy`/);
+});
+
+test('an error code that a function of the guard sets in the place of that of the text', () => {
+  const root = project();
+  change(root, MAP, 'g1 * busy', 'g1 * not_found');
+  change(root, MAP, 'busy | "{count:plain}', 'not_found | "{count:plain}');
+  change(root, CODE, 'self.find(name)?.write("off")', 'self.find(name)?.write("off").map_err(|_| ErrorCode::NotFound)');
+  run('lock.mjs', root, 'lamps');
+  run('page.mjs', root);
+  const done = run('check.mjs', root);
+  assert.equal(done.status, 0, done.stdout);
+});
+
+test('`text -` and the codes of the page and of the command line', () => {
+  says(broken(MAP, 'text lamps.lamps_on | fn', 'text - | fn'), /map\.md:\d+: `text -` is for a guard with the code `page` or `cli` only/);
+  says(broken(MAP, 'g1 * cli', 'g1 * -'), /map\.md:\d+: error code `-` is not in the code/);
+  says(broken(MAP, 'g1 * busy', 'g1 * cli'), /map\.md:\d+: `cli` is for a block of the command line only/);
+  says(broken(MAP, '| text lamps.burnt | fn lamps::request', '| text lamps.nope | fn lamps::request'), /text `lamps\.nope` is not in the catalogue/);
 });
 
 test('a message that is not copied exactly', () => {
@@ -294,4 +317,61 @@ test('the page shows the title of a question with its sentence, and where nothin
   const page = read(project(), 'docs/flows/index.html');
   assert.match(page, /If not: “Switching on” \/ “On” — “Switch &#34;\{name\}&#34; on\?”/);
   assert.match(page, /If not: nothing is shown/);
+});
+
+test('a guard line that cannot be read still counts, and nothing follows from it', () => {
+  const output = broken(MAP, '| text lamps.no_such_lamp | fn lamps::Lamps::find', '| text lamps.no_such_lamp');
+  assert.match(output, /^docs\/spec\/lamps\/map\.md:\d+: this line cannot be read\ncheck: 1 error\n$/);
+});
+
+// A wrong shape is a line like every other finding, and the others come too.
+const SHAPES = [
+  ['a list in the place of the flow', /^\{/, '[{', /lamp\.json:\d+: this is no JSON/],
+  ['not_shown that is no list', '"not_shown": []', '"not_shown": {}', /lamp\.json:\d+: `not_shown` is no list/],
+  ['an entry of not_shown that is no object', '"not_shown": []', '"not_shown": [null]', /an entry of `not_shown` wants `value` and `reason`/],
+  ['a node without an id', '"id": "broken", ', '', /lamp\.json:\d+: a node has no id/],
+  ['a node that is no object', '"nodes": [', '"nodes": [ 7,', /a node is no object/],
+  ['types that are no list', '["lamp", "file"]', '"lamp"', /lamp\.json:\d+: `types` of `on` is no list of texts/],
+  ['transitions that are no list', '["lamps:T-2"]', '5', /`transitions` of `on` is no list of texts/],
+  ['a picture that is no text', '"lamp-off.png"', '5', /`picture` of `off` is no text/],
+  ['an edge that is no object', '"edges": [', '"edges": [ null,', /an edge wants `from` and `to`/],
+  ['edges that are no list', '"edges": [', '"edges": 1, "old": [', /`edges` is no list/],
+  ['no root', '"root": "start",', '', /`root` is no text/],
+];
+
+for (const [name, from, to, message] of SHAPES) {
+  test(`wrong shape: ${name}`, () => {
+    const root = project();
+    const text = read(root, FLOW);
+    write(root, FLOW, typeof from === 'string' ? text.replace(from, () => to) : text.replace(from, to));
+    change(root, MAP, 'api: lamp.rename', 'api: lamp.paint');
+    const done = run('check.mjs', root);
+    assert.equal(done.status, 1);
+    assert.equal(done.stderr, '');
+    says(done.stdout, message);
+    says(done.stdout, /request `lamp\.paint` is not in the code/);
+  });
+}
+
+test('wrong shape: a map that cannot be read', () => {
+  const root = project();
+  mkdirSync(join(root, 'docs/spec/rooms/map.md'), { recursive: true });
+  change(root, FLOW, '"Dark"', '"Dark with --dim"');
+  const done = run('check.mjs', root);
+  assert.equal(done.stderr, '');
+  says(done.stdout, /docs\/spec\/rooms\/map\.md:1: this file cannot be read/);
+  says(done.stdout, /option `--dim` is not in the command line/);
+});
+
+test('a flow that cannot be read makes no finding about the statuses of a map', () => {
+  const output = broken(FLOW, '"not_shown": []', '"not_shown": [', { rebuild: false });
+  assert.doesNotMatch(output, /is in no flow/);
+});
+
+test('a name of a folder that only a test joins to a path is refused', () => {
+  const root = project();
+  change(root, MAP, 'shelf=<data>/shelf', 'shelf=<data>/attic');
+  says(run('check.mjs', root).stdout, /file `attic` is in no constant of the code/);
+  change(root, CODE, 'mod tests {\n', 'mod tests {\n    fn here(data: &Path) -> PathBuf {\n        data.join("attic")\n    }\n');
+  says(run('check.mjs', root).stdout, /file `attic` is in no constant of the code/);
 });

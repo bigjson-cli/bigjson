@@ -10,6 +10,10 @@ const PAGE = 'web/src/';
 const fingerprint = (tokens) =>
   createHash('sha256').update(tokens.map((t) => t.v).join('\x1f')).digest('hex').slice(0, 16);
 
+/** The variants of `ErrorCode` that stand in the tokens of a function. */
+const errorCodes = (tokens) =>
+  new Set(tokens.flatMap((t, i) => (t.v === 'ErrorCode' && tokens[i + 1]?.v === '::' ? [tokens[i + 2]?.v] : [])));
+
 /** The module path of a Rust file of the program or the core, or null for any other file. */
 export function moduleOf(path) {
   const crate = Object.keys(CRATES).find((root) => path.startsWith(root));
@@ -30,7 +34,7 @@ export function functionsOf(path, text) {
     const file = path.slice(PAGE.length, -3);
     found = parseTs(text).map((f) => ({ ...f, name: `${file}#${f.name}` }));
   } else return [];
-  return found.map(({ tokens, ...f }) => ({ ...f, path, print: fingerprint(tokens) }));
+  return found.map(({ tokens, ...f }) => ({ ...f, path, print: fingerprint(tokens), sets: errorCodes(tokens) }));
 }
 
 /**

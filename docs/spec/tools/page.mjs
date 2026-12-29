@@ -173,7 +173,7 @@ function flowPart(flow, at, { root, maps, facts, inline }) {
 }
 
 export function build({ root, source, facts, maps, flows, inline = false }) {
-  const shown = flows.filter((flow) => flow.data?.nodes && flow.data?.edges).map((flow) => flow.data);
+  const shown = flows.filter((flow) => flow.data).map((flow) => flow.data);
   const types = [...new Set(shown.flatMap((flow) => flow.nodes.flatMap((node) => node.types ?? [])))].sort();
   const filters = types.map((type) => `<label><input type="checkbox" value="${escape(type)}" checked> ${escape(type)}</label>`);
   return [
@@ -203,8 +203,8 @@ function run(words) {
   const options = readArgs(words, ['--root', '--ref', '--single']);
   const source = sourceOf(options);
   const flows = flowsOf(options.root);
-  const broken = flows.find((flow) => flow.error);
-  if (broken) throw new Error(`${broken.path}:${broken.error.line}: ${broken.error.msg}`);
+  const broken = flows.flatMap((flow) => flow.errors.map(({ line, msg }) => `${flow.path}:${line}: ${msg}`));
+  if (broken.length) throw new Error(broken.join('\n'));
   if (!flows.length) {
     process.stdout.write('page: there is no flow yet\n');
     return 0;

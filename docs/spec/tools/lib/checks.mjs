@@ -52,9 +52,18 @@ function checkMap(map, facts, report) {
     if (!found) report(line, `text \`${id}\` is not in the catalogue`);
     return found;
   };
-  // The code of a text in the catalogue is not always the one that is sent, so only its name counts.
-  const code = (line, name) => {
+  const known = (line, name) => {
     if (!facts.codes.has(name)) report(line, `error code \`${name}\` is not in the code`);
+    return facts.codes.has(name);
+  };
+  const otherCode = (id, message, name) => `text ${id} has the code \`${message.code}\`, not \`${name}\``;
+  /** The guard's code is that of its text, unless one of its functions sets it in its place. */
+  const guardCode = (guard, id) => {
+    const message = facts.texts.get(id);
+    if (!message?.code || message.code === guard.code) return;
+    const variant = facts.variants.get('ErrorCode').find((v) => v.wire === guard.code).name;
+    if (guard.fns.some((name) => facts.functions.get(name)?.some((f) => f.sets.has(variant)))) return;
+    report(guard.line, `${otherCode(id, message, guard.code)}, and ${guard.fns.map((n) => `\`${n}\``).join(', ')} sets no ErrorCode::${variant}`);
   };
   const field = (line, ref) => {
     const wrong = DOTTED.test(ref) && wrongField(ref, map, facts);
@@ -95,9 +104,14 @@ function checkMap(map, facts, report) {
     const lower = word.toLowerCase();
     if (![...facts.messages].some((message) => message.toLowerCase().includes(lower))) report(line, `"${word}" stands in no text of the catalogue`);
   }
+  const guards = map.blocks.flatMap((block) => block.guards);
   for (const { line, cells: [name, message, id] } of rows('codes')) {
     const found = text(line, id);
-    code(line, name);
+    // A guard with this code is looked at where it stands.
+    const guarded = guards.some((g) => g.code === name && g.texts.includes(id));
+    if (name !== 'cli' && known(line, name) && found?.code && found.code !== name && !guarded) {
+      report(line, `${otherCode(id, found, name)}, and no guard with this text has it`);
+    }
     if (found && !found.forms.includes(message)) report(line, `the message is not that of text ${id}`);
   }
 
@@ -135,10 +149,12 @@ function checkMap(map, facts, report) {
     numbered(block.guards, (n) => `g${n}`, report);
     for (const guard of block.guards) {
       for (const kind of guard.kinds) if (!kinds.has(kind)) report(guard.line, `kind \`${kind}\` is not in the section kinds`);
+      if (guard.unread) continue;
       for (const id of [...guard.texts, ...guard.pages]) text(guard.line, id);
-      if (guard.code === '-') {
-        if (props.actor?.value !== 'command line') report(guard.line, '`-` in the place of an error code is for the command line only');
-      } else if (guard.code !== 'page') code(guard.line, guard.code);
+      if (!guard.texts.length && guard.code !== 'page' && guard.code !== 'cli') report(guard.line, '`text -` is for a guard with the code `page` or `cli` only');
+      if (guard.code === 'cli') {
+        if (props.actor?.value !== 'command line') report(guard.line, '`cli` is for a block of the command line only');
+      } else if (guard.code !== 'page' && known(guard.line, guard.code)) for (const id of guard.texts) guardCode(guard, id);
       for (const ref of guard.data) field(guard.line, ref);
     }
   }
@@ -174,7 +190,8 @@ function checkLock(root, map, facts, report, reportLock) {
     if (!text) return;
     const [name, print] = text.split(' ');
     locked.set(name, print);
-    if (!named.has(name)) reportLock(at + 1, `\`${name}\` is named nowhere in the map`);
+    // A line that cannot be read may be the one that names it.
+    if (!named.has(name) && !map.errors.length) reportLock(at + 1, `\`${name}\` is named nowhere in the map`);
   });
   for (const [name, lines] of named) {
     const found = facts.functions.get(name) ?? [];
@@ -187,11 +204,11 @@ function checkLock(root, map, facts, report, reportLock) {
 }
 
 function checkFlow(root, flow, maps, facts, report) {
-  if (flow.error) return report(flow.error.line, flow.error.msg);
+  for (const { line, msg } of flow.errors) report(line, msg);
+  if (!flow.data) return;
   const { data, text } = flow;
   const nodeLine = (id, key) => lineOf(text, key ?? `"id": "${id}"`, `"id": "${id}"`);
-  const nodes = Array.isArray(data.nodes) ? data.nodes : [];
-  const edges = Array.isArray(data.edges) ? data.edges : [];
+  const { nodes, edges } = data;
   if (data.id !== flow.file) report(1, `the flow says \`${data.id}\`, its file \`${flow.file}\``);
   if (typeof data.name !== 'string' || !data.name) report(1, 'the flow has no name');
   for (const [option] of text.matchAll(OPTION)) {
@@ -253,7 +270,7 @@ function checkFlow(root, flow, maps, facts, report) {
     }
   }
   const excused = new Set();
-  for (const { value, reason } of data.not_shown ?? []) {
+  for (const { value, reason } of data.not_shown) {
     const line = lineOf(text, `"${value}"`, '"not_shown"');
     statusOf(value, line);
     if (!REASONS.includes(reason)) report(line, `the reason \`${reason}\` is not one of: ${REASONS.join(', ')}`);
@@ -272,14 +289,27 @@ function checkFlow(root, flow, maps, facts, report) {
 export function checkData(root, facts, maps, flows) {
   const errors = [];
   const into = (file) => (line, msg) => errors.push({ file, line, msg });
+  // Whatever goes wrong with one file is a finding like any other, and the rest is checked.
+  const checked = (file, run) => {
+    try {
+      run();
+    } catch (error) {
+      into(file)(1, `this file could not be checked: ${error.message}`);
+    }
+  };
   for (const map of maps) {
-    checkMap(map, facts, into(map.path));
-    checkLock(root, map, facts, into(map.path), into(lockPath(map.feature)));
+    if (map.unreadable) {
+      into(map.path)(1, 'this file cannot be read');
+      continue;
+    }
+    checked(map.path, () => checkMap(map, facts, into(map.path)));
+    checked(lockPath(map.feature), () => checkLock(root, map, facts, into(map.path), into(lockPath(map.feature))));
   }
-  for (const flow of flows) checkFlow(root, flow, maps, facts, into(flow.path));
+  for (const flow of flows) checked(flow.path, () => checkFlow(root, flow, maps, facts, into(flow.path)));
   // A status of a map that no flow knows at all.
   const known = new Set(flows.flatMap(({ data }) => [...(data?.nodes ?? []).map((n) => n.status), ...(data?.not_shown ?? []).map((n) => n.value)]));
-  for (const map of maps) {
+  const unread = flows.some((flow) => !flow.data);
+  for (const map of unread ? [] : maps) {
     const states = statusEnum(facts, map.feature);
     for (const { line, cells: [status] } of map.sections.statuses ?? []) {
       const value = `${states?.singular}:${status}`;
