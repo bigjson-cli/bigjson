@@ -46,6 +46,7 @@ saved_sessions::SavedSessions::duplicate 61d4bae8d86c0ce1
 saved_sessions::SavedSessions::entry 4fc95627e064e62f
 saved_sessions::SavedSessions::find e307afcddf6ca660
 saved_sessions::SavedSessions::ids 066d4a11d8a2e5ee
+saved_sessions::SavedSessions::ignore_values e6281f15589d4460
 saved_sessions::SavedSessions::list 194434c837e89433
 saved_sessions::SavedSessions::load a1a051db142f3705
 saved_sessions::SavedSessions::lock de66426d15bd49ed
@@ -62,6 +63,7 @@ saved_sessions::content::Content::fitted 7440167f838229cd
 saved_sessions::content::Content::read e7202e2096ca4d8e
 saved_sessions::content::Fitted::with_all_files cfd368e5728112e1
 saved_sessions::content::cut b9add7aa4c61e03d
+saved_sessions::content::is_sealed bae9299324714351
 saved_sessions::content::no_room_for_trees 0105ceedfc7aa945
 saved_sessions::content::tidy a9fd8fc9721c3200
 saved_sessions::disk::Disk::remove_session 8c178b993c618425
@@ -77,6 +79,7 @@ saved_sessions::names::checked_name 7d49c985d016a700
 saved_sessions::names::new_folder_name 8902b4b1b727cb9a
 saved_sessions::names::same_name c37862e955fe083c
 saved_sessions::project::Place::text_of 24c4414fa4deb9c9
+saved_sessions::session_seal 2d05733c16ca4bb5
 server::Running::stop b36965efa8c9cef0
 server::StartError::exit_code 955ac2c6acfe8262
 server::in_short 2cada5744337dc7f
