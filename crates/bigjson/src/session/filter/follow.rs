@@ -691,5 +691,10 @@ mod tests {
         for rev in 2..20 {
             assert!(!is_late(&one, rev - 1, rev));
         }
+        // One that is closed does not stand for one that still counts.
+        let counts = routes.begin(7, "a", 19);
+        drop(one);
+        counts.stops().pace.gap = GAP_MAX;
+        assert!(is_late(&counts, 19, 20), "the closed one counts as stopped");
     }
 }

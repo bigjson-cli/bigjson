@@ -916,6 +916,32 @@ fn deleted_records_count_once() {
     assert_eq!(open.saved(), "{\"d\":4}\n");
 }
 
+/// Which of the deleted members are in the set of a later change is read from the file. Whoever
+/// holds a lock is told that before.
+#[test]
+fn how_many_are_deleted_is_not_known_before_it_is_read() {
+    let bytes = Counting::new(b"{\"a\":1,\"b\":2,\"d\":3}\n".to_vec());
+    let mut open = lines_of(Arc::clone(&bytes) as _);
+    let (root, object) = (open.root(), open.inside(0, &[]));
+    let renamed = open.bulk(&root, &[0], rename_all("a", "c"));
+    open.bulk(&root, &[0], remove_all("a"));
+    open.change(&root, 0, set(&[key("d")], "4"));
+    open.bulk(&object, &[0, 1], Action::Delete);
+    open.revert(renamed);
+    let laid = open.changes.overlay().over(&object);
+    assert!(!laid.is_known(), "the record around it is not read");
+    laid.inserted(&Cancel::new()).expect("it reads");
+    let reads = || bytes.reads.load(Ordering::Relaxed);
+    let before = reads();
+    assert!(!laid.is_known());
+    assert_eq!(reads(), before, "the question itself reads");
+    assert_eq!(laid.deleted(), 2);
+    assert!(reads() > before, "nothing had to be read");
+    let before = reads();
+    assert!(laid.is_known());
+    assert_eq!((laid.deleted(), reads()), (2, before));
+}
+
 /// A bulk change puts the same object in place of a value, or as a new member when that value
 /// goes, or beside it. A member of the object that has got another name keeps it.
 #[test]
