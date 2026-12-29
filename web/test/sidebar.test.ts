@@ -535,6 +535,16 @@ it('the field with the focus keeps it, and its card stays', async () => {
   expect(document.activeElement).toBe($('viewport'));
 });
 
+it('a field that takes the focus again does not scroll the list', async () => {
+  const { session } = await withProfile(profile([field('a'), field('b')]));
+  await until(() => rows().length === 2, 'the fields');
+  rows()[1]?.focus();
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+  session.emit('profile');
+  expect(document.activeElement).toBe(rows()[1]);
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+});
+
 it('large numbers keep their digits', async () => {
   const numbers = { min: '1', median: '1.50', p95: '2e400', max: '9007199254740993' };
   await withProfile(profile([field('id', { types: [{ type: 'integer', share: 1 }], numbers })]));

@@ -475,10 +475,10 @@ function mountFields(session: Session): void {
     if (profile?.partly && !isObject) list.append(h('li.side-note', {}, texts.partly));
     if (before === null) return;
     // The rows are new ones. The field can be gone, too: then the next key is one of the page,
-    // and no letter for a search.
+    // and no letter for a search. The list stays where the user has scrolled it to.
     const fields = [...list.querySelectorAll<HTMLElement>('.field')]; // not a text: a selector
     const same = fields.find((field) => field.querySelector('.path')?.textContent === before);
-    (same ?? $('viewport')).focus();
+    (same ?? $('viewport')).focus({ preventScroll: true });
   }
 
   function row(name: Text, badge: Text, share: Text | null, onclick: () => void): HTMLButtonElement {
