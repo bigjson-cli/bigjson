@@ -17,6 +17,9 @@ pub fn has_names(count: u64) -> Text { let count = format::counted(count, "name"
 /// error: Another program has this file open
 pub static LOCKED: Text = Text::fixed("Another program has this file open");
 
+/// error: Saving in place was never tried on Windows. Use Save as.
+pub static NEVER_TRIED: Text = Text::fixed("Saving in place was never tried on Windows. Use Save as.");
+
 /// error: This is not a regular file. Use Save as.
 pub static NOT_REGULAR: Text = Text::fixed("This is not a regular file. Use Save as.");
 

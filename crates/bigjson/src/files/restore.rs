@@ -148,6 +148,14 @@ impl Moved {
         }
     }
 
+    /// The file is another one, and these are its lists. All others are gone.
+    pub(super) fn to(found: Vec<(ContainerPath, Option<ContainerPath>)>) -> Self {
+        Self {
+            found,
+            ..Self::as_a_whole(Since::Changed)
+        }
+    }
+
     /// Only for the file as a whole it is known what has become of it.
     pub(super) fn as_a_whole(since: Since) -> Self {
         Self {
@@ -1401,7 +1409,7 @@ fn leads_out(project: &Path, path: &Path) -> bool {
     false
 }
 
-fn shown_container(path: path::ContainerPath) -> ContainerPath {
+pub(super) fn shown_container(path: path::ContainerPath) -> ContainerPath {
     let path::ContainerPath::Inside { record, steps } = path else {
         return ContainerPath(Vec::new());
     };
@@ -1747,7 +1755,7 @@ mod tests {
         append(&path);
         let size = file.identity().size;
         let now = SourceFile::open(&path).expect("the file");
-        files.grow(&file, now);
+        files.grow(&file, now, None);
         assert_eq!(file.identity().size, size);
         files.stop();
     }

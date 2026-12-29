@@ -13,6 +13,9 @@ export const hasNames = (count: number): Text => made(`This file has ${plural(co
 /** error: Another program has this file open */
 export const locked: Text = /* @__PURE__ */ made(`Another program has this file open`);
 
+/** error: Saving in place was never tried on Windows. Use Save as. */
+export const neverTried: Text = /* @__PURE__ */ made(`Saving in place was never tried on Windows. Use Save as.`);
+
 /** error: This is not a regular file. Use Save as. */
 export const notRegular: Text = /* @__PURE__ */ made(`This is not a regular file. Use Save as.`);
 

@@ -56,3 +56,9 @@ kind = "error"
 code = "cannot_replace"
 where = "Save as with the name of the file itself"
 text = "This is the file that you are saving. Choose another name."
+
+[never_tried]
+kind = "error"
+code = "cannot_replace"
+where = "Save on Windows, until somebody has run its tests there"
+text = "Saving in place was never tried on Windows. Use Save as."

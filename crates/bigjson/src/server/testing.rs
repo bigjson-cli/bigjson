@@ -121,6 +121,10 @@ pub struct Hooks {
     pub pending_max: Option<u64>,
     /// Sees each step of a save.
     pub save_watch: Option<Arc<dyn SaveWatch>>,
+    /// Whether somebody has tried Save on this system. The program knows it by itself.
+    pub save_is_tried: Option<bool>,
+    /// So many of the next looks at a file that was just saved fail.
+    pub saved_faults: Option<Arc<AtomicUsize>>,
 }
 
 /// How long changes on disk are collected before a file is looked at.
@@ -226,6 +230,18 @@ pub fn planned_exports(server: &Running) -> usize {
     server.app.work.planned()
 }
 
+/// How many tabs are there.
+#[must_use]
+pub fn tabs(server: &Running) -> usize {
+    server.app.files.hub().tabs()
+}
+
+/// How many requests change the session, or wait for that.
+#[must_use]
+pub fn switching(server: &Running) -> usize {
+    server.app.work.switching()
+}
+
 /// How many files are being opened or read again.
 #[must_use]
 pub fn opening(server: &Running) -> usize {
@@ -261,6 +277,12 @@ impl Clock {
         self.0.1.load(Ordering::SeqCst) > 0
     }
 
+    /// How far it was turned.
+    #[must_use]
+    pub fn time(&self) -> Duration {
+        self.now()
+    }
+
     pub(crate) fn now(&self) -> Duration {
         *self.0.0.borrow()
     }
@@ -290,6 +312,12 @@ impl Handles {
     #[must_use]
     pub fn new(count: usize) -> Self {
         Self(Arc::new(Mutex::new(count)))
+    }
+
+    /// How many are left.
+    #[must_use]
+    pub fn free(&self) -> usize {
+        *self.left()
     }
 
     pub(crate) fn are_gone(&self) -> bool {

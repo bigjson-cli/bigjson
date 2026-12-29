@@ -18,7 +18,9 @@ use notify::{Config, Event as Notice, RecommendedWatcher, RecursiveMode, Watcher
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
+use super::pending::{NoStep, STEP_PAUSE};
 use super::{File, Files, Shared, lock, to_core};
+use crate::failure::Failure;
 use crate::protocol::{ErrorCode, FileChange, FileChanged, ServerEvent};
 use crate::session::tab::Event;
 
@@ -66,6 +68,21 @@ impl Disk {
             growth: None,
             look: Look::Idle,
             is_marked: false,
+        }
+    }
+}
+
+/// Nobody else looks at a file as long as this is there.
+struct LookAlone<'a> {
+    files: &'a Files,
+    file: &'a Arc<File>,
+}
+
+impl Drop for LookAlone<'_> {
+    fn drop(&mut self) {
+        let look = std::mem::replace(&mut lock(&self.file.disk).look, Look::Idle);
+        if look == Look::RunningAndAgain {
+            self.files.check(self.file);
         }
     }
 }
@@ -250,6 +267,11 @@ impl File {
         lock(&self.disk).told == Some((FileChange::Changed, false))
     }
 
+    /// Whether it is another file on the disk now, or none, as far as was noticed.
+    pub(super) fn is_known_lost(&self) -> bool {
+        lock(&self.disk).told.is_some()
+    }
+
     /// Whether what is added to the file goes on in its last line, which has no end. Also
     /// `true` when nobody can tell. Blocks.
     fn last_line_goes_on(&self) -> bool {
@@ -307,41 +329,83 @@ impl Files {
         });
     }
 
+    /// The same on this thread: when it returns, what is on the disk now is known and told.
+    /// Blocks.
+    pub(super) fn look_now(&self, file: &Arc<File>) {
+        let _alone = self.alone_at(file);
+        self.look(file);
+    }
+
+    /// The file is another one than the one that was opened, although neither its size nor its
+    /// time says so. Blocks.
+    pub(super) fn has_changed(&self, file: &Arc<File>) {
+        let _alone = self.alone_at(file);
+        if !file.is_closed() {
+            self.tell_disk(file, FileChange::Changed);
+        }
+    }
+
+    /// Waits until nobody looks at a file. Until the result is dropped nobody else does.
+    fn alone_at<'a>(&'a self, file: &'a Arc<File>) -> LookAlone<'a> {
+        loop {
+            {
+                let mut disk = lock(&file.disk);
+                if disk.look == Look::Idle {
+                    disk.look = Look::Running;
+                    return LookAlone { files: self, file };
+                }
+            }
+            std::thread::sleep(STEP_PAUSE);
+        }
+    }
+
     /// Blocks.
     fn look(&self, file: &Arc<File>) {
-        if file.is_closed() || !file.is_started.load(Ordering::Acquire) {
-            return;
+        loop {
+            // A save gives the path another file, and until that is in the hub it would be a
+            // change of this one. From its last moment on a save holds the steps, and as long as
+            // it runs, nobody else needs them.
+            let no_step = file.is_saving().then(|| file.steps_of_save());
+            if file.is_closed() || !file.is_started.load(Ordering::Acquire) {
+                return;
+            }
+            let state = self.state_on_disk(file);
+            if no_step.is_none() && file.is_saving() {
+                // It has begun meanwhile, so nobody knows which file this was.
+                continue;
+            }
+            return match state {
+                Ok(DiskState::Same) => {
+                    lock(&file.disk).told = None;
+                    file.go_on_with_indexes();
+                }
+                Ok(DiskState::Grown(now)) => {
+                    if !self.grow(file, now, no_step) {
+                        self.tell_disk(file, FileChange::Changed);
+                    }
+                }
+                Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
+                Ok(DiskState::Gone) => self.tell_disk(file, FileChange::Gone),
+                Err(error) => tracing::warn!("{:?} cannot be compared: {error}", file.path),
+            };
         }
+    }
+
+    /// An error: the disk cannot be asked now, so nothing is known.
+    fn state_on_disk(&self, file: &File) -> Result<DiskState, Failure> {
         // A link can lie at the path now, and lead out of the roots.
         match self.shared.access.resolve(&file.path) {
             Ok(real) if real == file.path => {}
-            Ok(_) => return self.tell_disk(file, FileChange::Changed),
+            Ok(_) => return Ok(DiskState::Changed),
             Err(failure) => match failure.code {
-                ErrorCode::NotFound => return self.tell_disk(file, FileChange::Gone),
-                ErrorCode::OutsideRoot => return self.tell_disk(file, FileChange::Changed),
-                // The disk cannot be asked now, so nothing is known.
-                _ => return,
+                ErrorCode::NotFound => return Ok(DiskState::Gone),
+                ErrorCode::OutsideRoot => return Ok(DiskState::Changed),
+                _ => return Err(failure),
             },
         }
         let source = Arc::clone(&lock(&file.disk).source);
-        let state = {
-            let _still = self.shared.own_copy.hold(&file.path);
-            compare(&file.path, source.identity(), to_core(file.kind))
-        };
-        match state {
-            Ok(DiskState::Same) => {
-                lock(&file.disk).told = None;
-                file.go_on_with_indexes();
-            }
-            Ok(DiskState::Grown(now)) => {
-                if !self.grow(file, now) {
-                    self.tell_disk(file, FileChange::Changed);
-                }
-            }
-            Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
-            Ok(DiskState::Gone) => self.tell_disk(file, FileChange::Gone),
-            Err(error) => tracing::warn!("{:?} cannot be compared: {error}", file.path),
-        }
+        let _still = self.shared.own_copy.hold(&file.path);
+        Ok(compare(&file.path, source.identity(), to_core(file.kind))?)
     }
 
     /// `file.changed` with `changed` or `gone`, once for each new state.
@@ -379,13 +443,14 @@ impl Files {
     /// Goes on with a file to which lines were added. The pages are told when
     /// the new part is indexed. `false`: the pending changes do not fit it any more, so it
     /// counts as changed. That is so when they need the last line, and that had no end and goes
-    /// on now. Blocks.
-    pub(super) fn grow(&self, file: &File, now: SourceFile) -> bool {
+    /// on now. `no_step`: from a caller who has the steps already. Blocks.
+    pub(super) fn grow(&self, file: &File, now: SourceFile, no_step: Option<NoStep<'_>>) -> bool {
         let Some(lines) = &file.lines else {
             return true;
         };
         // A step can be about just this line, and nobody has seen it yet.
-        let no_step = file.last_line_goes_on().then(|| file.steps_of_save());
+        let goes_on = file.last_line_goes_on();
+        let no_step = no_step.or_else(|| goes_on.then(|| file.steps_of_save()));
         let identity = now.identity().clone();
         let now = Arc::new(now);
         {
@@ -396,7 +461,7 @@ impl Files {
             if file.is_closed() {
                 return true;
             }
-            if no_step.is_some() && file.pending_now().overlay.needs_last_record() {
+            if goes_on && file.pending_now().overlay.needs_last_record() {
                 return false;
             }
             let before = lines.progress();

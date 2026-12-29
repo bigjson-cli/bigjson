@@ -545,6 +545,11 @@ enum Topic {
         file: FileId,
         container: String,
     },
+    /// How far a save is. The last one is always sent.
+    Saving {
+        file: FileId,
+        is_last: bool,
+    },
     Files,
     /// The open session. It follows the list of files that belongs to it.
     Session,
@@ -596,9 +601,16 @@ impl Topic {
                     is_last: old_is_last,
                 },
             ) => view == old_view && (*is_last || !old_is_last),
+            (
+                Self::Saving { file, .. },
+                Self::Saving {
+                    file: old_file,
+                    is_last: false,
+                },
+            ) => file == old_file,
             (Self::Disk(new), Self::Disk(old)) => new.file == old.file,
             (Self::Changes(new), Self::Changes(old)) => new.file == old.file,
-            (Self::Other, _) => false,
+            (Self::Saving { .. } | Self::Other, _) => false,
             (new, old) => new == old,
         }
     }
@@ -633,6 +645,10 @@ impl Event {
             ServerEvent::StagesUpdated(tree) => Topic::Stages {
                 file: tree.file,
                 container: container(&tree.container),
+            },
+            ServerEvent::SaveProgress(progress) => Topic::Saving {
+                file: progress.file,
+                is_last: progress.done,
             },
             ServerEvent::FilesUpdated(_) => Topic::Files,
             ServerEvent::SessionUpdated(_) => Topic::Session,

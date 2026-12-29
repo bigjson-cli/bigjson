@@ -5,8 +5,6 @@
 //! with what the tabs are told. The order of the locks: `steps`, then the hub, then `now`.
 //! A reader takes only `now`, so no step holds it up, however long it takes.
 
-#![allow(dead_code, reason = "package g fills it in")]
-
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
@@ -117,7 +115,6 @@ impl Drop for Preparing<'_> {
 }
 
 /// A save runs until this is dropped, in whatever way it ends.
-#[allow(dead_code, reason = "package g1 holds it")]
 pub(super) struct Saving<'a>(&'a File);
 
 impl Drop for Saving<'_> {
@@ -192,7 +189,6 @@ impl File {
     /// # Errors
     ///
     /// `saving`: another one runs.
-    #[allow(dead_code, reason = "package g1 calls it")]
     pub(super) fn begin_save(&self, stop: &Cancel) -> Result<(PendingNow, Saving<'_>), Failure> {
         let _steps = lock(&self.pending.steps);
         let mut now = lock(&self.pending.now);
@@ -205,7 +201,6 @@ impl File {
     }
 
     /// For the last moment of a save, which refuses all steps itself.
-    #[allow(dead_code, reason = "package g1 calls it")]
     pub(super) fn steps_of_save(&self) -> NoStep<'_> {
         NoStep(lock(&self.pending.steps))
     }
@@ -220,6 +215,7 @@ impl File {
     }
 
     /// The changes over a container of this file, and the `rev` that they belong to.
+    #[allow(dead_code, reason = "a seam: package p can call it")]
     pub(crate) fn laid(&self, track: &Arc<Track>) -> (Arc<dyn Laid>, u64) {
         let PendingNow { overlay, rev, .. } = self.pending_now();
         (overlay.over(&Self::place(track)), rev)
@@ -466,6 +462,7 @@ impl Files {
     }
 
     /// The files that have pending changes, by name, for a question to the user.
+    #[allow(dead_code, reason = "package q calls it")]
     pub(crate) fn unsaved_names(&self) -> Vec<String> {
         unsaved_in(&self.hub())
     }

@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
@@ -21,6 +21,7 @@ use bigjson_core::error::Error;
 use bigjson_core::source::SourceFile;
 use bigjson_text::{Text, sessions};
 
+use super::pending::STEP_PAUSE;
 use super::restore::{InSession, Seat, StandIn};
 use super::{File, Files, Hub, Track, lock};
 use crate::browse::{CopyFor, copy_into, shown_path};
@@ -73,9 +74,17 @@ impl Files {
         steps.unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Waits without a place in the line. A save holds a step while its file gets its name, and
+    /// on a disk that hangs that can take for ever: behind somebody who stands in line, every
+    /// close and every opening of a file would wait, too.
     fn alone(&self) -> RwLockWriteGuard<'_, ()> {
-        let steps = self.shared.steps.write();
-        steps.unwrap_or_else(PoisonError::into_inner)
+        loop {
+            match self.shared.steps.try_write() {
+                Ok(steps) => return steps,
+                Err(TryLockError::Poisoned(steps)) => return steps.into_inner(),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(STEP_PAUSE),
+            }
+        }
     }
 
     /// Why the user has to be asked before the open files are closed for another

@@ -179,7 +179,6 @@ impl Hub {
     /// # Errors
     ///
     /// `not_open`.
-    #[allow(dead_code, reason = "package g1 calls it")]
     pub fn replace_saved(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
         let old = self.files.iter_mut().find(|file| file.id == new.id);
         let old = old.ok_or_else(|| not_open(NotOpen::File))?;
@@ -199,6 +198,12 @@ impl Hub {
             tab.end_file(file.id, is_read_again);
         }
         self.end_views(file)
+    }
+
+    /// Ends the views of a file that stays as it is: for the pages, a save without a change
+    /// ends as every other one.
+    pub fn end_views_of(&mut self, file: &Arc<File>) -> Gone {
+        self.end_views(Arc::clone(file))
     }
 
     fn end_views(&mut self, file: Arc<File>) -> Gone {
@@ -289,6 +294,10 @@ impl Hub {
         Ended(views.map(|(_, view)| view).collect())
     }
 
+    pub fn tabs(&self) -> usize {
+        self.tabs.len()
+    }
+
     /// The load of all tabs together.
     pub fn load(&self) -> Load {
         let loads = self.tabs.iter().map(|tab| tab.load());
@@ -316,6 +325,11 @@ impl Hub {
 
     pub fn tell_all(&self, event: &Event) {
         self.listening().for_each(|tab| tab.tell(event));
+    }
+
+    /// An event that is another one for each tab, which `event` gets by its number.
+    pub fn tell_each(&self, event: impl Fn(u64) -> Event) {
+        self.listening().for_each(|tab| tab.tell(&event(tab.id)));
     }
 
     pub fn tell_all_but(&self, event: &Event, others: &[u64]) {
