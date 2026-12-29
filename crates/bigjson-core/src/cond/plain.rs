@@ -6,6 +6,8 @@
 //! file.
 
 use std::cell::Cell;
+use std::iter::Peekable;
+use std::str::Chars;
 
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -33,7 +35,11 @@ pub fn samples() -> impl Strategy<Value = Sample> {
         .prop_flat_map(|parts| (Just(parts), prop::bool::weighted(0.2)))
         .prop_filter_map(
             "too many pairs of values",
-            |((condition, value), broken)| sample(&condition, &value, broken),
+            |((mut condition, value), broken)| {
+                // `$index` and `$name` were made everywhere.
+                condition.settle(false);
+                sample(&condition, &value, broken)
+            },
         )
 }
 
@@ -102,8 +108,11 @@ fn place<'a>(value: &Json, record: &'a str, valid: bool, work: &'a Cell<usize>) 
         bytes: record.len(),
         valid,
         record,
+        whole: value.clone(),
         value: Found::Value(value.clone()),
         nested: false,
+        index: 0,
+        name: None,
         work,
     }
 }
@@ -186,7 +195,7 @@ const NUMBERS: [Number; 16] = [
 ];
 
 /// Texts, with the moment that they name.
-const TEXTS: [(&str, Option<i64>); 11] = [
+const TEXTS: [(&str, Option<i64>); 20] = [
     ("", None),
     ("a", None),
     ("ab", None),
@@ -198,6 +207,17 @@ const TEXTS: [(&str, Option<i64>); 11] = [
     ("2026-12-15", Some(1_797_292_800_000)),
     ("2026-12-15T07:00:00+07:00", Some(1_797_292_800_000)),
     ("2026-02-30", None),
+    // Numbers, and what is close to one.
+    ("12", None),
+    (" 7.50\n", None),
+    ("+3", None),
+    ("1e400", None),
+    ("9007199254740993", None),
+    // JSON.
+    (" [1, 2.50, \"a\"] ", None),
+    ("{\"a\":{\"b\":2},\"b\":[3],\"a\":1.0}", None),
+    ("[{\"a\":[1,2]},{\"a\":\"12\"}]", None),
+    ("{\"a\":1", None),
 ];
 
 /// Date literals, with their moments.
@@ -288,6 +308,7 @@ fn write_text(text: &str, out: &mut String) {
     for character in text.chars() {
         match character {
             '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             'é' => out.push_str("\\u00e9"),
             other => out.push(other),
@@ -323,9 +344,16 @@ enum Operand {
     Line,
     Bytes,
     Valid,
+    Index,
+    Name,
     Path(Vec<Step>),
+    /// `$record` and steps.
+    Record(Vec<Step>),
     Call(&'static str, Box<Operand>),
+    /// `json` of an operand, and steps behind it.
+    Json(Box<Operand>, Vec<Step>),
     Items(&'static str, Box<Operand>, Box<Condition>),
+    Sum(Box<Operand>, Box<Operand>),
     Calculate(Box<Operand>, char, Box<Operand>),
     /// The same value in parentheses.
     Group(Box<Operand>),
@@ -349,21 +377,20 @@ const KINDS: [&str; 9] = [
     "string", "number", "integer", "boolean", "null", "array", "object", "empty", "unique",
 ];
 
-fn paths() -> impl Strategy<Value = Operand> {
+fn steps() -> impl Strategy<Value = Vec<Step>> {
     let step = prop_oneof![
         5 => select(&NAMES[..]).prop_map(Step::Name),
         1 => (-2_i64..3).prop_map(Step::Position),
         2 => Just(Step::Each),
     ];
-    prop::collection::vec(step, 0..4).prop_map(|mut steps| {
-        // `.[0]` is no path.
-        let first = steps
-            .iter()
-            .position(|step| matches!(step, Step::Name(_)))
-            .unwrap_or(steps.len());
-        steps.drain(..first);
-        Operand::Path(steps)
-    })
+    prop::collection::vec(step, 0..4)
+}
+
+fn paths() -> impl Strategy<Value = Operand> {
+    prop_oneof![
+        5 => steps().prop_map(Operand::Path),
+        1 => steps().prop_map(Operand::Record),
+    ]
 }
 
 fn literals() -> impl Strategy<Value = Operand> {
@@ -405,13 +432,27 @@ fn operands(condition: BoxedStrategy<Condition>) -> impl Strategy<Value = Operan
         1 => fans(),
         4 => literals(),
         1 => prop_oneof![Just(Operand::Line), Just(Operand::Bytes), Just(Operand::Valid)],
+        1 => prop_oneof![Just(Operand::Index), Just(Operand::Name)],
     ];
     simple.prop_recursive(2, 6, 2, move |inner| {
         let boxed = inner.clone().prop_map(Box::new);
         prop_oneof![
-            2 => (select(&["len", "type", "lower", "upper"][..]), boxed.clone())
+            3 => (
+                select(&["len", "type", "lower", "upper", "number", "text", "json"][..]),
+                boxed.clone(),
+            )
                 .prop_map(|(name, value)| Operand::Call(name, value)),
-            1 => (select(&["exists", "missing"][..]), paths())
+            1 => (boxed.clone(), steps()).prop_map(|(text, steps)| Operand::Json(text, steps)),
+            1 => (boxed.clone(), boxed.clone())
+                .prop_map(|(array, value)| Operand::Sum(array, value)),
+            1 => (
+                select(&["exists", "missing"][..]),
+                prop_oneof![
+                    3 => paths(),
+                    1 => (boxed.clone(), steps())
+                        .prop_map(|(text, steps)| Operand::Json(text, steps)),
+                ],
+            )
                 .prop_map(|(name, path)| Operand::Call(name, Box::new(path))),
             3 => (select(&["any", "all", "count"][..]), boxed.clone(), condition.clone())
                 .prop_map(|(name, array, test)| Operand::Items(name, array, Box::new(test))),
@@ -460,6 +501,24 @@ fn conditions() -> impl Strategy<Value = Condition> {
 }
 
 impl Condition {
+    /// Puts something else in place of `$index` and `$name` where they cannot stand.
+    fn settle(&mut self, is_inside: bool) {
+        match self {
+            Self::And(parts) | Self::Or(parts) => {
+                parts.iter_mut().for_each(|part| part.settle(is_inside));
+            }
+            Self::Not(inner) => inner.settle(is_inside),
+            Self::Compare(_, left, right) | Self::Text(_, left, right) => {
+                left.settle(is_inside);
+                right.settle(is_inside);
+            }
+            Self::In(value, ..) | Self::Is(value, ..) | Self::Bare(value) => {
+                value.settle(is_inside);
+            }
+            Self::Search(_) => {}
+        }
+    }
+
     fn write(&self, out: &mut String) {
         let mut join = |parts: &[Self], between: &str| {
             for (at, part) in parts.iter().enumerate() {
@@ -578,8 +637,9 @@ impl Condition {
                         json.contains(text)
                     }
                     Found::Owned(item) => item.contains(text),
-                    // The only calculated items are numbers, and no text that is
-                    // searched for is a part of one.
+                    Found::Exact(_) | Found::Double(_) => {
+                        written(&place.value).is_some_and(|number| number.contains(text))
+                    }
                     _ => false,
                 }
             }
@@ -604,9 +664,14 @@ struct Place<'a> {
     bytes: usize,
     valid: bool,
     record: &'a str,
+    /// The record.
+    whole: Json,
     /// The record, or the item.
     value: Found,
     nested: bool,
+    /// Those of the item.
+    index: usize,
+    name: Option<&'static str>,
     /// How many pairs of values were gone through.
     work: &'a Cell<usize>,
 }
@@ -656,7 +721,50 @@ fn pairs(
     place.has_time_for(&left, &right) && left_values.any(|a| right.list.iter().any(|b| test(a, b)))
 }
 
+/// The steps of a path that has begun.
+fn write_steps(steps: &[Step], out: &mut String) {
+    for step in steps {
+        match step {
+            Step::Name(name) => {
+                out.push('.');
+                if name.contains(' ') {
+                    write_text(name, out);
+                } else {
+                    out.push_str(name);
+                }
+            }
+            Step::Position(at) => *out += &format!("[{at}]"),
+            Step::Each => out.push_str("[*]"),
+        }
+    }
+}
+
 impl Operand {
+    fn settle(&mut self, is_inside: bool) {
+        match self {
+            Self::Index if !is_inside => *self = Self::Line,
+            Self::Name if !is_inside => *self = Self::Bytes,
+            Self::Call(_, value)
+            | Self::Json(value, _)
+            | Self::Group(value)
+            | Self::Negative(value) => value.settle(is_inside),
+            Self::Items(_, array, condition) => {
+                array.settle(is_inside);
+                condition.settle(true);
+            }
+            Self::Sum(array, value) => {
+                array.settle(is_inside);
+                value.settle(true);
+            }
+            Self::Calculate(left, _, right) => {
+                left.settle(is_inside);
+                right.settle(is_inside);
+            }
+            Self::Test(test) => test.settle(is_inside),
+            _ => {}
+        }
+    }
+
     fn write(&self, out: &mut String) {
         match self {
             Self::Null => out.push_str("null"),
@@ -668,24 +776,30 @@ impl Operand {
             Self::Line => out.push_str("$line"),
             Self::Bytes => out.push_str("$bytes"),
             Self::Valid => out.push_str("$valid"),
+            Self::Index => out.push_str("$index"),
+            Self::Name => out.push_str("$name"),
             Self::Path(steps) => {
-                if steps.is_empty() {
+                if !matches!(steps.first(), Some(Step::Name(_))) {
                     out.push('.');
                 }
-                for step in steps {
-                    match step {
-                        Step::Name(name) => {
-                            out.push('.');
-                            if name.contains(' ') {
-                                write_text(name, out);
-                            } else {
-                                out.push_str(name);
-                            }
-                        }
-                        Step::Position(at) => *out += &format!("[{at}]"),
-                        Step::Each => out.push_str("[*]"),
-                    }
-                }
+                write_steps(steps, out);
+            }
+            Self::Record(steps) => {
+                out.push_str("$record");
+                write_steps(steps, out);
+            }
+            Self::Json(value, steps) => {
+                out.push_str("json(");
+                value.write(out);
+                out.push(')');
+                write_steps(steps, out);
+            }
+            Self::Sum(array, value) => {
+                out.push_str("sum(");
+                array.write(out);
+                out.push_str(", ");
+                value.write(out);
+                out.push(')');
             }
             Self::Call(name, value) => {
                 *out += &format!("{name}(");
@@ -739,8 +853,12 @@ impl Operand {
 
     fn has_path(&self) -> bool {
         match self {
-            Self::Path(_) => true,
-            Self::Call(_, value) | Self::Negative(value) | Self::Group(value) => value.has_path(),
+            Self::Path(_) | Self::Record(_) => true,
+            Self::Call(_, value)
+            | Self::Json(value, _)
+            | Self::Negative(value)
+            | Self::Group(value) => value.has_path(),
+            Self::Sum(array, value) => array.has_path() || value.has_path(),
             Self::Items(_, array, condition) => array.has_path() || condition.has_path(),
             Self::Calculate(left, _, right) => left.has_path() || right.has_path(),
             Self::Test(test) => test.has_path(),
@@ -760,7 +878,24 @@ impl Operand {
             Self::Bytes => Found::Exact(place.bytes as i128),
             Self::Valid => Found::Value(Json::Boolean(place.valid)),
             Self::Test(test) => Found::Value(Json::Boolean(test.passes(place))),
+            Self::Index => Found::Exact(place.index as i128),
+            Self::Name => {
+                let text = |name| Found::Value(Json::Text(name));
+                place.name.map_or(Found::Missing, text)
+            }
             Self::Path(steps) => return walk(&place.value, steps),
+            Self::Record(steps) => return walk(&Found::Value(place.whole.clone()), steps),
+            Self::Json(value, steps) => {
+                let values = value.values(place);
+                let mut fan = values.fan;
+                let mut list = Vec::new();
+                for value in &values.list {
+                    let inside = walk(&call("json", value), steps);
+                    fan |= inside.fan;
+                    list.extend(inside.list);
+                }
+                return Values { fan, list };
+            }
             Self::Group(value) => return value.values(place),
             Self::Call("exists", path) => {
                 let is_there = |value: &Found| !matches!(value, Found::Missing | Found::NoNumber);
@@ -779,29 +914,24 @@ impl Operand {
                     list: values.list.iter().map(|value| call(name, value)).collect(),
                 };
             }
+            Self::Sum(array, value) => {
+                let items = match items(&array.values(place), place) {
+                    Ok(items) => items,
+                    Err(instead) => return one(instead.unwrap_or(Found::Missing)),
+                };
+                let values = items.iter().flat_map(|item| value.values(item).list);
+                values.fold(Found::Exact(0), |sum, value| calculate(&sum, '+', &value))
+            }
             Self::Items(name, array, condition) => {
-                let array = array.values(place);
-                let items = if array.fan {
-                    array.list
-                } else {
-                    match &array.list[0] {
-                        Found::Value(Json::Array(items)) => {
-                            items.iter().cloned().map(Found::Value).collect()
-                        }
-                        Found::NoNumber => return one(Found::NoNumber),
-                        _ if *name == "count" => return one(Found::Missing),
-                        _ => return one(Found::Value(Json::Boolean(false))),
-                    }
+                let items = match items(&array.values(place), place) {
+                    Ok(items) => items,
+                    Err(Some(instead)) => return one(instead),
+                    Err(None) if *name == "count" => return one(Found::Missing),
+                    Err(None) => return one(Found::Value(Json::Boolean(false))),
                 };
                 let total = items.len();
-                let passed = items.into_iter().filter(|item| {
-                    let place = Place {
-                        value: item.clone(),
-                        nested: true,
-                        ..*place
-                    };
-                    condition.test(&place) == Some(true)
-                });
+                let passed = items.iter();
+                let passed = passed.filter(|item| condition.test(item) == Some(true));
                 let passed = passed.count();
                 match *name {
                     "count" => Found::Exact(passed as i128),
@@ -838,6 +968,44 @@ impl Operand {
             }
         })
     }
+}
+
+/// The places of the items that a call goes over. When there are none: "no number" as it
+/// is, or nothing.
+fn items<'a>(array: &Values, around: &Place<'a>) -> Result<Vec<Place<'a>>, Option<Found>> {
+    let nameless = |values: Vec<Found>| values.into_iter().map(|value| (None, value)).collect();
+    let items: Vec<(Option<&'static str>, Found)> = if array.fan {
+        nameless(array.list.clone())
+    } else {
+        match &array.list[0] {
+            Found::Value(Json::Array(items)) => {
+                nameless(items.iter().cloned().map(Found::Value).collect())
+            }
+            Found::Value(Json::Object(members)) => {
+                let mut items: Vec<(Option<&'static str>, Found)> = Vec::new();
+                for (name, value) in members {
+                    let value = Found::Value(value.clone());
+                    match items.iter_mut().find(|(other, _)| *other == Some(*name)) {
+                        Some(item) => item.1 = value,
+                        None => items.push((Some(*name), value)),
+                    }
+                }
+                items
+            }
+            Found::NoNumber => return Err(Some(Found::NoNumber)),
+            _ => return Err(None),
+        }
+    };
+    let items = items.into_iter().enumerate();
+    let items = items.map(|(index, (name, value))| Place {
+        whole: around.whole.clone(),
+        value,
+        nested: true,
+        index,
+        name,
+        ..*around
+    });
+    Ok(items.collect())
 }
 
 fn walk(value: &Found, steps: &[Step]) -> Values {
@@ -931,8 +1099,191 @@ fn call(name: &str, value: &Found) -> Found {
             };
             length.map_or(Found::Missing, |length| Found::Exact(length as i128))
         }
+        "number" => match value {
+            Found::Value(Json::Boolean(value)) => Found::Exact(i128::from(*value)),
+            other if number_of(other).is_some() => other.clone(),
+            other => {
+                let text = text_of(other).map(str::trim);
+                let number = text.filter(|text| is_numeric(text)).map(read_number);
+                match number {
+                    Some((Some(exact), _)) => Found::Exact(exact),
+                    Some((None, double)) if double.is_finite() => Found::Double(double),
+                    _ => Found::Missing,
+                }
+            }
+        },
+        "text" => written(value).map_or(Found::Missing, Found::Owned),
+        "json" => {
+            let json = text_of(value).and_then(read_json);
+            json.map_or(Found::Missing, Found::Value)
+        }
         "lower" => text_of(value).map_or(Found::Missing, |text| Found::Owned(text.to_lowercase())),
         _ => text_of(value).map_or(Found::Missing, |text| Found::Owned(text.to_uppercase())),
+    }
+}
+
+/// A value as `text` gives it.
+fn written(value: &Found) -> Option<String> {
+    match value {
+        Found::Value(Json::Text(text)) => Some((*text).to_owned()),
+        Found::Value(value) => {
+            let mut json = String::new();
+            value.write(&mut json, false);
+            Some(json)
+        }
+        Found::Owned(text) => Some(text.clone()),
+        Found::Exact(number) => Some(number.to_string()),
+        // As JavaScript writes it.
+        Found::Double(number) if !(1e-6..1e21).contains(&number.abs()) => {
+            let text = format!("{number:e}");
+            Some(if text.contains("e-") {
+                text
+            } else {
+                text.replace('e', "e+")
+            })
+        }
+        Found::Double(number) => Some(number.to_string()),
+        Found::Missing | Found::NoNumber | Found::Moment(_) => None,
+    }
+}
+
+/// `[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?`
+fn is_numeric(text: &str) -> bool {
+    let unsigned = |text: &str| text.strip_prefix(['+', '-']).unwrap_or(text).to_owned();
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (unsigned(mantissa), unsigned(exponent)),
+        None => (unsigned(text), "0".to_owned()),
+    };
+    let digits = mantissa.replacen('.', "", 1);
+    let are_digits = |text: &str| !text.is_empty() && text.bytes().all(|it| it.is_ascii_digit());
+    are_digits(&digits) && are_digits(&exponent)
+}
+
+/// The value of a numeric text, as [`number_of`] gives it.
+fn read_number(text: &str) -> (Option<i128>, f64) {
+    let double = text.parse().expect("it is a number");
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let mut power: i64 = exponent.parse().expect("it is a number");
+    let (before, after) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    power -= after.len() as i64;
+    let Ok(mut digits) = format!("{before}{after}").parse::<i128>() else {
+        return (None, double);
+    };
+    while power < 0 && digits % 10 == 0 {
+        digits /= 10;
+        power = if digits == 0 { 0 } else { power + 1 };
+    }
+    let range = -(1_i128 << 63)..(1_i128 << 64);
+    let factor = u32::try_from(power).ok().filter(|power| *power < 30);
+    let exact = factor.and_then(|power| digits.checked_mul(10_i128.pow(power)));
+    (exact.filter(|exact| range.contains(exact)), double)
+}
+
+fn read_json(text: &str) -> Option<Json> {
+    let mut signs = text.chars().peekable();
+    let value = read_value(&mut signs)?;
+    skip_spaces(&mut signs);
+    signs.next().is_none().then_some(value)
+}
+
+/// The tests are short, so what they read stays in memory.
+fn keep(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+fn skip_spaces(signs: &mut Peekable<Chars<'_>>) {
+    while signs.next_if(|sign| " \t\n\r".contains(*sign)).is_some() {}
+}
+
+fn read_value(signs: &mut Peekable<Chars<'_>>) -> Option<Json> {
+    skip_spaces(signs);
+    match signs.peek()? {
+        '"' => read_string(signs).map(Json::Text),
+        '[' => {
+            let items = read_parts(signs, ']', read_value)?;
+            Some(Json::Array(items))
+        }
+        '{' => {
+            let members = read_parts(signs, '}', |signs| {
+                skip_spaces(signs);
+                let name = read_string(signs)?;
+                skip_spaces(signs);
+                signs.next_if_eq(&':')?;
+                Some((name, read_value(signs)?))
+            })?;
+            Some(Json::Object(members))
+        }
+        _ => {
+            let mut word = String::new();
+            while let Some(sign) =
+                signs.next_if(|sign| sign.is_ascii_alphanumeric() || "+-.".contains(*sign))
+            {
+                word.push(sign);
+            }
+            match word.as_str() {
+                "null" => Some(Json::Null),
+                "true" => Some(Json::Boolean(true)),
+                "false" => Some(Json::Boolean(false)),
+                // Nothing that is made here is written with a zero in front.
+                word if is_numeric(word)
+                    && word.starts_with(|sign: char| sign.is_ascii_digit() || sign == '-')
+                    && word.ends_with(|sign: char| sign.is_ascii_digit()) =>
+                {
+                    let (exact, double) = read_number(word);
+                    Some(Json::Number(Number {
+                        text: keep(word.to_owned()),
+                        exact,
+                        whole: exact.is_some() || double.fract() == 0.0 || double.is_infinite(),
+                    }))
+                }
+                _ => None,
+            }
+        }
+    }
+}
+
+/// What stands between two brackets, with commas between the parts.
+fn read_parts<T>(
+    signs: &mut Peekable<Chars<'_>>,
+    end: char,
+    part: impl Fn(&mut Peekable<Chars<'_>>) -> Option<T>,
+) -> Option<Vec<T>> {
+    signs.next();
+    skip_spaces(signs);
+    let mut parts = Vec::new();
+    if signs.next_if_eq(&end).is_some() {
+        return Some(parts);
+    }
+    loop {
+        parts.push(part(signs)?);
+        skip_spaces(signs);
+        match signs.next()? {
+            ',' => {}
+            sign if sign == end => return Some(parts),
+            _ => return None,
+        }
+    }
+}
+
+/// With the escapes that [`write_text`] writes.
+fn read_string(signs: &mut Peekable<Chars<'_>>) -> Option<&'static str> {
+    signs.next_if_eq(&'"')?;
+    let mut text = String::new();
+    loop {
+        match signs.next()? {
+            '"' => return Some(keep(text)),
+            '\\' => match signs.next()? {
+                'n' => text.push('\n'),
+                'u' => {
+                    let code: String = signs.by_ref().take(4).collect();
+                    text.push(char::from_u32(u32::from_str_radix(&code, 16).ok()?)?);
+                }
+                sign @ ('"' | '\\') => text.push(sign),
+                _ => return None,
+            },
+            '\n' => return None,
+            sign => text.push(sign),
+        }
     }
 }
 

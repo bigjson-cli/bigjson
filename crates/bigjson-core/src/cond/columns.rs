@@ -18,8 +18,9 @@ mod tests;
 
 use bigjson_text::filters;
 
+use super::lexer::{Lexical, tokens};
 use super::outside::Core;
-use super::tree::Tree;
+use super::tree::{Origin, Tree};
 use super::{Condition, ConditionError, TextSpan, parse};
 use crate::cancel::Cancel;
 use crate::column::{Column, Records, Summary};
@@ -114,10 +115,15 @@ impl Condition {
 /// # Errors
 ///
 /// As the Conditions reference, section 12.2, says for a lone path: "Expected a field
-/// path such as user.email", for the whole text.
+/// path such as user.email", for the whole text. That is also so for `$record.user`: it is
+/// a path of a condition, and no field list writes it.
 pub fn field_path(text: &str) -> Result<FieldPath, ConditionError> {
+    let is_dollar = |text| {
+        let first = tokens(text).into_iter().next();
+        first.is_some_and(|first| matches!(first.kind, Lexical::Meta(_)))
+    };
     match parse::<Core>(text) {
-        Ok(Tree::Path(steps)) => Ok(FieldPath(steps)),
+        Ok(Tree::Path(Origin::Item, steps)) if !is_dollar(text) => Ok(FieldPath(steps)),
         _ => Err(ConditionError::Syntax {
             message: filters::EXPECTED_FIELD_PATH.clone(),
             span: TextSpan {

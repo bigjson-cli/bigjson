@@ -269,7 +269,7 @@ fn place(before: &[Lexeme]) -> Place {
             Place::Operand
         }
         Lexical::Punctuation(')') => match closed_call(before) {
-            Some("len" | "type" | "lower" | "upper" | "count") => Place::Operator(Subject::Other),
+            Some(name) if gives_a_value(name) => Place::Operator(Subject::Other),
             _ => Place::Connector,
         },
         _ => match subject_at_end(before) {
@@ -279,6 +279,18 @@ fn place(before: &[Lexeme]) -> Place {
             subject => Place::Operator(subject),
         },
     }
+}
+
+/// Whether an operator can follow the call of a function. The others give true or false.
+fn gives_a_value(name: &str) -> bool {
+    let is_test = |function: &Function| {
+        matches!(
+            function,
+            Function::Exists | Function::Missing | Function::Any | Function::All
+        )
+    };
+    let mut functions = Function::ALL.into_iter();
+    functions.any(|function| function.name() == name && !is_test(&function))
 }
 
 /// The `[` of a list after `in` that is still open.
@@ -433,7 +445,7 @@ fn scope(tokens: &[Lexeme]) -> Option<Vec<FieldStep>> {
             Lexical::Punctuation('(') => {
                 let name = at.checked_sub(1).and_then(|name| function_at(tokens, name));
                 open.push(Open {
-                    tests_items: matches!(name, Some("any" | "all" | "count")),
+                    tests_items: matches!(name, Some("any" | "all" | "count" | "sum")),
                     around: (scope.len(), is_known),
                     start: Some(at + 1),
                 });
@@ -855,6 +867,10 @@ fn function_detail(function: Function) -> &'static str {
         Function::Any => filters::SOME_ELEMENT.as_str(),
         Function::All => filters::EVERY_ELEMENT.as_str(),
         Function::Count => filters::HOW_MANY_ELEMENTS.as_str(),
+        Function::Sum => filters::ADDS_UP.as_str(),
+        Function::Number => filters::TEXT_AS_NUMBER.as_str(),
+        Function::Text => filters::VALUE_AS_TEXT.as_str(),
+        Function::Json => filters::JSON_IN_TEXT.as_str(),
     }
 }
 
@@ -1006,7 +1022,7 @@ mod tests {
         let kinds: Vec<_> = Kind::ALL.iter().map(|kind| kind.name()).collect();
         let operand = labels("");
         assert_eq!(operand[0], "level");
-        assert_eq!(operand.len(), 14 + 9 + 4, "fields, functions, meta fields");
+        assert_eq!(operand.len(), 14 + 13 + 4, "fields, functions, meta fields");
         assert_eq!(operand.last().map(String::as_str), Some("$raw"));
 
         for (text, offers) in [
@@ -1131,7 +1147,7 @@ mod tests {
             labels("any(items[*], p"),
             ["price", "parts", "parts[].size"]
         );
-        assert_eq!(labels("any(items, any(parts, s"), ["size"]);
+        assert_eq!(labels("any(items, any(parts, s")[0], "size");
         assert_eq!(inserts("any(items, i")[0], ".in ");
         assert_eq!(labels("any(tags, . == "), ["\"beta\""]);
         assert_eq!(labels("any(items, price in [1, 2] and pr"), ["price"]);

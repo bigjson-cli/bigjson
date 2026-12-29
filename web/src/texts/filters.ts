@@ -3,6 +3,9 @@
 
 import { made, type Text } from '../text.ts';
 
+/** part: a value of each item, added */
+export const addsUp: Text = /* @__PURE__ */ made(`a value of each item, added`);
+
 /** error: Back-references such as \1 are not supported */
 export const backReferences: Text = /* @__PURE__ */ made(`Back-references such as \\1 are not supported`);
 
@@ -72,6 +75,9 @@ export const howManyElements: Text = /* @__PURE__ */ made(`how many elements pas
 /** error: Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract */
 export const hyphenInName = (run: string): Text => made(`Write ."${run}" for a field with a hyphen in its name, or put spaces around "-" to subtract`);
 
+/** part: the JSON inside a text */
+export const jsonInText: Text = /* @__PURE__ */ made(`the JSON inside a text`);
+
 /** part: JSON type name */
 export const jsonTypeName: Text = /* @__PURE__ */ made(`JSON type name`);
 
@@ -129,6 +135,9 @@ export const notADateOrNumber = (run: string): Text => made(`"${run}" is neither
 /** error: "{source}" is not a real date */
 export const notARealDate = (source: string): Text => made(`"${source}" is not a real date`);
 
+/** error: "{name}" stands only inside {functions} and {last} */
+export const onlyInItems = (functions: string, last: string, name: string): Text => made(`"${name}" stands only inside ${functions} and ${last}`);
+
 /** part: at least */
 export const opAtLeast: Text = /* @__PURE__ */ made(`at least`);
 
@@ -171,11 +180,17 @@ export const patternNotValid: Text = /* @__PURE__ */ made(`This regular expressi
 /** error: This regular expression is too large */
 export const patternTooLarge: Text = /* @__PURE__ */ made(`This regular expression is too large`);
 
+/** part: position, from 0 */
+export const positionFrom0: Text = /* @__PURE__ */ made(`position, from 0`);
+
 /** part: readable records */
 export const readableRecords: Text = /* @__PURE__ */ made(`readable records`);
 
 /** part: some element passes */
 export const someElement: Text = /* @__PURE__ */ made(`some element passes`);
+
+/** part: a text as a number */
+export const textAsNumber: Text = /* @__PURE__ */ made(`a text as a number`);
 
 /** error: This filter is too long */
 export const tooLong: Text = /* @__PURE__ */ made(`This filter is too long`);
@@ -239,3 +254,9 @@ export const unmatchedParenthesis: Text = /* @__PURE__ */ made(`This ")" has no 
 
 /** part: text in upper case */
 export const upperCase: Text = /* @__PURE__ */ made(`text in upper case`);
+
+/** part: a value as text */
+export const valueAsText: Text = /* @__PURE__ */ made(`a value as text`);
+
+/** part: the whole record */
+export const wholeRecord: Text = /* @__PURE__ */ made(`the whole record`);
