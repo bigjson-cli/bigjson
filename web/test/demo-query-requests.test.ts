@@ -8,8 +8,9 @@ import { QueryError } from '../src/demo/queries/lexer.ts';
 import { isAll, parse } from '../src/demo/queries/parser.ts';
 import { type ExportSettings, write } from '../src/demo/queries/run.ts';
 import { columnsOf } from '../src/demo/queries/table.ts';
-import { complete, tokenize } from '../src/demo/query.ts';
+import { complete, cut, EACH, type Inside, readCondition, type Step, tokenize } from '../src/demo/query.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
+import { pathText } from '../src/paths.ts';
 import type { Completion, ContainerPath, Field, ValueType, ViewKind } from '../src/protocol/index.ts';
 import * as exportDialog from '../src/texts/export_dialog.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
@@ -961,6 +962,19 @@ describe('the offers of a filter, as in the program', () => {
     expect(inserted(text)).toEqual(expected);
   });
 
+  it('the items of the item begin with a dot, and no position is offered', () => {
+    const lists = [field('[].id', ['integer']), field('[]."a b"', ['integer'])];
+    const labels = (text: string) =>
+      complete(text, text.length, { fields: lists, whole: true, kind: 'list' })
+        .filter(({ kind }) => kind === 'field')
+        .map(({ label }) => label);
+    expect(labels('')).toEqual(['.[].id', '.[]."a b"']);
+    expect(labels('i')).toEqual(['.[].id']);
+    for (const text of ['json(level)[', 'json(level).a[', 'level[', '$record[', '.[']) {
+      expect(found(text), text).toEqual([]);
+    }
+  });
+
   it('the operators of a finished path', () => {
     const number = ['==', '!=', '>', '>=', '<', '<=', 'in', 'is', '== null'];
     for (const text of ['.and', 'user.id', 'items[0].parts[-1].size', 'any(items, any(parts, size']) {
@@ -1095,6 +1109,142 @@ describe('the offers inside of a condition', () => {
       '$record.level == "info"',
     ]);
     expect(putIn('$.map(r => ({a: r.level})).filter(a == ', 'value', 1)).toEqual(['a == "info"']);
+  });
+
+  // As `every_offer_is_read_as_what_it_says` of the program: whatever is offered can be put in,
+  // and a field and a name are what their details say.
+  it('every offer is read as what it says', () => {
+    const WORDS =
+      'x price and OR not in is contains matches true null len any json string date record index é'.split(
+        ' ',
+      );
+    const KEYS = [...WORDS, 'a b', '$record', 'q"\\'];
+    const said = (root: string, steps: readonly Step[]) =>
+      JSON.stringify([root, ...steps.map((step) => (step === EACH ? { each: true } : step))]);
+    const pathOf = (steps: readonly Step[]) =>
+      pathText(steps.map((step) => (step === EACH ? 0 : step))).replaceAll('[0]', '[]');
+    /** Fields behind some beginnings. The detail of each is its path. */
+    const known = (root: string, ...starts: Step[][]) =>
+      starts.flatMap((start) =>
+        KEYS.map((key) => {
+          const steps = [...start, key];
+          return { ...field(pathOf(steps), ['string', 'integer']), detail: said(root, steps) };
+        }),
+      );
+    const value = known('item', [], ['x'], ['l', EACH]);
+    const list = known('item', [EACH], [EACH, 'x']);
+    const record = known('record', [], [EACH], ['l', EACH]);
+    const names = WORDS.map((name, at) => {
+      const detail = said(`name ${at}`, []) as Inside['names'][number]['detail'];
+      return { name, detail, fields: known(`name ${at}`, []) };
+    });
+    const read = (text: string, place: Inside['place']) =>
+      readCondition(`${text})`, cut(`${text})`, 0), { names: place === 'method' ? WORDS : [], place }).tree;
+    const AROUND: [string, string][] = [
+      ...([
+        ['', ''],
+        ['not ', ''],
+        ['1 + ', ''],
+        ['exists(', ')'],
+        ['any(.l, ', ')'],
+      ] as [string, string][]),
+      ...([
+        ['any(x, ', ')'],
+        ['sum($record.l, ', ') > 1'],
+        ['any(.l[*], any(.x, ', '))'],
+      ] as [string, string][]),
+      ...([
+        ['json(.x).a == 1 and ', ''],
+        ['any(.l, $index + ', ')'],
+      ] as [string, string][]),
+    ];
+    const TYPED = [
+      ...['', '.', 'x', '.x', 'p', '.pr', 'a', '.a', '$', '$record.', '$record.x', '$record."a', 'x.', 'x.p'],
+      ...['price.i', 'x == 1 and .', '[', '.[', 'x[', 'json(.x)[', 'json(.x).a[', 'json(.x).', 'json(.x) '],
+      ...['x ', '.x ', '$record.x ', '. ', 'x == $record.p', 'x == x.p', 'x is '],
+    ];
+    const RIGHT: Record<string, string> = { in: '[1]', is: 'string', matches: '/a/', '== null': '' };
+    const endOf = ({ kind, label, insert }: Completion) => {
+      if (kind === 'record') return insert.endsWith('.') ? 'a' : '';
+      if (kind === 'function') return label.includes(', ') ? '.a, .a)' : '.a)';
+      return kind === 'operator' ? (RIGHT[label] ?? '1') : '';
+    };
+    const faults: string[] = [];
+    let seen = 0;
+    for (const [place, fields] of [
+      ...([
+        ['step', value],
+        ['method', value],
+        ['method', list],
+      ] as [Inside['place'], Field[]][]),
+    ]) {
+      const inside: Inside = {
+        ...{ from: 0, place, isRecord: false, record },
+        names: place === 'method' ? names : [],
+      };
+      for (const [before, after] of AROUND) {
+        for (const typed of TYPED) {
+          const text = before + typed;
+          for (const offer of complete(text, text.length, { fields, whole: true, kind: 'object' }, inside)) {
+            // Only a path stands in `exists`.
+            if (before === 'exists(' && (offer.kind !== 'field' || typed.includes(' '))) continue;
+            const whole = taken(text, offer) + endOf(offer) + after;
+            seen += 1;
+            try {
+              read(whole, place);
+            } catch (error) {
+              faults.push(`${text}| offers ${offer.label}: ${whole}: ${(error as Error).message}`);
+              continue;
+            }
+            if (offer.kind !== 'field') continue;
+            // Behind the comma of a call, so that `$record` is another path.
+            const tree = read(`any(.l, ${offer.insert})`, place);
+            const asked = tree.type === 'truthy' ? tree.item : tree;
+            const second = asked.type === 'call' ? asked.args[1] : undefined;
+            const path = second?.type === 'truthy' ? second.item : second;
+            if (path?.type !== 'path') throw new Error(`${text}| offers ${offer.label}, which is no path`);
+            const { base = 'item', steps } = path;
+            const root =
+              typeof base === 'string' ? base : `name ${'name' in base && WORDS.indexOf(base.name)}`;
+            const [saidRoot, ...saidSteps] = JSON.parse(offer.detail);
+            // In a call the path in the detail has that of the items before it.
+            const end = JSON.parse(said(root, steps)).slice(1);
+            const isSame =
+              JSON.stringify(saidSteps.slice(saidSteps.length - end.length)) === JSON.stringify(end);
+            const isThere = root === 'item' ? !saidRoot.startsWith('name') : saidRoot === root;
+            if (!isSame || !isThere) faults.push(`${text}| offers ${offer.label}: ${offer.detail}`);
+          }
+        }
+      }
+    }
+    expect(faults.slice(0, 20)).toEqual([]);
+    expect(seen).toBeGreaterThan(5000);
+  });
+
+  it('a name and a field of the same name, and a name that is a word of the language', () => {
+    const profile = profileOf(...['l[].price', 'a'].map((path) => field(path, ['string'])));
+    const fieldsAt = (text: string) =>
+      offersOf(text, profile)
+        .filter(({ kind }) => kind === 'field')
+        .map(({ insert }) => insert);
+    const inner = '$.map(price => price.l.filter(';
+    expect(fieldsAt(`${inner}pr`)).toEqual(['price ', '.price ']);
+    expect(fieldsAt(`${inner}.pr`)).toEqual(['.price ']);
+    expect(fieldsAt(`${inner}price`)).toEqual([]);
+    expect(fieldsAt('$.map(r => r.l.filter(pr')).toEqual(['price ']);
+    // Without its dot `and` is no name there.
+    expect(fieldsAt('$.map(and => and.l.filter(')).toEqual(['price ']);
+  });
+
+  it('the fields behind a name stand in the order of the profile', () => {
+    const profile = profileOf(...['b', '[].id', 'a'].map((path) => field(path, ['string'])));
+    const found = (text: string) => offersOf(text, profile).map(({ label }) => label);
+    expect(found('$.map(r => r.l.some(r.')).toEqual(['r.b', 'r[].id', 'r.a']);
+    // Of a value inside of it the members come first, as in the program.
+    const inner = profileOf(...['v[]', 'v.a'].map((path) => field(path, ['string'])));
+    const text = '$.map(r => ({x: r.v})).filter(x';
+    expect(offersOf(`${text}.`, inner).map(({ label }) => label)).toEqual(['x.a']);
+    expect(offersOf(text, inner).map(({ label }) => label)).toEqual(['x.a', 'x[]']);
   });
 
   it('fields behind a name whose path begins with a dot or a bracket', () => {

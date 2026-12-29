@@ -113,15 +113,11 @@ records.searching_checked
 records.unnumbered
 session_dialogs.copies_maybe_of_pipe
 session_dialogs.copies_of_pipe
-session_dialogs.export_stops
 session_dialogs.indexes_again
-session_dialogs.input_deleted
-session_dialogs.input_open
 session_dialogs.leave_first
 session_dialogs.left
 session_dialogs.now
 session_dialogs.pipe_question
-session_dialogs.reading_ends
 session_dialogs.remembers
 sessions.and_unsaved
 sessions.data_still_coming

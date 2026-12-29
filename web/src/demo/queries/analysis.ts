@@ -740,23 +740,27 @@ function completeInside(
   kind: ViewKind,
   profile: Profile | null,
 ): Completion[] {
-  const reader = new Reader(profile && recordOf(profile));
+  const record = profile && recordOf(profile);
+  const reader = new Reader(record);
   for (const piece of before) {
     if (piece.kind !== 'comment') reader.read(piece);
     if (reader.isLost) return [];
   }
+  // The fields of the record itself stand in the order of the profile.
+  const ofRecord = profile?.fields ?? [];
   const { callee } = reader.frame;
   const isStep = callee?.type === 'step';
   const value = isStep ? reader.record : (callee?.receiver?.item ?? null);
   const names = new Map<string, Inside['names'][number]>();
   for (const { text: name, detail, known: of } of reader.innermostFirst()) {
-    if (!names.has(name)) names.set(name, { name, detail, fields: fieldsOf(of), ...wholeOf(of) });
+    if (!names.has(name))
+      names.set(name, { name, detail, fields: of === record ? ofRecord : fieldsOf(of), ...wholeOf(of) });
   }
   const inside: Inside = {
     ...{ from, place: isStep ? 'step' : 'method', isRecord: isStep && reader.isOfFile },
-    ...{ names: [...names.values()], record: profile?.fields ?? [], ...wholeOf(value) },
+    ...{ names: [...names.values()], record: ofRecord, ...wholeOf(value) },
   };
-  const fields = inside.isRecord ? inside.record : fieldsOf(value, names);
+  const fields = inside.isRecord ? inside.record : fieldsOf(value);
   return completeCondition(text, text.length, { fields, kind, whole: profile?.whole ?? false }, inside).slice(
     0,
     OFFERS,
@@ -778,20 +782,19 @@ function fieldOf(path: string, of: Known | null): KnownField {
   };
 }
 
-/** The fields below a value, as in a profile. `names`: a field that has one of them begins with a dot. */
-function fieldsOf(of: Known | null, names: ReadonlyMap<string, unknown> = new Map()): KnownField[] {
+/** The fields below a value, as in a profile. */
+function fieldsOf(of: Known | null): KnownField[] {
   const fields: KnownField[] = [];
   const follow = (known: Known | null, path: string) => {
+    for (const [name, inner] of known?.members ?? []) {
+      const step = pathText([name]);
+      const way = path !== '' && !step.startsWith('.') ? `${path}.${step}` : path + step;
+      fields.push(fieldOf(way, inner));
+      follow(inner, way);
+    }
     if (known?.item) {
       if (known.item.field) fields.push(fieldOf(`${path}[]`, known.item));
       follow(known.item, `${path}[]`);
-    }
-    for (const [name, inner] of known?.members ?? []) {
-      const step = pathText([name]);
-      const isHidden = path === '' && names.has(name);
-      const way = isHidden || (path !== '' && !step.startsWith('.')) ? `${path}.${step}` : path + step;
-      fields.push(fieldOf(way, inner));
-      follow(inner, way);
     }
   };
   follow(of, '');

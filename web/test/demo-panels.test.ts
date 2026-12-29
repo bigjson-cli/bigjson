@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { connect } from './connect.ts';
+import { fileOf } from './view.ts';
 
 const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 const HASH = 'a'.repeat(64);
@@ -62,6 +63,22 @@ it('a dropped sample is found', async () => {
   expect(await ask('fs.locate', { ...fields, size: 1 })).toMatchObject({ matches: [] });
   const recent = await ask('fs.recent', {});
   expect(recent.files.map(({ path }) => path)).toContain(info.path);
+});
+
+it('a value of the items of a list has a share of the lists', async () => {
+  const lines = ['{"t":["a","a","b"],"n":"x"}', '{"t":["a"]}', '{"t":[]}', '{}'];
+  const { ask } = connect(new DemoServer({ samples: [fileOf(lines)] }));
+  const { fields } = await ask('profile.get', { file: 1, container: [] });
+  const found = (path: string) => fields.find((field) => field.path === path);
+  // As in the program: it can be above 1.
+  expect(found('t[]')).toMatchObject({
+    ...{ presence: 1, inArray: true },
+    top: [
+      { value: '"a"', share: 1 },
+      { value: '"b"', share: 1 / 3 },
+    ],
+  });
+  expect(found('n')).toMatchObject({ presence: 0.25, top: [{ value: '"x"', share: 0.25 }] });
 });
 
 it('the profile of a list', async () => {
