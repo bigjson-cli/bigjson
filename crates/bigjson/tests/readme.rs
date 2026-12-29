@@ -108,7 +108,7 @@ fn section(heading: &str) -> &'static str {
     let level = heading.find(' ').unwrap();
     let is_end = |line: &str| {
         line.find(' ')
-            .is_some_and(|n| n <= level && line[..n].bytes().all(|b| b == b'#'))
+            .is_some_and(|n| n > 0 && n <= level && line[..n].bytes().all(|b| b == b'#'))
     };
     let mut end = 0;
     let mut fenced = false;
@@ -151,6 +151,8 @@ fn each_filter_keeps_some_records_and_not_all() {
     let language = section("### The filter language");
     let table: Vec<String> = language
         .lines()
+        // What stands behind the table is about what is wrong.
+        .take_while(|line| !line.starts_with("**"))
         .filter(|line| line.starts_with("| `"))
         .flat_map(|line| codes(line.split(" | ").next().unwrap()))
         .map(|code| code.replace("\\|", "|"))
@@ -214,7 +216,7 @@ fn each_query_gives_an_output() {
 #[test]
 fn a_habit_from_javascript_answers_wrongly_and_what_is_written_for_it_does_not() {
     let folder = tempfile::tempdir().unwrap();
-    let rows: Vec<_> = section("## Export with a query")
+    let rows: Vec<_> = section("### The filter language")
         .lines()
         .skip_while(|line| *line != "| Not | But |")
         .skip(2)
@@ -226,14 +228,45 @@ fn a_habit_from_javascript_answers_wrongly_and_what_is_written_for_it_does_not()
         .collect();
     assert_eq!(rows.len(), 3, "{rows:?}");
     for (not, but) in rows {
-        let (wrong, all) = kept(folder.path(), "--query", &format!("$.filter({not})"));
-        assert!(
-            wrong == 0 || wrong == all - 1,
-            "{not}: keeps {wrong} of {all}"
-        );
-        let (some, all) = kept(folder.path(), "--query", &format!("$.filter({but})"));
-        assert!(some > 0 && some < all - 1, "{but}: keeps {some} of {all}");
+        // In the bar and in a step, which say the same.
+        for (option, before, after) in [("--filter", "", ""), ("--query", "$.filter(", ")")] {
+            let (wrong, all) = kept(folder.path(), option, &format!("{before}{not}{after}"));
+            // A broken record never enters a query, and no filter here keeps it.
+            assert!(
+                wrong == 0 || wrong == all - 1,
+                "{not}: keeps {wrong} of {all}"
+            );
+            let (some, all) = kept(folder.path(), option, &format!("{before}{but}{after}"));
+            assert!(some > 0 && some < all - 1, "{but}: keeps {some} of {all}");
+        }
     }
+}
+
+/// What the README and the help say of a filter in a method, where a name of the function
+/// around it is known.
+#[test]
+fn a_filter_in_a_method_is_as_the_readme_and_the_help_say() {
+    let folder = tempfile::tempdir().unwrap();
+    let record = concat!(
+        r#"{"level":"error","l":[null,false,0,""],"#,
+        r#""items":[{"level":"error","a":1,"tags":[1,2]},{"level":"info"}]}"#,
+    );
+    let output = |query: &str| {
+        let args = ["-", "--as", "jsonl", "--query", query].map(str::to_owned);
+        let ran = export(folder.path(), &args, record);
+        assert_eq!(ran.code, Some(0), "{query}: {}", ran.said);
+        ran.out.trim_end().to_owned()
+    };
+    let items = |filter: &str| output(&format!("$.map(r => r.items.filter({filter}).length)"));
+    // The `r` is the record, whose level is that of an error, and not the item.
+    assert_eq!(items(r#"r.level == "error""#), "2");
+    assert_eq!(items(r#"level == "error""#), "1");
+    assert_eq!(output("$.map(x => x.l.filter(Boolean))"), "[]");
+    assert_eq!(output("$.map(x => x.l.filter(.))"), r#"[0,""]"#);
+    assert_eq!(items("a != undefined"), "2");
+    assert_eq!(items("exists(a)"), "1");
+    assert_eq!(items("tags.length > 1"), "0");
+    assert_eq!(items("len(tags) > 1"), "1");
 }
 
 /// The words of a command line, as a shell cuts it where no word has a `\`.

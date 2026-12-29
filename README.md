@@ -109,10 +109,20 @@ describes the whole language.
 **Two that surprise.**
 
 - `.filter(Boolean)` looks for a field with the name `Boolean` and so keeps nothing;
-  write `.filter(.)` to keep the values that are there.
-- `.filter(r.level == "error")` looks for a field with the name `r` and so keeps
-  nothing; write `.filter(level == "error")`. A name of a query such as `r` is known
-  in a filter only where a function around it has that name.
+  write `.filter(.)` to keep what is there and not `null` or `false`.
+- As a step, `.filter(r.level == "error")` looks for a field with the name `r` and so
+  keeps nothing; write `.filter(level == "error")`. In a method the name of a function
+  around it is known: in `r.items.filter(r.level == "error")` the `r` is the record,
+  not the item.
+
+**Three habits from JavaScript** mean something else, without any message, in the filter
+bar and in a `filter` step:
+
+| Not | But |
+|---|---|
+| `r.status == 200` | `status == 200`: fields stand alone |
+| `trace_id != undefined` | `exists(trace_id)` |
+| `tags.length > 1` | `len(tags) > 1` |
 
 **What a filter cannot say:** cut or join texts (`slice`, `split`, `replaceAll`,
 `trim`, one text made of two fields), round a number, look up a key whose name stands
@@ -150,13 +160,7 @@ $.filter(level == "error" and latency_ms > 500)
  }))
 ```
 
-Inside of `filter(…)` three habits from JavaScript mean something else, without any message:
-
-| Not | But |
-|---|---|
-| `r.status == 200` | `status == 200`: fields stand alone |
-| `trace_id != undefined` | `exists(trace_id)` |
-| `tags.length > 1` | `len(tags) > 1` |
+Three habits from JavaScript mean something else in a filter: see [the filter language](#the-filter-language).
 
 In the page the dialog of `Export…` has a field for it, which completes the names of your
 fields and shows the first outputs while you type. `Start from the fields` writes a first

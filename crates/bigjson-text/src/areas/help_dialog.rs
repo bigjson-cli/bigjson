@@ -122,11 +122,11 @@ pub static PAGE_UP_DOWN: Text = Text::fixed("Page up, down");
 /// help: Previous, next line
 pub static PREVIOUS_NEXT_LINE: Text = Text::fixed("Previous, next line");
 
-/// help: Write .filter(.), not ".filter(Boolean)", to keep the values that are there
-pub static QUERY_FILTER_ALONE: Text = Text::fixed("Write .filter(.), not \".filter(Boolean)\", to keep the values that are there");
+/// help: Write .filter(.), not ".filter(Boolean)", to keep what is there and not null or false
+pub static QUERY_FILTER_ALONE: Text = Text::fixed("Write .filter(.), not \".filter(Boolean)\", to keep what is there and not null or false");
 
-/// help: In a filter fields stand alone: write level == "error", not "r.level"
-pub static QUERY_FILTER_NAME: Text = Text::fixed("In a filter fields stand alone: write level == \"error\", not \"r.level\"");
+/// help: Write $.filter(level == "error"): "r.level" there looks for a field with the name "r"
+pub static QUERY_FILTER_NAME: Text = Text::fixed("Write $.filter(level == \"error\"): \"r.level\" there looks for a field with the name \"r\"");
 
 /// help: Write exists(x), not "x != undefined", and len(tags), not "tags.length"
 pub static QUERY_FUNCTIONS: Text = Text::fixed("Write exists(x), not \"x != undefined\", and len(tags), not \"tags.length\"");
