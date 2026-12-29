@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bigjson_core::cond::STACK_BYTES;
+use bigjson_core::cond::{self, STACK_BYTES};
 use bigjson_core::kind::ContainerKind;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Numbers, Profile, Scalar, SeenType, SeenValue};
@@ -1079,6 +1079,156 @@ fn a_name_that_is_no_word() {
     });
 }
 
+// --------------------------------------------------------------- in a condition
+
+/// The offers are those of the filter bar, with what is known at the place.
+#[test]
+fn a_condition_has_the_offers_of_conditions() {
+    let bar = |text: &str| -> Vec<_> {
+        let found = cond::analyze(text, text.len(), ContainerKind::List, Some(&events()));
+        found
+            .completions
+            .into_iter()
+            .map(|offer| offer.label)
+            .collect()
+    };
+    let first = |text: &str, count: usize| -> Vec<String> {
+        let mut labels = labels(text);
+        labels.truncate(count);
+        labels
+    };
+    with_a_stack(|| {
+        // A step at the record.
+        for text in [
+            "",
+            "le",
+            "level",
+            "level ",
+            "level == ",
+            "level == \"er",
+            "ok and us",
+            "items[*].q",
+            "latency_ms > ",
+            "$l",
+            "any(items, ",
+            "any(items, pa",
+            "ts is da",
+            "(",
+            "$record.us",
+        ] {
+            assert!(!bar(text).is_empty(), "{text}");
+            for before in ["$.filter(", "$.filter(ok).filter( ok) /* é */.filter("] {
+                assert_eq!(
+                    labels(&format!("{before}{text}")),
+                    bar(text),
+                    "{before}{text}"
+                );
+            }
+        }
+        for (text, expected) in [
+            // The names, the inner ones first, and what is known of the item.
+            (
+                "$.map(r => r.items.filter(",
+                &["r", "sku", "qty", "parts"][..],
+            ),
+            (
+                "$.map(r => r.items.map((x, i) => x.parts.some(",
+                &["x", "i", "r", "size"],
+            ),
+            (
+                "$.map(r => r.items.map(r => r.parts.some(",
+                &["r", "size", "exists(path)"],
+            ),
+            (
+                "$.map(r => r.items.slice(1).filter(ok).find(",
+                &["r", "sku"],
+            ),
+            ("$.map(r => r.user.some(", &["r", "exists(path)"]),
+            // What the step before gave.
+            (
+                "$.map(r => ({a: r.user, b: {c: 1}, l: r.items})).filter(",
+                &["a", "a.id", "a.name", "b", "b.c", "l", "l[].sku"],
+            ),
+            ("$.map(r => ({a: r.user})).filter(a.", &["a.id", "a.name"]),
+            (
+                "$.map(r => ({a: r.level})).filter(a == ",
+                &["\"info\"", "\"error\""],
+            ),
+            (
+                "$.map(r => ({a: r.items.map(x => ({p: x.sku}))})).filter(any(a, ",
+                &["p"],
+            ),
+            ("$.flatMap(r => r.items).filter(", &["exists(path)"]),
+            // Behind a name and behind `$record`.
+            ("$.map(r => r.items.filter(qty > r.la", &["r.latency_ms"]),
+            (
+                "$.map(r => r.items.filter(sku == r.level or r.level == ",
+                &["\"info\""],
+            ),
+            (
+                "$.map(r => r.id).filter($record.us",
+                &["$record.user", "$record.user.id"],
+            ),
+        ] {
+            assert_eq!(first(text, expected.len()), expected, "{text}");
+        }
+        let has = |text: &str, label: &str| labels(text).iter().any(|offer| offer == label);
+        for (text, record, index) in [
+            ("$.filter(", false, false),
+            ("$.filter(ok).filter(", false, false),
+            ("$.map(r => r).filter(", true, false),
+            ("$.map(r => r).filter(ok).filter(", true, false),
+            ("$.map(r => r.items.filter(", true, true),
+        ] {
+            assert_eq!(has(text, "$record."), record, "{text}");
+            assert_eq!(has(text, "$index"), index, "{text}");
+        }
+        // Outside of a function, and behind what has no condition.
+        for text in ["r.filter(", "$.some(", "$.map(r.l.filter(", "filter(le"] {
+            assert_eq!(labels(text), Vec::<String>::new(), "{text}");
+        }
+
+        let details = |text: &str| -> Vec<_> {
+            let offers = offers(text).into_iter();
+            offers.map(|offer| (offer.kind, offer.detail)).collect()
+        };
+        let name = |detail: &str| (CompletionKind::Field, detail.to_owned());
+        assert_eq!(
+            details("$.map(r => r.items.reduce((sum, x, at) => x.parts.filter(")[..4],
+            [
+                name(queries::NAME_RESULT.as_str()),
+                name(queries::NAME_ITEM.as_str()),
+                name(queries::NAME_POSITION.as_str()),
+                name(queries::NAME_RECORD.as_str()),
+            ]
+        );
+        assert_eq!(
+            details("$.map(r => ({a: {b: [1].map(x => ({c: x}))}, d: 1})).filter(")[..4],
+            [
+                name(filters::TYPE_OBJ.as_str()),
+                name(filters::TYPE_ARR.as_str()),
+                name(""),
+                name(""),
+            ]
+        );
+        for (text, expected) in [
+            // Places count from the start of the query, in UTF-16 units.
+            (
+                "/* 😀 */ $.map(r => r.items.some(\"é\" == sku or sk",
+                "/* 😀 */ $.map(r => r.items.some(\"é\" == sku or sku ",
+            ),
+            ("$.filter(level == er", "$.filter(level == \"error\""),
+        ] {
+            assert_eq!(accepted(text), expected);
+        }
+        // Never more than a place has.
+        let many: Vec<_> = (0..300).map(|at| format!("f{at}")).collect();
+        let many = named(&many.iter().map(String::as_str).collect::<Vec<_>>());
+        let found = analyze("$.filter(", 9, ContainerKind::List, false, Some(&many));
+        assert_eq!(found.completions.len(), 100);
+    });
+}
+
 // --------------------------------------------------------------- random queries
 
 /// Writes sound queries, from a row of numbers.
@@ -1214,7 +1364,22 @@ fn ended(text: &str) -> Result<String, QueryError> {
             .any(|start| error.message.as_str().starts_with(start))
             && is_at_the_end
         {
-            text += " 1";
+            // In a condition a path stands wherever a value does.
+            let with_a_path = compile(&format!("{text} .a")).err();
+            let is_wrong = with_a_path
+                .is_some_and(|error| error.message.as_str().starts_with("Expected a value"));
+            text += match (text.trim_end().ends_with("matches"), is_wrong) {
+                (true, _) => " /a/",
+                (_, true) => " 1",
+                (_, false) => " .a",
+            };
+        } else if error.message.as_str().ends_with("needs a field name") {
+            // Behind `exists(` every operand is offered (Conditions reference, 13.2).
+            return Ok(text);
+        } else if text.ends_with("$record.") {
+            text += "a";
+        } else if error.message.as_str().starts_with("Expected a list") && is_at_the_end {
+            text += " [1]";
         } else if error.message.as_str().contains(" is written ") && text.ends_with(')') {
             // The call that was ended just now needs one argument more.
             text.pop();
@@ -1581,16 +1746,7 @@ fn every_token_has_its_colour() {
             // No comments in it.
             (
                 "a.find(b // 2",
-                &[
-                    Name,
-                    Dot,
-                    Function,
-                    Punctuation,
-                    Field,
-                    Operator,
-                    Operator,
-                    Number,
-                ],
+                &[Name, Dot, Function, Punctuation, Field, Operator, Error],
             ),
             (
                 "a.every(/(/ or /)/) + /b/",

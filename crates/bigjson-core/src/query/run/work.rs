@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::got::steps_to_write;
 use crate::cancel::Cancel;
 use crate::cond::Watch;
-use crate::limits::{CHUNK_BYTES, KIB, MIB, QUERY_MAX_STEPS};
+use crate::limits::{KIB, MIB, QUERY_MAX_STEPS};
 use crate::query::Value;
 use crate::table::{IDLE_MAX, json_text_within};
 
@@ -215,14 +215,6 @@ impl<'c> Work<'c> {
     #[inline]
     pub(super) fn read(&self, bytes: usize) -> Res<()> {
         self.spend((bytes as u64).div_ceil(KIB))
-    }
-
-    /// For what a function of `cond` goes through beyond the part that it counts itself.
-    pub(super) fn read_beyond(&self, bytes: usize) -> Res<()> {
-        match (bytes as u64).checked_sub(CHUNK_BYTES) {
-            Some(rest) if rest > 0 => self.spend(rest.div_ceil(KIB)),
-            _ => Ok(()),
-        }
     }
 
     /// For a text that is made.

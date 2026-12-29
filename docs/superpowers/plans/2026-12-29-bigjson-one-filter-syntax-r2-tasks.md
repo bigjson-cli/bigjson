@@ -17,10 +17,10 @@ Work is test-first: the tests of a task, see them fail, the code, see them pass,
 
 ## Tasks
 
-- [ ] The cut: conditions as tokens, the old form, the leftmost bad token, the patterns of query and conditions together
-- [ ] The reader and the tree: conditions in a step and in the four methods, the levels, the names around, the new messages
-- [ ] The run: conditions on records, on values of steps and on items; what is picked; the work; `==` and `!=`
-- [ ] `whole`, `needs_number`, columns
-- [ ] The analysis: colours, structure, patterns that are remembered, completion
-- [ ] The cases and the numbers; random conditions as filter, step and method; the queries in the tests, benches and texts of both crates
-- [ ] Speed against `1376606b36`, the guards, all checks, the report
+- [x] The cut: conditions as tokens, the old form, the leftmost bad token, the patterns of query and conditions together
+- [x] The reader and the tree: conditions in a step and in the four methods, the levels, the names around, the new messages
+- [x] The run: conditions on records, on values of steps and on items; what is picked; the work; `==` and `!=`
+- [x] `whole`, `needs_number`, columns
+- [x] The analysis: colours, structure, patterns that are remembered, completion
+- [x] The cases and the numbers; random conditions as filter, step and method; the queries in the tests, benches and texts of both crates
+- [x] Speed against `1376606b36`, the guards, all checks, the report

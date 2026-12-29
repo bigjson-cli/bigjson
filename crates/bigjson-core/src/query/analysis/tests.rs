@@ -125,6 +125,22 @@ fn the_work_grows_with_the_text() {
                     + &many("", "...x.a,", 20_000, "})."),
             ),
             (
+                "a condition behind many copies of the record",
+                many("$.map(r=>({", "a:r,b:r,", 20_000, "})).filter("),
+            ),
+            (
+                "a condition in many functions",
+                many("$.map(r=>", "r.a.map(s=>", 12_000, "s.filter("),
+            ),
+            (
+                "a condition with many brackets",
+                many("$.map(r=>r.l.some(", "(", 60_000, "a"),
+            ),
+            (
+                "a condition behind many steps",
+                many("$", ".map(r=>({...r}))", 10_000, ".filter("),
+            ),
+            (
                 "a long member of an object",
                 many("$.map(r=>({a:", "1+", 40_000, "1})).map(x=>({")
                     + &many("", "...x.a,", 20_000, "})."),
@@ -249,7 +265,7 @@ fn chain(numbers: &[usize]) -> String {
         "...((x))",
         "...x.l.filter(q=>q.id).find(q=>q.u).id",
     ];
-    const ENDS: [&str; 12] = [
+    const ENDS: [&str; 14] = [
         "x.",
         "x.id.",
         "x.u.",
@@ -262,6 +278,8 @@ fn chain(numbers: &[usize]) -> String {
         "x.id[\"",
         "({...x,...x.id}).id.",
         "x.id == ",
+        "x.l.filter(",
+        "x.l.some(q.id == x.",
     ];
     let mut numbers = numbers.iter().copied();
     let mut next = |count: usize| numbers.next().unwrap_or(0) % count;

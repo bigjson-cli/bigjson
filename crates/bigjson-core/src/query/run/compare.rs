@@ -115,8 +115,8 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
-/// A value that is no made list and no made object, as `cond` has it. All of it is counted as
-/// read: `cond` counts only the pieces of a list, and no more than 4 MiB of a text.
+/// A value that is no made list and no made object, as `cond` has it. A list and an object are
+/// counted as read: `cond` counts only the pieces of one.
 fn as_val<'v>(value: &'v Value<'_>, work: &Work<'_>) -> Res<Option<Val<'v>>> {
     Ok(Some(match value {
         Value::Missing => Val::Missing,
@@ -126,10 +126,7 @@ fn as_val<'v>(value: &'v Value<'_>, work: &Work<'_>) -> Res<Option<Val<'v>>> {
             number(value, work)?.map_or(Val::Missing, Val::Number)
         }
         Value::Text(_) | Value::Json(ValueKind::String, _) => match text(value, work)? {
-            Some(text) => {
-                work.read_beyond(text.len())?;
-                Val::Text(text.into_cow())
-            }
+            Some(text) => Val::Text(text.into_cow()),
             None => Val::Missing,
         },
         Value::Json(kind, raw) => {

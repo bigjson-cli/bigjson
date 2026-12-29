@@ -939,13 +939,12 @@ fn the_whole_length_of_a_text_is_counted() {
     let long = "x".repeat(12 * MIB_);
     let text = format!("{{\"a\": \"{long}\", \"b\": \"{long}\"}}");
     // Picking reads both once, looking at the text of each one does it again, and so does
-    // comparing: `cond` counts the first 4 MiB of one of them, and this package what is beyond
-    // in both.
+    // comparing, which `cond` counts for one of them: they are read side by side.
     let picked = 24 * kib;
     for body in ["r.a == r.b", "r.a <= r.b", "[r.a] == [r.b]"] {
         let query = format!("$.map(r => {body})");
         assert!(
-            takes_at_least(picked + 24 * kib + 20 * kib, &query, &text),
+            takes_at_least(picked + 24 * kib + 12 * kib, &query, &text),
             "{body}"
         );
     }
@@ -1002,7 +1001,7 @@ fn getting_ready_can_be_stopped() {
     }
 }
 
-/// `cond` counts no more than 4 MiB of a text by itself.
+/// Within a limit `cond` counts a text in full, however long it is.
 #[test]
 fn a_condition_counts_all_of_a_long_text() {
     let mib = 1024;
