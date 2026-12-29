@@ -24,13 +24,14 @@ use bigjson_core::path::PathStep;
 use bigjson_core::schema::{Checked, KindTable, OTHER_KINDS, Schema, Violations};
 use serde_json::{Value, json};
 
-/// Runs something on a thread with the stack that a check needs, and no more.
+/// Runs something on a thread with three quarters of the stack that a check needs: a pass and a
+/// window have something on it already when they ask.
 fn on_a_thread<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
     // A build without optimization takes ten times as long, and other tests run beside it.
     const GIVEN_UP_AFTER: Duration =
         Duration::from_secs(if cfg!(debug_assertions) { 200 } else { 20 });
     let (done, ended) = mpsc::channel();
-    let thread = thread::Builder::new().stack_size(STACK_BYTES);
+    let thread = thread::Builder::new().stack_size(STACK_BYTES / 4 * 3);
     let thread = thread.spawn(move || {
         let made = run();
         // Nobody listens any more when it was given up.
@@ -438,8 +439,7 @@ fn nesting_is_bounded() {
     assert!(matches!(check(&only, nested(199_999)), Checked::Breaks(_)));
 }
 
-/// What leads from one schema into the next one, each as deep as schemas can be. The thread has
-/// [`STACK_BYTES`] and no more.
+/// What leads from one schema into the next one, each as deep as schemas can be.
 #[test]
 fn every_keyword_can_be_nested() {
     let most = SCHEMA_CHECK_MAX_DEPTH;
