@@ -1,5 +1,6 @@
 // Stages with the real program: step by step through a file, by pointer and by keyboard, in
 // two tabs, over a new start, and in a narrow window (design spec, section 8b).
+
 import {
   closeSync,
   mkdirSync,
@@ -12,6 +13,7 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import * as stageTexts from '../src/texts/stages.ts';
 import {
   answered,
   dialog,
@@ -118,8 +120,8 @@ test('sorts a file by stages', async ({ page, run }) => {
       'latency_ms > 100',
     ]);
     await choose(page, stage(page, 'latency_ms > 100'), 'The rest');
-    await expect(shown(page)).toHaveText('the rest');
-    expect(slow + (await countOf(stage(page, 'the rest')))).toBe(ofApi);
+    await expect(shown(page)).toHaveText(stageTexts.theRest);
+    expect(slow + (await countOf(stage(page, stageTexts.theRest)))).toBe(ofApi);
     // Another branch, from the stage that was left.
     await chain(page)
       .getByRole('button', { name: /^level == "error"/ })
@@ -132,7 +134,7 @@ test('sorts a file by stages', async ({ page, run }) => {
       'level == "error"',
       'service == "api"',
       'latency_ms > 100',
-      'the rest',
+      stageTexts.theRest,
       'service == "auth"',
     ]);
     const levels = await stages(page).evaluateAll((all) => all.map((row) => row.getAttribute('aria-level')));
@@ -143,7 +145,7 @@ test('sorts a file by stages', async ({ page, run }) => {
     let left = await countOf(stage(page, 'level == "error"'));
     const all = await countOf(stage(page, 'All records'));
     await choose(page, stage(page, 'level == "error"'), 'The rest');
-    await expect(shown(page)).toHaveText('the rest');
+    await expect(shown(page)).toHaveText(stageTexts.theRest);
     const rest = stages(page).and(page.locator('[aria-current="true"]'));
     left = all - left;
     expect(await countOf(rest)).toBe(left);
@@ -153,7 +155,7 @@ test('sorts a file by stages', async ({ page, run }) => {
       expect(kind, text).toBeGreaterThan(0);
       left -= kind;
       await choose(page, stage(page, text), 'The rest');
-      await expect(shown(page)).toHaveText('the rest');
+      await expect(shown(page)).toHaveText(stageTexts.theRest);
       expect(await countOf(rest), text).toBe(left);
     }
     expect(left).toBe(0);
@@ -161,7 +163,7 @@ test('sorts a file by stages', async ({ page, run }) => {
     await expect(viewport.getByText('No records are left at this stage')).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
     await viewport.getByRole('button', { name: 'Back to the rest of level == "debug"' }).click();
-    await expect(shown(page)).toHaveText('the rest');
+    await expect(shown(page)).toHaveText(stageTexts.theRest);
     // Two broken lines, and nothing else.
     await expect(rows(page)).toHaveCount(2);
   });
@@ -233,14 +235,14 @@ test('does all of it by keyboard', async ({ page, run }) => {
     for (let step = 0; step < 3; step++) await press('ArrowDown');
     await expect(page.getByRole('menuitem', { name: 'The rest' })).toBeFocused();
     await press('Enter');
-    await expect(shown(page)).toHaveText('the rest');
-    const rest = stage(page, 'the rest');
+    await expect(shown(page)).toHaveText(stageTexts.theRest);
+    const rest = stage(page, stageTexts.theRest);
     const left = await countOf(rest);
     expect((await countOf(stage(page, 'errors'))) + left).toBe(2_000);
     // The focus is where the menu was.
     await expect(focused).toHaveAttribute('aria-label', /^errors, /);
     await press('End');
-    await expect(focused).toHaveAttribute('aria-label', /^the rest, /);
+    await expect(focused).toHaveAttribute('aria-label', new RegExp(`^${stageTexts.theRest}, `));
     await press('Shift+F10');
     await press('End');
     await press('ArrowUp');
@@ -348,7 +350,7 @@ test('a second tab follows', async ({ page, context, run }) => {
     await choose(page, stage(page, 'latency_ms > 100'), 'Delete…');
     await expect(shown(other)).toHaveText('level == "info"');
     await expect(
-      toast(other, /^The stage \u2068latency_ms > 100\u2069 was deleted in another tab$/),
+      toast(other, new RegExp(`^${stageTexts.deletedElsewhere('latency_ms > 100')}$`)),
     ).toBeVisible();
     await expect(toast(page, 'in another tab')).toHaveCount(0);
     const left = [
@@ -638,7 +640,7 @@ test('follows what another tab does with stages for which a message had no room'
   // The one that is gone: all records, and the filter is not applied.
   await leave();
   await zoomInto(page, 'l8');
-  await expect(toast(page, 'The stage that was shown here was deleted in another tab')).toBeVisible();
+  await expect(toast(page, stageTexts.shownGone)).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
   await expect(query(page)).toHaveValue('$line > 0');
   await expect(tree(page)).toHaveCount(0);
@@ -700,7 +702,7 @@ test('exports the stage', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [events()] }));
   await narrow(page, 'level == "info"');
   await choose(page, stage(page, 'level == "info"'), 'The rest');
-  const rest = await countOf(stage(page, 'the rest'));
+  const rest = await countOf(stage(page, stageTexts.theRest));
   const inStage = await narrow(page, 'latency_ms > 100 or $valid == false');
   expect(inStage).toBeLessThan(rest);
   const lines = readFileSync(events(), 'utf8').split('\n').filter(Boolean);
@@ -709,7 +711,7 @@ test('exports the stage', async ({ page, run }, testInfo) => {
     await page.getByRole('button', { name: 'Export…' }).click();
     const own = dialog(page, 'Export matching records');
     await expect(own.locator('.stage-line')).toHaveText(
-      'In All records › the rest of level == "info" › latency_ms > 100 or $valid == false',
+      `In All records › ${stageTexts.restOf('level == "info"')} › latency_ms > 100 or $valid == false`,
     );
     const path = testInfo.outputPath(name);
     await own.getByRole('textbox', { name: 'Write to' }).fill(path);
@@ -769,8 +771,8 @@ test('an index answers a stage', async ({ page, run }) => {
   await expect(fromIndex).toHaveText('· index');
   await expect(fromIndex).toHaveAttribute('title', 'Answered from the indexes on level, service');
   await choose(page, stage(page, 'service in ["api"]'), 'The rest');
-  await expect(shown(page)).toHaveText('the rest');
-  expect(await countOf(stage(page, 'the rest'))).toBe(errors - ofApi);
+  await expect(shown(page)).toHaveText(stageTexts.theRest);
+  expect(await countOf(stage(page, stageTexts.theRest))).toBe(errors - ofApi);
   await expect(fromIndex).toHaveText('· index');
 });
 
@@ -800,7 +802,7 @@ test('names and filters are text', async ({ page, run }, testInfo) => {
   await expect(chain(page).getByRole('status')).toContainText(`Editing ${named}`);
   await query(page).press('Escape');
   await choose(page, stage(page, named), 'The rest');
-  await expect(chain(page).locator('.chain-part').last()).toContainText(`the rest of ${named}`);
+  await expect(chain(page).locator('.chain-part').last()).toContainText(stageTexts.restOf(named));
   await page.getByRole('button', { name: 'Export…' }).click();
   await expect(page.locator('.stage-line')).toContainText(named);
   await page.keyboard.press('Escape');

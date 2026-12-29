@@ -1,7 +1,9 @@
 // Exports with a query from a stage, with the real program (design spec, sections 8b and 11a): `$` is
 // the stage on the screen, in the preview, in each format, and from the command line.
+
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator, Page, TestInfo } from '@playwright/test';
+import * as stageTexts from '../src/texts/stages.ts';
 import { expect, query as filter, filterBy, matches, openPage, test, zoomIntoOrders } from './page.ts';
 import { generate, runExport } from './program.ts';
 
@@ -131,7 +133,7 @@ async function backTo(page: Page, text: string): Promise<void> {
 /** Goes from the stage on the screen to its rest. */
 async function toTheRest(page: Page): Promise<number> {
   await choose(page, 'The rest');
-  await expect(shown(page)).toHaveText('the rest');
+  await expect(shown(page)).toHaveText(stageTexts.theRest);
   return countOfStage(page);
 }
 

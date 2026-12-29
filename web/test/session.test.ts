@@ -20,6 +20,7 @@ import type {
 import { type ExportSettings, type GoTarget, Session } from '../src/session.ts';
 import { told } from '../src/text.ts';
 import * as recordTexts from '../src/texts/records.ts';
+import * as stageTexts from '../src/texts/stages.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
@@ -313,7 +314,7 @@ describe('a list that the index has not reached', () => {
     for (let at = 0; at < 4; at++) await step(true);
     await isOpen(session);
     expect(session.place).toMatchObject(isAtTop);
-    expect(notices.at(-1)).toBe('The stages of this list are gone: the file has changed.');
+    expect(notices.at(-1)).toBe(stageTexts.fileChanged);
   });
 
   it('goes to the top when its stage is deleted while it waits', async () => {
@@ -361,7 +362,7 @@ describe('a list that the index has not reached', () => {
 });
 
 describe('a list whose stages a message had no room for', () => {
-  const STAGE_GONE = 'The stage that was shown here was deleted in another tab';
+  const STAGE_GONE = stageTexts.shownGone;
   const FIRST = { id: 1, text: 'total > 1' };
   const SECOND = { id: 2, text: 'total > 4' };
   const isAtTop = { stage: null, anchor: null, fraction: 0, filter: null, windows: expect.anything() };
