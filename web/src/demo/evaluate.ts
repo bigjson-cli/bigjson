@@ -248,6 +248,7 @@ class Fan {
 }
 
 /** The result of a calculation without a result. Every test on it is false. */
+// not a text: the name of a symbol, for a debugger
 const NO_NUMBER = Symbol('no number');
 
 const some = (value: unknown, test: (one: unknown) => boolean): boolean =>
