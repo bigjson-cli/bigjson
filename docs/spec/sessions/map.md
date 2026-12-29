@@ -630,20 +630,20 @@ SessionInfo.state | SessionState | free, open, elsewhere, damaged
 SessionInfo.files | number | how many files it names
 SessionInfo.first | list of strings | the names of the first three files
 SessionInfo.bytes | number | everything in its folder
-SessionInfo.used_at | number | milliseconds since 1970, UTC; the list has the newest first
+SessionInfo.usedAt | number | milliseconds since 1970, UTC; the list has the newest first
 SessionListAnswer.folder | string | the folder of sessions
 SessionListAnswer.sessions | list of SessionInfo | all sessions
-SessionOpen.id | string or null | null leaves the session
+SessionOpen.session | string or null | null leaves the session
 SessionOpen.force | yes or no | the user has said yes
 SessionCreate.name | string | the name
 SessionCreate.files | SessionFiles | current: with the open files; none: empty
 SessionCreate.force | yes or no | the user has said yes; with current, data that still arrives stays out of the session
-SessionRename.id | string | which session
+SessionRename.session | string | which session
 SessionRename.name | string | the new name
-SessionDuplicate.id | string | which session
+SessionDuplicate.session | string | which session
 SessionDuplicate.name | string | the name of the new one
 SessionDuplicateAnswer.id | string | the id of the new one
-SessionDelete.id | string | which session
+SessionDelete.session | string | which session
 SessionSave.session | string | the session that the tab means; absent: the open one
 SessionSave.view | SessionView | what the tab shows
 SessionMend.files | list of strings | the paths of missing files
