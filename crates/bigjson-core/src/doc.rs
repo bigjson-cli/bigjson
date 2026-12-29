@@ -32,6 +32,8 @@ use locate::Search;
 use saved::SavedIn;
 use value::{List, Registry, Shape};
 
+pub(crate) use show::{Text, cut_name, draw_text, read_text, shown_name};
+
 /// Decides how a file is read (design spec, section 6, "Encoding and kind",
 /// steps 3 to 5). `start` is what
 /// [`first_record_offset`](crate::source::first_record_offset) gives, `path` is
