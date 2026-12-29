@@ -395,3 +395,25 @@ fn create_from_open(
     }
     made
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::folders::Folders;
+
+    /// A page that is loaded again is another tab, and a browser can run for weeks.
+    #[test]
+    fn the_question_of_a_closed_tab_is_forgotten() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let saved = SavedSessions::new(&folders, None).expect("a folder");
+        let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+        let sessions = Sessions::new(saved, false, notices, &Hooks::default());
+        for id in 0..9 {
+            let tab = Arc::new(Tab::new(id));
+            sessions.note_question(&tab, Loss::default());
+            sessions.note_question(&tab, Loss::default());
+            assert_eq!(lock(&sessions.asked).len(), 1, "{id}");
+        }
+    }
+}

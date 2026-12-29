@@ -1973,6 +1973,54 @@ fn a_session_that_cannot_be_written() {
     tab.ask("session.open", by_force(&Value::Null));
 }
 
+/// What was piped in goes with its file when no session has it, also while more is coming. A yes
+/// to the end of the reading alone would not say so.
+#[test]
+fn open_input_does_not_hide_that_no_session_has_the_data() {
+    let both = "Standard input is still open, and the piped data is in no session. Switch, and \
+                lose both?";
+    for is_beside_a_session in [false, true] {
+        let (program, _input, mut tab, _) = piped(&[], "1\n2\n", false);
+        if is_beside_a_session {
+            assert_eq!(tab.refused("session.create", from_open("mine")), "busy");
+            let fields = json!({ "name": "mine", "files": "current", "force": true });
+            tab.ask("session.create", fields);
+        }
+        assert_eq!(told(&mut tab, "session.create", empty(false)), busy(both));
+        if is_beside_a_session {
+            // Without a session there is none to be left.
+            assert_eq!(told(&mut tab, "session.open", to(&Value::Null)), busy(both));
+        }
+        let copies = program.place.folders().copies;
+        assert!(!is_empty(&copies));
+        tab.ask("session.create", empty(true));
+        wait_until("the end of the copy", || is_empty(&copies));
+    }
+}
+
+/// Another tab has made a session from the open files since. That one cannot be written either,
+/// and nobody was asked about it.
+#[test]
+fn a_yes_about_one_session_is_none_about_the_next() {
+    let (server, _) = unsaved();
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let (code, message) = told(&mut tab, "session.open", to(&Value::Null));
+    assert_eq!(code, "unsaved");
+    assert!(message.starts_with(&asked_alone("a")), "{message}");
+    assert_eq!(other.refused("session.create", from_open("yy")), "unsaved");
+    let fields = json!({ "name": "yy", "files": "current", "force": true });
+    other.ask("session.create", fields);
+    let folder = folder_of(&server.place, "yy");
+    fs::create_dir(folder.join("session.jsonl.new")).expect("a folder");
+    other.open(&server.write("d.jsonl", "1\n"));
+    let forced = by_force(&Value::Null);
+    let (code, message) = told(&mut tab, "session.open", forced.clone());
+    assert_eq!(code, "unsaved", "{message}");
+    assert!(message.starts_with(&asked_alone("yy")), "{message}");
+    assert_eq!(pending(&mut tab).len(), 4);
+    tab.ask("session.open", forced);
+}
+
 /// A step takes its time between the request and the moment in which its change is seen.
 #[test]
 fn a_change_on_its_way_is_not_lost() {

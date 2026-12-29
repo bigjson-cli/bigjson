@@ -9,14 +9,14 @@ use bigjson_text::{Text, editing, quitting, sessions};
 use super::super::Hub;
 use super::super::pending::question_for;
 use crate::failure::Failure;
-use crate::protocol::{ErrorCode, FileId};
+use crate::protocol::{ErrorCode, FileId, SessionId};
 
 /// What would be lost, or what the user has said yes to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "each is a reason of its own")]
 pub(crate) struct Loss {
-    /// How often another session was opened before. `None`: whatever is open.
-    pub switches: Option<u64>,
+    /// The files and the session that this is about. `None`: whatever is open.
+    pub of: Option<OpenNow>,
     /// The files that are being saved. Their changes are lost with the save.
     pub saving: Vec<Changed>,
     /// The other files with pending changes.
@@ -34,6 +34,15 @@ pub(crate) struct Loss {
     pub is_left_out: bool,
     /// Why the open session cannot be written.
     pub unsaved: Option<String>,
+}
+
+/// What is open at a moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenNow {
+    /// How often all files were closed for another session before.
+    pub switches: u64,
+    /// A session that is made from the open files closes none.
+    pub session: Option<SessionId>,
 }
 
 /// A file with pending changes, and which.
@@ -119,19 +128,22 @@ impl Loss {
     /// The pending changes, the saves, and the changes that are on their way.
     pub(super) fn of_changes(hub: &Hub) -> Self {
         let mut loss = Self {
-            switches: Some(hub.switches()),
+            of: Some(OpenNow {
+                switches: hub.switches(),
+                session: None,
+            }),
             is_changing: hub.has_step(),
             ..Self::default()
         };
         for file in hub.files() {
             let now = file.pending_now();
-            if now.count == 0 {
-                continue;
-            }
+            // First: without a change, a save as is under way all the same.
             let of = if now.saving.is_some() {
                 &mut loss.saving
-            } else {
+            } else if now.count > 0 {
                 &mut loss.changed
+            } else {
+                continue;
             };
             of.push(Changed {
                 id: file.id(),
@@ -145,14 +157,18 @@ impl Loss {
         loss
     }
 
+    /// Whether this is about what `now` is about. What a question named before a switch is gone,
+    /// and another session can have come over the same files.
+    pub(super) fn is_about(&self, now: &Self) -> bool {
+        self.of.is_none() || self.of == now.of
+    }
+
     pub(crate) fn is_nothing(&self) -> bool {
         self.reasons().is_empty() && self.unsaved.is_none()
     }
 
     /// Whether a yes to this is a yes to all of `now`.
     pub(crate) fn covers(&self, now: &Self) -> bool {
-        // What the question of before a switch was about is gone.
-        let is_same_session = self.switches.is_none() || self.switches == now.switches;
         let has = |files: &[Changed], file: &Changed| {
             let mut files = files.iter();
             files.any(|known| (known.id, known.rev) == (file.id, file.rev))
@@ -162,7 +178,7 @@ impl Loss {
         let is_saving_known = |file: &Changed| has(&self.saving, file);
         let is_change_known = |file: &Changed| has(&self.saving, file) || has(&self.changed, file);
         now.is_nothing()
-            || is_same_session
+            || self.is_about(now)
                 && now.saving.iter().all(is_saving_known)
                 && now.changed.iter().all(is_change_known)
                 && (self.is_changing || !now.is_changing)
@@ -290,9 +306,14 @@ mod tests {
         all.iter().map(file).collect()
     }
 
+    fn open_now(switches: u64, session: &str) -> Option<OpenNow> {
+        let session = Some(SessionId(session.to_owned()));
+        Some(OpenNow { switches, session })
+    }
+
     fn nothing() -> Loss {
         Loss {
-            switches: Some(0),
+            of: open_now(0, "a"),
             ..Loss::default()
         }
     }
@@ -481,11 +502,17 @@ mod tests {
         assert!(!changed(2, 5).covers(&saving));
         // The question was about another session.
         let later = Loss {
-            switches: Some(1),
+            of: open_now(1, "a"),
             is_exporting: true,
             ..Loss::default()
         };
         assert!(!full.covers(&later));
+        // Made from the same files since.
+        let beside = Loss {
+            of: open_now(0, "b"),
+            ..later.clone()
+        };
+        assert!(!full.covers(&beside));
         // `force` without a question.
         let force = Loss::from(true);
         assert!(force.covers(&later) && force.covers(&nothing()));

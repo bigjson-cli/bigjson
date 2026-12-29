@@ -18,6 +18,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 use super::{Running, StartError, list_sessions, start};
 use crate::cli::Options;
+use crate::failure::Failure;
 use crate::files::{Changed, Loss};
 use crate::folders::Folders;
 
@@ -160,8 +161,7 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
             notice = running.notice() => speaker.say(notice),
         }
     }
-    let told = running.stop_within(WRITERS_TIME_MAX).await;
-    no_file_is_left().await;
+    let told = end(running).await;
     for failure in told {
         speaker.say(failure.to_string());
     }
@@ -169,11 +169,19 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Deletes what an export or a save has not finished, and waits for a file that is just
-/// getting its name. For the end of the program: this is about all of its files.
-async fn no_file_is_left() {
-    let until = Instant::now() + NAMING_TIME_MAX;
-    while delete_unfinished() == Left::Finishing && Instant::now() < until {
+/// The end of the server, with no unfinished file left. For the program: this is about all
+/// files of the process. Gives what to say in the terminal.
+async fn end(running: Running) -> Vec<Failure> {
+    let told = running.stop_within(WRITERS_TIME_MAX).await;
+    after_naming(delete_unfinished, NAMING_TIME_MAX).await;
+    told
+}
+
+/// Waits for a file that is just getting its name. `look` deletes what is unfinished, and says
+/// what it has found.
+async fn after_naming(mut look: impl FnMut() -> Left, most: Duration) {
+    let until = Instant::now() + most;
+    while look() == Left::Finishing && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
@@ -649,8 +657,33 @@ pub(super) mod tests {
         assert_eq!(ending.hear(system, at(1), changed(&["a", "b"])), Next::End);
     }
 
+    /// A rename that hangs cannot be brought about here, so its end is told.
+    #[test]
+    fn a_file_that_gets_its_name_is_waited_for() {
+        let runtime = runtime().expect("a runtime");
+        let mut left = vec![Left::Finished, Left::Finishing, Left::Finishing];
+        let look = || left.pop().expect("nobody looks after the end");
+        runtime.block_on(after_naming(look, Duration::from_secs(20)));
+        assert!(left.is_empty(), "nobody has waited");
+        // And not for ever.
+        let ended = async {
+            let hangs = after_naming(|| Left::Finishing, Duration::from_millis(20));
+            tokio::time::timeout(Duration::from_secs(20), hangs).await
+        };
+        assert!(runtime.block_on(ended).is_ok());
+    }
+
     /// Holds a save as a disk that does not answer.
-    struct Hangs(Gate);
+    struct Hangs(SaveStep, Gate);
+
+    impl SaveWatch for Hangs {
+        fn before(&self, step: SaveStep) -> io::Result<()> {
+            if step == self.0 {
+                self.1.wait(&Cancel::new());
+            }
+            Ok(())
+        }
+    }
 
     /// Also when the test fails: the runtime waits for the thread.
     struct OpenAtEnd(Gate);
@@ -658,15 +691,6 @@ pub(super) mod tests {
     impl Drop for OpenAtEnd {
         fn drop(&mut self) {
             self.0.open();
-        }
-    }
-
-    impl SaveWatch for Hangs {
-        fn before(&self, step: SaveStep) -> io::Result<()> {
-            if step == SaveStep::Sync {
-                self.0.wait(&Cancel::new());
-            }
-            Ok(())
         }
     }
 
@@ -687,6 +711,13 @@ pub(super) mod tests {
             assert!(run.status.success() && said.contains("1 passed"), "{said}");
             return;
         }
+        // Before the last one nobody can stop a save any more.
+        for step in [SaveStep::Sync, SaveStep::Rename] {
+            ends_while_a_save_hangs(step);
+        }
+    }
+
+    fn ends_while_a_save_hangs(step: SaveStep) {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let start = folder.path().join("files");
         std::fs::create_dir(&start).expect("a folder");
@@ -695,7 +726,7 @@ pub(super) mod tests {
         let files_there = || std::fs::read_dir(&start).expect("the folder").count();
         let gate = Gate::new();
         let hooks = Hooks {
-            save_watch: Some(Arc::new(Hangs(gate.clone()))),
+            save_watch: Some(Arc::new(Hangs(step, gate.clone()))),
             ..Hooks::default()
         };
         let arguments = ["bigjson", "--port", "0", "a.jsonl"];
@@ -723,10 +754,7 @@ pub(super) mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(running.changes_at_risk().saving.len() == 1 && files_there() == 2);
-        runtime.block_on(async {
-            running.stop_within(Duration::from_millis(1)).await;
-            no_file_is_left().await;
-        });
+        runtime.block_on(end(running));
         // It still hangs there.
         assert_eq!((gate.waiting(), files_there()), (1, 1));
         assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");

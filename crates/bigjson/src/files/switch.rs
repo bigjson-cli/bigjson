@@ -34,6 +34,8 @@ use crate::saved_sessions::{FileKey, FilePlace, NamedContainer, Origin, SavedFil
 use crate::session::saved::Current;
 pub(crate) use loss::{Changed, Loss, NotLeft};
 
+use loss::OpenNow;
+
 mod loss;
 
 /// How long the threads that index closed files may take to end. They stop as soon as
@@ -116,7 +118,8 @@ impl Files {
     /// Asks when `known` does not cover `loss`, or when the open session cannot be written.
     fn may_lose(&self, mut loss: Loss, known: &Loss) -> Result<(), NotLeft> {
         // This can wait for the disk. Who has said yes to it already need not.
-        if known.unsaved.is_none() || !known.covers(&loss) {
+        let is_known = known.unsaved.is_some() && known.is_about(&loss);
+        if !is_known || !known.covers(&loss) {
             loss.unsaved = self.unsaved();
         }
         if known.covers(&loss) {
@@ -134,12 +137,19 @@ impl Files {
     /// What would be lost if all files were closed now, but for the state of the session: that
     /// is on the disk, and the caller holds the hub.
     fn loss_in(&self, hub: &Hub) -> Loss {
-        let is_input_open = self.is_arriving(hub);
         Loss {
+            of: Some(self.open_now(hub)),
             is_exporting: hub.has_export(),
-            is_input_open,
-            is_piped_lost: !is_input_open && self.has_piped_in_no_session(hub),
+            is_input_open: self.is_arriving(hub),
+            is_piped_lost: self.has_piped_in_no_session(hub),
             ..Loss::of_changes(hub)
+        }
+    }
+
+    fn open_now(&self, hub: &Hub) -> OpenNow {
+        OpenNow {
+            switches: hub.switches(),
+            session: self.saved().map(|open| open.id().clone()),
         }
     }
 
@@ -302,7 +312,7 @@ impl Files {
         let loss = {
             let hub = self.hub();
             Loss {
-                switches: Some(hub.switches()),
+                of: Some(self.open_now(&hub)),
                 is_left_out: self.is_arriving(&hub),
                 ..Loss::default()
             }
@@ -733,12 +743,13 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
-    use crate::files::pending::pretend;
+    use crate::files::pending::{pretend, pretend_save};
     use crate::files::save::Saved;
     use crate::folders::Folders;
     use crate::saved_sessions::SavedSessions;
     use crate::server::testing::{Gate, Hooks, runtime};
     use crate::server::work::Work;
+    use crate::session::tab::Stops;
 
     /// Holds a save where it begins to write, and notes when it has written all.
     #[derive(Default)]
@@ -815,6 +826,58 @@ mod tests {
             assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
             files.stop();
         }
+    }
+
+    fn files_in(folder: &Path) -> Files {
+        let folders = Folders::under(&folder.join("data"), folder);
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        Files::new(folders, access, true, Work::new(), hooks)
+    }
+
+    /// A save as of a file without a change writes all the same, and would be cut off.
+    #[test]
+    fn a_save_of_an_unchanged_file_is_named() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = files_in(folder.path());
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("a file");
+        let file = files.open(&path, None).expect("it opens");
+        assert!(files.changes_at_risk().is_nothing());
+        let save = pretend_save(&file);
+        let loss = files.changes_at_risk();
+        assert_eq!((loss.saving.len(), loss.changed.len()), (1, 0));
+        drop(save);
+        files.stop();
+    }
+
+    /// Who has said yes to a change on its way does not wait for it once more.
+    #[test]
+    fn a_yes_to_a_change_on_its_way_waits_for_nothing() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = files_in(folder.path());
+        let tab = files.hub().add_tab().expect("it runs");
+        let step = tab.begin(1, Stops::WhenItCan).expect("there is room");
+        let Err(NotLeft::Asked(known)) = files.may_leave(&Loss::default()) else {
+            panic!("nobody is asked");
+        };
+        assert!(known.is_changing);
+        // A machine that is busy can be slow once, and not each time.
+        let is_quick = (0..20).any(|_| {
+            let begun = Instant::now();
+            assert!(files.may_leave(&known).is_ok());
+            begun.elapsed() < STEP_WAIT_MAX / 2
+        });
+        assert!(is_quick, "it waits");
+        drop(step);
+        files.stop();
     }
 
     /// Between the question and the moment in which the files go, somebody changes one.

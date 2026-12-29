@@ -263,7 +263,8 @@ impl Running {
         let App {
             files, work, hooks, ..
         } = &*self.app;
-        // First, so that none of them goes on when nobody sees it any more.
+        // The hub does it again when it closes the files. But the pages hear of the end before
+        // that, and a save must not get past its last moment in between.
         files.stop_saves();
         self.stop.send_replace(true);
         self.is_stopping = true;
