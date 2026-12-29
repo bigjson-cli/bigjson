@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use bigjson_core::cond::{self, Condition, STACK_BYTES};
+use bigjson_text::{files, terminal};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
 use crate::failure::Failure;
@@ -275,9 +276,9 @@ impl Work {
         tokio::time::timeout(FOLDER_TIME_MAX, self.run(limit, job))
             .await
             .unwrap_or_else(|_| {
-                Err(Failure::new(
+                Err(Failure::said(
                     ErrorCode::ReadFailed,
-                    "The folder does not answer. The drive may be disconnected.",
+                    files::FOLDER_SILENT.clone(),
                 ))
             })
     }
@@ -491,10 +492,7 @@ impl Drop for Counted {
 /// For a fault in the program. What went wrong is not said, because the text of
 /// a panic can hold a part of a record.
 pub(crate) fn internal() -> Failure {
-    Failure::new(
-        ErrorCode::Internal,
-        "Something went wrong inside bigjson. Try again.",
-    )
+    Failure::said(ErrorCode::Internal, terminal::INSIDE_FAULT.clone())
 }
 
 #[cfg(test)]
@@ -508,6 +506,7 @@ mod tests {
     use crate::server::program::tests::use_the_stack;
     use crate::server::testing::{Gate, runtime};
     use bigjson_core::cancel::Cancel;
+    use bigjson_text::filters;
     use std::collections::HashSet;
     use std::sync::Weak;
     use std::thread::ThreadId;
@@ -798,7 +797,7 @@ mod tests {
             let failure = failure.expect("it waits").err().expect("it is too long");
             assert_eq!(
                 failure,
-                Failure::new(ErrorCode::Filter, "This filter is too long")
+                Failure::said(ErrorCode::Filter, filters::TOO_LONG.clone())
             );
             let mut longest = Box::pin(work.compile(text(FILTER_MAX_BYTES)));
             assert!((&mut longest).now_or_never().is_none());

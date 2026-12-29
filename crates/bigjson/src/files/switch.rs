@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
 use bigjson_core::source::SourceFile;
+use bigjson_text::{Text, sessions};
 
 use super::restore::{InSession, Seat, StandIn};
 use super::{File, Files, Hub, Track, lock};
@@ -82,31 +83,31 @@ impl Files {
     /// the user is asked once. Blocks.
     pub(crate) fn reason_to_ask(&self) -> Option<Failure> {
         let reason = self.reason_in(&self.hub())?;
-        Some(self.with_unsaved(reason, "Switch, and lose both?"))
+        Some(self.with_unsaved(reason, &sessions::LOSE_BOTH))
     }
 
     /// Asks about both when the open session cannot be written.
-    fn with_unsaved(&self, reason: Failure, question: &str) -> Failure {
+    fn with_unsaved(&self, reason: Failure, question: &Text) -> Failure {
         let Some(unsaved) = self.unsaved() else {
             return reason;
         };
         // Without its own question.
         let first = reason.message.split_once(". ");
         let first = first.map_or(reason.message.as_str(), |(first, _)| first);
-        let both = format!("{first}, and the {unsaved}. {question}");
-        Failure::new(reason.code, both)
+        let both = sessions::and_unsaved(first, question, &unsaved);
+        Failure::said(reason.code, both)
     }
 
     fn reason_in(&self, hub: &Hub) -> Option<Failure> {
-        let busy = |text: &str| Some(Failure::new(ErrorCode::Busy, text));
+        let busy = |question: &Text| Some(Failure::said(ErrorCode::Busy, question.clone()));
         if let Some(question) = super::pending::question_for(hub) {
             return Some(Failure::said(ErrorCode::Busy, question));
         }
         if hub.has_export() {
-            return busy("An export is running. Stop it and switch?");
+            return busy(&sessions::EXPORT_RUNNING);
         }
         if self.is_arriving(hub) {
-            return busy("Standard input is still open. Stop reading it and switch?");
+            return busy(&sessions::INPUT_OPEN);
         }
         let own = &self.shared.own_copy;
         let path = own.needed()?;
@@ -115,7 +116,7 @@ impl Files {
         if is_here || own.place.get().is_some_and(Place::is_kept) {
             return None;
         }
-        busy("What was piped in is in no session. Delete it and switch?")
+        busy(&sessions::PIPED_IN_NO_SESSION)
     }
 
     /// Whether standard input still comes, or cannot be shown yet.
@@ -201,8 +202,8 @@ impl Files {
     /// `busy`: what has changed since it was written last would be lost.
     fn save_to_leave(&self) -> Result<(), Failure> {
         self.unsaved().map_or(Ok(()), |unsaved| {
-            let question = format!("The {unsaved}. Switch and lose what changed?");
-            Err(Failure::new(ErrorCode::Busy, question))
+            let question = sessions::unsaved_switch(unsaved);
+            Err(Failure::said(ErrorCode::Busy, question))
         })
     }
 
@@ -211,8 +212,9 @@ impl Files {
     fn unsaved(&self) -> Option<String> {
         let current = self.current()?;
         let failure = current.write_to_leave(self).err()?;
-        let this = format!("session {}", current.locked().state().name);
-        Some(failure.message.replacen("The session", &this, 1))
+        let this = sessions::the_session_named(&current.locked().state().name);
+        let begins = sessions::THE_SESSION.as_str();
+        Some(failure.message.replacen(begins, this.as_str(), 1))
     }
 
     /// The last of a session: its state is written, and then what has grown is saved. Its
@@ -277,9 +279,8 @@ impl Files {
     ) -> Result<(), Failure> {
         let _one = self.one_change();
         if !force && self.is_arriving(&self.hub()) {
-            let reason = "Data is still coming through the pipe. Save without it?";
-            let reason = Failure::new(ErrorCode::Busy, reason);
-            return Err(self.with_unsaved(reason, "Go on without it, and lose what changed?"));
+            let reason = Failure::said(ErrorCode::Busy, sessions::DATA_STILL_COMING.clone());
+            return Err(self.with_unsaved(reason, &sessions::GO_ON_AND_LOSE));
         }
         if !force {
             self.save_to_leave()?;
@@ -437,7 +438,7 @@ fn hold_until(left: &Arc<Current>, is_written: impl Fn() -> bool + Send + 'stati
         drop(is_written);
         drop(left);
     };
-    let thread = std::thread::Builder::new().name("let go".to_owned());
+    let thread = std::thread::Builder::new().name("let go".to_owned()); // not a text: the name of a thread
     if let Err(error) = thread.spawn(wait) {
         tracing::warn!("A session is given back too early: {error}");
     }
@@ -669,8 +670,10 @@ impl Making {
         let is_there = std::fs::symlink_metadata(path).is_ok_and(|facts| facts.is_file());
         let copied = if is_there || is_open {
             let copies = next.copies().ok_or_else(|| {
-                let reason = "The session cannot be saved: it has no folder for copies";
-                Failure::new(ErrorCode::WriteFailed, reason)
+                Failure::said(
+                    ErrorCode::WriteFailed,
+                    sessions::NO_FOLDER_FOR_COPIES.clone(),
+                )
             })?;
             if let Some(gate) = &files.shared.hooks.copy_gate {
                 gate.wait(cancel);

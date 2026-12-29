@@ -5,6 +5,7 @@ import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, trunc
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as filters from '../src/texts/filters.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as records from '../src/texts/records.ts';
@@ -521,7 +522,7 @@ test('tells why a filter is refused without a place', async ({ page, run }) => {
   // WebKit cuts the text of a field at 524,288 characters, so the text is long in
   // bytes and not in characters: each of these takes three.
   await filterBy(page, `msg contains "${'€'.repeat(400_000)}"`);
-  await expect(page.locator('#filter-error')).toHaveText('This filter is too long');
+  await expect(page.locator('#filter-error')).toHaveText(filters.tooLong);
   await expect(record(page, '1')).toBeVisible();
 });
 

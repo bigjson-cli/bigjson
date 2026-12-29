@@ -13,7 +13,7 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout_at};
 
 use super::track::Job;
-use super::{Files, Track, Waiter, convert, lock, not_open};
+use super::{Files, NotOpen, Track, Waiter, convert, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::ProfileGetAnswer;
 use crate::server::work::internal;
@@ -362,7 +362,7 @@ async fn take(files: &Files, job: &Arc<Job>) -> Result<Latest, Failure> {
         })
         .await;
     if job.signal().is_cancelled() {
-        return Err(not_open("file"));
+        return Err(not_open(NotOpen::File));
     }
     Ok(taken??)
 }

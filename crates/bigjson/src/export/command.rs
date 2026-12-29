@@ -29,6 +29,7 @@ use bigjson_core::profile::Profile;
 use bigjson_core::query::line_and_column;
 use bigjson_core::save::{Counted, Left, To, delete_unfinished};
 use bigjson_core::scan::validate;
+use bigjson_text::{Text, exporting, files, terminal};
 use same_file::Handle;
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{sleep, timeout};
@@ -47,7 +48,9 @@ use crate::protocol::{PathStep, RecordId};
 use crate::saved_sessions::Origin;
 use crate::server::testing::Hooks;
 use crate::server::work::{Work, internal};
-use crate::server::{END_TIME_MAX, Interrupts, complain, hide_panics, printable, runtime};
+use crate::server::{
+    END_TIME_MAX, Interrupts, complain, hide_panics, printable, runtime, say_problem,
+};
 use crate::session::chain::Chain;
 use crate::session::filter::{CompiledFilter, Filter};
 
@@ -119,7 +122,7 @@ pub fn refuse_words(error: &clap::Error, words: &[OsString]) -> ExitCode {
 }
 
 fn cannot_start(error: &io::Error) -> ExitCode {
-    complain(format!("bigjson cannot start: {error}"));
+    say_problem(&terminal::cannot_start(error));
     ExitCode::FAILURE
 }
 
@@ -166,13 +169,12 @@ impl Refused {
             return failure.into();
         }
         let message = cut(failure.message);
-        let place = failure.span.map(|span| {
-            let at = usize::try_from(span.start).unwrap_or(usize::MAX);
-            let (line, column) = line_and_column(text, at);
-            format!(" (line {line}, column {column})")
-        });
-        let place = place.unwrap_or_default();
-        Self::option(format!("{option}: {message}{place}"))
+        let message = format!("{option}: {message}");
+        let Some(span) = failure.span else {
+            return Self::option(message);
+        };
+        let at = usize::try_from(span.start).unwrap_or(usize::MAX);
+        Self::option(placed(&message, line_and_column(text, at)))
     }
 }
 
@@ -180,7 +182,7 @@ impl From<Failure> for Refused {
     fn from(failure: Failure) -> Self {
         match failure.code {
             // Somebody was faster: the target was not there at the beginning.
-            ErrorCode::Exists => Self::file(exists(&failure.message)),
+            ErrorCode::Exists => Self::file(exporting::add_overwrite(&failure.message)),
             _ => Self::file(cut(failure.message)),
         }
     }
@@ -192,9 +194,9 @@ impl From<Error> for Refused {
     }
 }
 
-/// `sentence` says that a file exists.
-fn exists(sentence: &str) -> String {
-    format!("{sentence}. Add --overwrite to replace it.")
+/// `message` with where in its text the option is wrong.
+fn placed(message: &str, (line, column): (usize, usize)) -> Text {
+    exporting::at_place(column as u64, line as u64, message)
 }
 
 /// An export that has come to its end.
@@ -206,7 +208,7 @@ enum Done {
         /// The columns of the table are those of a sample.
         is_sampled: bool,
         /// Where the document is broken, and why.
-        broken: Option<(u64, String)>,
+        broken: Option<(u64, Text)>,
     },
 }
 
@@ -273,13 +275,11 @@ async fn run(options: ExportOptions, hooks: Hooks, hears_hangup: bool) -> ExitCo
         }
         (Some(Err(refused)), None) => (vec![refused.message], refused.code),
         // Nobody knows how many records it has: the export has not said it.
-        (None, Some(Left::Finished)) => {
-            (vec!["Stopped, but the new file is complete.".to_owned()], 1)
-        }
+        (None, Some(Left::Finished)) => (vec![exporting::STOPPED_COMPLETE.to_string()], 1),
         // The new file may have its name or not: the disk does not answer.
-        (None, Some(Left::Finishing)) => (vec!["Stopped.".to_owned()], 1),
-        _ if is_file => (vec!["Stopped. Nothing was written.".to_owned()], 1),
-        _ => (vec!["Stopped.".to_owned()], 1),
+        (None, Some(Left::Finishing)) => (vec![exporting::STOPPED_UNSAID.to_string()], 1),
+        _ if is_file => (vec![exporting::STOPPED_NOTHING.to_string()], 1),
+        _ => (vec![exporting::STOPPED_UNSAID.to_string()], 1),
     };
     let progress = shared.progress.clone();
     let said = spawn_blocking(move || {
@@ -319,16 +319,11 @@ fn sentences(done: Done) -> Vec<String> {
     };
     let mut lines = Vec::new();
     if is_sampled {
-        lines.push(
-            "The columns are the fields of a sample. Name them with --query to be sure.".to_owned(),
-        );
+        lines.push(exporting::COLUMNS_SAMPLED.to_string());
     }
     lines.push(sentence(&counted));
     if let Some((offset, reason)) = broken {
-        lines.push(format!(
-            "The document is broken at offset {}: {reason}. What follows there is missing.",
-            grouped(offset)
-        ));
+        lines.push(exporting::document_broken(offset, &reason).into());
     }
     lines
 }
@@ -340,43 +335,18 @@ fn sentence(counted: &Counted) -> String {
         failed,
         first_failed,
     } = *counted;
-    let records = if outputs == 1 { "record" } else { "records" };
-    let mut text = format!("Wrote {} {records}.", grouped(outputs));
-    let mut left_out = Vec::new();
-    if skipped > 0 {
-        let ones = if skipped == 1 { "one" } else { "ones" };
-        left_out.push(format!("{} broken {ones}", grouped(skipped)));
-    }
-    if failed > 0 {
-        let first = first_failed.map(|number| {
-            let the = if failed == 1 { "it" } else { "the first" };
-            format!(": {the} is record {}", grouped(number))
-        });
-        let first = first.unwrap_or_default();
-        let failed = grouped(failed);
-        // With a filter, or without a query, the size alone can be the reason.
-        let are = if counted.failed == 1 { "is" } else { "are" };
-        left_out.push(format!(
-            "{failed} that {are} too large or took too much work{first}"
-        ));
-    }
-    if !left_out.is_empty() {
-        text.push_str(&format!(" Left out {}.", left_out.join(" and ")));
-    }
-    text
-}
-
-/// `1,204`.
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() * 4 / 3);
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
+    let broken = (skipped > 0).then(|| exporting::left_broken(skipped));
+    // With a filter, or without a query, the size alone can be the reason.
+    let large = (failed > 0).then(|| match first_failed {
+        Some(first) => exporting::left_large_from(failed, first),
+        None => exporting::left_large(failed),
+    });
+    let text = match (broken, large) {
+        (None, None) => exporting::wrote(outputs),
+        (Some(left), None) | (None, Some(left)) => exporting::wrote_left_out(outputs, &left),
+        (Some(broken), Some(large)) => exporting::wrote_left_out_both(&broken, outputs, &large),
+    };
+    text.into()
 }
 
 /// How far the export is, on the error output when that is a terminal.
@@ -410,7 +380,8 @@ impl Progress {
         if line.is_on && is_due {
             line.last = Some((Instant::now(), percent));
             let mut errors = io::stderr();
-            let _ = write!(errors, "\rExporting {percent}%").and_then(|()| errors.flush());
+            let text = exporting::progress(u64::from(percent));
+            let _ = write!(errors, "\r{text}").and_then(|()| errors.flush());
         }
     }
 
@@ -451,10 +422,7 @@ async fn export(
     let names = options.container.as_deref().map(names_of).transpose()?;
     let names = names.unwrap_or_default();
     if options.out.as_deref().is_some_and(is_dash) {
-        return Err(Refused::option(
-            "--out: the export goes to standard output without --out. A file of this name is \
-             given as ./-",
-        ));
+        return Err(Refused::option(exporting::OUT_DASH.clone()));
     }
     let (query_option, query) = query_of(&options).await?;
     let settings = settings_of(&options, query)?;
@@ -555,7 +523,7 @@ async fn export(
     Ok(Done::Written {
         counted,
         is_sampled,
-        broken: broken.map(|broken| (broken.error.offset, broken.error.fault.to_string())),
+        broken: broken.map(|broken| (broken.error.offset, broken.error.fault.text())),
     })
 }
 
@@ -575,12 +543,7 @@ fn names_of(text: &str) -> Result<Vec<String>, Refused> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let refused = || {
-        Refused::option(
-            "--in: name the list by the way to it, such as orders, data.orders or \
-             .\"odd name\"",
-        )
-    };
+    let refused = || Refused::option(exporting::IN_NAME.clone());
     let FieldPath(steps) = field_path(text).map_err(|_| refused())?;
     let names = steps.into_iter().map(|step| match step {
         FieldStep::Key(name) => Ok(name),
@@ -604,20 +567,16 @@ async fn query_of(options: &ExportOptions) -> Result<(&'static str, Option<Strin
         Ok::<_, io::Error>(bytes)
     });
     let read = read.await?;
-    let bytes = read
-        .map_err(|error| Refused::option(format!("{FROM_FILE}: {name} cannot be read: {error}")))?;
+    let bytes =
+        read.map_err(|error| Refused::option(exporting::unreadable_file(error, &name, FROM_FILE)))?;
     let text = bytes.strip_prefix(MARK).unwrap_or(&bytes);
     if text.len() as u64 > QUERY_MAX_BYTES {
         // Its last character may be cut.
-        return Err(Refused::option(format!(
-            "{FROM_FILE}: This query is too long"
-        )));
+        return Err(Refused::option(exporting::too_long_query(FROM_FILE)));
     }
     match String::from_utf8(text.to_owned()) {
         Ok(text) => Ok((FROM_FILE, Some(text))),
-        Err(_) => Err(Refused::option(format!(
-            "{FROM_FILE}: {name} is not UTF-8 text"
-        ))),
+        Err(_) => Err(Refused::option(exporting::not_utf8_file(&name, FROM_FILE))),
     }
 }
 
@@ -640,7 +599,7 @@ fn settings_of(options: &ExportOptions, query: Option<String>) -> Result<Setting
             let end = usize::try_from(error.offset).unwrap_or(usize::MAX);
             let before = &text[..text.floor_char_boundary(end)];
             let (line, column) = line_and_column(text, before.encode_utf16().count());
-            refused.message += &format!(" (line {line}, column {column})");
+            refused.message = placed(&refused.message, (line, column)).into();
         }
         return Err(refused);
     }
@@ -677,10 +636,7 @@ async fn open(
     let mut origin = Origin::Named;
     if is_dash(&path) {
         if io::stdin().is_terminal() {
-            return Err(Refused::option(
-                "Nothing is piped into bigjson. For example: \
-                 kubectl logs my-pod | bigjson export - --query '…'",
-            ));
+            return Err(Refused::option(terminal::NOTHING_PIPED_EXPORT.clone()));
         }
         if let Some(out) = options.out.clone() {
             // Before all of the input is read, which can take hours.
@@ -729,10 +685,7 @@ async fn track_at(
         return Ok(root);
     }
     if file.info().kind == FileKind::Jsonl {
-        return Err(Refused::option(format!(
-            "--in: {} has a record on each line. Only a JSON document has lists inside.",
-            file.name()
-        )));
+        return Err(Refused::option(exporting::in_lines(file.name())));
     }
     let (of_file, cancel) = (Arc::clone(&root), shared.cancel.clone());
     let found = blocking(move || {
@@ -744,9 +697,7 @@ async fn track_at(
     let gone = || {
         let given = cut(given.unwrap_or_default().to_owned());
         let name = file.name();
-        Refused::option(format!(
-            "--in: {given} leads to no list and no object in {name}"
-        ))
+        Refused::option(exporting::in_nothing(given, name))
     };
     let path = match found {
         Ok(path) => path,
@@ -795,21 +746,14 @@ async fn target_of(
     let looked = blocking(move || {
         let Some(out) = out else {
             if !is_piped && is_same(input.path(), Handle::stdout()) {
-                return Err(Refused::file(format!(
-                    "Standard output goes to {}, which is the file that is read. \
-                     Choose another one.",
-                    input.name()
-                )));
+                return Err(Refused::file(exporting::stdout_is_input(input.name())));
             }
             return Ok(None);
         };
         // Asked first: with `--overwrite` it would be replaced.
         let target = access.resolve_new(&out)?;
         if files.is_open_at(&target) || (is_piped && is_same(&target, Handle::stdin())) {
-            return Err(Refused::file(format!(
-                "{} is the file that is read. Choose another name.",
-                name_of(&out)
-            )));
+            return Err(Refused::file(exporting::out_is_input(name_of(&out))));
         }
         free_target(&access, &out, overwrite).map(Some)
     });
@@ -825,7 +769,7 @@ fn free_target(access: &Access, out: &Path, overwrite: bool) -> Result<PathBuf, 
     };
     let name = name_of(out);
     if facts.is_dir() {
-        return Err(Refused::file(format!("{name} is a folder")));
+        return Err(Refused::file(files::is_folder(name)));
     }
     // A link that stays here leads to nothing, or to something that has no path, such as the
     // pipe behind `/dev/stdout`. The bytes would not go there: the link would be replaced.
@@ -835,22 +779,17 @@ fn free_target(access: &Access, out: &Path, overwrite: bool) -> Result<PathBuf, 
         Some(facts.clone()).filter(|facts| !facts.is_file())
     };
     if let Some(there) = there {
-        let hint = if is_stdout(&there) {
-            " To write to standard output, leave --out away."
-        } else {
-            ""
+        let text = match (there.is_file(), is_stdout(&there)) {
+            (true, false) => exporting::out_nameless(name),
+            (true, true) => exporting::out_nameless_stdout(name),
+            (false, false) => exporting::out_not_regular(name),
+            (false, true) => exporting::out_not_regular_stdout(name),
         };
-        let what = if there.is_file() {
-            "leads to a file that has no name any more"
-        } else {
-            "is not a regular file"
-        };
-        return Err(Refused::file(format!(
-            "{name} {what}, so it cannot be replaced.{hint}"
-        )));
+        return Err(Refused::file(text));
     }
     if !overwrite {
-        return Err(Refused::file(exists(&format!("{name} exists"))));
+        let exists = files::exists(name);
+        return Err(Refused::file(exporting::add_overwrite(exists)));
     }
     Ok(target)
 }
@@ -974,6 +913,90 @@ mod tests {
             ),
         ] {
             assert_eq!(text, expected);
+        }
+    }
+
+    /// The values of a message stand by name, so two of one type that change places still
+    /// compile, and a test that uses the message does not see it either.
+    #[test]
+    fn each_value_of_a_sentence_stands_in_its_place() {
+        use bigjson_text::{indexes, sessions};
+        for (text, expected) in [
+            (
+                exporting::at_place(7, 3, "--filter: Nothing"),
+                "--filter: Nothing (line 3, column 7)",
+            ),
+            (
+                exporting::unreadable_file("gone", "q.js", "--query-file"),
+                "--query-file: q.js cannot be read: gone",
+            ),
+            (
+                exporting::not_utf8_file("q.js", "--query-file"),
+                "--query-file: q.js is not UTF-8 text",
+            ),
+            (
+                exporting::in_nothing("data.x", "a.json"),
+                "--in: data.x leads to no list and no object in a.json",
+            ),
+            (
+                exporting::name_filtered("csv", "events"),
+                "events.filtered.csv",
+            ),
+            (exporting::name_export("csv", "events"), "events.export.csv"),
+            (
+                terminal::no_free_port(4191, 4290),
+                "No port from 4191 to 4290 is free. Choose another with --port.",
+            ),
+            (
+                terminal::needs_yes(1_101, 100),
+                "These are 1101 files. Add --yes to open more than 100 at once.",
+            ),
+            (
+                sessions::message_too_large(2_000, 1_000),
+                "This needs a message of 2000 bytes. The limit is 1000 bytes.",
+            ),
+            (
+                sessions::list_not_found("a.json", "orders"),
+                "The list orders in a.json was not found in time, so its place is not restored.",
+            ),
+            (
+                sessions::and_unsaved("One", &sessions::LOSE_BOTH, "two"),
+                "One, and the two. Switch, and lose both?",
+            ),
+            (
+                sessions::same_name(1_000, "work"),
+                "1000 sessions have the name work. The one that was used last is open.",
+            ),
+            (sessions::file_count(1_000), "1000 files"),
+            (sessions::file_count(1), "1 file"),
+            (sessions::minutes_ago(1_000), "1000 minutes ago"),
+            (sessions::hours_ago(1_000), "1000 hours ago"),
+            (sessions::days_ago(1_000), "1000 days ago"),
+            (
+                sessions::not_opened(1_000, &sessions::PAGE_ASKS),
+                "1000 files were not opened. The page asks for each of them.",
+            ),
+            (
+                terminal::more_problems(1_000),
+                "1000 more problems. The terminal names them all.",
+            ),
+            (
+                terminal::more_problems_at_start(1_000),
+                "1000 more problems at the start. The terminal names them all.",
+            ),
+            (
+                files::left_out(1_000),
+                "The system lets bigjson open no more files, so 1000 of them were left out. \
+                 On macOS and Linux, \"ulimit -n\" with a higher number before the start \
+                 allows more.",
+            ),
+            (
+                indexes::no_room("50 GB", "49 GB"),
+                "All indexes on fields together take 49 GB of the 50 GB that they may take. \
+                 Delete some of them to make room.",
+            ),
+        ] {
+            assert_eq!(text.as_str(), expected);
         }
     }
 

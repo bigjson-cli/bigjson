@@ -30,6 +30,7 @@ use bigjson_core::save::{
 use bigjson_core::scan::validate;
 use bigjson_core::source::{Identity, ReadAt};
 use bigjson_core::table::Frame;
+use bigjson_text::exporting;
 use ordered_support::*;
 use pass_support::{ByCondition, open, wait_until_done, workers};
 use proptest::prelude::*;
@@ -1188,7 +1189,7 @@ fn a_stream_that_closes() {
         };
         match error {
             Some(Error::Write { path, reason }) => {
-                assert_eq!(path, Path::new("standard output"));
+                assert_eq!(path, Path::new(exporting::STANDARD_OUTPUT.as_str()));
                 assert_eq!(reason.kind(), io::ErrorKind::BrokenPipe);
             }
             other => panic!("{other:?}"),

@@ -891,7 +891,7 @@ fn a_session_of_somebody_else_opens_nothing_outside() {
     assert_eq!(why, ["held"; 5]);
     let said = &server.running().failures()[0].message;
     assert!(
-        said.starts_with("5 files were not opened. Somebody else made this"),
+        said.starts_with(sessions::not_opened(5, &sessions::PAGE_ASKS_AS_ANOTHER_MADE_IT).as_str()),
         "{said}"
     );
 
@@ -917,7 +917,7 @@ fn a_session_of_somebody_else_opens_nothing_outside() {
     assert_eq!(missing(&hello["session"]), wanted);
     let said = &server.running().failures()[0].message;
     assert!(
-        said.starts_with("2 files were not opened. The page"),
+        said.starts_with(sessions::not_opened(2, &sessions::PAGE_ASKS).as_str()),
         "{said}"
     );
     // The page names them by their paths, and the user picks one of them.
@@ -979,7 +979,7 @@ fn a_link_that_came_later_leads_nowhere() {
     let held = |name: &str| (name.to_owned(), "held".to_owned());
     let said = &server.running().failures()[0].message;
     assert!(
-        said.starts_with("2 files were not opened. The page"),
+        said.starts_with(sessions::not_opened(2, &sessions::PAGE_ASKS).as_str()),
         "{said}"
     );
     assert_eq!(missing(&hello["session"]), [held("a.json"), held("b.json")]);

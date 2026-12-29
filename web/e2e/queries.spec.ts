@@ -303,7 +303,7 @@ test('fits a narrow window', async ({ page, run }) => {
   await format(page).selectOption('csv');
   await dialog(page).getByRole('combobox', { name: 'Values that are not there' }).selectOption('value');
   await dialog(page).getByRole('textbox', { name: exportTexts.valueToWrite }).fill('a text without quotes');
-  await expect(dialog(page)).toContainText('The value must be JSON: text needs double quotes');
+  await expect(dialog(page)).toContainText(exportTexts.notJson);
   await field(page).fill(`$.map(r => ({a: ${'nothing_of_that_name'.repeat(6)}}))`);
   await expect(error(page)).toContainText('Unknown name');
 
