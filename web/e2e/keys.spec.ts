@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import {
   answered,
   applyTyped,
@@ -122,11 +123,11 @@ test('every shortcut', async ({ page, run }) => {
 
   await test.step('Ctrl O or ⌘O opens files', async () => {
     await press('ControlOrMeta+o');
-    await expect(dialog('Open files')).toBeVisible();
+    await expect(dialog(sidebar.openTitle)).toBeVisible();
   });
 
   await test.step('↑ ↓ Home End in the file list', async () => {
-    const files = dialog('Open files').locator('.browser-list').getByRole('option');
+    const files = dialog(sidebar.openTitle).locator('.browser-list').getByRole('option');
     await files.first().focus();
     const count = await files.count();
     await press('End');

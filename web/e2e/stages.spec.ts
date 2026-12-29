@@ -14,6 +14,8 @@ import {
 import { dirname, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as pending from '../src/texts/pending.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import {
   answered,
@@ -433,8 +435,8 @@ test('lives without a session', async ({ page, run }) => {
   await expect(page.locator('#files .file')).toHaveCount(0);
   await expect(tree(page)).toBeHidden();
   await page.keyboard.press('ControlOrMeta+o');
-  await dialog(page, 'Open files').getByLabel('Path').fill(path);
-  await dialog(page, 'Open files').getByRole('button', { name: 'Open file' }).click();
+  await dialog(page, sidebar.openTitle).getByLabel(pending.path).fill(path);
+  await dialog(page, sidebar.openTitle).getByRole('button', { name: sidebar.openFile }).click();
   await expect(record(page, '1')).toBeVisible();
   await expect(tree(page)).toBeHidden();
   // The numbers begin anew, and so does the tree.
