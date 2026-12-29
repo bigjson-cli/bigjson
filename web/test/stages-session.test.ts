@@ -9,6 +9,8 @@ import { applyFilter } from '../src/filterbar.ts';
 import type { ContainerPath, Stage, StageChange, StageFilter } from '../src/protocol/index.ts';
 import { chainOf } from '../src/stages.ts';
 import * as common from '../src/texts/common.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
 import type { ServerMessage } from '../src/transport.ts';
 import { failure, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
@@ -1805,7 +1807,7 @@ describe('the bar holds what stands there, and nothing else', () => {
       'deletes',
       remove(2),
       null,
-      [/^The stage \u2068n > 100\u2069 was deleted/, /^The filter was not applied/],
+      [/^The stage \u2068n > 100\u2069 was deleted/, filterBar.notAppliedReopened],
     ],
   ])('a filter is entered on the way, and another tab %s the stage', async (_, step, stage, told) => {
     const shown = await show([add(ODD), add('n > 100')]);
@@ -2502,7 +2504,7 @@ it('a copy is one filter', async () => {
   const { stages, notices } = await show([add(ODD), add('$line > 5', 1, true), add(deep, undefined, true)]);
   await stages.copyAsFilter(2);
   expect(text).toBe('(odd == true) and (not ($line > 5))');
-  expect(notices).toEqual(['Copied']);
+  expect(notices).toEqual([statusBar.copied]);
   text = null;
   await stages.copyAsFilter(3);
   expect(text).toBeNull();
