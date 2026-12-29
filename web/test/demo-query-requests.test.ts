@@ -1097,6 +1097,17 @@ describe('the offers inside of a condition', () => {
     expect(putIn('$.map(r => ({a: r.level})).filter(a == ', 'value', 1)).toEqual(['a == "info"']);
   });
 
+  it('the fields behind a name stand in the order of the profile', () => {
+    const profile = profileOf(...['b', '[].id', 'a'].map((path) => field(path, ['string'])));
+    const found = (text: string) => offersOf(text, profile).map(({ label }) => label);
+    expect(found('$.map(r => r.l.some(r.')).toEqual(['r.b', 'r[].id', 'r.a']);
+    // Of a value inside of it the members come first, as in the program.
+    const inner = profileOf(...['v[]', 'v.a'].map((path) => field(path, ['string'])));
+    const text = '$.map(r => ({x: r.v})).filter(x';
+    expect(offersOf(`${text}.`, inner).map(({ label }) => label)).toEqual(['x.a']);
+    expect(offersOf(text, inner).map(({ label }) => label)).toEqual(['x.a', 'x[]']);
+  });
+
   it('fields behind a name whose path begins with a dot or a bracket', () => {
     const top = [{ value: '"x"', share: 1 }];
     const profile = profileOf(
