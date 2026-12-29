@@ -55,39 +55,9 @@ kind = "question"
 where = "in Save as session and New session"
 text = "Data is still coming through the pipe. Save without it?"
 
-[reading_ends]
-kind = "warning"
-where = "before a switch"
-text = "Opening another session ends the reading."
-
-[input_deleted]
-kind = "warning"
-where = "the same"
-text = "What was piped in is deleted. It cannot be opened again."
-
 [not_savable]
 kind = "title"
 text = "The session cannot be saved"
-
-[input_open]
-kind = "title"
-text = "Standard input is open"
-
-[go_over]
-kind = "action"
-text = "Switch"
-
-[export_runs]
-kind = "title"
-text = "An export is running"
-
-[export_stops]
-kind = "warning"
-text = "Opening another session stops it."
-
-[stop_and_switch]
-kind = "action"
-text = "Stop it and switch"
 
 [left]
 kind = "notification"
