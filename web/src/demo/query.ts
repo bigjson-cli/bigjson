@@ -1144,14 +1144,27 @@ const asLabelled = (fields: KnownField[]): Labelled[] =>
   fields.map((field) => ({ label: field.path, field }));
 
 /** The field that a path leads to: through `$record`, a name, or from where the cursor is. */
+/** `$record` and the names of the query, with the fields behind them. */
+const startsOf = ({ record, names }: Scope): (readonly [string, readonly KnownField[]])[] => [
+  ['$record', record],
+  ...names.map(({ name, fields }) => [name, fields] as const),
+];
+
+/** Whether steps follow a name in a path. */
+const goesOnFrom = (name: string, path: string): boolean =>
+  path.startsWith(name) && /^[.[]/.test(path.slice(name.length));
+
+/** A field behind a name. Its path can begin with a dot or a bracket: `."user-agent"`, `[].id`. */
+const joined = (name: string, { path }: KnownField): string => name + (/^[.[]/.test(path) ? '' : '.') + path;
+
 function findField(scope: Scope, path: string): KnownField | undefined {
   if (!path) return undefined;
   if (path === '.') return scope.self;
-  const [first = '', ...rest] = path.split('.');
-  const named = scope.names.find(({ name }) => name === first);
-  if (named && rest.length === 0) return named.value;
-  const fields = first === '$record' ? scope.record : named?.fields;
-  if (fields) return fields.find((field) => field.path === rest.join('.'));
+  const named = scope.names.find(({ name }) => name === path);
+  if (named) return named.value;
+  for (const [name, fields] of startsOf(scope)) {
+    if (goesOnFrom(name, path)) return fields.find((field) => joined(name, field) === path);
+  }
   return scope.fields.find(({ label }) => label === path)?.field;
 }
 
@@ -1266,13 +1279,10 @@ const fieldOffer =
 /** The members that go on a typed `$record.` or name and a dot. `null`: the text has neither. */
 function membersOf(typed: string, scope: Scope, profile: Known): Offer[] | null {
   const needle = typed.toLowerCase();
-  for (const [name, fields] of [
-    ['$record', scope.record] as const,
-    ...scope.names.map(({ name, fields }) => [name, fields] as const),
-  ]) {
-    if (!needle.startsWith(`${name.toLowerCase()}.`)) continue;
+  for (const [name, fields] of startsOf(scope)) {
+    if (!goesOnFrom(name.toLowerCase(), needle)) continue;
     return fields
-      .map((field) => ({ label: `${name}.${field.path}`, field }))
+      .map((field) => ({ label: joined(name, field), field }))
       .filter(({ label }) => label.toLowerCase().startsWith(needle) && label.toLowerCase() !== needle)
       .map(fieldOffer(profile, ' '));
   }

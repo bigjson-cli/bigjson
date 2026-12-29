@@ -2,8 +2,10 @@
 // section 2). It is written from the reference, and not from the program: only then does a
 // case that both pass say something.
 import type { TextRange, Token, TokenKind } from '../../protocol/index.ts';
+import type { Text } from '../../text.ts';
 import * as queries from '../../texts/queries.ts';
 import { QUERY_PATTERN_BYTES, QUERY_PATTERNS } from '../limits.ts';
+import { type Cut, cut } from '../query.ts';
 import { utf8Length } from '../text.ts';
 import { readPattern, TOO_LARGE } from './pattern.ts';
 
@@ -23,9 +25,10 @@ export class QueryError extends Error {
 export interface Lexeme extends Token {
   /**
    * - `run`: characters of a template, with its backquotes.
+   * - `condition`: all that stands in the brackets of `filter`, `some`, `every` or `find`.
    * - `bad`: what cannot be read.
    */
-  kind: 'word' | 'number' | 'text' | 'run' | 'pattern' | 'symbol' | 'comment' | 'bad';
+  kind: 'word' | 'number' | 'text' | 'run' | 'pattern' | 'symbol' | 'comment' | 'condition' | 'bad';
   /** As it is typed. */
   text: string;
   /** Of a text and a run: the characters that are meant. */
@@ -35,6 +38,8 @@ export interface Lexeme extends Token {
   closes: boolean;
   /** Of a pattern. */
   pattern?: RegExp;
+  /** Of a condition: its tokens, and the bracket that ends it. */
+  cut?: Cut;
 }
 
 /** Words that begin a statement in JavaScript. */
@@ -51,6 +56,9 @@ export const FUNCTION_WORDS: ReadonlySet<string> = new Set(
   'is Number String JSON Object Array Math'.split(' '),
 );
 const OPERATOR_WORDS: ReadonlySet<string> = new Set(['in', 'typeof', 'instanceof']);
+
+/** What asks whether to keep a value. In its brackets stands a condition. */
+export const ASKING = ['filter', 'some', 'every', 'find'] as const;
 
 const SPACE = /\s+/y;
 const LINE_COMMENT = /\/\/[^\n]*/y;
@@ -134,6 +142,8 @@ class Lexer {
   readonly #braces: (number | null)[] = [];
   #at = 0;
   #last: Lexeme | undefined;
+  /** The piece before that one. */
+  #previous: Lexeme | undefined;
   #patterns = 0;
   #problem: Problem | null = null;
   #open: number | null = null;
@@ -158,7 +168,7 @@ class Lexer {
     const lexeme = { kind, start, end, text, value: '', opens: false, closes: false, ...more };
     const added: Lexeme = { type: 'error', ...lexeme };
     this.#lexemes.push(added);
-    if (kind !== 'comment') this.#last = added;
+    if (kind !== 'comment') [this.#previous, this.#last] = [this.#last, added];
     this.#at = end;
   }
 
@@ -220,11 +230,56 @@ class Lexer {
       this.#bad(queries.unexpected(found), at + found.length);
       this.#last = undefined; // it stands for no value
     } else {
+      const isCondition = symbol === '(' && this.#isBehindAsking();
       this.#add('symbol', at + symbol.length);
+      if (isCondition) this.#condition(this.#previous?.text ?? '');
       if (symbol === '{') this.#braces.push(null);
       const template = symbol === '}' ? this.#braces.pop() : null;
       if (typeof template === 'number') this.#run(template, false);
     }
+  }
+
+  /** Whether a word such as `filter` was read last, behind a dot. */
+  #isBehindAsking(): boolean {
+    const [dot, word] = [this.#previous, this.#last];
+    return (
+      word?.kind === 'word' &&
+      (ASKING as readonly string[]).includes(word.text) &&
+      dot?.kind === 'symbol' &&
+      ['.', '?.'].includes(dot.text)
+    );
+  }
+
+  /** The text up to the `)` that closes the call, or to the end. `word`: what is called. */
+  #condition(word: string): void {
+    const found = cut(this.#text, this.#at);
+    const tokens = found.tokens.map((token) =>
+      token.type === 'regex' || token.isOfPattern ? this.#patternIn(token) : token,
+    );
+    // The old form goes before what is wrong behind it.
+    if (found.arrow) this.#fail(queries.writeOnlyCondition(word), found.arrow.start, found.arrow.end);
+    const bad = tokens.find(({ type }) => type === 'error');
+    if (bad) this.#fail(bad.problem ?? '', bad.start, bad.end);
+    const end = found.close ?? this.#text.length;
+    this.#add('condition', end, { cut: { ...found, tokens, problem: null } });
+  }
+
+  /** A pattern of a condition: it is read, and counted, as the others of the query are. */
+  #patternIn(token: Cut['tokens'][number]): Cut['tokens'][number] {
+    const { start, end } = token;
+    const bodyEnd = endOfPattern(this.#text, start);
+    const [body, flags] = [this.#text.slice(start + 1, bodyEnd - 1), this.#text.slice(bodyEnd, end)];
+    const test = this.#readPattern(body, flags);
+    if (typeof test === 'string') return { type: 'error', start, end, value: '', problem: test };
+    const typed = { kind: 'pattern', pattern: body, flags } as const;
+    return { type: 'regex', start, end, value: '', pattern: { test, typed } };
+  }
+
+  /** A pattern without its slashes, or why it is none. */
+  #readPattern(body: string, flags: string): RegExp | Text {
+    this.#patterns += 1;
+    if (this.#patterns > QUERY_PATTERNS) return queries.tooManyPatterns(QUERY_PATTERNS);
+    return utf8Length(body) > QUERY_PATTERN_BYTES ? TOO_LARGE : readPattern(body, flags);
   }
 
   #number(): void {
@@ -251,13 +306,7 @@ class Lexer {
     }
     const flags = matchAt(FLAGS, text, bodyEnd);
     const end = bodyEnd + flags.length;
-    this.#patterns += 1;
-    if (this.#patterns > QUERY_PATTERNS) {
-      this.#bad(queries.tooManyPatterns(QUERY_PATTERNS), end);
-      return;
-    }
-    const body = text.slice(this.#at + 1, bodyEnd - 1);
-    const pattern = utf8Length(body) > QUERY_PATTERN_BYTES ? TOO_LARGE : readPattern(body, flags);
+    const pattern = this.#readPattern(text.slice(this.#at + 1, bodyEnd - 1), flags);
     if (typeof pattern === 'string') this.#bad(pattern, end);
     else this.#add('pattern', end, { pattern });
   }
@@ -374,6 +423,7 @@ function colourOf(
 ): TokenKind {
   switch (kind) {
     case 'bad':
+    case 'condition': // its tokens have their own
       return 'error';
     case 'comment':
     case 'number':
@@ -400,6 +450,7 @@ function colourOf(
 export function tokensOf(text: string): Token[] {
   const { lexemes, open } = read(text);
   const tokens = lexemes
+    .flatMap((lexeme): Token[] => lexeme.cut?.tokens ?? [lexeme])
     .filter(({ start }) => open === null || start < open)
     .map(({ start, end, type }): Token => ({ start, end, type }));
   if (open !== null) tokens.push({ start: open, end: text.length, type: 'error' });
