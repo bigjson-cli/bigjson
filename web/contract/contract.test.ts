@@ -2,12 +2,15 @@
 // hold the same data. The tests of the page run against the demo server, so where
 // the two differ, the page is tested against the wrong thing.
 //
+// A refusal is compared with its sentence, not only its code.
+//
 // Not compared are ids, `at` and `bytes`: the demo gives every record the same
 // room in a file that does not exist.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { SampleFile } from '../src/demo/data.ts';
 import { suggestedName } from '../src/paths.ts';
 import type {
   ContainerIndexes,
@@ -17,13 +20,18 @@ import type {
   OpenFile,
   OpenSession,
   RecordGetAnswer,
+  StageChange,
   ValuePath,
   ViewRecord,
   WindowFrom,
 } from '../src/protocol/index.ts';
+import * as filters from '../src/texts/filters.ts';
+import * as sessions from '../src/texts/sessions.ts';
+import * as terminal from '../src/texts/terminal.ts';
 import {
   demo,
   type Name,
+  ODD_SESSIONS,
   paddedEvents,
   program,
   RECORDS,
@@ -46,6 +54,19 @@ async function same<T>(ask: (tab: Tab) => Promise<T>): Promise<T> {
   expect(ofProgram).toEqual(ofDemo);
   return ofProgram as T;
 }
+
+/** A code and its sentence. `null`: it was not refused. */
+type Refusal = { code: string; message: string } | null;
+const wordsOf = ({ code, message }: Refused) => ({ code, message });
+const refusalOf = async (request: Promise<unknown>): Promise<Refusal> => {
+  try {
+    await request;
+    return null;
+  } catch (error) {
+    if (error instanceof Refused) return wordsOf(error);
+    throw error;
+  }
+};
 
 const textOf = (answer: RecordGetAnswer) => ('text' in answer ? answer.text.trimEnd() : 'an outline');
 
@@ -174,36 +195,6 @@ describe('the demo server and the program', () => {
     }
   });
 
-  it('refusals have the same code', async () => {
-    const code = (ask: (tab: Tab) => Promise<unknown>) =>
-      same(async (tab) => {
-        try {
-          await ask(tab);
-          return 'no refusal';
-        } catch (error) {
-          if (error instanceof Refused) return error.code;
-          throw error;
-        }
-      });
-
-    expect(await code((tab) => window(tab, 999_999, { fraction: 0 }, 1, 1))).toBe('not_open');
-    expect(
-      await code(async (tab) => {
-        const { file, view } = await listOf(tab, 'events');
-        const [first] = (await window(tab, view.id, { number: 1 }, 1, 1)).records;
-        return tab.view(file, [first?.id ?? '', 'status']);
-      }),
-    ).toBe('container_gone');
-    expect(
-      await code(async (tab) => {
-        const file = await tab.open('events');
-        // No record starts inside the first line.
-        return tab.ask('record.get', { file, container: [], record: '1' });
-      }),
-    ).toBe('bad_id');
-    expect(await code((tab) => tab.ask('file.open', { path: '/no/such/file.jsonl' }))).toBe('not_found');
-  });
-
   it('filtered windows are equal', async () => {
     for (const name of ['events', 'orders'] as const) {
       let found = 0;
@@ -240,14 +231,14 @@ describe('the demo server and the program', () => {
     }
   });
 
-  it('refused filters have the same code and span', async () => {
+  it('refused filters have the same sentence and span', async () => {
     for (const text of ['level ==', '(a == 1', 'a matches /(/']) {
       const refused = await same(async (tab) => {
         const file = await tab.open('events');
         try {
           await tab.filtered(file, [], text);
         } catch (error) {
-          if (error instanceof Refused) return { code: error.code, span: error.span };
+          if (error instanceof Refused) return { ...wordsOf(error), span: error.span };
           throw error;
         }
         return null;
@@ -378,16 +369,6 @@ async function pair<T>(
   }
 }
 
-const refusalOf = async (request: Promise<unknown>): Promise<string> => {
-  try {
-    await request;
-    return 'no refusal';
-  } catch (error) {
-    if (error instanceof Refused) return error.code;
-    throw error;
-  }
-};
-
 /** The servers give the same sample another file name. */
 const nameOf = (path: string | null): string | null =>
   /(events|users|orders)[^\\/]*$/.exec(path ?? '')?.[1] ?? path;
@@ -458,11 +439,11 @@ describe('sessions and indexes', () => {
     for (const { order } of answer) expect(order).toEqual(['answer', 'files.updated', 'session.updated']);
   });
 
-  it('refused names have the same code', async () => {
+  it('refused names have the same sentence', async () => {
     const codes = await pair(async (tab) => {
       const create = (name: string) =>
         refusalOf(tab.ask('session.create', { name, files: 'none', force: true }));
-      const codes: string[] = [];
+      const codes: Refusal[] = [];
       for (const name of ['a/b', 'a\\b', '', '   ', 'x'.repeat(65), 'a\nb']) codes.push(await create(name));
       codes.push(await create('there'), await create('there'), await create('THERE'));
       const { sessions } = await tab.ask('session.list', {});
@@ -475,8 +456,13 @@ describe('sessions and indexes', () => {
       codes.push(await refusalOf(tab.ask('session.open', { session: 'nobody-00000000' })));
       return codes;
     });
-    expect(codes.slice(0, 3)).toEqual(['bad_name', 'bad_name', 'bad_name']);
-    expect(codes.slice(6, 9)).toEqual(['no refusal', 'exists', 'exists']);
+    const badName = { code: 'bad_name', message: sessions.nameLength(64) };
+    expect(codes.slice(0, 3)).toEqual([badName, badName, badName]);
+    expect(codes.slice(6, 9)).toEqual([
+      null,
+      { code: 'exists', message: sessions.nameTaken('there') },
+      { code: 'exists', message: sessions.nameTaken('THERE') },
+    ]);
   });
 
   /** Paths, states and shares of the indexes on fields, once all of them `are` so. */
@@ -531,7 +517,9 @@ describe('sessions and indexes', () => {
       steps.push(await indexesThat(tab, file, ({ fields }) => fields.length === 0));
       return steps;
     });
-    expect(steps.slice(0, 5)).toEqual(['session', 'no_session', 'no_session', null, 'index_refused']);
+    const noSession = { code: 'no_session', message: sessions.noneOpen };
+    const noField = { code: 'index_refused', message: filters.expectedFieldPath };
+    expect(steps.slice(0, 5)).toEqual(['session', noSession, noSession, null, noField]);
     expect(steps[5]).toEqual([
       { path: 'level', state: 'ready', share: 1 },
       { path: 'user.id', state: 'ready', share: 1 },
@@ -611,4 +599,261 @@ describe('sessions and indexes', () => {
       ['b == 2', '*a == 1'],
     ]);
   });
+
+  /** What a page gets that asks for something wrong: one request for each reason. */
+  it('every refusal has the same words', async () => {
+    const LARGE = `"${'x'.repeat(17 * 1024 * 1024)}"`;
+    const large: SampleFile = {
+      ...{ dir: '/large/', name: 'large.jsonl', kind: 'jsonl', sizeLabel: '' },
+      content: { count: 1, recordBytes: LARGE.length + 1, make: () => ({ text: LARGE, valid: true }) },
+    };
+    const folder = await mkdtemp(join(tmpdir(), 'bigjson-refusals-'));
+    await writeFile(join(folder, large.name), `${LARGE}\n`);
+    const own = [demo({ sessions: ODD_SESSIONS ?? [] }, [large]), await program()];
+    try {
+      const paths = [`${large.dir}${large.name}`, join(folder, large.name)];
+      const [ofDemo, ofProgram] = await Promise.all(
+        own.map((server, at) => refusalsOf(server, paths[at] ?? '')),
+      );
+      expect(ofProgram).toEqual(ofDemo);
+      const codes = Object.entries(ofProgram ?? {}).map(([what, refusal]) => `${what}: ${refusal?.code}`);
+      expect(codes).toEqual(REFUSALS);
+    } finally {
+      await Promise.all(own.map((server) => server.stop()));
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('every refusal of a large file has the same words', async () => {
+    const refused = await onLargeEvents(async (tab, file) => {
+      const { id: view } = await tab.view(file, []);
+      const [first] = (await window(tab, view, { number: 1 }, 1, 1)).records;
+      const create = (fields: string[], container: ContainerPath = []) =>
+        refusalOf(tab.ask('index.create', { file, container, fields }));
+      // The program needs much longer for 300 MiB than for the next message.
+      const stopped = refusalOf(tab.ask('export', { view, format: 'jsonl' }));
+      await tab.ask('cancel', { target: tab.lastId() });
+      const refused = {
+        stopped: await stopped,
+        withoutSession: await create(['level']),
+        inside: await create(['id'], [first?.id ?? '', 'user']),
+      };
+      await tab.ask('session.create', { name: 'work', files: 'current' });
+      const many = Array.from({ length: 17 }, (_, n) => `f${n}`);
+      return { ...refused, noField: await create(['level ==']), tooMany: await create(many) };
+    });
+    expect(Object.values(refused).map((one) => one?.code)).toEqual([
+      ...['cancelled', 'no_session', 'index_refused', 'index_refused', 'index_refused'],
+    ]);
+  });
 });
+
+/**
+ * What is asked for in `refusalsOf`, and the code of the answer. A code that is missing here is
+ * one that the demo never gives (`no_permission`, `encoding`, `read_failed`, …) or one of the
+ * changes and saves of phase 3.
+ */
+const REFUSALS = [
+  'a path that is not there: not_found',
+  'a folder as a file: is_folder',
+  'a folder that is not there: not_found',
+  'a file as a folder: not_found',
+  'a file that is not open: not_open',
+  'a view that is not open: not_open',
+  'a record that is gone: bad_id',
+  'a place that is gone: bad_id',
+  'a value that is gone: bad_id',
+  'a list that is gone: container_gone',
+  'a value that is too large to copy: too_large',
+  'a filter: filter',
+  'a filter with a word that is close: filter',
+  'a filter that is too long: filter',
+  'a pattern: regex',
+  'a flag of a pattern: regex',
+  'too many patterns: regex',
+  'too many patterns in a chain: regex',
+  'a query: query',
+  'a query without columns: query',
+  'a query that is too long: query',
+  'a value for what is missing: bad_request',
+  'a full history of filters: filter',
+  'a full history of queries: query',
+  'a target that exists: exists',
+  'the source as target: write_failed',
+  'an index of a small file: index_refused',
+  'an index inside a line: index_refused',
+  'a stage without a filter: filter',
+  'a stage that is gone: stage_refused',
+  'a stage that is there: stage_refused',
+  'the name of a stage: bad_name',
+  'too many stages: stage_refused',
+  'a chain that is too deep: stage_refused',
+  'a chain that is too long: filter',
+  'a chain that is too long for a filter: filter',
+  'stages that are too long: stage_refused',
+  'no session to save: no_session',
+  'no session to mend: no_session',
+  'a request without a field: bad_request',
+  'a request without a name: bad_request',
+  'a field with a wrong value: bad_request',
+  'a preference that is not there: bad_request',
+  'a session with a bad name: bad_name',
+  'a session that is there: exists',
+  'a session that is not there: not_found',
+  'a session that is open: busy',
+  'a file that is not missing: not_found',
+  'a move of two files: bad_request',
+  'a session that is open elsewhere: session_busy',
+  'a session that is damaged: session_damaged',
+];
+
+/** Asks for all of `REFUSALS`, in their order. `large` is a file with one large record. */
+async function refusalsOf(server: Server, large: string): Promise<Record<string, Refusal>> {
+  const { tab } = server;
+  const places = await server.places();
+  const found: Record<string, Refusal> = {};
+  /** Notes a refusal, with the names of this server taken out. */
+  const note = async (what: string, request: Promise<unknown>, own: Record<string, string> = {}) => {
+    const refusal = await refusalOf(request);
+    let message = refusal?.message ?? '';
+    for (const [name, value] of Object.entries(own)) message = message.replaceAll(value, `<${name}>`);
+    found[what] = refusal && { ...refusal, message };
+  };
+  /** The same for a message that cannot be read: the reason is that of a library. */
+  const noteUnread = async (what: string, request: Promise<unknown>) => {
+    await note(what, request);
+    const envelope = terminal.messageUnreadable('');
+    const refusal = found[what];
+    if (refusal?.message.startsWith(envelope)) found[what] = { ...refusal, message: envelope };
+  };
+  await tab.ask('hello', {});
+  const file = await tab.open('events');
+  const { id: view } = await tab.view(file, []);
+  const [first] = (await window(tab, view, { number: 1 }, 1, 1)).records;
+  const record = { file, container: [], record: first?.id ?? '' };
+  const spec = (text: string, within: string[] = []) =>
+    tab.ask('view.open', {
+      ...{ file, container: [] },
+      spec: { mode: 'filter', text, ...(within.length > 0 && { within: within.map((text) => ({ text })) }) },
+    });
+  const exported = (fields: object) => tab.ask('export', { view, format: 'jsonl', ...fields });
+
+  await note('a path that is not there', tab.ask('file.open', { path: '/no/such/file.jsonl' }));
+  await note('a folder as a file', tab.ask('file.open', { path: places.folder }), { folder: places.folder });
+  await note('a folder that is not there', tab.ask('fs.list', { path: '/no/such', all: false }));
+  await note('a file as a folder', tab.ask('fs.list', { path: places.file, all: false }), {
+    file: places.file,
+  });
+  await note('a file that is not open', tab.ask('view.open', { file: 999_999, container: [], spec: null }));
+  await note('a view that is not open', window(tab, 999_999, { fraction: 0 }, 1, 1));
+
+  // No record starts inside the first line.
+  await note('a record that is gone', tab.ask('record.get', { ...record, record: '1' }));
+  await note('a place that is gone', window(tab, view, { id: '1' }, 1, 1));
+  await note('a value that is gone', tab.ask('record.get', { ...record, path: ['user', 'a "b"', 3] }), {
+    id: `${record.record} →`,
+  });
+  await note('a list that is gone', tab.view(file, [record.record, 'status']));
+  const one = (await server.openPath?.(large)) ?? 0;
+  await note(
+    'a value that is too large to copy',
+    tab.ask('record.get', { file: one, container: [], record: '0', full: true }),
+  );
+  await tab.ask('file.close', { file: one });
+
+  const patterns = (count: number) => Array(count).fill('/a/').join(' or ');
+  const text = (bytes: number) => `"${'x'.repeat(bytes - 2)}"`;
+  const MIB = 1024 * 1024;
+  await note('a filter', spec('level =='));
+  await note('a filter with a word that is close', spec('lenn(level) == 1'));
+  await note('a filter that is too long', spec(text(MIB + 1)));
+  await note('a pattern', spec('level matches /(/'));
+  await note('a flag of a pattern', spec('level matches /a/q'));
+  await note('too many patterns', spec(patterns(101)));
+  await note('too many patterns in a chain', spec(patterns(60), [patterns(60)]));
+  await note('a query', exported({ query: '$.map(r => ' }));
+  await note('a query without columns', exported({ format: 'csv', query: '$.map(r => r.level)' }));
+  await note('a query that is too long', exported({ query: `$.map(r => ${text(MIB)})` }));
+  await note(
+    'a value for what is missing',
+    exported({ format: 'csv', query: '$.map(r => ({a: r.a}))', missing: { value: 'abc' } }),
+  );
+  /** Uses and stars texts until there is no room for one more. */
+  const fill = async (use: 'historyUse' | 'queryUse', star: 'historyStar' | 'queryStar', make: Make) => {
+    for (let n = 0; n < 40; n++) {
+      const value = make(n);
+      await tab.ask('prefs.set', { key: use, value });
+      await tab.ask('prefs.set', { key: star, value: { text: value, starred: true } });
+    }
+  };
+  type Make = (n: number) => string;
+  await note(
+    'a full history of filters',
+    fill('historyUse', 'historyStar', (n) => `${n} == ${text(900_000)}`),
+  );
+  await note(
+    'a full history of queries',
+    fill('queryUse', 'queryStar', (n) => `$.map(r => ${n} + ${text(200_000)})`),
+  );
+
+  const target = join(places.folder, 'out.jsonl');
+  await exported({ path: target });
+  await note('a target that exists', exported({ path: target }));
+  const { files } = await tab.ask('hello', {});
+  const source = files.find(({ id }) => id === file);
+  await note('the source as target', exported({ path: source?.path, overwrite: true }), {
+    source: source?.name ?? '',
+  });
+  const index = (container: ContainerPath) => tab.ask('index.create', { file, container, fields: ['id'] });
+  await note('an index of a small file', index([]));
+  await note('an index inside a line', index([record.record, 'user']));
+
+  const change = (change: StageChange) => tab.ask('stages.change', { file, container: [], change });
+  const add = async (text: string) => (await change({ kind: 'add', text })).stage ?? 0;
+  await note('a stage without a filter', add(' '));
+  await note('a stage that is gone', change({ kind: 'delete', stage: 999 }));
+  await add('a == 1');
+  const stage = await add('a == 2');
+  await note('a stage that is there', change({ kind: 'edit', stage, text: 'a == 1' }));
+  await note('the name of a stage', change({ kind: 'rename', stage, name: 'x'.repeat(65) }));
+  await note(
+    'too many stages',
+    (async () => {
+      for (let n = 0; n <= 500; n++) await add(`b == ${n}`);
+    })(),
+  );
+  const chain = (texts: string[]) => tab.ask('stages.text', { within: texts.map((text) => ({ text })) });
+  await note('a chain that is too deep', chain(Array(21).fill('a == 1')));
+  await note('a chain that is too long', chain([text(600_000), text(600_000)]));
+  await note(
+    'a chain that is too long for a filter',
+    tab.ask('stages.text', { within: [{ text: `a == 1 or ${text(600_000)}`, rest: true }] }),
+  );
+  await tab.ask('stages.change', { file, container: [], change: { kind: 'delete', stage } });
+  await change({ kind: 'edit', stage: 1, text: text(600_000) });
+  await note('stages that are too long', add(text(600_001)));
+
+  await note('no session to save', tab.ask('session.save', { view: { active: null, places: [] } }));
+  await note('no session to mend', tab.ask('session.mend', { files: [], how: 'open' }));
+  await noteUnread('a request without a field', tab.ask('session.open', {} as never));
+  await noteUnread('a request without a name', tab.ask(undefined as never, {} as never));
+  await noteUnread('a field with a wrong value', window(tab, view, { fraction: 0 }, 5 as never, 1));
+  await noteUnread('a preference that is not there', tab.ask('prefs.set', { key: 'foo', value: 1 } as never));
+
+  // What makes sessions comes last: it changes what is open.
+  const odd = await server.oddSessions();
+  const create = (name: string) => tab.ask('session.create', { name, files: 'none', force: true });
+  await note('a session with a bad name', create('a/b'));
+  const { session } = await create('there');
+  await note('a session that is there', create('THERE'));
+  await note('a session that is not there', tab.ask('session.open', { session: 'nobody-00000000' }));
+  await note('a session that is open', tab.ask('session.delete', { session: session?.id ?? '' }));
+  const mend = (files: string[]) => tab.ask('session.mend', { files, how: 'move', path: '/c.jsonl' });
+  await note('a file that is not missing', mend(['/a.jsonl']));
+  // The reason is ours, so it is compared too.
+  await note('a move of two files', mend(['/a.jsonl', '/b.jsonl']));
+  const open = (session: string) => tab.ask('session.open', { session, force: true });
+  await note('a session that is open elsewhere', open(odd.elsewhere));
+  await note('a session that is damaged', open(odd.damaged), { id: odd.damaged });
+  return found;
+}

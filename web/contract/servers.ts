@@ -1,7 +1,7 @@
 // One tab of each server: the demo server, and the real program on the files of
 // `cargo xtask gen`.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +32,7 @@ export type Name = 'events' | 'users' | 'orders';
 
 export type End = ViewWindowAnswer['end'];
 
+/** Why a server refused a request: its code, and the sentence that the user reads. */
 export class Refused extends Error {
   readonly code: ErrorCode;
   readonly span: unknown;
@@ -45,6 +46,8 @@ export class Refused extends Error {
 export interface Tab {
   /** The messages of the server so far, for `after`. */
   mark(): number;
+  /** The number of the last request, to cancel it. */
+  lastId(): number;
   /** The first message after a mark that fits, one that has come already or one to come. */
   after(mark: number, what: string, fits: (message: ServerMessage) => boolean): Promise<ServerMessage>;
   /** What came after a mark, in its order: the names of these events, and `answer`. */
@@ -69,8 +72,23 @@ export interface Tab {
   counted(view: number): Promise<ViewCount>;
 }
 
+/** Where each server has what the requests about refusals name. */
+export interface Places {
+  /** A folder with files. */
+  folder: string;
+  /** A file in it, which is not open. */
+  file: string;
+}
+
 export interface Server {
   tab: Tab;
+  places(): Promise<Places>;
+  /**
+   * The ids of a session that another bigjson has open, and of one whose state does not say
+   * its format. For the demo they are options of `demo`; the program makes them, and leaves
+   * the open session for that.
+   */
+  oddSessions(): Promise<Record<'elsewhere' | 'damaged', string>>;
   /** The file name under which a download arrives. Only the program makes a file. */
   downloadName?(id: string): Promise<string>;
   /** Opens a file of a test by its path, and waits until it is indexed. */
@@ -180,6 +198,7 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
 
   return {
     mark: () => seen.length,
+    lastId: () => id,
     after: (mark, what, fits) => wait(what, fits, mark),
     order: (mark, events) =>
       seen
@@ -244,6 +263,12 @@ function samples(): SampleFile[] {
   return ['events', 'users', 'orders'].map((name) => shortened(sample(name)));
 }
 
+/** Two sessions that cannot be opened, for `oddSessions`. */
+export const ODD_SESSIONS: DemoOptions['sessions'] = [
+  { name: 'elsewhere', files: [], state: 'elsewhere' },
+  { name: 'damaged', files: [], state: 'damaged' },
+];
+
 /** `more`: files besides the three, which are open from the start. */
 export function demo(options: Omit<DemoOptions, 'samples'> = {}, more: SampleFile[] = []): Server {
   const files = [...samples(), ...more];
@@ -256,6 +281,12 @@ export function demo(options: Omit<DemoOptions, 'samples'> = {}, more: SampleFil
   const tab = tabOf(transport, paths);
   return {
     tab,
+    places: async () => ({ folder: '/var/log/shop', file: '/var/log/shop/nginx.conf' }),
+    oddSessions: async () => {
+      const { sessions } = await tab.ask('session.list', {});
+      const idOf = (wanted: string) => sessions.find(({ state }) => state === wanted)?.id ?? '';
+      return { elsewhere: idOf('elsewhere'), damaged: idOf('damaged') };
+    },
     openPath: async (path) => (await tab.ask('file.open', { path })).file.id,
     stop: async () => transport.close(),
   };
@@ -331,20 +362,40 @@ export async function program(events?: string): Promise<Server> {
     orders: generate('orders.json', { dataset: 'orders', records: RECORDS }),
   };
   const data = await mkdtemp(join(tmpdir(), 'bigjson-contract-'));
-  const running = await startProgram({ data, files: Object.values(paths) });
+  const running = [await startProgram({ data, files: Object.values(paths) })];
+  const url = running[0]?.url ?? '';
   const remove = async () => {
-    await running.stop();
+    await Promise.all(running.map((one) => one.stop()));
     await rm(data, { recursive: true, force: true, maxRetries: 5 });
   };
   try {
-    const cookie = await cookieOf(running.url);
-    const transport = await connect(running.url, cookie);
+    const cookie = await cookieOf(url);
+    const transport = await connect(url, cookie);
     const tab = tabOf(transport, paths);
     // A tab says hello first, or it gets no events.
     await tab.ask('hello', {});
     return {
       tab,
-      downloadName: (id) => nameOfDownload(running.url, id, cookie),
+      places: async () => {
+        const folder = join(data, 'there');
+        const file = join(folder, 'notes.jsonl');
+        await mkdir(folder, { recursive: true });
+        await writeFile(file, '{}\n');
+        return { folder, file };
+      },
+      oddSessions: async () => {
+        const make = async (name: string) => {
+          const { session } = await tab.ask('session.create', { name, files: 'none', force: true });
+          return session?.id ?? '';
+        };
+        const ids = { damaged: await make('damaged'), elsewhere: await make('elsewhere') };
+        await tab.ask('session.open', { session: null, force: true });
+        const { folder } = await tab.ask('session.list', {});
+        await writeFile(join(folder, ids.damaged, 'session.jsonl'), '{}\n');
+        running.push(await startProgram({ data, args: ['--session', 'elsewhere'] }));
+        return ids;
+      },
+      downloadName: (id) => nameOfDownload(url, id, cookie),
       openPath: async (path) => {
         const { file } = await tab.ask('file.open', { path });
         if (file.records === null) await tab.indexed(file.id, []);
