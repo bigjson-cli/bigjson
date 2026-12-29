@@ -362,14 +362,21 @@ export class TabPlace implements Place {
     Object.assign(this, { stage, anchor, fraction, editing: null, current: null, draft: '', refused: null });
   }
 
-  /** See `Windows.above`. As they were seen last: the record itself can be gone by now. */
+  /**
+   * See `Windows.above`. With those that were seen before: the rows can begin at the screen again,
+   * and the record itself can be gone by now.
+   */
   get above(): { readonly ids: readonly RecordId[]; readonly isAll: boolean } {
     const { editor, windows } = this;
     if (!editor?.isNew || !editor.id) return NONE_ABOVE;
     const { id: of } = editor;
     const now = windows?.above(of, MOST_ABOVE);
-    if (now) this.#above = { of, ...now };
-    return this.#above.of === of ? this.#above : NONE_ABOVE;
+    const before = this.#above.of === of ? this.#above : NONE_ABOVE;
+    if (!now) return before;
+    const ids = [...new Set([...now.ids, ...before.ids])];
+    const isAll = now.isAll || (before.isAll && ids.length <= MOST_ABOVE);
+    this.#above = { of, ids: ids.slice(0, MOST_ABOVE), isAll };
+    return this.#above;
   }
 
   /** The records whose new ids are wanted after a save. The most important ones come first. */

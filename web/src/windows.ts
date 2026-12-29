@@ -824,8 +824,10 @@ export class Windows {
     const from = Math.max(0, at - most);
     const ids = this.#records.slice(from, at).map((record) => record.id);
     const { ended, isUnsure } = this.#edges[-1];
-    // Under a filter there can be others that it hides.
-    return { ids: ids.reverse(), isAll: from === 0 && ended && !isUnsure && !this.#isFiltered };
+    // Under a filter there can be others that it hides. Above the first one there is nothing, also
+    // when nobody has asked for it yet.
+    const isTop = this.#records[0]?.number === 1 || (ended && !isUnsure && !this.#isFiltered);
+    return { ids: ids.reverse(), isAll: from === 0 && isTop };
   }
 
   #setRecords(records: ViewRecord[]): void {
