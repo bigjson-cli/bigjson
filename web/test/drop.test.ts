@@ -7,6 +7,7 @@ import { $ } from '../src/dom.ts';
 import { told } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as dropping from '../src/texts/dropping.ts';
+import * as files from '../src/texts/files.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
@@ -80,6 +81,15 @@ it('a sure match opens', async () => {
   await until(() => dialog() === null, 'the dialog to close');
 });
 
+it('where no editing is offered, the copy is not said to take changes', async () => {
+  const { session } = await start([]);
+  Object.assign(session.client.hello as object, { editing: false });
+  drag('drop', [file()]);
+  await until(() => pathField() !== null, 'the field for the path');
+  expect(shown()).toContain(dropping.notFound);
+  expect(shown()).not.toContain(dropping.copyNote);
+});
+
 it('both hashes of a short file', async () => {
   const { backend } = await start([]);
   drag('drop', [file('0123456789', 'short.json')]);
@@ -149,7 +159,7 @@ it('a path that does not open says why', async () => {
   await until(() => pathField() !== null, 'the path field');
   (pathField() as HTMLInputElement).value = '/nowhere.json';
   button(dropping.openFile, dialog() as Element).click();
-  await until(() => shown().includes('No file at `/nowhere.json`'), 'the reason');
+  await until(() => shown().includes(files.notFound('/nowhere.json')), 'the reason');
   expect(pathField()).not.toBeNull();
 });
 

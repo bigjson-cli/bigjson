@@ -23,45 +23,42 @@ use super::tab::Tab;
 /// A temporary folder with `files` in it, where bigjson is started, and `data`
 /// beside it.
 pub struct Place {
-    folder: Folder,
-}
-
-/// The folder goes with the place, or it belongs to somebody else.
-enum Folder {
-    Own(TempDir),
-    Given(PathBuf),
-}
-
-impl Folder {
-    fn path(&self) -> &Path {
-        match self {
-            Self::Own(folder) => folder.path(),
-            Self::Given(folder) => folder,
-        }
-    }
+    /// `None`: the folder belongs to somebody else.
+    _folder: Option<TempDir>,
+    /// Canonical, and as the server shows it: macOS has its temporary files behind a link,
+    /// and Windows gives a short name for theirs.
+    path: PathBuf,
 }
 
 impl Place {
     pub fn new() -> Self {
         let folder = tempfile::tempdir().expect("a temporary folder");
-        fs::create_dir(folder.path().join("files")).expect("a folder");
-        let folder = Folder::Own(folder);
-        Self { folder }
+        Self {
+            path: Self::made(folder.path()),
+            _folder: Some(folder),
+        }
     }
 
     /// In a folder that stays when this is dropped: for a server that is killed.
     pub fn within(folder: &Path) -> Self {
+        Self {
+            path: Self::made(folder),
+            _folder: None,
+        }
+    }
+
+    fn made(folder: &Path) -> PathBuf {
         fs::create_dir_all(folder.join("files")).expect("a folder");
-        let folder = Folder::Given(folder.to_owned());
-        Self { folder }
+        let path = fs::canonicalize(folder).expect("it is there");
+        PathBuf::from(shown_path(&path))
     }
 
     pub fn folders(&self) -> Folders {
-        Folders::under(&self.data(), &self.folder.path().join("files"))
+        Folders::under(&self.data(), &self.path.join("files"))
     }
 
     pub fn data(&self) -> PathBuf {
-        self.folder.path().join("data")
+        self.path.join("data")
     }
 
     /// Canonical, below the folder in which bigjson is started.

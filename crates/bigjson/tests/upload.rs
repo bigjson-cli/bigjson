@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bigjson::browse::{Access, Browser, shown_name};
+use bigjson::browse::{Access, Browser, shown_name, shown_path};
 use bigjson::folders::Folders;
 use bigjson::protocol::ErrorCode;
 use bigjson_core::limits::COPY_NAME_MAX_BYTES;
@@ -285,7 +285,8 @@ fn a_dropped_file_lands_in_the_session() {
     let state = state_in(&folder);
     assert_eq!(state["files"][0]["origin"]["from"], "dropped");
     let cached = drop_file("b.json");
-    assert_eq!(cached.parent(), Some(&*server.place.folders().copies));
+    let copies = shown_path(&server.place.folders().copies);
+    assert_eq!(cached.parent(), Some(Path::new(&copies)));
     // The copies of a session that is not open are none of those that are allowed.
     let path = json!({ "path": copy });
     assert_eq!(tab.refused("file.open", path), "outside_root");

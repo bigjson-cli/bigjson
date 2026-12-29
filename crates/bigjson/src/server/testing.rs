@@ -1,7 +1,7 @@
 //! What tests of the server can change. The program never uses it.
 
 use std::collections::VecDeque;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, PipeReader};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -27,6 +27,22 @@ pub type Prepare = dyn Fn(&Cancel) + Send + Sync;
 
 /// Stands in for `bigjson_core::profile::profile`.
 pub type MakeProfile = dyn Fn(&dyn Container, &Cancel) -> Result<Profile, Error> + Send + Sync;
+
+/// Stands in for standard input. Clones share it.
+#[derive(Clone)]
+pub struct PipedInput(Arc<Mutex<Option<PipeReader>>>);
+
+impl PipedInput {
+    #[must_use]
+    pub fn new(read: PipeReader) -> Self {
+        Self(Arc::new(Mutex::new(Some(read))))
+    }
+
+    pub(crate) fn take(&self) -> Option<PipeReader> {
+        let mut read = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        read.take()
+    }
+}
 
 /// The default changes nothing.
 #[derive(Clone, Default)]
@@ -85,6 +101,8 @@ pub struct Hooks {
     pub index_end_gate: Option<Gate>,
     /// Standard input is open, and nothing more is read of it before this gate is open.
     pub piped_gate: Option<Gate>,
+    /// What `--from-pipe` reads in the place of standard input. It is taken once.
+    pub piped_input: Option<PipedInput>,
     /// Called when a thread has taken a file of a session, before it opens it, with
     /// whether the user has looked at the file.
     pub before_opening: Option<Arc<dyn Fn(bool) + Send + Sync>>,

@@ -195,6 +195,25 @@ impl Page {
         }
     }
 
+    /// The last count of a view on a very large file. On a busy machine a debug build can take
+    /// longer than others wait until there is any news of it.
+    #[cfg(target_os = "linux")]
+    fn counted_at_last(&mut self, view: &Value) -> Value {
+        let until = std::time::Instant::now() + 15 * support::PATIENCE;
+        let is_last = |message: &Value| {
+            message["ev"] == "view.count"
+                && message["view"] == view["id"]
+                && message["done"] == true
+        };
+        loop {
+            if let Some(at) = self.tab.waiting.iter().position(is_last) {
+                return self.tab.waiting.remove(at).expect("it was just there");
+            }
+            assert!(std::time::Instant::now() < until, "no last count in time");
+            self.tab.listen(Duration::from_millis(20));
+        }
+    }
+
     /// The texts of all records of the file.
     fn texts(&mut self) -> Vec<String> {
         let view = self.view(json!([]));
@@ -2162,10 +2181,10 @@ fn a_million_records_are_saved() {
         most
     };
     let view = page.tab.filter(&page.file, "n > 0");
-    assert_eq!(page.tab.counted(&view)["matched"], LINES);
+    assert_eq!(page.counted_at_last(&view)["matched"], LINES);
     let action = json!({ "op": "set", "path": "user.plan", "text": "\"professional\"" });
     page.add(json!({ "kind": "bulk", "view": view["id"], "action": action }));
-    assert_eq!(page.tab.counted(&view)["matched"], LINES);
+    assert_eq!(page.counted_at_last(&view)["matched"], LINES);
     most("with the change");
     let ids: Vec<Value> = {
         let window = support::tab::window(&view, json!({ "number": 500_000 }), 1, 100);
@@ -2205,7 +2224,7 @@ fn a_million_records_are_saved() {
     }
     assert_eq!(count, LINES);
     let view = page.tab.filter(&page.file, "user.plan == \"professional\"");
-    assert_eq!(page.tab.counted(&view)["matched"], LINES);
+    assert_eq!(page.counted_at_last(&view)["matched"], LINES);
 }
 
 // -------------------------------------------------------------------- the disk

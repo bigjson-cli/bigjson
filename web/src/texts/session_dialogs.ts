@@ -34,29 +34,14 @@ export const duplicateAsk: Text = /* @__PURE__ */ made(`Duplicate…`);
 /** title: Duplicate session */
 export const duplicateTitle: Text = /* @__PURE__ */ made(`Duplicate session`);
 
-/** title: An export is running */
-export const exportRuns: Text = /* @__PURE__ */ made(`An export is running`);
-
-/** warning: Opening another session stops it. */
-export const exportStops: Text = /* @__PURE__ */ made(`Opening another session stops it.`);
-
 /** label: Find a session */
 export const find: Text = /* @__PURE__ */ made(`Find a session`);
-
-/** action: Switch */
-export const goOver: Text = /* @__PURE__ */ made(`Switch`);
 
 /** status: {count:hour} */
 export const hoursAgo = (count: number): Text => made(`${plural(count, 'hour', 'hours')}`);
 
 /** hint: Indexes are built again when it is opened. */
 export const indexesAgain: Text = /* @__PURE__ */ made(`Indexes are built again when it is opened.`);
-
-/** warning: What was piped in is deleted. It cannot be opened again. */
-export const inputDeleted: Text = /* @__PURE__ */ made(`What was piped in is deleted. It cannot be opened again.`);
-
-/** title: Standard input is open */
-export const inputOpen: Text = /* @__PURE__ */ made(`Standard input is open`);
 
 /** label: Keep the open file */
 export const keepFile: Text = /* @__PURE__ */ made(`Keep the open file`);
@@ -109,9 +94,6 @@ export const opening = (name: string): Text => made(`Opening ${name}…`);
 /** question: Data is still coming through the pipe. Save without it? */
 export const pipeQuestion: Text = /* @__PURE__ */ made(`Data is still coming through the pipe. Save without it?`);
 
-/** warning: Opening another session ends the reading. */
-export const readingEnds: Text = /* @__PURE__ */ made(`Opening another session ends the reading.`);
-
 /** hint: Remembers the open files, their filters and places. */
 export const remembers: Text = /* @__PURE__ */ made(`Remembers the open files, their filters and places.`);
 
@@ -150,9 +132,6 @@ export const stateElsewhere: Text = /* @__PURE__ */ made(`open elsewhere`);
 
 /** part: open */
 export const stateOpen: Text = /* @__PURE__ */ made(`open`);
-
-/** action: Stop it and switch */
-export const stopAndSwitch: Text = /* @__PURE__ */ made(`Stop it and switch`);
 
 /** action: Storage… */
 export const storage: Text = /* @__PURE__ */ made(`Storage…`);

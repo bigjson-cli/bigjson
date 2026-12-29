@@ -56,6 +56,8 @@ export interface Editor {
 /** What the actions need of the session. `Session` makes one; nobody else does. */
 export interface ChangeHost {
   readonly client: Client;
+  /** Whether the page offers editing: see `Session.canEdit`. */
+  readonly canEdit: boolean;
   readonly active: TabFile | null;
   readonly place: TabPlace | null;
   readonly files: readonly TabFile[];
@@ -267,7 +269,7 @@ export class Changes {
     file.isPendingKnown = false;
     file.pending = { ...file.pending, count: file.info.pending, entries: null, older: 0 };
     const hasIds = file.places.some(({ anchor, editor }) => anchor !== null || editor !== null);
-    if (this.#isReadOnly || !hasIds) return;
+    if (!this.#host.canEdit || !hasIds) return;
     // The connection can be lost again before that is known.
     const known = this.#unproven.get(file) ?? { ...before, entries };
     this.#unproven.set(file, known);
@@ -374,12 +376,8 @@ export class Changes {
     return Boolean(record) && record?.state !== 'deleted';
   }
 
-  get #isReadOnly(): boolean {
-    return this.#host.client.hello?.readOnly ?? false;
-  }
-
   #mayChange(file: TabFile): boolean {
-    if (this.#isReadOnly) return false;
+    if (!this.#host.canEdit) return false;
     if (file.pending.saving === null) return true;
     this.#host.tell(editing.waitForSave);
     return false;
@@ -481,7 +479,7 @@ export class Changes {
   /** A bulk change of what the view on the screen counts. Rejects with a `RequestError`, for the dialog. */
   async addBulk(place: Place, action: BulkAction): Promise<void> {
     const file = this.#host.fileOf(place.file.info.id);
-    if (!file || this.#isReadOnly) return;
+    if (!file || !this.#host.canEdit) return;
     refuseWhileSaving(file);
     await this.#send(file, { kind: 'bulk', view: viewOf(place), action });
   }
@@ -653,7 +651,7 @@ export class Changes {
   /** Waits for what this tab has changed. `null`: the file cannot be saved here. */
   async #readyToSave(file: FileTab): Promise<TabFile | null> {
     const tab = this.#host.fileOf(file.info.id);
-    if (!tab || this.#isReadOnly) return null;
+    if (!tab || !this.#host.canEdit) return null;
     refuseWhileSaving(tab);
     await this.#settled(tab);
     refuseWhileSaving(tab);
