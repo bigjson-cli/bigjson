@@ -20,7 +20,7 @@ use super::tab::{Event, Tab};
 use crate::failure::Failure;
 use crate::files::conditions::{ChunkEnd, List, Placed, Room, Slot};
 use crate::files::indexes::Reader;
-use crate::files::{Files, InUse, Track, View, is_walking, lock, not_open};
+use crate::files::{Files, InUse, NotOpen, Track, View, is_walking, lock, not_open};
 use crate::protocol::BulkAction;
 use crate::protocol::{ErrorCode, ErrorReport, Highlight, ServerEvent, ViewCount, ViewId};
 use crate::server::work::Work;
@@ -301,14 +301,14 @@ impl Filter {
 
     fn with<T>(&self, question: impl FnOnce(&Filtered) -> T) -> Result<T, Failure> {
         let held = lock(&self.held);
-        let held = held.as_ref().ok_or_else(|| not_open("list"))?;
+        let held = held.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
         Ok(question(&held.pass))
     }
 
     /// The same for something that keeps the pass going on its own.
     fn part<T>(&self, part: impl FnOnce(&Filtered) -> T) -> Result<Held<T>, Failure> {
         let held = lock(&self.held);
-        let held = held.as_ref().ok_or_else(|| not_open("list"))?;
+        let held = held.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
         Ok(Held {
             pass: part(&held.pass),
             condition: held.condition.clone(),
@@ -348,7 +348,7 @@ impl Filter {
         // Not under the lock: opening a pass can end others.
         let (condition, in_use) = {
             let held = lock(&self.held);
-            let held = held.as_ref().ok_or_else(|| not_open("list"))?;
+            let held = held.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
             (held.condition.clone(), held.in_use.clone())
         };
         let test: Arc<dyn RecordTest> = Arc::<ByCondition>::clone(&self.test);

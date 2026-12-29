@@ -14,7 +14,7 @@ use bigjson::server::testing::{
 use bigjson_core::limits::{PREVIEW_TEXT_MAX_BYTES, QUERY_MAX_BYTES};
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
-use bigjson_text::queries;
+use bigjson_text::{export_dialog, exporting, queries};
 use serde_json::{Value, json};
 use support::server::{
     LINES_PER_CHUNK, OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, is_empty,
@@ -122,13 +122,13 @@ fn a_wrong_query_is_refused_before_a_file_is_made() {
 fn a_missing_value_that_is_no_json() {
     let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), hooks());
     let view = tab.view(&file);
-    let not_json = "The value must be JSON: text needs double quotes";
+    let not_json = export_dialog::NOT_JSON.as_str();
     let long = format!("\"{}\"", "x".repeat(QUERY_MOST));
     for (missing, message) in [
         ("nul", not_json),
         ("", not_json),
         ("1 2", not_json),
-        (&long, "This value is too long"),
+        (&long, exporting::VALUE_TOO_LONG.as_str()),
     ] {
         // Also where it would say nothing.
         for query in ["$.map(r => r.a)", "$"] {

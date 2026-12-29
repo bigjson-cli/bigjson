@@ -37,7 +37,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
 
 use super::track::{count_walks, key};
-use super::{File, Files, Track, WeakFiles, convert, lock, not_open};
+use super::{File, Files, NotOpen, Track, WeakFiles, convert, lock, not_open};
 use crate::failure::Failure;
 use crate::folders::is_real_folder;
 use crate::protocol::{
@@ -1682,7 +1682,7 @@ impl Files {
                     .into_iter()
                     .map(|it| it.field)
                     .collect();
-                self.is_refused(file, indexed, opened.epoch, &there, &reason)
+                self.is_refused(file, indexed, opened.epoch, &there, reason.as_str())
             }
             error => Self::give_up(indexed, opened.epoch, &failure_of_build(error)),
         };
@@ -1857,7 +1857,7 @@ impl Files {
                 wanted.push(field);
             }
         }
-        let indexed = file.indexed(path).ok_or_else(|| not_open("file"))?;
+        let indexed = file.indexed(path).ok_or_else(|| not_open(NotOpen::File))?;
         {
             let _turn = lock(&indexed.turn);
             let new = {
@@ -1878,14 +1878,13 @@ impl Files {
                 for field in &new {
                     let _ = opened.indexes.remove(field);
                 }
-                // The core gives this sentence as a `String` until round 2 has moved it.
-                return Err(refuse(Text::data(reason)));
+                return Err(refuse(reason));
             }
             // The session of the file, and what is wanted there, in one step.
             let _step = self.in_one_step();
             let (Some(current), Some(key)) = (self.current(), file.key()) else {
                 return Err(if self.current().is_some() {
-                    not_open("file")
+                    not_open(NotOpen::File)
                 } else {
                     no_session()
                 });
@@ -1893,7 +1892,7 @@ impl Files {
             {
                 let mut state = lock(&indexed.state);
                 if state.is_over || file.is_closed() {
-                    return Err(not_open("file"));
+                    return Err(not_open(NotOpen::File));
                 }
                 let mut is_any = false;
                 for field in &wanted {

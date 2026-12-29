@@ -25,6 +25,7 @@ use bigjson_core::path;
 use bigjson_core::saved::IndexFolder;
 use bigjson_core::source::{DiskState, Identity, ReadAt, SourceFile, compare, first_record_offset};
 use bigjson_core::span::Span;
+use bigjson_text::{files, indexes, sessions};
 
 use super::indexes::{Home, is_container, is_given_up};
 use super::{File, Files, Given, Hub, ReadAgain, Reading, convert, lock};
@@ -473,10 +474,7 @@ impl Files {
     /// follows when that is on the disk.
     fn keep_later(current: &Current, file: &Arc<File>, moved: &Moved) {
         for name in &moved.lost {
-            current.say(&format!(
-                "The list {name} in {} was not found in time, so its place is not restored.",
-                file.name
-            ));
+            current.say(sessions::list_not_found(&file.name, name).as_str());
         }
         if moved.since == Since::Changed
             && let Some(key) = file.key()
@@ -484,11 +482,7 @@ impl Files {
             current.has_changed(&key);
         }
         if moved.is_unsure {
-            current.say(&format!(
-                "Whether the lists in {} are still where they were was not found out in time. \
-                 Their places stay as they are, and the next start looks again.",
-                file.name
-            ));
+            current.say(sessions::lists_unsure(&file.name).as_str());
         }
         // Without its state on the disk, the next start looks for the lists again.
         if file.is_unkept() {
@@ -533,9 +527,9 @@ impl Files {
             && let Some(project) = current.project()
             && leads_out(project, path)
         {
-            return Outcome::Held(Failure::new(
+            return Outcome::Held(Failure::said(
                 ErrorCode::OutsideRoot,
-                "Not opened: a link leads out of the project now",
+                files::LINK_LEADS_OUT.clone(),
             ));
         }
         let real = match self.shared.access.resolve(path) {
@@ -954,17 +948,17 @@ impl File {
             return Home::Nowhere;
         };
         let Some(folder) = folder.filter(|folder| !is_given_up(folder)) else {
-            return Home::Never("The old indexes of this file cannot be deleted");
+            return Home::Never(indexes::OLD_NOT_DELETED.as_str());
         };
         if let Some(stand_in) = stand_in
             && !is_same_content(&stand_in.identity, &self.identity())
         {
-            return Home::Never("The copy in the session is another one. Reload the file first.");
+            return Home::Never(indexes::OTHER_COPY.as_str());
         }
         if folder.identity().is_some() {
             Home::Folder(folder)
         } else if self.indexes_are_homeless() {
-            Home::Never("What the session knows of this file cannot be written")
+            Home::Never(indexes::SESSION_NOT_WRITTEN.as_str())
         } else if self.is_unkept() {
             Home::Later
         } else {
@@ -1227,10 +1221,7 @@ pub(super) fn can_be_rebuilt(
 }
 
 pub(super) fn not_cleared() -> Failure {
-    Failure::new(
-        ErrorCode::WriteFailed,
-        "The old indexes of this file cannot be deleted, so they are not built again",
-    )
+    Failure::said(ErrorCode::WriteFailed, indexes::NOT_BUILT_AGAIN.clone())
 }
 
 /// What [`match_with_folder`] has found.
@@ -1423,17 +1414,11 @@ fn shown_container(path: path::ContainerPath) -> ContainerPath {
 }
 
 fn held() -> Failure {
-    Failure::new(
-        ErrorCode::OutsideRoot,
-        "Not opened: somebody else made this session",
-    )
+    Failure::said(ErrorCode::OutsideRoot, files::MADE_BY_ANOTHER.clone())
 }
 
 pub(crate) fn no_handles() -> Failure {
-    Failure::new(
-        ErrorCode::ReadFailed,
-        "The system lets bigjson open no more files",
-    )
+    Failure::said(ErrorCode::ReadFailed, files::NO_HANDLES.clone())
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, indexed_chunks};
-use bigjson_text::copies;
+use bigjson_text::{Text, copies, sessions};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, errors_in, field_files, fields, gated, index, listed as listed_indexes, logs,
@@ -1494,8 +1494,7 @@ fn what_cannot_be_saved_is_not_left_without_a_question() {
             assert_eq!(error["code"], "busy", "{error}");
             let message = error["message"].as_str().expect("text");
             assert!(
-                message.starts_with("The session a cannot be saved: ")
-                    && message.ends_with(". Switch and lose what changed?"),
+                message.starts_with(&asked_alone("a")) && message.ends_with(&lose_changed()),
                 "{message}"
             );
         }
@@ -1560,14 +1559,18 @@ fn both_reasons_are_told_at_once() {
         error["message"].as_str().expect("text").to_owned()
     };
     let until = Instant::now() + Duration::from_secs(20);
-    while message("session.create", new.clone()).starts_with("The session a") {
+    while message("session.create", new.clone()).starts_with(&asked_alone("a")) {
         assert!(Instant::now() < until, "the export does not begin");
     }
     for (name, fields) in [("session.open", to(&Value::Null)), ("session.create", new)] {
         let message = message(name, fields);
         assert!(
-            message.starts_with("An export is running, and the session a cannot be saved: ")
-                && message.ends_with(". Switch, and lose both?"),
+            is_both(
+                &message,
+                &sessions::EXPORT_RUNNING,
+                "a",
+                &sessions::LOSE_BOTH
+            ),
             "{message}"
         );
     }
@@ -1580,29 +1583,61 @@ fn a_pipe_and_an_unsaved_session_are_told_at_once() {
     fs::create_dir(folder.join("session.jsonl.new")).expect("a folder");
     let path = hello["files"][0]["path"].as_str().expect("a path");
     save(&mut tab, path, &[place_in(path, &json!([]), 0.5)]);
-    for (name, fields, start, end) in [
+    for (name, fields, reason, question) in [
         (
             "session.open",
             to(&Value::Null),
-            "Standard input is still open, and the session one cannot be saved: ",
-            ". Switch, and lose both?",
+            &sessions::INPUT_OPEN,
+            &sessions::LOSE_BOTH,
         ),
         (
             "session.create",
             from_open("two"),
-            "Data is still coming through the pipe, and the session one cannot be saved: ",
-            ". Go on without it, and lose what changed?",
+            &sessions::DATA_STILL_COMING,
+            &sessions::GO_ON_AND_LOSE,
         ),
     ] {
         let request = tab.send(name, fields);
         let error = tab.answer(request);
         assert_eq!(error["code"], "busy", "{error}");
         let message = error["message"].as_str().expect("text");
-        assert!(
-            message.starts_with(start) && message.ends_with(end),
-            "{message}"
-        );
+        assert!(is_both(message, reason, "one", question), "{message}");
     }
+}
+
+/// How the sentence of a session `name` that cannot be saved begins in a question.
+fn not_saved_of(name: &str) -> String {
+    let begins = sessions::THE_SESSION.as_str();
+    let named = sessions::the_session_named(name);
+    let sentence = sessions::not_saved("");
+    sentence.as_str().replacen(begins, named.as_str(), 1)
+}
+
+/// The same in the question about the session alone.
+fn asked_alone(name: &str) -> String {
+    let sentence = sessions::unsaved_switch("\0");
+    let (before, _) = sentence.as_str().split_once('\0').expect("a place");
+    format!("{before}{}", not_saved_of(name))
+}
+
+/// What stands behind the reason of the system.
+fn lose_changed() -> String {
+    let sentence = sessions::unsaved_switch("\0");
+    sentence
+        .as_str()
+        .split_once('\0')
+        .expect("a place")
+        .1
+        .to_owned()
+}
+
+/// Whether `message` asks about `reason` and about the session `name` at once.
+fn is_both(message: &str, reason: &Text, name: &str, question: &Text) -> bool {
+    let reason = reason.as_str();
+    let first = reason.split_once(". ").map_or(reason, |(first, _)| first);
+    let both = sessions::and_unsaved(first, question, "\0");
+    let (start, end) = both.as_str().split_once('\0').expect("a place");
+    message.starts_with(&format!("{start}{}", not_saved_of(name))) && message.ends_with(end)
 }
 
 /// The thread of an index does not notice that its file was closed, because the disk does
@@ -1708,7 +1743,7 @@ fn a_copying_ends_with_its_session() {
     assert_eq!(error["code"], "cancelled", "{error}");
     let message = error["message"].as_str().expect("text");
     assert!(
-        message.starts_with("Another session was opened"),
+        message.starts_with(sessions::ANOTHER_OPENED.as_str()),
         "{message}"
     );
     assert!(copies_in(&folder_of(&server.place, "a")).is_empty());

@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
+use bigjson_text::indexes;
+
 use super::Room;
 use super::format::{
     Draft, LIST_MAX_BYTES, List, Opened, PIECE_HEAD_BYTES, Piece, What, data_head, names,
@@ -122,7 +124,7 @@ impl Place {
         match fs::symlink_metadata(&self.path) {
             Ok(facts) if facts.is_dir() => Ok(()),
             Ok(_) => {
-                let reason = "a link or a file is in the place of its folder";
+                let reason = indexes::FOLDER_TAKEN.as_str();
                 Err(io::Error::new(io::ErrorKind::NotADirectory, reason))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => make_folder(&self.path),

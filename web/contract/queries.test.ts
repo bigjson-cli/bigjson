@@ -16,6 +16,7 @@ import { type ExportSettings, stepsOf, type Written, write } from '../src/demo/q
 import { childrenOf } from '../src/demo/text.ts';
 import { suggestedName } from '../src/paths.ts';
 import type { ContainerPath, ExportFormat, FileId } from '../src/protocol/index.ts';
+import * as exporting from '../src/texts/exporting.ts';
 import { runInEngine } from '../test/queries/engine.ts';
 import { generateCases, generateRecords } from '../test/queries/generate.ts';
 import { demo, program, RECORDS, Refused, type Server, type Tab } from './servers.ts';
@@ -93,18 +94,16 @@ const exportOf = (file: readonly string[], settings: ExportSettings): Promise<Ex
 
 /** The sentence of the command for these numbers. */
 function sentenceOf({ records, skipped, failed, firstFailed }: Omit<Written, 'text'>): string {
-  const some = (count: number, one: string, more: string) =>
-    `${count.toLocaleString('en-US')} ${count === 1 ? one : more}`;
-  const large = 'too large or took too much work: ';
-  const left = [
-    ...(skipped > 0 ? [some(skipped, 'broken one', 'broken ones')] : []),
-    ...(failed === 1 ? [`1 that is ${large}it is record ${firstFailed?.toLocaleString('en-US')}`] : []),
-    ...(failed > 1
-      ? [some(failed, '', `that are ${large}the first is record ${firstFailed?.toLocaleString('en-US')}`)]
-      : []),
-  ];
-  const out = left.length > 0 ? ` Left out ${left.join(' and ')}.` : '';
-  return `Wrote ${some(records, 'record', 'records')}.${out}`;
+  const broken = skipped > 0 ? exporting.leftBroken(skipped) : undefined;
+  const large =
+    failed === 0
+      ? undefined
+      : firstFailed === null || firstFailed === undefined
+        ? exporting.leftLarge(failed)
+        : exporting.leftLargeFrom(failed, firstFailed);
+  if (broken && large) return exporting.wroteLeftOutBoth(broken, records, large);
+  const left = broken ?? large;
+  return left ? exporting.wroteLeftOut(records, left) : exporting.wrote(records);
 }
 
 const asRecords = (texts: readonly string[]) => texts.map((text, at) => ({ text, number: at + 1 }));

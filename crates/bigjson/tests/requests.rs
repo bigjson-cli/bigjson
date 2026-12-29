@@ -16,6 +16,7 @@ use bigjson_core::limits::{
 };
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
+use bigjson_text::{files, terminal};
 use serde_json::{Value, json};
 use support::examples;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
@@ -413,7 +414,7 @@ fn an_index_that_fails_is_reported() {
         assert_eq!((error.get("re"), error.get("view")), (None, None));
         let message = error["message"].as_str().expect("a message");
         assert!(
-            message.starts_with("The file cannot be read: "),
+            message.starts_with(files::cannot_be_read("").as_str()),
             "{message}"
         );
     }
@@ -578,10 +579,7 @@ fn the_requests_of_this_phase_answer() {
         let request = tab.send(op, fields);
         let error = tab.answer(request);
         assert_eq!(error["code"], "internal", "{op}: {error}");
-        assert_eq!(
-            error["message"],
-            "This version of bigjson cannot do this yet."
-        );
+        assert_eq!(error["message"], terminal::NOT_YET.as_str());
         tab.settle();
     }
 }
