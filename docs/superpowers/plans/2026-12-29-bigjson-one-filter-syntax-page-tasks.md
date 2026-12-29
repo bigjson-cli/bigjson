@@ -4,7 +4,7 @@ Plan: [2026-12-29-bigjson-one-filter-syntax.md](2026-12-29-bigjson-one-filter-sy
 
 - [x] A test runs every example of the README with the built program
 - [x] README: the filter once, in a table; the part on queries refers to it; the two surprises; what a filter cannot say
-- [ ] Texts: the example in the query field, `--help`, the two surprises in the help dialog
+- [x] Texts: the example in the query field, `--help`, the two surprises in the help dialog
 - [ ] The query field in Chromium, both looks: colours, completion, the old form, several lines, the screen reader
 - [ ] End-to-end tests: one filter in the bar and in `$.filter(…)`, the old form, completion inside of `$.filter(`
 
