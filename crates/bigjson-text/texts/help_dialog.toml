@@ -201,12 +201,12 @@ text = "Into the card of a field and back"
 [query_filter_alone]
 kind = "help"
 where = "below the keys"
-text = 'Write .filter(.), not ".filter(Boolean)", to keep the values that are there'
+text = 'Write .filter(.), not ".filter(Boolean)", to keep what is there and not null or false'
 
 [query_filter_name]
 kind = "help"
 where = "below the keys"
-text = 'In a filter fields stand alone: write level == "error", not "r.level"'
+text = 'Write $.filter(level == "error"): "r.level" there looks for a field with the name "r"'
 
 [query_functions]
 kind = "help"
