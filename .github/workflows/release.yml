@@ -74,16 +74,19 @@ jobs:
             # computer without the Visual C++ redistributable.
             rustflags: -C target-feature=+crt-static
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Windows on a runner with 2 cores needs most of this.
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
-      # A test that needs the page fails when the program holds none, and one that
-      # needs Node when there is none.
+      # A test that needs the page fails when the program holds none, one that
+      # needs Node when there is none, and one that starts the program when it is
+      # not built.
       BIGJSON_REQUIRE_PAGE: '1'
       BIGJSON_REQUIRE_NODE: '1'
+      BIGJSON_REQUIRE_PROGRAM: '1'
     steps:
       - uses: actions/checkout@v7
 
@@ -110,12 +113,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools
 
-      # The variable makes the tests of xtask fail that start the program when it is
-      # missing. Not on Windows, where they look for it without `.exe`.
       - name: Test
-        run: |
-          if [ "$RUNNER_OS" != Windows ]; then export BIGJSON_REQUIRE_PROGRAM=1; fi
-          cargo test --workspace --release --target ${{ matrix.target }}
+        run: cargo test --workspace --release --target ${{ matrix.target }}
 
       - name: Build
         run: cargo build --release -p bigjson --target ${{ matrix.target }}
