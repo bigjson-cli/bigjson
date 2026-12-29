@@ -65,6 +65,7 @@
     {"from": "loses", "to": "ask-unsaved", "label": "3. The open session cannot be written"},
     {"from": "loses", "to": "switch", "label": "Nothing"},
     {"from": "ask-changes", "to": "switch", "label": "Discard changes and switch"},
+    {"from": "ask-changes", "to": "switch", "label": "Switch anyway, where no editing is offered"},
     {"from": "ask-changes", "to": "open", "label": "Cancel, in a session"},
     {"from": "ask-changes", "to": "no-session", "label": "Cancel, without a session"},
     {"from": "ask-export", "to": "switch", "label": "Switch anyway"},
