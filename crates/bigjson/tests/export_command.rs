@@ -721,8 +721,8 @@ fn broken_and_failed_records_are_told() {
     let good = "{\"l\":[1]}\n";
     place.write("a.jsonl", format!("{good}{{\n\n{large}]\n{good}"));
     let ended = export(&place, &["a.jsonl", "--query", endless]);
-    let [broken, large] = [exporting::left_broken(3), exporting::left_large_from(1, 4)];
-    let said = exporting::wrote_left_out_both(&broken, 2, &large);
+    let [broken, too_large] = [exporting::left_broken(3), exporting::left_large_from(1, 4)];
+    let said = exporting::wrote_left_out_both(&broken, 2, &too_large);
     let said = said.as_str();
     assert_eq!(ended.done(said), "[0,0]\n[0,0]\n");
     place.write("b.jsonl", format!("{good}{large}{large}"));

@@ -1494,7 +1494,7 @@ fn what_cannot_be_saved_is_not_left_without_a_question() {
             assert_eq!(error["code"], "busy", "{error}");
             let message = error["message"].as_str().expect("text");
             assert!(
-                message.starts_with(&not_saved_of("a")) && message.ends_with(&lose_changed()),
+                message.starts_with(&asked_alone("a")) && message.ends_with(&lose_changed()),
                 "{message}"
             );
         }
@@ -1559,7 +1559,7 @@ fn both_reasons_are_told_at_once() {
         error["message"].as_str().expect("text").to_owned()
     };
     let until = Instant::now() + Duration::from_secs(20);
-    while message("session.create", new.clone()).starts_with(&not_saved_of("a")) {
+    while message("session.create", new.clone()).starts_with(&asked_alone("a")) {
         assert!(Instant::now() < until, "the export does not begin");
     }
     for (name, fields) in [("session.open", to(&Value::Null)), ("session.create", new)] {
@@ -1611,6 +1611,13 @@ fn not_saved_of(name: &str) -> String {
     let named = sessions::the_session_named(name);
     let sentence = sessions::not_saved("");
     sentence.as_str().replacen(begins, named.as_str(), 1)
+}
+
+/// The same in the question about the session alone.
+fn asked_alone(name: &str) -> String {
+    let sentence = sessions::unsaved_switch("\0");
+    let (before, _) = sentence.as_str().split_once('\0').expect("a place");
+    format!("{before}{}", not_saved_of(name))
 }
 
 /// What stands behind the reason of the system.
