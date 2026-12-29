@@ -39,7 +39,7 @@ text = "This change cannot be made. Your text stays here."
 [name_lost]
 kind = "notification"
 where = "the record was changed while the field for a new key was open"
-text = "The record was changed, and your text for the new name is lost"
+text = "The record may have changed, and your text for the new name is lost"
 
 [menu_outdated]
 kind = "notification"
