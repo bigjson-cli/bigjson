@@ -119,6 +119,8 @@ jobs:
             binary: bigjson
           - os: windows-2025
             binary: bigjson.exe
+            # As in release.yml: the C runtime is linked into the Windows program.
+            rustflags: -C target-feature=+crt-static
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -126,8 +128,7 @@ jobs:
         # Also on Windows, so that every step is written once.
         shell: bash
     env:
-      # As in release.yml: the C runtime is linked into the Windows program.
-      RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
       - uses: actions/checkout@v7
 
