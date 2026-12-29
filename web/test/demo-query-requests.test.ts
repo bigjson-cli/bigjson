@@ -924,6 +924,136 @@ describe('the offers of the program', () => {
   });
 });
 
+describe('the offers inside of a condition', () => {
+  /** What the filter bar offers for a text, on the same fields. */
+  const inBar = (text: string, kind: ViewKind = 'list') => complete(text, text.length, { ...RECORDS, kind });
+  const moved = (offers: readonly Completion[], by: number) =>
+    offers.slice(0, 100).map((offer) => ({ ...offer, from: offer.from + by, to: offer.to + by }));
+  const CONDITIONS = [
+    ...['', 'le', 'user.', 'level ', 'level =', 'level == ', 'level == "er', 'level in ', 'latency_ms > '],
+    ...[
+      'ts is ',
+      'ts is not da',
+      'any(items, ',
+      'any(items, q',
+      'any(items, qty ',
+      'any(tags, . == ',
+      'len(',
+    ],
+    ...['level == "error" an', 'level == "error" and ', 'not ', '$b', '$valid == ', 'level', 'items[0].sku'],
+  ];
+
+  it('those of the filter bar in a step that looks at the record', () => {
+    for (const before of ['$.filter(', '$.filter(ok).filter(', '/* a */ $ . filter // b\n (']) {
+      for (const condition of CONDITIONS) {
+        for (const kind of ['list', 'object'] as const) {
+          const found = offersOf(before + condition, RECORDS, kind);
+          expect(found, before + condition).toEqual(moved(inBar(condition, kind), before.length));
+        }
+      }
+    }
+    // Only the text before the cursor counts.
+    const cursor = '$.filter(le'.length;
+    const { completions } = analyzeQuery('$.filter(level == 1).map(r => 1)', cursor, 'list', false, RECORDS);
+    expect(completions).toEqual(offersOf('$.filter(le'));
+  });
+
+  /** The offers of a kind, as they are put in. */
+  const putIn = (text: string, kind: Completion['kind'], count = 100) =>
+    offersOf(text)
+      .filter((offer) => offer.kind === kind)
+      .slice(0, count)
+      .map((offer) =>
+        taken(text, offer)
+          .slice(text.lastIndexOf('(') + 1)
+          .trimEnd(),
+      );
+
+  it('the fields of what the condition looks at, and the names before them', () => {
+    const ofItem = ['sku', 'qty', 'parts', 'parts[].size'];
+    for (const method of ['filter', 'some', 'every', 'find']) {
+      expect(putIn(`$.map(r => r.items.${method}(`, 'field')).toEqual(['r', ...ofItem]);
+    }
+    expect(putIn('$.map(r => r.items.map((i, at) => i.parts.some(', 'field')).toEqual([
+      'i',
+      'at',
+      'r',
+      'size',
+    ]);
+    // An inner name hides an outer one.
+    expect(putIn('$.map(r => r.items.map(r => r.parts.some(', 'field')).toEqual(['r', 'size']);
+    const details = offersOf('$.map(r => r.items.reduce((a, i, at) => i.parts.some(').slice(0, 4);
+    expect(details.map(({ label, detail, kind }) => [label, detail, kind])).toEqual([
+      ['a', queries.nameResult, 'field'],
+      ['i', queries.nameItem, 'field'],
+      ['at', queries.namePosition, 'field'],
+      ['r', queries.nameRecord, 'field'],
+    ]);
+    // What a step has made.
+    expect(putIn('$.map(r => ({a: r.user, "b c": 1})).filter(', 'field')).toEqual([
+      'a',
+      'a.id',
+      'a.name',
+      '."b c"',
+    ]);
+    expect(putIn('$.map(r => ({a: r.user})).filter(a.', 'field')).toEqual(['a.id', 'a.name']);
+    // Of anything else nothing is known.
+    for (const text of ['$.map(r => r.id).filter(', '$.flatMap(r => r.items).filter(']) {
+      expect(putIn(text, 'field'), text).toEqual([]);
+    }
+    expect(putIn('$.map(r => r.none.filter(', 'field')).toEqual(['r']);
+    expect(offersOf('$.filter(', null).filter(({ kind }) => kind === 'field')).toEqual([]);
+  });
+
+  it('what is known of a name and of the record of the file', () => {
+    expect(putIn('$.map(r => r.items.filter(r.us', 'field')).toEqual(['r.user', 'r.user.id', 'r.user.name']);
+    expect(putIn('$.map(r => r.items.filter(qty > r.lat', 'field')).toEqual(['qty > r.latency_ms']);
+    expect(putIn('$.map(r => r.items.filter($record.lat', 'field')).toEqual(['$record.latency_ms']);
+    // Where the record is not `.`.
+    const records = (text: string) =>
+      offersOf(text)
+        .filter(({ kind }) => kind === 'record')
+        .map(({ insert }) => insert);
+    expect(records('$.filter($re')).toEqual([]);
+    expect(records('$.map(r => r.user).filter($re')).toEqual(['$record.']);
+    expect(records('$.map(r => r.items.filter($re')).toEqual(['$record.']);
+    // A method has a position.
+    expect(records('$.map(r => r.items.filter($in')).toEqual(['$index ']);
+    expect(records('$.map(r => r.items).filter($in')).toEqual([]);
+  });
+
+  it('values', () => {
+    expect(putIn('$.map(r => r.tags.some(. == ', 'value')).toEqual(['. == "beta"']);
+    expect(putIn('$.map(r => r.tags.map(t => r.items.some(t == ', 'value')).toEqual(['t == "beta"']);
+    expect(putIn('$.map(r => r.items.some(r.level == ', 'value', 1)).toEqual(['r.level == "info"']);
+    expect(putIn('$.map(r => r.items.some($record.level == ', 'value', 1)).toEqual([
+      '$record.level == "info"',
+    ]);
+    expect(putIn('$.map(r => ({a: r.level})).filter(a == ', 'value', 1)).toEqual(['a == "info"']);
+  });
+
+  it('an offer can be taken in a condition', () => {
+    const texts = [
+      '$.filter(level == "error" and any(items, qty > $record.latency_ms)).map(r => r.id)',
+      '$.map(r => r.items.filter(qty > r.latency_ms and sku in ["a"] or $index == 1).map(i => i.sku))',
+    ];
+    let count = 0;
+    for (const text of texts) {
+      for (let cut = 0; cut <= text.length; cut++) {
+        const before = text.slice(0, cut);
+        for (const offer of offersOf(before)) {
+          const made = taken(before, offer);
+          const error = analyzeQuery(made, 0, 'list', false, null).error;
+          const isNew = error !== null && error.end < made.trimEnd().length;
+          expect(isNew ? [before, offer.insert, error] : null).toBeNull();
+          count += 1;
+        }
+      }
+    }
+    expect(count).toBeGreaterThan(300);
+  });
+});
+
 const [EVENTS, ORDERS, USERS] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
 
 /** A server with one file of these lines. */
