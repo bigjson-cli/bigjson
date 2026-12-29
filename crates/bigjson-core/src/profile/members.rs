@@ -65,7 +65,14 @@ fn member(
     record: &Record,
     how: Walk<'_>,
 ) -> Result<Option<Member>, Error> {
-    let (now, can_be_read) = look(laid, record, how.cancel)?;
+    let (now, can_be_read) = {
+        // A bulk change reads all of it to tell how it looks, into memory of its own. The place
+        // goes back before the type of a number asks for one.
+        let bytes = record.text().map_or(0, Span::len);
+        let is_looked_at = !laid.is_empty() && bytes <= TESTED_RECORD_MAX_BYTES;
+        let _held = how.hold_for(if is_looked_at { bytes } else { 0 })?;
+        look(laid, record, how.cancel)?
+    };
     if now.as_ref().is_some_and(|now| now.mark == Mark::Deleted) {
         return Ok(None);
     }

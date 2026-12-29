@@ -183,6 +183,58 @@ fn document(text: String) -> Arc<dyn Container> {
     root.expect("it opens")
 }
 
+/// A bulk change reads a member for the sample, and once more for the list of members. The
+/// place is back before the type of a number asks for one.
+#[test]
+fn a_changed_member_of_a_profile_has_a_place() {
+    let digits = "7".repeat(usize::try_from(5 * MIB).expect("small"));
+    let file = document(format!("{{\"a\":{digits},\"b\":1}}"));
+    let shared = (Cancel::new(), Mutex::new(()), LongRecords::default());
+    let (cancel, alone, long) = &shared;
+    let held = Mutex::new(Vec::new());
+    let laid = Texts {
+        texts: vec![Some(digits.clone().into_bytes().into()), None],
+        file: Arc::clone(&file),
+        new: Vec::new(),
+        deleted: 0,
+        crowded: None,
+        asked: || {
+            let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+            held.push(long.taken());
+        },
+    };
+    let how = Walk {
+        cancel,
+        alone,
+        long,
+    };
+    let _places = [(); LONG_RECORDS_AT_ONCE - 1].map(|()| how.hold_long().expect("a place"));
+    let ended = AtomicBool::new(false);
+    let profile = thread::scope(|scope| {
+        scope.spawn(|| {
+            let started = Instant::now();
+            while !ended.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(20) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            // So that this test fails and does not hang.
+            cancel.cancel();
+        });
+        let profile = profile_over_within(&*file, &laid, how);
+        ended.store(true, Ordering::SeqCst);
+        profile
+    });
+    let members = profile.expect("it does not wait").members;
+    let seen = members
+        .expect("an object")
+        .iter()
+        .map(|one| one.seen)
+        .collect::<Vec<_>>();
+    assert_eq!(seen, [SeenType::Integer; 2]);
+    let held = held.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let (others, all) = (LONG_RECORDS_AT_ONCE - 1, LONG_RECORDS_AT_ONCE);
+    assert_eq!(held, [all, others, all, others]);
+}
+
 /// The number of the deleted ones can be about more records than were found so far.
 #[test]
 fn no_more_members_than_are_listed() {
