@@ -1873,7 +1873,7 @@ fn a_place_keeps_its_last_query() {
         [with, place_in(&path, &json!(["b"]), 0.5)]
     };
     save(&mut tab, &path, &places("$.map(r => r)"));
-    save(&mut tab, &path, &places("$.filter(r => r > 0)"));
+    save(&mut tab, &path, &places("$.filter(. > 0)"));
     drop(tab);
     let server = server.stop().start(&["--session", "s"]);
     let hello = server.greeted_tab().1;
@@ -1884,6 +1884,6 @@ fn a_place_keeps_its_last_query() {
             .find(|place| place["container"] == json!([name]));
         of_list.expect("the place").get("query")
     };
-    assert_eq!(query("a"), Some(&json!("$.filter(r => r > 0)")));
+    assert_eq!(query("a"), Some(&json!("$.filter(. > 0)")));
     assert_eq!(query("b"), None);
 }
