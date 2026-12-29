@@ -916,6 +916,67 @@ mod tests {
         }
     }
 
+    /// The values of a message stand by name, so two of one type that change places still
+    /// compile, and a test that uses the message does not see it either.
+    #[test]
+    fn each_value_of_a_sentence_stands_in_its_place() {
+        use bigjson_text::{indexes, sessions};
+        for (text, expected) in [
+            (
+                exporting::at_place(7, 3, "--filter: Nothing"),
+                "--filter: Nothing (line 3, column 7)",
+            ),
+            (
+                exporting::unreadable_file("gone", "q.js", "--query-file"),
+                "--query-file: q.js cannot be read: gone",
+            ),
+            (
+                exporting::not_utf8_file("q.js", "--query-file"),
+                "--query-file: q.js is not UTF-8 text",
+            ),
+            (
+                exporting::in_nothing("data.x", "a.json"),
+                "--in: data.x leads to no list and no object in a.json",
+            ),
+            (
+                exporting::name_filtered("csv", "events"),
+                "events.filtered.csv",
+            ),
+            (exporting::name_export("csv", "events"), "events.export.csv"),
+            (
+                terminal::no_free_port(4191, 4290),
+                "No port from 4191 to 4290 is free. Choose another with --port.",
+            ),
+            (
+                terminal::needs_yes(1_101, 100),
+                "These are 1101 files. Add --yes to open more than 100 at once.",
+            ),
+            (
+                sessions::message_too_large(2_000, 1_000),
+                "This needs a message of 2000 bytes. The limit is 1000 bytes.",
+            ),
+            (
+                sessions::list_not_found("a.json", "orders"),
+                "The list orders in a.json was not found in time, so its place is not restored.",
+            ),
+            (
+                sessions::and_unsaved("One", &sessions::LOSE_BOTH, "two"),
+                "One, and the two. Switch, and lose both?",
+            ),
+            (
+                sessions::same_name(1_000, "work"),
+                "1000 sessions have the name work. The one that was used last is open.",
+            ),
+            (
+                indexes::no_room("50 GB", "49 GB"),
+                "All indexes on fields together take 49 GB of the 50 GB that they may take. \
+                 Delete some of them to make room.",
+            ),
+        ] {
+            assert_eq!(text.as_str(), expected);
+        }
+    }
+
     /// The sentence would be lost when the program ended first.
     #[test]
     fn a_signal_that_waits_already_leaves_the_last_words() {
