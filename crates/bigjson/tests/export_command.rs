@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bigjson::cli;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
-use bigjson_text::{copies, exporting, files, filters, json, paths, terminal};
+use bigjson_text::{copies, export_dialog, exporting, files, filters, json, paths, terminal};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
@@ -461,6 +461,10 @@ fn what_is_wrong_is_told_with_its_place() {
     let unknown = format!("--query: {unknown}");
     let look_around = format!("--filter: {}", filters::LOOK_AROUND);
     let look_around = exporting::at_place(11, 1, look_around);
+    let not_json = |column| {
+        let message = format!("--missing: {}", export_dialog::NOT_JSON);
+        exporting::at_place(column, 1, message)
+    };
     for (args, message) in [
         (
             &["a.jsonl", "--filter", "a == 1 and"][..],
@@ -486,22 +490,13 @@ fn what_is_wrong_is_told_with_its_place() {
             &["a.jsonl", "--query-file", "long.txt"],
             exporting::too_long_query("--query-file").as_str(),
         ),
-        (
-            &["a.jsonl", "--missing", "nul"],
-            "--missing: The value must be JSON: text needs double quotes (line 1, column 4)",
-        ),
-        (
-            &["a.jsonl", "--missing", ""],
-            "--missing: The value must be JSON: text needs double quotes (line 1, column 1)",
-        ),
+        (&["a.jsonl", "--missing", "nul"], not_json(4).as_str()),
+        (&["a.jsonl", "--missing", ""], not_json(1).as_str()),
         (
             &["a.jsonl", "--missing", "\"\u{e4}\" x"],
-            "--missing: The value must be JSON: text needs double quotes (line 1, column 5)",
+            not_json(5).as_str(),
         ),
-        (
-            &["a.jsonl", "--missing", "OMIT"],
-            "--missing: The value must be JSON: text needs double quotes (line 1, column 1)",
-        ),
+        (&["a.jsonl", "--missing", "OMIT"], not_json(1).as_str()),
         (
             &["a.jsonl", "--format", "csv", "--query", "$.map(r => r.a)"],
             "--query: A table needs a query that ends in {…} with fixed names. \

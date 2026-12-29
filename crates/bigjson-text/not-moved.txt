@@ -1,6 +1,4 @@
 2 crates/bigjson-core/src/profile/suggest.rs
-4 crates/bigjson-core/src/save/target.rs
-3 crates/bigjson/src/export.rs
 6 crates/bigjson/src/export/command.rs
 4 crates/bigjson/src/files/hub.rs
 11 crates/bigjson/src/server/program.rs

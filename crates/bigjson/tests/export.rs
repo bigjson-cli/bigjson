@@ -14,7 +14,7 @@ use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, load, planned_expor
 use bigjson_core::limits::MIB;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
-use bigjson_text::{exporting, saving};
+use bigjson_text::{exporting, files, saving};
 use serde_json::{Value, json};
 use support::indexes::{LOGS_PER_CHUNK, gated, index, logs, pass_threads, with_logs};
 use support::server::{
@@ -269,7 +269,7 @@ fn a_link_to_no_file_with_a_name_is_never_replaced() {
         let (code, message) = failure(&mut tab, to);
         assert_eq!(code, "write_failed");
         assert!(
-            message.ends_with("it leads to something that has no name"),
+            message.ends_with(files::LEADS_TO_NO_NAME.as_str()),
             "{message}"
         );
         assert_eq!(fs::read_link(&link).expect("a link"), Path::new(&leads_to));
@@ -445,7 +445,7 @@ fn a_pipe_is_no_target() {
     let view = tab.filter(&file, "n > 2");
     let (code, message) = failure(&mut tab, over(&view, "jsonl", "out/pipe"));
     assert_eq!(code, "write_failed");
-    assert!(message.contains("not a regular file"), "{message}");
+    assert!(message.ends_with(files::NOT_REGULAR.as_str()), "{message}");
 }
 
 /// The file disappears while it is written.
