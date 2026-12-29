@@ -226,7 +226,10 @@ fn a_step_is_what_the_reference_says() {
 fn work_that_is_given_up_says_nothing() {
     let text = json!(format!("{}ax", "ab".repeat(100_000))).to_string();
     let items = list(1_000, |number| number.to_string());
+    // More work than 20 steps for each of the two.
+    let large = json!([vec![1; 2_000], vec![2; 2_000]]).to_string();
     for (schema, record) in [
+        (json!({ "uniqueItems": true }), &large),
         (json!({ "pattern": "[a-z]{1,200}x$" }), &text),
         (json!({ "not": { "pattern": "[a-z]{1,200}x$" } }), &text),
         (json!({ "uniqueItems": true }), &items),
@@ -692,6 +695,32 @@ fn a_kind_has_one_number_for_all_threads() {
     let expected: Vec<u32> = (1..=u32::try_from(NAMES).unwrap()).collect();
     for thread in threads {
         assert_eq!(thread.join().expect("it ends"), expected);
+    }
+}
+
+/// Threads that find new names while there is room for a part of them.
+#[test]
+fn a_table_that_gets_full_gives_no_number_too_many() {
+    const THREADS: usize = 4;
+    const ROOM: usize = 2;
+    for _ in 0..100 {
+        let table = KindTable::default();
+        for name in 0..VIOLATION_KINDS_MAX - ROOM {
+            table.number(&format!("k{name}"));
+        }
+        let start = Barrier::new(THREADS);
+        thread::scope(|scope| {
+            for thread in 0..THREADS {
+                let (table, start) = (&table, &start);
+                scope.spawn(move || {
+                    let name = format!("of thread {thread}");
+                    start.wait();
+                    let number = table.number(&name);
+                    assert!(number as usize <= VIOLATION_KINDS_MAX, "{number}");
+                });
+            }
+        });
+        assert_eq!(table.names().len(), VIOLATION_KINDS_MAX);
     }
 }
 

@@ -345,11 +345,11 @@ fn every_keyword_leads_a_dynamic_reference() {
         let behind = json!({
             "$id": "https://example.com/r", "$ref": "middle",
             "$defs": {
-                "own": { "$dynamicAnchor": "it", "maxProperties": 1 },
+                "own": { "$dynamicAnchor": "it", "maxProperties": 1, "maxLength": 1 },
                 "m": {
-                    "$id": "middle", "propertyNames": { "$ref": "inner" },
+                    "$id": "middle", "propertyNames": { "$dynamicRef": "#it" },
                     "dependentSchemas": { "a": { "$dynamicRef": "#it" } },
-                    "$defs": { "any": { "$dynamicAnchor": "it" }, "i": { "$id": "inner" } }
+                    "$defs": { "any": { "$dynamicAnchor": "it" } }
                 }
             }
         });
@@ -357,6 +357,7 @@ fn every_keyword_leads_a_dynamic_reference() {
             (json!({ "a": 1 }), true),
             (json!({ "b": 1, "c": 2 }), true),
             (json!({ "a": 1, "b": 2 }), false),
+            (json!({ "ab": 1 }), false),
         ];
         says(&behind, &records);
         // `if` with an answer on either side.
