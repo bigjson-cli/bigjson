@@ -960,6 +960,44 @@ fn a_pass_needs_the_new_records() {
     }
 }
 
+/// Whoever asks for a count can hold a lock, and the disk can hang. So also the record around
+/// a list is only read by the threads of the pass.
+#[test]
+fn a_count_reads_nothing() {
+    let text = "{\"list\":[1,2,10],\"n\":1}\n";
+    let bytes = Arc::new(Counted(text.into(), AtomicUsize::new(0)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let before = open.changes.overlay();
+    let second = u64::try_from(text.find("2,10").expect("it is there")).expect("a place");
+    open.change(&list, second, NewChange::Delete);
+    let after = open.changes.overlay();
+    let read = || bytes.1.load(Ordering::SeqCst);
+
+    let passes = Passes::new();
+    let (first, next) = (View::over(&before, &list), View::over(&after, &list));
+    let begun = read();
+    let filtered = first.filter(&passes, b'0');
+    let count = filtered.count();
+    assert_eq!((count.total, count.done), (None, false));
+    let differs = after.differs_from(&before, &list);
+    let laid = Arc::clone(&next.laid);
+    let changed = filtered.after_change(laid, differs, 1, false, Arc::new(|| ()));
+    let count = changed.count();
+    assert_eq!((count.total, count.done), (None, false));
+    assert_eq!(read(), begun, "it was read on this thread");
+
+    let _workers = workers(&passes, 2);
+    for (filtered, total) in [(&filtered, 4), (&changed, 3)] {
+        wait_until_done(filtered);
+        let count = filtered.count();
+        assert_eq!((count.total, count.checked), (Some(total), total));
+        assert_eq!(count.matched, 2);
+    }
+}
+
 #[test]
 fn a_window_of_new_records_reads_nothing() {
     let bytes = Arc::new(Counted(b"1\n2\n3\n".to_vec(), AtomicUsize::new(0)));

@@ -231,6 +231,12 @@ pub trait Laid: Send + Sync {
 
     /// How many records of the file are marked deleted.
     fn deleted(&self) -> u64;
+
+    /// Whether [`inserted`](Self::inserted) and [`deleted`](Self::deleted) answer without
+    /// reading the file. Reads nothing itself, so it can be asked under a lock.
+    fn is_known(&self) -> bool {
+        true
+    }
 }
 
 /// The records of a container that are not the same at two moments: touched, let go or

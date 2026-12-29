@@ -409,6 +409,17 @@ impl Over {
         })
     }
 
+    /// The bulk changes that delete records of this container.
+    fn deletes<'a>(&self, state: &'a State, is_settled: bool) -> Vec<&'a Arc<Bulk>> {
+        let list = self.holders.list;
+        let is_fixed = |seq| list.is_some_and(|start| state.is_fixed(start, seq));
+        let bulks = state.bulks.iter();
+        bulks
+            .filter(|bulk| !is_settled && bulk.list == list && bulk.is_delete())
+            .filter(|bulk| !is_fixed(bulk.seq))
+            .collect()
+    }
+
     /// Bits of the records of a chunk that bulk changes have in their sets, or that have a
     /// container with such records in them: those that are other ones now, and the deleted.
     fn bulk_marks(&self, chunk: &Chunk, marks: &mut Marked, cancel: &Cancel) -> Result<(), Error> {
@@ -821,21 +832,14 @@ impl Laid for Over {
         if is_gone {
             return self.holders.container.progress().records;
         }
-        let is_fixed = |seq| list.is_some_and(|start| state.is_fixed(start, seq));
-        let deletes: Vec<&Arc<Bulk>> = state
-            .bulks
-            .iter()
-            .filter(|bulk| !is_settled && bulk.list == list && bulk.is_delete())
-            .filter(|bulk| !is_fixed(bulk.seq))
-            .collect();
+        let deletes = self.deletes(state, is_settled);
         let mut deleted: u64 = deletes.iter().map(|bulk| bulk.count_in_file()).sum();
         // Two of them never have the same record, and no single change deletes one of theirs.
         // But an earlier bulk change can take a member out that is in a set, when the one that
         // stood between them was taken back.
-        let of_bulk = |seq| state.bulks.binary_search_by_key(&seq, |bulk| bulk.seq);
         for gone in state.gone.iter().filter(|gone| gone.list == list) {
             let mut is_counted = false;
-            if !deletes.is_empty() && of_bulk(gone.seq).is_ok() {
+            if !deletes.is_empty() && is_of_bulk(state, gone.seq) {
                 let stands = Stands::Number(None);
                 for bulk in &deletes {
                     let Ok(is_in) = bulk.holds(gone.span.start, stands, &cancel) else {
@@ -848,6 +852,28 @@ impl Laid for Over {
         }
         *self.deleted.get_or_init(|| deleted)
     }
+
+    fn is_known(&self) -> bool {
+        if self.unit.get().is_none() && self.has_bulks_around() {
+            return false;
+        }
+        if self.deleted.get().is_some() {
+            return true;
+        }
+        let Ok((is_gone, state, is_settled)) = self.seen(&Cancel::new()) else {
+            return false;
+        };
+        let list = self.holders.list;
+        let mut gone = state.gone.iter().filter(|gone| gone.list == list);
+        is_gone
+            || self.deletes(state, is_settled).is_empty()
+            || !gone.any(|gone| is_of_bulk(state, gone.seq))
+    }
+}
+
+fn is_of_bulk(state: &State, seq: u64) -> bool {
+    let place = state.bulks.binary_search_by_key(&seq, |bulk| bulk.seq);
+    place.is_ok()
 }
 
 /// What lies between two moments, for one container.

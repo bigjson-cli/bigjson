@@ -87,6 +87,9 @@ impl Job {
             (None, Some(known)) if past.goes_on => known.matched_so_far(),
             (None, _) => Arc::default(),
         };
+        // For the count, which reads nothing.
+        self.laid.inserted(&self.cancel)?;
+        self.laid.deleted();
         let mut new = self.test_all(&*self.laid, before.as_ref().or(known))?;
         let still = new.matches().filter(|id| once.contains(id)).count();
         new.has_kept = still < once.len();

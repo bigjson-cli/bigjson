@@ -755,7 +755,14 @@ fn a_long_changed_record_has_a_place() {
             long: &long,
             is_one_thread: true,
         };
-        write_all(&work, Some(&Changed::of(&laid, &Cancel::new()).expect("it reads").expect("there are some")));
+        write_all(
+            &work,
+            Some(
+                &Changed::of(&laid, &Cancel::new())
+                    .expect("it reads")
+                    .expect("there are some"),
+            ),
+        );
         assert_eq!(std::mem::take(&mut *lock(&made)), all);
         let asked = std::mem::take(&mut *lock(&asked));
         let of = |wanted| {
@@ -804,7 +811,15 @@ fn the_last_line_of_a_file_can_be_long() {
         long: &long,
         is_one_thread: true,
     };
-    assert_eq!(write_all(&work, Changed::of(&laid, &Cancel::new()).expect("it reads").as_ref()), 46);
+    assert_eq!(
+        write_all(
+            &work,
+            Changed::of(&laid, &Cancel::new())
+                .expect("it reads")
+                .as_ref()
+        ),
+        46
+    );
     // The chunk of short lines, the one in which the long one starts, and the one in which it
     // ends: behind that nobody knows a number that would show that no record starts there.
     assert_eq!(*lock(&asked), [0, 1, 0]);
@@ -879,7 +894,12 @@ fn a_record_slightly_above_a_chunk_has_a_place_for_its_marks() {
             long: &room,
             is_one_thread: true,
         };
-        write_all(&work, Changed::of(&laid, &Cancel::new()).expect("it reads").as_ref());
+        write_all(
+            &work,
+            Changed::of(&laid, &Cancel::new())
+                .expect("it reads")
+                .as_ref(),
+        );
         assert_eq!(lock(&asked)[0], usize::from(is_long), "{what}");
     }
 }
@@ -915,7 +935,15 @@ fn a_changed_record_never_waits_for_a_second_place() {
     };
     let _places =
         [(); LONG_RECORDS_AT_ONCE - 1].map(|()| others.hold_long().expect("there is one"));
-    assert_eq!(write_all(&work, Changed::of(&*laid, &Cancel::new()).expect("it reads").as_ref()), 2);
+    assert_eq!(
+        write_all(
+            &work,
+            Changed::of(&*laid, &Cancel::new())
+                .expect("it reads")
+                .as_ref()
+        ),
+        2
+    );
 }
 
 /// A record above 64 MiB is not read, and takes no place for that.
@@ -947,14 +975,26 @@ fn a_record_that_is_not_read_has_no_place() {
         long: &long,
         is_one_thread: true,
     };
-    assert_eq!(write_all(&work, Changed::of(&laid, &Cancel::new()).expect("it reads").as_ref()), 2);
+    assert_eq!(
+        write_all(
+            &work,
+            Changed::of(&laid, &Cancel::new())
+                .expect("it reads")
+                .as_ref()
+        ),
+        2
+    );
     assert_eq!(*lock(&asked), [0]);
 }
 
 /// Then nobody asks for each chunk.
 #[test]
 fn nothing_is_asked_without_changes() {
-    assert!(Changed::of(&crate::overlay::Untouched, &Cancel::new()).expect("it reads").is_none());
+    assert!(
+        Changed::of(&crate::overlay::Untouched, &Cancel::new())
+            .expect("it reads")
+            .is_none()
+    );
 }
 
 /// Runs one thread and writes what it makes, to nowhere.
@@ -1029,7 +1069,9 @@ fn threads_that_wait_before_a_changed_record_have_no_place() {
             long: &long,
             is_one_thread: false,
         };
-        let changed = Changed::of(&*laid, &Cancel::new()).expect("it reads").expect("there are some");
+        let changed = Changed::of(&*laid, &Cancel::new())
+            .expect("it reads")
+            .expect("there are some");
         let places = thread::scope(|scope| {
             let _ends = super::EndsThreads(&desk);
             for _ in 0..2 {
@@ -1088,7 +1130,12 @@ fn a_chunk_of_long_changed_records_is_read_once() {
         long: &long,
         is_one_thread: true,
     };
-    let written = write_all(&work, Changed::of(&*laid, &Cancel::new()).expect("it reads").as_ref());
+    let written = write_all(
+        &work,
+        Changed::of(&*laid, &Cancel::new())
+            .expect("it reads")
+            .as_ref(),
+    );
     assert_eq!(written, RECORDS);
     let read = counts.1.load(Ordering::SeqCst);
     assert!(read < 2 * size, "{read} of {size}");
@@ -1131,7 +1178,15 @@ fn growth_behind_a_long_changed_record() {
             desk: &desk,
             ..copy_of(&work)
         };
-        assert_eq!(write_all(&work, Changed::of(&laid, &Cancel::new()).expect("it reads").as_ref()), 3);
+        assert_eq!(
+            write_all(
+                &work,
+                Changed::of(&laid, &Cancel::new())
+                    .expect("it reads")
+                    .as_ref()
+            ),
+            3
+        );
     }
 }
 
