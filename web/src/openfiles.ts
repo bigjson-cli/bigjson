@@ -1,16 +1,26 @@
 // The Open dialog: a file browser served by bigjson.
 
 import { RequestError } from './client.ts';
-import { $, h, icon } from './dom.ts';
+import { $, icon } from './dom.ts';
+import { h, openDialog, say } from './doors.ts';
 import { formatBytes } from './format.ts';
-import { arrowKeys, openDialog } from './layers.ts';
+import { arrowKeys } from './layers.ts';
 import type { FsEntry, RecentFile } from './protocol/index.ts';
 import type { Session } from './session.ts';
+import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
+import * as pending from './texts/pending.ts';
+import * as texts from './texts/sidebar.ts';
 
 /** How many completions of a path are offered. */
 const COMPLETIONS = 20;
 /** How many recent files the dialog shows. */
 const RECENT = 4;
+/** What the list of files can show. */
+const KINDS: [string, Text][] = [
+  ['json', texts.jsonFiles],
+  ['all', texts.allFiles],
+];
 
 /** One file is picked for something else than opening it. Rejects with the reason it cannot be. */
 type Choose = (path: string) => Promise<void>;
@@ -118,29 +128,28 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
   }
 
   const input = h('input.text-input.mono', {
-    'aria-label': 'Path',
+    'aria-label': pending.path,
     autocomplete: 'off',
     spellcheck: false,
     autofocus: true,
   });
   input.setAttribute('list', 'path-options');
   const options = h('datalist', { id: 'path-options' });
-  const crumbs = h('nav.crumbs', { 'aria-label': 'Folder' });
+  const crumbs = h('nav.crumbs', { 'aria-label': texts.folder });
   const list = h('div.browser-list', {
     role: 'listbox',
     'aria-multiselectable': 'true',
-    'aria-label': 'Files',
+    'aria-label': texts.files,
   });
   const kinds = h(
     'select.text-input',
-    { 'aria-label': 'Which files' },
-    h('option', { value: 'json' }, 'JSON files'),
-    h('option', { value: 'all' }, 'All files'),
+    { 'aria-label': texts.whichFiles },
+    ...KINDS.map(([value, label]) => h('option', { value: data(value) }, label)),
   );
-  const recent = h('div.browser-recent', {}, h('h3', {}, 'Recent'));
+  const recent = h('div.browser-recent', {}, h('h3', {}, texts.recent));
   const error = h('p.dialog-error', { role: 'alert', hidden: true });
 
-  function tell(messages: string[]): void {
+  function tell(messages: Text[]): void {
     error.replaceChildren(...messages.map((message) => h('span', {}, message, h('br'))));
     error.hidden = messages.length === 0;
   }
@@ -148,7 +157,7 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
   function showButton(): void {
     const button = dialog.buttons[1] as HTMLButtonElement;
     button.disabled = chosen.size === 0 || isOpening;
-    button.textContent = chosen.size > 1 ? `Open ${chosen.size} files` : 'Open file';
+    say(button, chosen.size > 1 ? texts.openCount(chosen.size) : texts.openFile);
   }
 
   /** Selects a file; when one is picked, it takes the place of the other. */
@@ -179,7 +188,7 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
         'button.browser-row',
         { ...attributes, onclick: () => show(path) },
         icon('folder'),
-        h('span.text', {}, entry.name),
+        h('span.text', {}, data(entry.name)),
         h('span'),
         h('span'),
       );
@@ -188,9 +197,9 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
       'button.browser-row',
       attributes,
       icon('file'),
-      h('span.text', {}, entry.name),
-      h('span.hint', {}, entry.size === null ? '' : formatBytes(entry.size)),
-      h('span.hint', {}, entry.mtime === null ? '' : DATE.format(entry.mtime)),
+      h('span.text', {}, data(entry.name)),
+      h('span.hint', {}, data(entry.size === null ? '' : formatBytes(entry.size))),
+      h('span.hint', {}, data(entry.mtime === null ? '' : DATE.format(entry.mtime))),
     );
     row.dataset.file = entry.name;
     row.onclick = () => {
@@ -208,17 +217,17 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
   function render(cut: boolean): void {
     crumbs.replaceChildren(
       ...stepsTo(folder).flatMap(([label, path], index, steps) => {
-        const button = h('button', { type: 'button', onclick: () => show(path) }, label);
+        const button = h('button', { type: 'button', onclick: () => show(path) }, data(label));
         const separator = separatorOf(folder);
         // A root such as `/` or `C:\` ends with the separator already.
         const before = steps[index - 1]?.[0];
         return before === undefined || before.endsWith(separator)
           ? [button]
-          : [h('span', {}, separator), button];
+          : [h('span', {}, data(separator)), button];
       }),
     );
     list.replaceChildren(...entries.map(rowOf));
-    if (cut) list.append(h('p.browser-note', {}, `Only the first ${entries.length} entries are shown.`));
+    if (cut) list.append(h('p.browser-note', {}, texts.firstEntries(entries.length)));
     showButton();
   }
 
@@ -287,7 +296,9 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
         )
       : [];
     if (request !== completed) return;
-    options.replaceChildren(...paths.slice(0, COMPLETIONS).map((value) => h('option', { value })));
+    options.replaceChildren(
+      ...paths.slice(0, COMPLETIONS).map((value) => h('option', { value: data(value) })),
+    );
   }
 
   async function openChosen(): Promise<void> {
@@ -301,7 +312,7 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
         await pick.choose(path);
         dialog.close();
       } catch (failure) {
-        const message = failure instanceof RequestError ? failure.message : String(failure);
+        const message = failure instanceof RequestError ? failure.message : data(String(failure));
         if (isClosed) session.tell(message);
         else tell([message]);
       }
@@ -343,9 +354,9 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
         };
         return h(
           'button.item',
-          { type: 'button', title: file.path, onclick: select },
-          h('span.text', {}, file.name),
-          file.size === null ? null : h('span.hint', {}, formatBytes(file.size)),
+          { type: 'button', title: data(file.path), onclick: select },
+          h('span.text', {}, data(file.name)),
+          file.size === null ? null : h('span.hint', {}, data(formatBytes(file.size))),
         );
       }),
     );
@@ -371,7 +382,7 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
   };
   arrowKeys(list);
   const dialog = openDialog({
-    title: 'Open files',
+    title: texts.openTitle,
     cls: 'browser',
     body: h(
       'div.browser-body',
@@ -387,9 +398,9 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
       error,
     ),
     actions: [
-      { label: 'Cancel' },
+      { label: common.cancel },
       {
-        label: 'Open file',
+        label: texts.openFile,
         primary: true,
         run: () => {
           openChosen();

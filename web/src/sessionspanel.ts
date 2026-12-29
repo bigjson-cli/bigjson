@@ -2,18 +2,23 @@
 // what other panels need of them: how a session is opened from anywhere, and how one is
 // deleted.
 import { RequestError } from './client.ts';
-import { $, h, icon } from './dom.ts';
-import { formatBytes, formatCount, plural } from './format.ts';
-import { type MenuItem, openDialog, openMenu, toast } from './layers.ts';
+import { $, icon } from './dom.ts';
+import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
+import { formatBytes } from './format.ts';
 import type { SessionId, SessionInfo, SessionState } from './protocol/index.ts';
 import { sentence } from './saveas.ts';
 import type { Session } from './session.ts';
+import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
 import * as pending from './texts/pending.ts';
+import * as texts from './texts/session_dialogs.ts';
+import * as sessionTexts from './texts/sessions.ts';
+import * as storage from './texts/storage.ts';
+import * as topBar from './texts/top_bar.ts';
 
 /** A session's name has so many characters at most: design spec, section 14a. */
 const NAME_CHARS = 64;
-const NAME_RULE = 'A name has 1 to 64 characters, without / and \\';
-const PIPE_QUESTION = 'Data is still coming through the pipe. Save without it?';
+const NAME_RULE = sessionTexts.nameLength(NAME_CHARS);
 /** The menu offers so many sessions, the ones used last. */
 const MENU_SESSIONS = 5;
 /** With so many sessions, they can be found by name. */
@@ -25,25 +30,25 @@ const DAY = 24 * HOUR;
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** `now`, `5 minutes`, `2 days`, `3 weeks`, then the date. */
-export function lastUsed(usedAt: number, now = Date.now()): string {
+export function lastUsed(usedAt: number, now = Date.now()): Text {
   const age = now - usedAt;
-  if (age < MINUTE) return 'now';
-  if (age < HOUR) return plural(Math.floor(age / MINUTE), 'minute');
-  if (age < DAY) return plural(Math.floor(age / HOUR), 'hour');
-  if (age < 7 * DAY) return plural(Math.floor(age / DAY), 'day');
-  if (age < 35 * DAY) return plural(Math.floor(age / (7 * DAY)), 'week');
-  return DATE.format(usedAt);
+  if (age < MINUTE) return texts.now;
+  if (age < HOUR) return texts.minutesAgo(Math.floor(age / MINUTE));
+  if (age < DAY) return texts.hoursAgo(Math.floor(age / HOUR));
+  if (age < 7 * DAY) return texts.daysAgo(Math.floor(age / DAY));
+  if (age < 35 * DAY) return texts.weeksAgo(Math.floor(age / (7 * DAY)));
+  return data(DATE.format(usedAt));
 }
 
-export const STATES: Record<SessionState, string> = {
+export const STATES: Record<SessionState, Text | ''> = {
   free: '',
-  open: 'open',
-  elsewhere: 'open elsewhere',
-  damaged: 'cannot be read',
+  open: texts.stateOpen,
+  elsewhere: texts.stateElsewhere,
+  damaged: texts.stateDamaged,
 };
 
 const asError = (error: unknown): RequestError =>
-  error instanceof RequestError ? error : new RequestError('internal', String(error));
+  error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
 
 // ------------------------------------------------------------------- switching
 
@@ -95,7 +100,7 @@ function switchesOf(session: Session): Switches {
 
 /** Says why a session was not opened, made or left. */
 function tellRefusal(session: Session, error: RequestError, name: string): void {
-  if (error.code === 'session_busy') session.tell(`The session ${name} is open in another bigjson.`);
+  if (error.code === 'session_busy') session.tell(sessionTexts.openElsewhere(name));
   else if (error.code !== 'bad_request') session.tell(error.message);
 }
 
@@ -104,7 +109,7 @@ function tellRefusal(session: Session, error: RequestError, name: string): void 
  * before the code `unsaved` says `busy`, and only its sentence tells.
  */
 const isUnsaved = ({ code, message }: RequestError): boolean =>
-  code === 'unsaved' || (code === 'busy' && message.includes(' cannot be saved: '));
+  code === 'unsaved' || (code === 'busy' && message.includes(' cannot be saved: ')); // not a text: a part of the sentence of an older server
 
 /** Whether the server wants to know that the user has been asked: then `force` says yes. */
 const isQuestion = ({ code }: RequestError): boolean => code === 'busy' || code === 'unsaved';
@@ -141,26 +146,23 @@ async function askBusy(
   const piped = session.files.filter(({ info }) => info.input !== undefined);
   const isArriving = piped.some(({ info }) => info.input === 'arriving');
   const isLost = !session.saved && piped.length > 0;
-  const ofPipe = [
-    'Opening another session ends the reading.',
-    ...(isLost ? ['What was piped in is deleted. It cannot be opened again.'] : []),
-  ];
+  const ofPipe = [texts.readingEnds, ...(isLost ? [texts.inputDeleted] : [])];
   const [aboutChanges, discard] = isAgain
     ? [pending.switchAnywayTitle, pending.switchAnyway]
     : isSaving
       ? [pending.switchWhileSaving, pending.stopAndSwitch]
       : [pending.switchWithChanges, pending.discardAndSwitch];
-  const [title, texts, label] = isUnsaved(error)
-    ? ['The session cannot be saved', [sentence(error.message)], 'Switch anyway']
+  const [title, lines, label] = isUnsaved(error)
+    ? [texts.notSavable, [sentence(error.message)], pending.switchAnyway]
     : isPending
       ? [aboutChanges, [sentence(error.message), ...(isArriving || isLost ? ofPipe : [])], discard]
       : isArriving || isLost
-        ? ['Standard input is open', ofPipe, 'Switch']
-        : ['An export is running', ['Opening another session stops it.'], 'Stop it and switch'];
+        ? [texts.inputOpen, ofPipe, texts.goOver]
+        : [texts.exportRuns, [texts.exportStops], texts.stopAndSwitch];
   openDialog({
     title,
-    body: h('div.form', {}, ...texts.map((text) => h('p', {}, text))),
-    actions: [{ label: 'Cancel' }, { label, primary: true, run: go }],
+    body: h('div.form', {}, ...lines.map((text) => h('p', {}, text))),
+    actions: [{ label: common.cancel }, { label, primary: true, run: go }],
   });
 }
 
@@ -187,7 +189,7 @@ export async function switchTo(
     const error = await switchesOf(session).during(to?.name ?? null, open);
     if (!error) {
       // By force, the server leaves it also when it cannot be written.
-      if (!to && left) toast(`Left ${left.name}.${force ? '' : ' Everything in it is saved.'}`);
+      if (!to && left) toast(force ? texts.left(left.name) : texts.leftSaved(left.name));
     } else if (isQuestion(error)) {
       // A yes is for the question that was asked. When something else would be lost, there is another.
       await askBusy(session, error, () => void switchTo(session, to, true), force);
@@ -200,22 +202,22 @@ export async function switchTo(
 // ---------------------------------------------------------------------- dialogs
 
 interface Form {
-  title: string;
+  title: Text;
   body: Node[];
-  primary: string;
+  primary: Text;
   destructive?: boolean;
   /** Returns `null` when it has said itself why nothing was sent. */
-  send(complain: (message: string) => void): Promise<void> | null;
+  send(complain: (message: Text | '') => void): Promise<void> | null;
   /** The sentence for a failure; `null` when nothing is left to say. */
-  explain?(error: RequestError): string | null;
+  explain?(error: RequestError): Text | null;
   onClose?: () => void;
 }
 
 /** A dialog that stays open until its request is done, with the reason when it is not. */
 function openForm(session: Session, { title, body, primary, destructive, send, explain, onClose }: Form) {
   const error = h('p.dialog-error', { role: 'alert', hidden: true });
-  const complain = (message: string) => {
-    error.textContent = message;
+  const complain = (message: Text | '') => {
+    say(error, message);
     error.hidden = message === '';
   };
   let isRunning = false;
@@ -224,7 +226,7 @@ function openForm(session: Session, { title, body, primary, destructive, send, e
     title,
     body: h('div.form', {}, ...body, error),
     actions: [
-      { label: 'Cancel' },
+      { label: common.cancel },
       {
         label: primary,
         primary: true,
@@ -268,7 +270,7 @@ function openForm(session: Session, { title, body, primary, destructive, send, e
 }
 
 /** `Name`, with what is wrong with it told at once. */
-function nameField(value = '') {
+function nameField(value?: Text) {
   const input = h('input.text-input', {
     type: 'text',
     value,
@@ -277,18 +279,18 @@ function nameField(value = '') {
     autofocus: true,
   });
   return {
-    label: h('label', {}, h('span', {}, 'Name'), input),
+    label: h('label', {}, h('span', {}, common.name), input),
     input,
     /** The name; `null` when it cannot be one, which is told. */
-    read(complain: (message: string) => void): string | null {
+    read(complain: (message: Text | '') => void): string | null {
       const name = input.value.trim();
       if (name !== '' && [...name].length <= NAME_CHARS && !/[/\\\p{Cc}]/u.test(name)) return name;
       complain(NAME_RULE);
       return null;
     },
-    explain(error: RequestError): string {
+    explain(error: RequestError): Text {
       if (error.code === 'bad_name') return NAME_RULE;
-      if (error.code === 'exists') return `There is a session ${input.value.trim()} already`;
+      if (error.code === 'exists') return sessionTexts.nameTaken(input.value.trim());
       return error.message;
     },
     select(): void {
@@ -334,29 +336,24 @@ function askInstead(
 }
 
 function openSaveAs(session: Session): void {
-  const field = nameField(withoutExtension(session.active?.info.name ?? ''));
+  const field = nameField(data(withoutExtension(session.active?.info.name ?? '')));
   const copying = h('p.form-note', { role: 'status', hidden: true });
   const question = h('p', { role: 'status', hidden: true });
   /** The data that still comes through the pipe is left out. */
   let force = false;
   const form = openForm(session, {
-    title: 'Save as session',
-    body: [
-      field.label,
-      h('p.form-note', {}, 'Remembers the open files, their filters and places.'),
-      copying,
-      question,
-    ],
-    primary: 'Save',
+    title: texts.saveAsTitle,
+    body: [field.label, h('p.form-note', {}, texts.remembers), copying, question],
+    primary: common.save,
     send(complain) {
       const name = field.read(complain);
       if (name === null) return null;
       const copies = session.files.filter(({ info }) => isCopy(info)).length;
-      copying.textContent = `Copying ${plural(copies, 'file')}…`;
+      say(copying, texts.copying(copies));
       copying.hidden = copies === 0;
       return session
         .createSession(name, 'current', force)
-        .then(() => toast(`Session ${name} was saved`))
+        .then(() => toast(texts.wasSaved(name)))
         .finally(() => {
           copying.hidden = true;
         });
@@ -368,26 +365,30 @@ function openSaveAs(session: Session): void {
       }
       if (error.code !== 'busy' || force) return field.explain(error);
       force = true;
-      question.textContent = PIPE_QUESTION;
+      say(question, texts.pipeQuestion);
       question.hidden = false;
-      form.button.textContent = 'Save without it';
+      say(form.button, texts.saveWithout);
       return null;
     },
   });
   field.select();
 }
 
+/** The choice that keeps what is open. */
+const keepOpen = (count: number): Text => (count === 1 ? texts.keepFile : texts.keepFiles(count));
+
 function openNewSession(session: Session): void {
   const field = nameField();
   const radio = (value: 'current' | 'none', text: Text, checked: boolean) => {
-    const input = h('input', { type: 'radio', name: 'start', value, checked, onchange: () => showForce() });
+    const input = h('input', { type: 'radio', name: 'start', checked, onchange: () => showForce() });
+    // A value that the code reads, and no user.
+    input.value = value;
     return { input, label: h('label.choice', {}, input, text) };
   };
-  const keptText = document.createTextNode('');
-  const kept = radio('current', keptText, true);
-  const empty = radio('none', document.createTextNode('Start empty'), false);
+  const kept = radio('current', keepOpen(session.files.length), true);
+  const empty = radio('none', texts.startEmpty, false);
   const choices = h('div.choices', {}, kept.label, empty.label);
-  const question = h('p', { role: 'status', hidden: true }, PIPE_QUESTION);
+  const question = h('p', { role: 'status', hidden: true }, texts.pipeQuestion);
   /** What the request that is out, or the last one, has asked for. */
   let sent: 'current' | 'none' = 'current';
   /** The open files are kept, without the data that still comes through the pipe. */
@@ -397,20 +398,21 @@ function openNewSession(session: Session): void {
   const showForce = () => {
     const isAsked = force && chosen() === 'current';
     question.hidden = !isAsked;
-    if (button) button.textContent = isAsked ? 'Save without it' : 'Create';
+    if (button) say(button, isAsked ? texts.saveWithout : common.create);
   };
   const showChoices = () => {
     const count = session.files.length;
     choices.hidden = count === 0;
-    keptText.textContent = count === 1 ? 'Keep the open file' : `Keep the ${formatCount(count)} open files`;
+    // The words stand behind the button of the choice, which must stay as it is.
+    kept.label.lastChild?.replaceWith(keepOpen(count));
     showForce();
   };
   showChoices();
   const stop = session.on('files', showChoices);
   const form = openForm(session, {
-    title: 'New session',
+    title: texts.newTitle,
     body: [field.label, choices, question],
-    primary: 'Create',
+    primary: common.create,
     onClose: stop,
     send(complain) {
       const name = field.read(complain);
@@ -446,16 +448,16 @@ function openRename(
   { id, name }: SessionInfo | { id: SessionId; name: string },
   done = () => {},
 ) {
-  const field = nameField(name);
+  const field = nameField(data(name));
   openForm(session, {
-    title: 'Rename session',
+    title: texts.renameTitle,
     body: [field.label],
-    primary: 'Rename',
+    primary: common.rename,
     send(complain) {
       const next = field.read(complain);
       if (next === null) return null;
       return session.renameSession(id, next).then(() => {
-        toast(`Renamed to ${next}`);
+        toast(texts.renamedTo(next));
         done();
       });
     },
@@ -469,11 +471,11 @@ function openDuplicate(
   { id, name }: { id: SessionId; name: string },
   done: (made: SessionId) => void = () => {},
 ): void {
-  const field = nameField(`${name} copy`);
+  const field = nameField(texts.copyName(name));
   openForm(session, {
-    title: 'Duplicate session',
-    body: [field.label, h('p.form-note', {}, 'Indexes are built again when it is opened.')],
-    primary: 'Duplicate',
+    title: texts.duplicateTitle,
+    body: [field.label, h('p.form-note', {}, texts.indexesAgain)],
+    primary: common.duplicate,
     send(complain) {
       const next = field.read(complain);
       if (next === null) return null;
@@ -491,29 +493,19 @@ function openDuplicate(
 export function confirmDelete(session: Session, info: SessionInfo, done: () => void = () => {}): void {
   const { id, name, files, first, bytes } = info;
   const piped = first.filter((each) => each === 'stdin').length;
-  const pipes = h('p', {
-    textContent: `It also deletes ${piped === 1 ? '1 copy' : `${piped} copies`} of data that came through a pipe. There is no other copy.`,
-    hidden: piped === 0,
-  });
+  const pipes = h('p', { hidden: piped === 0 }, texts.copiesOfPipe(piped));
   let isClosed = false;
   openForm(session, {
-    title: `Delete ${name}?`,
-    body: [
-      h(
-        'p',
-        {},
-        `This deletes the session, its filters, indexes and copies (${formatBytes(bytes)}). Your files stay as they are.`,
-      ),
-      pipes,
-    ],
-    primary: 'Delete',
+    title: texts.deleteTitle(name),
+    body: [h('p', {}, texts.deleteText(bytes)), pipes],
+    primary: common.doDelete,
     destructive: true,
     onClose: () => {
       isClosed = true;
     },
     send: () =>
       session.deleteSession(id).then(() => {
-        toast(`Deleted ${name}`);
+        toast(texts.deleted(name));
         done();
       }),
   });
@@ -522,8 +514,7 @@ export function confirmDelete(session: Session, info: SessionInfo, done: () => v
   session.storage().then(
     ({ sessions }) => {
       if (isClosed || !sessions.some((each) => each.id === id && each.copies > 0)) return;
-      pipes.textContent =
-        'It also deletes its copies. For data that came through a pipe there is no other copy.';
+      say(pipes, texts.copiesMaybeOfPipe);
       pipes.hidden = false;
     },
     () => {},
@@ -560,13 +551,13 @@ function openList(session: Session, ended: () => void): void {
 
   const search = h('input.text-input', {
     type: 'search',
-    'aria-label': 'Find a session',
-    placeholder: 'Find a session',
+    'aria-label': texts.find,
+    placeholder: texts.find,
     autocomplete: 'off',
     spellcheck: false,
     hidden: true,
   });
-  const options = h('div.session-options', { role: 'listbox', 'aria-label': 'Sessions' });
+  const options = h('div.session-options', { role: 'listbox', 'aria-label': storage.sessions });
   const buttons = h('div.session-buttons');
   const list = h('div.session-list', {}, options, buttons);
   const note = h('p.form-note', { hidden: true });
@@ -574,12 +565,12 @@ function openList(session: Session, ended: () => void): void {
   const error = h('p.dialog-error', { role: 'alert', hidden: true });
 
   const dialog = openDialog({
-    title: 'Sessions',
+    title: storage.sessions,
     cls: 'wide',
     body: h('div.sessions', {}, search, list, note, folder, error),
     actions: [
       {
-        label: 'New session…',
+        label: texts.newSession,
         run: () => {
           dialog.close();
           openNewSession(session);
@@ -587,7 +578,7 @@ function openList(session: Session, ended: () => void): void {
         },
       },
       {
-        label: 'Open',
+        label: storage.openSession,
         primary: true,
         run: () => {
           openSelected();
@@ -635,10 +626,10 @@ function openList(session: Session, ended: () => void): void {
     const { info } = row;
     const at = () => visible().indexOf(row);
     const isOpen = info.id === session.saved?.id;
-    const remove: MenuItem = {
-      label: 'Delete…',
+    const remove: StrictItem = {
+      label: storage.deleteSession,
       disabled: isOpen,
-      ...(isOpen && { hint: 'leave it first' }),
+      ...(isOpen && { hint: texts.leaveFirst }),
       run: () => {
         const index = at();
         confirmDelete(session, info, () => {
@@ -651,17 +642,17 @@ function openList(session: Session, ended: () => void): void {
       focusNext = { id };
       void load();
     };
-    const items: (MenuItem | '-')[] =
+    const items: (StrictItem | '-')[] =
       info.state === 'damaged'
         ? [remove]
         : [
-            { label: 'Open', disabled: !canOpen(session, info), run: () => openRow(row) },
-            { label: 'Rename…', run: () => openRename(session, info, () => change(info.id)) },
-            { label: 'Duplicate…', run: () => openDuplicate(session, info, change) },
+            { label: storage.openSession, disabled: !canOpen(session, info), run: () => openRow(row) },
+            { label: texts.renameAsk, run: () => openRename(session, info, () => change(info.id)) },
+            { label: texts.duplicateAsk, run: () => openDuplicate(session, info, change) },
             '-',
             remove,
           ];
-    const menu = openMenu(more, items, { align: 'right', label: 'More' });
+    const menu = openMenu(more, items, { align: 'right', label: common.more });
     [...menu.el.querySelectorAll('.item')].at(-1)?.classList.add('danger');
   }
 
@@ -680,7 +671,13 @@ function openList(session: Session, ended: () => void): void {
     const option = h('div.session', { role: 'option', tabIndex: -1 }, ...Object.values(parts));
     const more = h(
       'button.icon-btn.more',
-      { type: 'button', 'aria-label': 'More', title: 'More', 'aria-haspopup': 'menu', tabIndex: -1 },
+      {
+        type: 'button',
+        'aria-label': common.more,
+        title: common.more,
+        'aria-haspopup': 'menu',
+        tabIndex: -1,
+      },
       icon('more'),
     );
     more.setAttribute('aria-describedby', id);
@@ -696,14 +693,15 @@ function openList(session: Session, ended: () => void): void {
 
   function fill({ parts, option }: Row, info: SessionInfo): void {
     const isDamaged = info.state === 'damaged';
-    const names = info.first.join(', ') + (info.files > info.first.length ? ', …' : '');
-    parts.name.textContent = info.name;
-    parts.name.title = info.name;
-    parts.state.textContent = STATES[info.state];
-    parts.count.textContent = isDamaged ? '' : plural(info.files, 'file');
-    parts.names.textContent = isDamaged ? '' : names;
-    parts.size.textContent = isDamaged ? '' : formatBytes(info.bytes);
-    parts.used.textContent = isDamaged ? '' : lastUsed(info.usedAt);
+    const first = info.first.join(', ');
+    const names = info.files > info.first.length ? texts.namesAndMore(first) : data(first);
+    say(parts.name, data(info.name));
+    sayAs(parts.name, 'title', data(info.name));
+    say(parts.state, STATES[info.state]);
+    say(parts.count, isDamaged ? '' : topBar.sessionFiles(info.files));
+    say(parts.names, isDamaged ? '' : names);
+    say(parts.size, isDamaged ? '' : data(formatBytes(info.bytes)));
+    say(parts.used, isDamaged ? '' : lastUsed(info.usedAt));
     option.classList.toggle('damaged', isDamaged);
   }
 
@@ -717,10 +715,7 @@ function openList(session: Session, ended: () => void): void {
       option.hidden = !isWanted;
       more.hidden = !isWanted;
     }
-    note.textContent =
-      order.length === 0
-        ? 'No sessions yet. A session remembers files, filters, places and indexes.'
-        : 'No matching session';
+    say(note, order.length === 0 ? texts.noSessions : texts.noMatch);
     note.hidden = visible().length > 0;
     list.hidden = order.length === 0;
   }
@@ -774,12 +769,12 @@ function openList(session: Session, ended: () => void): void {
       const { folder: path, sessions } = await session.sessions();
       if (own !== asked || isClosed) return;
       error.hidden = true;
-      folder.textContent = `In ${path}`;
+      say(folder, storage.inFolder(path));
       folder.hidden = false;
       show(sessions);
     } catch (failure) {
       if (own !== asked || isClosed) return;
-      error.textContent = asError(failure).message;
+      say(error, asError(failure).message);
       error.hidden = false;
     }
   }
@@ -843,14 +838,14 @@ export function mountSessions(
     // Before `hello` nobody knows whether a session is open.
     button.hidden = !session.client.hello;
     const name = switching.opening ?? session.saved?.name ?? null;
-    const shown = name ?? 'No session';
-    label.textContent = shown;
+    const shown = name === null ? texts.noSession : data(name);
+    say(label, shown);
     label.classList.toggle('muted', name === null);
-    button.title = shown;
+    sayAs(button, 'title', shown);
     // It holds what is seen: who speaks to the page says that.
-    button.setAttribute('aria-label', name === null ? shown : `Session: ${name}`);
+    sayAs(button, 'aria-label', name === null ? shown : texts.sessionNamed(name));
     opening.hidden = switching.opening === null;
-    opening.textContent = switching.opening === null ? '' : `Opening ${switching.opening}…`;
+    say(opening, switching.opening === null ? '' : texts.opening(switching.opening));
   }
   const stops = [session.on('session connection', show), switching.on(show)];
   signal.addEventListener('abort', () => {
@@ -891,40 +886,41 @@ export function mountSessions(
     asked = null;
     if (document.querySelector('dialog[open]')) return;
     const { saved } = session;
-    const head: MenuItem[] = [];
+    const head: StrictItem[] = [];
     if (saved) {
       const open = { id: saved.id, name: saved.name };
       head.push(
-        { label: 'Rename…', run: () => openRename(session, open) },
-        { label: 'Duplicate…', run: () => openDuplicate(session, open) },
-        { label: 'Leave the session', run: () => void switchTo(session, null) },
+        { label: texts.renameAsk, run: () => openRename(session, open) },
+        { label: texts.duplicateAsk, run: () => openDuplicate(session, open) },
+        { label: texts.leave, run: () => void switchTo(session, null) },
       );
     } else if (session.files.length > 0) {
-      head.push({ label: 'Save as session…', run: () => openSaveAs(session) });
+      head.push({ label: texts.saveAsSession, run: () => openSaveAs(session) });
     }
-    const others: MenuItem[] = sessions
+    const others: StrictItem[] = sessions
       .filter(({ id }) => id !== saved?.id)
       .slice(0, MENU_SESSIONS)
       .map((info) => {
         const isShut = info.state === 'elsewhere' || info.state === 'damaged';
+        const state = STATES[info.state];
         return {
-          label: info.name,
+          label: data(info.name),
           disabled: isShut,
-          ...(isShut && { hint: STATES[info.state] }),
+          ...(isShut && state !== '' && { hint: state }),
           run: () => void switchTo(session, info),
         };
       });
-    const tail: MenuItem[] = [
-      { label: 'New session…', run: () => openNewSession(session) },
-      { label: 'All sessions…', run: open },
-      { label: 'Storage…', run: to.openStorage },
+    const tail: StrictItem[] = [
+      { label: texts.newSession, run: () => openNewSession(session) },
+      { label: topBar.allSessions, run: open },
+      { label: texts.storage, run: to.openStorage },
     ];
     const items = [head, others, tail]
       .filter((part) => part.length > 0)
-      .flatMap((part, index): (MenuItem | '-')[] => (index === 0 ? part : ['-', ...part]));
+      .flatMap((part, index): (StrictItem | '-')[] => (index === 0 ? part : ['-', ...part]));
     button.setAttribute('aria-expanded', 'true');
     menu = openMenu(button, items, {
-      label: 'Session',
+      label: texts.session,
       onClose: () => {
         menu = null;
         button.setAttribute('aria-expanded', 'false');

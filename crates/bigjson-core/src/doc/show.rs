@@ -12,10 +12,58 @@ use crate::limits::{
     OUTLINE_MAX_BYTES, STUB_ABOVE_BYTES, WHOLE_TEXT_MAX_BYTES,
 };
 use crate::path::PathStep;
+use crate::record::RecordId;
 use crate::scan::machine::{Machine, Step};
 use crate::scan::{JsonError, JsonFault, OneLine, Spacing, Validity, decode_string, one_line};
 use crate::source::ReadAt;
 use crate::span::Span;
+
+/// The text of a record, wherever it is: in the file, in the file with its changes, or only in
+/// memory. All that is drawn and opened goes through this.
+#[derive(Clone, Copy)]
+pub(crate) struct Text<'a> {
+    pub(crate) bytes: &'a dyn ReadAt,
+    /// Where it starts in `bytes`.
+    pub(crate) start: u64,
+    /// `None` when it is not known yet.
+    pub(crate) end: Option<u64>,
+    /// How far it is known how the text looks. A row ends there.
+    pub(crate) known: u64,
+    /// For the error about a way that leads to nothing.
+    pub(crate) id: RecordId,
+}
+
+impl<'a> Text<'a> {
+    fn of_record(bytes: &'a dyn ReadAt, record: &Record) -> Self {
+        Self {
+            bytes,
+            start: record.text_start,
+            end: record.text_end,
+            known: u64::MAX,
+            id: record.id(),
+        }
+    }
+
+    /// All of `bytes`.
+    pub(crate) fn whole(bytes: &'a dyn ReadAt, id: RecordId) -> Self {
+        Self {
+            bytes,
+            start: 0,
+            end: Some(bytes.size()),
+            known: u64::MAX,
+            id,
+        }
+    }
+
+    /// Its end, or that of the source.
+    fn limit(&self) -> u64 {
+        self.end.unwrap_or_else(|| self.bytes.size())
+    }
+
+    fn size(&self) -> Option<u64> {
+        self.end.map(|end| end - self.start)
+    }
+}
 
 pub(super) fn draw(
     container: &dyn Container,
@@ -27,14 +75,21 @@ pub(super) fn draw(
         Some(key) => Some(shown_name(&*bytes, key)?),
         None => None,
     };
-    let start = record.text_start;
-    let end = record.text_end.unwrap_or_else(|| bytes.size());
-    let read_end = end.min(start + DRAW_CHECK_MAX_BYTES);
-    let part = read(&*bytes, Span::new(start, read_end))?;
-    let all_read = record.text_end == Some(read_end);
-    let seen = Seen::of(&part, record.text_end.is_some());
+    draw_text(&Text::of_record(&*bytes, record), key, whole)
+}
 
-    let size = record.text().map(Span::len);
+/// Makes a row. `key` is given as it is shown.
+pub(crate) fn draw_text(text: &Text<'_>, key: Option<String>, whole: bool) -> Result<Drawn, Error> {
+    let start = text.start;
+    let read_end = text
+        .limit()
+        .min(start + DRAW_CHECK_MAX_BYTES)
+        .min(text.known);
+    let part = read(text.bytes, Span::new(start, read_end))?;
+    let all_read = text.end == Some(read_end);
+    let seen = Seen::of(&part, text.end.is_some());
+
+    let size = text.size();
     let validity = if all_read {
         seen.validity()
     } else {
@@ -59,13 +114,13 @@ pub(super) fn draw(
             _ => Spacing::Keep,
         },
     };
-    let (text, complete) = match seen.end {
+    let (shown, complete) = match seen.end {
         // The bytes behind the value belong to other records.
-        Some(end) if record.text_end.is_none() => (&part[..end], true),
+        Some(end) if text.end.is_none() => (&part[..end], true),
         _ if all_read => (&part[..], true),
         _ => (whole_characters(&part), false),
     };
-    let mut line = one_line(text, spacing);
+    let mut line = one_line(shown, spacing);
     line.cut |= !complete;
     Ok(Drawn {
         key,
@@ -124,18 +179,22 @@ fn validity(bad_text: Option<u64>, fault: Option<JsonError>) -> Validity {
     bad_text.or(fault).map_or(Validity::Valid, Validity::Broken)
 }
 
-/// The name of a member for its row.
-fn shown_name(bytes: &dyn ReadAt, literal: Span) -> Result<String, Error> {
+/// The name of a member of the file for its row.
+pub(crate) fn shown_name(bytes: &dyn ReadAt, literal: Span) -> Result<String, Error> {
     // A letter takes at most 6 bytes, as `\u0061`. So this holds more letters
     // than are shown, and what breaks off at its end is never shown.
     let enough = 6 * (ONE_LINE_MAX_BYTES + 4);
     let part = Span::new(literal.start, literal.end.min(literal.start + enough));
-    let mut name = decode_string(&read(bytes, part)?).into_owned();
+    Ok(cut_name(decode_string(&read(bytes, part)?).into_owned()))
+}
+
+/// A name as a row has it.
+pub(crate) fn cut_name(mut name: String) -> String {
     if name.len() as u64 > ONE_LINE_MAX_BYTES {
         cut_to(&mut name, ONE_LINE_MAX_BYTES);
         name.push('…');
     }
-    Ok(name)
+    name
 }
 
 /// Cuts a text between two characters.
@@ -166,18 +225,28 @@ pub(super) fn read_value(
     cancel: &Cancel,
 ) -> Result<Opened, Error> {
     let bytes = container.bytes();
-    let bytes = &*bytes;
+    read_text(&Text::of_record(&*bytes, record), path, full, cancel)
+}
+
+/// Opens a text or a value in it.
+pub(crate) fn read_text(
+    text: &Text<'_>,
+    path: &[PathStep],
+    full: bool,
+    cancel: &Cancel,
+) -> Result<Opened, Error> {
+    let bytes = text.bytes;
     if full && path.is_empty() {
-        check_copy(record.text().map_or(0, Span::len))?;
+        check_copy(text.size().unwrap_or(0))?;
     }
-    let survey = Survey::of(bytes, record, cancel)?;
+    let survey = Survey::of(text, cancel)?;
     let target = if path.is_empty() {
         Target {
-            span: Span::new(record.text_start, survey.end),
+            span: Span::new(text.start, survey.end),
             value: survey.value,
         }
     } else {
-        find(bytes, record, survey.end, path, cancel)?
+        find(text, survey.end, path, cancel)?
     };
     let size = target.span.len();
     let content = if full {
@@ -231,17 +300,17 @@ struct Survey {
 }
 
 impl Survey {
-    fn of(bytes: &dyn ReadAt, record: &Record, cancel: &Cancel) -> Result<Self, Error> {
-        let start = record.text_start;
-        let limit = record.text_end.unwrap_or_else(|| bytes.size());
-        let mut stream = Stream::new(bytes, Machine::lenient(start), limit, true, cancel);
+    fn of(text: &Text<'_>, cancel: &Cancel) -> Result<Self, Error> {
+        let start = text.start;
+        let limit = text.limit();
+        let mut stream = Stream::new(text.bytes, Machine::lenient(start), limit, true, cancel);
         let mut value = None;
         let (end, fault) = loop {
             match stream.next()? {
                 Step::Start { at, kind, depth: 0 } => value = Some((at, kind)),
-                Step::End { at, depth: 0 } if record.text_end.is_none() => break (at, None),
+                Step::End { at, depth: 0 } if text.end.is_none() => break (at, None),
                 Step::Fault(error) => {
-                    break (record.text_end.unwrap_or(error.offset), Some(error));
+                    break (text.end.unwrap_or(error.offset), Some(error));
                 }
                 Step::Done | Step::More => break (limit, None),
                 _ => {}
@@ -261,20 +330,14 @@ impl Survey {
 }
 
 /// The value at a path in a record.
-fn find(
-    bytes: &dyn ReadAt,
-    record: &Record,
-    limit: u64,
-    path: &[PathStep],
-    cancel: &Cancel,
-) -> Result<Target, Error> {
+fn find(text: &Text<'_>, limit: u64, path: &[PathStep], cancel: &Cancel) -> Result<Target, Error> {
     let search = Search {
-        bytes,
+        bytes: text.bytes,
         limit,
         registry: None,
         cancel,
     };
-    if let Some(spot) = search.follow(record.text_start, path)?
+    if let Some(spot) = search.follow(text.start, path)?
         && let Some(end) = search.end_of(spot)?
     {
         return Ok(Target {
@@ -282,7 +345,7 @@ fn find(
             value: Some((spot.start, spot.kind)),
         });
     }
-    let mut place = record.start.to_string();
+    let mut place = text.id.to_string();
     for step in path {
         match step {
             PathStep::Key(name) => place.push_str(&format!(" → {name:?}")),

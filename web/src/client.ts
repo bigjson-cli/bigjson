@@ -16,9 +16,13 @@ import type {
   ViewWindowAnswer,
   WindowEnd,
 } from './protocol/index.ts';
+import { type Text, told } from './text.ts';
+import * as common from './texts/common.ts';
 import type { EventName, EventOf, Fields, Op, ServerMessage, Transport } from './transport.ts';
 
 export class RequestError extends Error {
+  /** A sentence for the user: one of the catalogue, or what the server has said. */
+  declare readonly message: Text;
   /** `disconnected`: the connection was lost before the answer came. */
   readonly code: ErrorCode | 'disconnected';
   /** With `filter` and `regex`: what to underline in the text that was sent. */
@@ -26,7 +30,7 @@ export class RequestError extends Error {
   /** The place in `within` of the filter that is wrong. */
   readonly link?: number;
 
-  constructor(code: ErrorCode | 'disconnected', message: string, span?: TextRange, link?: number) {
+  constructor(code: ErrorCode | 'disconnected', message: Text, span?: TextRange, link?: number) {
     super(message);
     this.name = 'RequestError';
     this.code = code;
@@ -124,7 +128,7 @@ interface Waiting {
   failed(error: RequestError): void;
 }
 
-const disconnected = () => new RequestError('disconnected', 'The connection to bigjson was lost.');
+const disconnected = () => new RequestError('disconnected', common.connectionLost);
 
 class ProtocolClient implements Client {
   state: ClientState = 'connecting';
@@ -154,7 +158,7 @@ class ProtocolClient implements Client {
     options: { waitsForEnd?: boolean } = {},
   ): Promise<Answers[O]> {
     return new Promise((resolve, reject) => {
-      const cancelled = () => reject(new RequestError('cancelled', 'The request was stopped.'));
+      const cancelled = () => reject(new RequestError('cancelled', common.requestStopped));
       if (signal?.aborted) {
         cancelled();
         return;
@@ -279,7 +283,10 @@ class ProtocolClient implements Client {
       // The user cannot do anything about it: it is a fault of the page.
       if (message.code === 'bad_request') console.error(`bigjson: ${message.message}`);
       if (message.re !== undefined) {
-        this.#fail(message.re, new RequestError(message.code, message.message, message.span, message.link));
+        this.#fail(
+          message.re,
+          new RequestError(message.code, told(message.message), message.span, message.link),
+        );
         return;
       }
     }
@@ -288,7 +295,9 @@ class ProtocolClient implements Client {
       if (message.end !== 'pending') this.#waiting.delete(message.re);
       waiting?.later?.(message);
     }
-    for (const listener of [...(this.#listeners.get(message.ev) ?? [])]) listener(message as never);
+    for (const listener of [...(this.#listeners.get(message.ev) ?? [])]) {
+      (listener as (event: ServerMessage) => void)(message);
+    }
   }
 
   // ---------------------------------------------------------- the connection

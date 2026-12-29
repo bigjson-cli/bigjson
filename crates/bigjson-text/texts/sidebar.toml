@@ -1,0 +1,275 @@
+# The sidebar and the dialog that opens files.
+
+[indexes_of_file]
+kind = "warning"
+where = "before files are closed"
+text = "Its indexes ({size:bytes}) are deleted."
+
+[indexes_of_some]
+kind = "warning"
+where = "the same"
+text = "The indexes of {count:number} of them ({size:bytes}) are deleted."
+
+[indexes_and_after]
+kind = "warning"
+where = "before one file is taken out of the session"
+text = "Its indexes ({size:bytes}) are deleted. {after:text}"
+
+[index_and_after]
+kind = "warning"
+where = "the same, when there is one index"
+text = "Its index ({size:bytes}) is deleted. {after:text}"
+
+[count_indexes_and_after]
+kind = "warning"
+where = "the same, when there are more"
+text = "Its {count:number} indexes ({size:bytes}) are deleted. {after:text}"
+
+[copy_deleted_too]
+kind = "warning"
+where = "behind what is said of the indexes"
+text = "The copy is deleted too. The file that you dropped stays as it is."
+
+[file_stays]
+kind = "hint"
+where = "the same"
+text = "The file stays as it is."
+
+[take_out_files]
+kind = "question"
+text = "Take {count:file} out of the session?"
+
+[files_stay]
+kind = "warning"
+where = "behind what is said of the indexes"
+text = "{sentence:text} The files stay as they are."
+
+[take_out]
+kind = "action"
+text = "Take out"
+
+[take_out_file]
+kind = "question"
+text = "Take {name} out of the session?"
+
+[other_stays]
+kind = "hint"
+text = "The other file stays on the disk as it is."
+
+[others_stay]
+kind = "hint"
+text = "The other files stay on the disk as they are."
+
+[close_file]
+kind = "question"
+where = "a file that was piped in"
+text = "Close {name}?"
+
+[close_file_and_others]
+kind = "question"
+where = "the same, with other files"
+one = "Close {name} and {count:number} other file?"
+other = "Close {name} and {count:number} other files?"
+
+[copy_gone]
+kind = "warning"
+text = "The copy of {name} is deleted. What was piped in cannot be opened again."
+
+[stops_and_copy_gone]
+kind = "warning"
+where = "the same, while the data still arrives"
+text = "bigjson stops reading standard input. The copy of {name} is deleted. What was piped in cannot be opened again."
+
+[close_and_delete]
+kind = "action"
+text = "Close and delete"
+
+[close_piped]
+kind = "question"
+text = "Close {count:number} files that were piped in?"
+
+[close_piped_and_others]
+kind = "question"
+where = "the same, with other files"
+by = "others"
+one = "Close {count:number} files that were piped in and {others:number} other file?"
+other = "Close {count:number} files that were piped in and {others:number} other files?"
+
+[stops_reading]
+kind = "warning"
+text = "bigjson stops reading standard input."
+
+[copies_gone]
+kind = "warning"
+text = "Their copies are deleted. What was piped in cannot be opened again."
+
+[not_opened]
+kind = "status"
+where = "below a file of the session that is not open"
+text = "not opened: somebody else made this session"
+
+[not_found]
+kind = "status"
+where = "the same"
+text = "not found"
+
+[no_permission]
+kind = "status"
+where = "the same"
+text = "may not be read"
+
+[outside_root]
+kind = "status"
+where = "the same"
+text = "outside the folders of --root"
+
+[no_file]
+kind = "empty"
+text = "No matching file"
+
+[still_opening]
+kind = "error"
+code = "busy"
+where = "a click on a file of the session that is being opened, and `Find it…`, `sidebar.ts`"
+text = "bigjson is still opening this file. Try again in a moment."
+
+# The dialog that opens files, `openfiles.ts`.
+
+[open_missing]
+kind = "action"
+where = "the menu of a file of the session that is not open"
+text = "Open"
+
+[find_it]
+kind = "action"
+where = "the menu of a file that is not open"
+text = "Find it…"
+
+[take_out_of_session]
+kind = "action"
+where = "the same"
+text = "Take out of the session"
+
+[reopen_json]
+kind = "action"
+text = "Reopen as JSON"
+
+[reopen_jsonl]
+kind = "action"
+text = "Reopen as JSONL"
+
+[close_others]
+kind = "action"
+text = "Close the others"
+
+[indexes]
+kind = "action"
+where = "the menu of a file"
+text = "Indexes…"
+
+[close_files]
+kind = "action"
+where = "the files that a search has found"
+text = "Close {count:file}"
+
+[close_named]
+kind = "reader"
+where = "the button at a file"
+text = "Close {name}"
+
+[billion]
+kind = "status"
+where = "a very large number of records"
+text = "{count:plain} billion"
+
+[records_and_size]
+kind = "status"
+where = "the second line of a file"
+text = "{count:text} records · {size:bytes}"
+
+[no_field]
+kind = "empty"
+text = "No matching field"
+
+[partly]
+kind = "hint"
+text = "Only a part of the fields is listed."
+
+[about]
+kind = "reader"
+where = "the card of a field"
+text = "About {field}"
+
+[look_like]
+kind = "hint"
+where = "the same"
+text = "{share} look like {kind}"
+
+[strings_look_like]
+kind = "hint"
+where = "the same, when not all values are strings"
+text = "{share} of the strings look like {kind}"
+
+[types_seen]
+kind = "label"
+where = "a heading in the card"
+text = "Types seen"
+
+[in_numbers]
+kind = "label"
+where = "the same"
+text = "In numbers"
+
+[top_values]
+kind = "label"
+where = "the same"
+text = "Top values"
+
+[conditions]
+kind = "label"
+where = "the same"
+text = "Conditions"
+
+# The dialog that opens files, `openfiles.ts`.
+
+[open_title]
+kind = "title"
+text = "Open files"
+
+[open_file]
+kind = "action"
+text = "Open file"
+
+[open_count]
+kind = "action"
+where = "the button, when more than one file is chosen"
+text = "Open {count:plain} files"
+
+[folder]
+kind = "reader"
+text = "Folder"
+
+[files]
+kind = "reader"
+text = "Files"
+
+[which_files]
+kind = "reader"
+text = "Which files"
+
+[json_files]
+kind = "label"
+text = "JSON files"
+
+[all_files]
+kind = "label"
+text = "All files"
+
+[recent]
+kind = "label"
+text = "Recent"
+
+[first_entries]
+kind = "hint"
+where = "below a list that is cut"
+text = "Only the first {count:plain} entries are shown."

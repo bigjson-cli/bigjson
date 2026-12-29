@@ -11,6 +11,10 @@ import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry } from '../src/indexpanel.ts';
 import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
+import { data } from '../src/text.ts';
+import * as common from '../src/texts/common.ts';
+import * as indexPanelTexts from '../src/texts/index_panel.ts';
+import * as texts from '../src/texts/sidebar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
@@ -63,7 +67,7 @@ const rowOf = (name: string) =>
   [...$('files').querySelectorAll<HTMLElement>('li.file')].find(
     (row) => row.querySelector('.name')?.textContent === name,
   ) as HTMLElement;
-const moreOf = (name: string) => button('More', rowOf(name));
+const moreOf = (name: string) => button(common.more, rowOf(name));
 const banner = (of: 'held' | 'connection') =>
   document.querySelector<HTMLElement>(`.banner.${of}:not([hidden])`);
 const toasts = () => document.querySelector('.toast')?.textContent ?? '';
@@ -102,10 +106,10 @@ describe.each([
       gone('/b/odd.json', 'read_failed', 'The disk was removed.'),
     ]);
     expect(missingTexts()).toEqual([
-      ['users.jsonl', 'not found'],
-      ['prices.json', 'not opened: somebody else made this session'],
-      ['secret.json', 'may not be read'],
-      ['far.json', 'outside the folders of --root'],
+      ['users.jsonl', texts.notFound],
+      ['prices.json', texts.notOpened],
+      ['secret.json', texts.noPermission],
+      ['far.json', texts.outsideRoot],
       ['odd.json', 'The disk was removed.'],
     ]);
     // The open ones stand first; a missing one cannot be active.
@@ -123,7 +127,7 @@ describe.each([
     await tellMissing(backend, session.saved as OpenSession, [gone('/a/users.jsonl', 'held')]);
     expect(missingRows()).toHaveLength(1);
     expect(missingRows()[0]).toBe(first);
-    expect(missingTexts()).toEqual([['users.jsonl', 'not opened: somebody else made this session']]);
+    expect(missingTexts()).toEqual([['users.jsonl', texts.notOpened]]);
   });
 
   it('a missing file can be found or taken out', async () => {
@@ -136,16 +140,16 @@ describe.each([
     expect(missingRows()).toHaveLength(2);
     // Both the row and its `More` open the menu.
     (missingRows()[0] as HTMLElement).querySelector<HTMLElement>('.missing-open')?.click();
-    expect(labels()).toEqual(['Try again', 'Find it…', 'Take out of the session']);
+    expect(labels()).toEqual([common.tryAgain, texts.findIt, texts.takeOutOfSession]);
     press('Escape');
     moreOf('users.jsonl').click();
-    expect(labels()).toEqual(['Open', 'Find it…', 'Take out of the session']);
-    item('Open').click();
+    expect(labels()).toEqual([texts.openMissing, texts.findIt, texts.takeOutOfSession]);
+    item(texts.openMissing).click();
     expect(mend).toHaveBeenLastCalledWith([held], 'open', undefined);
     await until(() => missingRows().length === 1 && session.files.length === 1, 'the file');
     // Find it: the Open dialog picks one file.
     moreOf('gone.json').click();
-    item('Find it…').click();
+    item(texts.findIt).click();
     await until(() => (dialog()?.querySelectorAll('.browser-row').length ?? 0) > 0, 'the folder');
     const path = dialog()?.querySelector('input') as HTMLInputElement;
     const type = (value: string) => {
@@ -156,7 +160,10 @@ describe.each([
     await until(() => primary().disabled === false, 'the selection');
     // Only one can be picked.
     type(pathOf(events));
-    await until(() => primary().textContent === 'Open file' && primary().disabled === false, 'the other one');
+    await until(
+      () => primary().textContent === texts.openFile && primary().disabled === false,
+      'the other one',
+    );
     expect(dialog()?.querySelectorAll('[aria-selected="true"]')).toHaveLength(1);
     primary().click();
     await until(() => dialog() === undefined, 'the dialog to close');
@@ -171,7 +178,7 @@ describe.each([
     });
     const mend = vi.spyOn(session, 'mendFiles');
     moreOf('gone.json').click();
-    item('Take out of the session').click();
+    item(texts.takeOutOfSession).click();
     await until(() => missingRows().length === 0, 'it to go');
     expect(mend).toHaveBeenCalledExactlyOnceWith(['/data/gone.json'], 'remove', undefined);
     expect(backend.count('session.mend')).toBe(1);
@@ -183,7 +190,7 @@ describe.each([
     });
     const tryAgain = () => {
       moreOf('gone.json').click();
-      item('Try again').click();
+      item(common.tryAgain).click();
     };
     backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
     tryAgain();
@@ -210,7 +217,7 @@ describe.each([
     const { backend } = await open({ sessions: [{ name: 'theirs', files: held, held, state: 'open' }] });
     backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
     moreOf('events-2026-12.jsonl').click();
-    item('Open').click();
+    item(texts.openMissing).click();
     const all = button('Open them all', banner('held') as HTMLElement);
     all.click();
     // As a press that came before the button was disabled.
@@ -225,17 +232,17 @@ describe.each([
     });
     backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
     moreOf('gone.json').click();
-    item('Try again').click();
+    item(common.tryAgain).click();
     moreOf('gone.json').click();
-    item('Find it…').click();
+    item(texts.findIt).click();
     await until(() => (dialog()?.querySelectorAll('.browser-row').length ?? 0) > 0, 'the folder');
     const path = dialog()?.querySelector('input') as HTMLInputElement;
     path.value = pathOf(orders);
     path.dispatchEvent(new Event('input'));
     await until(() => primary().disabled === false, 'the selection');
     primary().click();
-    await until(() => (dialog()?.textContent ?? '').includes('still opening this file'), 'the reason');
-    expect([backend.count('session.mend'), title()]).toEqual([1, 'Open files']);
+    await until(() => (dialog()?.textContent ?? '').includes(texts.stillOpening), 'the reason');
+    expect([backend.count('session.mend'), title()]).toEqual([1, texts.openTitle]);
   });
 
   it('a double press on a session of the empty screen opens it once', async () => {
@@ -390,7 +397,7 @@ describe.each([
       sessions: [{ name: 'work', files: ['/data/gone.json'], state: 'open' }],
     });
     moreOf('gone.json').click();
-    item('Find it…').click();
+    item(texts.findIt).click();
     await until(() => (dialog()?.querySelectorAll('.browser-row').length ?? 0) > 0, 'the folder');
     const path = dialog()?.querySelector('input') as HTMLInputElement;
     path.value = pathOf(orders);
@@ -506,7 +513,7 @@ describe.each([
     const { session, backend } = await open(three());
     const [first, second] = session.files.map(({ info }) => info) as [OpenFile, OpenFile];
     const close = vi.spyOn(session, 'closeAll').mockResolvedValue();
-    const x = (name: string) => button(`Close ${name}`, $('files')).click();
+    const x = (name: string) => button(texts.closeNamed(name), $('files')).click();
     await withInfo(backend, [first, second]);
     x(second.name);
     expect([dialog(), close.mock.calls.length]).toEqual([undefined, 1]);
@@ -517,11 +524,14 @@ describe.each([
         : undefined;
     await withInfo(backend, [{ ...first, indexes: 4_100_000 }, second]);
     x(first.name);
-    expect(title()).toBe(`Take ${first.name} out of the session?`);
-    await until(() => paragraphs()[0]?.includes('2 indexes') === true, 'the number');
-    expect(paragraphs()).toEqual(['Its 2 indexes (4.1 MB) are deleted. The file stays as it is.']);
-    expect(primary().textContent).toBe('Take out');
-    button('Cancel', dialog() as HTMLElement).click();
+    expect(title()).toBe(texts.takeOutFile(first.name));
+    await until(
+      () => paragraphs()[0] === texts.countIndexesAndAfter(texts.fileStays, 2, 4_100_000),
+      'the number',
+    );
+    expect(paragraphs()).toEqual([texts.countIndexesAndAfter(texts.fileStays, 2, 4_100_000)]);
+    expect(primary().textContent).toBe(texts.takeOut);
+    button(common.cancel, dialog() as HTMLElement).click();
     expect(close).toHaveBeenCalledTimes(1);
     // A dropped copy.
     backend.reply = ({ op }) => (op === 'index.list' ? failure('internal') : undefined);
@@ -530,9 +540,7 @@ describe.each([
       second,
     ]);
     x('dropped.jsonl');
-    expect(paragraphs()).toEqual([
-      'Its indexes (4.1 MB) are deleted. The copy is deleted too. The file that you dropped stays as it is.',
-    ]);
+    expect(paragraphs()).toEqual([texts.indexesAndAfter(texts.copyDeletedToo, 4_100_000)]);
     primary().click();
     expect(close).toHaveBeenCalledTimes(2);
     // Without a session nothing is asked.
@@ -543,8 +551,24 @@ describe.each([
       plain.backend,
       plain.session.files.map(({ info }) => ({ ...info, indexes: 4_100_000 })),
     );
-    button('Close events-2026-12.jsonl', $('files')).click();
+    button(texts.closeNamed('events-2026-12.jsonl'), $('files')).click();
     expect([dialog(), closed.mock.calls.length]).toEqual([undefined, 1]);
+  });
+
+  it('the question says what the indexes take when their number comes', async () => {
+    const { session, backend } = await open(three());
+    const [first, second] = session.files.map(({ info }) => info) as [OpenFile, OpenFile];
+    expect(first.kind).toBe('jsonl');
+    const answer = { file: first.id, container: [], records: {}, fields: [{ path: 'a' }, { path: 'b' }] };
+    backend.reply = ({ op }) => (op === 'index.list' ? answer : undefined);
+    await withInfo(backend, [{ ...first, indexes: 1_000_000 }, second]);
+    backend.keepsBack = (message) => 'fields' in message;
+    button(texts.closeNamed(first.name), $('files')).click();
+    expect(paragraphs()).toEqual([texts.indexesAndAfter(texts.fileStays, 1_000_000)]);
+    await withInfo(backend, [{ ...first, indexes: 9_000_000 }, second]);
+    backend.letIn();
+    await settle();
+    expect(paragraphs()).toEqual([texts.countIndexesAndAfter(texts.fileStays, 2, 9_000_000)]);
   });
 
   it('closing many files asks once', async () => {
@@ -558,13 +582,11 @@ describe.each([
       infos.map((info, n) => (n > 0 ? { ...info, indexes: n * 1_000_000 } : info)),
     );
     moreOf(infos[0]?.name ?? '').click();
-    item('Close the others').click();
+    item(texts.closeOthers).click();
     // The first one stays, so only the two others are closed.
-    expect(title()).toBe('Take 2 files out of the session?');
-    expect(paragraphs()).toEqual([
-      'The indexes of 2 of them (3.0 MB) are deleted. The files stay as they are.',
-    ]);
-    expect(primary().textContent).toBe('Take out');
+    expect(title()).toBe(texts.takeOutFiles(2));
+    expect(paragraphs()).toEqual([texts.filesStay(texts.indexesOfSome(2, 3_000_000))]);
+    expect(primary().textContent).toBe(texts.takeOut);
     primary().click();
     expect(close.mock.lastCall?.[0]).toEqual(session.files.slice(1));
     // `Close N files` with all of them: two have indexes.
@@ -572,13 +594,9 @@ describe.each([
     search.value = 'o';
     search.dispatchEvent(new Event('input'));
     $('close-listed').click();
-    expect(title()).toBe(
-      `Take ${session.files.filter((f) => f.info.name.includes('o')).length} files out of the session?`,
-    );
-    expect(paragraphs()).toEqual([
-      'The indexes of 2 of them (3.0 MB) are deleted. The files stay as they are.',
-    ]);
-    button('Cancel', dialog() as HTMLElement).click();
+    expect(title()).toBe(texts.takeOutFiles(session.files.filter((f) => f.info.name.includes('o')).length));
+    expect(paragraphs()).toEqual([texts.filesStay(texts.indexesOfSome(2, 3_000_000))]);
+    button(common.cancel, dialog() as HTMLElement).click();
     // With standard input among them.
     await withInfo(
       backend,
@@ -587,14 +605,14 @@ describe.each([
       ),
     );
     moreOf(infos[0]?.name ?? '').click();
-    item('Close the others').click();
-    expect(title()).toBe('Close stdin and 1 other file?');
+    item(texts.closeOthers).click();
+    expect(title()).toBe(texts.closeFileAndOthers(1, 'stdin'));
     expect(paragraphs()).toEqual([
-      'The copy of stdin is deleted. What was piped in cannot be opened again.',
-      'The other file stays on the disk as it is.',
-      'The indexes of 1 of them (2.0 MB) are deleted.',
+      texts.copyGone('stdin'),
+      texts.otherStays,
+      texts.indexesOfSome(1, 2_000_000),
     ]);
-    expect(primary().textContent).toBe('Close and delete');
+    expect(primary().textContent).toBe(texts.closeAndDelete);
   });
 
   it('several pipes are closed with one question', async () => {
@@ -613,19 +631,16 @@ describe.each([
       );
     const closeTwo = () => {
       moreOf(infos[0]?.name ?? '').click();
-      item('Close the others').click();
+      item(texts.closeOthers).click();
     };
     await withInfo(backend, piped('ended').slice(0, 3));
     closeTwo();
-    expect(title()).toBe('Close 2 files that were piped in?');
-    expect(paragraphs()).toEqual(['Their copies are deleted. What was piped in cannot be opened again.']);
+    expect(title()).toBe(texts.closePiped(2));
+    expect(paragraphs()).toEqual([texts.copiesGone]);
     dialog()?.close();
     await withInfo(backend, piped('arriving').slice(0, 3));
     closeTwo();
-    expect(paragraphs()).toEqual([
-      'bigjson stops reading standard input.',
-      'Their copies are deleted. What was piped in cannot be opened again.',
-    ]);
+    expect(paragraphs()).toEqual([texts.stopsReading, texts.copiesGone]);
     dialog()?.close();
     // With another file: `closeFiles` looks for more than one.
     await withInfo(backend, [
@@ -633,7 +648,7 @@ describe.each([
       { ...(infos[0] as OpenFile), id: 99, path: '/a/z.json', name: 'z.json' },
     ]);
     closeTwo();
-    expect(title()).toBe('Close 2 files that were piped in and 1 other file?');
+    expect(title()).toBe(texts.closePipedAndOthers(2, 1));
     primary().click();
     expect(close.mock.calls.map(([files]) => files)).toEqual([session.files.slice(1)]);
   });
@@ -691,9 +706,9 @@ describe.each([
     const target = session.files[1]?.info.name ?? '';
     session.activate(session.files[0] as never);
     moreOf(target).click();
-    expect(labels().slice(-1)).toEqual(['Indexes…']);
+    expect(labels().slice(-1)).toEqual([texts.indexes]);
     expect(document.querySelector('.popover hr')).not.toBeNull();
-    expect(labels().indexOf('Close the others')).toBeLessThan(labels().indexOf('Indexes…'));
+    expect(labels().indexOf(texts.closeOthers)).toBeLessThan(labels().indexOf(texts.indexes));
     const openPanel = vi.spyOn(session, 'zoomTo');
     openIndexes.mockClear();
     // The drawer is open, and the pressed button has no focus, as in Safari.
@@ -704,7 +719,7 @@ describe.each([
     openIndexes.mockImplementation(() => {
       focused = document.activeElement;
     });
-    item('Indexes…').click();
+    item(texts.indexes).click();
     expect(openIndexes).toHaveBeenCalledTimes(1);
     expect(focused).toBe(moreOf(target));
     expect(session.active?.info.name).toBe(target);
@@ -713,7 +728,7 @@ describe.each([
     session.zoomTo(['x'], 'x');
     openPanel.mockClear();
     moreOf(target).click();
-    item('Indexes…').click();
+    item(texts.indexes).click();
     expect(openPanel).toHaveBeenCalledExactlyOnceWith([]);
     expect(openIndexes).toHaveBeenCalledTimes(2);
   });
@@ -732,12 +747,12 @@ describe.each([
     const shown = () => missingRows().map((row) => row.hidden);
     find('lost');
     expect(shown()).toEqual([false]);
-    expect($('files').textContent).not.toContain('No matching file');
+    expect($('files').textContent).not.toContain(texts.noFile);
     expect($('close-listed').hidden).toBe(true);
     find('log-1');
     expect(shown()).toEqual([true]);
     // The open ones alone are closed.
-    expect($('close-listed').textContent).toBe('Close 11 files');
+    expect($('close-listed').textContent).toBe(texts.closeFiles(11));
     await tellMissing(backend, session.saved as OpenSession, []);
     expect(missingRows()).toHaveLength(0);
   });
@@ -748,14 +763,14 @@ describe.each([
     $('toggle-side').click();
     missingRows()[0]?.querySelector<HTMLElement>('.missing-open')?.click();
     expect($('main').classList.contains('no-side')).toBe(false);
-    expect(labels()).toContain('Find it…');
+    expect(labels()).toContain(texts.findIt);
   });
 
   it('the row tells of an index', async () => {
     const { session } = await open({ samples: [events, orders] });
     // What is being built changes later: the rows are drawn again on the topic.
     vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? 'indexing level 40%' : null,
+      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 40) : null,
     );
     session.emit('indexes');
     const row = rowOf(events.name);
@@ -763,17 +778,19 @@ describe.each([
     expect(info()).toBe('JSONL · indexing level 40%');
     // Also on `index`, which is told of files that are not on the screen.
     vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? 'indexing level 70%' : null,
+      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 70) : null,
     );
     session.emit('index');
     expect(info()).toBe('JSONL · indexing level 70%');
     vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? 'indexing level 40%' : null,
+      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 40) : null,
     );
     session.emit('index');
     expect(row.querySelector('.info')?.textContent).toBe('JSONL · indexing level 40%');
     expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
-    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain('records');
+    // What stands between the count and the size.
+    const [between] = texts.recordsAndSize(data(''), 0).split('0 B');
+    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(between);
   });
 
   it('the field card offers the index', async () => {

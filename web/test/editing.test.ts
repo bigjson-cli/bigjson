@@ -614,7 +614,7 @@ describe('save commits first', () => {
 
 it('what is not a scalar opens the editor', async () => {
   const page = await show();
-  const opened = vi.spyOn(page.editor, 'open');
+  const opened = vi.spyOn(page.editor, 'open').mockImplementation(() => {});
   const { editing: rows } = page;
   const line = page.line(0);
   for (const path of [[], ['user'], ['tags']]) rows.edit(line, path);
@@ -633,7 +633,7 @@ it('what is not a scalar opens the editor', async () => {
   expect(page.input()).toBeNull();
 
   const broken = await show(fileOf(['{"a":'], false));
-  const raw = vi.spyOn(broken.editor, 'open');
+  const raw = vi.spyOn(broken.editor, 'open').mockImplementation(() => {});
   broken.viewport.focus();
   await broken.key('ArrowDown');
   await broken.key('Enter');
@@ -699,7 +699,7 @@ describe('of names that occur more than once', () => {
 
 it('a name that occurs twice', async () => {
   const page = await show(['{"a":1,"a":2,"b":{"c":3},"b":{"d":4}}']);
-  const opened = vi.spyOn(page.editor, 'open');
+  const opened = vi.spyOn(page.editor, 'open').mockImplementation(() => {});
   // On one line nobody can tell them apart.
   await page.twice(page.partOf(0, ['a'], 1));
   expect([page.input(), opened.mock.calls.length]).toEqual([null, 1]);

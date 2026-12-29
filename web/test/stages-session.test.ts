@@ -8,6 +8,10 @@ import type { FileTab, TabPlace } from '../src/files.ts';
 import { applyFilter } from '../src/filterbar.ts';
 import type { ContainerPath, Stage, StageChange, StageFilter } from '../src/protocol/index.ts';
 import { chainOf } from '../src/stages.ts';
+import * as common from '../src/texts/common.ts';
+import * as filterBar from '../src/texts/filter_bar.ts';
+import * as stageTexts from '../src/texts/stages.ts';
+import * as statusBar from '../src/texts/status_bar.ts';
 import type { ServerMessage } from '../src/transport.ts';
 import { failure, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
@@ -37,9 +41,9 @@ const LISTS: SampleFile = {
 };
 const ODD = 'odd == true';
 const FILE = '/numbers.jsonl';
-const GONE = 'This stage is no longer there';
+const GONE = stageTexts.gone;
 /** The label stands between marks that keep its direction to itself. */
-const gone = (label: string) => `The stage \u2068${label}\u2069 was deleted in another tab`;
+const gone = (label: string) => stageTexts.deletedElsewhere(label);
 
 const add = (text: string, parent?: number, isRest = false): StageChange => ({
   ...{ kind: 'add', text },
@@ -1080,7 +1084,7 @@ it('the newest click wins, also without a view', async () => {
 
 it('a stage that is edited here and there', async () => {
   const { session, stages, place, change, notices, tree } = await show([add(ODD)]);
-  const told = 'The filter of this stage was changed in another tab';
+  const told = stageTexts.editedElsewhere;
   await stages.edit(1);
   // Nothing was typed: the bar has the new filter, and `Enter` does not put the old one back.
   await change(edit(1, 'n > 1'));
@@ -1288,7 +1292,7 @@ it('a stage that this tab has deleted itself, and never heard of it', async () =
     await settle();
     return { ...{ place, stages, change }, notices: notices.splice(0) };
   };
-  const lost = 'The connection to bigjson was lost.';
+  const lost = common.connectionLost;
   // The one on the screen lies below it; and it was the only one.
   const above = await deletes([add(ODD), add('n > 100', 1), add('n > 200', 2)], 3, 2);
   expect(above.notices).toEqual([lost]);
@@ -1562,7 +1566,7 @@ describe('the text of before is typed again', () => {
   });
 
   it('while another tab changes or deletes the stage that is edited', async () => {
-    const told = [`The filter of this stage was changed in another tab`, gone(ODD)];
+    const told = [stageTexts.editedElsewhere, gone(ODD)];
     for (const [at, step] of [edit(1, 'n > 1'), remove(1)].entries()) {
       const { session, stages, place, change, notices } = await show([add(ODD)]);
       await stages.edit(1);
@@ -1631,12 +1635,12 @@ it('the name of a stage cannot turn a message round', async () => {
   await change({ kind: 'rename', stage: 1, name: '\u202egnp.<b>x</b>\u2066' });
   await stages.show(1);
   await change(remove(1));
-  expect(notices).toEqual(['The stage \u2068\ufffdgnp.<b>x</b>\ufffd\u2069 was deleted in another tab']);
+  expect(notices).toEqual([stageTexts.deletedElsewhere('\ufffdgnp.<b>x</b>\ufffd')]);
   // A name that is written from right to left stands alone between the marks.
   await change({ kind: 'rename', stage: 2, name: '\u05d0\u05d1 1' });
   await stages.show(2);
   await change(remove(2));
-  expect(notices.at(-1)).toBe('The stage \u2068\u05d0\u05d1 1\u2069 was deleted in another tab');
+  expect(notices.at(-1)).toBe(stageTexts.deletedElsewhere('\u05d0\u05d1 1'));
 });
 
 it('the newer of two views is there first', async () => {
@@ -1800,12 +1804,7 @@ describe('the bar holds what stands there, and nothing else', () => {
 
   it.each([
     ['edits', edit(2, 'n > 150'), 2, []],
-    [
-      'deletes',
-      remove(2),
-      null,
-      [/^The stage \u2068n > 100\u2069 was deleted/, /^The filter was not applied/],
-    ],
+    ['deletes', remove(2), null, [stageTexts.deletedElsewhere('n > 100'), filterBar.notAppliedReopened]],
   ])('a filter is entered on the way, and another tab %s the stage', async (_, step, stage, told) => {
     const shown = await show([add(ODD), add('n > 100')]);
     const { session, stages, place, backend, change, notices } = shown;
@@ -1824,7 +1823,7 @@ describe('the bar holds what stands there, and nothing else', () => {
     await until(() => !place.opening, 'the end');
     await settle();
     expect(place).toMatchObject({ stage, draft: 'n < 400', isDraft: true });
-    expect(notices).toEqual(told.map((text) => expect.stringMatching(text)));
+    expect(notices).toEqual(told);
   });
 
   it('what is typed after a filter has come first', async () => {
@@ -2061,7 +2060,7 @@ describe('changes of this tab whose answer was lost', () => {
     await running;
     backend.keepsBack = () => false;
     await until(() => backend.count('stages.get') > asked, 'the question');
-    expect(notices.splice(0)).toEqual(['The connection to bigjson was lost.']);
+    expect(notices.splice(0)).toEqual([common.connectionLost]);
     const end = async () => {
       backend.release();
       await until(() => JSON.stringify(place.stages) === JSON.stringify(tree()), 'the tree');
@@ -2098,7 +2097,7 @@ describe('changes of this tab whose answer was lost', () => {
     await change(edit(1, 'n > 700'));
     await end();
     expect(place).toMatchObject({ stage: 1, editing: 1, draft: 'n > 899' });
-    expect(notices).toEqual(['The filter of this stage was changed in another tab']);
+    expect(notices).toEqual([stageTexts.editedElsewhere]);
   });
 
   it('a deletion, and another tab is faster than the question', async () => {
@@ -2127,7 +2126,7 @@ it('an edit that was answered is not remembered', async () => {
     notices.length = 0;
     // The same text, and this time it is the other tab.
     await change(edit(1, 'n > 5'));
-    expect(notices).toEqual(['The filter of this stage was changed in another tab']);
+    expect(notices).toEqual([stageTexts.editedElsewhere]);
   }
 });
 
@@ -2189,7 +2188,7 @@ it('a long label is cut in the message', async () => {
   const { stages, change, notices } = await show([add(`n > ${'0'.repeat(5_000)}`)]);
   await stages.show(1);
   await change(remove(1));
-  expect(notices[0]).toMatch(/^The stage \u2068n > 0+…\u2069 was deleted in another tab$/);
+  expect(notices[0]).toMatch(new RegExp(`^${stageTexts.deletedElsewhere('n > 0+…')}$`));
   expect(notices[0]?.length).toBeLessThan(150);
 });
 
@@ -2354,7 +2353,7 @@ it('a reload takes the tree along or away', async () => {
   await session.reload(place.file);
   await top('1');
   expect(place).toMatchObject({ stage: null, filter: null, stages: [] });
-  expect(notices).toEqual(['The stages of this list are gone: the file has changed.']);
+  expect(notices).toEqual([stageTexts.fileChanged]);
   // Where no stage was on the screen, nothing is said.
   await session.reload(place.file);
   await settle();
@@ -2501,7 +2500,7 @@ it('a copy is one filter', async () => {
   const { stages, notices } = await show([add(ODD), add('$line > 5', 1, true), add(deep, undefined, true)]);
   await stages.copyAsFilter(2);
   expect(text).toBe('(odd == true) and (not ($line > 5))');
-  expect(notices).toEqual(['Copied']);
+  expect(notices).toEqual([statusBar.copied]);
   text = null;
   await stages.copyAsFilter(3);
   expect(text).toBeNull();
