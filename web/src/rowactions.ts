@@ -405,9 +405,14 @@ export function mountRowActions(session: Session): void {
         run(line);
       },
     });
+    const rename = () => {
+      // Which of several members with one name was clicked is known only of the text of before.
+      if (windows()?.record(line.id)?.text === record.text) rows.rename(line, path);
+      else session.tell(editing.valueGone);
+    };
     return [
       item(editing.editRecord, !isDeleted && !isLazy, rows.editRecord),
-      item(editing.renameKey, !isDeleted && hasKey, () => rows.rename(line, path)),
+      item(editing.renameKey, !isDeleted && hasKey, rename),
       ...(isAtStart(line.id) ? [item(editing.insertAbove, !isInObject, rows.insertAbove)] : []),
       item(editing.insertBelow, !isInObject, rows.insertBelow),
       item(editing.duplicateRecord, !isInObject && !isBroken && !isDeleted, rows.duplicate),

@@ -20,7 +20,7 @@ import { Session } from '../src/session.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as records from '../src/texts/records.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
-import { settle } from './connect.ts';
+import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
 import { fileOf, giveSizes, LINE } from './view.ts';
 
@@ -932,6 +932,65 @@ describe('the server is told when the record was seen for which the menu was ope
     await until(() => backend.count(op) > 0, op);
     expect(backend.requests(op)).toMatchObject([{ rev: seen }]);
   });
+});
+
+describe('a menu that was open while another tab', () => {
+  const ENTRIES = [
+    [editing.insertAbove, 0],
+    [editing.insertBelow, 1],
+    [editing.editRecord, 1],
+  ] as const;
+  const pageAfter = async (row: number, label: string, op: 'file.reload' | 'change.add') => {
+    const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
+    const { session, items, backend } = page;
+    await page.openMenu(row);
+    const entry = items().find(({ textContent }) => textContent === label);
+    const { windows } = session.place ?? {};
+    const other = connect(backend.server);
+    if (op === 'file.reload') {
+      await other.ask(op, { file: 1 });
+      await until(() => session.place?.windows !== windows && !!session.place?.windows, 'the view');
+    } else {
+      await other.ask(op, { file: 1, change: { kind: 'delete', container: [], id: page.id(2) } });
+    }
+    await settle();
+    entry?.click();
+    await settle();
+    other.transport.close();
+    return page;
+  };
+  it.each(ENTRIES)('had the file read again reaches no record: %s', async (label, row) => {
+    const { session, notices } = await pageAfter(row, label, 'file.reload');
+    expect([session.place?.editor, notices]).toEqual([null, [editing.recordsNotOpen]]);
+  });
+  it.each(ENTRIES)('has changed something still works: %s', async (label, row) => {
+    const { session, notices } = await pageAfter(row, label, 'change.add');
+    expect(session.place?.editor).not.toBeNull();
+    expect(notices).toEqual([]);
+  });
+});
+
+it.each([
+  ['this record', true],
+  ['another one', false],
+])('while the menu is open another tab changes %s: a new name', async (_, isOwn) => {
+  const page = await withMenu(fileOf(['{"a":1,"a":2,"a":3}', '{"a":4}']));
+  const { session, items, backend, notices } = page;
+  const rename = vi.spyOn(session.editors?.editor as RecordEditor, 'rename');
+  await page.openMenu(0, ['a']);
+  const entry = items().find(({ textContent }) => textContent === editing.renameKey);
+  const other = connect(backend.server);
+  const id = page.id(isOwn ? 0 : 1);
+  await other.ask('change.add', {
+    file: 1,
+    change: { kind: 'rename', container: [], id, path: ['a'], to: 'mine', nth: 1 },
+  });
+  await settle();
+  other.transport.close();
+  entry?.click();
+  await settle();
+  // Nobody can say any more which of the three was meant.
+  expect([rename.mock.calls.length, notices]).toEqual(isOwn ? [0, [editing.valueGone]] : [1, []]);
 });
 
 describe('the menu knows what is possible', () => {

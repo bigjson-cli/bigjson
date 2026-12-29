@@ -6,6 +6,7 @@
 import type { Editor } from './changes.ts';
 import { $ } from './dom.ts';
 import { h, openPopover, type Popover, say } from './doors.ts';
+import { type Held, isMoved, reasonOf } from './editing.ts';
 import type { LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { tokensOf } from './jsontext.ts';
@@ -352,13 +353,21 @@ export function mountRecordEditor(session: Session): RecordEditor {
 
   // ------------------------------------------------------------- the new name
 
-  interface Naming {
+  interface Naming extends Held {
     readonly popover: Popover;
-    readonly place: Place;
-    readonly folds: Place['folds'];
-    windows: Place['windows'];
-    /** The connection was lost: another view comes that knows the same ids. */
-    isCut: boolean;
+    readonly id: RecordId;
+    /** Of the record when the field was opened. Which of several equal names is meant, only it tells. */
+    readonly text: string;
+    /** The change state in which it was looked at last. */
+    rev: number;
+    /** Something has changed the record, or nobody knows, and it was not looked at since. */
+    isTouched: boolean;
+    /** The view is another one, and what has changed meanwhile was not told. */
+    isBack: boolean;
+    isSending: boolean;
+    /** The user has confirmed it while the record was read again. */
+    isWanted: boolean;
+    send(): void;
   }
   let naming: Naming | null = null;
 
@@ -389,11 +398,17 @@ export function mountRecordEditor(session: Session): RecordEditor {
         if (naming === own) naming = null;
       },
     });
-    const own: Naming = { popover, place, folds: place.folds, windows: place.windows, isCut: false };
+    const { windows } = place;
+    const own: Naming = {
+      ...{ popover, place, folds: place.folds, windows, id: line.id, text: record.text },
+      ...{ rev: windows?.rev ?? 0, isTouched: windows?.isOutdated ?? false, isBack: false },
+      ...{ isCut: false, isSending: false, isWanted: false, send: () => void send() },
+    };
     naming = own;
     input.select();
     input.addEventListener('input', () => {
       note.hidden = true;
+      own.isWanted = false;
     });
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' || event.isComposing) return;
@@ -408,15 +423,22 @@ export function mountRecordEditor(session: Session): RecordEditor {
         done();
         return;
       }
+      checkNaming();
+      if (naming !== own) return;
+      own.isWanted = own.isTouched || own.isBack;
+      if (own.isWanted) return;
+      own.isSending = true;
       input.readOnly = true;
       confirm.disabled = true;
       const { made, said } = await make(() => changes.rename(line, path, to));
+      own.isSending = false;
       input.readOnly = false;
       confirm.disabled = false;
       if (naming !== own) return;
       if (made === null) {
         say(note, said);
         note.hidden = false;
+        checkNaming();
         return;
       }
       done();
@@ -431,21 +453,44 @@ export function mountRecordEditor(session: Session): RecordEditor {
     }
   }
 
-  /** The file was saved or read again: the ids of now can lead to other records. */
+  function loseNaming(own: Naming, reason: Text): void {
+    own.popover.close();
+    session.view.focus();
+    session.tell(reason);
+  }
+
+  /** Whether the field still is about the name for which it was opened. */
   function checkNaming(): void {
     const own = naming;
     if (!own) return;
-    const { place, folds, popover } = own;
-    const isSame = session.place?.folds === folds && (place.windows === own.windows || own.isCut);
-    if (!isSame) {
-      popover.close();
-      session.view.focus();
-      session.tell(editing.draftLost);
-    } else if (place.windows && place.windows !== own.windows) {
-      Object.assign(own, { windows: place.windows, isCut: false });
+    if (isMoved(session, own)) {
+      loseNaming(own, reasonOf(session, own));
+      return;
     }
+    const { windows } = own.place;
+    if (!windows) return;
+    if (windows !== own.windows) Object.assign(own, { windows, isCut: false, isBack: true });
+    // What is on its way can be the change itself.
+    if (own.isSending || windows.isOutdated) return;
+    const rev = windows.seenRev(own.id);
+    if (own.isBack && rev === undefined) return;
+    if (own.isBack && rev !== own.rev) own.isTouched = true;
+    const record = windows.record(own.id);
+    // Of one that is not here whole, nobody sees what has changed.
+    const isUnseen = own.isTouched && (!record || record.cut);
+    if (isUnseen || (record && record.text !== own.text)) {
+      loseNaming(own, editing.valueGone);
+      return;
+    }
+    const { isWanted } = own;
+    Object.assign(own, { isTouched: false, isBack: false, isWanted: false, rev: windows.rev });
+    if (isWanted) own.send();
   }
 
+  client.on('changes.updated', ({ file, touched }) => {
+    if (naming?.place.file.info.id !== file) return;
+    if (!touched || touched.includes(naming.id)) naming.isTouched = true;
+  });
   client.onState((state) => {
     if (state !== 'open' && naming) naming.isCut = true;
   });

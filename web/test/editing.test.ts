@@ -518,7 +518,7 @@ describe('a record that goes away', () => {
     await typed(page);
     await page.other.ask('file.close', { file: page.file });
     await settle();
-    expect([page.input(), page.notices]).toEqual([null, [editing.draftLost]]);
+    expect([page.input(), page.notices]).toEqual([null, [editing.draftGone]]);
   });
 
   it.each(['', 'the screen is far away', 'the connection is lost'])(
@@ -537,6 +537,24 @@ describe('a record that goes away', () => {
       expect(page.changes()).toEqual([]);
     },
   );
+
+  it.each(['delete', 'replace'] as const)('in a list whose record another tab does: %s', async (kind) => {
+    const page = await show(['{"items":[{"level":1},{"level":2}]}', '{"n":1}']);
+    const id = page.id(0);
+    page.session.zoomTo([id, 'items']);
+    await until(() => page.textOf(0) === '{"level":1}', 'the list');
+    await settle();
+    await typed(page);
+    await page.fromOther({
+      kind,
+      container: [],
+      id,
+      ...(kind === 'replace' && { text: '{"n":2}' }),
+    } as Change);
+    await until(() => page.input() === null, 'the end of the field');
+    expect(page.session.place?.path).toEqual([]);
+    expect(page.notices.filter((notice) => notice?.includes('your text'))).toEqual([editing.draftGone]);
+  });
 
   it('another tab replaces the record, and the value is not there', async () => {
     const page = await show();

@@ -959,6 +959,111 @@ describe('a key gets a new name', () => {
     expect(page.backend.requests('change.add')).toMatchObject([{ rev: 0 }]);
   });
 
+  it.each([
+    ['the user opens another list', editing.draftLeft],
+    ['another tab closes the file', editing.draftGone],
+  ])('%s, and that is said', async (how, reason) => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    if (how.includes('user')) page.session.zoomTo([page.id(0), 'tags']);
+    else await page.other.ask('file.close', { file: page.file });
+    await until(() => popover() === null, 'no field');
+    expect(page.notices.filter((notice) => notice?.includes('your text'))).toEqual([reason]);
+  });
+
+  describe('another tab changes the record while the field is open', () => {
+    const TRIPLE = '{"a":1,"a":2,"a":3}';
+    const mine = (page: Page, nth: number): Change => ({
+      ...{ kind: 'rename', container: [], id: page.id(0), path: ['a'], to: 'mine', nth },
+    });
+    /** The field on one of the members with the name `a`. */
+    async function openAt(page: Page, nth: number) {
+      page.editing.rename({ ...page.line(0), nth }, ['a']);
+      await settle();
+      expect(input().value).toBe('a');
+    }
+    const isLost = (page: Page, text: string) => {
+      expect([popover(), page.notices, page.changes()]).toEqual([null, [editing.valueGone], []]);
+      expect(page.textOf(0)).toBe(text);
+      expect(document.activeElement).toBe(page.viewport);
+    };
+
+    it.each([
+      ['the one before it', 1, '{"mine":1,"a":2,"a":3}'],
+      ['the same one', 2, '{"a":1,"mine":2,"a":3}'],
+    ])('it renames %s', async (_, nth, text) => {
+      const page = await show([TRIPLE]);
+      await openAt(page, 2);
+      await page.fromOther(mine(page, nth));
+      isLost(page, text);
+    });
+
+    it('it undoes a step of its own', async () => {
+      const page = await show([TRIPLE]);
+      await page.fromOther(mine(page, 1));
+      await openAt(page, 2);
+      await page.step('change.undo');
+      isLost(page, TRIPLE);
+    });
+
+    it.each([
+      ['another text', { path: ['b'], text: '5' }, true],
+      ['another record', null, false],
+    ])('before the rows of now are there: %s', async (_, set, isGone) => {
+      const page = await show([TRIPLE.replace('}', ',"b":4}'), '{"n":1}']);
+      await openAt(page, 2);
+      page.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+      if (set) await page.fromOther({ kind: 'set', container: [], id: page.id(0), ...set });
+      // Nobody says which records are others.
+      else await page.fromOther({ kind: 'delete', container: [], id: page.id(1) });
+      const rev = page.session.place?.windows?.rev ?? 0;
+      const facts = { count: 1, rev: rev + 1, undoable: true, redoable: false };
+      page.backend.push({ ev: 'changes.updated', file: page.file, touched: null, ...facts });
+      await enter(page, 'x');
+      expect([page.changes(), popover() === null]).toEqual([[], false]);
+      page.backend.reply = () => undefined;
+      page.backend.release();
+      await until(() => popover() === null, 'the end of the field');
+      expect(page.changes()).toHaveLength(isGone ? 0 : 1);
+      expect(page.notices).toEqual(isGone ? [editing.valueGone] : []);
+    });
+
+    it('while the name is on its way, and it is refused', async () => {
+      const page = await show([TRIPLE]);
+      await openAt(page, 2);
+      page.backend.reply = ({ op }) => (op === 'change.add' ? 'hold' : undefined);
+      await enter(page, 'x');
+      await page.fromOther(mine(page, 1));
+      expect(popover()).not.toBeNull();
+      const asked = page.backend.requests('change.add').at(-1);
+      page.backend.push({ re: asked?.id, ev: 'error', code: 'change_refused', message: 'no' });
+      await settle();
+      expect([popover(), page.notices.at(-1)]).toEqual([null, editing.valueGone]);
+    });
+
+    const LONG = `{"a":1,"a":2,"s":"${'x'.repeat(9_000)}","n":1}`;
+    it.each(['is told', 'comes while the connection is lost', 'is of another record'])(
+      'behind the cut, which %s',
+      async (how) => {
+        const page = await show([LONG, '{"n":1}']);
+        expect(page.session.place?.windows?.record(page.id(0))?.cut).toBe(true);
+        await openAt(page, 2);
+        const isOther = how.includes('another');
+        const id = page.id(isOther ? 1 : 0);
+        const change: Change = { kind: 'set', container: [], id, path: ['n'], text: '2' };
+        if (how.includes('lost'))
+          await reconnect(page, () => page.other.ask('change.add', { file: page.file, change }));
+        else await page.fromOther(change);
+        expect(popover() === null).toBe(!isOther);
+        expect(page.notices.filter((one) => one === editing.valueGone)).toHaveLength(isOther ? 0 : 1);
+        if (!isOther) return;
+        // Nothing has happened to it since.
+        await reconnect(page);
+        expect(popover()).not.toBeNull();
+      },
+    );
+  });
+
   it('a name with a line break is changed in the JSON editor', async () => {
     const page = await show(['{"a\\nb":1}']);
     await rename(page, 0, ['a\nb']);
