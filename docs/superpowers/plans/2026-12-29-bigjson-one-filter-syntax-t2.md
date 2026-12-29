@@ -4,13 +4,13 @@ Plan: [one filter syntax](2026-12-29-bigjson-one-filter-syntax.md), sections 2.2
 
 ## Tasks
 
-- [ ] 1. `lexer.ts`: a condition is one piece, cut by `cut`; its colours; its patterns by the rules of a query; the leftmost bad token; the old form.
-- [ ] 2. `parser.ts`, `table.ts`: `filter`, `some`, `every`, `find` hold a condition; the names around it; one level for the call.
-- [ ] 3. `run.ts`: a condition in a step and in a method; what is not there in `==` and `!=`.
-- [ ] 4. `analysis.ts`: `whole`, what is known behind a condition, the offers inside of one.
-- [ ] 5. `web/test/queries/generate.ts`: conditions as trees with two writers; `generated.json` anew.
-- [ ] 6. Random conditions: the filter, the step and the method agree.
-- [ ] 7. The new messages of package r1, and the cases of package ref, when they arrive.
+- [x] 1. `lexer.ts`: a condition is one piece, cut by `cut`; its colours; its patterns by the rules of a query; the leftmost bad token; the old form.
+- [x] 2. `parser.ts`, `table.ts`: `filter`, `some`, `every`, `find` hold a condition; the names around it; one level for the call.
+- [x] 3. `run.ts`: a condition in a step and in a method; what is not there in `==` and `!=`.
+- [x] 4. `analysis.ts`: `whole`, what is known behind a condition, the offers inside of one.
+- [x] 5. `web/test/queries/generate.ts`: conditions as trees with two writers; `generated.json` anew.
+- [x] 6. Random conditions: the filter, the step and the method agree.
+- [x] 7. The new messages of package r1, and the cases of package ref, when they arrive.
 
 ## Decisions
 
