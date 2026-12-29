@@ -2173,6 +2173,52 @@ fn a_large_changed_record_is_written_in_pieces() {
     assert_eq!((&found.text[..], found.failed), ("[\n\"xxx…", 0));
 }
 
+/// A new record is not given to a maker above 64 MiB, as one of the file.
+#[test]
+fn a_new_record_above_the_limit_fails() {
+    let container = lines("1\n");
+    let bytes = 64 * MIB as usize;
+    let new = [bytes, bytes + 1].map(|bytes| Act::Insert(Some(0), vec![b'7'; bytes]));
+    let laid = world(&container).act(new).laid;
+    let maker = make(|record, out, _| {
+        let is_read = record.text.is_some();
+        assert_eq!(is_read, record.bytes <= 64 * MIB);
+        writeln!(io_text(out), "{}", record.bytes).expect("it writes");
+        Ok(if is_read {
+            Made::Outputs(1)
+        } else {
+            Made::Failed
+        })
+    });
+    let (done, text) = Export::of(container, &maker).over(&laid).text();
+    assert_eq!((done.outputs, done.failed, done.first_failed), (2, 1, None));
+    assert_eq!(text, format!("1\n{bytes}\n"));
+}
+
+/// The signal is asked before each new record.
+#[test]
+fn an_export_ends_between_new_records() {
+    let container = lines("1\n");
+    let new = (0..50).map(|_| Act::Insert(Some(0), b"2".to_vec()));
+    let laid = world(&container).act(new).laid;
+    let cancel = Cancel::new();
+    let count = AtomicU64::new(0);
+    let maker = make(|_, out, _| {
+        if count.fetch_add(1, Ordering::SeqCst) == 9 {
+            cancel.cancel();
+        }
+        out.push(b'x');
+        Ok(Made::Outputs(1))
+    });
+    let export = Export::of(container, &maker)
+        .over(&laid)
+        .cancel(&cancel)
+        .threads(1);
+    let error = export.fails(&mut |_| ());
+    assert!(matches!(error, Error::Cancelled), "{error:?}");
+    assert_eq!(count.into_inner(), 10);
+}
+
 /// Changes of which one record has more than can be looked at.
 struct TooMany {
     laid: Arc<dyn Laid>,
