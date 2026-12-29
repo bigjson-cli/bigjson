@@ -4,7 +4,7 @@
 
 **Goal:** Save as, no save into a file that bigjson will delete, and a session that follows its file.
 
-**Files:** `PROG/src/files/{save_as,restore,save}.rs`, `PROG/src/session/save_as.rs`, `PROG/src/server/testing.rs`, `PROG/src/session/requests.rs` (`Context::stub` goes), `PROG/tests/save_as.rs`, `texts/saving.toml`. **Places outside of them,** each a few lines: `PROG/src/files/hub.rs` and `PROG/src/files.rs` (a path that a save is just giving a file is opened by nobody), `PROG/src/files/watch.rs` (whether the bytes of a file are still those that were opened), `PROG/src/session/save.rs` (what both requests do), `PROG/tests/requests.rs` (the stub goes).
+**Files:** `PROG/src/files/{save_as,restore,save}.rs`, `PROG/src/session/save_as.rs`, `PROG/src/server/testing.rs`, `PROG/src/session/requests.rs` (`Context::stub` goes), `PROG/tests/save_as.rs`, `texts/saving.toml`. **Places outside of them,** each a few lines: `PROG/src/files/hub.rs` and `PROG/src/files.rs` (a path that a save is just giving a file is opened by nobody), `PROG/src/files/watch.rs` (whether the bytes of a file are still those that were opened), `PROG/src/saved_sessions.rs` (whether a path lies in the folder of a session), `PROG/src/session/save.rs` (what both requests do), `PROG/tests/requests.rs` (the stub goes).
 
 ## Decisions left to the package
 
@@ -29,37 +29,48 @@
 - **Piped data that still arrives.** The new file has what had come when the save began. The old file is closed, and as with every close that ends the reading and deletes the copy. So all tabs get `save.late`: what comes later is in no file. No other Save as sends it, because the old file is still there with all of it.
 - **Undo** is empty after Save as, as after Save (spec, section 10). What is changed from then on can be undone in the new file.
 - **In the session** the entry gets the new path, a new key and the origin of a file that the user has named. With a new key nothing that is kept of the old file is touched before the state with the new one is on the disk: a kill in between leaves the session with the old file and all of its indexes. A missing file of the session that had the path of the target goes out of it: its file was replaced.
-- **When nobody can read the new file** after the rename, the old one is closed, as after Save, and the session has the new path as a missing file with the reason.
+- **When nobody can read the new file** after the rename, the old one is closed, as after Save, and the session has the new path as a missing file with the reason. The path is free in the same step as the answer, so it can be opened at once.
+- **The kind** goes into the session when the new name speaks for another one, such as `a.jsonl` saved as `a.json`.
 - **The new path** comes first in the list of recent files, as after opening it.
 
 ## Task 1: Save as
 
 Tests in `tests/save_as.rs`, inputs and results as in the phase plan unless said here.
 
-- [ ] `save_as_moves_the_file`: also the bytes and the time of the old file, places, undo and a second tab; the events in their order
-- [ ] `a_target_that_is_opened_meanwhile`
-- [ ] `save_as_with_nothing_pending`
-- [ ] added: `every_fault_keeps_both_files`: each step up to the rename fails; both files, the changes and undo are as before
-- [ ] added: `a_save_as_can_be_stopped`; `nothing_changes_during_a_save_as`; `two_files_to_one_path`; `a_target_that_is_opened_at_the_rename`
-- [ ] added: `odd_targets`: a link to a file, to nothing, to a folder; 255 bytes and one more; another file system; a folder; a second name of the file itself; a file that another program has locked; no name at the end
-- [ ] added: `a_file_that_is_gone_or_changed`: deleted (also onto the own path), replaced, changed in place; a file that grows
-- [ ] added: `the_new_file_is_watched`; `a_new_file_that_nobody_can_read`
-- [ ] Commit `feat: save under another name`
+- [x] `save_as_moves_the_file`: also the bytes and the time of the old file, places, undo and a second tab; the events in their order
+- [x] `a_target_that_is_opened_meanwhile`
+- [x] `save_as_with_nothing_pending`
+- [x] added: `every_fault_keeps_both_files`: each step up to the rename fails; both files, the changes and undo are as before
+- [x] added: `a_save_as_can_be_stopped`; `nothing_changes_during_a_save_as`; `two_files_to_one_path`; `a_target_that_is_opened_at_the_rename`
+- [x] added: `odd_targets`: a link to a file, to nothing, to a folder; 255 bytes and one more; another file system; a folder; a second name of the file itself; a file that another program has locked; no name at the end
+- [x] added: `a_file_that_is_gone_or_changed`: deleted (also onto the own path), replaced, changed in place; a file that grows
+- [x] added: `the_new_file_is_watched`; `a_new_file_that_nobody_can_read`
+- [x] added on the way: `some_targets_are_refused`, `a_target_that_was_just_read`, `nothing_of_the_old_file_stays`, and beside the code `a_path_is_taken_once`
+- [x] Commit `feat: save under another name`
 
 ## Task 2: copies
 
-- [ ] `piped_data_is_saved_elsewhere`, `a_dropped_copy_is_saved_elsewhere`, `a_file_with_a_copy_in_the_session`, `a_session_is_made_while_a_save_writes`
-- [ ] added: `a_target_in_a_folder_of_bigjson`: the folder of copies, a session, also through a link; `a_link_to_a_copy`
-- [ ] Commit `feat: never save into a copy that goes away`
+- [x] `piped_data_is_saved_elsewhere`, `a_dropped_copy_is_saved_elsewhere`, `a_file_with_a_copy_in_the_session`, `a_session_is_made_while_a_save_writes`
+- [x] added: `a_target_in_a_folder_of_bigjson`: the folder of copies, a session, also through a link; `a_link_to_a_copy`
+- [x] added on the way: `piped_data_that_arrives_during_the_save`, `a_copy_becomes_an_old_one_while_a_save_writes`
+- [x] Commit `feat: never save into a copy that goes away`
 
 ## Task 3: sessions
 
-- [ ] `a_session_follows_a_save`, `a_kill_after_the_rename`
-- [ ] added: `a_target_that_is_missing_in_the_session`; `a_kill_at_any_step_of_a_save_as`
-- [ ] Commit `feat: follow a saved file in the session`
+- [x] `a_session_follows_a_save`, `a_kill_after_the_rename`
+- [x] added: `a_target_that_is_missing_in_the_session`; `a_kill_at_any_step_of_a_save_as`
+- [x] added on the way: `a_session_takes_the_new_file`, `the_kind_stays`, and beside the code `a_full_session_keeps_all_when_a_file_moves`
+- [x] Commit `feat: follow a saved file in the session`
+
+## Measured
+
+With the release program on 4 processors, a file of about 45 MB with one changed value, saved over a file that is there in about 75 ms.
+
+- **430 times `SIGKILL`** at a random moment of a Save as or up to 2.4 s after it began: the old file had the same bytes and the same time each time, the target was the one of before or the whole new one, at most one temporary file was left, and the session named the old file, or the new one when that was there.
+- **25 times Save as of piped data that never stops:** the new file was the exact start of what had come, and all tabs were told that the rest is in no file.
 
 ## At the end
 
-- [ ] The real program: `SIGKILL` at random moments of a Save as, many times; the borders by hand
-- [ ] Take each guard out once and see a test fail
-- [ ] Join `claude/p3-g1-save`; all checks; one push; the report
+- [x] The real program: `SIGKILL` at random moments of a Save as, many times; the borders by hand
+- [x] Take each guard out once and see a test fail
+- [x] Join `claude/p3-g1-save`; all checks; one push; the report
