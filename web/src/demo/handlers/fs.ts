@@ -1,6 +1,8 @@
 // The disk of the demo: the folders of the preview, with the sample files of the
 // server at their places. Only the sample files can be opened.
 import type { FsEntry, FsListAnswer } from '../../protocol/index.ts';
+import * as files from '../../texts/files.ts';
+import * as paths from '../../texts/paths.ts';
 import { layOut } from '../containers.ts';
 import type { SampleFile } from '../data.ts';
 import { type Handlers, Refusal } from '../handler.ts';
@@ -96,8 +98,8 @@ export default {
     const disk = diskOf(server);
     const folder = path === '' ? START : path.replace(/(.)\/+$/, '$1');
     if (!disk.folders.has(folder)) {
-      if (disk.files.has(folder)) throw new Refusal('not_found', `\`${folder}\` is not a folder`);
-      throw new Refusal('not_found', `No file at \`${folder}\``);
+      if (disk.files.has(folder)) throw new Refusal('not_found', paths.notAFolder(folder));
+      throw new Refusal('not_found', files.notFound(folder));
     }
     const entries = entriesOf(disk, folder).filter(
       ({ kind, name }) => all || kind === 'folder' || isJson(name),
