@@ -17,8 +17,9 @@ use bigjson_core::profile::Profile;
 use bigjson_core::save::{SaveStep, SaveWatch};
 use bigjson_text::{Text, files, paths, saving};
 use serde_json::{Value, json};
-use support::server::{OpenAtEnd, Place, Server, wait_until};
-use support::session::hello_that;
+use support::program::Program;
+use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
+use support::session::{all_in, hello_that, names_in, place_in, state_in};
 use support::tab::{Tab, each};
 
 /// Another program that acts between the steps of a save, as the test wants it.
@@ -1069,6 +1070,381 @@ fn a_new_file_that_nobody_can_read() {
     // And the path is free for the next one.
     let mut other = Page::at(server.tab(), hello["files"][0].clone());
     assert_eq!(other.texts(), ["4", "2"]);
+}
+
+// ------------------------------------------------------------------- copies
+
+/// The program with standard input, and a page with what came of it.
+fn piped(args: &[&str], has_ended: bool) -> (Program, Option<impl Write>, Page) {
+    let args = [&["--port", "0", "--from-pipe"], args].concat();
+    let (program, mut input) = Program::piped(Place::new(), &args);
+    input.write_all(b"1\n2\n").expect("somebody reads");
+    let input = (!has_ended).then_some(input);
+    let (mut tab, _) = program.greeted_tab();
+    let word = if has_ended { "ended" } else { "arriving" };
+    let hello = hello_that(&mut tab, "the input", |hello| {
+        let file = &hello["files"][0];
+        file["input"] == word && file["records"] == 2
+    });
+    let page = Page::at(tab, hello["files"][0].clone());
+    (program, input, page)
+}
+
+/// The folder of the only session.
+fn session_folder(place: &Place) -> PathBuf {
+    support::session::only(place)
+}
+
+/// The names in the folder of copies of a session, without those of the name files.
+fn copies_in(session: &Path) -> Vec<String> {
+    let mut names = names_at(&session.join("copies"));
+    names.retain(|name| !name.ends_with(".name"));
+    names
+}
+
+#[test]
+fn piped_data_is_saved_elsewhere() {
+    for (session, has_ended) in [(false, true), (false, false), (true, true), (true, false)] {
+        let what = format!("session: {session}, ended: {has_ended}");
+        let args: &[&str] = if session { &["--session", "s"] } else { &[] };
+        let (program, mut input, mut page) = piped(args, has_ended);
+        let copy = PathBuf::from(page.file["path"].as_str().expect("a path"));
+        page.change("3");
+        if session && has_ended {
+            page.save();
+            assert_eq!(read(&copy), "3\n2\n");
+            let hello = page.tab.ask("hello", json!({}));
+            assert_eq!(hello["files"][0]["input"], "ended");
+            page.change("4");
+        } else {
+            let text = if has_ended {
+                &saving::COPY_PIPED
+            } else {
+                &saving::COPY_ARRIVING
+            };
+            assert_eq!(page.not_saved(), said("cannot_replace", text), "{what}");
+            assert_eq!(read(&copy), "1\n2\n");
+            page.change("4");
+        }
+        page.forget();
+        page.save_as("b.jsonl", false);
+        let new = program.place.path("b.jsonl");
+        assert_eq!(read(&new), "4\n2\n", "{what}");
+        assert_eq!(
+            (&page.file["name"], page.file.get("input")),
+            (&json!("b.jsonl"), None)
+        );
+        // The reading ends with the copy, so what comes later is in no file. That is told.
+        page.tab.settle();
+        let is_told = page.tab.names().contains(&"\"save.late\"".to_owned());
+        assert_eq!(is_told, !has_ended, "{what}");
+        support::session::wait_gone(&copy);
+        if let Some(input) = &mut input {
+            // Nobody reads it, or it fails: nothing of it comes into the new file.
+            let _ = input.write_all(b"5\n");
+        }
+        page.change("6");
+        page.save();
+        assert_eq!(read(&new), "6\n2\n", "{what}");
+        drop(page);
+        if session {
+            let place = Arc::clone(&program.place);
+            wait_until("the state", || {
+                names_in(&state_in(&session_folder(&place))) == ["b.jsonl"]
+            });
+        }
+    }
+}
+
+/// What arrives while the save writes is in the copy that goes, and not in the new file.
+#[test]
+fn piped_data_that_arrives_during_the_save() {
+    let (program, input, mut page) = piped(&[], false);
+    let mut input = input.expect("it is open");
+    // Large enough that the save takes a while on the way.
+    input
+        .write_all(numbered_lines(200_000).as_bytes())
+        .expect("somebody reads");
+    hello_that(&mut page.tab, "the lines", |hello| {
+        hello["files"][0]["records"] == 200_002
+    });
+    page.forget();
+    let id = page.send("b.jsonl", false);
+    // From here on the save knows what it writes.
+    page.tab.event("save.progress");
+    input.write_all(b"7\n").expect("somebody reads");
+    drop(input);
+    page.saved(id);
+    page.tab.event("save.late");
+    let text = format!("1\n2\n{}", numbered_lines(200_000));
+    assert!(read(&program.place.path("b.jsonl")) == text);
+}
+
+/// Drops a file into the page and opens the copy.
+fn dropped(server: &Server, tab: Tab, text: &str) -> Page {
+    let answer = server.upload("events.jsonl", text.as_bytes());
+    let answer: Value = serde_json::from_str(&answer.text()).expect("an answer");
+    Page::of(tab, answer["path"].as_str().expect("a path"))
+}
+
+#[test]
+fn a_dropped_copy_is_saved_elsewhere() {
+    // Without a session.
+    let server = Place::new().start_with(&[], quiet(Hooks::default()));
+    let mut page = dropped(&server, server.tab(), "1\n2\n");
+    let copy = PathBuf::from(page.file["path"].as_str().expect("a path"));
+    page.change("3");
+    let expected = said("cannot_replace", &saving::copy_dropped(7));
+    assert_eq!(page.not_saved(), expected);
+    assert!(page.not_saved().1.contains("after 7 days"));
+    assert_eq!(read(&copy), "1\n2\n");
+    page.save_as("b.jsonl", false);
+    page.change("4");
+    // Another bigjson clears the copies, and then the file is closed.
+    server.place.folders().clear_cache().expect("it is cleared");
+    assert!(!copy.exists());
+    page.save();
+    page.tab.ask("file.close", page.of_file());
+    assert_eq!(read(&server.path("b.jsonl")), "4\n2\n");
+
+    // When the copy is deleted while it is open, it can still be saved elsewhere.
+    let mut page = dropped(&server, server.tab(), "5\n");
+    page.change("6");
+    server.place.folders().clear_cache().expect("it is cleared");
+    assert_eq!(page.not_saved().0, "cannot_replace");
+    page.save_as("c.jsonl", false);
+    assert_eq!(read(&server.path("c.jsonl")), "6\n");
+
+    // With one. The copy goes when the state without it is on the disk.
+    let server = Place::new().start_with(&["--session", "s"], quiet(Hooks::default()));
+    let mut page = dropped(&server, server.tab(), "1\n2\n");
+    let folder = session_folder(&server.place);
+    let copy = PathBuf::from(page.file["path"].as_str().expect("a path"));
+    assert!(copy.starts_with(&folder));
+    page.change("3");
+    let expected = said("cannot_replace", &saving::COPY_IN_SESSION);
+    assert_eq!(page.not_saved(), expected);
+    page.save_as("b.jsonl", false);
+    support::session::wait_gone(&copy);
+    assert_eq!(copies_in(&folder), Vec::<String>::new());
+    page.tab.ask("file.close", page.of_file());
+    drop(page);
+    let place = server.stop();
+    assert_eq!(read(&place.path("b.jsonl")), "3\n2\n");
+    assert_eq!(state_in(&folder)["files"], json!([]));
+}
+
+/// A session was made from the open files, so it has a copy of its own of a dropped one. The
+/// open one is that of the cache, and goes.
+#[test]
+fn a_file_with_a_copy_in_the_session() {
+    let server = Place::new().start_with(&[], quiet(Hooks::default()));
+    let mut page = dropped(&server, server.tab(), "1\n2\n");
+    page.tab
+        .ask("session.create", json!({ "name": "s", "files": "current" }));
+    let folder = session_folder(&server.place);
+    assert_eq!(copies_in(&folder).len(), 1);
+    let view = json!({ "active": page.file["path"],
+        "places": [place_in(page.file["path"].as_str().expect("a path"), &json!([]), 0.5)] });
+    page.tab.ask("session.save", json!({ "view": view }));
+    page.change("3");
+    let expected = said("cannot_replace", &saving::COPY_BESIDE_SESSION);
+    assert_eq!(page.not_saved(), expected);
+    page.save_as("b.jsonl", false);
+    let new = shown(&server.path("b.jsonl"));
+    wait_until("the end of the copy", || copies_in(&folder).is_empty());
+    drop(page);
+    let place = server.stop();
+    let state = state_in(&folder);
+    assert_eq!(names_in(&state), ["b.jsonl"]);
+    assert_eq!(state["files"][0]["origin"]["from"], "named");
+    let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+    let hello = server.greeted_tab().1;
+    let session = &hello["session"];
+    assert_eq!(session["view"]["active"], new);
+    assert_eq!(session["view"]["places"][0]["fraction"], 0.5);
+    assert_eq!(session["missing"], json!([]));
+    assert_eq!(read(Path::new(&new)), "3\n2\n");
+}
+
+/// A save goes on while a session is made. What counts is the one that is open at the end.
+#[test]
+fn a_session_is_made_while_a_save_writes() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Write(0), &gate),
+        ..Hooks::default()
+    });
+    let path = server.write("a.jsonl", "1\n2\n");
+    let mut plain = Page::of(server.tab(), &path);
+    plain.change("3");
+    let id = plain.tab.send("save", plain.of_file());
+    wait_until("the save", || gate.waiting() == 1);
+    let make = |name: &str| {
+        let mut tab = server.tab();
+        tab.ask(
+            "session.create",
+            json!({ "name": name, "files": "current" }),
+        );
+    };
+    make("one");
+    gate.open();
+    plain.saved(id);
+    assert_eq!(read(Path::new(&path)), "3\n2\n");
+
+    // With another name, and another session is open.
+    plain.change("4");
+    gate.close();
+    let id = plain.send("b.jsonl", false);
+    wait_until("the save", || gate.waiting() == 1);
+    make("two");
+    gate.open();
+    plain.saved(id);
+    let hello = plain.tab.ask("hello", json!({}));
+    assert_eq!(hello["session"]["name"], "two");
+    drop(plain);
+    let place = server.stop();
+    let states = all_in(&place.folders().sessions);
+    let states = states.iter().map(|folder| state_in(folder));
+    let mut names: Vec<_> = states
+        .map(|state| (state["name"].to_string(), names_in(&state)))
+        .collect();
+    names.sort();
+    let named = |name: &str, file: &str| (json!(name).to_string(), vec![file.to_owned()]);
+    assert_eq!(names, [named("one", "a.jsonl"), named("two", "b.jsonl")]);
+}
+
+/// The session that has the copy is left for one that is made from the open files, while the
+/// save writes into that copy.
+#[test]
+fn a_copy_becomes_an_old_one_while_a_save_writes() {
+    let (program, _, page) = piped(&["--session", "s"], true);
+    let copy = PathBuf::from(page.file["path"].as_str().expect("a path"));
+    drop(page);
+    // The same session in this process, where the save can be held.
+    let folder = session_folder(&program.place);
+    let place = Arc::clone(&program.place);
+    #[cfg(unix)]
+    program.interrupt();
+    #[cfg(unix)]
+    assert_eq!(program.end().0, Some(0));
+    #[cfg(not(unix))]
+    drop(program);
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let place = Arc::into_inner(place).expect("nobody else has it");
+    let hooks = quiet(Hooks {
+        save_watch: held_at(SaveStep::Write(0), &gate),
+        ..Hooks::default()
+    });
+    let server = place.start_with(&["--session", "s"], hooks);
+    let (tab, hello) = server.greeted_tab();
+    let mut page = Page::at(tab, hello["files"][0].clone());
+    assert_eq!(page.file["input"], "ended");
+    page.change("3");
+    let id = page.tab.send("save", page.of_file());
+    wait_until("the save", || gate.waiting() == 1);
+    let mut other = server.tab();
+    other.ask("session.create", json!({ "name": "t", "files": "current" }));
+    gate.open();
+    let expected = said("cannot_replace", &saving::COPY_BESIDE_SESSION);
+    assert_eq!(page.error(id), expected);
+    assert_eq!(page.end_of_save()["failed"], true);
+    assert_eq!(page.pending(), 1);
+    assert_eq!(read(&copy), "1\n2\n");
+    assert_eq!(copies_in(&folder).len(), 1);
+    assert_eq!(all_in(&server.place.folders().sessions).len(), 2);
+    page.save_as("b.jsonl", false);
+    assert_eq!(read(&server.path("b.jsonl")), "3\n2\n");
+    // The first session still has its copy.
+    assert_eq!(read(&copy), "1\n2\n");
+}
+
+#[test]
+fn a_target_in_a_folder_of_bigjson() {
+    let server = Place::new().start_with(&["--session", "s"], quiet(Hooks::default()));
+    let page = dropped(&server, server.tab(), "1\n2\n");
+    let copy = PathBuf::from(page.file["path"].as_str().expect("a path"));
+    let mut plain = Page::new(&server, "a.jsonl", "7\n8\n");
+    plain.change("9");
+    // A session that is not open, somewhere else.
+    let theirs = server.path("project/w-12345678");
+    fs::create_dir_all(theirs.join("copies")).expect("a folder");
+    fs::write(theirs.join("session.jsonl"), "{}\n").expect("a state");
+    let folders = server.place.folders();
+    fs::create_dir_all(&folders.copies).expect("a folder");
+    let session = session_folder(&server.place);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(session.join("copies"), server.path("link")).expect("a link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(session.join("session.jsonl"), server.path("state"))
+        .expect("a link");
+    let mut targets = vec![
+        copy.clone(),
+        session.join("copies/b.jsonl"),
+        session.join("session.jsonl"),
+        folders.sessions.join("b.jsonl"),
+        folders.copies.join("b.jsonl"),
+        folders.config.join("prefs.json"),
+        theirs.join("copies/b.jsonl"),
+        theirs.join("b.jsonl"),
+    ];
+    if cfg!(unix) {
+        targets.extend(["link/b.jsonl", "state"].map(|name| server.path(name)));
+    }
+    let state = read(&session.join("session.jsonl"));
+    fs::create_dir_all(&folders.config).expect("a folder");
+    for target in targets {
+        let expected = said("write_failed", &saving::TARGET_IN_OWN_FOLDER);
+        assert_eq!(
+            plain.not_saved_as(&shown(&target), true),
+            expected,
+            "{target:?}"
+        );
+    }
+    assert_eq!(read(&session.join("session.jsonl")), state);
+    assert_eq!(read(&copy), "1\n2\n");
+    // Beside a session in a project everything is the user's.
+    plain.save_as("project/b.jsonl", false);
+
+    // A copy of a session that is not open is nobody's file either.
+    let there = theirs.join("copies/c.jsonl");
+    fs::write(&there, "1\n").expect("it is written");
+    let mut page = Page::of(server.tab(), &shown(&there));
+    page.change("2");
+    assert_eq!(
+        page.not_saved(),
+        said("cannot_replace", &saving::OWN_FOLDER)
+    );
+    page.save_as("c.jsonl", false);
+    assert_eq!(read(&there), "1\n");
+}
+
+/// The path of an open file is where a link leads, and a second name is one more name.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_copy() {
+    let server = Place::new().start_with(&[], quiet(Hooks::default()));
+    let mut page = dropped(&server, server.tab(), "1\n2\n");
+    let copy = PathBuf::from(page.file["path"].as_str().expect("a path"));
+    page.tab.ask("file.close", page.of_file());
+    std::os::unix::fs::symlink(&copy, server.path("link.jsonl")).expect("a link");
+    let mut page = Page::of(server.tab(), &shown(&server.path("link.jsonl")));
+    page.change("3");
+    let expected = said("cannot_replace", &saving::copy_dropped(7));
+    assert_eq!(page.not_saved(), expected);
+    let gone = json!({ "file": page.file["id"], "drop": 99 });
+    let list = page.tab.ask("change.list", page.of_file());
+    let mut gone = gone;
+    gone["drop"] = list["rev"].clone();
+    page.tab.ask("file.close", gone);
+    fs::hard_link(&copy, server.path("second.jsonl")).expect("a name");
+    let mut page = Page::of(server.tab(), &shown(&server.path("second.jsonl")));
+    page.change("3");
+    let expected = said("cannot_replace", &saving::has_names(2));
+    assert_eq!(page.not_saved(), expected);
+    assert_eq!(read(&copy), "1\n2\n");
 }
 
 /// The handles are counted: the old file is let go.

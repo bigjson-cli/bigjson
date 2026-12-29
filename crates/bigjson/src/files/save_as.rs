@@ -23,6 +23,7 @@ use std::sync::atomic::Ordering;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::doc::detect_kind;
 use bigjson_core::error::Error;
+use bigjson_core::limits::UPLOADED_COPY_MAX_AGE;
 use bigjson_core::save::LastLook;
 use bigjson_core::source::{ReadAt, SourceFile, first_record_offset};
 use bigjson_text::{files as files_texts, saving as texts};
@@ -33,8 +34,8 @@ use super::save::{Goal, Saved};
 use super::{File, Files, Given, ReadAgain, Reading, lock, to_core};
 use crate::failure::Failure;
 use crate::folders::canonical;
-use crate::protocol::{ErrorCode, FileId, FileKind};
-use crate::saved_sessions::{FileKey, Origin, SavedFile, is_in_session_folder};
+use crate::protocol::{ErrorCode, FileId, FileKind, InputState};
+use crate::saved_sessions::{FileKey, FilePlace, Origin, SavedFile, is_in_session_folder};
 use crate::session::saved::Current;
 
 /// Where a file is saved to.
@@ -173,8 +174,38 @@ impl Files {
     ///
     /// The path of an open file is canonical, so it does not matter whether the user has
     /// opened it through a link. A copy with a second name is refused for that name.
-    pub(super) fn no_place_to_save(&self, _file: &File) -> Option<Failure> {
-        None
+    pub(super) fn no_place_to_save(&self, file: &File) -> Option<Failure> {
+        let path = &file.path;
+        let own = &self.shared.own_copy;
+        let session = lock(&file.session).clone();
+        let is_beside = session.as_ref().is_some_and(|it| it.stand_in.is_some());
+        let is_held = session.is_some()
+            && self
+                .current()
+                .is_some_and(|current| matches!(current.place_of(path), FilePlace::Copy(_)));
+        let is_piped = own.is_at(path) || session.is_some_and(|it| it.seat.is_piped);
+        let text = if own.state(path) == Some(InputState::Arriving) {
+            texts::COPY_ARRIVING.clone()
+        } else if is_beside {
+            texts::COPY_BESIDE_SESSION.clone()
+        } else if is_held && is_piped {
+            // It stays until the user closes it, and the page asks before that.
+            return None;
+        } else if is_held {
+            texts::COPY_IN_SESSION.clone()
+        } else if path.parent() == Some(&self.folders().copies) {
+            if is_piped {
+                texts::COPY_PIPED.clone()
+            } else {
+                const DAY: u64 = 24 * 60 * 60;
+                texts::copy_dropped(UPLOADED_COPY_MAX_AGE.as_secs() / DAY)
+            }
+        } else if self.is_in_own_folder(path) {
+            texts::OWN_FOLDER.clone()
+        } else {
+            return None;
+        };
+        Some(Failure::said(ErrorCode::CannotReplace, text))
     }
 
     // ------------------------------------------------- behind the rename

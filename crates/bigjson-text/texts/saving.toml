@@ -63,6 +63,42 @@ code = "cannot_replace"
 where = "Save on Windows, until somebody has run its tests there"
 text = "Saving in place was never tried on Windows. Use Save as."
 
+[copy_arriving]
+kind = "error"
+code = "cannot_replace"
+where = "Save on piped data that has not ended"
+text = "This is a copy of piped data that is still arriving. Use Save as."
+
+[copy_piped]
+kind = "error"
+code = "cannot_replace"
+where = "Save on piped data without a session"
+text = "This is a copy of piped data, and it is deleted when bigjson ends. Use Save as."
+
+[copy_dropped]
+kind = "error"
+code = "cannot_replace"
+where = "Save on a dropped file without a session"
+text = "This is a copy of a dropped file, and it is deleted after {count:day}. Use Save as."
+
+[copy_in_session]
+kind = "error"
+code = "cannot_replace"
+where = "Save on a dropped file in a session"
+text = "This is a copy of a dropped file, and it is deleted when you close the file. Use Save as."
+
+[copy_beside_session]
+kind = "error"
+code = "cannot_replace"
+where = "Save on a file that was copied into the session when that was made"
+text = "This copy will be deleted, because the session has a copy of its own. Use Save as."
+
+[own_folder]
+kind = "error"
+code = "cannot_replace"
+where = "Save on a file in a folder where bigjson keeps its own files"
+text = "This file is in a folder of bigjson. Use Save as."
+
 [target_in_own_folder]
 kind = "error"
 code = "write_failed"
