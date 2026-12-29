@@ -338,6 +338,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     const isHere = session.place === place && place.windows === windows && wanted === own;
     const now = document.activeElement;
     // What the user types into meanwhile is not left. A button that goes, or a row, is no reason.
+    // not a text: a selector of elements
     const isElsewhere = now !== before && now?.matches('input, textarea, select, dialog *');
     if (!answer || !isHere || isElsewhere) return;
     if (answer.bytes > limit()) {
