@@ -10,15 +10,15 @@ Each file takes two commits: first the texts and the code, with the tests unchan
 
 ## Tasks
 
-- [ ] `layout.ts` (area `layout`, new), with `index.html`: the title is the name `bigjson`, no message
-- [ ] `completion.ts` (area `layout`)
-- [ ] `dataview.ts`, `scroller.ts`, `scrollbar.ts` (area `records`)
-- [ ] `render.ts` (area `records`)
-- [ ] `help.ts`, `layers.ts`, `dom.ts`, `panels.ts` (area `help_dialog`)
-- [ ] `stagespanel.ts` (area `stages`)
+- [x] `layout.ts` (area `layout`, new), with `index.html`: the title is the name `bigjson`, no message
+- [x] `completion.ts` (area `layout`)
+- [x] `dataview.ts`, `scroller.ts`, `scrollbar.ts` (area `records`)
+- [x] `render.ts` (area `records`)
+- [x] `help.ts`, `layers.ts`, `dom.ts`, `panels.ts` (area `help_dialog`)
+- [x] `stagespanel.ts` (area `stages`)
 - [ ] `lines.ts`, `rowactions.ts`: only after the coordinator has written that pull request 182 is merged
-- [ ] A proof that no word changed, kept outside the repository
-- [ ] Merge `origin/main`, `cargo texts`, `cargo not-moved`, `moved.mjs`, all checks, one push
+- [x] A proof that no word changed, kept outside the repository
+- [x] Merge `origin/main`, `cargo texts`, `cargo not-moved`, `moved.mjs`, all checks, one push
 
 ## Decisions left to the package
 
@@ -29,3 +29,12 @@ Each file takes two commits: first the texts and the code, with the tests unchan
 - Where a sentence stands around an element (`Back to …`, `Delete …?`, `or run: …`), the piece is
   a message as it is, listed for l6a. `labelOf` gives a plain string, so the words "the rest of …"
   pass through `data(shownLabel(…))`, as in `bulk.ts` and `stagebar.ts`: also for l6a.
+
+`scroller.ts` and `scrollbar.ts` went in the commits of `dataview.ts`, and `layers.ts`, `dom.ts`
+and `panels.ts` in those of `help.ts`. `layout.ts` keeps one line in `not-moved.txt`: its
+`innerHTML` is itself an old door, and the plan keeps it. That is for l7.
+
+Joined pieces that stay joined, for l6a: `records.back_to` and the name of a stage,
+`stages.delete_before` with the name and `?`, `layout.or_run` with the command,
+`stages.gone_then_file_stays`, and `filter_bar.rest_of` or the words of `labelOf`, which pass
+through `data` in `stagespanel.ts`, `bulk.ts` and `stagebar.ts`.
