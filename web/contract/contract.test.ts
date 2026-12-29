@@ -276,6 +276,51 @@ describe('the demo server and the program', () => {
     }
   });
 
+  it('each sentence about a filter is equal', async () => {
+    const texts = [
+      ...['', ' or a', '"a', '"\\q"', 'a matches /a', 'a matches /(/', 'a matches /a/q', '#', '(a', 'a)'],
+      ...['a cntains 1', 'a zzzzzz 1', 'a == 1 b', 'a == 1 "b"', 'a contains /b/', 'a matches "b"'],
+      ...['a is', 'a is not', 'a is numbr', 'a is zzzzzz', 'a in 5', 'a in [b]', 'a == 2026-13-01'],
+      ...['$foo', 'a ==', 'lenn(a)', 'zzzzzz(a)', 'len(a, b)', 'exists(5)', 'a.', 'a[b]'],
+      '('.repeat(201),
+    ];
+    const errors = await same(async (tab) => {
+      const file = await tab.open('events');
+      const errors = [];
+      for (const text of texts) {
+        errors.push((await tab.ask('analyze', { file, container: [], text, cursor: 0 })).error);
+      }
+      return errors;
+    });
+    // Without the empty text, which is no mistake. Two have the same mistake each.
+    const sentences = errors.flatMap((error) => (error ? [error.message] : []));
+    expect(sentences).toHaveLength(texts.length - 1);
+    expect(new Set(sentences).size).toBeGreaterThan(25);
+  });
+
+  it('what explains an offer is equal', async () => {
+    const texts = ['', '$', 'level ', 'latency_ms ', '$raw ', '$valid == ', 'level == 1 a', 'level == 1 o'];
+    const explained = await same(async (tab) => {
+      const file = await tab.open('events');
+      await tab.view(file, []);
+      const all = [];
+      // One after the other: a newer one ends an older one.
+      for (const text of texts) {
+        all.push(await tab.ask('analyze', { file, container: [], text, cursor: text.length }));
+      }
+      const orders = await tab.open('orders');
+      await tab.view(orders, []);
+      all.push(await tab.ask('analyze', { file: orders, container: [], text: '$k', cursor: 2 }));
+      // Of a field it has a share too, and of its values nothing else.
+      return all.flatMap(({ completions }) =>
+        completions
+          .filter(({ kind, label }) => kind !== 'field' && (kind !== 'value' || /^(true|false)$/.test(label)))
+          .map(({ label, detail }) => ({ label, detail })),
+      );
+    });
+    expect(new Set(explained.map(({ detail }) => detail)).size).toBeGreaterThanOrEqual(28);
+  });
+
   it('suggestions are of the same groups', async () => {
     const texts = await same(async (tab) => {
       const file = await tab.open('users');
@@ -445,7 +490,12 @@ describe('sessions and indexes', () => {
         refusalOf(tab.ask('session.create', { name, files: 'none', force: true }));
       const codes: Refusal[] = [];
       for (const name of ['a/b', 'a\\b', '', '   ', 'x'.repeat(65), 'a\nb']) codes.push(await create(name));
-      codes.push(await create('there'), await create('there'), await create('THERE'));
+      codes.push(
+        await create('there'),
+        await create('there'),
+        await create('THERE'),
+        await create(' There '),
+      );
       const { sessions } = await tab.ask('session.list', {});
       const session = sessions[0]?.id ?? '';
       codes.push(await create('second'));
@@ -458,10 +508,11 @@ describe('sessions and indexes', () => {
     });
     const badName = { code: 'bad_name', message: sessions.nameLength(64) };
     expect(codes.slice(0, 3)).toEqual([badName, badName, badName]);
-    expect(codes.slice(6, 9)).toEqual([
+    expect(codes.slice(6, 10)).toEqual([
       null,
       { code: 'exists', message: sessions.nameTaken('there') },
       { code: 'exists', message: sessions.nameTaken('THERE') },
+      { code: 'exists', message: sessions.nameTaken('There') },
     ]);
   });
 
@@ -656,6 +707,7 @@ describe('sessions and indexes', () => {
 const REFUSALS = [
   'a path that is not there: not_found',
   'a folder as a file: is_folder',
+  'a folder with a slash: is_folder',
   'a folder that is not there: not_found',
   'a file as a folder: not_found',
   'a file that is not open: not_open',
@@ -684,6 +736,7 @@ const REFUSALS = [
   'an index inside a line: index_refused',
   'a stage without a filter: filter',
   'a stage that is gone: stage_refused',
+  'a stage of a list that is gone: container_gone',
   'a stage that is there: stage_refused',
   'the name of a stage: bad_name',
   'too many stages: stage_refused',
@@ -740,6 +793,9 @@ async function refusalsOf(server: Server, large: string): Promise<Record<string,
 
   await note('a path that is not there', tab.ask('file.open', { path: '/no/such/file.jsonl' }));
   await note('a folder as a file', tab.ask('file.open', { path: places.folder }), { folder: places.folder });
+  await note('a folder with a slash', tab.ask('file.open', { path: `${places.folder}/` }), {
+    folder: places.folder,
+  });
   await note('a folder that is not there', tab.ask('fs.list', { path: '/no/such', all: false }));
   await note('a file as a folder', tab.ask('fs.list', { path: places.file, all: false }), {
     file: places.file,
@@ -812,6 +868,13 @@ async function refusalsOf(server: Server, large: string): Promise<Record<string,
   const add = async (text: string) => (await change({ kind: 'add', text })).stage ?? 0;
   await note('a stage without a filter', add(' '));
   await note('a stage that is gone', change({ kind: 'delete', stage: 999 }));
+  await note(
+    'a stage of a list that is gone',
+    tab.ask('stages.change', {
+      ...{ file, container: [record.record, 'status'] },
+      change: { kind: 'add', text: 'a == 1' },
+    }),
+  );
   await add('a == 1');
   const stage = await add('a == 2');
   await note('a stage that is there', change({ kind: 'edit', stage, text: 'a == 1' }));
