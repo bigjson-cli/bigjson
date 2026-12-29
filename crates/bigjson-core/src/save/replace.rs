@@ -507,6 +507,8 @@ impl Work<'_> {
                     target.not_finished(error)
                 }
             })?;
+        // The lock of its writer is gone with the temporary name.
+        ready.has_name(steps.target);
         // What came with the last growth is looked for only now: before the rename it would
         // have taken time in which more comes.
         let is_late = watch.before(SaveStep::LookBack).is_ok()
