@@ -75,7 +75,7 @@ They go over the values of its members: `any(prices, . > 100)`. A name that occu
 - **Functions**, in the order of messages, hints and completion: `exists missing len type lower upper any all count sum number text json`.
 - **`$` names**, in the same places: `$line $bytes $valid $raw $key $record $index $name`. The message for an unknown one lists all eight.
 - **Completion** offers `$record.`, `$index` and, over an object, `$name` only inside of the four functions. Behind `$record.` come the fields of the record, behind `json(…).` nothing. Over an object the fields of its members are offered as those of the items of a list are.
-- **Details in completion:** `$record` "the whole record", `$index` "position, from 0", `$name` "name of the member", `sum` "adds up a value of each element", `number` "a text as a number", `text` "a value as text", `json` "the JSON inside a text".
+- **Details in completion:** `$record` "the whole record", `$index` "position, from 0", `$name` "name of the member", `sum` "a value of each item, added", `number` "a text as a number", `text` "a value as text", `json` "the JSON inside a text".
 - **Speed.** A filter that uses none of this is as fast as before. What reads fields ahead of the test has to know that `$record.user` reads `user` of the record. Where a field index cannot answer one of the new forms, the record is read.
 
 Everything else in Conditions stays, among it the three rules that the owner has approved for both places: a missing value equals nothing, not even another missing one; a value alone means "there, and not null or false"; a calculation without a result fails every test on it.
@@ -96,7 +96,7 @@ They keep what the condition is true for. What the methods give for a value that
 
 - It begins behind the `(` and ends at the `)` that closes it. In between, the text is read as Conditions, 2, does: its texts, dates, patterns and `$` names, and no comments. There is no `,` behind it.
 - The place is known from the tokens alone: a word `filter`, `some`, `every` or `find` behind a `.` or `?.` and before a `(`.
-- `=>` tells the old form. When the text begins with a name, or with names in `( )`, and `=>` follows, the error is `Write only the condition, such as .filter(level == "error")`, with the word that was typed in place of `filter`. The span runs from the first name, or from the `(` around the names, to the end of the `=>`. It counts as an error of a token at that place, so it goes before what is wrong behind it.
+- `=>` tells the old form. When the text begins with a name, or with names in `( )`, and `=>` follows, the error is `Write only the filter, such as .filter(level == "error")`, with the word that was typed in place of `filter`. The span runs from the first name, or from the `(` around the names, to the end of the `=>`. It counts as an error of a token at that place, so it goes before what is wrong behind it.
 - Every other error has the message of Conditions, with its place counted in the whole query. Of all tokens that cannot be read, in the query and in its conditions, the leftmost is the error, as before.
 - What the reader of a condition finds "at the end" it finds at the `)` here: `$.filter(a >)` is `Expected a value after ">"` at the `)`. A quote or a pattern that is not closed takes the rest of the query with it. Without the `)` the error is `Missing ")"` at the end of the query.
 - `$.filter()` is `Expected a field or a value` at the `)`.
@@ -170,3 +170,4 @@ Package `ref` tried the rules against both references and the program. These poi
 12. **`whole`** is not set by `$record`, `$raw` and text search. (Queries, 14.3)
 13. **Completion:** `$index` has the operators of `$line`, `$name` those of `$key`; in a query `$record.` is offered wherever `.` is not the record, and `$index` everywhere in a method. (Conditions, 13; Queries, 15.3)
 14. **Cases for Node:** an engine cannot run a condition, so no case with one has `js: true`. (Queries, 17.1)
+15. **The words of two texts** follow the dictionary of the product: "filter" for what a person writes, and "item" for one value of a list. (Conditions, 13; Queries, 6.3)

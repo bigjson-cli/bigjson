@@ -682,7 +682,7 @@ Texts in `detail`:
 | `lower`, `upper` | text in lower case, text in upper case |
 | `any`, `all`, `count` | some element passes, every element passes, how many elements pass |
 | `$line`, `$bytes`, `$valid`, `$raw` | record number, size of the record, false for broken lines, the raw text |
-| `sum`, `number`, `text`, `json` **[product]** | adds up a value of each element, a text as a number, a value as text, the JSON inside a text |
+| `sum`, `number`, `text`, `json` **[product]** | a value of each item, added; a text as a number; a value as text; the JSON inside a text |
 | `$record`, `$index`, `$name` **[product]** | the whole record, position, from 0, name of the member |
 
 (The detail of `len` is "length of text, array, object", and that of `$index` "position, from 0".)
