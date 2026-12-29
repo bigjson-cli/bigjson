@@ -19,7 +19,7 @@ use bigjson_text::{Text, files, paths, saving};
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
-use support::session::{all_in, hello_that, names_in, place_in, state_in};
+use support::session::{all_in, hello_that, missing, names_in, place_in, state_in};
 use support::tab::{Tab, each};
 
 /// Another program that acts between the steps of a save, as the test wants it.
@@ -1467,4 +1467,425 @@ fn nothing_of_the_old_file_stays() {
         wait_until("the old file", || handles.free() == free);
     }
     assert_eq!(names(&server).len(), 21);
+}
+
+// ----------------------------------------------------------------- sessions
+
+/// A session with filters, stages, places and an index on a field, after a save and after a
+/// Save as: all of it is there in the new file, and nothing of the changes.
+#[test]
+fn a_session_follows_a_save() {
+    use support::indexes::{any_size, fields, indexes_that, states};
+
+    let place = Place::new();
+    let rows: String = (0..300)
+        .map(|n| format!("{{\"n\":{n},\"list\":[{n},{{\"m\":{n}}}]}}\n"))
+        .collect();
+    let path = place.write("a.jsonl", &rows);
+    let content = "{\"x\":1,\"orders\":[{\"m\":1},{\"m\":2}],\"y\":2}";
+    let document = place.write("b.json", content);
+    let server = place.start_with(&["--session", "s"], any_size(quiet(Hooks::default())));
+    let mut page = Page::of(server.tab(), &path);
+    let mut doc = Page::of(server.tab(), &document);
+    // The list in the second record, and the one in the document.
+    let list_in = |rows: &str| {
+        let second = rows.lines().next().expect("a line").len() + 1;
+        json!([second.to_string(), "list"])
+    };
+    let orders_in = |text: &str| {
+        let at = text.find("\"orders\"").expect("it is there");
+        json!([at.to_string()])
+    };
+    let (list, orders) = (list_in(&rows), orders_in(content));
+    for (container, text) in [(json!([]), "n > 7"), (list.clone(), "$bytes > 1")] {
+        let fields = json!({ "file": page.file["id"], "container": container,
+            "change": { "kind": "add", "text": text } });
+        page.tab.ask("stages.change", fields);
+    }
+    page.tab
+        .ask("index.create", fields(&page.file, &json!([]), &["n"]));
+    doc.tab
+        .ask("index.create", fields(&doc.file, &orders, &["m"]));
+    let mut placed = place_in(&path, &json!([]), 0.25);
+    placed["filter"] = "n > 9".into();
+    let places = json!([
+        placed,
+        place_in(&path, &list, 0.5),
+        place_in(&document, &orders, 0.75)
+    ]);
+    let view = json!({ "active": path, "places": places });
+    page.tab.ask("session.save", json!({ "view": view }));
+
+    // A save, and then a Save as. The first record becomes longer each time, so the lists get
+    // another path.
+    page.change("{\"n\":1000}");
+    page.save();
+    page.change("{\"n\":10000}");
+    doc.add(json!({ "kind": "rename", "container": [], "id": "1", "path": [], "to": "xx" }));
+    page.save_as("sub.jsonl", false);
+    doc.save_as("new.json", false);
+    page.add(insert("0", "\"not in the state\""));
+    let new = ["sub.jsonl", "new.json"].map(|name| shown(&server.path(name)));
+    let (list, orders) = (
+        list_in(&read(Path::new(&new[0]))),
+        orders_in(&read(Path::new(&new[1]))),
+    );
+
+    let check = |tab: &mut Tab, hello: &Value| {
+        let session = &hello["session"];
+        assert_eq!(session["missing"], json!([]));
+        assert_eq!(
+            session["changed"].as_array().map_or(0, Vec::len),
+            0,
+            "{session}"
+        );
+        assert_eq!(session["view"]["active"], new[0]);
+        let places = session["view"]["places"].as_array().expect("a list");
+        assert_eq!(places.len(), 3, "{session}");
+        for (path, container, fraction, filter) in [
+            (&new[0], &json!([]), 0.25, Some("n > 9")),
+            (&new[0], &list, 0.5, None),
+            (&new[1], &orders, 0.75, None),
+        ] {
+            let mut all = places.iter();
+            let place = all.find(|it| it["file"] == *path && it["container"] == *container);
+            let place = place.unwrap_or_else(|| panic!("no place {container}: {session}"));
+            assert_eq!(place["fraction"], fraction);
+            assert_eq!(place["filter"].as_str(), filter);
+        }
+        let files = hello["files"].as_array().expect("a list");
+        assert_eq!([&files[0]["path"], &files[1]["path"]], [&new[0], &new[1]]);
+        for (file, container, field) in [(&files[0], &json!([]), "n"), (&files[1], &orders, "m")] {
+            let ready = [(field.to_owned(), "ready".to_owned())];
+            indexes_that(tab, file, container, "the index", |all| {
+                states(all) == ready
+            });
+        }
+        for (container, text) in [(&json!([]), "n > 7"), (&list, "$bytes > 1")] {
+            let fields = json!({ "file": files[0]["id"], "container": container });
+            let stages = tab.ask("stages.get", fields)["stages"].take();
+            assert_eq!(stages.as_array().map(Vec::len), Some(1), "{container}");
+            assert_eq!(stages[0]["text"], text);
+        }
+    };
+    let mut tab = server.tab();
+    let hello = tab.ask("hello", json!({}));
+    check(&mut tab, &hello);
+    drop((tab, page, doc));
+    let place = server.stop();
+    let folder = session_folder(&place);
+    let state = state_in(&folder);
+    assert_eq!(names_in(&state), ["sub.jsonl", "new.json"]);
+    assert!(!state.to_string().contains("not in the state"));
+    // What was kept of the old files is gone.
+    let kept = names_at(&folder.join("indexes"));
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    let server = place.start_with(&["--session", "s"], any_size(quiet(Hooks::default())));
+    let (mut tab, hello) = server.greeted_tab();
+    check(&mut tab, &hello);
+    assert!(read(&server.path("a.jsonl")).starts_with("{\"n\":1000}\n"));
+    assert_eq!(read(&server.path("b.json")), content);
+}
+
+/// The session misses a file, and another one is saved to its path: that one takes its place.
+#[test]
+fn a_target_that_is_missing_in_the_session() {
+    let place = Place::new();
+    let paths = ["a.jsonl", "b.jsonl"].map(|name| place.write(name, "1\n2\n"));
+    let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+    let mut page = Page::of(server.tab(), &paths[0]);
+    page.tab.open(&paths[1]);
+    let places = [0.25, 0.75].iter().zip(&paths);
+    let places: Vec<Value> = places
+        .map(|(share, path)| place_in(path, &json!([]), *share))
+        .collect();
+    support::session::save(&mut page.tab, &paths[1], &places);
+    drop(page);
+    let place = server.stop();
+    fs::remove_file(place.path("b.jsonl")).expect("it goes");
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    let hooks = quiet(Hooks {
+        save_watch: held_at(SaveStep::Rename, &gate),
+        ..Hooks::default()
+    });
+    let server = place.start_with(&["--session", "s"], hooks);
+    let (tab, hello) = server.greeted_tab();
+    assert_eq!(missing(&hello["session"]).len(), 1);
+    let mut page = Page::at(tab, hello["files"][0].clone());
+    page.change("3");
+    let id = page.send("b.jsonl", false);
+    wait_until("the rename", || gate.waiting() == 1);
+    // Somebody puts the file back, and the user has it opened. The new file comes first, so
+    // this one is still missing.
+    fs::write(&paths[1], "theirs\n").expect("it is written");
+    let mut other = server.tab();
+    other.ask(
+        "session.mend",
+        json!({ "files": [paths[1]], "how": "open" }),
+    );
+    let hello = other.ask("hello", json!({}));
+    assert_eq!(missing(&hello["session"]).len(), 1);
+    assert_eq!(hello["files"].as_array().map(Vec::len), Some(1));
+    fs::remove_file(&paths[1]).expect("it goes");
+    page.forget();
+    gate.open();
+    page.saved(id);
+    let session = page.tab.event("session.updated")["session"].take();
+    assert_eq!(session["missing"], json!([]));
+    drop(page);
+    let place = server.stop();
+    let state = support::session::state(&place);
+    assert_eq!(names_in(&state), ["b.jsonl"]);
+    let places = &state["view"]["places"];
+    assert_eq!(places.as_array().map(Vec::len), Some(1), "{places}");
+    assert_eq!(places[0]["fraction"], 0.25);
+    assert_eq!(read(&place.path("b.jsonl")), "3\n2\n");
+}
+
+/// The own path, when the file is gone from it, and a file that was not in the session: input
+/// that still came when the session was made.
+#[test]
+fn a_session_takes_the_new_file() {
+    let place = Place::new();
+    let path = place.write("a.jsonl", "1\n2\n");
+    let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+    let mut page = Page::of(server.tab(), &path);
+    support::session::save(&mut page.tab, &path, &[place_in(&path, &json!([]), 0.5)]);
+    page.change("3");
+    fs::remove_file(&path).expect("it goes");
+    page.save_as("a.jsonl", false);
+    drop(page);
+    let place = server.stop();
+    let state = support::session::state(&place);
+    assert_eq!(names_in(&state), ["a.jsonl"]);
+    assert_eq!(state["view"]["places"][0]["fraction"], 0.5);
+    assert_eq!(read(Path::new(&path)), "3\n2\n");
+
+    // One whose path the session cannot write down is open, and not in the session. That is told.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+
+        let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+        let odd = server
+            .path("x")
+            .with_file_name(std::ffi::OsStr::from_bytes(b"\xff"));
+        fs::create_dir(&odd).expect("a folder");
+        std::os::unix::fs::symlink(&odd, server.path("link")).expect("a link");
+        let (tab, hello) = server.greeted_tab();
+        let mut page = Page::at(tab, hello["files"][0].clone());
+        page.save_as("link/b.jsonl", false);
+        assert_eq!(page.tab.event("error")["code"], "write_failed");
+        assert_eq!(page.texts(), ["3", "2"]);
+        drop(page);
+        let place = server.stop();
+        let state = support::session::state(&place);
+        assert_eq!(state["files"], json!([]));
+        assert_eq!(state["view"]["places"], json!([]));
+        assert_eq!(read(&odd.join("b.jsonl")), "3\n2\n");
+    }
+
+    let (program, _input, mut page) = piped(&[], false);
+    let fields = json!({ "name": "s", "files": "current", "force": true });
+    page.tab.ask("session.create", fields);
+    let folder = session_folder(&program.place);
+    assert_eq!(state_in(&folder)["files"], json!([]));
+    page.save_as("b.jsonl", false);
+    wait_until("the state", || names_in(&state_in(&folder)) == ["b.jsonl"]);
+}
+
+/// The name of the new file can speak for another kind than that of the old one.
+#[test]
+fn the_kind_stays() {
+    let place = Place::new();
+    let lines = place.write("a.jsonl", "{\"n\":1}\n{\"n\":2}\n");
+    let document = place.write("b.json", "[1,\n2]");
+    let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+    let mut kinds = Vec::new();
+    for (path, new) in [(&lines, "new.json"), (&document, "new.jsonl")] {
+        let mut page = Page::of(server.tab(), path);
+        page.save_as(new, false);
+        kinds.push((
+            page.file["name"].clone(),
+            page.file["kind"].clone(),
+            page.texts(),
+        ));
+        assert_eq!(page.texts().len(), 2);
+    }
+    let place = server.stop();
+    let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+    let hello = server.greeted_tab().1;
+    for (file, (name, kind, texts)) in hello["files"].as_array().expect("a list").iter().zip(kinds)
+    {
+        assert_eq!((&file["name"], &file["kind"]), (&name, &kind));
+        assert_eq!(Page::at(server.tab(), file.clone()).texts(), texts);
+    }
+}
+
+// ------------------------------------------------------------------- a kill
+
+const KILLED: &str = "BIGJSON_TEST_KILLED_SAVE_AS";
+
+/// What the child does: it saves a file, in its place or under another name, and says so when
+/// it has come to a step. In the test itself, nothing.
+#[test]
+fn as_child() {
+    let Ok(at) = std::env::var(KILLED) else {
+        return;
+    };
+    let mut parts = at.split('|');
+    let mut part = || parts.next().expect("a part").to_owned();
+    let (folder, step, target) = (part(), part(), part());
+    let step: usize = step.parse().expect("a number");
+    let place = Place::within(Path::new(&folder));
+    // The state is on the disk before the save begins, and not once more before the kill.
+    let hooks = quiet(Hooks {
+        clock: Some(bigjson::server::testing::Clock::new()),
+        save_watch: watch(move |now| {
+            if SaveStep::ALL.get(step) == Some(&now) {
+                println!("\nwaiting");
+                std::thread::sleep(support::PATIENCE);
+            }
+            Ok(())
+        }),
+        ..Hooks::default()
+    });
+    let server = place.start_with(&["--session", "s"], hooks);
+    let (tab, hello) = server.greeted_tab();
+    let mut page = Page::at(tab, hello["files"][0].clone());
+    page.add(set("0", json!(["n"]), "\"new\""));
+    if target.is_empty() {
+        page.save();
+    } else {
+        page.save_as(&target, true);
+    }
+    // Behind the last step: the answer is there, and the state is not written.
+    println!("\nwaiting");
+    std::thread::sleep(support::PATIENCE);
+}
+
+/// Runs the child in a folder until it says that it waits, and kills it there.
+fn killed_at(folder: &Path, step: usize, target: &str) {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", "as_child", "--nocapture"])
+        .env(KILLED, format!("{}|{step}|{target}", folder.display()))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("it starts");
+    let out = BufReader::new(child.stdout.take().expect("it is piped"));
+    let mut lines = out.lines();
+    let is_there = lines.any(|line| line.is_ok_and(|line| line == "waiting"));
+    child.kill().expect("it is there");
+    child.wait().expect("it ends");
+    assert!(is_there, "step {step} did not come");
+}
+
+/// A folder with a session that has `a.jsonl`, with a place in it, and with `there.jsonl`
+/// beside it.
+fn session_with_a_place(folder: &Path, old: &str) {
+    let place = Place::within(folder);
+    let path = place.write("a.jsonl", old);
+    place.write("there.jsonl", "theirs\n");
+    let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+    let mut page = Page::of(server.tab(), &path);
+    support::session::save(&mut page.tab, &path, &[place_in(&path, &json!([]), 0.5)]);
+}
+
+/// bigjson is killed when the file has its name and the session does not know it yet. After a
+/// save, the file is found as one that has changed. After a Save as, the session has the old
+/// file with all of its indexes.
+#[test]
+fn a_kill_after_the_rename() {
+    let old = numbered_lines(1_000);
+    let new = old.replacen('1', "\"new\"", 1);
+    let steps = SaveStep::ALL.len();
+    // Two steps behind the rename, and the end of the save.
+    for step in steps - 2..=steps {
+        for target in ["", "b.jsonl"] {
+            let folder = tempfile::tempdir().expect("a folder");
+            session_with_a_place(folder.path(), &old);
+            let place = Place::within(folder.path());
+            let before = facts(&place.path("a.jsonl"));
+            killed_at(folder.path(), step, target);
+            let is_as = !target.is_empty();
+            if is_as {
+                assert!(facts(&place.path("a.jsonl")) == before);
+                assert!(read(&place.path(target)) == new);
+            } else {
+                assert!(read(&place.path("a.jsonl")) == new);
+            }
+            let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+            let (tab, hello) = server.greeted_tab();
+            let path = shown(&server.path("a.jsonl"));
+            let session = &hello["session"];
+            assert_eq!(hello["files"][0]["path"], path);
+            assert_eq!(session["missing"], json!([]));
+            // At the end of a save in its place, what was kept of the old bytes is gone already.
+            // So nobody can tell any more whether the file has changed, and nothing is said.
+            let changed = (!is_as && step < steps).then(|| json!([path]));
+            assert_eq!(session.get("changed"), changed.as_ref(), "{step}");
+            assert_eq!(session["view"]["places"][0]["fraction"], 0.5);
+            let mut page = Page::at(tab, hello["files"][0].clone());
+            let first = if is_as {
+                "{\"n\":1}"
+            } else {
+                "{\"n\":\"new\"}"
+            };
+            assert_eq!(page.texts()[0], first);
+            // Nothing is damaged: it can be saved again, to both places.
+            page.change("5");
+            page.save();
+            page.change("6");
+            page.save_as("b.jsonl", true);
+            assert!(read(&server.path("a.jsonl")).starts_with("5\n{\"n\":2}\n"));
+            assert!(read(&server.path("b.jsonl")).starts_with("6\n{\"n\":2}\n"));
+        }
+    }
+}
+
+/// `SIGKILL` at each step of a Save as, to a new path and onto a file that is there: the old
+/// file is untouched, the target is as before or whole, and the next save clears up.
+#[test]
+fn a_kill_at_any_step_of_a_save_as() {
+    let old = numbered_lines(1_000);
+    let new = old.replacen('1', "\"new\"", 1);
+    for (at, step) in SaveStep::ALL.into_iter().enumerate() {
+        for target in ["b.jsonl", "there.jsonl"] {
+            let folder = tempfile::tempdir().expect("a folder");
+            session_with_a_place(folder.path(), &old);
+            let place = Place::within(folder.path());
+            let before = facts(&place.path("a.jsonl"));
+            killed_at(folder.path(), at, target);
+            assert!(facts(&place.path("a.jsonl")) == before, "{step:?}");
+            let is_new = matches!(step, SaveStep::SyncFolder | SaveStep::LookBack);
+            let there = fs::read_to_string(place.path(target)).ok();
+            let expected = match (is_new, target) {
+                (true, _) => Some(&*new),
+                (false, "there.jsonl") => Some("theirs\n"),
+                (false, _) => None,
+            };
+            assert!(there.as_deref() == expected, "{step:?} {target}");
+            let folder = place.path("x");
+            let folder = folder.parent().expect("a folder").to_owned();
+            let is_left = |names: &[String]| names.iter().any(|name| name.ends_with(".tmp"));
+            // Up to "create" there is none, and with its name it is the new file.
+            assert_eq!(is_left(&names_at(&folder)), !is_new && at >= 5, "{step:?}");
+
+            let server = place.start_with(&["--session", "s"], quiet(Hooks::default()));
+            let (tab, hello) = server.greeted_tab();
+            assert_eq!(hello["session"].get("changed"), None, "{step:?}");
+            let mut page = Page::at(tab, hello["files"][0].clone());
+            assert_eq!(page.pending(), 0);
+            page.add(set("0", json!(["n"]), "\"next\""));
+            page.save_as(target, true);
+            assert!(read(&server.path(target)) == old.replacen('1', "\"next\"", 1));
+            assert!(facts(&server.path("a.jsonl")) == before);
+            assert!(!is_left(&names_at(&folder)), "{step:?}");
+        }
+    }
 }
