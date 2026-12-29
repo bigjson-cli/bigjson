@@ -92,6 +92,11 @@ kind = "question"
 where = "before another session is opened, while several files are being saved"
 text = "{files:text} are being saved. Stop the save, discard the changes and switch?"
 
+[stop_and_switch]
+kind = "question"
+where = "before another session is opened, behind files that are being saved and have no pending changes"
+text = "Stop the save and switch?"
+
 [stop_change_and_switch]
 kind = "question"
 where = "before another session is opened, while a change takes long"

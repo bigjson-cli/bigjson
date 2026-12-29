@@ -854,6 +854,8 @@ mod tests {
         let save = pretend_save(&file);
         let loss = files.changes_at_risk();
         assert_eq!((loss.saving.len(), loss.changed.len()), (1, 0));
+        let asked = "a.jsonl is being saved. Stop the save and switch?";
+        assert_eq!(loss.question().message, asked);
         drop(save);
         files.stop();
     }

@@ -71,6 +71,9 @@ pub static PIPED_IN_NO_SESSION: Text = Text::fixed("the piped data is in no sess
 /// question: {files:text} are being saved. Stop the save, discard the changes and switch?
 pub fn stop_all_and_switch(files: &Text) -> Text { Text::made(format!("{files} are being saved. Stop the save, discard the changes and switch?")) }
 
+/// question: Stop the save and switch?
+pub static STOP_AND_SWITCH: Text = Text::fixed("Stop the save and switch?");
+
 /// question: A change is being made. Stop it and switch?
 pub static STOP_CHANGE_AND_SWITCH: Text = Text::fixed("A change is being made. Stop it and switch?");
 

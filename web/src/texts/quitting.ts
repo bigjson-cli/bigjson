@@ -67,6 +67,9 @@ export const pipedInNoSession: Text = /* @__PURE__ */ made(`the piped data is in
 /** question: {files:text} are being saved. Stop the save, discard the changes and switch? */
 export const stopAllAndSwitch = (files: Text): Text => made(`${files} are being saved. Stop the save, discard the changes and switch?`);
 
+/** question: Stop the save and switch? */
+export const stopAndSwitch: Text = /* @__PURE__ */ made(`Stop the save and switch?`);
+
 /** question: A change is being made. Stop it and switch? */
 export const stopChangeAndSwitch: Text = /* @__PURE__ */ made(`A change is being made. Stop it and switch?`);
 

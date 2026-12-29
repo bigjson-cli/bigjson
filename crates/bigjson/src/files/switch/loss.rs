@@ -17,7 +17,7 @@ use crate::protocol::{ErrorCode, FileId, SessionId};
 pub(crate) struct Loss {
     /// The files and the session that this is about. `None`: whatever is open.
     pub of: Option<OpenNow>,
-    /// The files that are being saved. Their changes are lost with the save.
+    /// The files that are being saved. Their changes, if there are any, are lost with the save.
     pub saving: Vec<Changed>,
     /// The other files with pending changes.
     pub changed: Vec<Changed>,
@@ -45,11 +45,12 @@ pub(crate) struct OpenNow {
     pub session: Option<SessionId>,
 }
 
-/// A file with pending changes, and which.
+/// A file with pending changes, and which. Or one that is being saved, which can have none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Changed {
     pub id: FileId,
     pub rev: u64,
+    pub is_changed: bool,
     pub name: String,
 }
 
@@ -148,6 +149,7 @@ impl Loss {
             of.push(Changed {
                 id: file.id(),
                 rev: now.rev,
+                is_changed: now.count > 0,
                 name: file.name().to_owned(),
             });
         }
@@ -227,18 +229,25 @@ impl Loss {
         let mut reasons = Vec::new();
         if let Some((first, others)) = self.saving.split_first() {
             let name = &first.name;
-            reasons.push(if others.is_empty() {
-                Reason::of_files(
-                    editing::stop_save_and_switch(name),
+            let files = quitting::name_and_others(name, others.len() as u64);
+            let (fact, with_changes) = if others.is_empty() {
+                (
                     quitting::is_saved(name),
+                    editing::stop_save_and_switch(name),
                 )
             } else {
-                let files = quitting::name_and_others(name, others.len() as u64);
-                Reason::of_files(
-                    quitting::stop_all_and_switch(&files),
+                (
                     quitting::are_saved(&files),
+                    quitting::stop_all_and_switch(&files),
                 )
-            });
+            };
+            // A save as can be under way without any change.
+            let alone = if self.saving.iter().any(|file| file.is_changed) {
+                with_changes
+            } else {
+                quitting::asked(&fact, &quitting::STOP_AND_SWITCH)
+            };
+            reasons.push(Reason::of_files(alone, fact));
         }
         if let Some((first, others)) = self.changed.split_first() {
             let name = &first.name;
@@ -301,6 +310,7 @@ mod tests {
         let file = |&(id, rev, name): &(u64, u64, &str)| Changed {
             id: FileId(id),
             rev,
+            is_changed: true,
             name: name.to_owned(),
         };
         all.iter().map(file).collect()
@@ -449,6 +459,43 @@ mod tests {
                 ErrorCode::Busy
             };
             assert_eq!(asked.code, code, "{question}");
+        }
+    }
+
+    /// A save as of a file without a change loses the save alone.
+    #[test]
+    fn a_save_without_changes_says_nothing_of_them() {
+        let all = [(1, 1, "a"), (2, 1, "b"), (3, 1, "c")];
+        let saving = |count: usize, changed: &[usize]| {
+            let mut saving = files(&all[..count]);
+            for (at, file) in saving.iter_mut().enumerate() {
+                file.is_changed = changed.contains(&at);
+            }
+            Loss {
+                saving,
+                ..nothing()
+            }
+        };
+        for (loss, question) in [
+            (
+                saving(1, &[]),
+                "a is being saved. Stop the save and switch?",
+            ),
+            (
+                saving(3, &[]),
+                "a and 2 other files are being saved. Stop the save and switch?",
+            ),
+            (
+                saving(1, &[0]),
+                "a is being saved. Stop the save, discard the changes and switch?",
+            ),
+            // Not the first of them.
+            (
+                saving(3, &[2]),
+                "a and 2 other files are being saved. Stop the save, discard the changes and switch?",
+            ),
+        ] {
+            assert_eq!(loss.question().message, question);
         }
     }
 

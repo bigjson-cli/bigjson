@@ -320,10 +320,11 @@ export class DemoPending {
       const { name } = save.info;
       const all = quitting.nameAndOthers(name, otherSaves.length);
       const isOne = otherSaves.length === 0;
-      reasons.push({
-        alone: isOne ? editing.stopSaveAndSwitch(name) : quitting.stopAllAndSwitch(all),
-        fact: isOne ? quitting.isSaved(name) : quitting.areSaved(all),
-      });
+      const fact = isOne ? quitting.isSaved(name) : quitting.areSaved(all);
+      const withChanges = isOne ? editing.stopSaveAndSwitch(name) : quitting.stopAllAndSwitch(all);
+      // A save as can be under way without any change.
+      const isChanged = saves.some((file) => this.count(file) > 0);
+      reasons.push({ alone: isChanged ? withChanges : quitting.asked(fact, quitting.stopAndSwitch), fact });
       isNew = !saves.every(({ info }) => known?.saves.has(info.id));
     }
     const [first, ...others] = unsaved;

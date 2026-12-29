@@ -552,6 +552,7 @@ pub(super) mod tests {
         let file = |(id, name): (u64, &&str)| Changed {
             id: FileId(id),
             rev: 1,
+            is_changed: true,
             name: (*name).to_owned(),
         };
         (1..).zip(names).map(file).collect()
@@ -796,7 +797,12 @@ pub(super) mod tests {
             is_changing,
             ..changed(names)
         };
+        let mut unchanged = loss(&["a", "b"], &[], false);
+        for file in &mut unchanged.saving {
+            file.is_changed = false;
+        }
         for (loss, expected) in [
+            (unchanged, format!("a and b are being saved. {stop}")),
             (
                 loss(&["a"], &[], false),
                 format!("a is being saved. {stop}"),
