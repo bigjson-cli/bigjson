@@ -47,11 +47,13 @@ const MB = 1_000_000;
 /** Those of the UI reference, section 18. */
 export const DEMO_SESSIONS: readonly DemoSession[] = [
   {
-    name: 'api errors',
+    name: 'api errors', // not a text: a name that the user gave
     files: ['/var/log/shop/events-2026-12.jsonl', '/data/exports/users.jsonl'],
     age: 5 * MINUTE,
   },
+  // not a text: a name that the user gave
   { name: 'march import', files: ['/data/exports/orders.json'], age: 2 * DAY, leftover: 96 * MB },
+  // not a text: a name that the user gave
   { name: 'old audit', files: ['/data/audit.json'], state: 'elsewhere', age: 21 * DAY, copies: 4 * MB },
 ];
 

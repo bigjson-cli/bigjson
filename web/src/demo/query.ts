@@ -49,6 +49,7 @@ import * as filters from '../texts/filters.ts';
 import { CONDITION_DEPTH, CONDITION_PATTERN_MAX_BYTES } from './limits.ts';
 import { utf8Length } from './text.ts';
 
+// not a text: the words of the language
 const KINDS = (
   'string number integer boolean null array object ' +
   'email uuid date-time date ipv4 url json int numeric empty unique'
@@ -862,6 +863,7 @@ function operands(needle: string, scope: string, profile: Known, space: string):
     ),
     ...functions.map(
       ([name, { args, detail }]): Offer => ({
+        // not a text: a function as it is written
         ...{ label: `${name}(${args.join(', ')})`, insert: `${name}(`, kind: 'function', detail },
       }),
     ),

@@ -338,7 +338,7 @@ export function joinedText(within: readonly StageFilter[]): string {
     if (isRest(link)) return restOf(text);
     return within.length === 1 ? text : `(${text})`;
   });
-  return texts.join(' and ');
+  return texts.join(' and '); // not a text: a filter
 }
 
 /**
@@ -355,7 +355,7 @@ function restOf(text: string): string {
   const words = (records: string, isAnswered: (uses: Uses) => boolean): string => {
     const open = parts.filter((_, at) => !isAnswered(uses[at] as Uses));
     if (open.length === 0) return '';
-    if (open.length === parts.length) return ` or ${records}`;
+    if (open.length === parts.length) return ` or ${records}`; // not a text: a filter
     let known = '';
     let at = 0;
     for (const { start, end, isNegated } of open) {
@@ -363,6 +363,7 @@ function restOf(text: string): string {
       known += `${text.slice(at, start)}$bytes ${isNegated ? '>=' : '<'} 0`;
       at = end;
     }
+    // not a text: a filter
     return ` or ${records} and not (${known}${text.slice(at)})`;
   };
   const broken = words('$valid == false', ({ path }) => !path);
@@ -370,7 +371,7 @@ function restOf(text: string): string {
     `$bytes > ${TESTED_BYTES}`,
     ({ path, content, place }) => place && !path && !content,
   );
-  return `(not (${text})${broken}${tooLarge})`;
+  return `(not (${text})${broken}${tooLarge})`; // not a text: a filter
 }
 
 /** A test: the smallest part between `and`, `or`, `not` and the parentheses around them. */
