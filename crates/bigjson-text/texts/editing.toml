@@ -45,7 +45,7 @@ text = "There are too many bulk changes. Save, or discard some."
 [no_room]
 kind = "error"
 code = "change_refused"
-text = "There is no room for more pending changes. Save, or discard some."
+text = "There is no room for more pending changes. Save, or undo some."
 
 [too_many_places]
 kind = "error"
@@ -94,8 +94,8 @@ text = "Pending changes are lost"
 
 [draft_lost]
 kind = "notification"
-where = "after a save or a reload, when the record that was being edited is gone"
-text = "The record that you were editing is gone. Your text for it is lost."
+where = "after a save or a reload, when nobody knows where the edited record is now"
+text = "The file was saved or read again, and your text for a record is lost"
 
 [records_not_open]
 kind = "error"
