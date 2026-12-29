@@ -278,12 +278,13 @@ pub(crate) struct Again {
 #[derive(Clone, Debug, PartialEq)]
 enum Told {
     Nothing,
-    /// This one, which may be done, of this state of the file.
+    /// This one, which may be done, of this state of the file. With `cancelled` when the pass
+    /// had failed before the first one: then the reason is still to be told.
     Count(ViewCount, u64),
     /// This one with `cancelled`: the user has stopped it. Another one follows only when a
     /// step has changed what was counted till then.
     Stopped(ViewCount, u64),
-    /// That the pass has ended early. No count follows.
+    /// That the pass has ended early, and why. No count follows.
     Failed,
 }
 
@@ -561,17 +562,12 @@ pub(super) fn tell_first_count(tab: &Tab, view: &View) {
         return;
     };
     // The task tells the reason.
-    let has_failed = failure.is_some();
-    if has_failed {
+    if failure.is_some() {
         end(&mut count);
     }
     // It is that of a state that is gone. The one of the new state follows.
     count.done &= !is_late;
-    let told = if has_failed && count.cancelled {
-        Told::Failed
-    } else {
-        Told::Count(count.clone(), rev)
-    };
+    let told = Told::Count(count.clone(), rev);
     tell(tab, &mut lock(&filter.told), count, told);
 }
 
@@ -819,7 +815,8 @@ fn tell_failure(files: &Files, tab: &Tab, view: &View, filter: &Filter, seen: Se
         // It stays, unless the pass went on after that because the file has grown, or a step
         // was made.
         Told::Count(old, at) => {
-            old.done && (old.checked, old.share, *at) == (count.checked, count.share, rev)
+            old.cancelled
+                || old.done && (old.checked, old.share, *at) == (count.checked, count.share, rev)
         }
         Told::Nothing => false,
     };
@@ -918,7 +915,7 @@ mod tests {
     use crate::session::requests::show;
     use crate::session::tab::{Call, Stops};
     use futures_util::FutureExt;
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
     /// A filter without stages.
     fn chain_of(text: &str) -> Chain {
@@ -963,15 +960,23 @@ mod tests {
         }
 
         fn of(content: &str, pass_gate: Option<PassGate>) -> Self {
+            let hooks = Hooks {
+                pass_gate,
+                ..Hooks::default()
+            };
+            Self::made(content, hooks)
+        }
+
+        fn made(content: &str, hooks: Hooks) -> Self {
             let folder = tempfile::tempdir().expect("a temporary folder");
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, content).expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
             let access = Access::new(&[], &folders).expect("no roots");
+            let gate = hooks.pass_gate.clone();
             let hooks = Hooks {
                 no_watcher: true,
-                pass_gate: pass_gate.clone(),
-                ..Hooks::default()
+                ..hooks
             };
             let work = Work::new();
             let files = Files::new(folders, access, false, work.clone(), hooks);
@@ -983,7 +988,7 @@ mod tests {
                 work,
                 file,
                 requests: std::cell::Cell::new(0),
-                gate: pass_gate,
+                gate,
                 _folder: folder,
             }
         }
@@ -1076,6 +1081,45 @@ mod tests {
             // Nobody has looked at the count yet but the one who opened the view.
             let first = place.message().expect("a count");
             assert_eq!(first["ev"], "view.count");
+        });
+    }
+
+    /// The first count says that it has ended early. The reason follows, and no second such count.
+    #[test]
+    fn a_fault_before_the_first_count_is_told() {
+        in_runtime(async {
+            let hooks = Hooks {
+                pass_fault: true,
+                ..Hooks::default()
+            };
+            let place = Place::made("1\n2\n", hooks);
+            let call = place.call();
+            let view = place.view(&call, ". > 1").await;
+            let filter = view.filter.as_ref().expect("a filter");
+            let until = Instant::now() + PATIENCE;
+            while filter.count(view.id).expect("it is open").failure.is_none() {
+                assert!(Instant::now() < until, "it does not fail");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            place.drain();
+            let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
+            assert_eq!(place.message().expect("an answer")["re"], 1);
+            let count = place.message().expect("a count");
+            assert_eq!(
+                (&count["ev"], &count["cancelled"]),
+                (&json!("view.count"), &json!(true))
+            );
+            // Now that it was read, another one would not take its place.
+            let mut pace = Pace::new();
+            for _ in 0..2 {
+                follow_and_look(&place.files, &place.tab, &view, &mut pace, &mut None);
+            }
+            let error = place.message().expect("the reason");
+            assert_eq!(
+                (&error["ev"], &error["code"]),
+                (&json!("error"), &json!("internal"))
+            );
+            assert_eq!(place.message(), None);
         });
     }
 
