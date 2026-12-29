@@ -1235,9 +1235,14 @@ fn number_in(row: &Value) -> u64 {
 #[test]
 fn places_after_a_save_are_those_of_a_model() {
     let server = server(Hooks::default());
+    // `BIGJSON_TEST_SEEDS=100..200` tries others.
     let seeds = std::env::var("BIGJSON_TEST_SEEDS").ok();
-    let seeds: u64 = seeds.map_or(6, |seeds| seeds.parse().expect("a number"));
-    for seed in 0..seeds {
+    let seeds = seeds.map(|seeds| {
+        let (from, to) = seeds.split_once("..").expect("two numbers");
+        let number = |text: &str| text.parse::<u64>().expect("a number");
+        number(from)..number(to)
+    });
+    for seed in seeds.unwrap_or(0..6) {
         for shape in SHAPES {
             let name = format!("{seed}-{shape:?}/{}", shape.name());
             random_places(&server, &name, shape, seed);
@@ -1563,83 +1568,91 @@ fn insert_member_value(member: &Value) -> Value {
     set(member[0].as_str().expect("an id"), json!([]), "\"new\"")
 }
 
+/// Gives the new file the time of the old one before anybody looks at it.
+fn with_time_of(path: &Arc<Mutex<Option<std::path::PathBuf>>>) -> Option<Arc<dyn SaveWatch>> {
+    let path = Arc::clone(path);
+    watch(move |step| {
+        if step == SaveStep::Reopen {
+            let path = path.lock().expect("no panic").clone();
+            let path = path.expect("it is known");
+            let time = fs::metadata(&path)?.modified()?;
+            let entries = fs::read_dir(path.parent().expect("a folder"))?.flatten();
+            let mut names = entries.map(|entry| entry.path());
+            let new = names.find(|path| path.extension().is_some_and(|end| end == "tmp"));
+            let new = new.expect("it is there");
+            fs::OpenOptions::new()
+                .write(true)
+                .open(new)?
+                .set_modified(time)?;
+        }
+        Ok(())
+    })
+}
+
 /// Two states of a file that have the same size, time and ends, and one that looks as if the
-/// file had only grown.
+/// file had only grown. What is kept in the session is about the old one.
 #[test]
 fn an_index_of_the_old_file_is_not_believed() {
-    let level = |level: &str| {
-        format!(
-            "{{\"level\":\"{level}\",\"pad\":\"{}\"}}\n",
-            "-".repeat(1_000)
-        )
-    };
-    let line = level("aaaa").len();
-    for grows in [false, true] {
-        let time: Arc<Mutex<Option<SystemTime>>> = Arc::default();
-        let (known, folder) = (Arc::clone(&time), Arc::new(Mutex::new(None)));
-        let of_file = Arc::clone(&folder);
+    const RECORDS: usize = 20_000;
+    let record = |n: usize| format!("{{\"n\":{},\"pad\":\"{}\"}}", 10_000 + n, "-".repeat(100));
+    let width = record(0).len() + 1;
+    for (name, grows) in [("a.json", false), ("a.jsonl", false), ("a.jsonl", true)] {
+        let is_lines = name.ends_with('l');
+        let path = Arc::default();
         let hooks = support::indexes::any_size(quiet(Hooks {
-            // The new file gets the time of the old one before anybody looks at it.
-            save_watch: watch(move |step| {
-                if step == SaveStep::Reopen {
-                    let folder: Option<std::path::PathBuf> =
-                        of_file.lock().expect("no panic").clone();
-                    let entries = fs::read_dir(folder.expect("it is known"))?.flatten();
-                    let mut names = entries.map(|entry| entry.path());
-                    let new = names.find(|path| path.extension().is_some_and(|end| end == "tmp"));
-                    let new = fs::OpenOptions::new()
-                        .write(true)
-                        .open(new.expect("it is there"))?;
-                    new.set_modified(known.lock().expect("no panic").expect("it is known"))?;
-                }
-                Ok(())
-            }),
+            save_watch: with_time_of(&path),
             ..Hooks::default()
         }));
+        let all: Vec<String> = (0..RECORDS).map(record).collect();
+        let content = if is_lines {
+            format!("{}\n", all.join("\n"))
+        } else {
+            format!("[{}]", all.join(","))
+        };
         let place = Place::new();
-        let path = place.write("a.jsonl", level("aaaa").repeat(400));
+        let shown = place.write(name, &content);
         let server = place.start_with(&["--session", "s"], hooks.clone());
-        *folder.lock().expect("no panic") = server.path("a.jsonl").parent().map(Path::to_path_buf);
-        let facts = fs::metadata(server.path("a.jsonl")).expect("a file");
-        *time.lock().expect("no panic") = facts.modified().ok();
-        let mut page = Page::open(&server, &path);
-        support::indexes::index(&mut page.tab, &page.file, &["level"]);
-        let asked = "level == \"bbbb\"";
-        let view = page.tab.filter(&page.file, asked);
-        assert_eq!(page.tab.counted(&view)["matched"], 0);
-        for at in 150..250 {
-            page.add(set(&(at * line).to_string(), json!(["level"]), "\"bbbb\""));
-        }
+        *path.lock().expect("no panic") = Some(server.path(name));
+        let mut page = Page::open(&server, &shown);
+        support::indexes::index(&mut page.tab, &page.file, &["n"]);
+        // One record of the middle gets longer and one shorter, so all between them move.
+        let id = |at: usize| (at * width + usize::from(!is_lines)).to_string();
+        page.add(set(
+            &id(8_000),
+            json!(["pad"]),
+            &format!("\"{}\"", "+".repeat(150)),
+        ));
+        page.add(set(
+            &id(12_000),
+            json!(["pad"]),
+            &format!("\"{}\"", "+".repeat(50)),
+        ));
         if grows {
-            page.add(insert(
-                Some(&(399 * line).to_string()),
-                "{\"level\":\"bbbb\"}",
-            ));
+            page.add(insert(Some(&id(RECORDS - 1)), "{\"n\":77777}"));
         }
-        let matched = 100 + u64::from(grows);
-        let mut answer = page.save();
-        assert_eq!(answer["file"]["size"] == 400 * line, !grows);
-        for is_ready in [false, true] {
-            if is_ready {
-                support::indexes::ready(&mut page.tab, &page.file, &json!([]));
+        let answer = page.save();
+        assert_eq!(answer["file"]["size"] == content.len(), !grows);
+        if is_lines {
+            let count = RECORDS + usize::from(grows);
+            assert_eq!(answer["file"]["records"], json!(count), "{grows}");
+        }
+        let look = |tab: &mut Tab, file: &Value| {
+            let view = tab.view(file);
+            for at in [9_000, 11_999, 15_000] {
+                let window = tab.window(&view, json!({ "number": at + 1 }), 1, 1);
+                assert_eq!(window["records"][0]["text"], record(at), "{name}, {grows}");
             }
-            let view = page.tab.filter(&page.file, asked);
-            assert_eq!(
-                page.tab.counted(&view)["matched"],
-                matched,
-                "{grows}, {is_ready}"
-            );
-        }
-        // Nor does the next bigjson believe one.
+            let view = tab.filter(file, "n == 19000 || n == 77777");
+            assert_eq!(tab.counted(&view)["matched"], 1 + u64::from(grows));
+        };
+        look(&mut page.tab, &page.file);
+        support::indexes::ready(&mut page.tab, &page.file, &json!([]));
+        look(&mut page.tab, &page.file);
+        // Nor does the next bigjson believe it.
         drop(page);
         let server = server.stop().start_with(&["--session", "s"], hooks);
-        let mut tab = server.tab();
-        let file = answer["file"].take();
-        let hello = tab.ask("hello", json!({}));
-        assert_eq!(hello["files"][0]["path"], file["path"]);
-        support::indexes::ready(&mut tab, &hello["files"][0], &json!([]));
-        let view = tab.filter(&hello["files"][0], asked);
-        assert_eq!(tab.counted(&view)["matched"], matched, "{grows}");
+        let mut page = Page::open(&server, &shown);
+        look(&mut page.tab, &page.file);
     }
 }
 
