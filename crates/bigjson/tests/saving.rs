@@ -109,9 +109,11 @@ impl Page {
         }
     }
 
-    /// Waits for what the server is just telling, and forgets it.
+    /// Waits for what the server is just telling, and forgets it. An answer and the events that
+    /// belong to it come in one go, and this question cannot come between.
     fn forget(&mut self) {
-        self.tab.ask("hello", json!({}));
+        let no_view = json!({ "view": 1_000_000 });
+        assert_eq!(self.tab.refused("view.close", no_view), "not_open");
         self.tab.waiting.clear();
     }
 
@@ -1890,4 +1892,275 @@ fn a_million_records_are_saved() {
     assert_eq!(count, LINES);
     let view = page.tab.filter(&page.file, "user.plan == \"professional\"");
     assert_eq!(page.tab.counted(&view)["matched"], LINES);
+}
+
+// -------------------------------------------------------------------- the disk
+
+fn append(path: &Path, text: &str) {
+    let file = fs::OpenOptions::new().append(true).open(path);
+    let written = file.and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()));
+    written.expect("it is written");
+}
+
+/// Writes other bytes of the same length and puts the time back.
+fn change_quietly(path: &Path, at: u64, text: &str) {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .expect("a file");
+    let time = file.metadata().and_then(|facts| facts.modified());
+    file.seek(SeekFrom::Start(at)).expect("it goes there");
+    file.write_all(text.as_bytes()).expect("it is written");
+    file.set_modified(time.expect("a time")).expect("a time");
+}
+
+impl Page {
+    /// A save that is refused, and what the tab heard of the file before that.
+    fn refused_save(&mut self, fields: Value) -> (Value, Option<Value>) {
+        self.forget();
+        let id = self.tab.send("save", fields);
+        let error = self.error(id);
+        let is_news = |message: &&Value| message["ev"] == "file.changed";
+        (error, self.tab.waiting.iter().find(is_news).cloned())
+    }
+
+    fn forced(&self) -> Value {
+        json!({ "file": self.file["id"], "force": true })
+    }
+}
+
+#[test]
+fn a_changed_file_is_not_saved() {
+    type Act = fn(&Path);
+    let acts: [(Act, &str, bool); 3] = [
+        (
+            |path| fs::write(path, "9\n8\n7\n6\n").expect("it is written"),
+            "changed",
+            false,
+        ),
+        (
+            |path| {
+                let other = path.with_file_name("b.jsonl");
+                fs::write(&other, "other\n").expect("it is written");
+                fs::rename(&other, path).expect("it takes the name");
+            },
+            "changed",
+            true,
+        ),
+        (|path| fs::remove_file(path).expect("it goes"), "gone", true),
+    ];
+    for (act, what, can_save_as) in acts {
+        let server = server(Hooks::default());
+        let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+        let mut other = page.beside(&server);
+        page.add(set("0", json!([]), "3"));
+        let path = server.path("a.jsonl");
+        act(&path);
+        let theirs = fs::read(&path).ok();
+        for fields in [page.of_file(), page.forced()] {
+            let (error, told) = page.refused_save(fields.clone());
+            assert_eq!(
+                (code(&error), &error["message"]),
+                ("changed", &json!(files::CHANGED.as_str()))
+            );
+            assert_eq!(fs::read(&path).ok(), theirs);
+            // The page reads in it whether Save as is offered, so it comes first. Once.
+            if fields.get("force").is_none() {
+                let expected = json!({ "ev": "file.changed", "file": page.file["id"],
+                    "what": what, "canSaveAs": can_save_as });
+                assert_eq!(told, Some(expected.clone()));
+                assert_eq!(other.tab.event("file.changed"), expected);
+            } else {
+                assert_eq!(told, None);
+            }
+        }
+        assert_eq!(page.list()["changes"].as_array().map(Vec::len), Some(1));
+        let left = usize::from(theirs.is_some());
+        assert_eq!(names(&server).len(), left);
+    }
+}
+
+/// Neither the watcher nor the look before the save can see it.
+#[test]
+fn a_change_that_nobody_noticed() {
+    let line = "{\"n\":1000}\n";
+    let content = line.repeat(40_000);
+    let middle = 20_000 * line.len() as u64;
+    // Before the save, at the place of a change; and while it writes, somewhere else.
+    for during in [false, true] {
+        let path: Arc<Mutex<Option<std::path::PathBuf>>> = Arc::default();
+        let of_file = Arc::clone(&path);
+        let server = server(Hooks {
+            save_watch: watch(move |step| {
+                if step == SaveStep::Sync
+                    && let Some(path) = of_file.lock().expect("no panic").take()
+                {
+                    change_quietly(&path, middle - line.len() as u64 + 5, "7777");
+                }
+                Ok(())
+            }),
+            ..Hooks::default()
+        });
+        let mut page = Page::new(&server, "a.jsonl", &content);
+        page.add(set(&middle.to_string(), json!(["n"]), "5"));
+        let file = server.path("a.jsonl");
+        if during {
+            *path.lock().expect("no panic") = Some(file.clone());
+        } else {
+            change_quietly(&file, middle + 5, "7777");
+        }
+        let (error, told) = page.refused_save(page.of_file());
+        assert_eq!(code(&error), "changed", "{during}");
+        let told = told.expect("the tabs are told");
+        assert_eq!(
+            (&told["what"], &told["canSaveAs"]),
+            (&json!("changed"), &json!(false))
+        );
+        // A look at the size and the time says that nothing has happened.
+        let view = page.view(json!([]));
+        page.tab.ask(
+            "view.hint",
+            json!({ "view": view["id"], "anchor": null, "focus": true }),
+        );
+        let (error, told) = page.refused_save(page.of_file());
+        assert_eq!((code(&error), told), ("changed", None));
+        assert_eq!(read(&file).matches("7777").count(), 1, "their bytes stay");
+        assert_eq!(names(&server), ["a.jsonl"]);
+        // What is on the screen is not what the change was made for.
+        let change = json!({ "file": page.file["id"], "change": set("0", json!(["n"]), "6") });
+        assert_eq!(code(&page.failure("change.add", change)), "changed");
+        page.tab
+            .ask("file.reload", json!({ "file": page.file["id"], "drop": 1 }));
+        assert_eq!(page.list()["changes"], json!([]));
+    }
+}
+
+#[test]
+fn a_file_that_grows_is_asked_about() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    gate.open();
+    let server = server(Hooks {
+        save_watch: held_at(SaveStep::Write(0), &gate),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    let mut other = page.beside(&server);
+    let path = server.path("a.jsonl");
+    page.add(set("0", json!([]), "100"));
+    let still_growing = saving::still_growing("a.jsonl");
+    let asks = |page: &mut Page| {
+        let (error, told) = page.refused_save(page.of_file());
+        assert_eq!(
+            (code(&error), &error["message"]),
+            ("busy", &json!(still_growing.as_str()))
+        );
+        told
+    };
+    // While it writes, and nobody has said yes.
+    gate.close();
+    let id = page.send_save();
+    wait_until("the save", || gate.waiting() == 1);
+    append(&path, "3\n");
+    gate.open();
+    let error = page.error(id);
+    assert_eq!(
+        (code(&error), &error["message"]),
+        ("busy", &json!(still_growing.as_str()))
+    );
+    assert_eq!(other.end_of_save()["failed"], true);
+    assert_eq!(read(&path), "1\n2\n3\n");
+    // Before the save. It is asked about as long as the file is not read again.
+    append(&path, "4\n");
+    asks(&mut page);
+    asks(&mut page);
+    assert_eq!(read(&path), "1\n2\n3\n4\n");
+    // With a yes, all lines are there.
+    gate.close();
+    let id = page.tab.send("save", page.forced());
+    wait_until("the save", || gate.waiting() == 1);
+    append(&path, "5\n");
+    gate.open();
+    let answer = page.tab.answer(id);
+    assert_eq!(answer.get("ev"), None, "{answer}");
+    assert_eq!(read(&path), "100\n2\n3\n4\n5\n");
+    assert_eq!(answer["file"]["records"], 5);
+    assert_eq!(page.texts(), ["100", "2", "3", "4", "5"]);
+    // The new file has not grown.
+    page.view(json!([]));
+    page.add(set("0", json!([]), "1"));
+    page.save();
+    assert_eq!(read(&path), "1\n2\n3\n4\n5\n");
+}
+
+/// A document, and a file whose last line goes on.
+#[test]
+fn growth_that_does_not_fit_the_changes() {
+    for (name, content, id, more) in [
+        ("a.json", "[1,2]", "1", " "),
+        ("a.jsonl", "1\n2", "2", "3\n"),
+    ] {
+        let server = server(Hooks::default());
+        let mut page = Page::new(&server, name, content);
+        page.add(set(id, json!([]), "7"));
+        let path = server.path(name);
+        append(&path, more);
+        for fields in [page.of_file(), page.forced()] {
+            let (error, _) = page.refused_save(fields);
+            assert_eq!(code(&error), "changed", "{name}");
+        }
+        assert_eq!(read(&path), format!("{content}{more}"));
+    }
+}
+
+#[test]
+fn changes_on_a_changed_file() {
+    let server = server(Hooks::default());
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    page.add(set("0", json!([]), "3"));
+    fs::write(server.path("a.jsonl"), "10\n20\n").expect("it is written");
+    let (error, _) = page.refused_save(page.of_file());
+    assert_eq!(code(&error), "changed");
+    let list = page.list();
+    assert_eq!(list["changes"][0]["after"], "3");
+    assert_eq!(code(&page.failure("file.reload", page.of_file())), "busy");
+    assert_eq!(page.list(), list);
+    let drop = json!({ "file": page.file["id"], "drop": list["rev"] });
+    assert_eq!(page.tab.ask("file.reload", drop)["file"]["pending"], 0);
+    assert_eq!(page.list()["changes"], json!([]));
+    assert_eq!(page.texts(), ["10", "20"]);
+    page.view(json!([]));
+    page.add(set("3", json!([]), "2"));
+    page.save();
+    assert_eq!(read(&server.path("a.jsonl")), "10\n2\n");
+}
+
+#[test]
+fn a_change_while_a_step_is_prepared() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    gate.open();
+    let held = gate.clone();
+    let server = server(Hooks {
+        prepare: Some(Arc::new(move |cancel| held.wait(cancel))),
+        ..Hooks::default()
+    });
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
+    let mut other = page.beside(&server);
+    page.add(set("0", json!([]), "3"));
+    gate.close();
+    let fields = json!({ "file": page.file["id"], "change": set("2", json!([]), "4") });
+    let step = other.tab.send("change.add", fields);
+    wait_until("the step", || gate.waiting() == 1);
+    let id = page.send_save();
+    // The save has not begun: nobody hears of it.
+    page.tab.settle();
+    assert!(!page.tab.waiting.iter().any(|message| message["re"] == id));
+    fs::write(server.path("a.jsonl"), "theirs\n").expect("it is written");
+    gate.open();
+    assert_eq!(code(&page.error(id)), "changed");
+    other.tab.answer(step);
+    assert_eq!(read(&server.path("a.jsonl")), "theirs\n");
 }

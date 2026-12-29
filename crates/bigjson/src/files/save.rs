@@ -374,6 +374,7 @@ impl Files {
         let handles = self.hooks().handles.as_ref();
         let handle = handles.map(|handles| handles.take().ok_or_else(no_handles));
         let handle = handle.transpose()?;
+        let grown = file.grown.load(Ordering::Acquire);
         let source = Arc::clone(&lock(&file.disk).source);
         let overlay = Arc::clone(&now.overlay);
         let size = overlay.size_after(source.identity().size);
@@ -465,14 +466,20 @@ impl Files {
             (Ok(_), None) => Err(internal()),
             (Err(failure), held) => {
                 drop(held);
-                Err(self.why_not_saved(file, force, failure))
+                Err(self.why_not_saved(file, force, grown, failure))
             }
         }
     }
 
     /// What the writer has found is looked at again, and told to the tabs before the reason:
-    /// the file can have grown, or it is another one.
-    fn why_not_saved(&self, file: &Arc<File>, force: bool, failure: Failure) -> Failure {
+    /// the file can have grown, or it is another one. `grown`: how often it had grown before.
+    fn why_not_saved(
+        &self,
+        file: &Arc<File>,
+        force: bool,
+        grown: u64,
+        failure: Failure,
+    ) -> Failure {
         match failure.code {
             ErrorCode::Changed => {
                 self.look_now(file);
@@ -480,8 +487,11 @@ impl Files {
                     return failure;
                 }
                 // Something in it is not as it was when the changes were made, and neither its
-                // size nor its time tells it.
-                self.has_changed(file);
+                // size nor its time tells it. With growth it can also be that the writer took
+                // the time of new lines for that of another change: the next save tries again.
+                if file.grown.load(Ordering::Acquire) == grown {
+                    self.has_changed(file);
+                }
             }
             ErrorCode::Cancelled | ErrorCode::NotOpen | ErrorCode::CannotReplace => {}
             // Another file can have the name now.

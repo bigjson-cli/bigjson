@@ -37,6 +37,9 @@ pub(super) struct Disk {
     /// The state that the pages were told last, with `canSaveAs`. `None` as long
     /// as the file is the one that was opened.
     told: Option<(FileChange, bool)>,
+    /// A save has found other bytes in it, although its size and its time are the same. So no
+    /// look can find out that it is the same file again.
+    is_proven_changed: bool,
     /// Bytes were added that are not indexed yet.
     pub growth: Option<Growth>,
     look: Look,
@@ -65,6 +68,7 @@ impl Disk {
         Self {
             source,
             told: None,
+            is_proven_changed: false,
             growth: None,
             look: Look::Idle,
             is_marked: false,
@@ -336,11 +340,12 @@ impl Files {
         self.look(file);
     }
 
-    /// The file is another one than the one that was opened, although neither its size nor its
-    /// time says so. Blocks.
+    /// A save has found that the file was changed in its place, although neither its size nor
+    /// its time says so. Blocks.
     pub(super) fn has_changed(&self, file: &Arc<File>) {
         let _alone = self.alone_at(file);
         if !file.is_closed() {
+            lock(&file.disk).is_proven_changed = true;
             self.tell_disk(file, FileChange::Changed);
         }
     }
@@ -376,7 +381,13 @@ impl Files {
             }
             return match state {
                 Ok(DiskState::Same) => {
-                    lock(&file.disk).told = None;
+                    {
+                        let mut disk = lock(&file.disk);
+                        if disk.is_proven_changed {
+                            return;
+                        }
+                        disk.told = None;
+                    }
                     file.go_on_with_indexes();
                 }
                 Ok(DiskState::Grown(now)) => {
@@ -411,7 +422,8 @@ impl Files {
     /// `file.changed` with `changed` or `gone`, once for each new state.
     fn tell_disk(&self, file: &File, what: FileChange) {
         let source = Arc::clone(&lock(&file.disk).source);
-        let can_save_as = source.is_intact().unwrap_or(false);
+        let is_proven = lock(&file.disk).is_proven_changed;
+        let can_save_as = !is_proven && source.is_intact().unwrap_or(false);
         {
             let _hub = self.hub();
             let now = Some((what, can_save_as));
