@@ -1039,7 +1039,7 @@ describe('keys', () => {
     shown.session.toggleFold(shown.line(0));
     await until(() => shown.rows().length === 5);
     expect([1, 2, 3].map((index) => shown.line(index).kind)).toEqual(['stub', 'stub', 'stub']);
-    expect(shown.texts()[1]).toBe('"a": […],300 items · 300 KB');
+    expect(shown.texts()[1]).toBe(`"a": […],${recordTexts.itemCount(300)} · 300 KB`);
 
     const zoomIn = vi.spyOn(shown.session, 'zoomIn').mockImplementation(() => {});
     await select(shown, 3);
@@ -1057,7 +1057,7 @@ describe('keys', () => {
     expect(shown.line(1).kind).toBe('open');
     expect(shown.place().current).toMatchObject({ kind: 'open', path: ['a'] });
     await press(shown, 'ArrowLeft');
-    expect(shown.texts()[1]).toBe('"a": […],300 items');
+    expect(shown.texts()[1]).toBe(`"a": […],${recordTexts.itemCount(300)}`);
     await press(shown, 'ArrowRight');
     expect(shown.texts()[2]).toMatch(/^"xxx/);
   });
@@ -1650,7 +1650,7 @@ describe('clicks', () => {
     await until(() => shown.rows().length === 3);
     shown.click(act(shown, 1, 'open'));
     await until(() => Boolean(act(shown, 1, 'copy')));
-    expect(shown.texts()[1]).toMatch(/^"a": "x{4095}…1\.1 MBCopy value$/);
+    expect(shown.texts()[1]).toMatch(new RegExp(`^"a": "x{4095}…1\\.1 MB${recordTexts.copyValue}$`));
     shown.click(act(shown, 1, 'copy'));
     expect(copyValue.mock.calls).toEqual([[shown.line(0).id, ['a'], 'value']]);
   });

@@ -637,7 +637,7 @@ describe('the keys of the current line', () => {
     await settle();
     key('ArrowRight');
     await settle();
-    expect(texts()).toContain('"b": {…}1 key');
+    expect(texts()).toContain(`"b": {…}${records.keyCount(1)}`);
     await goDown(shown, '"n": 3');
     const line = session.place?.current;
     if (!line) throw new Error('no current line');
@@ -707,7 +707,7 @@ describe('the keys of the current line', () => {
     await until(() => texts().length > 6, 'the lines');
     await settle();
     const line = await goDown(shown, '"s"');
-    expect(texts()[1]).toMatch(/Show more$/);
+    expect(texts()[1]).toMatch(new RegExp(`${records.showMore}$`));
     key('ArrowRight');
     await until(() => texts()[1] === `"s": "${'x'.repeat(500)}",`, 'the rest');
     expect(session.place?.current).toEqual(line);
@@ -738,7 +738,7 @@ describe('the keys of the current line', () => {
     await until(() => shown.texts().length > 2, 'the outline');
     await goDown(shown, '"big"');
     shown.key('ArrowRight');
-    await until(() => shown.texts()[1]?.endsWith('Copy value') === true, 'the start of the text');
+    await until(() => shown.texts()[1]?.endsWith(records.copyValue) === true, 'the start of the text');
     await settle();
     const copyValue = vi.spyOn(shown.session, 'copyValue').mockResolvedValue();
     const before = [shown.texts(), shown.backend.count('record.get')];
