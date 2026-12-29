@@ -6,7 +6,6 @@ import { combine } from './conditions.ts';
 import type { Editors } from './editing.ts';
 import { type FileTab, type LineRef, type Place, TabFile, type TabPlace } from './files.ts';
 import { keyOf } from './folds.ts';
-import { formatCount } from './format.ts';
 import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
 import { pathInside } from './paths.ts';
 import type {
@@ -48,9 +47,11 @@ import type {
 } from './protocol/index.ts';
 import { placesFor, viewOf } from './savestate.ts';
 import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
-import { data } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
+import * as filterBar from './texts/filter_bar.ts';
 import * as records from './texts/records.ts';
+import * as statusBar from './texts/status_bar.ts';
 import type { Fields } from './transport.ts';
 import { Windows } from './windows.ts';
 
@@ -150,18 +151,14 @@ const OPEN_VIEWS = 4;
 /** The page becoming visible and getting the focus are one event within this many milliseconds. */
 const FOCUS_PAUSE = 1_000;
 
-const COPY_REFUSED = 'The browser did not allow copying';
-const PART_GONE = 'This part of the file is gone.';
 /** After so long without a view the page says why. */
 const SLOW_OPENING = 1_000;
 /** A change of the stages is work of the user, and rare. It waits no longer than this for one before it. */
 const STAGES_INTERVAL = 1_000;
-const NOT_READ_YET = 'This part is shown as soon as the file has been read so far.';
 /** Why a filter was not applied, or not removed. */
-const filterLost = (isConnected: boolean, isRemoval: boolean): string => {
-  const what = `The filter was not ${isRemoval ? 'removed' : 'applied'}`;
-  if (!isConnected) return `${what}: the connection to bigjson was lost.`;
-  return `${what}, because the records were opened again. Press Enter to ${isRemoval ? 'remove' : 'apply'} it.`;
+const filterLost = (isConnected: boolean, isRemoval: boolean): Text => {
+  if (!isConnected) return isRemoval ? filterBar.notRemovedLost : filterBar.notAppliedLost;
+  return isRemoval ? filterBar.notRemovedReopened : filterBar.notAppliedReopened;
 };
 
 /**
@@ -868,7 +865,7 @@ export class Session {
       // A place that is shown only now asks by itself.
       if (isOther && shown && shown === this.#place) void this.#loadIndexes(shown);
       const isAsked = isStart || this.#switching > 0 || saved?.id === this.#asked;
-      if (isOther && saved && !isAsked) this.tell(`Session ${saved.name} was opened in another tab`);
+      if (isOther && saved && !isAsked) this.tell(statusBar.sessionElsewhere(saved.name));
       if (isOther) this.#asked = null;
     });
   }
@@ -1143,7 +1140,7 @@ export class Session {
         ? ['open', 'close', 'folded', 'lazy', 'stub', 'compact'].includes(line.kind)
         : record.valid !== false && /^\s*[[{]/.test(record.text);
     if (!isContainer) {
-      this.tell('Only an array or an object can be opened on its own.');
+      this.tell(records.onlyContainer);
       return;
     }
     if (record.state !== undefined) {
@@ -1154,7 +1151,7 @@ export class Session {
     const path = pathInside(place.path, kind, record, line.path);
     const ofRecord = pathInside(place.path, kind, record, []);
     if (!path || !ofRecord) {
-      this.tell('This can be opened as soon as the number of the record is known.');
+      this.tell(records.numberUnknown);
       return;
     }
     file.setLabel(ofRecord, labelOf(record), record.key === undefined);
@@ -1280,7 +1277,7 @@ export class Session {
     // The server reads the file up to a list deep in it, which can take long.
     const slow = setTimeout(() => {
       if (isWanted() && !place.windows && place === this.#place && place.path.length > 0) {
-        this.tell(NOT_READ_YET);
+        this.tell(records.notReadYet);
       }
     }, SLOW_OPENING);
     if (place.outline) {
@@ -1436,7 +1433,7 @@ export class Session {
     place.waiting = { text, stage };
     if (place === this.#place) {
       this.emit('filter');
-      if (place.file.indexed < 1) this.tell(NOT_READ_YET);
+      if (place.file.indexed < 1) this.tell(records.notReadYet);
     }
     // It can have come there meanwhile, and says nothing more then.
     if (place.file.indexed === 1) this.#openReached(place.file, 0);
@@ -1876,7 +1873,7 @@ export class Session {
     if (place) place.untold = null;
     if (!this.#isPartGone) return;
     this.#isPartGone = false;
-    this.tell(PART_GONE);
+    this.tell(records.partGone);
   }
 
   // ------------------------------------------------------- indexes on fields
@@ -2156,10 +2153,10 @@ export class Session {
         await write(coming);
         await coming; // a clipboard may say yes although there is no text
       }
-      this.tell('Copied');
+      this.tell(statusBar.copied);
     } catch {
       if (refused) this.#tellError(refused);
-      else this.tell(COPY_REFUSED);
+      else this.tell(records.copyRefused);
     }
   }
 
@@ -2255,6 +2252,6 @@ async function write(text: Promise<string>): Promise<void> {
 /** The name of a record in the breadcrumb. */
 function labelOf({ key, number, estimate }: ViewRecord): string {
   if (key !== undefined) return key;
-  if (number !== null) return `record ${formatCount(number)}`;
-  return estimate === undefined ? 'record' : `record ≈${formatCount(estimate)}`;
+  if (number !== null) return records.numbered(number);
+  return estimate === undefined ? records.unnumbered : records.about(estimate);
 }

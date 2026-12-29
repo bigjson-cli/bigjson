@@ -51,7 +51,6 @@
 27 web/src/rowactions.ts
 2 web/src/scrollbar.ts
 3 web/src/scroller.ts
-19 web/src/session.ts
 103 web/src/sessionspanel.ts
 83 web/src/sidebar.ts
 7 web/src/stages.ts

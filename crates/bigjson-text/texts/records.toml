@@ -25,3 +25,28 @@ text = "record {number:number}"
 kind = "label"
 where = "the name of a record in the breadcrumb, when its number is not known"
 text = "record"
+
+[about]
+kind = "label"
+where = "the name of a record in the breadcrumb, when its number is an estimate"
+text = "record ≈{number:number}"
+
+[copy_refused]
+kind = "error"
+text = "The browser did not allow copying"
+
+[part_gone]
+kind = "error"
+text = "This part of the file is gone."
+
+[not_read_yet]
+kind = "notification"
+text = "This part is shown as soon as the file has been read so far."
+
+[only_container]
+kind = "error"
+text = "Only an array or an object can be opened on its own."
+
+[number_unknown]
+kind = "error"
+text = "This can be opened as soon as the number of the record is known."

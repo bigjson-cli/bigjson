@@ -111,3 +111,12 @@ text = "{count:record}"
 [members]
 kind = "status"
 text = "{count:member}"
+
+[session_elsewhere]
+kind = "notification"
+where = "a session that is shown because another tab has opened it"
+text = "Session {name} was opened in another tab"
+
+[copied]
+kind = "notification"
+text = "Copied"

@@ -32,6 +32,8 @@ filter_bar.applying
 filter_bar.broken_lines
 filter_bar.history_empty
 filter_bar.how_many_elements
+filter_bar.not_applied_lost
+filter_bar.not_removed_lost
 filter_bar.one_element_both
 filter_bar.query_placeholder
 filters.every_element
@@ -74,9 +76,14 @@ reader.folded_keys
 reader.unfolded
 reader.unfolded_items
 reader.unfolded_keys
+records.about
 records.no_file_open
 records.not_open
+records.not_read_yet
+records.number_unknown
 records.numbered
+records.only_container
+records.part_gone
 records.unnumbered
 sessions.open_elsewhere
 stages.chain_too_deep
