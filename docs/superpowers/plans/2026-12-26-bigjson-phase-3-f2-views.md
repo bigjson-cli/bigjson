@@ -13,10 +13,10 @@
 ## Further decisions
 
 - **A step only wakes the views.** `Hub::follow_change` runs under the hub, so it opens no pass there. It leaves a note, and wakes the task of the count. That task, or a window or a bulk change that comes first, takes the view to the newest state.
-- **Steps are joined.** While a count runs, a view goes on to the newest state at most every 50 ms, and less often as long as its pass gets nothing done in that time, down to once a minute. A count that is done goes on at once. So 1,000 steps in a row leave the count its time. A window waits at most 2 seconds for the newest state.
+- **Steps are joined.** While a count runs, a view goes on to the newest state at most every 50 ms, and less often as long as its pass gets nothing done in that time, down to once a minute, also when the steps come slowly and a chunk takes longer than the time between them. A count that is done goes on at once, and so does a view when nobody needs the count any more. So 1,000 steps in a row leave the count its time. A window waits at most 2 seconds for the newest state.
 - **Views with one filter go through the same states.** The passes share what two views with one filter have found at one `rev`, and with it what is kept. When each view left out other states, a record that one tab had listed could go without a word because of the pass of another tab (found by the random test). So the states to which one of them has come are stops for all the others: `Route` in `session/filter/follow.rs`.
 - **One moment for each answer.** A window takes the state at its start, with its `rev`, and keeps it to its last part, also when a step comes in between. `rev` is read under the hub, so no answer names a state whose `changes.updated` was not told before.
-- **What is told of a count.** After a step nothing is told until the pass has looked at what differs. A count that is `done` is only told when it is that of the newest state. After each state that a view has come to, one count is told, also with the same numbers, as in the demo server. When steps come without a pause for half a second, the tab gets what was counted a moment ago, as a count that is not done. A count that was stopped is told once more with `cancelled` when a step has changed it.
+- **What is told of a count.** After a step nothing is told until the pass has looked at what differs. A count that is `done` is only told when it is that of the newest state. After each state that a view has come to, one count is told, also with the same numbers, as in the demo server. When steps come without a pause for half a second, or the look at one step takes longer than that, the tab gets what was counted a moment ago, as a count that is not done. A count that was stopped is told once more with `cancelled` when a step has changed it.
 - **`kept` ends with Discard all.** `Applied` does not say which step it was, so it is read off the state: no change is left, there is something to undo and nothing to do again. Reverting the only change looks the same and ends it, too.
 - **Changes over one container are shared.** All views of a container at one `rev` have one `Laid`: it lists the new records, and 250 tabs must not each have that list.
 - **A row that is gone.** A window that starts at a new record that is not there any more starts at the record that its id names, without it when going forward, and at the start of the container when the id names none.
@@ -25,6 +25,7 @@
 - **A file of lines whose last line has no end.** When it grows and a change needs that line, the file counts as changed. The growth is taken in while no step is made, or a step could be about a line that has just gone on.
 - **A container with nothing but new records.** There each place in the file is the same one. So the place of the thumb is one among the new records.
 - **A new record behind the index.** When the index has not come to the record that it follows, the window waits. It is not taken for one that is gone.
+- **A count reads nothing** (`Laid::is_known`): it is asked for under the hub, and the record around a list can be on a disk that hangs. Until a thread of the pass has read that record, `total` is missing.
 - **`Laid::inserted` gives a `Result` and takes a stop signal** (seam of package b2, as the review of package r asks): when the record around a list cannot be read, a window says so and does not come without its new records.
 - **Long records in `marks`:** one room for all, see "Measured".
 
@@ -65,6 +66,15 @@
 - [x] `new_records_that_cannot_be_read_are_an_error`, `a_pass_needs_the_new_records`. Commit `fix: tell when new records cannot be read`
 - [x] `the_thumb_goes_through_new_records`, `a_new_record_ahead_of_the_index_is_not_gone`. Commit `fix: lead the thumb and a new record to the right rows`
 
+## Task 6: what the review of this package found
+
+- [x] `a_count_reads_nothing`
+- [x] `a_fault_before_the_first_count_is_told`: the reason of a filter that fails at once
+- [x] `a_long_look_at_a_step_does_not_leave_the_old_count`
+- [x] Guards without a test: `a_bulk_change_that_waits_can_be_stopped`, `a_state_is_known_only_when_it_is_told`, `a_window_waits_for_the_newest_state_only_for_a_moment`, `a_last_line_does_not_go_on_during_a_step`, `an_export_goes_on_over_a_save`; `one_edit_never_restarts_a_count` sees each count
+- [x] `no_step_is_late_after_a_count_was_stopped`, `a_stopped_count_holds_no_step_up`, `a_count_gets_more_time_until_it_gets_on`
+- [x] `the_index_of_the_old_file_ends_with_the_save`
+
 ## End
 
 - [x] Take each guard out once and see a test fail
@@ -78,6 +88,9 @@ On 4 processors, with a release build unless it says something else.
 - **A bulk change over 1,000,000 records:** the counts of 4 views that are open are done after 5.5 to 7.8 seconds, about 1.3 seconds for each view. No memory stays behind for it.
 - **One edit in a file with 1,000,000 records:** each view reads one block of 512 KB, and two of them when a bulk change is there. The step itself reads 0.8 MB, and 5.5 MB with a bulk change on the record.
 - **A thousand steps, one each millisecond, while a count runs:** the count gets to its end while they go on.
+- **A bulk change over 20 records of 60 MB** (debug build): the old count stands for 0.5 seconds and not for 12.
+- **An edit every 0.6 seconds while a slow count runs** (debug build): it is done after 32 seconds, and was not after 90. Without edits it takes 18.
+- **A window after an edit, when the count was stopped** (debug build): 15 ms in place of 806.
 - **Long records in `marks`** (one bulk change, only the marks; peak of memory, then time). One room for all of them is what stays, since the time is lost only with records of some 10 MB:
 
 | Records | Threads | Each thread on its own | One room |
@@ -88,7 +101,7 @@ On 4 processors, with a release build unless it says something else.
 | 300 of 3 MB | 4 | 84 MB | 81 MB, the same time |
 
 - **The whole pass over the 20 records of 60 MB:** 389 MB before and 262 to 285 MB after with 4 threads, 921 MB before and 334 to 364 MB after with 15, where it takes 2.6 to 2.9 seconds in place of 1.5. A pass without any change needs 147 to 193 MB.
-- **Guards:** 35 were taken out one by one, and each time a test failed.
+- **Guards:** 35, and 15 more after the review, were taken out one by one, and each time a test failed.
 
 ## Beside the demo server
 
