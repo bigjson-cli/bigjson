@@ -39,6 +39,7 @@ import type {
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
 import * as sessions from '../src/texts/sessions.ts';
+import * as terminal from '../src/texts/terminal.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { fileOf } from './view.ts';
@@ -1461,7 +1462,8 @@ describe('limits are those of the program', () => {
     const hint = (count: number) =>
       tab.ask('view.hint', { view: view.id, anchor: null, keep: Array.from({ length: count }, () => '0') });
     await hint(LIMITS.keepIds);
-    await expect(hint(LIMITS.keepIds + 1)).rejects.toEqual(refusal('bad_request'));
+    const tooMany = terminal.messageUnreadable(terminal.tooManyKeptIds);
+    await expect(hint(LIMITS.keepIds + 1)).rejects.toEqual(refusal('bad_request', tooMany));
   });
 
   it('the ids and the ways that are told', async () => {
