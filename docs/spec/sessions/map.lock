@@ -14,9 +14,11 @@ files::Files::stop f4de635533736acb
 files::Files::take_out_now df303bf43baddc19
 files::Files::try_to_add f58cdf26d2d853ad
 files::another_session 5860020246c28a37
+files::hub::Hub::remove_tab 229cd43f7972d8e7
 files::pending::question_for 01028e51b6ad9889
 files::restore::Files::allow c3a528dcfbda7379
 files::restore::Files::forget c67c8a4e3ed460c0
+files::restore::Files::keep_later 4bbff67b95eb256b
 files::restore::Files::let_go c061a0b3e9068f15
 files::restore::Files::mend c79eaca8538848ea
 files::restore::Files::open_files_of 1d38ef12756a0b17
@@ -98,6 +100,7 @@ session::saved::Current::show 4a9820b0cf48ec3f
 session::saved::Current::take_out 250fcb50d11c54f5
 session::saved::Current::tell e1146eef8e045a7b
 session::saved::Current::write 96df546be2a53e71
+session::saved::Current::write_now 12e1cfef77942066
 session::saved::Current::write_when_due ae70815f88932dee
 session::saved::keep_view e61f6e7e667e0444
 session::saved::mend a2a01f6eab1e71de
@@ -126,10 +129,12 @@ session::tab::Tab::stop_exports 740c7f182efb23ed
 sessionspanel#askBusy c01aa4e198f7b91f
 sessionspanel#canOpen bc7becd2bc55a0bb
 sessionspanel#confirmDelete 2f98f336198649e4
+sessionspanel#mountSessions 15140174d91ccec2
 sessionspanel#nameField cc81f2e3e6bc8de9
 sessionspanel#openList c8932cebfd1c68e6
 sessionspanel#switchTo 0e7a8d4f3f0af741
 sessionspanel#tellRefusal 16afaaf16aa7b457
 sidebar#mountFiles 39203c59a738acf4
+sidebar#reasonOf 86d1844be0ca7942
 storagepanel#showStorage ef53fe69bd971118
 topbar#mountGoOn b97898a02e7a8891
