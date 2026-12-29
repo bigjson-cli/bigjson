@@ -69,7 +69,7 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 - `save_as` knows the file's own path by device and inode, on Unix only. It never writes appended lines. It replaces a link itself. The bits of a target that exists win. The owner wants no further work on permissions.
 - `save.as` has no `force`: on `busy` the dialog has no way on.
 - Needs `session/requests.rs` and `server/testing.rs`, which the map does not give it.
-- Owner decision 12 in the hand-off: Save as onto the own path when the file is gone.
+- Decided by the owner (11 in the hand-off): Save as onto the own path is allowed when the file was deleted meanwhile. Today it is refused, and Save is too.
 
 ### q, quitting and leaving
 - **On `main`, `force` says yes to everything. No release before q.**
@@ -92,6 +92,7 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 - `axe`: `#export-query` in the export dialog has `aria-allowed-attr` and `aria-allowed-role`.
 - UI reference: section 4 (one line may move sideways for a picked value, which stays outlined on a redraw), 7 ("≈" and the cut at 160 are not built), 10 (three new keys), 13 (the focus in a delete dialog is on Cancel), "Unfold fully", the field over the row, the menu key, the look of deleted rows, `Enter` on a picked value.
 - Comments in the protocol: `whole` and `partly` of the profile, `failed`.
+- Decided by the owner (12 and 13 in the hand-off): the rename dialog of the bulk changes says in one line that another member with the new name is removed; and when a refused value was left already, the page says that its text is lost, not only why it was refused. Bring the words to the coordinator.
 
 ## Phase 4
 
