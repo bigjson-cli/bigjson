@@ -90,22 +90,7 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
   const run = build(tree, []);
   const isOrdered = has(tree, needsOrder);
   return (look) => {
-    /** What the budget has thrown, which is no result of the condition. */
-    let stopped: { error: unknown } | undefined;
-    const counted = (count: () => void) => {
-      try {
-        count();
-      } catch (error) {
-        stopped = { error };
-        throw error;
-      }
-    };
-    const { budget: given = FREE } = look;
-    const budget: Spend = {
-      spend: (steps) => counted(() => given.spend(steps)),
-      read: (bytes) => counted(() => given.read(bytes)),
-      make: (bytes) => counted(() => given.make(bytes)),
-    };
+    const { budget = FREE } = look;
     const read = (json: string | undefined): unknown => {
       if (json === undefined) return undefined;
       budget.read(json.length);
@@ -134,12 +119,9 @@ export function testOf({ tree }: Reading): (look: Look) => boolean {
         },
         budget,
       };
-      const result = isTruthy(run(context));
-      if (stopped) throw stopped.error;
-      return result;
+      return isTruthy(run(context));
     } catch (error) {
-      if (stopped) throw stopped.error;
-      // What cannot be worked out is false.
+      // What cannot be worked out is false. A limit of the budget is another error.
       if (error instanceof RangeError) return false;
       throw error;
     }
@@ -172,7 +154,8 @@ const needsOrder = (node: Node) =>
 
 /** A name that could be moved: digits alone, also written with escapes. */
 const MOVABLE = /"(?:0|[1-9]\d*)"\s*:|\\u003\d/;
-const PIECE = /"(?:[^"\\]|\\.)*"|[{}[\],]|[^\s{}[\]:,"]+/g;
+// A text is matched in runs: one choice for each character would pile up on a long one.
+const PIECE = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\],]|[^\s{}[\]:,"]+/g;
 
 /** Notes the order of the names of each object of `value`, which `text` is the JSON of. */
 function noteOrder(value: unknown, text: string): void {

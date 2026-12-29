@@ -966,8 +966,6 @@ export function complete(text: string, cursor: number, profile: Known, inQuery?:
   const tokens = lex(text.slice(0, cursor), inQuery?.from ?? 0, () => false);
   const typed = typedPart(tokens, text, cursor);
   const before = tokens.slice(0, tokens.length - typed.tokens);
-  // Behind `json(…).` nothing is known.
-  if (isBehindJson(before, tokens[before.length])) return [];
   const place = placeOf(before);
   const scope = scopeOf(before, profile, inQuery);
   const at = (from: number) => (offer: Offer) => ({ ...offer, from, to: cursor });

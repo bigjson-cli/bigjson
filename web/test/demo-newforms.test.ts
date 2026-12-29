@@ -142,6 +142,8 @@ describe('sum', () => {
     ['type(sum(a, .)) == "missing"', '{"a":["x"]}', false],
     ['sum(a + 1, .) == 0', '{}', false],
     ['count(a + 1, true) == 0', '{}', false],
+    ['any(a + 1, true) == false', '{}', false],
+    ['all(a + 1, true) != true', '{}', false],
     // From left to right, and the order of the text.
     ['sum(o, .) == 0.6000000000000001', '{"o":{"b":0.1,"c":0.2,"1":0.3}}', true],
   ])('%s on %s', (condition, record, expected) => {

@@ -116,6 +116,20 @@ describe('the rest of a stage', () => {
   });
 });
 
+describe('what the rest of a stage still asks', () => {
+  const rest = (text: string) => joinedText([{ text, rest: true }]);
+
+  it('takes `$index` for no place of the record', () => {
+    expect(rest('any(json("[1]"), $index == 0)')).toContain(`$bytes > ${TESTED_BYTES}`);
+    expect(rest('any(json("[1]"), $line == 0)')).not.toContain(`$bytes > ${TESTED_BYTES}`);
+  });
+
+  it('takes the steps behind `json` for no path', () => {
+    expect(rest('json($raw).a == 1')).not.toContain('$valid');
+    expect(rest('json(p).a == 1')).toContain('$valid == false');
+  });
+});
+
 describe('the pass over the records', () => {
   const lines = [
     '{"user":"u","items":[{"owner":"u","price":2}],"o":{"b":1,"1":2},"p":"{\\"a\\":1}"}',
