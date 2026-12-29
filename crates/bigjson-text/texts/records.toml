@@ -147,3 +147,49 @@ text = "reading…"
 kind = "action"
 where = "the last line of a value that is too large to be shown whole"
 text = "Zoom in to see all"
+
+# The actions beside a line, and their menus, `rowactions.ts`.
+
+[filter_by_this]
+kind = "reader"
+where = "name, tooltip and menu of the button beside a line"
+text = "Filter by this"
+
+[line_actions]
+kind = "reader"
+where = "name of the group of buttons beside a line"
+text = "Actions for this line"
+
+[click_value]
+kind = "empty"
+where = "the menu of filters when no value is picked"
+text = "Click on a value in the record to filter by it."
+
+[zoom_to_copy]
+kind = "error"
+text = "Zoom in to copy from this list"
+
+[copy_path]
+kind = "action"
+where = "menu `More` of a line"
+text = "Copy path"
+
+[copy_record]
+kind = "action"
+where = "menu `More` of a line"
+text = "Copy record as JSON"
+
+[show_in_context]
+kind = "action"
+where = "menu `More` of a line, under a filter"
+text = "Show in context"
+
+[stage_above]
+kind = "part"
+where = "behind `Show in context`, when the stage is what hides the neighbours"
+text = "shows the stage above"
+
+[clears_filter]
+kind = "part"
+where = "behind `Show in context`"
+text = "clears the filter"
