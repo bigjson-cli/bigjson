@@ -13,8 +13,11 @@ export function mapsOf(root) {
     .map((entry) => ({ feature: entry.name, path: `docs/spec/${entry.name}/map.md` }))
     .filter(({ path }) => existsSync(join(root, path)))
     .sort((a, b) => a.feature.localeCompare(b.feature))
-    .map((found) => ({ ...found, ...parseMap(readFileSync(join(root, found.path), 'utf8')), feature: found.feature, said: undefined }))
-    .map((map) => ({ ...map, said: /^# map: ([\w-]+)/.exec(map.lines[0])?.[1] }));
+    .map((found) => {
+      const map = parseMap(readFileSync(join(root, found.path), 'utf8'));
+      // The folder names the feature; `said` is what the first line says.
+      return { ...map, ...found, said: map.feature };
+    });
 }
 
 export function flowsOf(root) {

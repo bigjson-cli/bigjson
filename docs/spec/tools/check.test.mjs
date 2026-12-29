@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -227,4 +227,50 @@ test('a commit is read in the place of the working tree', () => {
   const wrong = run('check.mjs', root, '--ref', 'no-such-commit');
   assert.equal(wrong.status, 1);
   assert.match(wrong.stderr, /no commit `no-such-commit`/);
+});
+
+// One broken line each: [name, file, from, to, the message].
+const OTHERS = [
+  ['a map in the folder of another feature', MAP, '# map: lamps', '# map: rooms', /map\.md:1: the map says `rooms`, its folder `lamps`/],
+  ['a status that has a way on and is closed', MAP, 'on "On" open', 'on "On" closed', /status `on` is open: a transition leads on from it/],
+  ['a term that no text has', MAP, '"lamp" | Lamp', '"lantern" | Lamp', /"lantern" stands in no text of the catalogue/],
+  ['a block without an actor', MAP, 'actor: system\n', '', /map\.md:\d+: T-3 has no actor/],
+  ['an actor that is none', MAP, 'actor: system', 'actor: nobody', /`nobody` is none of: person, command line, system/],
+  ['a read of another form', MAP, 'read: lamp.list [name, state]', 'read: the list of lamps', /map\.md:\d+: this line cannot be read/],
+  ['a read of a request that is not there', MAP, 'read: lamp.list', 'read: lamp.all', /request `lamp\.all` is not in the code/],
+  ['a field without its collection', MAP, 'lamp.usedAt | number', 'usedAt | number', /`usedAt` is not `<collection or type>\.<field>`/],
+  ['an event of the events that is not there', MAP, 'lamp.gone | nothing', 'lamp.lost | nothing', /event `lamp\.lost` is not in the code/],
+  ['a flow that is no JSON', FLOW, '"not_shown": []', '"not_shown": [', /lamp\.json:\d+: this is no JSON/],
+  ['a flow with the id of another', FLOW, '"id": "lamp", "name"', '"id": "room", "name"', /the flow says `room`, its file `lamp`/],
+  ['a flow without a name', FLOW, '"name": "Life of a lamp", ', '', /the flow has no name/],
+  ['an option of a flow that is not there', FLOW, '"Dark"', '"Dark with --dim"', /lamp\.json:\d+: option `--dim` is not in the command line/],
+  ['a status of a kind that the code does not know', FLOW, '"lamp:on"', '"room:on"', /status `room:on`: the code has no enum of the statuses of `room`/],
+  ['two nodes of one id', FLOW, '{ "id": "old"', '{ "id": "on"', /two nodes have the id `on`/],
+  ['a node without a name', FLOW, '"name": "Broken", ', '', /node `broken` has no name/],
+  ['a type that is no feature', FLOW, '["lamp", "file"]', '["lamp", "room"]', /type `room` is not a feature/],
+  ['a node without types', FLOW, '["lamp", "file"]', '[]', /node `on` has no types/],
+  ['an actor of a node that is none', FLOW, '"actor": "system", "decision"', '"actor": "cat", "decision"', /lamp\.json:\d+: `cat` is none of/],
+  ['a detail that is too long', FLOW, '"Dark"', `"${'dark '.repeat(13)}"`, /the detail of `off` has more than 60 characters/],
+  ['two nodes of one status', FLOW, '"lamp:broken"', '"lamp:off"', /status `lamp:off` has two nodes/],
+  ['a state without a picture or a reason', FLOW, ', "no_shot": "dark"', '', /node `broken` has neither a picture nor no_shot/],
+  ['a root that is no node', FLOW, '"root": "start"', '"root": "begin"', /the root `begin` is no node/],
+  ['a status with a node and in not_shown', FLOW, '"not_shown": []', '"not_shown": [{ "value": "lamp:on", "reason": "other flow" }]', /status `lamp:on` has a node and stands in not_shown/],
+];
+
+for (const [name, path, from, to, message] of OTHERS) {
+  test(name, () => says(broken(path, from, to), message));
+}
+
+test('statuses of a feature for which the code has no enum', () => {
+  const root = project();
+  mkdirSync(join(root, 'docs/spec/rooms'));
+  write(root, 'docs/spec/rooms/map.md', `# map: rooms\nrelease bigjson=${'a'.repeat(40)}\n\n## statuses\nfree - closed\n`);
+  says(run('check.mjs', root).stdout, /rooms\/map\.md:5: the code has no enum of the statuses of `rooms`/);
+});
+
+test('a status of a map that no flow knows', () => {
+  const root = project();
+  unlinkSync(join(root, FLOW));
+  unlinkSync(join(root, 'docs/flows/index.html'));
+  says(run('check.mjs', root).stdout, /map\.md:\d+: status `lamp:off` is in no flow and without a reason/);
 });
