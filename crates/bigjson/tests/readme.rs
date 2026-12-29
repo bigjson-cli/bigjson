@@ -127,7 +127,10 @@ fn blocks(text: &'static str, language: &str) -> Vec<Vec<&'static str>> {
     let mut found = Vec::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
-        if line.strip_prefix("```").is_some_and(|name| !name.is_empty()) {
+        if line
+            .strip_prefix("```")
+            .is_some_and(|name| !name.is_empty())
+        {
             let block: Vec<_> = lines.by_ref().take_while(|line| *line != "```").collect();
             if line == format!("```{language}") {
                 found.push(block);
@@ -152,7 +155,11 @@ fn each_filter_keeps_some_records_and_not_all() {
         .flat_map(|line| codes(line.split(" | ").next().unwrap()))
         .map(|code| code.replace("\\|", "|"))
         .collect();
-    assert!(table.len() >= 35, "only {} filters in the table", table.len());
+    assert!(
+        table.len() >= 35,
+        "only {} filters in the table",
+        table.len()
+    );
     let bar = blocks(section("## Filter and export"), "text").concat();
     assert!(bar.len() >= 4);
     for filter in table.iter().map(String::as_str).chain(bar) {
@@ -231,7 +238,11 @@ fn each_command_line_of_an_export_runs() {
     let path = folder.path();
     fs::write(path.join("events.jsonl"), EVENTS).unwrap();
     fs::write(path.join("orders.json"), ORDERS).unwrap();
-    fs::write(path.join("report.query"), "$.filter(level == \"error\").map(r => ({id: r.id}))\n").unwrap();
+    fs::write(
+        path.join("report.query"),
+        "$.filter(level == \"error\").map(r => ({id: r.id}))\n",
+    )
+    .unwrap();
     let lines: Vec<&str> = blocks(section("### On the command line"), "sh").concat();
     assert!(lines.len() >= 6, "{lines:?}");
     for line in lines {
