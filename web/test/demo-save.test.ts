@@ -611,10 +611,33 @@ describe('a save takes its time', () => {
     await expect(leave(false)).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
     const answer = expect(save(tab)).rejects.toEqual(refusal('cancelled'));
     await settle();
-    await expect(leave(true)).rejects.toEqual(refusal('busy', expect.stringContaining('is being saved')));
+    await expect(leave(true)).rejects.toEqual(
+      refusal('busy', 'test.jsonl is being saved, and b.jsonl has pending changes. Switch, and lose both?'),
+    );
     // The changes of the other file were asked about before.
     expect((await leave(true)).session).not.toBeNull();
     await answer;
+  });
+
+  it('a save as without a change is asked about without changes', async () => {
+    const step = new Stepper();
+    const { tab, other } = start({ saving: { steps: 1, step } }, [
+      fileOf(LINES),
+      { ...fileOf(LINES), name: 'b.jsonl' },
+    ]);
+    const leave = (force: boolean) => other.ask('session.create', { name: 'x', files: 'none', force });
+    const saves: Promise<unknown>[] = [];
+    for (const [file, question] of [
+      [1, 'test.jsonl is being saved. Stop the save and switch?'],
+      [2, 'test.jsonl and 1 other file are being saved. Stop the save and switch?'],
+    ] as const) {
+      const saved = tab.ask('save.as', { file, path: `/new-${file}.jsonl` });
+      saves.push(expect(saved).rejects.toEqual(refusal('cancelled')));
+      await settle();
+      await expect(leave(false)).rejects.toEqual(refusal('busy', question));
+    }
+    expect((await leave(true)).session).not.toBeNull();
+    await Promise.all(saves);
   });
 
   it('is stopped when the session is left', async () => {

@@ -13,15 +13,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{
-    Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard, TryLockError,
-};
+use std::sync::{Arc, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
 use bigjson_core::source::SourceFile;
-use bigjson_text::{Text, sessions};
+use bigjson_text::sessions;
 
 use super::pending::STEP_PAUSE;
 use super::restore::{InSession, Seat, StandIn};
@@ -34,6 +32,11 @@ use crate::protocol::{
 };
 use crate::saved_sessions::{FileKey, FilePlace, NamedContainer, Origin, SavedFile, State};
 use crate::session::saved::Current;
+pub(crate) use loss::{Changed, Loss, NotLeft};
+
+use loss::OpenNow;
+
+mod loss;
 
 /// How long the threads that index closed files may take to end. They stop as soon as
 /// they look at their signal, unless the disk does not answer.
@@ -42,96 +45,14 @@ const INDEX_END_MAX: Duration = Duration::from_secs(2);
 /// Files whose indexes are handed over at the same time.
 const KEEPERS: usize = 8;
 
+/// How long a switch waits for changes that are on their way. Then it asks.
+const STEP_WAIT_MAX: Duration = Duration::from_millis(500);
+
 /// What a new session starts with.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Histories {
     pub filters: Vec<HistoryEntry>,
     pub queries: Vec<HistoryEntry>,
-}
-
-/// A set of the reasons to ask before the open files are closed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Reasons(u8);
-
-impl Reasons {
-    const NONE: Self = Self(0);
-    const CHANGES: Self = Self(1);
-    const PIPED: Self = Self(2);
-    const UNSAVED: Self = Self(4);
-    const EXPORT: Self = Self(8);
-    const READING: Self = Self(16);
-    const ALL: Self = Self(31);
-    /// With these something is lost.
-    const LOSING: Self = Self(1 | 2);
-
-    fn has(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-}
-
-/// What a tab was asked last before the open files were to be closed. `force` says yes to
-/// that.
-#[derive(Debug, Default)]
-pub(crate) struct Asked(Mutex<Option<Reasons>>);
-
-impl Asked {
-    /// What a request says yes to. One of a tab that was not asked says it to all.
-    fn yes(&self, force: bool) -> Reasons {
-        if force {
-            lock(&self.0).unwrap_or(Reasons::ALL)
-        } else {
-            Reasons::NONE
-        }
-    }
-
-    /// Asks, unless `yes` covers every reason. The question names all of them, in the order
-    /// of `reasons`, with `unsaved` behind those with which something is lost.
-    fn ask(
-        &self,
-        yes: Reasons,
-        reasons: Vec<(Reasons, Text)>,
-        unsaved: Option<&str>,
-    ) -> Result<(), Failure> {
-        let held = unsaved.map_or(Reasons::NONE, |_| Reasons::UNSAVED);
-        let held = (reasons.iter()).fold(held, |all, (reason, _)| Reasons(all.0 | reason.0));
-        if yes.has(held) {
-            return Ok(());
-        }
-        *lock(&self.0) = Some(held);
-        let mut texts: Vec<Text> = match unsaved {
-            // One sentence about both.
-            Some(unsaved) if reasons.len() == 1 => {
-                let both = reasons.into_iter();
-                both.map(|(_, reason)| and_unsaved(&reason, &sessions::LOSE_BOTH, unsaved))
-                    .collect()
-            }
-            _ => {
-                let losing = reasons.iter();
-                let losing = losing.filter(|(reason, _)| Reasons::LOSING.has(*reason));
-                let losing = losing.count();
-                let mut texts: Vec<Text> = reasons.into_iter().map(|(_, text)| text).collect();
-                if let Some(unsaved) = unsaved {
-                    texts.insert(losing, sessions::unsaved_switch(unsaved));
-                }
-                texts
-            }
-        };
-        let mut question = Failure::said(ErrorCode::Busy, texts.remove(0));
-        // A line for each, and none is changed.
-        for text in texts {
-            question.message.push('\n');
-            question.message.push_str(text.as_str());
-        }
-        Err(question)
-    }
-}
-
-/// The question about `reason` and about a session that cannot be written.
-fn and_unsaved(reason: &Text, question: &Text, unsaved: &str) -> Text {
-    // Without its own question.
-    let first = reason.as_str().split_once(". ");
-    let first = first.map_or(reason.as_str(), |(first, _)| first);
-    sessions::and_unsaved(first, question, unsaved)
 }
 
 /// The files of one session are closed, and those of the next are not open yet. Dropped,
@@ -174,53 +95,72 @@ impl Files {
         }
     }
 
-    /// Whether the open files may be closed for another session. `force` says yes to what
-    /// `asked` says the tab was asked, and to nothing that has come up since then. Gives why
-    /// the open session cannot be written, when that was looked at. Blocks.
+    /// Whether the open files may be closed for another session, when the user has said yes to
+    /// `known`. Waits a moment for changes that are on their way. Blocks.
     ///
     /// # Errors
     ///
-    /// `busy`, with every reason to ask, one in a line.
-    pub(crate) fn may_switch(&self, force: bool, asked: &Asked) -> Result<Option<String>, Failure> {
-        let yes = asked.yes(force);
-        if yes == Reasons::ALL {
-            return Ok(None);
+    /// [`NotLeft::Asked`]: something would be lost that is not in `known`. The question is about
+    /// all of it, so that the user is asked once.
+    pub(crate) fn may_leave(&self, known: &Loss) -> Result<(), NotLeft> {
+        let until = Instant::now() + STEP_WAIT_MAX;
+        loop {
+            let loss = self.loss_in(&self.hub());
+            // A change that a page has sent before the switch is seen by it. Most take
+            // milliseconds; one that takes longer is a reason to ask.
+            if known.is_changing || !loss.is_changing || Instant::now() >= until {
+                return self.may_lose(loss, known);
+            }
+            std::thread::sleep(STEP_PAUSE);
         }
-        // First, because it can wait for the disk.
-        let unsaved = self.unsaved();
-        let reasons = self.reasons_in(&self.hub());
-        asked.ask(yes, reasons, unsaved.as_deref())?;
-        Ok(unsaved)
     }
 
-    /// What would be lost or cut off, apart from what cannot be written. Those with which
-    /// something is lost come first.
-    fn reasons_in(&self, hub: &Hub) -> Vec<(Reasons, Text)> {
-        let changes = super::pending::question_for(hub);
-        let export = hub.has_export().then(|| sessions::EXPORT_RUNNING.clone());
-        let reading = self.is_arriving(hub).then(|| sessions::INPUT_OPEN.clone());
-        let lost = self.is_piped_lost(hub);
-        let lost = lost.then(|| sessions::PIPED_IN_NO_SESSION.clone());
-        [
-            (Reasons::CHANGES, changes),
-            (Reasons::PIPED, lost),
-            (Reasons::EXPORT, export),
-            (Reasons::READING, reading),
-        ]
-        .into_iter()
-        .filter_map(|(reason, text)| Some((reason, text?)))
-        .collect()
+    /// Asks when `known` does not cover `loss`, or when the open session cannot be written.
+    fn may_lose(&self, mut loss: Loss, known: &Loss) -> Result<(), NotLeft> {
+        // This can wait for the disk. Who has said yes to it already need not.
+        let is_known = known.unsaved.is_some() && known.is_about(&loss);
+        if !is_known || !known.covers(&loss) {
+            loss.unsaved = self.unsaved();
+        }
+        if known.covers(&loss) {
+            Ok(())
+        } else {
+            Err(NotLeft::Asked(Box::new(loss)))
+        }
     }
 
-    /// Whether the end of the reading deletes what was piped in: no session has it.
-    fn is_piped_lost(&self, hub: &Hub) -> bool {
+    /// The part of it that is lost when bigjson ends, too: pending changes, and saves that run.
+    pub(crate) fn changes_at_risk(&self) -> Loss {
+        Loss::of_changes(&self.hub())
+    }
+
+    /// What would be lost if all files were closed now, but for the state of the session: that
+    /// is on the disk, and the caller holds the hub.
+    fn loss_in(&self, hub: &Hub) -> Loss {
+        Loss {
+            of: Some(self.open_now(hub)),
+            is_exporting: hub.has_export(),
+            is_input_open: self.is_arriving(hub),
+            is_piped_lost: self.has_piped_in_no_session(hub),
+            ..Loss::of_changes(hub)
+        }
+    }
+
+    fn open_now(&self, hub: &Hub) -> OpenNow {
+        OpenNow {
+            switches: hub.switches(),
+            session: self.saved().map(|open| open.id().clone()),
+        }
+    }
+
+    /// Whether what was piped in goes with its file.
+    fn has_piped_in_no_session(&self, hub: &Hub) -> bool {
         let own = &self.shared.own_copy;
-        let Some(path) = own.needed() else {
-            return false;
-        };
-        let is_here = hub.file_at(path).is_some_and(|file| file.key().is_some());
-        // It can also lie in the session that was open before.
-        !(is_here || own.place.get().is_some_and(Place::is_kept))
+        own.needed().is_some_and(|path| {
+            let is_here = hub.file_at(path).is_some_and(|file| file.key().is_some());
+            // It can also lie in the session that was open before.
+            !is_here && !own.place.get().is_some_and(Place::is_kept)
+        })
     }
 
     /// Whether standard input still comes, or cannot be shown yet.
@@ -232,36 +172,35 @@ impl Files {
     }
 
     /// Closes all files, lets the open session go, and opens the files of `next`, or
-    /// none. `force` and `asked` as in [`may_switch`](Self::may_switch). `answer` is called
-    /// when they are open or missing, before the pages are told. Blocks.
+    /// none. `answer` is called when they are open or missing, before the pages are told.
+    /// `known` is what the user has said yes to: a save that runs is stopped then. Blocks.
     ///
     /// # Errors
     ///
-    /// `busy`: something would be cut off or lost, also because the open session cannot be
-    /// written, and no yes was said to it. Nothing has changed then.
+    /// [`NotLeft::Asked`]: something else would be cut off or lost. Nothing has changed then.
     pub(crate) fn switch_to(
         &self,
         next: Option<&Arc<Current>>,
-        force: bool,
-        asked: &Asked,
+        known: impl Into<Loss>,
         answer: impl FnOnce(Option<OpenSession>),
-    ) -> Result<(), Failure> {
+    ) -> Result<(), NotLeft> {
+        let known = known.into();
         let _one = self.one_change();
-        let unsaved = self.may_switch(force, asked)?;
-        if !force {
-            // Once more: it can have become so meanwhile.
-            asked.ask(Reasons::NONE, Vec::new(), self.unsaved().as_deref())?;
-        }
-        let yes = asked.yes(force);
-        let (left, gone) = {
+        let (left, gone) = loop {
+            // First, because it can wait for the disk.
+            self.may_leave(&known)?;
             let _alone = self.alone();
             let late = self.look_before_the_end(None);
             let mut hub = self.hub();
-            asked.ask(yes, self.reasons_in(&hub), unsaved.as_deref())?;
+            // A step is shown under the hub, and a save takes its new file in there. So what
+            // has come since is seen now, or never comes.
+            if !known.covers(&self.loss_in(&hub)) {
+                continue;
+            }
             Self::tell_late(&hub, &late);
             let gone = hub.begin_switch()?;
             self.shared.access.open_copies(None);
-            (lock(&self.shared.session).take(), gone)
+            break (lock(&self.shared.session).take(), gone);
         };
         let between = Between(self);
         // The reading ends. A copy that a session names stays.
@@ -299,20 +238,9 @@ impl Files {
         Ok(())
     }
 
-    /// Writes the open session, as long as it is still open and the user can say no.
-    ///
-    /// # Errors
-    ///
-    /// `busy`: what has changed since it was written last would be lost.
-    fn save_to_leave(&self) -> Result<(), Failure> {
-        self.unsaved().map_or(Ok(()), |unsaved| {
-            let question = sessions::unsaved_switch(unsaved);
-            Err(Failure::said(ErrorCode::Busy, question))
-        })
-    }
-
-    /// Writes the open session, and says why that fails: "session a cannot be saved: …".
-    /// The page knows the question by " cannot be saved: ".
+    /// Writes the open session, as long as it is still open and the user can say no, and says
+    /// why that fails: "session a cannot be saved: …". What has changed since it was written
+    /// last would be lost.
     fn unsaved(&self) -> Option<String> {
         let current = self.current()?;
         let failure = current.write_to_leave(self).err()?;
@@ -365,34 +293,33 @@ impl Files {
     /// Makes `next`, which is new and empty, from the open files, and from those that the
     /// open session misses. No file is closed. `histories` are the filters and the
     /// queries that it starts with, and `answer` is called when it is open, before the
-    /// pages are told. Blocks.
+    /// pages are told. `known` is what the user has said yes to. Blocks.
     ///
     /// # Errors
     ///
-    /// `busy` while standard input arrives, unless `force` is set: then that file is not
-    /// in the session. Also when the open session cannot be written: with `force`, what
-    /// has changed in it is lost. `cancelled`, `no_space`, `write_failed`, `read_failed`. Then
+    /// [`NotLeft::Asked`] while standard input arrives: with a yes, that file is not in the
+    /// session. Also when the open session cannot be written: with a yes, what has changed in
+    /// it is lost. `cancelled`, `no_space`, `write_failed`, `read_failed`. Then
     /// nothing has changed, and `next` is of no use.
     pub(crate) fn make_from_open(
         &self,
         next: &Arc<Current>,
         histories: Histories,
-        force: bool,
+        known: impl Into<Loss>,
         cancel: &Cancel,
         answer: impl FnOnce(Option<OpenSession>),
-    ) -> Result<(), Failure> {
+    ) -> Result<(), NotLeft> {
+        let known = known.into();
         let _one = self.one_change();
-        if !force && self.is_arriving(&self.hub()) {
-            let coming = &sessions::DATA_STILL_COMING;
-            let question = self.unsaved().map_or_else(
-                || coming.clone(),
-                |unsaved| and_unsaved(coming, &sessions::GO_ON_AND_LOSE, &unsaved),
-            );
-            return Err(Failure::said(ErrorCode::Busy, question));
-        }
-        if !force {
-            self.save_to_leave()?;
-        }
+        let loss = {
+            let hub = self.hub();
+            Loss {
+                of: Some(self.open_now(&hub)),
+                is_left_out: self.is_arriving(&hub),
+                ..Loss::default()
+            }
+        };
+        self.may_lose(loss, &known)?;
         let mut making = Making::new(histories);
         let mut answer = Some(answer);
         loop {
@@ -416,7 +343,7 @@ impl Files {
                 }
             }
             if cancel.is_cancelled() {
-                return Err(Error::Cancelled.into());
+                return Err(Failure::from(Error::Cancelled).into());
             }
             // A writing of the session before that has begun would put an index back into
             // its folder.
@@ -810,14 +737,210 @@ impl Making {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use bigjson_core::overlay::changes::{NewChange, Step};
+    use bigjson_core::save::{SaveStep, SaveWatch};
     use serde_json::json;
 
     use super::*;
     use crate::browse::Access;
+    use crate::files::pending::{pretend, pretend_save};
+    use crate::files::save::Saved;
     use crate::folders::Folders;
     use crate::saved_sessions::SavedSessions;
-    use crate::server::testing::{Hooks, runtime};
+    use crate::server::testing::{Gate, Hooks, runtime};
     use crate::server::work::Work;
+    use crate::session::tab::Stops;
+
+    /// Holds a save where it begins to write, and notes when it has written all.
+    #[derive(Default)]
+    struct SlowDisk {
+        gate: Gate,
+        is_written: AtomicBool,
+    }
+
+    impl SaveWatch for SlowDisk {
+        fn before(&self, step: SaveStep) -> std::io::Result<()> {
+            match step {
+                SaveStep::Write(0) => self.gate.wait(&Cancel::new()),
+                SaveStep::Sync => self.is_written.store(true, Ordering::Release),
+                _ => {}
+            }
+            Ok(())
+        }
+    }
+
+    /// Nobody waits for its answer any more, so only the files know how to stop it. Else it
+    /// would write for minutes, and be refused at its end.
+    #[test]
+    fn a_save_without_a_tab_is_stopped_with_the_files() {
+        for is_end in [false, true] {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let runtime = runtime().expect("a runtime");
+            let _entered = runtime.enter();
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let disk = Arc::new(SlowDisk::default());
+            let hooks = Hooks {
+                no_watcher: true,
+                save_watch: Some(Arc::clone(&disk) as Arc<dyn SaveWatch>),
+                ..Hooks::default()
+            };
+            let path = folder.path().join("a.jsonl");
+            std::fs::write(&path, "1\n").expect("a file");
+            let files = Files::new(folders, access, true, Work::new(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let insert = |file: &Arc<File>| {
+                Ok(Step::Add {
+                    at: File::place(&file.root),
+                    record: None,
+                    change: NewChange::Insert { text: "2".into() },
+                })
+            };
+            let changed = files.change(file.id(), insert, |_| (), &Cancel::new());
+            changed.expect("a change");
+            let mut code = None;
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let answer = |ended: Result<&Saved, &Failure>| {
+                        code = ended.err().map(|failure| failure.code);
+                    };
+                    let id = file.id();
+                    files.save_file(id, false, || (), answer, &Cancel::new());
+                });
+                let until = Instant::now() + Duration::from_secs(20);
+                while disk.gate.waiting() == 0 && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let is_held = disk.gate.waiting() == 1;
+                if is_end {
+                    files.stop();
+                } else {
+                    let left = files.switch_to(None, files.changes_at_risk(), |_| ());
+                    assert!(left.is_ok(), "it was asked about just this");
+                }
+                disk.gate.open();
+                assert!(is_held, "the save does not begin");
+            });
+            assert_eq!(code, Some(ErrorCode::Cancelled), "{is_end}");
+            assert!(!disk.is_written.load(Ordering::Acquire), "{is_end}");
+            assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
+            files.stop();
+        }
+    }
+
+    fn files_in(folder: &Path) -> Files {
+        let folders = Folders::under(&folder.join("data"), folder);
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        Files::new(folders, access, true, Work::new(), hooks)
+    }
+
+    /// A save as of a file without a change writes all the same, and would be cut off.
+    #[test]
+    fn a_save_of_an_unchanged_file_is_named() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = files_in(folder.path());
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("a file");
+        let file = files.open(&path, None).expect("it opens");
+        assert!(files.changes_at_risk().is_nothing());
+        let save = pretend_save(&file);
+        let loss = files.changes_at_risk();
+        assert_eq!((loss.saving.len(), loss.changed.len()), (1, 0));
+        let asked = "a.jsonl is being saved. Stop the save and switch?";
+        assert_eq!(loss.question().message, asked);
+        drop(save);
+        files.stop();
+    }
+
+    /// Who has said yes to a change on its way does not wait for it once more.
+    #[test]
+    fn a_yes_to_a_change_on_its_way_waits_for_nothing() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = files_in(folder.path());
+        let tab = files.hub().add_tab().expect("it runs");
+        let step = tab.begin(1, Stops::WhenItCan).expect("there is room");
+        let Err(NotLeft::Asked(known)) = files.may_leave(&Loss::default()) else {
+            panic!("nobody is asked");
+        };
+        assert!(known.is_changing);
+        // A machine that is busy can be slow once, and not each time.
+        let is_quick = (0..20).any(|_| {
+            let begun = Instant::now();
+            assert!(files.may_leave(&known).is_ok());
+            begun.elapsed() < STEP_WAIT_MAX / 2
+        });
+        assert!(is_quick, "it waits");
+        drop(step);
+        files.stop();
+    }
+
+    /// Between the question and the moment in which the files go, somebody changes one.
+    #[test]
+    fn what_comes_after_the_question_is_asked_about_too() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let current = {
+            let sessions = SavedSessions::new(&folders, None).expect("a folder");
+            let locked = sessions.create("a", State::default());
+            let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+            Arc::new(Current::new(
+                locked.expect("a session"),
+                None,
+                None,
+                &hooks,
+                notices,
+            ))
+        };
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("a file");
+        let files = Files::new(folders, access, true, Work::new(), hooks);
+        let file = files.open(&path, None).expect("it opens");
+        let made = files.make_from_open(
+            &current,
+            Histories::default(),
+            false,
+            &Cancel::new(),
+            |_| (),
+        );
+        made.expect("it is made");
+        let before = current.writes();
+        std::thread::scope(|scope| {
+            let held = files.in_one_step();
+            let leaving = scope.spawn(|| files.switch_to(None, false, |_| ()));
+            // The session is written when everything else was looked at.
+            let until = Instant::now() + Duration::from_secs(20);
+            while current.writes() == before && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let is_asked = current.writes() > before;
+            pretend(&file, 1, 1);
+            drop(held);
+            assert!(is_asked, "nobody wants to leave");
+            let Err(NotLeft::Asked(loss)) = leaving.join().expect("no panic") else {
+                panic!("the change is lost");
+            };
+            assert_eq!(loss.changed.len(), 1);
+        });
+        assert!(files.get(file.id()).is_ok());
+        files.stop();
+    }
 
     #[test]
     fn a_new_session_can_start_with_queries() {

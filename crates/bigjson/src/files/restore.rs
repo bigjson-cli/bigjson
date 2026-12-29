@@ -1536,7 +1536,7 @@ mod tests {
 
     use super::*;
     use crate::browse::Access;
-    use crate::files::{Asked, Histories};
+    use crate::files::Histories;
     use crate::folders::Folders;
     use crate::protocol::{SessionAnchor, SessionPlace, SessionStage, Stage, StageId};
     use crate::saved_sessions::SavedSessions;
@@ -1893,7 +1893,7 @@ mod tests {
         let session = files.saved().expect("a session").id().0.clone();
         std::thread::scope(|scope| {
             let _open = OpenAtEnd(gate.clone());
-            scope.spawn(|| files.switch_to(None, false, &Asked::default(), |_| ()));
+            scope.spawn(|| files.switch_to(None, false, |_| ()));
             wait_until("the writing", || gate.waiting() == 1);
             scope.spawn(|| {
                 let _open = OpenAtEnd(gate.clone());

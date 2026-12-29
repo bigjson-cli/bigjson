@@ -190,7 +190,6 @@ impl Work {
 
     /// Waits until no save runs, but not longer than `most`. The caller has
     /// [stopped](crate::files::Files::stop_saves) all that can be stopped.
-    #[allow(dead_code, reason = "package q calls it")]
     pub async fn saves_ended(&self, most: Duration) {
         let all = self.saves.acquire_many(SAVES as u32);
         let _ = tokio::time::timeout(most, all).await;

@@ -38,7 +38,6 @@ import type {
   ViewRecord,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
-import * as sessions from '../src/texts/sessions.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { fileOf } from './view.ts';
@@ -1648,7 +1647,7 @@ describe('drop is asked for', () => {
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
     const BOTH = refusal(
       'busy',
-      `test.jsonl has pending changes. Discard them and switch?\n${sessions.exportRunning}`,
+      'test.jsonl has pending changes, and an export is running. Switch, and lose both?',
     );
     await expect(leave()).rejects.toEqual(BOTH);
     // A change since then is a new question.
@@ -1665,7 +1664,7 @@ describe('drop is asked for', () => {
     await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
     server.sessions.isExporting = true;
     await expect(leave(true)).rejects.toEqual(
-      refusal('busy', expect.stringContaining(sessions.exportRunning)),
+      refusal('busy', expect.stringContaining('an export is running')),
     );
     expect((await leave(true)).session).toBeNull();
   });

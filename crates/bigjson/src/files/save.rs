@@ -988,7 +988,6 @@ impl Files {
 
     /// Stops all saves that can still be stopped. Their temporary files are gone when
     /// [`Work::saves_ended`](crate::server::work::Work) returns.
-    #[allow(dead_code, reason = "package q calls it")]
     pub(crate) fn stop_saves(&self) {
         let hub = self.hub();
         for file in hub.files() {

@@ -1933,3 +1933,23 @@ fn a_count_of_lists_is_written_as_it_is() {
         );
     }
 }
+
+/// No export takes a query that is too long. The place stays without it, however the state is
+/// used then.
+#[test]
+fn a_query_that_is_too_long_is_not_read() {
+    let most = usize::try_from(bigjson_core::limits::QUERY_MAX_BYTES).expect("it fits");
+    let place = Place::new();
+    for (length, is_kept) in [(most, true), (most + 1, false)] {
+        let mut state = one_file(json!({
+            "key": key(1).0, "path": "/x/a.jsonl", "origin": { "from": "named" },
+        }));
+        state["view"]["places"] = json!([{
+            "file": "/x/a.jsonl", "container": [], "fraction": 0.5, "query": "x".repeat(length),
+        }]);
+        let state = opened(&place, state.to_string()).expect("it is read");
+        let places = &state.view.places;
+        assert_eq!((places.len(), places[0].fraction), (1, 0.5));
+        assert_eq!(places[0].query.is_some(), is_kept, "{length}");
+    }
+}

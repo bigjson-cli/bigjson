@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks};
-use bigjson_text::{Text, copies, editing, sessions};
+use bigjson_core::cancel::Cancel;
+use bigjson_core::save::{SaveStep, SaveWatch};
+use bigjson_text::{Text, copies, editing, quitting, sessions};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, errors_in, field_files, fields, gated, index, listed as listed_indexes, logs,
@@ -1493,7 +1495,7 @@ fn what_cannot_be_saved_is_not_left_without_a_question() {
         ] {
             let request = tab.send(name, fields);
             let error = tab.answer(request);
-            assert_eq!(error["code"], "busy", "{error}");
+            assert_eq!(error["code"], "unsaved", "{error}");
             let message = error["message"].as_str().expect("text");
             assert!(
                 message.starts_with(&asked_alone("a")) && message.ends_with(&lose_changed()),
@@ -1557,7 +1559,7 @@ fn both_reasons_are_told_at_once() {
     let mut message = |name: &str, fields: Value| {
         let request = other.send(name, fields);
         let error = other.answer(request);
-        assert_eq!(error["code"], "busy", "{error}");
+        assert_eq!(error["code"], "unsaved", "{error}");
         error["message"].as_str().expect("text").to_owned()
     };
     let until = Instant::now() + Duration::from_secs(20);
@@ -1601,10 +1603,544 @@ fn a_pipe_and_an_unsaved_session_are_told_at_once() {
     ] {
         let request = tab.send(name, fields);
         let error = tab.answer(request);
-        assert_eq!(error["code"], "busy", "{error}");
+        assert_eq!(error["code"], "unsaved", "{error}");
         let message = error["message"].as_str().expect("text");
         assert!(is_both(message, reason, "one", question), "{message}");
     }
+}
+
+// -------------------------------------------------------------- pending changes
+
+/// Holds a save before it writes, as a slow disk does: nobody can stop it there.
+struct SlowDisk(Gate);
+
+impl SaveWatch for SlowDisk {
+    fn before(&self, step: SaveStep) -> std::io::Result<()> {
+        if step == SaveStep::Write(0) {
+            self.0.wait(&Cancel::new());
+        }
+        Ok(())
+    }
+}
+
+/// Puts a new record before the first one.
+fn change(tab: &mut Tab, file: &Value) {
+    let request = send_change(tab, file);
+    let answer = tab.answer(request);
+    assert_eq!(answer.get("ev"), None, "{answer}");
+}
+
+fn send_change(tab: &mut Tab, file: &Value) -> u64 {
+    tab.view(file);
+    let insert = json!({ "kind": "insert", "container": [], "after": null, "text": "7" });
+    tab.send(
+        "change.add",
+        json!({ "file": file["id"], "change": insert }),
+    )
+}
+
+/// The code and the sentence of a request that fails.
+fn told(tab: &mut Tab, op: &str, fields: Value) -> (String, String) {
+    let request = tab.send(op, fields);
+    let error = tab.answer(request);
+    let text = |field: &str| error[field].as_str().unwrap_or_default().to_owned();
+    (text("code"), text("message"))
+}
+
+fn busy(question: impl std::fmt::Display) -> (String, String) {
+    ("busy".to_owned(), question.to_string())
+}
+
+fn empty(force: bool) -> Value {
+    json!({ "name": "new", "files": "none", "force": force })
+}
+
+/// The numbers of changes of the open files.
+fn pending(tab: &mut Tab) -> Vec<Value> {
+    let hello = tab.ask("hello", json!({}));
+    let files = hello["files"].as_array().expect("a list");
+    files.iter().map(|file| file["pending"].clone()).collect()
+}
+
+/// Sends an export that will wait at the gate of the passes.
+fn begin_export(server: &Server, tab: &mut Tab, file: &Value) -> u64 {
+    let view = tab.filter(file, "n > 5");
+    let target = shown_path(&server.path("x.jsonl"));
+    let fields = json!({ "view": view["id"], "format": "jsonl", "path": target });
+    tab.send("export", fields)
+}
+
+#[test]
+fn leaving_asks_for_pending_changes() {
+    for count in [1, 3] {
+        for way in ["open", "leave", "make"] {
+            let server = two_sessions(Hooks::default());
+            let mut tab = server.tab();
+            tab.open(&server.write("d.jsonl", "1\n"));
+            let hello = tab.ask("hello", json!({}));
+            let files = hello["files"].as_array().expect("a list");
+            for file in &files[..count] {
+                change(&mut tab, file);
+            }
+            let question = if count == 1 {
+                editing::discard_and_switch("a.jsonl")
+            } else {
+                editing::discard_all_and_switch("a.jsonl", 2)
+            };
+            let b = id_of(&mut tab, "b");
+            let (op, fields, forced) = match way {
+                "open" => ("session.open", to(&b), by_force(&b)),
+                "leave" => ("session.open", to(&Value::Null), by_force(&Value::Null)),
+                _ => ("session.create", empty(false), empty(true)),
+            };
+            // Without a yes it is asked as often as it is tried.
+            for _ in 0..2 {
+                assert_eq!(told(&mut tab, op, fields.clone()), busy(&question));
+            }
+            // One that is open is not deleted at all.
+            let a = id_of(&mut tab, "a");
+            assert_eq!(tab.refused("session.delete", to(&a)), "busy");
+            let left = pending(&mut tab);
+            assert_eq!(left.iter().filter(|left| **left == 1).count(), count);
+            assert_eq!(states(&mut tab).len(), 2);
+            tab.ask(op, forced);
+            let names: &[&str] = if way == "open" { &["b.json"] } else { &[] };
+            assert_eq!(open(&tab.ask("hello", json!({}))), names);
+            let content = fs::read_to_string(server.path("a.jsonl")).expect("the file");
+            assert_eq!(content, numbered_lines(LINES));
+        }
+    }
+}
+
+/// With the open files nothing is closed, so nothing is asked and nothing is lost.
+#[test]
+fn a_session_from_open_files_keeps_the_changes() {
+    let server = two_sessions(Hooks::default());
+    let (mut tab, hello) = server.greeted_tab();
+    change(&mut tab, &hello["files"][0]);
+    tab.ask("session.create", from_open("mine"));
+    assert_eq!(pending(&mut tab), [json!(1), json!(0)]);
+}
+
+#[test]
+fn a_name_with_a_full_stop() {
+    let (server, _) = unsaved();
+    let mut tab = server.tab();
+    let file = tab.open(&server.write("a. b.jsonl", "1\n"));
+    change(&mut tab, &file);
+    let (code, message) = told(&mut tab, "session.open", to(&Value::Null));
+    assert_eq!(code, "unsaved");
+    let fact = quitting::has_changes("a. b.jsonl");
+    let begins = format!("{fact}, and the {}", not_saved_of("a"));
+    assert!(message.starts_with(&begins), "{message}");
+    assert!(message.ends_with(sessions::LOSE_BOTH.as_str()), "{message}");
+}
+
+#[test]
+fn leaving_while_saving() {
+    let gate = Gate::new();
+    let server = two_sessions(Hooks {
+        save_watch: Some(Arc::new(SlowDisk(gate.clone()))),
+        ..Hooks::default()
+    });
+    let _open = OpenAtEnd(gate.clone());
+    let (mut tab, hello) = server.greeted_tab();
+    let mut other = server.tab();
+    let file = &hello["files"][0];
+    change(&mut other, file);
+    // It was asked about the changes, and not about a save.
+    let changes = editing::discard_and_switch("a.jsonl");
+    let leave = |tab: &mut Tab, force: bool| {
+        let fields = json!({ "session": null, "force": force });
+        told(tab, "session.open", fields)
+    };
+    assert_eq!(leave(&mut tab, false), busy(&changes));
+    let save = other.send("save", json!({ "file": file["id"] }));
+    wait_until("the save", || gate.waiting() == 1);
+    let question = editing::stop_save_and_switch("a.jsonl");
+    assert_eq!(leave(&mut tab, true), busy(&question));
+    assert_eq!(leave(&mut tab, false), busy(&question));
+    // Nothing was stopped by the questions.
+    assert_eq!(gate.waiting(), 1);
+    assert_eq!(leave(&mut tab, true), (String::new(), String::new()));
+    assert_eq!(open(&tab.ask("hello", json!({}))), [""; 0]);
+    let error = other.answer(save);
+    assert_eq!(error["code"], "not_open", "{error}");
+    gate.open();
+    let folder = server.path("a.jsonl");
+    let folder = folder.parent().expect("a folder");
+    wait_until("the end of the save", || {
+        fs::read_dir(folder).expect("the folder").count() == 3
+    });
+    let content = fs::read_to_string(server.path("a.jsonl")).expect("the file");
+    assert_eq!(content, numbered_lines(LINES));
+}
+
+/// The save has ended before the user says yes: nothing would be lost any more.
+#[test]
+fn a_save_that_is_done_is_no_question() {
+    let gate = Gate::new();
+    let server = two_sessions(Hooks {
+        save_watch: Some(Arc::new(SlowDisk(gate.clone()))),
+        ..Hooks::default()
+    });
+    let _open = OpenAtEnd(gate.clone());
+    let (mut tab, hello) = server.greeted_tab();
+    change(&mut tab, &hello["files"][0]);
+    let save = tab.send("save", json!({ "file": hello["files"][0]["id"] }));
+    wait_until("the save", || gate.waiting() == 1);
+    assert_eq!(tab.refused("session.open", to(&Value::Null)), "busy");
+    gate.open();
+    assert_eq!(tab.answer(save).get("ev"), None);
+    tab.ask("session.open", to(&Value::Null));
+    let content = fs::read_to_string(server.path("a.jsonl")).expect("the file");
+    assert!(content.starts_with("7\n{\"n\":1}\n"));
+}
+
+/// A server whose exports wait, with `a.jsonl` indexed and in two tabs.
+fn with_waiting_exports(hooks: Hooks) -> (Server, OpenPassesAtEnd, Value) {
+    let gate = PassGate::new();
+    let open = OpenPassesAtEnd(gate.clone());
+    let (server, in_the_way) = unsaved_with(Hooks {
+        pass_gate: Some(gate),
+        ..hooks
+    });
+    fs::remove_dir(in_the_way).expect("it goes");
+    let file = indexed(&server)["files"][0].clone();
+    (server, open, file)
+}
+
+/// Waits until `export` counts as one that runs, by asking.
+fn export_runs(server: &Server) {
+    let mut tab = server.tab();
+    wait_until_asked(&mut tab, sessions::EXPORT_RUNNING.as_str());
+}
+
+fn wait_until_asked(tab: &mut Tab, question: &str) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while told(tab, "session.create", empty(false)).1 != question {
+        assert!(Instant::now() < until, "not asked in time: {question}");
+        assert_eq!(states(tab).len(), 2, "the session was left");
+    }
+}
+
+#[test]
+fn an_export_and_changes_are_told_together() {
+    let (server, _open, file) = with_waiting_exports(Hooks::default());
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    change(&mut other, &file);
+    begin_export(&server, &mut other, &file);
+    let both = "a.jsonl has pending changes, and an export is running. Switch, and lose both?";
+    wait_until_asked(&mut tab, both);
+    assert_eq!(told(&mut tab, "session.open", to(&Value::Null)), busy(both));
+    tab.ask("session.open", by_force(&Value::Null));
+}
+
+#[test]
+fn a_yes_is_for_the_question_that_was_asked() {
+    let (server, _open, file) = with_waiting_exports(Hooks::default());
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let export = begin_export(&server, &mut other, &file);
+    export_runs(&server);
+    let asked = told(&mut tab, "session.open", to(&Value::Null));
+    assert_eq!(asked, busy(&sessions::EXPORT_RUNNING));
+    change(&mut other, &file);
+    let both = "a.jsonl has pending changes, and an export is running. Switch, and lose both?";
+    let forced = by_force(&Value::Null);
+    assert_eq!(told(&mut tab, "session.open", forced.clone()), busy(both));
+    assert_eq!(pending(&mut tab)[0], 1);
+    // A question of another tab is none of this one.
+    let mut third = server.tab();
+    assert_eq!(told(&mut third, "session.open", forced.clone()), busy(both));
+    // More of a file that it was asked about.
+    change(&mut other, &file);
+    assert_eq!(told(&mut tab, "session.open", forced.clone()), busy(both));
+    assert_eq!(pending(&mut tab)[0], 2);
+    assert!(!other.waiting.iter().any(|message| message["re"] == export));
+    tab.ask("session.open", forced);
+    assert_eq!(other.answer(export)["code"], "cancelled");
+    assert_eq!(pending(&mut tab), [Value::Null; 0]);
+}
+
+/// The other way round: the yes was for the changes, and then an export began.
+#[test]
+fn a_yes_to_changes_stops_no_export() {
+    let (server, _open, file) = with_waiting_exports(Hooks::default());
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    change(&mut other, &file);
+    assert_eq!(
+        told(&mut tab, "session.open", to(&Value::Null)),
+        busy(editing::discard_and_switch("a.jsonl"))
+    );
+    begin_export(&server, &mut other, &file);
+    let both = "a.jsonl has pending changes, and an export is running. Switch, and lose both?";
+    let mut third = server.tab();
+    wait_until_asked(&mut third, both);
+    let forced = by_force(&Value::Null);
+    assert_eq!(told(&mut tab, "session.open", forced.clone()), busy(both));
+    tab.ask("session.open", forced);
+}
+
+/// What the tab was asked is about files that another tab has closed since.
+#[test]
+fn a_question_of_before_the_switch() {
+    let (server, _open, file) = with_waiting_exports(Hooks::default());
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    begin_export(&server, &mut other, &file);
+    export_runs(&server);
+    assert_eq!(tab.refused("session.open", to(&Value::Null)), "busy");
+    let a = id_of(&mut tab, "a");
+    let b = id_of(&mut tab, "b");
+    // The other tab was asked nothing, and nothing but the export is there.
+    other.ask("session.open", by_force(&b));
+    other.ask("session.open", to(&a));
+    let file = indexed(&server)["files"][0].clone();
+    begin_export(&server, &mut other, &file);
+    export_runs(&server);
+    let forced = by_force(&Value::Null);
+    assert_eq!(tab.refused("session.open", forced.clone()), "busy");
+    tab.ask("session.open", forced);
+}
+
+#[test]
+fn a_force_without_a_question() {
+    let server = two_sessions(Hooks::default());
+    let (mut tab, hello) = server.greeted_tab();
+    let b = id_of(&mut tab, "b");
+    change(&mut tab, &hello["files"][0]);
+    let question = busy(editing::discard_and_switch("a.jsonl"));
+    assert_eq!(told(&mut tab, "session.open", by_force(&b)), question);
+    assert_eq!(pending(&mut tab), [json!(1), json!(0)]);
+    assert_eq!(told(&mut tab, "session.create", empty(true)).0, "");
+    // Nothing is pending, and the answer of before is used up.
+    tab.ask("session.open", by_force(&b));
+    let file = tab.ask("hello", json!({}))["files"][0].take();
+    assert_eq!(file["name"], "b.json");
+}
+
+/// A yes is good for one switch only.
+#[test]
+fn a_yes_is_used_up() {
+    let server = two_sessions(Hooks::default());
+    let (mut tab, hello) = server.greeted_tab();
+    let (a, b) = (id_of(&mut tab, "a"), id_of(&mut tab, "b"));
+    change(&mut tab, &hello["files"][0]);
+    assert_eq!(tab.refused("session.open", to(&b)), "busy");
+    tab.ask("session.open", by_force(&b));
+    tab.ask("session.open", to(&a));
+    let file = tab.ask("hello", json!({}))["files"][0].take();
+    change(&mut tab, &file);
+    assert_eq!(tab.refused("session.open", by_force(&b)), "busy");
+}
+
+#[test]
+fn a_session_that_cannot_be_written() {
+    let gate = PassGate::new();
+    let _open = OpenPassesAtEnd(gate.clone());
+    let (server, _) = unsaved_with(Hooks {
+        pass_gate: Some(gate.clone()),
+        ..Hooks::default()
+    });
+    let file = indexed(&server)["files"][0].clone();
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let leave = |tab: &mut Tab, force: bool| {
+        let fields = json!({ "session": null, "force": force });
+        let (code, message) = told(tab, "session.open", fields);
+        assert_eq!(code, "unsaved", "{message}");
+        message
+    };
+    let message = leave(&mut tab, false);
+    assert!(message.starts_with(&asked_alone("a")), "{message}");
+    // The yes to that is none to the changes that have come since.
+    change(&mut other, &file);
+    let session = not_saved_of("a");
+    let message = leave(&mut tab, true);
+    let begins = format!("a.jsonl has pending changes, and the {session}");
+    assert!(message.starts_with(&begins), "{message}");
+    assert!(message.ends_with("Switch, and lose both?"), "{message}");
+    begin_export(&server, &mut other, &file);
+    let begins = format!("a.jsonl has pending changes, an export is running, and the {session}");
+    let until = Instant::now() + Duration::from_secs(20);
+    let message = loop {
+        let message = leave(&mut tab, false);
+        if message.starts_with(&begins) {
+            break message;
+        }
+        assert!(Instant::now() < until, "{message}");
+    };
+    assert!(
+        message.ends_with("Switch, and lose all of it?"),
+        "{message}"
+    );
+    tab.ask("session.open", by_force(&Value::Null));
+}
+
+/// What was piped in goes with its file when no session has it, also while more is coming. A yes
+/// to the end of the reading alone would not say so.
+#[test]
+fn open_input_does_not_hide_that_no_session_has_the_data() {
+    let both = "Standard input is still open, and the piped data is in no session. Switch, and \
+                lose both?";
+    for is_beside_a_session in [false, true] {
+        let (program, _input, mut tab, _) = piped(&[], "1\n2\n", false);
+        if is_beside_a_session {
+            assert_eq!(tab.refused("session.create", from_open("mine")), "busy");
+            let fields = json!({ "name": "mine", "files": "current", "force": true });
+            tab.ask("session.create", fields);
+        }
+        assert_eq!(told(&mut tab, "session.create", empty(false)), busy(both));
+        if is_beside_a_session {
+            // Without a session there is none to be left.
+            assert_eq!(told(&mut tab, "session.open", to(&Value::Null)), busy(both));
+        }
+        let copies = program.place.folders().copies;
+        assert!(!is_empty(&copies));
+        tab.ask("session.create", empty(true));
+        wait_until("the end of the copy", || is_empty(&copies));
+    }
+}
+
+/// Another tab has made a session from the open files since. That one cannot be written either,
+/// and nobody was asked about it.
+#[test]
+fn a_yes_about_one_session_is_none_about_the_next() {
+    let (server, _) = unsaved();
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let (code, message) = told(&mut tab, "session.open", to(&Value::Null));
+    assert_eq!(code, "unsaved");
+    assert!(message.starts_with(&asked_alone("a")), "{message}");
+    assert_eq!(other.refused("session.create", from_open("yy")), "unsaved");
+    let fields = json!({ "name": "yy", "files": "current", "force": true });
+    other.ask("session.create", fields);
+    let folder = folder_of(&server.place, "yy");
+    fs::create_dir(folder.join("session.jsonl.new")).expect("a folder");
+    other.open(&server.write("d.jsonl", "1\n"));
+    let forced = by_force(&Value::Null);
+    let (code, message) = told(&mut tab, "session.open", forced.clone());
+    assert_eq!(code, "unsaved", "{message}");
+    assert!(message.starts_with(&asked_alone("yy")), "{message}");
+    assert_eq!(pending(&mut tab).len(), 4);
+    tab.ask("session.open", forced);
+}
+
+/// A step takes its time between the request and the moment in which its change is seen.
+#[test]
+fn a_change_on_its_way_is_not_lost() {
+    let gate = Gate::new();
+    gate.open();
+    let server = two_sessions(Hooks {
+        step_gate: Some(gate.clone()),
+        ..Hooks::default()
+    });
+    let _open = OpenAtEnd(gate.clone());
+    let (mut tab, hello) = server.greeted_tab();
+    let file = &hello["files"][0];
+    let changes = busy(editing::discard_and_switch("a.jsonl"));
+    // One behind the other, as a page can send them.
+    for round in 1..=20 {
+        let step = send_change(&mut tab, file);
+        assert_eq!(told(&mut tab, "session.open", to(&Value::Null)), changes);
+        assert_eq!(tab.answer(step).get("ev"), None);
+        assert_eq!(pending(&mut tab)[0], round);
+    }
+    tab.ask("change.discard", json!({ "file": file["id"] }));
+
+    // One that takes long is a question of its own, for another tab too.
+    let mut other = server.tab();
+    let runs = busy(&quitting::STOP_CHANGE_AND_SWITCH);
+    gate.close();
+    let step = send_change(&mut tab, file);
+    wait_until("the step", || gate.waiting() == 1);
+    let forced = by_force(&Value::Null);
+    assert_eq!(told(&mut other, "session.open", to(&Value::Null)), runs);
+    assert_eq!(gate.waiting(), 1);
+    // It is made before the yes: that is a change with a name now.
+    gate.open();
+    assert_eq!(tab.answer(step).get("ev"), None);
+    assert_eq!(told(&mut other, "session.open", forced.clone()), changes);
+    assert_eq!(pending(&mut tab)[0], 1);
+
+    // On a disk that hangs, a yes leaves all the same.
+    gate.close();
+    let step = send_change(&mut tab, file);
+    wait_until("the step", || gate.waiting() == 1);
+    let both = "a.jsonl has pending changes, and a change is being made. Switch, and lose both?";
+    assert_eq!(told(&mut other, "session.open", forced.clone()), busy(both));
+    other.ask("session.open", forced);
+    assert_eq!(tab.answer(step)["code"], "not_open");
+    gate.open();
+    let content = fs::read_to_string(server.path("a.jsonl")).expect("the file");
+    assert_eq!(content, numbered_lines(LINES));
+}
+
+/// A change and a switch without a yes in the same moment. Either the switch sees the change and
+/// asks, or the change is refused. Never is it made and gone.
+#[test]
+fn a_switch_and_a_change_at_once() {
+    let server = two_sessions(Hooks::default());
+    let (mut one, mut two) = (server.tab(), server.tab());
+    let (a, b) = (id_of(&mut one, "a"), id_of(&mut one, "b"));
+    for round in 0..60 {
+        let file = one.ask("hello", json!({}))["files"][0].take();
+        one.view(&file);
+        two.settle();
+        let insert = json!({ "kind": "insert", "container": [], "after": null, "text": "7" });
+        let fields = json!({ "file": file["id"], "change": insert });
+        let (first, second) = if round % 2 == 0 {
+            let change = one.send("change.add", fields);
+            (change, two.send("session.open", to(&b)))
+        } else {
+            let switch = two.send("session.open", to(&b));
+            (one.send("change.add", fields), switch)
+        };
+        let is_made = one.answer(first).get("ev").is_none();
+        let is_left = two.answer(second).get("ev").is_none();
+        assert_ne!(is_made, is_left, "round {round}");
+        if is_made {
+            assert_eq!(pending(&mut one)[0], 1, "round {round}");
+            two.ask("session.open", by_force(&b));
+        }
+        one.ask("session.open", to(&a));
+    }
+}
+
+/// Many tabs change a file while another one tries to leave. Without a yes nobody loses one.
+#[test]
+fn no_change_is_lost_in_a_crowd() {
+    let server = two_sessions(Hooks::default());
+    let hello = server.greeted_tab().1;
+    let file = &hello["files"][0];
+    let made = std::sync::atomic::AtomicU64::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                let mut tab = server.tab();
+                for _ in 0..30 {
+                    let request = send_change(&mut tab, file);
+                    let answer = tab.answer(request);
+                    if answer.get("ev").is_none() {
+                        made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    } else {
+                        // Never because its file was closed.
+                        assert_ne!(answer["code"], "not_open", "{answer}");
+                    }
+                }
+            });
+        }
+        scope.spawn(|| {
+            let mut tab = server.tab();
+            // The first change can come after the first of these.
+            wait_until("a change", || {
+                made.load(std::sync::atomic::Ordering::SeqCst) > 0
+            });
+            for _ in 0..100 {
+                assert_eq!(tab.refused("session.open", to(&Value::Null)), "busy");
+            }
+        });
+    });
+    let mut tab = server.tab();
+    let made = made.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(pending(&mut tab)[0], made);
 }
 
 /// How the sentence of a session `name` that cannot be saved begins in a question.
@@ -1984,6 +2520,8 @@ fn piped_file(tab: &mut Tab, word: &str) -> Value {
 
 /// A session is open, and what was piped in is not in it: `Save without it`.
 fn saved_without(input: PipeWriter, tab: &mut Tab, has_ended: bool) -> Option<PipeWriter> {
+    // Whatever it was asked before, this is another question.
+    assert_eq!(tab.refused("session.create", from_open("mine")), "busy");
     let mut fields = from_open("mine");
     fields["force"] = true.into();
     tab.ask("session.create", fields);
@@ -2008,7 +2546,9 @@ fn exporting(server: &Server, file: &Value) -> Tab {
         let request = tab.send("session.open", to(&Value::Null));
         let answer = tab.next_that("the answer", |message| message["re"] == request);
         let message = answer["message"].as_str().unwrap_or_default();
-        message.contains(sessions::EXPORT_RUNNING.as_str())
+        message
+            .to_lowercase()
+            .contains(quitting::AN_EXPORT_RUNS.as_str())
     });
     tab
 }
@@ -2020,38 +2560,18 @@ fn cannot_be_saved(server: &Server, tab: &mut Tab, name: &str) {
     tab.open(&server.write("late.json", "[1]"));
 }
 
-fn change(tab: &mut Tab, file: &Value) {
-    tab.view(file);
-    let insert = json!({ "kind": "insert", "container": [], "after": null, "text": "1" });
-    tab.ask(
-        "change.add",
-        json!({ "file": file["id"], "change": insert }),
-    );
-}
-
-fn asked(tab: &mut Tab, name: &str, fields: Value) -> String {
-    let request = tab.send(name, fields);
-    let error = tab.answer(request);
-    assert_eq!(error["code"], "busy", "{error}");
-    error["message"].as_str().expect("text").to_owned()
-}
-
-/// Every way that closes the files asks `expected`, and nothing has changed.
-fn all_ways_ask(tab: &mut Tab, other: &Value, expected: impl Fn(&str) -> bool) {
+/// Every way that closes the files asks `expected`, with this code, and nothing has changed.
+fn all_ways_ask(tab: &mut Tab, other: &Value, code: &str, expected: impl Fn(&str) -> bool) {
     let new = json!({ "name": "new", "files": "none" });
     for (name, fields) in [
         ("session.open", to(other)),
         ("session.open", to(&Value::Null)),
         ("session.create", new),
     ] {
-        let message = asked(tab, name, fields);
+        let (told_code, message) = told(tab, name, fields);
+        assert_eq!(told_code, code, "{name}: {message:?}");
         assert!(expected(&message), "{name}: {message:?}");
     }
-}
-
-fn lines(texts: &[&Text]) -> String {
-    let texts: Vec<&str> = texts.iter().map(|text| text.as_str()).collect();
-    texts.join("\n")
 }
 
 /// Another session to switch to: that of a duplicate.
@@ -2073,8 +2593,9 @@ fn an_export_does_not_hide_piped_data_that_no_session_has() {
     saved_without(input, &mut tab, true);
     let other = duplicate(&mut tab, "mine");
     let _export = exporting(&server, &file);
-    let expected = lines(&[&sessions::PIPED_IN_NO_SESSION, &sessions::EXPORT_RUNNING]);
-    all_ways_ask(&mut tab, &other, |message| message == expected);
+    let expected =
+        "An export is running, and the piped data is in no session. Switch, and lose both?";
+    all_ways_ask(&mut tab, &other, "busy", |message| message == expected);
 }
 
 #[test]
@@ -2085,8 +2606,8 @@ fn an_export_does_not_hide_a_reading() {
     let file = piped_file(&mut tab, "arriving");
     let other = duplicate(&mut tab, "one");
     let _export = exporting(&server, &file);
-    let expected = lines(&[&sessions::EXPORT_RUNNING, &sessions::INPUT_OPEN]);
-    all_ways_ask(&mut tab, &other, |message| message == expected);
+    let expected = "An export is running, and piped data is still coming. Switch, and lose both?";
+    all_ways_ask(&mut tab, &other, "busy", |message| message == expected);
 }
 
 #[test]
@@ -2095,14 +2616,15 @@ fn a_reading_does_not_hide_that_no_session_has_the_data() {
     let _open = OpenPassesAtEnd(gate);
     let mut tab = server.tab();
     piped_file(&mut tab, "arriving");
-    let expected = lines(&[&sessions::PIPED_IN_NO_SESSION, &sessions::INPUT_OPEN]);
+    let expected = "Standard input is still open, and the piped data is in no session. Switch, and \
+                    lose both?";
     // Without a session there is none to leave.
     let new = json!({ "name": "new", "files": "none" });
-    assert_eq!(asked(&mut tab, "session.create", new), expected);
+    assert_eq!(told(&mut tab, "session.create", new), busy(expected));
     // Saved without it, too.
     let _input = saved_without(input, &mut tab, false);
     let other = duplicate(&mut tab, "mine");
-    all_ways_ask(&mut tab, &other, |message| message == expected);
+    all_ways_ask(&mut tab, &other, "busy", |message| message == expected);
 }
 
 #[test]
@@ -2114,23 +2636,20 @@ fn pending_changes_do_not_hide_piped_data_that_no_session_has() {
     saved_without(input, &mut tab, true);
     let other = duplicate(&mut tab, "mine");
     change(&mut tab, &file);
-    let changes = editing::discard_and_switch(file["name"].as_str().expect("a name"));
-    let expected = lines(&[&changes, &sessions::PIPED_IN_NO_SESSION]);
-    all_ways_ask(&mut tab, &other, |message| message == expected);
+    let expected = "stdin has pending changes, and the piped data is in no session. Switch, and \
+                    lose both?";
+    all_ways_ask(&mut tab, &other, "busy", |message| message == expected);
 }
 
-/// The sentence of a session that cannot be written stands among those of other reasons, and
-/// with one alone it is one sentence with it.
+/// The session that cannot be written is the last of the reasons in the sentence.
 #[test]
 fn a_session_that_cannot_be_written_is_told_with_each_reason() {
-    for (has_ended, has_changes, reasons) in [
-        (true, false, vec![&sessions::PIPED_IN_NO_SESSION]),
-        (
-            false,
-            false,
-            vec![&sessions::PIPED_IN_NO_SESSION, &sessions::INPUT_OPEN],
-        ),
-        (true, true, vec![&sessions::PIPED_IN_NO_SESSION]),
+    let reading = "Standard input is still open, the piped data is in no session";
+    let changes = "stdin has pending changes, the piped data is in no session";
+    for (has_ended, has_changes, begins) in [
+        (true, false, None),
+        (false, false, Some(reading)),
+        (true, true, Some(changes)),
     ] {
         let (server, input, gate) = piping(&[]);
         let _open = OpenPassesAtEnd(gate);
@@ -2142,25 +2661,16 @@ fn a_session_that_cannot_be_written_is_told_with_each_reason() {
         if has_changes {
             change(&mut tab, &file);
         }
-        all_ways_ask(&mut tab, &other, |message| {
-            if reasons.len() == 1 && !has_changes {
-                return is_both(message, reasons[0], "mine", &sessions::LOSE_BOTH);
-            }
-            let rows: Vec<&str> = message.split('\n').collect();
-            let unsaved =
-                |row: &str| row.starts_with(&asked_alone("mine")) && row.ends_with(&lose_changed());
-            if has_changes {
-                let name = file["name"].as_str().expect("a name");
-                rows.len() == 3
-                    && rows[0] == editing::discard_and_switch(name).as_str()
-                    && rows[1] == reasons[0].as_str()
-                    && unsaved(rows[2])
-            } else {
-                // Those that lose something come first.
-                rows.len() == 3
-                    && rows[0] == reasons[0].as_str()
-                    && unsaved(rows[1])
-                    && rows[2] == reasons[1].as_str()
+        all_ways_ask(&mut tab, &other, "unsaved", |message| match begins {
+            None => is_both(
+                message,
+                &sessions::PIPED_IN_NO_SESSION,
+                "mine",
+                &sessions::LOSE_BOTH,
+            ),
+            Some(begins) => {
+                message.starts_with(&format!("{begins}, and the {}", not_saved_of("mine")))
+                    && message.ends_with(quitting::LOSE_ALL.as_str())
             }
         });
     }
@@ -2181,11 +2691,11 @@ fn a_yes_does_not_stop_an_export_that_began_after_the_question() {
     let b = id_of(&mut tab, "b");
     change(&mut tab, &hello["files"][0]);
     let changes = editing::discard_and_switch("a.jsonl");
-    assert_eq!(asked(&mut tab, "session.open", to(&b)), changes.as_str());
+    assert_eq!(told(&mut tab, "session.open", to(&b)), busy(changes));
     // Another tab starts it while the question is open.
     let _export = exporting(&server, &hello["files"][0]);
-    let both = lines(&[&changes, &sessions::EXPORT_RUNNING]);
-    assert_eq!(asked(&mut tab, "session.open", by_force(&b)), both);
+    let both = "a.jsonl has pending changes, and an export is running. Switch, and lose both?";
+    assert_eq!(told(&mut tab, "session.open", by_force(&b)), busy(both));
     let new = json!({ "name": "new", "files": "none", "force": true });
     // Now both were said.
     tab.ask("session.create", new);
@@ -2202,22 +2712,14 @@ fn a_yes_about_an_export_does_not_delete_piped_data() {
     let id = id_of(&mut tab, "mine");
     // The tab was asked about the export while the session still had nothing to lose.
     let _export = exporting(&server, &file);
-    let expected = lines(&[
-        &sessions::PIPED_IN_NO_SESSION,
-        &sessions::EXPORT_RUNNING,
-        &sessions::INPUT_OPEN,
-    ]);
-    assert_eq!(asked(&mut tab, "session.open", to(&other)), expected);
+    let expected = "An export is running, piped data is still coming, and the piped data is in no \
+                    session. Switch, and lose all of it?";
+    assert_eq!(told(&mut tab, "session.open", to(&other)), busy(expected));
     change(&mut tab, &file);
     // A change since the question is a new reason.
-    let changes = editing::discard_and_switch(file["name"].as_str().expect("a name"));
-    let now = lines(&[
-        &changes,
-        &sessions::PIPED_IN_NO_SESSION,
-        &sessions::EXPORT_RUNNING,
-        &sessions::INPUT_OPEN,
-    ]);
-    assert_eq!(asked(&mut tab, "session.open", by_force(&other)), now);
+    let now = "stdin has pending changes, an export is running, piped data is still coming, and \
+               the piped data is in no session. Switch, and lose all of it?";
+    assert_eq!(told(&mut tab, "session.open", by_force(&other)), busy(now));
     tab.ask("session.open", by_force(&other));
     assert_ne!(id, other);
     assert!(is_empty(&server.place.folders().copies));

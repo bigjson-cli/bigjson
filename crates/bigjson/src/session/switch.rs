@@ -10,11 +10,11 @@ use bigjson_text::sessions;
 
 use super::requests::{Context, prefs};
 use super::saved::Current;
-use super::tab::Kind;
+use super::tab::{Kind, Tab};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::indexes::field_bytes_in;
-use crate::files::{Asked, Files, Histories, lock};
+use crate::files::{Files, Histories, Loss, NotLeft, lock};
 use crate::pipe::Notices;
 use crate::prefs::starred as marked;
 use crate::protocol::{
@@ -40,6 +40,8 @@ pub(crate) struct Sessions {
     pub turn: tokio::sync::Mutex<()>,
     /// Those that were opened here.
     opened: Mutex<Vec<Weak<Locked>>>,
+    /// The last question of each tab.
+    asked: Mutex<Vec<(Weak<Tab>, Loss)>>,
     let_go_max: Duration,
 }
 
@@ -51,6 +53,7 @@ impl Sessions {
             notices,
             turn: tokio::sync::Mutex::default(),
             opened: Mutex::default(),
+            asked: Mutex::default(),
             let_go_max: hooks.let_go_max.unwrap_or(LET_GO_MAX),
         }
     }
@@ -69,6 +72,23 @@ impl Sessions {
         opened.retain(|locked| locked.strong_count() > 0);
         opened.push(Arc::downgrade(current.locked()));
         Arc::new(current)
+    }
+
+    /// What a request of this tab says yes to. `force` answers the question that the tab was
+    /// asked last, and no other.
+    fn yes_of(&self, tab: &Arc<Tab>, force: bool) -> Loss {
+        let asked = lock(&self.asked);
+        let asked = asked.iter().find(|(of, _)| is_tab(of, tab));
+        let asked = asked.filter(|_| force).map(|(_, loss)| loss.clone());
+        asked.unwrap_or_else(|| Loss::from(force))
+    }
+
+    /// Notes what the tab is asked now. A yes to it is used up by the switch: what was asked is
+    /// about the files that were open before.
+    fn note_question(&self, tab: &Arc<Tab>, question: Loss) {
+        let mut asked = lock(&self.asked);
+        asked.retain(|(of, _)| of.strong_count() > 0 && !is_tab(of, tab));
+        asked.push((Arc::downgrade(tab), question));
     }
 
     /// Whether the session was open here, and somebody still holds it.
@@ -155,6 +175,10 @@ impl Sessions {
     }
 }
 
+fn is_tab(weak: &Weak<Tab>, tab: &Arc<Tab>) -> bool {
+    std::ptr::eq(weak.as_ptr(), Arc::as_ptr(tab))
+}
+
 /// No other bigjson has the session, so this is not `session_busy`.
 fn still_held() -> Failure {
     Failure::said(ErrorCode::ReadFailed, sessions::STILL_HELD.clone())
@@ -185,10 +209,14 @@ impl Context {
         work.run(&work.sessions, move || job(&app)).await?
     }
 
-    /// Runs a job that opens another session. It gets what answers the request.
+    /// Runs a job that opens another session. It gets what the user has said yes to, and what
+    /// answers the request.
     async fn in_turn(
         &self,
-        job: impl FnOnce(&App, &dyn Fn(Option<OpenSession>)) -> Result<(), Failure> + Send + 'static,
+        force: bool,
+        job: impl FnOnce(&App, &Loss, &dyn Fn(Option<OpenSession>)) -> Result<(), NotLeft>
+        + Send
+        + 'static,
     ) -> Result<(), Failure> {
         let _turn = self.tab.turn(Kind::Open).await;
         let _one = self.app.sessions.turn.lock().await;
@@ -196,8 +224,18 @@ impl Context {
         let call = Arc::clone(&self.call);
         let work = &self.app.work;
         let job = move || {
-            job(&app, &|session| {
+            let sessions = &app.sessions;
+            let done = job(&app, &sessions.yes_of(&tab, force), &|session| {
                 tab.answer(&call, &SessionOpenAnswer { session });
+            });
+            done.map_err(|reason| match reason {
+                NotLeft::Failed(failure) => failure,
+                // Noted before the tab hears it, and can say yes.
+                NotLeft::Asked(loss) => {
+                    let question = loss.question();
+                    sessions.note_question(&tab, *loss);
+                    question
+                }
             })
         };
         work.run(&work.switches, job).await?
@@ -272,15 +310,14 @@ pub(super) async fn delete(context: &Context, request: SessionDelete) -> Result<
 /// `session.open`.
 pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), Failure> {
     let SessionOpen { id, force } = request;
-    let tab = Arc::clone(&context.tab);
-    let switch = context.in_turn(move |app, answer| {
+    let switch = context.in_turn(force, move |app, yes, answer| {
         let (files, sessions) = (&app.files, &app.sessions);
         if files.saved().map(|open| open.id().clone()) == id {
             // Without a word to the others: nothing has changed.
             answer(files.session_in(&files.hub()));
             return Ok(());
         }
-        if let Err(reason) = files.may_switch(force, &tab.switch_asked) {
+        if let Err(reason) = files.may_leave(yes) {
             if let Some(id) = &id {
                 sessions.look_at(id, files)?;
             }
@@ -290,7 +327,7 @@ pub(super) async fn open(context: &Context, request: SessionOpen) -> Result<(), 
         let next = id.map(|id| sessions.ask(&id, files, |saved| saved.open(&id)));
         let next = next.transpose()?;
         let next = next.map(|locked| sessions.current(locked, &app.hooks));
-        files.switch_to(next.as_ref(), force, &tab.switch_asked, answer)
+        files.switch_to(next.as_ref(), yes, answer)
     });
     switch.await
 }
@@ -300,12 +337,11 @@ pub(super) async fn create(context: &Context, request: SessionCreate) -> Result<
     let SessionCreate { name, files, force } = request;
     // Set when the tab goes, as for the opening of a file.
     let cancel = context.call.cancel.clone();
-    let tab = Arc::clone(&context.tab);
-    let create = context.in_turn(move |app, answer| {
+    let create = context.in_turn(force, move |app, yes, answer| {
         let name = checked_name(&name)?;
         match files {
-            SessionFiles::None => create_empty(app, &name, force, &tab.switch_asked, answer),
-            SessionFiles::Current => create_from_open(app, &name, force, &cancel, answer),
+            SessionFiles::None => create_empty(app, &name, yes, answer),
+            SessionFiles::Current => create_from_open(app, &name, yes, &cancel, answer),
         }
     });
     create.await
@@ -315,12 +351,11 @@ pub(super) async fn create(context: &Context, request: SessionCreate) -> Result<
 fn create_empty(
     app: &App,
     name: &str,
-    force: bool,
-    asked: &Asked,
+    yes: &Loss,
     answer: &dyn Fn(Option<OpenSession>),
-) -> Result<(), Failure> {
+) -> Result<(), NotLeft> {
     let (files, sessions) = (&app.files, &app.sessions);
-    if let Err(reason) = files.may_switch(force, asked) {
+    if let Err(reason) = files.may_leave(yes) {
         sessions.check_free(name)?;
         return Err(reason);
     }
@@ -332,7 +367,7 @@ fn create_empty(
     };
     let next = sessions.current(sessions.saved.create(name, state)?, &app.hooks);
     let id = next.locked().id().clone();
-    let switched = files.switch_to(Some(&next), force, asked, answer);
+    let switched = files.switch_to(Some(&next), yes, answer);
     if switched.is_err() {
         drop(next);
         sessions.unmake(&id);
@@ -344,19 +379,41 @@ fn create_empty(
 fn create_from_open(
     app: &App,
     name: &str,
-    force: bool,
+    yes: &Loss,
     cancel: &Cancel,
     answer: &dyn Fn(Option<OpenSession>),
-) -> Result<(), Failure> {
+) -> Result<(), NotLeft> {
     let (files, sessions) = (&app.files, &app.sessions);
     let histories = starred(app);
     // It has its name from the start, so nobody else can take it.
     let next = sessions.current(sessions.saved.create(name, State::default())?, &app.hooks);
     let id = next.locked().id().clone();
-    let made = files.make_from_open(&next, histories, force, cancel, answer);
+    let made = files.make_from_open(&next, histories, yes, cancel, answer);
     if made.is_err() {
         drop(next);
         sessions.unmake(&id);
     }
     made
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::folders::Folders;
+
+    /// A page that is loaded again is another tab, and a browser can run for weeks.
+    #[test]
+    fn the_question_of_a_closed_tab_is_forgotten() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let saved = SavedSessions::new(&folders, None).expect("a folder");
+        let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+        let sessions = Sessions::new(saved, false, notices, &Hooks::default());
+        for id in 0..9 {
+            let tab = Arc::new(Tab::new(id));
+            sessions.note_question(&tab, Loss::default());
+            sessions.note_question(&tab, Loss::default());
+            assert_eq!(lock(&sessions.asked).len(), 1, "{id}");
+        }
+    }
 }

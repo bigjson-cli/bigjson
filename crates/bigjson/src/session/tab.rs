@@ -17,7 +17,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::failure::Failure;
-use crate::files::{Asked, File, NotOpen, lock, not_open};
+use crate::files::{File, NotOpen, lock, not_open};
 use crate::protocol::{
     AnswerMessage, ChangesUpdated, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged,
     FileId, IndexState, RecordId, ServerEvent, ViewId,
@@ -61,8 +61,6 @@ pub(crate) struct Tab {
     load: watch::Sender<Load>,
     calls: Mutex<Calls>,
     asked: Mutex<Vec<(FileId, u64)>>,
-    /// Before the open files were to be closed for another session.
-    pub switch_asked: Asked,
     /// One for each [`Kind`].
     turns: [Arc<Semaphore>; 6],
 }
@@ -178,6 +176,11 @@ impl Call {
         *lock(&self.holder) = Some(holder);
     }
 
+    /// Only the requests that make a step can be stopped in this way.
+    fn is_step(&self) -> bool {
+        self.stops == Stops::WhenItCan
+    }
+
     fn is_export(&self) -> bool {
         matches!(*lock(&self.holder), Some(Holder::File(_)))
     }
@@ -199,7 +202,6 @@ impl Tab {
             load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
             asked: Mutex::default(),
-            switch_asked: Asked::default(),
             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
         }
     }
@@ -348,6 +350,21 @@ impl Tab {
     pub fn has_export(&self) -> bool {
         let calls = lock(&self.calls);
         calls.open.values().any(|call| call.is_export())
+    }
+
+    /// Whether a step of changes was asked for and has no answer yet. It counts from the moment
+    /// in which its request was read, and ends in the step in which its change is shown.
+    pub fn has_step(&self) -> bool {
+        let calls = lock(&self.calls);
+        calls.open.values().any(|call| call.is_step())
+    }
+
+    /// Ends the steps and the saves that are on their way: their files are closed.
+    pub fn stop_steps(&self) {
+        let is_save = |call: &Call| call.stops == Stops::WhenItCanAndOnlyIfTold;
+        self.stop_all(&not_open(NotOpen::File), |call| {
+            call.is_step() || is_save(call)
+        });
     }
 
     /// The server has asked this tab whether the changes of these files may be lost.

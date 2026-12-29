@@ -15,10 +15,11 @@ import type {
   RecordId,
   ValuePath,
 } from '../protocol/index.ts';
-import { type Text, told } from '../text.ts';
+import type { Text } from '../text.ts';
 import * as editing from '../texts/editing.ts';
 import * as files from '../texts/files.ts';
 import * as filters from '../texts/filters.ts';
+import * as quitting from '../texts/quitting.ts';
 import * as sessionTexts from '../texts/sessions.ts';
 import { type DemoRecord, wholeText } from './containers.ts';
 import {
@@ -150,6 +151,24 @@ interface Asked {
   saves: Set<FileId>;
   /** It was asked about the export that runs, too. */
   isExport?: boolean;
+}
+
+/** Why the user is asked before all files are closed. */
+interface Reason {
+  /** The question, when it is the only one. */
+  alone: Text;
+  /** Its part of the sentence about several. The first is never the export, which begins small. */
+  fact: Text;
+}
+
+/** One sentence that names all of them, as the program says it. */
+function questionAbout(reasons: readonly Reason[]): Text {
+  const [first, ...others] = reasons as [Reason, ...Reason[]];
+  const last = others.pop();
+  if (!last) return first.alone;
+  const before = others.reduce((all, { fact }) => quitting.listed(all, fact), first.fact);
+  const how = others.length === 0 ? sessionTexts.loseBoth : quitting.loseAll;
+  return quitting.asked(quitting.andLast(before, last.fact), how);
 }
 
 export class DemoPending {
@@ -284,8 +303,8 @@ export class DemoPending {
   }
 
   /**
-   * Before all files are closed: one question with every reason, one in a line. `force` says yes
-   * to what this tab was asked, and to nothing else. Without a question before it, the yes of a
+   * Before all files are closed: one question that names every reason. `force` says yes to
+   * what this tab was asked, and to nothing else. Without a question before it, the yes of a
    * page can only be for the export.
    */
   mayLeave(tab: DemoTab, force: boolean, isExporting: boolean): void {
@@ -294,23 +313,35 @@ export class DemoPending {
     const open = this.#server.files.map(({ id }) => this.#server.file(id));
     const saves = open.filter(({ saving }) => saving);
     const unsaved = open.filter((file) => !file.saving && this.count(file) > 0);
-    const lines: Text[] = [];
+    const reasons: Reason[] = [];
     let isNew = false;
-    const [save] = saves;
+    const [save, ...otherSaves] = saves;
     if (save) {
-      lines.push(editing.stopSaveAndSwitch(save.info.name));
+      const { name } = save.info;
+      const all = quitting.nameAndOthers(name, otherSaves.length);
+      const isOne = otherSaves.length === 0;
+      const fact = isOne ? quitting.isSaved(name) : quitting.areSaved(all);
+      const withChanges = isOne ? editing.stopSaveAndSwitch(name) : quitting.stopAllAndSwitch(all);
+      // A save as can be under way without any change.
+      const isChanged = saves.some((file) => this.count(file) > 0);
+      reasons.push({ alone: isChanged ? withChanges : quitting.asked(fact, quitting.stopAndSwitch), fact });
       isNew = !saves.every(({ info }) => known?.saves.has(info.id));
     }
     const [first, ...others] = unsaved;
     if (first) {
       const { name } = first.info;
-      lines.push(
-        others.length > 0 ? editing.discardAllAndSwitch(name, others.length) : editing.discardAndSwitch(name),
+      reasons.push(
+        others.length > 0
+          ? {
+              alone: editing.discardAllAndSwitch(name, others.length),
+              fact: quitting.haveChanges(quitting.nameAndOthers(name, others.length)),
+            }
+          : { alone: editing.discardAndSwitch(name), fact: quitting.hasChanges(name) },
       );
       isNew ||= !unsaved.every(({ info, rev }) => known?.files.get(info.id) === rev);
     }
     if (isExporting) {
-      lines.push(sessionTexts.exportRunning);
+      reasons.push({ alone: sessionTexts.exportRunning, fact: quitting.anExportRuns });
       isNew ||= !(force && (!asked || asked.isExport));
     }
     if (isNew) {
@@ -319,7 +350,7 @@ export class DemoPending {
         saves: new Set(saves.map(({ info }) => info.id)),
         isExport: isExporting,
       });
-      throw new Refusal('busy', told(lines.join('\n')));
+      throw new Refusal('busy', questionAbout(reasons));
     }
     this.#asked.delete(tab);
   }

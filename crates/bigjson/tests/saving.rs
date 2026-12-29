@@ -3228,6 +3228,8 @@ fn a_file_that_is_closed_while_it_is_saved() {
     let id = page.send_save();
     wait_until("the save", || gate.waiting() == 1);
     let mut other = server.tab();
+    let leave = json!({ "session": null });
+    assert_eq!(other.refused("session.open", leave), "busy");
     other.ask("session.open", json!({ "session": null, "force": true }));
     gate.open();
     assert_eq!(code(&page.error(id)), "not_open");
