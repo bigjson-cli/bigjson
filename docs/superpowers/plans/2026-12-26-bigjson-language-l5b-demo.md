@@ -38,14 +38,14 @@ tests that name their sentences; `web/contract/{contract.test,servers}.ts`; `dem
 
 ## Tasks
 
-- [ ] 0. Proof script: the raw answers of the start commit to a list of requests
-- [ ] 1. `query.ts`
-- [ ] 2. `queries/{analysis,pattern,run}.ts`, `profile.ts`
-- [ ] 3. `stages.ts`, `handlers/stages.ts`
-- [ ] 4. `fieldindexes.ts`
-- [ ] 5. `sessions.ts`, `handlers/sessions.ts`
-- [ ] 6. `server.ts`
-- [ ] 7. `handlers/{export,file,fs,prefs,record,reload,view}.ts`
-- [ ] 8. `only the demo says it`
-- [ ] 9. The contract test compares sentences; `every refusal has the same words`
-- [ ] 10. `not-moved.txt`, `old.txt`, `moved.mjs`, the proof, all checks, one push
+- [x] 0. Proof script: the raw answers of the start commit to a list of requests
+- [x] 1. `query.ts`
+- [x] 2. `queries/{analysis,pattern,run}.ts`, `profile.ts`
+- [x] 3. `stages.ts`, `handlers/stages.ts`
+- [x] 4. `fieldindexes.ts`
+- [x] 5. `sessions.ts`, `handlers/sessions.ts`
+- [x] 6. `server.ts`
+- [x] 7. `handlers/{export,file,fs,prefs,record,reload,view}.ts`
+- [x] 8. `only the demo says it`
+- [x] 9. The contract test compares sentences; `every refusal has the same words`
+- [x] 10. `not-moved.txt`, `old.txt`, `moved.mjs`, the proof, all checks, one push
