@@ -161,6 +161,19 @@ describe('the reader', () => {
     });
   });
 
+  it('knows a day that does not exist, and a sign alone, inside of a query too', () => {
+    expect(errorOf(() => read('$.filter(ts == 2026-02-30)'))).toEqual({
+      message: filters.notARealDate('2026-02-30'),
+      start: 15,
+      end: 25,
+    });
+    expect(errorOf(() => read('$.filter(a[-] == 1)'))).toEqual({
+      message: filters.expectedPosition,
+      start: 11,
+      end: 12,
+    });
+  });
+
   it('wants the parenthesis, at the end', () => {
     expect(errorOf(() => read('$.filter(a == 1'))).toEqual({
       message: filters.missing(')'),

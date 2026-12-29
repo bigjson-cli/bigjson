@@ -18,8 +18,8 @@
 //     `JSON.stringify`: `1.0` is `1`, and names that look like numbers come first.
 // 18. `$raw` and `$bytes` are those of the made-up file. That agrees with the engine.
 // 19. Half a surrogate pair stays as it is, and is not read as U+FFFD.
-// 21. A date may have a day that its month has not: it runs on into the next month.
-// 22. So does a text that is compared with a date.
+// 22. A text that is compared with a date may have a day that its month has not: it runs
+//     on into the next month.
 // 23. `is date` and `is date-time` accept 31 days in every month, and any zone.
 // 24. `is ipv4` accepts `01.2.3.4`.
 //
@@ -485,6 +485,14 @@ export function momentOf(text: string): number {
   return Date.parse(match[1] && !match[4] ? `${text}Z` : text);
 }
 
+/** Whether the month of a date has its day (Conditions reference, 14.7). `Date` runs on. */
+function hasDay(date: string): boolean {
+  const [year = 0, month = 0, day = 0] = date.slice(0, 10).split('-').map(Number);
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = month === 2 ? (isLeap ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31;
+  return day <= days;
+}
+
 /** A date without quotes. */
 export class Moment {
   readonly ms: number;
@@ -674,9 +682,11 @@ class Parser {
     const values: Literal[] = [];
     if (this.#take('punct', ']')) return values;
     do {
+      // A `-` without a number behind it is no value: it is what is marked.
+      if (this.#is('op', '-') && !this.#is('number', undefined, 1)) this.#fail(filters.expectedValueInList);
       const minus = this.#take('op', '-');
       const token = this.#token;
-      if (!token || !(minus ? token.type === 'number' : LITERALS.has(token.type))) {
+      if (!token || !LITERALS.has(token.type)) {
         this.#fail(filters.expectedValueInList);
       }
       this.#at += 1;
@@ -690,7 +700,8 @@ class Parser {
   #literal(token: Lexeme): Literal {
     if (token.type !== 'date') return token.value;
     const moment = new Moment(String(token.value));
-    if (Number.isNaN(moment.ms)) this.#fail(filters.notARealDate(String(token.value)), token);
+    if (Number.isNaN(moment.ms) || !hasDay(String(token.value)))
+      this.#fail(filters.notARealDate(String(token.value)), token);
     return moment;
   }
 
@@ -863,13 +874,16 @@ class Parser {
       this.#expect(']');
       return EACH;
     }
-    const sign = this.#take('op', '-') ? -1 : 1;
+    const first = this.#token;
+    const minus = this.#is('op', '-') && this.#is('number', undefined, 1) && this.#take('op');
     const position = this.#take('number');
     if (!position || !Number.isInteger(position.value)) {
-      this.#fail(filters.expectedPosition, position ?? this.#token);
+      // What stands first is marked, a sign together with its number.
+      const marked = first && minus && position ? { ...first, end: position.end } : first;
+      this.#fail(filters.expectedPosition, marked);
     }
     this.#expect(']');
-    return sign * (position.value as number);
+    return (minus ? -1 : 1) * (position.value as number);
   }
 }
 

@@ -210,6 +210,42 @@ describe('number, text and json', () => {
   });
 });
 
+describe('a date literal', () => {
+  it.each(['2026-02-30', '2026-02-29', '2100-02-29', '2026-04-31', '2026-06-31T10:00Z'])(
+    '%s does not exist',
+    (date) => {
+      expect(errorOf(`ts == ${date}`)).toEqual({
+        message: filters.notARealDate(date),
+        start: 6,
+        end: 6 + date.length,
+      });
+    },
+  );
+
+  it.each(['2028-02-29', '2000-02-29', '2026-04-30', '2026-12-31T24:00'])('%s exists', (date) => {
+    expect(() => compile(`ts == ${date}`)).not.toThrow();
+  });
+});
+
+describe('a `-` without a position', () => {
+  it.each<[string, number, number]>([
+    ['a[-] == 1', 2, 3],
+    ['a[-x] == 1', 2, 3],
+    ['a[-1.5] == 1', 2, 6],
+    ['a[1.5] == 1', 2, 5],
+    ['a[x] == 1', 2, 3],
+  ])('%s marks what the program marks', (condition, start, end) => {
+    expect(errorOf(condition)).toEqual({ message: filters.expectedPosition, start, end });
+  });
+
+  it.each<[string, number, number]>([
+    ['a in [-]', 6, 7],
+    ['a in [-b]', 6, 7],
+  ])('%s marks the sign in a list', (condition, start, end) => {
+    expect(errorOf(condition)).toEqual({ message: filters.expectedValueInList, start, end });
+  });
+});
+
 describe('steps behind the dot', () => {
   it.each<[string, string, boolean]>([
     ['.[0] == 1', '[1,2]', true],
