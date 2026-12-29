@@ -15,8 +15,8 @@ Files: `crates/bigjson-core/src/save.rs`, `crates/bigjson-core/tests/export_left
 
 ## Tasks
 
-- [ ] The tests in `export_leftovers.rs`, seen to fail.
-- [ ] The call in `into_file`, and the comment of `export`.
-- [ ] Each guard taken out by hand once.
-- [ ] By hand with the release program: `SIGKILL` in the middle of an export; the time beside 100,000 other files, before and after.
-- [ ] All checks on the tree merged with `main`, one push, the report.
+- [x] The tests in `export_leftovers.rs`, seen to fail.
+- [x] The call in `into_file`, and the comment of `export`.
+- [x] Each guard taken out by hand once.
+- [x] By hand with the release program: `SIGKILL` in the middle of an export; the time beside 100,000 other files, before and after.
+- [x] All checks on the tree merged with `main`, one push, the report.
