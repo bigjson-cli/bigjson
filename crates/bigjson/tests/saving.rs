@@ -2164,3 +2164,75 @@ fn a_change_while_a_step_is_prepared() {
     other.tab.answer(step);
     assert_eq!(read(&server.path("a.jsonl")), "theirs\n");
 }
+
+#[test]
+fn what_comes_too_late_is_told() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum When {
+        AtTheRename,
+        Later,
+        Never,
+    }
+    for when in [When::AtTheRename, When::Later, When::Never] {
+        let clock = Clock::new();
+        let theirs: Arc<Mutex<Option<fs::File>>> = Arc::default();
+        let held = Arc::clone(&theirs);
+        let server = server(Hooks {
+            clock: Some(clock.clone()),
+            save_watch: watch(move |step| {
+                if step == SaveStep::Rename && when == When::AtTheRename {
+                    let mut file = held.lock().expect("no panic");
+                    io::Write::write_all(file.as_mut().expect("it is open"), b"late\n")?;
+                }
+                Ok(())
+            }),
+            ..Hooks::default()
+        });
+        let mut page = Page::new(&server, "a.jsonl", "1\n");
+        let mut other = page.beside(&server);
+        let file = fs::OpenOptions::new()
+            .append(true)
+            .open(server.path("a.jsonl"));
+        *theirs.lock().expect("no panic") = Some(file.expect("it opens"));
+        page.add(set("0", json!([]), "2"));
+        page.forget();
+        other.forget();
+        page.save();
+        assert_eq!(read(&server.path("a.jsonl")), "2\n");
+        let is_late = |message: &Value| message["ev"] == "save.late";
+        if when == When::AtTheRename {
+            for page in [&mut page, &mut other] {
+                let done = page.end_of_save();
+                assert_eq!(done.get("failed"), None);
+                assert_eq!(
+                    page.tab.event("save.late"),
+                    json!({ "ev": "save.late", "file": page.file["id"] })
+                );
+            }
+            // It is known, so nobody looks again.
+            assert!(!clock.is_awaited());
+        } else {
+            wait_until("the look later", || clock.is_awaited());
+            clock.advance(Duration::from_secs(5));
+            if when == When::Later {
+                let mut file = theirs.lock().expect("no panic");
+                io::Write::write_all(file.as_mut().expect("it is open"), b"late\n")
+                    .expect("it is written");
+            }
+            clock.advance(Duration::from_millis(4_999));
+            assert!(clock.is_awaited());
+            page.tab.settle();
+            assert!(!page.tab.waiting.iter().any(is_late), "{when:?}");
+            clock.advance(Duration::from_millis(1));
+            wait_until("the look", || !clock.is_awaited());
+            if when == When::Later {
+                page.tab.event("save.late");
+                other.tab.event("save.late");
+            }
+        }
+        // Once, or not at all.
+        clock.advance(Duration::from_secs(60));
+        page.tab.listen(Duration::from_millis(100));
+        assert!(!page.tab.waiting.iter().any(is_late), "{when:?}");
+    }
+}
