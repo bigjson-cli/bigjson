@@ -262,7 +262,7 @@ The spec leaves these open, or says them in one line. Those marked **(Q n, answe
 
 8. **Container paths** always use the names and positions of the file on the disk (spec 5). **Value paths** in a request and in `changed` go through the record **as it looks now**.
 9. **Zooming into a record with pending changes.** The page knows only the path as it looks now, so it asks `container.find` for the path in the file. A value that is only in memory gives `container_gone`; the page says "This list is not in the file yet. Save to open it."
-10. **A new record** is recognised by the `+` in its id. The open point of the spec is settled so: the entry in `change.list` needs no other mark. A number after the id counts per file and is never used again.
+10. **A new record** is recognised by the `+` in its id. The open point of the spec is settled so: the entry in `change.list` needs no other mark. A number after the id counts per file, and no two changes of one opened file have the same. After a reload it starts again at 1 (corrected on 2026-12-29).
 11. **Insert and duplicate** are refused in an object, and in a document that is one single value: there is no place beside it.
 12. **Renaming a key to a name that exists** answers with the code `exists` and "This object has this key already". Every other reason why a change cannot be made has the new code `change_refused` and a sentence.
 13. **An edit of a deleted record** is refused, also from a zoomed list inside it: "Restore the record before editing it".
