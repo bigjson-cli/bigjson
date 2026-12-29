@@ -25,6 +25,7 @@ pub mod reader;
 pub mod record_editor;
 pub mod records;
 pub mod saving;
+pub mod schema;
 pub mod session_dialogs;
 pub mod sessions;
 pub mod sidebar;

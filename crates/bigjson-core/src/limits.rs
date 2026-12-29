@@ -207,6 +207,23 @@ pub const PROFILE_FORMAT_MIN_SHARE: f64 = 0.9;
 /// Violation kinds that are counted separately (spec section 9).
 pub const VIOLATION_KINDS_MAX: usize = 1_000;
 
+/// Longest text of a schema, as of a filter (spec section 20).
+pub const SCHEMA_MAX_BYTES: u64 = MIB;
+
+/// Most regular expressions in a schema, as in a filter (spec section 20).
+pub const SCHEMA_PATTERNS_MAX: usize = 100;
+
+/// Longest regular expression in a schema. The limit for the compiled one does not bound
+/// what is built before it (Schema reference, "Limits").
+pub const SCHEMA_PATTERN_MAX_BYTES: u64 = 8 * KIB;
+
+/// Most bytes of all regular expressions of a schema together: they stay in memory, compiled.
+pub const SCHEMA_PATTERNS_MAX_BYTES: u64 = 16 * KIB;
+
+/// What a value in the text of a schema takes at most in memory, as a guess for the room that
+/// a schema needs before it is read.
+pub const SCHEMA_VALUE_BYTES: u64 = 256;
+
 /// Most violations listed for one record (spec section 12, "Requests").
 pub const VIOLATIONS_PER_RECORD_MAX: usize = 20;
 

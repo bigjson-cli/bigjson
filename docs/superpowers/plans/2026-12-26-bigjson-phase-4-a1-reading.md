@@ -36,28 +36,41 @@
 
 ## Task 1: what is read and what is refused
 
-- [ ] `texts/schema.toml`, `cargo texts`
-- [ ] `every_refusal_of_the_reference`, `every_other_case_is_read`
-- [ ] `a_place_is_named`, `a_reference_finds_its_way`, `a_schema_that_leads_back_to_itself`
-- [ ] `the_formats_have_their_rules`, with all texts of section 5
-- [ ] added: names against a plain model of section 3.2 on texts, at random; what the tree holds for each keyword; the tape against the scanner; the digits of `multipleOf`
-- [ ] Commit `feat: read a JSON Schema`
+- [x] `texts/schema.toml`, `cargo texts`
+- [x] `every_refusal_of_the_reference`, `every_other_case_is_read`
+- [x] `a_place_is_named`, `a_reference_finds_its_way`, `a_schema_that_leads_back_to_itself`
+- [x] `the_formats_have_their_rules`, with all texts of section 5
+- [x] added: names against a plain model of section 3.2 on texts, at random; what the tree holds for each keyword; the tape against the scanner; the digits of `multipleOf`
+- [x] added: `the_first_of_two_names_is_meant`, `a_name_of_nothing_is_not_found`, `an_anchor_in_another_place_says_nothing`, `a_reference_finds_the_last_of_two_keys`
 
 ## Task 2: nothing is opened
 
-- [ ] `a_schema_opens_nothing`
-- [ ] Commit `test: open nothing for a JSON Schema`
+- [x] `a_schema_opens_nothing`
+- [x] Commit `test: open nothing for a JSON Schema`
 
 ## Task 3: the limits
 
-- [ ] `patterns_are_bounded`, `a_pattern_is_not_built_before_its_length_is_known`
-- [ ] `a_schema_is_read_without_recursion`, `many_references_are_read_in_bounded_time`
-- [ ] `an_outline_is_above_the_memory`, `an_outline_compiles_nothing`
-- [ ] added: long names of resources are read in bounded time and memory
-- [ ] Each guard taken out once, and its test seen to fail
-- [ ] Measured: 1 MB, the worst schema within the limits, `SCHEMA_VALUE_BYTES`
-- [ ] Commit `test: bound the work of reading a JSON Schema`
+- [x] `patterns_are_bounded`, `a_pattern_is_not_built_before_its_length_is_known`
+- [x] `a_schema_is_read_without_recursion`, `many_references_are_read_in_bounded_time`
+- [x] `an_outline_is_above_the_memory`, `an_outline_compiles_nothing`
+- [x] added: long names of resources are read in bounded time and memory
+- [x] Each guard taken out once, and its test seen to fail
+- [x] Measured: 1 MB, the worst schema within the limits, `SCHEMA_VALUE_BYTES`
+
+- [x] Commit `feat: read a JSON Schema`, with task 1: the limits stand in the same functions
+
+## Measured
+
+On the machine of the session, 4 cores, release build.
+
+| What | Result |
+|---|---|
+| A schema of 1 MB as people write them: 10,000 fields and more, with `type`, `format`, `$ref` | read in 15 to 18 ms, 6 MiB; its outline in 4 ms |
+| 39 shapes of 1 MiB that take much in one way each | read in at most 75 ms |
+| The most memory for each value of the text | 238 bytes, for `not` in `not` 130,000 deep; the others are below 210. So `SCHEMA_VALUE_BYTES` stays 256 |
+| What this guess does not hold | the bytes of long names, which the tree keeps, and an `$id` with 500,000 parts: up to 13 bytes for each byte of the text while it is read |
+| The worst schema within the limits | 100 times `\pL{240}`, 2.4 KB: 6.9 s and 1.2 GB, all of it for compiling. A filter with as many has the same |
 
 ## Then
 
-- [ ] Join `main`, all checks, one push, the report
+- [x] Join `main`, all checks, one push, the report
