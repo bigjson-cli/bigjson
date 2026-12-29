@@ -19,6 +19,7 @@ use crate::overlay::changes::join::{
     Brought, Difference, Fixed, Gap, Gone, Group, List, Names, New, Part, Put, SlotSwap, State,
     Swap, turned,
 };
+use crate::overlay::changes::rests::resting;
 use crate::overlay::changes::settle::{Swaps, difference};
 use crate::overlay::changes::single::{Change, Does, Maker, Member, Reach, Tail, Target};
 use crate::overlay::changes::{
@@ -153,12 +154,52 @@ impl Steps {
         }
     }
 
+    /// See [`Changes::copy`](super::Changes::copy).
+    pub fn copy(&self) -> Self {
+        Self {
+            file: Arc::clone(&self.file),
+            overlay: Arc::clone(&self.overlay),
+            list: self.list.clone(),
+            done: Vec::new(),
+            undone: Vec::new(),
+            done_bytes: 0,
+            undone_bytes: 0,
+            ..*self
+        }
+    }
+
     pub fn overlay(&self) -> &Arc<Overlay> {
         &self.overlay
     }
 
     pub fn list(&self) -> &[Arc<Change>] {
         &self.list
+    }
+
+    /// Those of some changes that rest. A number that is not pending is left out.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`].
+    pub fn resting(&self, seqs: &[u64], cancel: &Cancel) -> Result<HashSet<u64>, Error> {
+        let of = |seq: &u64| {
+            self.list
+                .binary_search_by_key(seq, |change| change.seq)
+                .ok()
+        };
+        let wanted: Vec<_> = seqs
+            .iter()
+            .filter_map(of)
+            .map(|at| &self.list[at])
+            .collect();
+        let file = self.file.bytes();
+        // Whoever only looks needs no tail.
+        let tail = Tail {
+            size: file.size(),
+            start: None,
+        };
+        let maker = self.maker(&self.overlay.state, u64::MAX, (&*file, tail), cancel);
+        resting(&maker, &self.list, &wanted)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -980,7 +1021,12 @@ fn change_bytes(change: &Change) -> u64 {
     let own = match &change.does {
         // The names of the value are those that its new text has, too.
         Does::Set { path, text, .. } => steps_bytes(path) + allocated(text.len()),
-        Does::Rename { path, which, to } => {
+        Does::Rename {
+            path,
+            which,
+            to,
+            is_one: _,
+        } => {
             let of = |member: &Member| names_bytes(&member.object) + names_bytes(&member.value);
             steps_bytes(path) + which.as_ref().map_or(0, of) + allocated(to.len())
         }

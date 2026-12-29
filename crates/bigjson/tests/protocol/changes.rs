@@ -102,7 +102,7 @@ fn the_list_of_changes() {
              "after": "{}"},
             {"seq": 5, "kind": "duplicate", "container": [], "id": "9+2", "number": 2,
              "after": "{}"},
-            {"seq": 6, "kind": "delete", "container": [], "id": "9", "number": 2},
+            {"seq": 6, "rests": true, "kind": "delete", "container": [], "id": "9", "number": 2},
             {"seq": 7, "kind": "bulk", "container": [], "count": 812,
              "action": {"op": "remove", "path": "user.plan"},
              "where": {"mode": "filter", "text": "a == 1"}},

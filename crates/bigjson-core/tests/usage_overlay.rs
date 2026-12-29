@@ -4,6 +4,7 @@
 #[path = "usage_overlay/model.rs"]
 mod model;
 
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -23,7 +24,7 @@ use bigjson_core::limits::{
 use bigjson_core::overlay::changes::{
     Action, Applied, Changes, Entry, NewChange, Overlay, Place, Refused, Step, What,
 };
-use bigjson_core::overlay::{Frozen, Look, Mark, Now};
+use bigjson_core::overlay::{Frozen, Look, Mark, Now, Splice};
 use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::record::{RecordId, RecordNumber};
 use bigjson_core::source::{Identity, ReadAt};
@@ -76,6 +77,16 @@ fn rename(path: &[PathStep], to: &str) -> NewChange {
     NewChange::Rename {
         path: path.to_vec(),
         to: to.to_owned(),
+        nth: None,
+    }
+}
+
+/// Only one of the members with this name, from 1.
+fn rename_nth(path: &[PathStep], to: &str, nth: u64) -> NewChange {
+    NewChange::Rename {
+        path: path.to_vec(),
+        to: to.to_owned(),
+        nth: Some(nth),
     }
 }
 
@@ -169,6 +180,20 @@ impl Opened {
 
     fn seen(&self, at: &Place) -> Vec<Seen> {
         seen(&self.changes.overlay(), at)
+    }
+
+    /// The whole file as it would be saved.
+    fn saved(&self) -> String {
+        let mut edits = self.changes.overlay().edits(NonZeroUsize::MIN);
+        let file = written(&*self.file.bytes());
+        let (mut text, mut at) = (String::new(), 0);
+        while let Some(edit) = edits.next(&Cancel::new()).expect("the file can be read") {
+            let Splice { span, text: new } = edit.splice;
+            text += &file[at..span.start as usize];
+            text += std::str::from_utf8(&new).expect("it is UTF-8");
+            at = span.end as usize;
+        }
+        text + &file[at..]
     }
 
     /// The new records of a container.
@@ -745,7 +770,7 @@ fn doubled_names_follow_the_rule() {
     let refused = open.add(&root, Some(RecordId::File(0)), rename(&[key("b")], "c"));
     assert!(matches!(refused, Err(Refused::NameTaken)), "{refused:?}");
 
-    // The same object on the screen: the name of one is the name of both.
+    // The same object on the screen: only the one that was named gets it.
     let mut open = document(text);
     let root = open.root();
     open.change(&root, 1, rename(&[], "c"));
@@ -754,8 +779,7 @@ fn doubled_names_follow_the_rule() {
         .iter()
         .map(|record| now(&overlay, &root, record).and_then(|now| now.key))
         .collect::<Vec<_>>();
-    let c = Some("c".to_owned());
-    assert_eq!(names, [c.clone(), None, c]);
+    assert_eq!(names, [Some("c".to_owned()), None, None]);
     // One that is deleted or gets another value is the one on the screen.
     open.change(&root, 1, replace("10"));
     open.change(&root, find(text, "\"\\u"), NewChange::Delete);
@@ -763,6 +787,117 @@ fn doubled_names_follow_the_rule() {
         open.seen(&root),
         [edited("10"), untouched("2"), deleted("3")]
     );
+}
+
+/// Of members with one name only the one that is meant gets the new name.
+#[test]
+fn one_of_doubled_names_can_be_renamed() {
+    let text = r#"{"a":1,"b":{"c":2,"c":3,"d":0},"a":4,"\u0061":5}"#;
+    let one = |path: &[PathStep], nth| {
+        let mut open = lines(text);
+        let root = open.root();
+        let seq = open.change(&root, 0, rename_nth(path, "x", nth));
+        let now = open.seen(&root).remove(0).1;
+        let entry = open.changes.list().next().expect("a change");
+        let What::Rename { before, after, .. } = entry.what else {
+            panic!("{entry:?}");
+        };
+        assert_eq!((before, after), (path_name(path), "x"));
+        // And back again.
+        assert!(open.undo() && open.redo());
+        assert_eq!(open.seen(&root).remove(0).1, now);
+        open.step(Step::Revert(seq)).expect("it is pending");
+        assert_eq!(open.seen(&root), [untouched(text)]);
+        now
+    };
+    fn path_name(path: &[PathStep]) -> &str {
+        match path.last() {
+            Some(PathStep::Key(name)) => name,
+            _ => panic!("a name"),
+        }
+    }
+    let a = [key("a")];
+    assert_eq!(one(&a, 1), text.replacen("\"a\":1", "\"x\":1", 1));
+    assert_eq!(one(&a, 2), text.replacen("\"a\":4", "\"x\":4", 1));
+    assert_eq!(one(&a, 3), text.replacen("\"\\u0061\"", "\"x\"", 1));
+    let c = [key("b"), key("c")];
+    assert_eq!(one(&c, 1), text.replacen("\"c\":2", "\"x\":2", 1));
+    assert_eq!(one(&c, 2), text.replacen("\"c\":3", "\"x\":3", 1));
+
+    let mut open = lines(text);
+    let root = open.root();
+    let first = Some(RecordId::File(0));
+    for (path, nth) in [
+        (&a[..], 0),
+        (&a, 4),
+        (&a, u64::MAX),
+        (&c, 3),
+        (&[key("n")], 1),
+    ] {
+        let refused = open.add(&root, first, rename_nth(path, "x", nth));
+        assert_eq!(code(refused), ErrorCode::BadId, "{path:?} {nth}");
+    }
+    // Any member that has the new name is in the way, and the own name changes nothing.
+    let refused = open.add(&root, first, rename_nth(&a, "b", 2));
+    assert!(matches!(refused, Err(Refused::NameTaken)));
+    let same = open.add(&root, first, rename_nth(&a, "a", 2));
+    assert!(!same.expect("nothing to do").is_changed);
+    open.change(&root, 0, rename_nth(&a, "x", 2));
+    let refused = open.add(&root, first, rename_nth(&a, "x", 1));
+    assert!(matches!(refused, Err(Refused::NameTaken)));
+}
+
+/// A rename of one member belongs to its value, as every other change does.
+#[test]
+fn a_rename_of_one_member_stays_with_it() {
+    let text = r#"{"a":1,"a":2,"a":3}"#;
+    let a = [key("a")];
+    let here: &[PathStep] = &[];
+    // Its number is another one when the first is not renamed any more.
+    let changes = [
+        (here, rename_nth(&a, "b", 1)),
+        (here, rename_nth(&a, "c", 1)),
+    ];
+    let after = edited(r#"{"a":1,"c":2,"a":3}"#);
+    assert_eq!(reverted(text, &changes, 1).0, after);
+    // A later change of the member, and one that renames all that have the name by then.
+    let changes = [
+        (here, rename_nth(&a, "b", 2)),
+        (here, set(&[key("b")], "7")),
+        (here, set(&a, "8")),
+        (here, rename(&a, "c")),
+    ];
+    let after = edited(r#"{"c":1,"c":7,"c":8}"#);
+    assert_eq!(reverted(text, &changes, 1).0, after);
+    // A rename that would meet its new name rests.
+    let changes = [
+        (here, rename(&a, "b")),
+        (here, rename_nth(&[key("b")], "a", 2)),
+    ];
+    assert_eq!(reverted(text, &changes, 1), (untouched(text), 1));
+}
+
+/// A member on the screen is told by its id.
+#[test]
+fn a_record_of_an_object_is_renamed_alone() {
+    let text = r#"{"a":1,"b":2,"a":[3],"a":4}"#;
+    let mut open = document(text);
+    let root = open.root();
+    let third = find(text, "\"a\":[3]");
+    open.change(&root, third, replace("7"));
+    let seq = open.change(&root, third, rename(&[], "x"));
+    assert_eq!(open.saved(), r#"{"a":1,"b":2,"x":7,"a":4}"#);
+    open.change(&root, 1, rename_nth(&[], "y", 1));
+    assert_eq!(open.saved(), r#"{"y":1,"b":2,"x":7,"a":4}"#);
+    let refused = open.add(&root, Some(RecordId::File(third)), rename(&[], "y"));
+    assert!(matches!(refused, Err(Refused::NameTaken)));
+    open.step(Step::Revert(seq)).expect("it is pending");
+    assert_eq!(open.saved(), r#"{"y":1,"b":2,"a":7,"a":4}"#);
+    // It is the first one with this name now, and no other number is.
+    let refused = open.add(&root, Some(RecordId::File(third)), rename_nth(&[], "x", 2));
+    assert_eq!(code(refused), ErrorCode::BadId);
+    open.change(&root, third, rename_nth(&[], "x", 1));
+    assert_eq!(open.saved(), r#"{"y":1,"b":2,"x":7,"a":4}"#);
 }
 
 #[test]
@@ -996,8 +1131,7 @@ fn a_fault_stays_as_it_is() {
         .iter()
         .map(|record| now(&overlay, &root, record).and_then(|now| now.key))
         .collect::<Vec<_>>();
-    let c = Some("c".to_owned());
-    assert_eq!(names, [c.clone(), None, c]);
+    assert_eq!(names, [Some("c".to_owned()), None, None]);
 }
 
 /// A page can send anything.
@@ -2785,7 +2919,7 @@ fn random_steps(seed: u64, tally: &mut Tally) {
                             path(&mut chance)
                         };
                         let to = *chance.of(&["a", "b", "c", "d", "new name"]);
-                        let doing = model::Doing::Rename(path.clone(), to.to_owned());
+                        let doing = model::Doing::Rename(path.clone(), to.to_owned(), None);
                         (doing, rename(&path, to))
                     }
                     6 => (model::Doing::Replace(compact), replace(text)),

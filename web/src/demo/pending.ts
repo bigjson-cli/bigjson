@@ -97,6 +97,8 @@ class FileChanges {
   /** No number is used twice, also not after a save or a reload. */
   lastSeq = 0;
   lastNew = 0;
+  /** The `rev` with which this state of the file began. Its ids lead to the records of now since then. */
+  readonly firstRev: number;
   /** The rows of the containers that somebody has asked for since the last step. */
   readonly rows = new Map<string, DemoRows>();
   /** The containers whose profile somebody has asked for. */
@@ -104,6 +106,7 @@ class FileChanges {
 
   constructor(file: DemoFile) {
     this.overlay = new Overlay(file.root);
+    this.firstRev = file.rev;
   }
 }
 
@@ -198,6 +201,17 @@ export class DemoPending {
     return copy.rowsOf(copy.place(path));
   }
 
+  /**
+   * Throws `not_open` when a page has seen a record, or a change, before the file was read again or
+   * saved: the same id can be another record by now. A step since then does not matter. `rev`: that
+   * of the answer in which it was; a page that does not say it is taken at its word.
+   */
+  checkSeen(file: DemoFile, rev: number | undefined): void {
+    if (typeof rev === 'number' && rev < this.#of(file).firstRev) {
+      throw new Refusal('not_open', files.listNotOpen);
+    }
+  }
+
   overlayOf(file: DemoFile): Overlay {
     return this.#of(file).overlay;
   }
@@ -207,12 +221,31 @@ export class DemoPending {
     const wanted = list.filter(({ entry }) => entry.seq < before);
     const older = Math.max(0, wanted.length - CHANGE_LIST);
     return {
-      changes: wanted.slice(older).map(({ entry }) => entry),
+      changes: wanted
+        .slice(older)
+        .map((one) => (this.#rests(list, one) ? { ...one.entry, rests: true } : one.entry)),
       ...(older > 0 && { older }),
       rev: file.rev,
       undoable: undo.length > 0,
       redoable: redo.length > 0,
     };
+  }
+
+  /** Whether the value or the record is gone to which a change belongs, so that a save leaves it out. */
+  #rests(list: readonly Listed[], { entry, effects, about }: Listed): boolean {
+    const [effect] = effects;
+    if (!effect) return false;
+    if (entry.kind !== 'bulk') return restsNow(effect);
+    if (isListGone(effect)) return true;
+    const records = effect.inner?.records ?? effect.records;
+    if (!(records instanceof KeySet)) return false;
+    const isDelete = effect.what.do === 'delete';
+    // What it has deleted itself is no reason: it does that.
+    if (isDelete && records.size > records.news.size) return false;
+    const made = new Set(isDelete ? list.flatMap((one) => (one.isInsert ? [one.about] : [])) : []);
+    for (const id of records.news) if (isDelete ? made.has(id) : isRecordThere(effect, id)) return false;
+    for (const index of records.positions()) if (isRecordThere(effect, index)) return false;
+    return about === null;
   }
 
   /** The path in the file of a value that is shown in a record. */
@@ -501,19 +534,24 @@ export class DemoPending {
     const last = path.at(-1);
     if (change.kind === 'rename') {
       const to = wellFormed(change.to);
+      const nth = change.nth ?? undefined;
       if (last === undefined) {
         if (record.key === undefined) throw badId(id);
+        // The id says which one it is. A number of another one does not belong to it.
+        if (nth !== undefined && nth !== nthOf(rows, key as number, record.key)) throw badId(id);
         if (record.key === to) return null;
         if (hasMember(rows, to)) throw new Refusal('exists', editing.nameTaken);
         const entry = { seq, kind: 'rename', path, before: cut(record.key), after: cut(to) };
         return { entry, effect: effectOn(place, key, { do: 'key', to }, seq), bytes: utf8Length(to) };
       }
       const owner = valueAt(record.text, path.slice(0, -1));
-      if (typeof last !== 'string' || !owner || !valueAt(record.text, path)) throw badId(id);
+      if (typeof last !== 'string' || !owner || !valueAt(record.text, path, undefined, nth)) throw badId(id);
       if (wellFormed(last) === to) return null;
       if (valueAt(record.text, [...path.slice(0, -1), to])) throw new Refusal('exists', editing.nameTaken);
       const entry = { seq, kind: 'rename', path, before: cut(last), after: cut(to) };
-      const what: What = { do: 'act', path, act: { do: 'rename', to }, target: targetOf(place, key, path) };
+      const target = targetOf(place, key, path, { ...(nth !== undefined && { nth }) });
+      const isOne = nth !== undefined;
+      const what: What = { do: 'act', path, act: { do: 'rename', to, ...(isOne && { isOne }) }, target };
       return { entry, effect: effectOn(place, key, what, seq), bytes: utf8Length(to) };
     }
 
@@ -546,7 +584,9 @@ export class DemoPending {
       ? respaced(change.text, styleIn(place, key, record, value?.from ?? owner?.from ?? 0))
       : change.text.slice(from, to);
     const entry = { seq, kind, path, before: cut(before), after: cut(text) };
-    const target = value ? targetOf(place, key, path) : targetOf(place, key, path.slice(0, -1), String(last));
+    const target = value
+      ? targetOf(place, key, path)
+      : targetOf(place, key, path.slice(0, -1), { name: String(last) });
     const what: What = { do: 'act', path, act: { do: 'set', text }, target };
     return { entry, effect: effectOn(place, key, what, seq), bytes: utf8Length(text) };
   }
@@ -737,11 +777,45 @@ function effectOn({ unit, index, inner }: Place, key: Key, what: What, seq: numb
   return { seq, unit, records: index, inner: { place: inner, records: key }, what };
 }
 
-/** The value to which a path leads now, or its new member `name`, so that a change stays with it. */
-function targetOf({ unit, index, inner }: Place, key: Key, path: ValuePath, name?: string): Target {
-  const origin = unit.originOf(path, index ?? key, inner, key, name !== undefined);
+/**
+ * The value to which a path leads now, or its new member `name`, so that a change stays with it.
+ * `nth`: which of the members with the last name of the path.
+ */
+function targetOf(
+  { unit, index, inner }: Place,
+  key: Key,
+  path: ValuePath,
+  { name, nth }: { name?: string; nth?: number } = {},
+): Target {
+  const of = { isOwner: name !== undefined, ...(nth !== undefined && { nth }) };
+  const origin = unit.originOf(path, index ?? key, inner, key, of);
   if (!origin) throw gone();
   return { origin, ...(name !== undefined && { name }) };
+}
+
+/** The list of a change is gone, or the record around it. */
+function isListGone({ unit, records, inner }: Effect): boolean {
+  if (unit.isGone) return true;
+  return inner !== undefined && unit.now(records as Key)?.has(inner.place) === false;
+}
+
+/** Whether a record of the list of a change is there, and not marked deleted. */
+function isRecordThere({ unit, records, inner }: Effect, key: Key): boolean {
+  if (!inner) return typeof key === 'string' ? unit.newRow(key) !== null : !unit.now(key)?.isDeleted;
+  const now = unit.now(records as Key);
+  return now ? now.inside(inner.place, key) !== null : typeof key === 'number';
+}
+
+/** The same for the change of one record. */
+function restsNow(effect: Effect): boolean {
+  const { unit, records, inner, what } = effect;
+  if (isListGone(effect)) return true;
+  if (what.do === 'insert') return !isRecordThere(effect, what.id);
+  // It says itself that its record goes.
+  if (what.do === 'delete') return false;
+  if (!isRecordThere(effect, (inner?.records ?? records) as Key)) return true;
+  if (what.do !== 'act' || !what.target) return false;
+  return unit.now(records as Key)?.has(what.target) === false;
 }
 
 /** The path of a bulk action. Throws a `Refusal`. */
@@ -835,6 +909,16 @@ function hasMember(rows: DemoRows, name: string): boolean {
     if (state !== 'deleted' && record.key === name) return true;
   }
   return false;
+}
+
+/** Which of the records with a name one is, from 1. */
+function nthOf(rows: DemoRows, at: number, name: string): number {
+  let nth = 0;
+  for (let index = 0; index <= at; index++) {
+    const { state, record } = rows.at(index);
+    if (state !== 'deleted' && record.key === name) nth += 1;
+  }
+  return nth;
 }
 
 /** What stands before a record on its line. `null`: it is a line itself. */

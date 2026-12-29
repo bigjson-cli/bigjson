@@ -1143,8 +1143,10 @@ export class Session {
       this.tell(records.onlyContainer);
       return;
     }
-    if (record.state !== undefined) {
-      void this.#zoomIntoChanged(file, place, record, line.path);
+    // It can have been seen in the file of before, where its id was another record: the server knows.
+    const isUnsure = line.rev !== undefined && !place.windows.isOfThis(line.rev);
+    if (record.state !== undefined || isUnsure) {
+      void this.#zoomIntoChanged(file, place, record, line);
       return;
     }
     const { kind } = place.windows.view;
@@ -1159,8 +1161,8 @@ export class Session {
   }
 
   /** The path that the page sees is not the one in the file. */
-  async #zoomIntoChanged(file: TabFile, place: Place, record: ViewRecord, inside: ValuePath): Promise<void> {
-    const path = await this.changes.find(record.id, inside);
+  async #zoomIntoChanged(file: TabFile, place: Place, record: ViewRecord, line: LineRef): Promise<void> {
+    const path = await this.changes.find(record.id, line.path, line.rev);
     if (!path || this.#place !== place) return;
     file.setLabel(path.slice(0, place.path.length + 1), labelOf(record), record.key === undefined);
     this.zoomTo(path);

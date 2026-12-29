@@ -14,7 +14,9 @@ use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, load, planned_expor
 use bigjson_core::limits::MIB;
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
-use bigjson_text::{exporting, files, saving};
+#[cfg(unix)]
+use bigjson_text::files;
+use bigjson_text::{exporting, saving};
 use serde_json::{Value, json};
 use support::indexes::{LOGS_PER_CHUNK, gated, index, logs, pass_threads, with_logs};
 use support::server::{

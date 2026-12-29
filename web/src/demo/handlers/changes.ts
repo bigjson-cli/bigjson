@@ -6,11 +6,15 @@ const isText: Check = (value) => typeof value === 'string';
 const isIndex: Check = (value) => Number.isInteger(value) && (value as number) >= 0;
 const isPath: Check = (value) =>
   Array.isArray(value) && value.every((step) => typeof step === 'string' || isIndex(step));
+const isAbsentOr =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || value === null || check(value);
 const record = { container: isPath, id: isText };
 
 const CHANGES: { [K in Change['kind']]: Record<string, Check> } = {
   set: { ...record, path: isPath, text: isText },
-  rename: { ...record, path: isPath, to: isText },
+  rename: { ...record, path: isPath, to: isText, nth: isAbsentOr(isIndex) },
   replace: { ...record, text: isText },
   insert: { container: isPath, after: (value) => value === null || isText(value), text: isText },
   duplicate: record,
@@ -40,10 +44,11 @@ function checkPath(path: unknown, name: string): void {
 }
 
 export default {
-  'change.add': ({ file: id, change }, { server, tab, afterAnswer }) => {
+  'change.add': ({ file: id, change, rev }, { server, tab, afterAnswer }) => {
     check(CHANGES, 'kind', change);
     if (change.kind === 'bulk') check(ACTIONS, 'op', change.action);
     const file = server.file(id);
+    server.pending.checkSeen(file, rev);
     const view = change.kind === 'bulk' ? tab.view(change.view) : null;
     const { answer, tell } = server.pending.add(file, change, view);
     afterAnswer(tell);
@@ -65,7 +70,8 @@ export default {
     return {};
   },
 
-  'change.revert': ({ file, seq }, { server, afterAnswer }) => {
+  'change.revert': ({ file, seq, rev }, { server, afterAnswer }) => {
+    server.pending.checkSeen(server.file(file), rev);
     afterAnswer(server.pending.step(server.file(file), { revert: seq }));
     return {};
   },
@@ -78,9 +84,10 @@ export default {
     return { download: 'demo' };
   },
 
-  'container.find': ({ file, container, record, path }, { server }) => {
+  'container.find': ({ file, container, record, path, rev }, { server }) => {
     checkPath(container, 'container');
     checkPath(path, 'path');
+    server.pending.checkSeen(server.file(file), rev);
     return { container: server.pending.find(server.file(file), container, record, path) };
   },
 

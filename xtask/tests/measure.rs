@@ -83,7 +83,8 @@ fn xtask(folder: &Path, args: &[&str]) -> Ended {
 /// The normal build, or `None` with a line that says so.
 fn program() -> Option<String> {
     let target = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
-    let program = target.join("release").join("bigjson");
+    let name = format!("bigjson{}", std::env::consts::EXE_SUFFIX);
+    let program = target.join("release").join(name);
     if program.is_file() {
         return Some(program.to_str().unwrap().to_owned());
     }

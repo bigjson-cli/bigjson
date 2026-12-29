@@ -17,7 +17,17 @@ import {
   startOfList,
   wholeText,
 } from './containers.ts';
-import { type Act, act, applied, type Splice, type Style, styleOf, takenOut, valueIn } from './edits.ts';
+import {
+  type Act,
+  act,
+  applied,
+  nameText,
+  type Splice,
+  type Style,
+  styleOf,
+  takenOut,
+  valueIn,
+} from './edits.ts';
 import { Refusal } from './handler.ts';
 import { indexOfId, indexOfStep } from './handlers/view.ts';
 import { drained, type Layered, layered } from './layered.ts';
@@ -274,21 +284,23 @@ function pathsAt(text: string, ranges: readonly { from: number; to: number }[]):
   return found.size > CHANGED_PATHS ? [[]] : [...found.values()];
 }
 
-/** The part of a text to which a path leads, by the last member with a name. */
-export function valueAt(text: string, path: ValuePath, start = valueIn(text)) {
+/**
+ * The part of a text to which a path leads, by the last member with a name. `nth`: by that one of
+ * the members with the last name, from 1.
+ */
+export function valueAt(text: string, path: ValuePath, start = valueIn(text), nth?: number) {
   let { from, to } = start;
-  for (const step of path) {
+  for (const [depth, step] of path.entries()) {
     const value = text.slice(from, to);
     const children = childrenOf(value) ?? [];
     const isObject = value.startsWith('{');
-    const child =
-      typeof step === 'number'
-        ? isObject
-          ? undefined
-          : children[step]
-        : isObject
-          ? children.findLast(({ name }) => nameOf(name ?? '""') === wellFormed(step))
-          : undefined;
+    let child: Child | undefined;
+    if (typeof step === 'number') {
+      child = isObject ? undefined : children[step];
+    } else if (isObject) {
+      const named = children.filter(({ name }) => nameOf(name ?? '""') === wellFormed(step));
+      child = nth !== undefined && depth === path.length - 1 ? named[nth - 1] : named.at(-1);
+    }
     if (!child) return null;
     [from, to] = [from + child.valueStart, from + child.end];
   }
@@ -299,7 +311,7 @@ export function valueAt(text: string, path: ValuePath, start = valueIn(text)) {
 function partAt(text: string, at: number) {
   let value = valueIn(text);
   let owner: { from: number; to: number } | null = null;
-  let name: string | undefined;
+  let name: { text: string; from: number; to: number } | undefined;
   while (value.from !== at) {
     owner = value;
     const { from, to } = value;
@@ -307,7 +319,11 @@ function partAt(text: string, at: number) {
       (one) => from + one.valueStart <= at && at < from + one.end,
     );
     if (!child) return null;
-    name = child.name === undefined ? undefined : nameOf(child.name);
+    const { start, name: own } = child;
+    name =
+      own === undefined
+        ? undefined
+        : { text: nameOf(own), from: from + start, to: from + start + own.length };
     value = { from: from + child.valueStart, to: from + child.end };
   }
   return { value, owner, name };
@@ -457,9 +473,14 @@ export class RecordNow {
   }
 
   /** The value to which a path leads now, in the record or in one of a container inside. */
-  originOf(path: ValuePath, inner: Inner | null, key: Key, isOwner: boolean): Origin | null {
+  originOf(
+    path: ValuePath,
+    inner: Inner | null,
+    key: Key,
+    { isOwner, nth }: { isOwner: boolean; nth?: number },
+  ): Origin | null {
     const around = inner ? this.inside(inner, key) : { from: 0, to: this.text.length };
-    const value = around && valueAt(this.text.slice(around.from, around.to), path);
+    const value = around && valueAt(this.text.slice(around.from, around.to), path, undefined, nth);
     return value && this.#originAt(around.from + value.from, this.#edits.length, isOwner);
   }
 
@@ -522,17 +543,33 @@ export class RecordNow {
     return at;
   }
 
-  /** A change of one record. It rests while its value is not there. */
-  #actAt({ origin, name }: Target, what: Act, seq: number): void {
+  /** The value of a change, if it is there. */
+  #found({ origin }: Target) {
     const at = this.#placeOf(origin, this.#edits.length);
-    const found = at === null ? null : partAt(this.text, at);
+    return at === null ? null : partAt(this.text, at);
+  }
+
+  /** A change of one record. It rests while its value is not there. */
+  #actAt(target: Target, what: Act, seq: number): void {
+    const found = this.#found(target);
     if (!found) return;
+    const { name } = target;
+    if (what.do === 'rename') {
+      // It rests, too, while another member has the name. Only a bulk change takes that one away.
+      const { owner } = found;
+      if (!owner || !found.name || valueAt(this.text.slice(owner.from, owner.to), [what.to])) return;
+      if (what.isOne) {
+        const { from, to } = found.name;
+        this.#edit([{ from, to, text: nameText(what.to) }], { seq, key: null, value: null });
+        return;
+      }
+    }
     const [around, path] =
       name !== undefined
         ? [found.value, [name]]
         : what.do === 'set' || !found.owner
           ? [found.value, []]
-          : [found.owner, [found.name ?? '']];
+          : [found.owner, [found.name?.text ?? '']];
     const splices = act(this.text.slice(around.from, around.to), path, what);
     this.#edit(shifted(splices, around.from), { seq, key: null, value: madeBy(what) });
   }
@@ -559,6 +596,9 @@ export class RecordNow {
     } else if (what.do === 'replace') {
       this.#edit([{ from, to, text: what.text }], { seq, key, value: what.text });
     } else if (what.do === 'key') {
+      // It rests while another member has the name.
+      const around = rangeNow(this.splices, place.from, place.to);
+      if (!around || valueAt(this.text.slice(around.from, around.to), [what.to])) return;
       if (name) this.#edit([{ ...name, text: JSON.stringify(what.to) }], { seq, key, value: null });
     } else {
       const around = rangeNow(this.splices, place.from, place.to);
@@ -597,8 +637,9 @@ export class RecordNow {
     return this.#news.filter((one) => one.place === place.from && one.anchor === anchor).map(({ id }) => id);
   }
 
-  /** Whether a container inside is still that of the file. */
-  has(place: Inner): boolean {
+  /** Whether a container inside is still that of the file, or the value of a change is there. */
+  has(place: Inner | Target): boolean {
+    if ('origin' in place) return !this.isDeleted && this.#found(place) !== null;
     const isTaken = this.splices.some(({ from, to }) => from < to && from <= place.from && place.to <= to);
     return !this.isDeleted && !isTaken && rangeNow(this.splices, place.from, place.to) !== null;
   }
@@ -786,6 +827,8 @@ export class Unit extends DemoRows {
   /** The new records behind each record of the file, in their order. */
   readonly #news = new Map<number, RecordId[]>();
   readonly #folded = new Map<Key, { effects: Effect[]; now: RecordNow }>();
+  /** For each new name of a member whether another one has it by then: each rests on those before. */
+  readonly #taken = new Map<Effect, boolean>();
   /** For each member of a document that is a long list. */
   readonly #lists = new Map<number, Unit>();
   #deleted: number | null = null;
@@ -840,6 +883,11 @@ export class Unit extends DemoRows {
 
   change(effect: Effect, isAdded: boolean): void {
     const { records, what, inner } = effect;
+    // The name of one member can stand in the way of that of another one.
+    if (!inner && this.container.kind === 'object') {
+      this.#folded.clear();
+      this.#taken.clear();
+    }
     // No list is changed in place: a copy may still have it.
     const changed = (old: readonly Effect[] = []) =>
       isAdded ? [...old, effect].sort((a, b) => a.seq - b.seq) : old.filter((one) => one !== effect);
@@ -891,16 +939,44 @@ export class Unit extends DemoRows {
     } else {
       now = new RecordNow(this.#recordOf(key), this.#overlay.origins);
     }
-    for (const effect of effects.slice(from)) now.take(effect);
+    for (const effect of effects.slice(from)) if (!this.#isInTheWay(effect, key)) now.take(effect);
     if (this.#folded.size >= FOLDED) this.#folded.clear();
     this.#folded.set(key, { effects, now });
     return now;
   }
 
+  /** Whether another member has the name by then that a rename would give: so it rests. */
+  #isInTheWay(effect: Effect, key: Key): boolean {
+    const { what, inner, seq } = effect;
+    if (what.do !== 'key' || inner) return false;
+    const known = this.#taken.get(effect);
+    if (known !== undefined) return known;
+    let isTaken = false;
+    for (let index = 0; index < this.container.count && !isTaken; index++) {
+      isTaken = index !== key && this.#nameAt(index, seq) === what.to;
+    }
+    this.#taken.set(effect, isTaken);
+    return isTaken;
+  }
+
+  /** The name of a member before a change. `undefined`: it is marked deleted by then. */
+  #nameAt(index: number, before: number): string | undefined {
+    const own = this.#effectsOn(index).filter(({ seq, inner }) => seq < before && !inner);
+    if (own.some(({ what }) => what.do === 'delete')) return undefined;
+    const last = own.findLast((one) => one.what.do === 'key' && !this.#isInTheWay(one, index));
+    return last?.what.do === 'key' ? last.what.to : this.container.record(index).key;
+  }
+
   /** The value to which a path leads now. `isOwner`: a new member is put into it. */
-  originOf(path: ValuePath, key: Key, inner: Inner | null, innerKey: Key, isOwner: boolean): Origin | null {
+  originOf(
+    path: ValuePath,
+    key: Key,
+    inner: Inner | null,
+    innerKey: Key,
+    of: { isOwner: boolean; nth?: number },
+  ): Origin | null {
     const now = this.now(key) ?? new RecordNow(this.#recordOf(key), this.#overlay.origins);
-    return now.originOf(path, inner, innerKey, isOwner);
+    return now.originOf(path, inner, innerKey, of);
   }
 
   /** The record before its changes. */
