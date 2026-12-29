@@ -20,7 +20,7 @@ import { Session } from '../src/session.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as records from '../src/texts/records.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
-import { settle } from './connect.ts';
+import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
 import { fileOf, giveSizes, LINE } from './view.ts';
 
@@ -857,6 +857,174 @@ async function withMenu(file: SampleFile, options: DemoOptions = {}) {
       .map((one) => one.getAttribute('aria-label') ?? one.textContent);
   return { ...shown, offers, choose, openMenu, container, id, change, sent, notices, buttons };
 }
+
+it('the menu keeps which value was picked, and when it was seen', async () => {
+  const text = '{"a":1,"b":{"a":2},"a":[3],"a":4}';
+  const page = await withMenu(fileOf([text, text]));
+  const { session, rows, items, backend } = page;
+  const rename = vi.spyOn(session.editors?.editor as RecordEditor, 'rename');
+  const parts = (path: ValuePath) => [
+    ...(rows()[1] as Element).querySelectorAll<HTMLElement>(`[data-path='${keyOf(path)}']`),
+  ];
+  const chosen = async (part: HTMLElement | undefined) => {
+    part?.click();
+    button('More', $('viewport')).click();
+    items()
+      .find(({ textContent }) => textContent === editing.renameKey)
+      ?.click();
+    await settle();
+    return rename.mock.lastCall;
+  };
+  const id = page.id(1);
+  // Of the list, a click on either bracket.
+  const [first, start, end, last] = parts(['a']);
+  for (const [part, nth] of [
+    [first, 1],
+    [start, 2],
+    [end, 2],
+    [last, 3],
+  ] as const) {
+    expect(await chosen(part)).toEqual([expect.objectContaining({ id, nth, rev: 0 }), ['a']]);
+  }
+  expect((await chosen(parts(['b', 'a'])[0]))?.[0].nth).toBeUndefined();
+
+  // The file is read again while the menu is open.
+  first?.click();
+  button('More', $('viewport')).click();
+  const remove = items().find(({ textContent }) => textContent === editing.deleteRecord);
+  const zoom = items().find(({ textContent }) => textContent === 'Zoom in');
+  expect(zoom).toBeUndefined();
+  Object.assign(backend.server.file(1), { rev: 30 });
+  backend.server.pending.forget(1);
+  // The page has the new rows by then.
+  const { windows } = session.place ?? {};
+  vi.spyOn(windows as NonNullable<typeof windows>, 'seenRev').mockReturnValue(31);
+  remove?.click();
+  await settle();
+  expect(backend.requests('change.add').at(-1)).toMatchObject({ change: { kind: 'delete', id }, rev: 0 });
+  expect(backend.server.pending.count(backend.server.file(1))).toBe(0);
+  expect(page.notices).toEqual(['This list is not open']);
+});
+
+describe('the server is told when the record was seen for which the menu was opened', () => {
+  type Menu = Awaited<ReturnType<typeof withMenu>>;
+  const isMarked = (page: Menu) => page.change({ kind: 'delete', container: [], id: page.id(1) });
+  const isNew = (page: Menu) => page.change({ kind: 'duplicate', container: [], id: page.id(0) });
+  const isEdited = (page: Menu) =>
+    page.change({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '[1]' });
+  it.each([
+    ['Zoom in', isEdited, ['a'], 'container.find'],
+    [editing.deleteRecord, isNew, undefined, 'change.revert'],
+    [editing.restoreRecord, isMarked, undefined, 'change.revert'],
+  ] as const)('%s', async (label, prepare, path, op) => {
+    const page = await withMenu(fileOf(['{"a":[1],"n":1}', '{"a":[2],"n":2}']));
+    const { session, items, backend } = page;
+    await prepare(page);
+    await page.openMenu(1, path && [...path]);
+    const { windows } = session.place ?? {};
+    const seen = windows?.seenRev(page.id(1));
+    expect(seen).toBe(1);
+    // The file is read again meanwhile, and the page has the new rows.
+    vi.spyOn(windows as NonNullable<typeof windows>, 'seenRev').mockReturnValue(31);
+    items()
+      .find(({ textContent }) => textContent === label)
+      ?.click();
+    await until(() => backend.count(op) > 0, op);
+    expect(backend.requests(op)).toMatchObject([{ rev: seen }]);
+  });
+});
+
+describe('a menu that was open while another tab', () => {
+  const ENTRIES = [
+    [editing.insertAbove, 0],
+    [editing.insertBelow, 1],
+    [editing.editRecord, 1],
+  ] as const;
+  const pageAfter = async (row: number, label: string, op: 'file.reload' | 'change.add') => {
+    const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
+    const { session, items, backend } = page;
+    await page.openMenu(row);
+    const entry = items().find(({ textContent }) => textContent === label);
+    const { windows } = session.place ?? {};
+    const other = connect(backend.server);
+    if (op === 'file.reload') {
+      await other.ask(op, { file: 1 });
+      await until(() => session.place?.windows !== windows && !!session.place?.windows, 'the view');
+    } else {
+      await other.ask(op, { file: 1, change: { kind: 'delete', container: [], id: page.id(2) } });
+    }
+    await settle();
+    entry?.click();
+    await settle();
+    other.transport.close();
+    return page;
+  };
+  it.each(ENTRIES)('had the file read again reaches no record: %s', async (label, row) => {
+    const { session, notices } = await pageAfter(row, label, 'file.reload');
+    expect([session.place?.editor, notices]).toEqual([null, [editing.recordsNotOpen]]);
+  });
+  it.each(ENTRIES)('has changed something still works: %s', async (label, row) => {
+    const { session, notices } = await pageAfter(row, label, 'change.add');
+    expect(session.place?.editor).not.toBeNull();
+    expect(notices).toEqual([]);
+  });
+});
+
+it.each([
+  ['this record', true],
+  ['another one', false],
+])('while the menu is open another tab changes %s: a new name', async (_, isOwn) => {
+  const page = await withMenu(fileOf(['{"a":1,"a":2,"a":3}', '{"a":4}']));
+  const { session, items, backend, notices } = page;
+  const rename = vi.spyOn(session.editors?.editor as RecordEditor, 'rename');
+  await page.openMenu(0, ['a']);
+  const entry = items().find(({ textContent }) => textContent === editing.renameKey);
+  const other = connect(backend.server);
+  const id = page.id(isOwn ? 0 : 1);
+  await other.ask('change.add', {
+    file: 1,
+    change: { kind: 'rename', container: [], id, path: ['a'], to: 'mine', nth: 1 },
+  });
+  await settle();
+  other.transport.close();
+  entry?.click();
+  await settle();
+  // Nobody can say any more which of the three was meant.
+  expect([rename.mock.calls.length, notices]).toEqual(isOwn ? [0, [editing.valueGone]] : [1, []]);
+});
+
+it.each([
+  ['nothing', 1],
+  ['its rows are there', 0],
+  ['its rows are on their way', 0],
+])('the same of a name behind the cut of a long record: %s', async (how, times) => {
+  const long = `{"s":"${'x'.repeat(9_000)}","a":1,"a":2,"a":3}`;
+  const page = await withMenu(fileOf([long, '{"n":1}']));
+  const { session, rows, items, backend, notices } = page;
+  const rename = vi.spyOn(session.editors?.editor as RecordEditor, 'rename');
+  const id = page.id(0);
+  expect(session.place?.windows?.record(id)?.cut).toBe(true);
+  session.toggleFold(session.view.lineAt(rows()[0] as Element) as LineRef);
+  const rowOf = () => rows().findIndex((row) => row.textContent?.includes('"a": 2'));
+  await until(() => rowOf() > 0, 'the lines');
+  await settle();
+  await page.openMenu(rowOf(), ['a']);
+  const entry = items().find(({ textContent }) => textContent === editing.renameKey);
+  if (how.includes('way')) backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+  const other = connect(backend.server);
+  if (how !== 'nothing') {
+    const first = { kind: 'rename' as const, container: [], id, path: ['a'], to: 'mine', nth: 1 };
+    await other.ask('change.add', { file: 1, change: first });
+  }
+  await settle();
+  expect(session.place?.windows?.isOutdated).toBe(how.includes('way'));
+  entry?.click();
+  await settle();
+  other.transport.close();
+  expect(rename.mock.calls.length).toBe(times);
+  expect(notices).toEqual(times === 0 ? [editing.valueGone] : []);
+  if (times > 0) expect(rename.mock.lastCall).toEqual([expect.objectContaining({ id, nth: 2 }), ['a']]);
+});
 
 describe('the menu knows what is possible', () => {
   const ON = {

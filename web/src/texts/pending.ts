@@ -127,6 +127,9 @@ export const replace: Text = /* @__PURE__ */ made(`Replace`);
 /** question: {file:apart} exists. Replace it? */
 export const replaceFile = (file: string): Text => made(`${`\u2068${file}\u2069`} exists. Replace it?`);
 
+/** hint: Its value or record is gone. Save leaves this change out. */
+export const rests: Text = /* @__PURE__ */ made(`Its value or record is gone. Save leaves this change out.`);
+
 /** action: Revert */
 export const revert: Text = /* @__PURE__ */ made(`Revert`);
 
