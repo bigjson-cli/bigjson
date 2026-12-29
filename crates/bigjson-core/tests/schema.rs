@@ -408,6 +408,11 @@ fn a_schema_that_does_not_fit_has_looked_at_nothing() {
                 (json!({ "a": "x", "z": 1 }), false),
             ],
         );
+        // What stands below `not` never counts, whether it says yes or no.
+        let not = json!({ "not": { "properties": { "a": true } }, "unevaluatedProperties": false });
+        let read = Schema::read(&not.to_string()).expect("a schema");
+        let said = violations(&read, r#"{"a":1}"#, 20);
+        assert_eq!(said.kinds, [". · not", ". · unevaluatedProperties"]);
         // The third branch of a `oneOf` counts also when the first two fit already.
         let one = json!({
             "oneOf": [knows("a", "string"), knows("b", "string"), knows("c", "string")],

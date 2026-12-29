@@ -29,12 +29,12 @@ use super::read::{
 use super::tape::{Filled, Tape};
 use super::{Checked, Schema};
 use crate::cancel::Cancel;
-use crate::cond::{Number, Val, Watch, is_unique};
+use crate::cond::{Number, Searches, Val, Watch, is_unique};
 use crate::error::Error;
 use crate::kind::ValueKind;
 use crate::limits::{
     KIB, SCHEMA_CHECK_MAX_DEPTH, SCHEMA_MAX_STEPS, SCHEMA_REGEX_FORMAT_STEPS,
-    SCHEMA_STEPS_PER_VALUE, SCHEMA_VALUES_MAX, TESTED_RECORD_MAX_BYTES,
+    SCHEMA_SEARCH_MAX_UNITS, SCHEMA_STEPS_PER_VALUE, SCHEMA_VALUES_MAX, TESTED_RECORD_MAX_BYTES,
 };
 use crate::scan::decode_string;
 
@@ -45,6 +45,9 @@ const NOT_ALLOWED: &str = "not allowed";
 /// So much of a text or of a number is gone through in one step.
 const STEP_BYTES: usize = KIB as usize;
 
+/// So much of a number is read in one step.
+const NUMBER_STEP_BYTES: usize = 64;
+
 /// Each item under `uniqueItems` is so many steps, because it is kept meanwhile.
 const UNIQUE_ITEM_STEPS: usize = 20;
 
@@ -53,6 +56,9 @@ const COUNTED_IN_A_STEP: usize = 8;
 
 /// So many schemas on the way are asked for a `$dynamicAnchor` in one step.
 const ASKED_IN_A_STEP: usize = 8;
+
+/// So many units of a search count like one step for several records together.
+const UNITS_LIKE_A_STEP: u64 = SCHEMA_SEARCH_MAX_UNITS / SCHEMA_MAX_STEPS;
 
 /// After a record with more values than this the thread gives its room back. A list that
 /// grows takes at most twice what is in it, so less than 1 MiB is kept.
@@ -117,6 +123,8 @@ impl Schema {
         let allowed = SCHEMA_MAX_STEPS + SCHEMA_STEPS_PER_VALUE * tape.len() as u64;
         let allowed = allowed.min(*steps);
         let watch = Watch::limited(cancel, allowed);
+        let units = search_units(*steps);
+        let searches = RefCell::new(Searches::new(cancel, units));
         let mut run = Run {
             tree: &self.tree,
             text,
@@ -126,16 +134,19 @@ impl Schema {
             depth: 0,
             found: Some(Found::new(most)),
             marks: Vec::new(),
-            searched: Vec::new(),
+            searches: &searches,
         };
         let fits = run.check(0, 0, &Place::record(), false);
         let found = run.found.take();
-        *steps -= allowed - watch.units_left();
+        let searched = units - searches.borrow().units_left();
+        let done = allowed - watch.units_left() + searched.div_ceil(UNITS_LIKE_A_STEP);
+        let is_enough = done <= *steps;
+        *steps = steps.saturating_sub(done);
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
         Ok(match fits {
-            _ if watch.is_spent() => Checked::Untested,
+            _ if watch.is_spent() || !is_enough => Checked::Untested,
             Err(Stop) => Checked::Untested,
             Ok(true) => Checked::Fits,
             Ok(false) => {
@@ -159,8 +170,8 @@ struct Member<'a> {
 }
 
 /// The check of one record, or of one name in it.
-struct Run<'a> {
-    tree: &'a Tree,
+struct Run<'a, 's> {
+    tree: &'s Tree,
     text: &'a [u8],
     tape: &'a Tape,
     watch: &'a Watch<'a>,
@@ -174,11 +185,11 @@ struct Run<'a> {
     /// What was looked at in the values that are being checked, the innermost one last. Only
     /// schemas with `unevaluatedItems` or `unevaluatedProperties` add one.
     marks: Vec<Marks>,
-    /// The regular expressions that were used for this record: at most 100.
-    searched: Vec<ItemId>,
+    /// The searches with regular expressions, which have an allowance of their own.
+    searches: &'a RefCell<Searches<'s>>,
 }
 
-impl<'a> Run<'a> {
+impl<'a, 's> Run<'a, 's> {
     // -------------------------------------------------------------- work
 
     fn steps(&self, steps: usize) -> Result<(), Stop> {
@@ -253,7 +264,7 @@ impl<'a> Run<'a> {
         Ok(fits)
     }
 
-    fn check_node(&mut self, node: &'a Node, at: ItemId, place: &Place<'_>, marks: bool) -> Asked {
+    fn check_node(&mut self, node: &'s Node, at: ItemId, place: &Place<'_>, marks: bool) -> Asked {
         let kind = self.tape.kind(at);
         if !self.is_right_kind(node, at, kind, place)? {
             return Ok(false);
@@ -285,7 +296,7 @@ impl<'a> Run<'a> {
     /// `false` in place of a schema, and `type`: when it does not fit, nothing else is asked.
     fn is_right_kind(
         &mut self,
-        node: &Node,
+        node: &'s Node,
         at: ItemId,
         kind: ValueKind,
         place: &Place<'_>,
@@ -310,7 +321,7 @@ impl<'a> Run<'a> {
     /// All that is asked behind `type` and before the items and keys that are left.
     fn check_inside(
         &mut self,
-        node: &'a Node,
+        node: &'s Node,
         at: ItemId,
         kind: ValueKind,
         place: &Place<'_>,
@@ -356,7 +367,7 @@ impl<'a> Run<'a> {
     #[inline(never)]
     fn check_equal(
         &mut self,
-        node: &Node,
+        node: &'s Node,
         at: ItemId,
         kind: ValueKind,
         place: &Place<'_>,
@@ -532,7 +543,7 @@ impl<'a> Run<'a> {
     // -------------------------------------------------------------- texts and numbers
 
     #[inline(never)]
-    fn check_text(&mut self, texts: &Texts, at: ItemId, place: &Place<'_>) -> Asked {
+    fn check_text(&mut self, texts: &'s Texts, at: ItemId, place: &Place<'_>) -> Asked {
         let json = self.tape.json(self.text, at);
         self.reads(json)?;
         let text = decode_string(json);
@@ -559,7 +570,7 @@ impl<'a> Run<'a> {
             return Ok(false);
         }
         if let Some(expression) = &texts.pattern
-            && !self.finds(expression, &text)
+            && !self.finds(expression, &text)?
         {
             let tree = self.tree;
             self.tell(at, place, "pattern", || {
@@ -571,22 +582,18 @@ impl<'a> Run<'a> {
         Ok(fits)
     }
 
-    /// Whether a regular expression finds something. When the steps are used up it can say no.
-    fn finds(&mut self, expression: &Expression, text: &str) -> bool {
-        let search = &expression.pattern.search;
-        if !self.searched.contains(&expression.at) {
-            // Whoever searches first makes ready what all searches need, and that counts as
-            // work. It must not count here: a record takes the same steps each time.
-            search.is_match("", &Watch::new(self.watch.cancel()));
-            self.searched.push(expression.at);
-        }
-        search.is_match(text, self.watch)
+    /// Whether a regular expression finds something.
+    fn finds(&self, expression: &'s Expression, text: &str) -> Asked {
+        let mut searches = self.searches.borrow_mut();
+        let found = searches.is_match(&expression.pattern.search, text);
+        found.ok_or(Stop)
     }
 
     fn number_text(&self, at: ItemId) -> Result<&'a str, Stop> {
         let json = self.tape.json(self.text, at);
-        // A short one is a part of the step in which a schema looks at it.
-        self.steps(json.len() / STEP_BYTES)?;
+        // A short one is a part of the step in which a schema looks at it. A long one can stand
+        // just between two doubles, and then it takes long to tell to which it belongs.
+        self.steps(json.len() / NUMBER_STEP_BYTES)?;
         Ok(std::str::from_utf8(json).unwrap_or_default())
     }
 
@@ -595,7 +602,7 @@ impl<'a> Run<'a> {
     }
 
     #[inline(never)]
-    fn check_number(&mut self, numbers: &Numbers, at: ItemId, place: &Place<'_>) -> Asked {
+    fn check_number(&mut self, numbers: &'s Numbers, at: ItemId, place: &Place<'_>) -> Asked {
         let tree = self.tree;
         let mut fits = true;
         if !numbers.bounds.is_empty() {
@@ -625,7 +632,7 @@ impl<'a> Run<'a> {
         }
         if let Some(step) = &numbers.step
             && (fits || !self.is_quiet())
-            && !is_multiple(Decimal::written(self.number_text(at)?), step.number)
+            && !self.is_multiple_of(at, step.number)?
         {
             self.tell(at, place, "multipleOf", || {
                 reasons::no_multiple(short_value(tree, step.at))
@@ -635,12 +642,21 @@ impl<'a> Run<'a> {
         Ok(fits)
     }
 
+    fn is_multiple_of(&self, at: ItemId, step: Decimal) -> Asked {
+        /// So many powers of ten are divided in one step.
+        const POWERS_IN_A_STEP: i64 = 8;
+        let value = Decimal::written(self.number_text(at)?);
+        let powers = value.power.saturating_sub(step.power).clamp(0, POWER_MAX);
+        self.steps(usize::try_from(powers / POWERS_IN_A_STEP).unwrap_or_default())?;
+        Ok(is_multiple(value, step))
+    }
+
     // -------------------------------------------------------------- arrays
 
     #[inline(never)]
     fn check_array(
         &mut self,
-        arrays: &Arrays,
+        arrays: &'s Arrays,
         at: ItemId,
         place: &Place<'_>,
         marks: bool,
@@ -678,7 +694,7 @@ impl<'a> Run<'a> {
 
     /// `minItems`, `maxItems` and `uniqueItems`.
     #[inline(never)]
-    fn check_size(&mut self, arrays: &Arrays, at: ItemId, place: &Place<'_>) -> Asked {
+    fn check_size(&mut self, arrays: &'s Arrays, at: ItemId, place: &Place<'_>) -> Asked {
         let mut fits = true;
         if arrays.min_items.is_none() && arrays.max_items.is_none() && !arrays.are_unique {
             return Ok(true);
@@ -707,7 +723,7 @@ impl<'a> Run<'a> {
 
     fn has_unique_items(&self, at: ItemId, count: usize) -> Asked {
         let json = self.tape.json(self.text, at);
-        let least = count * UNIQUE_ITEM_STEPS + json.len() / STEP_BYTES;
+        let least = count * UNIQUE_ITEM_STEPS + json.len() / NUMBER_STEP_BYTES;
         // Asked before anything is kept.
         let left = self.watch.units_left();
         if least as u64 > left {
@@ -730,7 +746,7 @@ impl<'a> Run<'a> {
     #[inline(never)]
     fn check_contains(
         &mut self,
-        arrays: &Arrays,
+        arrays: &'s Arrays,
         id: NodeId,
         at: ItemId,
         place: &Place<'_>,
@@ -809,7 +825,7 @@ impl<'a> Run<'a> {
     #[inline(never)]
     fn check_object(
         &mut self,
-        objects: &Objects,
+        objects: &'s Objects,
         at: ItemId,
         place: &Place<'_>,
         marks: bool,
@@ -858,7 +874,7 @@ impl<'a> Run<'a> {
     #[inline(never)]
     fn check_names(
         &mut self,
-        objects: &Objects,
+        objects: &'s Objects,
         members: &[Member<'_>],
         at: ItemId,
         place: &Place<'_>,
@@ -918,7 +934,7 @@ impl<'a> Run<'a> {
     #[inline(never)]
     fn check_member(
         &mut self,
-        objects: &Objects,
+        objects: &'s Objects,
         member: &Member<'_>,
         index: usize,
         place: &Place<'_>,
@@ -936,7 +952,7 @@ impl<'a> Run<'a> {
                 return Ok(false);
             }
             self.steps(1)?;
-            if self.finds(expression, &member.name) {
+            if self.finds(expression, &member.name)? {
                 is_known = true;
                 fits &= self.check(*id, member.at, &place.any_name(), false)?;
             }
@@ -996,11 +1012,10 @@ impl<'a> Run<'a> {
                 depth: self.depth,
                 found: None,
                 marks: Vec::new(),
-                searched: std::mem::take(&mut self.searched),
+                searches: self.searches,
             };
             let is_allowed = run.check(id, 0, &Place::record(), false)?;
             self.resources = run.resources;
-            self.searched = run.searched;
             if !is_allowed {
                 self.tell(member.at, place, "propertyNames", || {
                     reasons::key_not_allowed(short_name(&member.name))
@@ -1040,7 +1055,13 @@ impl<'a> Run<'a> {
     }
 
     #[inline(never)]
-    fn check_joins(&mut self, joins: &Joins, at: ItemId, place: &Place<'_>, marks: bool) -> Asked {
+    fn check_joins(
+        &mut self,
+        joins: &'s Joins,
+        at: ItemId,
+        place: &Place<'_>,
+        marks: bool,
+    ) -> Asked {
         let mut fits = true;
         let dynamic = joins.dynamic.map(|dynamic| self.outermost(dynamic));
         let first = joins.to.into_iter().chain(dynamic.transpose()?);
@@ -1242,6 +1263,12 @@ fn leave_out_hidden(members: &mut Vec<Member<'_>>, hash: impl Fn(&str) -> u64) {
     });
 }
 
+/// The allowance of the searches in one record. What is left for several records together holds
+/// for them, too.
+fn search_units(steps: u64) -> u64 {
+    SCHEMA_SEARCH_MAX_UNITS.min(steps.saturating_mul(UNITS_LIKE_A_STEP))
+}
+
 /// The names of an object. They get a table when many are asked for.
 struct Names<'m> {
     members: &'m [Member<'m>],
@@ -1280,18 +1307,16 @@ impl<'m> Names<'m> {
 fn format_steps(format: TextFormat, length: usize) -> usize {
     match format {
         TextFormat::Regex => in_memory(SCHEMA_REGEX_FORMAT_STEPS),
-        // Measured: up to 75 ns for each byte, and 3 ns for the others.
-        TextFormat::Uri | TextFormat::UriReference | TextFormat::Iri | TextFormat::IriReference => {
-            length / 8
-        }
+        // Measured: about 3 ns for each byte.
         _ => length / 64,
     }
 }
 
+/// A higher power of ten changes nothing: a step has fewer factors of 2 and of 5.
+const POWER_MAX: i64 = 100;
+
 /// Whether a number is a multiple of the step of `multipleOf` (Schema reference, section 6).
 fn is_multiple(value: Decimal, step: Decimal) -> bool {
-    /// A higher power changes nothing: a step has fewer factors of 2 and of 5.
-    const POWER_MAX: i64 = 100;
     if value.digits == Some(0) {
         return true;
     }

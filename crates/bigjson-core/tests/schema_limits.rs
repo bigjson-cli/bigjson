@@ -173,11 +173,12 @@ fn a_step_is_what_the_reference_says() {
             object.clone(),
             1 + 2 + 2 + 1,
         ),
-        // A regular expression on a name, which goes through that text.
+        // A regular expression on a name. The searches of a record have units of their own, and
+        // ten of these are one more step here.
         (
             json!({ "patternProperties": { "x": true, "y": true } }),
             object.clone(),
-            1 + 2 + 2 * 4,
+            1 + 2 + 2 * 2 + 1,
         ),
         // `false` is a schema, too.
         (
@@ -191,9 +192,9 @@ fn a_step_is_what_the_reference_says() {
         (
             json!({ "uniqueItems": true }),
             json!(hundred),
-            1 + 12 + 100 * 20,
+            1 + 12 + 100 * 20 + 4,
         ),
-        (json!({ "uniqueItems": true }), json!([long]), 1 + 20 + 8),
+        (json!({ "uniqueItems": true }), json!([long]), 1 + 20 + 128),
         // Each KiB of a text, for each that reads it.
         (json!({ "minLength": 1 }), json!(long), 1 + 9),
         (json!({ "const": other }), json!(long), 1 + 9 + 8),
@@ -241,7 +242,7 @@ fn work_that_is_given_up_says_nothing() {
         let (said, steps) = counted(&read, record);
         assert_eq!(said == Checked::Fits, schema.get("not").is_none());
         assert_ne!(said, Checked::Untested);
-        assert!(steps > 1_000, "{steps}");
+        assert!(steps > 100, "{steps}");
         for less in [1, steps / 2] {
             let mut left = steps - less;
             let said = read.explain(record.as_bytes(), 20, &mut left, &Cancel::new());
@@ -380,6 +381,91 @@ fn a_text_is_compiled_a_few_times() {
     // Any other format is a look at a text.
     let schema = read(json!({ "items": { "format": "email" } }));
     assert!(counted(&schema, &record(most + 1)).1 < 100);
+}
+
+// ------------------------------------------------------------------ searches
+
+/// Letters that nobody can foretell, always the same ones.
+fn letters(count: usize, of: &str, mut seed: u64) -> String {
+    let of: Vec<char> = of.chars().collect();
+    let mut letter = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        of[usize::try_from(seed >> 20).unwrap() % of.len()]
+    };
+    (0..count).map(|_| letter()).collect()
+}
+
+/// What earlier records have left behind changes neither the answer nor the steps.
+#[test]
+fn a_record_takes_the_same_work_each_time() {
+    let ends = ["[\\pL--a-z]{150}#", "b[a-z]{30}q", "a[a-z ]*b\\w{14}#"];
+    let many: Vec<Value> = (0..9)
+        .map(
+            |number| json!({ "pattern": format!("(?s)a.*b[a-z]{{{}}}q|{}", 26 + number, ends[0]) }),
+        )
+        .collect();
+    let long = json!(letters(97 << 10, "ab", 88_172_645_463_325_252)).to_string();
+    let short: Vec<String> = (0..300).map(|seed| letters(600, "ab ", seed + 1)).collect();
+    let short = json!(short).to_string();
+    let cases = [
+        (json!({ "allOf": many }), &long),
+        (json!({ "pattern": ends[2] }), &long),
+        (json!({ "items": { "pattern": ends[2] } }), &short),
+        (json!({ "items": { "pattern": ends[1] } }), &short),
+        (
+            json!({ "items": { "allOf": [{ "pattern": ends[2] }, { "pattern": ends[1] }] } }),
+            &short,
+        ),
+    ];
+    for (schema, record) in cases {
+        // All that is used up shows how much was done.
+        let work = |schema: &Schema, record: &str| counted(schema, record);
+        let fresh = read(&schema);
+        let first = work(&fresh, record);
+        for turn in 0..3 {
+            assert_eq!(work(&fresh, record), first, "turn {turn}: {schema}");
+        }
+        // After another text, and on several threads at once.
+        for other in [&long, &short] {
+            work(&fresh, other);
+            assert_eq!(work(&fresh, record), first, "{schema}");
+        }
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| assert_eq!(work(&fresh, record), first, "{schema}"));
+            }
+        });
+        assert_eq!(work(&read(&schema), record), first, "{schema}");
+    }
+}
+
+/// Expressions as people write them, on as many texts as a long record has.
+#[test]
+fn usual_expressions_are_no_much_work() {
+    const TEXTS: usize = 75_000;
+    let name = |number: usize| {
+        let seed = number as u64 + 1;
+        format!(
+            "\"{} {}\"",
+            letters(12, "abcdeé", seed),
+            letters(14, "xyzäö-", seed)
+        )
+    };
+    let word = |number: usize| format!("\"{}\"", letters(20, "abcdefgé_7", number as u64 + 1));
+    let mail = |number: usize| format!("\"user.{number}@mail.example.com\"");
+    let cases: [(&str, String); 4] = [
+        (r"^[\p{L} '-]{1,100}$", list(TEXTS, name)),
+        (r"^\w{1,50}$", list(TEXTS, word)),
+        ("^.{1,255}$", list(TEXTS, name)),
+        (r"^[\w.+-]+@[\w-]+(\.[\w-]+)+$", list(TEXTS, mail)),
+    ];
+    for (pattern, record) in cases {
+        let schema = read(json!({ "items": { "pattern": pattern } }));
+        let said = on_a_thread(move || counted(&schema, &record).0);
+        assert_eq!(said, Checked::Fits, "{pattern}");
+    }
 }
 
 // ------------------------------------------------------------------ values, bytes, nesting
@@ -808,7 +894,7 @@ fn a_long_step_is_read_once() {
 #[test]
 fn long_numbers_in_a_record_are_counted() {
     const LENGTH: usize = 1 << 20;
-    const STEPS: u64 = 1_024;
+    const STEPS: u64 = 16_384;
     let one = "1".repeat(LENGTH);
     let few = Arc::new(list(3, |_| one.clone()));
     let choices: Vec<usize> = (0..1_000).collect();

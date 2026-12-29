@@ -55,6 +55,7 @@ pub(crate) use lexer::Arithmetic;
 pub use number::Number;
 pub(crate) use pattern::Pattern;
 pub use pattern::is_too_long;
+pub(crate) use search::Searches;
 pub(crate) use tree::Kind;
 pub(crate) use value::Val;
 pub(crate) use watch::Watch;

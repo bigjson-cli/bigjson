@@ -288,7 +288,13 @@ fn values_are_equal_as_in_the_filter() {
     let value = |text: &'static str| {
         let mut tape = Tape::default();
         assert_eq!(tape.fill(text.as_bytes(), 99, &cancel), Ok(Filled::Whole));
-        crate::cond::read(Val::Json(tape.kind(0), text.as_bytes()), &watch)
+        match tape.kind(0) {
+            ValueKind::String => Val::Text(decode_string(text.as_bytes())),
+            ValueKind::Number => Val::Number(Number::written(text)),
+            ValueKind::Boolean => Val::Boolean(text == "true"),
+            ValueKind::Null => Val::Null,
+            kind => Val::Json(kind, text.as_bytes()),
+        }
     };
     let mut same = 0;
     for a in texts {
@@ -360,5 +366,33 @@ fn hidden_members_are_left_out_whatever_their_hash_is() {
             .map(|member| (&*member.name, member.at))
             .collect();
         assert_eq!(left, [("c", 3), ("b", 4), ("a", 5), ("d", 6)]);
+    }
+}
+
+#[test]
+fn searches_have_an_allowance() {
+    assert_eq!(search_units(u64::MAX), SCHEMA_SEARCH_MAX_UNITS);
+    assert_eq!(search_units(SCHEMA_MAX_STEPS), SCHEMA_SEARCH_MAX_UNITS);
+    assert_eq!(search_units(7), 7 * UNITS_LIKE_A_STEP);
+}
+
+/// Zeros that are brought in one after another are work, too.
+#[test]
+fn high_powers_are_counted() {
+    let steps = |schema: &str, record: &str| {
+        let schema = Schema::read(schema).expect("a schema");
+        let mut left = u64::MAX;
+        let said = schema.explain(record.as_bytes(), 0, &mut left, &Cancel::new());
+        assert!(said.is_ok());
+        u64::MAX - left
+    };
+    for (value, taken) in [
+        ("1", 1),
+        ("1e8", 2),
+        ("1e99", 13),
+        ("1e999", 13),
+        ("1e-9", 1),
+    ] {
+        assert_eq!(steps(r#"{"multipleOf":3}"#, value), taken, "{value}");
     }
 }

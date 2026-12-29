@@ -230,6 +230,10 @@ pub const SCHEMA_MAX_STEPS: u64 = 10_000_000;
 /// So many more steps for each value of the record.
 pub const SCHEMA_STEPS_PER_VALUE: u64 = 10;
 
+/// Most work of all searches with regular expressions in one record, in units of its own beside
+/// the steps (Schema reference, "Limits").
+pub const SCHEMA_SEARCH_MAX_UNITS: u64 = 100_000_000;
+
 /// So many steps is a text that is compiled for the format `regex` (Schema reference,
 /// "Formats").
 pub const SCHEMA_REGEX_FORMAT_STEPS: u64 = 1_000_000;

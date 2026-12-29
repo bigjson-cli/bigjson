@@ -24,6 +24,7 @@ use regex_automata::util::syntax;
 use regex_automata::{Input, MatchKind, Span};
 
 use super::watch::{UNITS, Watch};
+use crate::cancel::Cancel;
 
 /// About the memory of one state of an automaton. At each byte of the text a
 /// search looks at each state once at most.
@@ -316,6 +317,21 @@ impl Slow {
         })
     }
 
+    /// One that no other thread uses, with what is left of earlier searches.
+    fn take_cache(&self, dfa: &DFA) -> Cache {
+        let cache = self
+            .caches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        cache.unwrap_or_else(|| dfa.create_cache())
+    }
+
+    fn give_back(&self, cache: Cache) {
+        let mut caches = self.caches.lock().unwrap_or_else(PoisonError::into_inner);
+        caches.push(cache);
+    }
+
     /// Looks for a match that begins at `start` or later. Not for an expression
     /// that [`splits`](Facts::splits) characters.
     fn search(
@@ -326,13 +342,11 @@ impl Slow {
         piece: usize,
         watch: &Watch<'_>,
     ) -> Outcome {
-        let caches = || self.caches.lock().unwrap_or_else(PoisonError::into_inner);
         let mut outcome = Outcome::GaveUp;
         if let Some(dfa) = &self.dfa {
-            let cache = caches().pop();
-            let mut cache = cache.unwrap_or_else(|| dfa.create_cache());
+            let mut cache = self.take_cache(dfa);
             outcome = with_dfa(dfa, &mut cache, text, start, piece, watch);
-            caches().push(cache);
+            self.give_back(cache);
         }
         if outcome == Outcome::GaveUp {
             outcome = with_nfa(&self.nfa, Some(facts), text, start, watch);
@@ -384,6 +398,171 @@ fn with_dfa(
             cache.search_update(at);
         }
         // A match is told one byte late.
+        match dfa.next_eoi_state(cache, state) {
+            Ok(end) if end.is_match() => Outcome::Match,
+            Ok(_) => Outcome::NoMatch,
+            Err(_) => Outcome::GaveUp,
+        }
+    };
+    cache.search_finish(at);
+    outcome
+}
+
+/// The searches in one record of a schema check. They have an allowance together, and the same
+/// ones take the same work each time, whatever was searched before.
+///
+/// Most records take little. For them the most that a search can take is counted, and `regex`
+/// does it. When that is much together, the work is counted as it is done from then on: in an
+/// automaton that forgets at the first search what other records have left in it.
+pub(crate) struct Searches<'a> {
+    watch: Watch<'a>,
+    /// What is left for searches that are counted by the most that they can take.
+    quick: usize,
+    caches: Vec<(&'a Search, Cache)>,
+}
+
+/// So many units at most are counted by the most that a search can take.
+const QUICK_UNITS: usize = 16 * UNITS;
+
+impl<'a> Searches<'a> {
+    pub(crate) fn new(cancel: &'a Cancel, units: u64) -> Self {
+        Self {
+            watch: Watch::limited(cancel, units),
+            quick: QUICK_UNITS,
+            caches: Vec::new(),
+        }
+    }
+
+    /// The units that are left.
+    pub(crate) fn units_left(&self) -> u64 {
+        self.watch.units_left()
+    }
+
+    /// Whether the expression matches anywhere in the text. `None` when the allowance is used
+    /// up or the signal is set.
+    pub(crate) fn is_match(&mut self, search: &'a Search, text: &str) -> Option<bool> {
+        if search.facts.get().is_none() && self.watch.cancel().is_cancelled() {
+            return None;
+        }
+        // Made once for all records, so it counts for none.
+        let make = || Facts::new(&search.source, &search.flags);
+        let facts = search.facts.get_or_init(make).as_ref()?;
+        let most = facts.states.saturating_mul(text.len()) / LOOKS_IN_UNIT + 1;
+        if !facts.splits && most <= self.quick.min(UNITS) {
+            self.quick -= most;
+            return self.watch.go_on(most).then(|| search.regex.is_match(text));
+        }
+        // The next one can be shorter; which way it goes must not depend on that.
+        self.quick = 0;
+        match self.counted(search, facts, text) {
+            Outcome::Match => Some(true),
+            Outcome::NoMatch => Some(false),
+            Outcome::GaveUp | Outcome::Stopped => None,
+        }
+    }
+
+    fn counted(&mut self, search: &'a Search, facts: &Facts, text: &str) -> Outcome {
+        if !self.watch.go_on(text.len() / LOOKS_IN_UNIT + 1) {
+            return Outcome::Stopped;
+        }
+        let Some(slow) = search.slow() else {
+            return Outcome::GaveUp;
+        };
+        let start = if facts.splits {
+            0
+        } else {
+            match facts.begin(text, 0) {
+                Some(start) => start,
+                None => return Outcome::NoMatch,
+            }
+        };
+        if let Some(dfa) = slow.dfa.as_ref().filter(|_| !facts.splits) {
+            let known = self
+                .caches
+                .iter()
+                .position(|(of, _)| std::ptr::eq(*of, search));
+            let at = known.unwrap_or_else(|| {
+                let mut cache = slow.take_cache(dfa);
+                dfa.reset_cache(&mut cache);
+                self.caches.push((search, cache));
+                self.caches.len() - 1
+            });
+            let cache = &mut self.caches[at].1;
+            let states = facts.states;
+            let outcome = with_counted_dfa(dfa, cache, text, start, states, &self.watch);
+            if outcome != Outcome::GaveUp {
+                return outcome;
+            }
+        }
+        // It makes a list of all states before it begins.
+        if !self
+            .watch
+            .go_on(slow.nfa.states().len() / LOOKS_IN_UNIT + 1)
+        {
+            return Outcome::Stopped;
+        }
+        let facts = (!facts.splits).then_some(facts);
+        with_nfa(&slow.nfa, facts, text, start, &self.watch)
+    }
+}
+
+impl Drop for Searches<'_> {
+    fn drop(&mut self) {
+        for (search, cache) in self.caches.drain(..) {
+            if let Some(slow) = search.slow() {
+                slow.give_back(cache);
+            }
+        }
+    }
+}
+
+/// As [`with_dfa`], and counts what is done: a look for each byte, and for each state that has
+/// to be made as many as the expression has states.
+fn with_counted_dfa(
+    dfa: &DFA,
+    cache: &mut Cache,
+    text: &str,
+    start: usize,
+    states: usize,
+    watch: &Watch<'_>,
+) -> Outcome {
+    let made = states / LOOKS_IN_UNIT + 1;
+    let input = Input::new(text).range(start..);
+    let Ok(mut state) = dfa.start_state_forward(cache, &input) else {
+        return Outcome::GaveUp;
+    };
+    let mut at = start;
+    cache.search_start(at);
+    let outcome = 'text: {
+        for part in text.as_bytes()[start..].chunks(LOOKS_IN_UNIT) {
+            if !watch.go_on(1) {
+                break 'text Outcome::Stopped;
+            }
+            for &byte in part {
+                let mut next = dfa.next_state_untagged(cache, state, byte);
+                if next.is_unknown() {
+                    if !watch.go_on(made) {
+                        break 'text Outcome::Stopped;
+                    }
+                    let Ok(new) = dfa.next_state(cache, state, byte) else {
+                        break 'text Outcome::GaveUp;
+                    };
+                    next = new;
+                }
+                state = next;
+                if state.is_tagged() {
+                    if state.is_match() {
+                        break 'text Outcome::Match;
+                    } else if state.is_dead() {
+                        break 'text Outcome::NoMatch;
+                    } else if state.is_quit() {
+                        break 'text Outcome::GaveUp;
+                    }
+                }
+            }
+            at += part.len();
+            cache.search_update(at);
+        }
         match dfa.next_eoi_state(cache, state) {
             Ok(end) if end.is_match() => Outcome::Match,
             Ok(_) => Outcome::NoMatch,
@@ -518,7 +697,6 @@ mod tests {
     use super::super::pattern::Pattern;
     use super::super::watch::{ASKED, SET_AFTER};
     use super::*;
-    use crate::cancel::Cancel;
 
     /// All ways to search say the same as `regex`, and the search itself does.
     /// Says whether the lazy automaton could tell. `None` when the expression
@@ -536,6 +714,14 @@ mod tests {
             Outcome::NoMatch
         };
         assert_eq!(search.is_match(text, &watch), expected, "{shown}");
+        for quick in [QUICK_UNITS, 0] {
+            let mut searches = Searches::new(&cancel, 1 << 30);
+            searches.quick = quick;
+            for _ in 0..2 {
+                let found = searches.is_match(search, text);
+                assert_eq!(found, Some(expected), "{shown}: counted, {quick}");
+            }
+        }
         let found = with_nfa(&slow.nfa, None, text, 0, &watch);
         assert_eq!(found, outcome, "{shown}: all states");
         if facts.splits {
@@ -779,6 +965,62 @@ mod tests {
         };
         assert!(asked("[0-9]", "abc") <= 1);
         assert!(asked("(?:[ab]?){20000}[^ -~]", "abab") > 3);
+    }
+
+    /// The units that some searches of one record take, or `None` when they are too many.
+    fn taken(search: &Search, texts: &[&str], units: u64) -> Option<u64> {
+        let cancel = Cancel::new();
+        let mut searches = Searches::new(&cancel, units);
+        for text in texts {
+            searches.is_match(search, text)?;
+        }
+        Some(units - searches.units_left())
+    }
+
+    #[test]
+    fn counted_searches_take_the_same_each_time_and_no_more_than_allowed() {
+        let mut random = 88_172_645_463_325_252_u64;
+        let mut letter = || {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            if random >> 20 & 1 == 0 { 'a' } else { 'b' }
+        };
+        let hard: String = (0..60_000).map(|_| letter()).collect();
+        let easy = "ab".repeat(30_000);
+        let source = r"(?s)a.*b[a-z]{30}q|[\pL--a-z]{150}#";
+        let pattern = Pattern::new(source, "").expect("it compiles");
+        let search = &pattern.search;
+        let most = 1 << 40;
+        let first = taken(search, &[&hard, &easy, &hard], most).expect("it is enough");
+        assert!(first > 1_000, "{first}");
+        for _ in 0..3 {
+            taken(search, &[&easy], most).expect("it is enough");
+            assert_eq!(taken(search, &[&hard, &easy, &hard], most), Some(first));
+        }
+        assert_eq!(taken(search, &[&hard, &easy, &hard], first), Some(first));
+        assert_eq!(taken(search, &[&hard, &easy, &hard], first - 1), None);
+        let caches = search
+            .slow()
+            .expect("it was made")
+            .caches
+            .lock()
+            .unwrap()
+            .len();
+        assert_eq!(caches, 1, "each record gives it back");
+        // The signal is heard, also when it was set before the first search.
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert_eq!(Searches::new(&cancel, most).is_match(search, &hard), None);
+    }
+
+    /// Thousands of searches that take little are never counted by the most that they could.
+    #[test]
+    fn many_easy_searches_are_little_work() {
+        let pattern = Pattern::new(r"^\w{1,50}$", "").expect("it compiles");
+        let texts = vec!["ab_c1defg_hijk"; 100_000];
+        let taken = taken(&pattern.search, &texts, 1 << 40).expect("it is enough");
+        assert!(taken < 1_000_000, "{taken}");
     }
 
     #[test]
