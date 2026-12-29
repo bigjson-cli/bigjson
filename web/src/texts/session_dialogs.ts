@@ -58,8 +58,11 @@ export const inputDeleted: Text = /* @__PURE__ */ made(`What was piped in is del
 /** title: Standard input is open */
 export const inputOpen: Text = /* @__PURE__ */ made(`Standard input is open`);
 
-/** label: Keep the open file | Keep the {count:number} open files */
-export const keepFiles = (count: number): Text => count === 1 ? made(`Keep the open file`) : made(`Keep the ${formatCount(count)} open files`);
+/** label: Keep the open file */
+export const keepFile: Text = /* @__PURE__ */ made(`Keep the open file`);
+
+/** label: Keep the {count:number} open files */
+export const keepFiles = (count: number): Text => made(`Keep the ${formatCount(count)} open files`);
 
 /** action: Leave the session */
 export const leave: Text = /* @__PURE__ */ made(`Leave the session`);

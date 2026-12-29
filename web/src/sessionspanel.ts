@@ -374,6 +374,9 @@ function openSaveAs(session: Session): void {
   field.select();
 }
 
+/** The choice that keeps what is open. */
+const keepOpen = (count: number): Text => (count === 1 ? texts.keepFile : texts.keepFiles(count));
+
 function openNewSession(session: Session): void {
   const field = nameField();
   const radio = (value: 'current' | 'none', text: Text, checked: boolean) => {
@@ -382,7 +385,7 @@ function openNewSession(session: Session): void {
     input.value = value;
     return { input, label: h('label.choice', {}, input, text) };
   };
-  const kept = radio('current', texts.keepFiles(session.files.length), true);
+  const kept = radio('current', keepOpen(session.files.length), true);
   const empty = radio('none', texts.startEmpty, false);
   const choices = h('div.choices', {}, kept.label, empty.label);
   const question = h('p', { role: 'status', hidden: true }, texts.pipeQuestion);
@@ -401,7 +404,7 @@ function openNewSession(session: Session): void {
     const count = session.files.length;
     choices.hidden = count === 0;
     // The words stand behind the button of the choice, which must stay as it is.
-    kept.label.lastChild?.replaceWith(texts.keepFiles(count));
+    kept.label.lastChild?.replaceWith(keepOpen(count));
     showForce();
   };
   showChoices();

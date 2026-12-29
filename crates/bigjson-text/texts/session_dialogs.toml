@@ -123,11 +123,15 @@ kind = "label"
 where = "a choice in New session"
 text = "Start empty"
 
+[keep_file]
+kind = "label"
+where = "the other choice, with one open file"
+text = "Keep the open file"
+
 [keep_files]
 kind = "label"
-where = "the other choice"
-one = "Keep the open file"
-other = "Keep the {count:number} open files"
+where = "the other choice, with more"
+text = "Keep the {count:number} open files"
 
 [new_title]
 kind = "title"

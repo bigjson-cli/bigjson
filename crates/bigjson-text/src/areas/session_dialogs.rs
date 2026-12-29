@@ -62,8 +62,11 @@ pub static INPUT_DELETED: Text = Text::fixed("What was piped in is deleted. It c
 /// title: Standard input is open
 pub static INPUT_OPEN: Text = Text::fixed("Standard input is open");
 
-/// label: Keep the open file | Keep the {count:number} open files
-pub fn keep_files(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("Keep the open file")) } else { Text::made(format!("Keep the {count} open files")) } }
+/// label: Keep the open file
+pub static KEEP_FILE: Text = Text::fixed("Keep the open file");
+
+/// label: Keep the {count:number} open files
+pub fn keep_files(count: u64) -> Text { let count = format::number(count); Text::made(format!("Keep the {count} open files")) }
 
 /// action: Leave the session
 pub static LEAVE: Text = Text::fixed("Leave the session");
