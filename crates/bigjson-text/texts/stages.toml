@@ -85,3 +85,88 @@ text = "The stages of this list are gone: the file has changed."
 [deleted_elsewhere]
 kind = "notification"
 text = "The stage {label:apart} was deleted in another tab"
+
+# The tree in the sidebar, `stagespanel.ts`.
+
+[count_not_known]
+kind = "reader"
+where = "the name of a row in the tree, before it is counted"
+text = "count not known"
+
+[record_count]
+kind = "reader"
+where = "the name of a row in the tree"
+text = "{count:record}"
+
+[row_name]
+kind = "reader"
+where = "a row in the tree: its label, then how many records"
+text = "{label}, {known:text}"
+
+[rename_title]
+kind = "title"
+text = "Rename the stage"
+
+[rename_hint]
+kind = "hint"
+text = "Without a name it is shown by its filter"
+
+[below_one]
+kind = "warning"
+where = "a delete of a stage with one below"
+text = "The stage below it is deleted too."
+
+[below_many]
+kind = "warning"
+where = "the same with more below"
+text = "The {count:number} stages below it are deleted too."
+
+[file_stays]
+kind = "hint"
+where = "the dialog that deletes a stage"
+text = "The file stays as it is."
+
+[gone_then_file_stays]
+kind = "warning"
+where = "the same, after what is deleted with it"
+text = "{gone:text} The file stays as it is."
+
+[delete_title]
+kind = "question"
+where = "the name of the dialog that deletes a stage"
+text = "Delete {label}?"
+
+[delete_before]
+kind = "question"
+where = "before the name in the heading of that dialog"
+text = "Delete "
+
+[show]
+kind = "action"
+where = "menu of a stage"
+text = "Show"
+
+[rename_action]
+kind = "action"
+where = "menu of a stage"
+text = "Rename…"
+
+[edit_filter]
+kind = "action"
+where = "menu of a stage"
+text = "Edit the filter"
+
+[show_rest]
+kind = "action"
+where = "menu of a stage"
+text = "The rest"
+
+[copy_as_filter]
+kind = "action"
+where = "menu of a stage"
+text = "Copy as one filter"
+
+[delete_action]
+kind = "action"
+where = "menu of a stage"
+text = "Delete…"

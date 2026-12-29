@@ -43,4 +43,3 @@
 27 web/src/rowactions.ts
 102 web/src/sessionspanel.ts
 81 web/src/sidebar.ts
-37 web/src/stagespanel.ts
