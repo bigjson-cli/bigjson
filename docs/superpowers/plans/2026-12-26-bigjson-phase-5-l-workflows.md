@@ -16,17 +16,17 @@ The files are YAML, so there is no test to write first. Each change is checked b
 
 ## Task 1: `release.yml`
 
-- [ ] `musl-tools` in both Linux jobs, before "Test"; the two variables; the comment on the price
-- [ ] Commit `chore: install musl-gcc for the static program`
+- [x] `musl-tools` in both Linux jobs, before "Test"; the two variables; the comment on the price
+- [x] Commit `chore: install musl-gcc for the static program`
 
 ## Task 2: `ci.yml` and `hardening.yml`
 
-- [ ] `fmt`, `clippy` and `test` in `fuzz/`; the shipped program with `tests/allocator.rs`
-- [ ] `hardening.yml`, only `workflow_dispatch`, with the jobs `page`, `large`, `large-elsewhere`, `fuzz`
-- [ ] Commit `chore: describe the large-file and fuzz jobs`
+- [x] `fmt`, `clippy` and `test` in `fuzz/`; the shipped program with `tests/allocator.rs`
+- [x] `hardening.yml`, only `workflow_dispatch`, with the jobs `page`, `large`, `large-elsewhere`, `fuzz`
+- [x] Commit `chore: describe the large-file and fuzz jobs`
 
 ## Task 3: checks
 
-- [ ] the files are valid YAML
-- [ ] each Linux step by hand, in a new clone, with the environment of the file
+- [x] the files are valid YAML
+- [x] each Linux step by hand, in a new clone, with the environment of the file
 - [ ] all checks, one push, report
