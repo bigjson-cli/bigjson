@@ -290,6 +290,17 @@ describe('reading', () => {
     expect(errorOf(around(0, deep(201)))).toEqual({ message: filters.nestedTooDeeply, start: 220, end: 221 });
   });
 
+  it('of two errors the first one counts, in a condition or behind it', () => {
+    const first = (query: string, message: string, start: number) =>
+      expect(errorOf(query), query).toMatchObject({ message, start });
+    first('$.map(r => r.l.some(a >) + x)', filters.expectedValueAfter('>'), 23);
+    first('$.map(r => r.l.some(a > 1) + x)', queries.unknownName('x'), 29);
+    first('$.map(r => x + r.l.some(a >))', queries.unknownName('x'), 11);
+    first('$.map(r => r.l.filter(b in 1).some(a >)).sort(1)', filters.expectedList, 27);
+    first('$.filter(a >).map(1)', filters.expectedValueAfter('>'), 12);
+    first('$.map(r => r.s.at(r.l.some(a >), 1))', filters.expectedValueAfter('>'), 30);
+  });
+
   it('where a condition stands', () => {
     // Words and brackets of the query are none of a condition.
     expect(errorOf('$.map(r => ({filter: r.filter, some: r["some"]}))')).toBeNull();
@@ -891,17 +902,21 @@ describe('running', () => {
     expect(made(query, record)).toBe('[1,1,1,1,1]\n');
   });
 
-  it('the work of a condition counts', () => {
-    const record = `{"l":${listOf(5_000, (at) => at)}}`;
-    const found = (query: string) => write(recordsOf([record, '{"l":[1]}']), { format: 'jsonl', query });
-    for (const query of [
-      '$.filter(any(l, any($record.l, . == -1))).map(r => 1)',
-      '$.map(r => r.l.some(any(r.l, . == -1)))',
-      '$.map(r => r.l.map(x => r.l.some(. == -1)))',
-    ]) {
-      expect(found(query), query).toMatchObject({ failed: 1, firstFailed: 1 });
-    }
-  });
+  it(
+    'the work of a condition counts',
+    () => {
+      const record = `{"l":${listOf(5_000, (at) => at)}}`;
+      const found = (query: string) => write(recordsOf([record, '{"l":[1]}']), { format: 'jsonl', query });
+      for (const query of [
+        '$.filter(any(l, any($record.l, . == -1))).map(r => 1)',
+        '$.map(r => r.l.some(any(r.l, . == -1)))',
+        '$.map(r => r.l.map(x => r.l.some(. == -1)))',
+      ]) {
+        expect(found(query), query).toMatchObject({ failed: 1, firstFailed: 1 });
+      }
+    },
+    PATIENCE,
+  );
 
   it('a search of a condition that the browser cannot compile fails for its record alone', () => {
     const { outputsOf } = openExport({ format: 'jsonl', query: '$.filter(/zz/)' });

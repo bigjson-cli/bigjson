@@ -175,6 +175,10 @@ mod tests {
             r#"(level == "error") == false"#,
             r#"level == """#,
             r#"level == b"#,
+            r#"any(level, "x" == $record.level)"#,
+            r#"sum(level, .) == "error""#,
+            r#"text(level) == "error""#,
+            r#"any(., $name == "error")"#,
         ] {
             for record in RECORDS {
                 assert!(!cannot_match(condition, record), "{condition} on {record}");
@@ -189,6 +193,12 @@ mod tests {
             (r#"lower(a) == "ab""#, r#"{"a":"AB"}"#),
             (r#"type(a) == "string""#, r#"{"a":"x"}"#),
             ("\"\u{fffd}\"", "\"x\""),
+            // As it is written there, `text` leaves the blanks out.
+            (r#"text(a) == "[1,2]""#, r#"{"a":[1, 2]}"#),
+            (r#"text(a) == "2""#, r#"{"a":2.0}"#),
+            (r#"json(lower($raw)).a == "x""#, r#"{"A":"X"}"#),
+            (r#"json(a) == "b""#, r#"{"a":"\"b\""}"#),
+            (r#"json(a).b == "c""#, r#"{"a":"{\"b\":\"c\"}"}"#),
         ] {
             assert!(!cannot_match(condition, record), "{condition}");
         }

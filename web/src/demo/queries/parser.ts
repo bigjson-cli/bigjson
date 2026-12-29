@@ -7,8 +7,15 @@
 import type { TextRange } from '../../protocol/index.ts';
 import type { Text } from '../../text.ts';
 import * as queries from '../../texts/queries.ts';
+import { testOf } from '../evaluate.ts';
 import { QUERY_BYTES, QUERY_DEPTH } from '../limits.ts';
-import { QueryError as ConditionError, type Cut, type Reading, readCondition } from '../query.ts';
+import {
+  type Around,
+  QueryError as ConditionError,
+  type Cut,
+  type Reading,
+  readCondition,
+} from '../query.ts';
 import { utf8Length } from '../text.ts';
 import { ASKING, FUNCTION_WORDS, type Lexeme, QueryError, read, STATEMENTS } from './lexer.ts';
 import { type NumberValue, numberOf, type Sign } from './number.ts';
@@ -23,10 +30,20 @@ export type Step = TextRange &
   ({ name: 'filter'; condition: Condition } | { name: 'map' | 'flatMap'; function: Arrow });
 
 /** What `filter`, `some`, `every` and `find` ask about a value. */
-export interface Condition {
-  reading: Reading;
+export class Condition {
   /** The names that it uses, with their places as in `name`. */
-  names: ReadonlyMap<string, number>;
+  names: ReadonlyMap<string, number> = new Map();
+  /** Those of them that stand alone, without a step behind them. */
+  alone: ReadonlySet<string> = new Set();
+  /** Whether it is true for a value. */
+  test: ReturnType<typeof testOf> = () => false;
+
+  read(reading: Reading, around: readonly string[]): void {
+    const { names, alone } = reading.uses;
+    this.names = new Map(Array.from(names, (name) => [name, around.lastIndexOf(name)]));
+    this.alone = alone;
+    this.test = testOf(reading);
+  }
 }
 
 /** An arrow function. */
@@ -249,7 +266,9 @@ class Parser {
   readonly #closing: ReadonlyMap<number, number>;
   /** The names that hold here, from the outside. */
   readonly #names: string[] = [];
-  /** The same, for each function. */
+  /** What stands in the brackets of those that ask, in the order of the text. */
+  readonly #unread: { condition: Condition; cut: Cut; around: Around }[] = [];
+  /** The names again, for each function. */
   readonly #functions: string[][] = [];
   #at = 0;
   #depth = 0;
@@ -264,6 +283,18 @@ class Parser {
   }
 
   query(): Step[] {
+    let steps: Step[];
+    try {
+      steps = this.#steps();
+    } catch (error) {
+      this.#readConditions();
+      throw error;
+    }
+    this.#readConditions();
+    return steps;
+  }
+
+  #steps(): Step[] {
     if (this.#next?.text !== '$') this.#fail(queries.expectedQuery);
     this.#at += 1;
     if (!this.#next) this.#fail(queries.expectedStep);
@@ -374,21 +405,28 @@ class Parser {
   #condition(place: 'step' | 'method'): Condition {
     return this.#within('(', ')', () => {
       // The lexer puts it behind each such bracket.
-      const piece = this.#next as Lexeme;
+      const { cut } = this.#next as Lexeme;
       this.#at += 1;
-      const reading = this.#read(piece.cut as Cut, place);
-      const names = Array.from(reading.uses.names, (name) => [name, this.#names.lastIndexOf(name)] as const);
-      return { reading, names: new Map(names) };
+      const condition = new Condition();
+      this.#unread.push({ condition, cut: cut as Cut, around: { names: [...this.#names], place } });
+      return condition;
     });
   }
 
-  #read(cut: Cut, place: 'step' | 'method'): Reading {
-    try {
-      return readCondition(this.#text, cut, { names: this.#names, place });
-    } catch (error) {
-      if (!(error instanceof ConditionError)) throw error;
-      const { message, start, end } = error;
-      throw new QueryError(message, { start, end });
+  /**
+   * Reads the conditions so far, each when all levels of the query around it are left: both can
+   * have 200 of them, and together they are too deep for the stack. The query fails only behind
+   * the conditions that it has come by, so the error of one of them goes first.
+   */
+  #readConditions(): void {
+    for (const { condition, cut, around } of this.#unread) {
+      try {
+        condition.read(readCondition(this.#text, cut, around), around.names);
+      } catch (error) {
+        if (!(error instanceof ConditionError)) throw error;
+        const { message, start, end } = error;
+        throw new QueryError(message, { start, end });
+      }
     }
   }
 
