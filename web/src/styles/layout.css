@@ -289,7 +289,8 @@ kbd {
   margin: 0;
 }
 .empty-target .big {
-  font-size: 15px;
+  font-size: 17px;
+  font-family: var(--font-text);
 }
 
 /* ----------------------------------------------------------------- sidebar */
@@ -426,7 +427,7 @@ kbd {
 }
 /* The current line shows where the keyboard is; a full frame would shout. */
 .viewport:focus-visible {
-  outline: 1px solid var(--border-strong);
+  outline: 1px solid var(--border-field);
   outline-offset: -1px;
 }
 

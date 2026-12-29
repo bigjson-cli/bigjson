@@ -12,7 +12,9 @@ use bigjson_text::stages;
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, wait_until};
-use support::session::{all_in, forge, id_of, indexed, place_in, save, state, state_in, state_of};
+use support::session::{
+    all_in, forge, hello_that, id_of, indexed, place_in, save, state, state_in, state_of,
+};
 use support::tab::Tab;
 
 /// Without a profile: it reads the file, too.
@@ -789,7 +791,10 @@ fn a_reload_keeps_the_tree() {
     reload(&mut tab, &file);
     assert_moved(&mut tab, &file);
     let expected = moved(&places);
-    assert_eq!(places_of(&mut tab, path_of(&file)), expected);
+    // The answer of a reload comes just before the session knows where its lists are.
+    hello_that(&mut tab, "the places of the new file", |hello| {
+        hello["session"]["view"]["places"] == json!(expected)
+    });
     drop(tab);
     let place = server.stop();
     let stages = |place: &Value| place["stages"].clone();

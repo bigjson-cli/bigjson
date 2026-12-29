@@ -59,7 +59,9 @@ fn appended_lines_are_reported() {
     let (server, mut tab, file, view) = ten_lines(Hooks::default());
     let before = tab.window(&view, json!({ "fraction": 0 }), 1, 200);
     append(&server.path("a.jsonl"), &numbered_lines(5));
+    let start = Instant::now();
     let grown = loop {
+        assert!(start.elapsed() < support::PATIENCE, "nothing is reported");
         tab.listen(Duration::from_millis(50));
         if let Some(at) = tab.waiting.iter().position(|one| is(one, "file.changed")) {
             break at;

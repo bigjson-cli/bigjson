@@ -66,6 +66,15 @@ With the release program, on 4 processors.
 - **A disk that hangs** (`strace` holds the call): with 6 s in `fsync` the program ends 1.9 s after SIGTERM and has deleted the temporary file. With 4 s in `rename` it waits, and the new file is whole.
 - **At a terminal of its own**, the program and the launcher: Ctrl+C and Ctrl+\ typed twice; the terminal closes with a change and during a save of 200 MB.
 
+## After the review
+
+- [x] M1: piped data that no session has is named beside open input too: `open_input_does_not_hide_that_no_session_has_the_data`
+- [x] M2: a question is about one session, also when the next one was made from the same files: `a_yes_about_one_session_is_none_about_the_next`
+- [x] M3: the end of the program is one function, `end`, for the program and its test: `what_a_slow_disk_holds_is_deleted` (held before the flush and before the rename), `a_file_that_gets_its_name_is_waited_for`
+- [x] A query that is too long is left out when a state is read: `a_query_that_is_too_long_is_not_read`
+- [x] `a_yes_to_a_change_on_its_way_waits_for_nothing`, `the_question_of_a_closed_tab_is_forgotten`, `a_save_of_an_unchanged_file_is_named`
+- [x] Pull request 199 joined: `Loss` is in the place of its `Asked` and `Reasons`. Its tests of piped data stay, with the one sentence that names everything and the code `unsaved`. The page shows that sentence whole and does not look for line ends: the name of a file can have one. The demo says the same sentence.
+
 ## At the end
 
 - [x] Try the borders by hand with the release program, also through the launcher

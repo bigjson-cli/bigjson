@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { compile, isUrl, type Tested } from '../src/demo/evaluate.ts';
 import { QueryError } from '../src/demo/query.ts';
 import { utf8Length } from '../src/demo/text.ts';
+import * as filters from '../src/texts/filters.ts';
 
 interface Case {
   condition: string;
@@ -64,7 +65,7 @@ describe('two hundred levels', () => {
     const start = 200 * open.length;
     const refusal = {
       code: 'filter',
-      message: 'This condition is nested too deeply',
+      message: filters.nestedTooDeeply,
       start,
       end: start + length,
     };

@@ -284,7 +284,7 @@ fn paths_in_a_project_are_relative() {
         let stored = stored(&sessions, &made);
         let paths = [0, 1, 2].map(|at| stored["files"][at]["path"].clone());
         assert_eq!(paths[..2], [json!("./a.jsonl"), json!("./a/b/c.jsonl")]);
-        assert_eq!(paths[2], shown_path(&files[2]));
+        assert_eq!(paths[2], files[2].to_str().expect("text"));
         assert_eq!(stored["files"][0]["origin"]["path"], ".");
         assert_eq!(stored["view"]["active"], "./a/b/c.jsonl");
         made
@@ -319,7 +319,7 @@ fn paths_in_the_users_folder_are_absolute() {
     let made = make(&sessions, "a", with_files([named(1, &file)]));
     assert_eq!(
         stored(&sessions, &made)["files"][0]["path"],
-        shown_path(&file)
+        file.to_str().expect("text")
     );
 }
 
@@ -1126,7 +1126,7 @@ fn a_file_at_the_place_of_the_project_is_absolute() {
     state.view.active = Some(shown_path(&project));
     let made = make(&sessions, "a", state);
     let written = stored(&sessions, &made);
-    assert_eq!(written["files"][0]["path"], shown_path(&project));
+    assert_eq!(written["files"][0]["path"], project.to_str().expect("text"));
     assert_eq!(written["files"][0]["origin"]["path"], ".");
     let state = open(&sessions, &made).state();
     assert_eq!(state.view.active, Some(shown_path(&project)));
@@ -1395,6 +1395,8 @@ fn what_cannot_be_read_is_not_written_over() {
         .open(&file)
         .expect("the state");
     long.set_len(64 * 1024 * 1024 + 1).expect("it gets longer");
+    // Windows moves no folder with an open file in it.
+    drop(long);
     let failure = sessions.open(&made).err().expect("it is too large");
     assert_eq!(failure.code, ErrorCode::SessionDamaged);
     assert!(failure.message.contains("64 MiB"), "{}", failure.message);

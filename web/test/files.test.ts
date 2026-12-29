@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { DemoServer } from '../src/demo/server.ts';
 import { TabFile } from '../src/files.ts';
+import * as texts from '../src/texts/files.ts';
 import * as records from '../src/texts/records.ts';
 import type { Windows } from '../src/windows.ts';
 import { connect, settle } from './connect.ts';
@@ -70,9 +71,12 @@ it('file.open refuses a path without a file, and a folder', async () => {
   const { ask } = connect();
   await expect(ask('file.open', { path: '/data/no.json' })).rejects.toMatchObject({
     code: 'not_found',
-    message: 'No file at `/data/no.json`',
+    message: texts.notFound('/data/no.json'),
   });
-  await expect(ask('file.open', { path: '/data/exports' })).rejects.toMatchObject({ code: 'is_folder' });
+  await expect(ask('file.open', { path: '/data/exports' })).rejects.toMatchObject({
+    code: 'is_folder',
+    message: texts.isFolder('/data/exports'),
+  });
 });
 
 it('file.open refuses to read a sample as another kind', async () => {

@@ -72,7 +72,7 @@ const items = () => [...document.querySelectorAll<HTMLButtonElement>('.popover [
 const item = (label: string) =>
   items().find((one) => one.querySelector('.text')?.textContent === label) as HTMLButtonElement;
 const toasts = () => document.querySelector('.toast')?.textContent ?? '';
-const primary = () => dialog()?.querySelector('footer .primary') as HTMLButtonElement;
+const primary = () => dialog()?.querySelector('footer [type=submit]') as HTMLButtonElement;
 
 describe.each([
   ['the events in the turn of their answer', false],

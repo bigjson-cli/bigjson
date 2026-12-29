@@ -190,12 +190,14 @@ impl Files {
             // First, because it can wait for the disk.
             self.may_leave(&known)?;
             let _alone = self.alone();
+            let late = self.look_before_the_end(None);
             let mut hub = self.hub();
             // A step is shown under the hub, and a save takes its new file in there. So what
             // has come since is seen now, or never comes.
             if !known.covers(&self.loss_in(&hub)) {
                 continue;
             }
+            Self::tell_late(&hub, &late);
             let gone = hub.begin_switch()?;
             self.shared.access.open_copies(None);
             break (lock(&self.shared.session).take(), gone);

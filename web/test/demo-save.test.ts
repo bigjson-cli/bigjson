@@ -611,7 +611,9 @@ describe('a save takes its time', () => {
     await expect(leave(false)).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
     const answer = expect(save(tab)).rejects.toEqual(refusal('cancelled'));
     await settle();
-    await expect(leave(true)).rejects.toEqual(refusal('busy', expect.stringContaining('is being saved')));
+    await expect(leave(true)).rejects.toEqual(
+      refusal('busy', 'test.jsonl is being saved, and b.jsonl has pending changes. Switch, and lose both?'),
+    );
     // The changes of the other file were asked about before.
     expect((await leave(true)).session).not.toBeNull();
     await answer;

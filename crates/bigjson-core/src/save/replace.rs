@@ -235,6 +235,10 @@ impl Steps<'_> {
 /// later, is not in the new one. No call closes this gap. [`Written::is_late`] says it, as
 /// far as it can be seen when this returns.
 ///
+/// Nor does a call close the other gap in the same moment: a file that another program renames
+/// into place between the last look and the rename vanishes, and nobody is told. No name leads to
+/// it after that, and what is held open here is the one before it.
+///
 /// A line that comes in `last_moment` is saved, too. It moves the times, so they no longer
 /// say whether something in the middle was changed with it. To read everything again before
 /// the rename would take time in which more comes, so that is done after the rename:
@@ -530,7 +534,9 @@ mod tests {
     #[cfg(unix)]
     use std::cell::Cell;
     use std::cell::RefCell;
-    use std::fs::{File, OpenOptions, TryLockError};
+    #[cfg(unix)]
+    use std::fs::TryLockError;
+    use std::fs::{File, OpenOptions};
     use std::io::{Seek, SeekFrom, Write};
     use std::path::PathBuf;
     use std::sync::atomic::AtomicU32;
@@ -690,6 +696,8 @@ mod tests {
     }
 
     /// Some network drives know no locks. Then nobody can tell whether a file is in use.
+    /// On Windows no lock is asked for: a file in use cannot be opened there.
+    #[cfg(unix)]
     #[test]
     fn a_lock_that_cannot_be_had() {
         let (folder, path) = some_file(b"1\n");

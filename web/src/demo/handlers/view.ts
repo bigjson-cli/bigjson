@@ -7,6 +7,8 @@ import type {
   WindowEnd,
   WindowFrom,
 } from '../../protocol/index.ts';
+import * as files from '../../texts/files.ts';
+import * as terminal from '../../texts/terminal.ts';
 import type { Fields } from '../../transport.ts';
 import { type Container, textToSend } from '../containers.ts';
 import type { Condition } from '../evaluate.ts';
@@ -102,9 +104,12 @@ export default {
 /** Reads what a view shows. `null`: all records. */
 function filterOf(spec: ViewSpec | null): Condition | null {
   if (spec === null) return null;
-  if (spec.mode !== 'filter') throw new Refusal('internal', 'This version of bigjson cannot do this yet.');
+  if (spec.mode !== 'filter') throw new Refusal('internal', terminal.notYet);
   return conditionOf(spec.text, spec.within ?? []);
 }
+
+/** The program reads no message in which a field has a wrong value. */
+const unreadable = (field: string) => new Refusal('bad_request', terminal.messageUnreadable(`\`${field}\``));
 
 /** One `view.window`, with the records that come later. */
 class Search {
@@ -127,15 +132,15 @@ class Search {
 
   constructor(server: DemoServer, view: DemoView, fields: Fields<'view.window'>) {
     const { from, dir, count } = fields;
-    if (dir !== 1 && dir !== -1) throw new Refusal('bad_request', '`dir` must be 1 or -1.');
+    if (dir !== 1 && dir !== -1) throw unreadable('dir');
     if (!Number.isInteger(count) || count < 0) {
-      throw new Refusal('bad_request', '`count` must be a whole number.');
+      throw unreadable('count');
     }
     if ('fraction' in from && typeof from.fraction !== 'number') {
-      throw new Refusal('bad_request', '`fraction` must be a number.');
+      throw unreadable('fraction');
     }
     if ('number' in from && !Number.isInteger(from.number)) {
-      throw new Refusal('bad_request', '`number` must be a whole number.');
+      throw unreadable('number');
     }
     this.#server = server;
     this.#view = view;
@@ -257,7 +262,7 @@ export function follow(root: Container, path: ContainerPath): Container {
   path.forEach((step, depth) => {
     const index = depth === 0 ? indexOfId(container, step) : indexOfStep(container, step);
     const inside = index === null ? null : container.record(index).inside();
-    if (!inside) throw new Refusal('container_gone', 'This list or object is no longer there.');
+    if (!inside) throw new Refusal('container_gone', files.listGone);
     container = inside;
   });
   return container;
@@ -289,7 +294,7 @@ function placeOf(rows: DemoRows, from: WindowFrom): Cursor {
   const last = Math.max(0, container.count - 1);
   if ('id' in from) {
     const place = rows.find(from.id);
-    if (!place) throw new Refusal('bad_id', 'This record is no longer there.');
+    if (!place) throw new Refusal('bad_id', files.badId(from.id));
     return place;
   }
   if ('number' in from) return { index: Math.min(last, Math.max(0, from.number - 1)), id: null };
