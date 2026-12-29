@@ -32,7 +32,7 @@ No target was missed. Slower than in the normal build, and without a target: an 
 |---|---|---|
 | 1. Each target of section 18 is measured, and the result is written down, met or not | the table above, `targets.md` | met for phases 0 to 2z, on Linux. **The owner has to look:** a real NVMe disk, more than 4 cores, macOS, Windows. 100 GB: package m |
 | 2. The large-file job passes on a 10 GB file | `large-file.md`: all 13 steps, 191 s, the highest peak 184 MB of 300 | met, without editing and the schema check (package m). On GitHub it has not run |
-| 3. Fuzzing runs for 1 hour per target without a crash | `fuzzing.md`: an hour for each target on 2026-12-26, without a find. The code that they read has changed since; the new run is not in yet | open |
+| 3. Fuzzing runs for 1 hour per target without a crash | `fuzzing.md`: an hour for each of the five targets on 2026-12-26, on commit 91959e81c541, and 12 minutes for each on the commit of this page, after the readers had changed. No find in either | met on the older commit; **the full hour was not run again on this one**. Package n runs it for all nine targets |
 | 4. Every action can be done by keyboard … | `web/e2e/accessibility.spec.ts`: `everything has a key` (five tests, no press of a pointer), and after each action the focus is on the page; `the focus can be seen`; `every shortcut` in `web/e2e/keys.spec.ts` | met in Chromium for what phases 0 to 2z built. Editing: package o. **The owner has to look:** Firefox, Safari, and a screen reader |
 | … and contrast meets WCAG AA in both themes | `web/test/contrast.test.ts`; `axe finds nothing` in 28 states of the page and both themes | met. Two rules are left out for the query field of the export dialog; the reason stands in the test |
 

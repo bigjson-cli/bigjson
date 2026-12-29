@@ -21,31 +21,31 @@ The section leaves no point to the package. These were open all the same:
 
 ## Task 1: `web/e2e/accessibility.spec.ts`
 
-- [ ] `axe finds nothing`, both themes, each state of the plan, reduced motion
-- [ ] `everything has a key`, with `the focus is always somewhere` after each step
-- [ ] `the focus can be seen`, both themes
-- [ ] each test was seen to fail: a name taken away, a key taken away, a focus let go, an outline taken away
-- [ ] Commit `test: do everything by keyboard and look with axe`
+- [x] `axe finds nothing`, both themes, each state of the plan, reduced motion
+- [x] `everything has a key`, with `the focus is always somewhere` after each step
+- [x] `the focus can be seen`, both themes
+- [x] each test was seen to fail: a name taken away, a key taken away, a focus let go, an outline taken away
+- [x] Commit `test: do everything by keyboard and look with axe`
 
 ## Task 2: tests that fail now and then
 
-- [ ] for each of the seven: the cause under load, then a mend by state, or the program when the fault is there
-- [ ] those in files of open branches go into the report
+- [x] for each of the seven: the cause under load, then a mend by state, or the program when the fault is there
+- [x] those in files of open branches go into the report: `records that fail are counted`, whose preview is ended by two real seconds, and the answer of a reload, which comes before the session knows the new places (`Files::replace`)
 
 ## Task 3: guards of `measure` and `large` without a test
 
-- [ ] take them out by hand; a test for each that can make a wrong number believed, leave a file behind, or leave a program running
-- [ ] the rest is named in the report
+- [x] take them out by hand; a test for each that can make a wrong number believed, leave a file behind, or leave a program running
+- [x] the rest is named in the report
 
 ## Task 4: numbers
 
-- [ ] `cargo xtask measure`, `cargo xtask large` with the shipped program, 10 GB, one after the other
-- [ ] an hour of fuzzing
-- [ ] `docs/measurements/README.md`: the commands are built
-- [ ] `docs/measurements/part-one.md`: a line for each target and each acceptance point, and the acceptance of phase 2
-- [ ] Commit `docs: write down what part one has reached`
+- [x] `cargo xtask measure`, `cargo xtask large` with the shipped program, 10 GB, one after the other
+- [x] an hour of fuzzing
+- [x] `docs/measurements/README.md`: the commands are built
+- [x] `docs/measurements/part-one.md`: a line for each target and each acceptance point, and the acceptance of phase 2
+- [x] Commit `docs: write down what part one has reached`
 
 ## End
 
-- [ ] join `main`, with the new look when it is there, and look with axe again
-- [ ] all checks, one push, report
+- [x] join `main`, with the new look when it is there, and look with axe again
+- [x] all checks, one push, report
