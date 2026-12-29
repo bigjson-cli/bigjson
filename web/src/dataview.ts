@@ -2,7 +2,7 @@
 // handles the keys and clicks of the rows.
 
 import type { Editor } from './changes.ts';
-import { h } from './dom.ts';
+import { h, say } from './doors.ts';
 import type { LineRef, Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
@@ -14,6 +14,12 @@ import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
 import { shownLabel } from './stagebar.ts';
+import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
+import * as files from './texts/files.ts';
+import * as filterBar from './texts/filter_bar.ts';
+import * as layout from './texts/layout.ts';
+import * as records from './texts/records.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** Stands for a record in a container that has none, only an error row. */
@@ -290,11 +296,11 @@ class Rows implements Source {
     return this.windows.record(id)?.number === 1;
   }
 
-  get note(): string {
+  get note(): Text | '' {
     if (this.stopped) return ''; // the line with `Search on` tells it
     const { checked } = this.windows;
-    if (checked > 0) return `searching… ${formatCount(checked)} records checked`;
-    return this.isPartly ? 'reading the file…' : 'searching…';
+    if (checked > 0) return records.searchingChecked(checked);
+    return this.isPartly ? records.readingFile : records.searching;
   }
 
   digits(ids: ReadonlySet<RecordId>): number {
@@ -378,7 +384,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const record = topRecord();
       const number = record ? numberText(record) : '';
       const share = formatPercent(fraction);
-      return number ? `record ${number} · ${share}` : share;
+      return number ? records.scrollTip(number, share) : data(share); // not a text: a percentage
     },
     isOff: () => isOff(),
   });
@@ -400,7 +406,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** Below the records that were found, when the user has stopped the search. */
   const stoppedText = h('span');
-  const searchOn = h('button.btn', { type: 'button', onclick: () => resume() }, 'Search on');
+  const searchOn = h('button.btn', { type: 'button', onclick: () => resume() }, records.searchOn);
   const stoppedLine = h('div.search-stopped', { role: 'status', hidden: true }, stoppedText, searchOn);
 
   function resume(): void {
@@ -410,13 +416,14 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     host.focus();
   }
 
+  /** What the line below the records says, also in their place. */
+  let stoppedSaid: Text | '' = '';
+
   function tellStopped(): void {
     const checked = place === session.place ? (rows?.windows.stopped ?? null) : null;
-    const said =
-      checked === null || checked === 0
-        ? 'search stopped'
-        : `search stopped · ${formatCount(checked)} records checked`;
-    stoppedText.textContent = said;
+    stoppedSaid =
+      checked === null || checked === 0 ? records.searchStopped : records.searchStoppedChecked(checked);
+    say(stoppedText, stoppedSaid);
     const hadFocus = stoppedLine.contains(document.activeElement);
     // Without any record on screen, the message in their place tells it.
     stoppedLine.hidden = checked === null || scroller.nothing === 'stopped';
@@ -464,13 +471,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   function tellNothing(): void {
     if (session.place?.isBroken) {
-      tellInstead('Something went wrong while filtering', 'Try again', () => session.tryAgain());
+      tellInstead(files.fault, common.tryAgain, () => session.tryAgain());
     } else if (place === session.place && scroller.nothing === 'stopped') {
-      tellInstead(stoppedText.textContent ?? '', 'Search on', resume);
+      tellInstead(stoppedSaid, records.searchOn, resume);
     } else if (place === session.place && hasNoMatch()) {
       // With an empty bar it is the stage that has nothing, not a filter.
       if (place?.stage === null || place?.filter?.text !== '') {
-        tellInstead('No record matches the filter', 'Clear the filter', () => session.setFilter(''));
+        tellInstead(records.noMatch, layout.clearFilter, () => session.setFilter(''));
       } else if (rows?.windows === place.windows && rows?.isCountedEmpty) {
         tellEmptyStage(place);
       } else {
@@ -484,9 +491,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function tellEmptyStage({ stages, stage }: Place): void {
     const above = stages.find(({ id }) => id === stage)?.parent ?? null;
     const parent = stages.find(({ id }) => id === above);
-    const name = parent ? shownLabel(stages, parent, LABEL_SHOWN) : 'All records';
-    const back = ['Back to ', h('bdi', {}, name)];
-    tellInstead('No records are left at this stage', back, () => session.stages.show(above));
+    const name = parent ? data(shownLabel(stages, parent, LABEL_SHOWN)) : filterBar.allRecords;
+    const back = [records.backTo, h('bdi', {}, name)];
+    tellInstead(records.noRecordsLeft, back, () => session.stages.show(above));
   }
 
   function hideMessage(): void {
@@ -496,8 +503,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (hadFocus) host.focus();
   }
 
-  function tellInstead(text: string, action: string | (string | Node)[], run: () => void): void {
-    said.textContent = text;
+  function tellInstead(text: Text | '', action: Text | (Text | Node)[], run: () => void): void {
+    say(said, text);
     remedy.replaceChildren(...[action].flat());
     remedy.onclick = run;
     message.hidden = false;
@@ -816,6 +823,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     },
     elementOf: (line) => scroller.elementOf(line),
     flash(id) {
+      // not a text: a media query
       const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
       scroller.flash(id, isCalm ? 'found' : 'flash');
     },

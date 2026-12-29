@@ -5,6 +5,7 @@ import { afterEach, expect, it } from 'vitest';
 import { START_COMMAND } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as topBar from '../src/texts/top_bar.ts';
 import { until } from './backend.ts';
 import { button, closePages, openPage, setWidth, text } from './panels-page.ts';
@@ -45,9 +46,9 @@ it('no file is open', async () => {
   expect($('content').hidden).toBe(true);
   expect(document.body.classList.contains('no-file')).toBe(true);
   const empty = $('empty').textContent?.replace(/\s+/g, ' ');
-  expect(empty).toContain('Drop JSON or JSONL files here');
-  expect(empty).toContain('Open files…');
-  expect(empty).toContain(`or run: ${START_COMMAND} big.jsonl`);
+  expect(empty).toContain(layout.dropHere);
+  expect(empty).toContain(layout.openFilesButton);
+  expect(empty).toContain(`${layout.orRun} ${START_COMMAND} big.jsonl`);
   expect($('fields').childElementCount).toBe(0);
   // The group of the count is hidden, and has a button.
   const groups = [...document.querySelectorAll<HTMLElement>('.statusbar > :not([hidden])')];

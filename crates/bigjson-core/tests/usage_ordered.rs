@@ -3,6 +3,8 @@
 
 mod generated;
 mod ordered_support;
+#[cfg(target_os = "linux")]
+mod overlay_support;
 mod pass_support;
 
 use std::fmt::Write as _;
@@ -22,16 +24,19 @@ use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::{ContainerKind, FileKind};
 use bigjson_core::limits::{CHUNK_BYTES, MIB};
-use bigjson_core::pass::{Candidate, Passes, RecordTest, Verdict};
+use bigjson_core::overlay::{Laid, Look, Now, untouched};
+use bigjson_core::pass::{Candidate, Filtered, Passes, Question, RecordTest, Verdict};
 use bigjson_core::save::{
-    AsIs, Choice, Counted, First, Made, Maker, Matching, Ordered, Preview, To, export, export_made,
-    export_to, first_outputs,
+    AsIs, Choice, Counted, Exported, First, Made, Maker, Matching, Ordered, Preview, To, export,
+    export_made, export_rows, export_to, first_of_rows, first_outputs,
 };
 use bigjson_core::scan::validate;
 use bigjson_core::source::{Identity, ReadAt};
 use bigjson_core::table::Frame;
 use bigjson_text::exporting;
+use ordered_support::rows::{Elsewhere, Rows, Shown, rows_of, shown};
 use ordered_support::*;
+use pass_support::changes::{Act, World};
 use pass_support::{ByCondition, open, wait_until_done, workers};
 use proptest::prelude::*;
 
@@ -50,6 +55,7 @@ fn counted(outputs: u64) -> Counted {
 /// An export with settings that a test changes.
 struct Export<'a> {
     container: Arc<dyn Container>,
+    laid: Arc<dyn Laid>,
     choice: Choice<'a>,
     maker: &'a dyn Maker,
     frame: Frame,
@@ -65,12 +71,18 @@ impl<'a> Export<'a> {
     fn of(container: Arc<dyn Container>, maker: &'a dyn Maker) -> Self {
         Self {
             container,
+            laid: untouched(),
             choice: Choice::Every,
             maker,
             frame: of_lines(),
             threads: 3,
             cancel: Cancel::new(),
         }
+    }
+
+    fn over(mut self, laid: &Arc<dyn Laid>) -> Self {
+        self.laid = Arc::clone(laid);
+        self
     }
 
     fn choice(mut self, choice: Choice<'a>) -> Self {
@@ -102,7 +114,7 @@ impl<'a> Export<'a> {
     ) -> Result<Counted, Error> {
         let work = Ordered {
             container: &self.container,
-            laid: &bigjson_core::overlay::untouched(),
+            laid: &self.laid,
             choice: self.choice,
             maker: self.maker,
             frame: &self.frame,
@@ -1795,4 +1807,1302 @@ proptest! {
         let list = document(generated::Json::List(items).spaced(&spaces));
         assert_as_export(&list, records_in_a_chunk, threads);
     }
+}
+
+// ------------------------------------------------------------ pending changes
+
+/// What an export of rows writes, to a stream and to a file: the same.
+#[track_caller]
+fn of_rows(
+    container: &dyn Container,
+    laid: &dyn Laid,
+    shown: &[Shown],
+    format: FileKind,
+) -> (Exported, Vec<u8>) {
+    let rows = rows_of(shown);
+    let run = |to: To<'_>| {
+        let (progress, cancel) = (&mut |_| (), Cancel::new());
+        let mut rows = Rows::of(&rows, 3);
+        export_rows(container, laid, &mut rows, format, to, progress, &cancel)
+    };
+    let mut stream = Vec::new();
+    let done = run(To::Stream(&mut stream)).expect("it is written");
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("out");
+    let to_file = run(to_file(&path, false)).expect("it is written");
+    assert_eq!(to_file, done);
+    assert!(fs::read(&path).expect("the file") == stream);
+    (done, stream)
+}
+
+/// What a plain loop writes of texts that are records.
+fn as_they_are<'a>(texts: impl Iterator<Item = &'a [u8]>, format: FileKind) -> (Exported, Vec<u8>) {
+    let (mut written, mut skipped) = (Vec::new(), 0);
+    for text in texts {
+        if format == FileKind::Json && validate(text).is_err() {
+            skipped += 1;
+        } else if format == FileKind::Json {
+            written.push(text.to_vec());
+        } else {
+            let blank = |&byte: &u8| if byte == b'\n' { b' ' } else { byte };
+            written.push(text.iter().map(blank).collect());
+        }
+    }
+    let done = Exported {
+        records: written.len() as u64,
+        skipped,
+    };
+    let bytes = match (format, written.is_empty()) {
+        (FileKind::Jsonl, _) => written
+            .iter()
+            .flat_map(|one| [one, &b"\n"[..]].concat())
+            .collect(),
+        (FileKind::Json, true) => b"[]\n".to_vec(),
+        (FileKind::Json, false) => [b"[\n", &written.join(&b",\n"[..])[..], b"\n]\n"].concat(),
+    };
+    (done, bytes)
+}
+
+/// Every way to export records as they are gives what a plain loop gives of the records as
+/// they look now.
+#[track_caller]
+fn assert_as_they_look(container: &Arc<dyn Container>, laid: &Arc<dyn Laid>) {
+    let shown = shown(&**container, &**laid);
+    let counted_ones = || shown.iter().filter(|shown| !shown.is_deleted());
+    for (format, frame) in [(FileKind::Jsonl, of_lines()), (FileKind::Json, of_json())] {
+        let expected = as_they_are(counted_ones().map(|shown| &shown.text[..]), format);
+        let found = of_rows(&**container, &**laid, &shown, format);
+        assert_eq!(found, expected, "rows as {format:?}");
+        for threads in [1, 3] {
+            let maker = AsIs(format);
+            let cut = Cut::new(Arc::clone(container), 2);
+            let export = Export::new(Arc::new(cut), &maker).frame(frame.clone());
+            let (done, bytes) = export.over(laid).threads(threads).bytes();
+            let done = Exported {
+                records: done.outputs,
+                skipped: done.skipped,
+            };
+            assert_eq!((done, bytes), expected, "made as {format:?}");
+        }
+    }
+}
+
+fn world(container: &Arc<dyn Container>) -> World {
+    World::new(container)
+}
+
+proptest! {
+    /// Also when there are changes, and none of them is here.
+    #[test]
+    fn an_untouched_file_gives_the_same_bytes(
+        file in files(),
+        spaces in generated::spaces(),
+        items in prop::collection::vec(generated::json(), 0..20),
+        records_in_a_chunk in 1..9_usize,
+        threads in 1..=3_usize,
+        at_once in 1..9_usize,
+        seed in any::<u64>(),
+    ) {
+        let list = document(generated::Json::List(items).spaced(&spaces));
+        for container in [file.open(), list] {
+            let records = all(&*container);
+            for laid in [untouched(), Arc::new(Elsewhere)] {
+                let rows = rows_of(&shown(&*container, &*laid));
+                for (format, frame) in [(FileKind::Jsonl, of_lines()), (FileKind::Json, of_json())] {
+                    let (progress, cancel) = (&mut |_| (), Cancel::new());
+                    let (mut old, mut new) = (Vec::new(), Vec::new());
+                    let to = To::Stream(&mut old);
+                    let mut matches = List(vec![records.clone()]);
+                    let done = export_to(&*container, &mut matches, format, to, progress, &cancel);
+                    let to = To::Stream(&mut new);
+                    let mut some = Rows::of(&rows, at_once);
+                    let of_rows =
+                        export_rows(&*container, &*laid, &mut some, format, to, progress, &cancel);
+                    prop_assert_eq!(done.expect("written"), of_rows.expect("written"));
+                    prop_assert!(old == new);
+
+                    let maker = AsIs(format);
+                    let most = First { outputs: 1 + seed % 9, bytes: 1 + seed % 300, ..PLENTY };
+                    let mut some = Rows::of(&rows, at_once);
+                    let preview =
+                        first_of_rows(&*container, &*laid, &mut some, &maker, &frame, most, &cancel);
+                    prop_assert_eq!(preview.expect("it reads"), first(&*container, &maker, &frame, most));
+
+                    let by_record = ByCondition::of("a > 3 or $line % 5 == 1");
+                    let cut: Arc<dyn Container> =
+                        Arc::new(Cut::new(Arc::clone(&container), records_in_a_chunk));
+                    let whole = Whole { test: Arc::clone(&by_record), seed };
+                    for test in [&*by_record, &whole] {
+                        let choice = Choice::Matching { test, known: None };
+                        let export = |laid| {
+                            let export = Export::of(Arc::clone(&cut), &maker).frame(frame.clone());
+                            export.over(laid).choice(choice).threads(threads).bytes()
+                        };
+                        prop_assert_eq!(export(&laid), export(&untouched()));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn deleted_records_are_left_out() {
+    let texts = ["{\"a\":1}", "[2]", "broken", "4", "5"];
+    for container in [
+        lines(texts.join("\n")),
+        document("[{\"a\":\n1}, [2] ,3,4,5]"),
+        document("{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5}"),
+    ] {
+        for deleted in [vec![0], vec![4], vec![2, 3], vec![0, 1, 2, 3, 4]] {
+            let mut world = world(&container);
+            let laid = world.act(deleted.iter().map(|at| Act::Delete(*at))).laid;
+            assert_eq!(laid.deleted(), deleted.len() as u64);
+            assert_as_they_look(&container, &laid);
+            // They are not counted at all, also when they are broken.
+            let kept = 5 - deleted.len() as u64;
+            let shown = shown(&*container, &*laid);
+            let (done, bytes) = of_rows(&*container, &*laid, &shown, FileKind::Json);
+            assert_eq!(done.records + done.skipped, kept);
+            let read: serde_json::Value = serde_json::from_slice(&bytes).expect("it is JSON");
+            assert_eq!(
+                read.as_array().expect("an array").len() as u64,
+                done.records
+            );
+        }
+    }
+}
+
+#[test]
+fn kept_records_are_left_out() {
+    let container = lines("1\n2\n3\n4\n");
+    let mut world = world(&container);
+    let acts = [
+        Act::Set(1, b"22".to_vec()),
+        Act::Set(2, b"33".to_vec()),
+        Act::Insert(Some(2), b"new".to_vec()),
+        Act::Insert(Some(2), b"kept".to_vec()),
+    ];
+    let laid = world.act(acts).laid;
+    let mut shown = shown(&*container, &*laid);
+    // One of the file, and a new one.
+    (shown[1].row.is_kept, shown[4].row.is_kept) = (true, true);
+    assert_eq!(shown[4].text, b"kept");
+    let (done, bytes) = of_rows(&*container, &*laid, &shown, FileKind::Jsonl);
+    assert_eq!((done.records, &bytes[..]), (4, &b"1\n33\nnew\n4\n"[..]));
+    let mut rows = Rows::of(&rows_of(&shown), 9);
+    let maker = AsIs(FileKind::Jsonl);
+    let cancel = Cancel::new();
+    let found = first_of_rows(
+        &*container,
+        &*laid,
+        &mut rows,
+        &maker,
+        &of_lines(),
+        PLENTY,
+        &cancel,
+    );
+    let found = found.expect("it reads");
+    assert_eq!((&found.text[..], found.looked), ("1\n33\nnew\n4\n", 4));
+
+    // An export that tests by itself finds that they do not match.
+    let test = ByCondition::of(". < 20 or . == 33");
+    let choice = Choice::Matching {
+        test: &*test,
+        known: None,
+    };
+    let export = Export::of(Arc::clone(&container), &maker);
+    assert_eq!(export.over(&laid).choice(choice).text().1, "1\n33\n4\n");
+}
+
+#[test]
+fn new_records_stand_at_their_places() {
+    let new = |after, text: &str| Act::Insert(after, text.as_bytes().to_vec());
+    // The two at one place come in the order in which they stand there.
+    let acts = || {
+        [
+            new(Some(1), "20"),
+            new(None, "0"),
+            new(Some(1), "\"b\\n\""),
+            new(None, "1"),
+            new(Some(3), "broken"),
+            Act::Delete(1),
+            Act::Delete(3),
+            Act::Set(2, b"3".to_vec()),
+        ]
+    };
+    for (container, breaks) in [
+        (lines("10\n12\n30\n40"), "9"),
+        (document("[10,12,30 ,\n40]"), "[\n9]"),
+    ] {
+        let mut world = world(&container);
+        let laid = world
+            .act(acts().into_iter().chain([new(Some(2), breaks)]))
+            .laid;
+        assert_as_they_look(&container, &laid);
+        let shown = shown(&*container, &*laid);
+        let (_, bytes) = of_rows(&*container, &*laid, &shown, FileKind::Jsonl);
+        let one_line = breaks.replace('\n', " ");
+        let expected = format!("0\n1\n10\n20\n\"b\\n\"\n3\n{one_line}\nbroken\n");
+        assert_eq!(String::from_utf8_lossy(&bytes), expected);
+
+        // They have no number, and the others keep theirs.
+        let maker = Make {
+            make: |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+                writeln!(io_text(out), "{:?} {}", record.number, record.bytes).expect("it writes");
+                Ok(if record.bytes == 6 {
+                    Made::Failed
+                } else {
+                    Made::Outputs(1)
+                })
+            },
+            needs_number: true,
+        };
+        for in_a_chunk in [1, 2, 3, 9] {
+            for threads in [1, 3] {
+                let cut = Cut::new(Arc::clone(&container), in_a_chunk);
+                let export = Export::new(Arc::new(cut), &maker).over(&laid);
+                let (done, text) = export.threads(threads).text();
+                let breaks = breaks.len();
+                let expected = format!(
+                    "None 1\nNone 1\nSome(1) 2\nNone 2\nNone 5\nSome(3) 1\nNone {breaks}\n"
+                );
+                assert_eq!(text, expected);
+                // The one that failed has no number to be named by.
+                assert_eq!((done.outputs, done.failed, done.first_failed), (7, 1, None));
+            }
+        }
+    }
+}
+
+/// It has no chunk, and no record that a new one could follow.
+#[test]
+fn an_empty_list_has_new_records() {
+    for container in [lines(""), document("[]"), document(" [ \n ] ")] {
+        let mut world = world(&container);
+        let new = |text: &str| Act::Insert(None, text.as_bytes().to_vec());
+        let laid = world.act([new("1"), new("22"), new("broken")]).laid;
+        assert_as_they_look(&container, &laid);
+        let maker = AsIs(FileKind::Json);
+        let export = Export::of(Arc::clone(&container), &maker).frame(of_json());
+        let (done, text) = export.over(&laid).text();
+        assert_eq!((done.outputs, done.skipped), (2, 1));
+        assert_eq!(text, "[\n1,\n22\n]\n");
+        let test = ByCondition::of("$line > 0 or . == 22");
+        let choice = Choice::Matching {
+            test: &*test,
+            known: None,
+        };
+        let export = Export::of(Arc::clone(&container), &maker).frame(of_json());
+        assert_eq!(export.over(&laid).choice(choice).text().1, "[\n22\n]\n");
+    }
+}
+
+#[test]
+fn an_edited_broken_record() {
+    let container = lines("1\n{\"a\":\n3\n");
+    let mut world = world(&container);
+    let of = |laid: &Arc<dyn Laid>, format| {
+        assert_as_they_look(&container, laid);
+        let shown = shown(&*container, &**laid);
+        let (done, bytes) = of_rows(&*container, &**laid, &shown, format);
+        (done.skipped, String::from_utf8(bytes).expect("UTF-8"))
+    };
+    let text = |skipped, text: &str| (skipped, text.to_owned());
+    let laid = world.laid();
+    assert_eq!(of(&laid, FileKind::Json), text(1, "[\n1,\n3\n]\n"));
+    let laid = world.act([Act::Set(1, b"{\"a\":2}".to_vec())]).laid;
+    let mended = "[\n1,\n{\"a\":2},\n3\n]\n";
+    assert_eq!(of(&laid, FileKind::Json), text(0, mended));
+    assert_eq!(of(&laid, FileKind::Jsonl), text(0, "1\n{\"a\":2}\n3\n"));
+    // Another text for a good one, and one more for the other.
+    let laid = world
+        .act([Act::Set(1, b"[2".to_vec()), Act::Set(2, b"[3]".to_vec())])
+        .laid;
+    assert_eq!(of(&laid, FileKind::Json), text(1, "[\n1,\n[3]\n]\n"));
+    assert_eq!(of(&laid, FileKind::Jsonl), text(0, "1\n[2\n[3]\n"));
+}
+
+/// Changes above the size that is read at once, and one that is not read at all by a maker.
+#[test]
+fn a_large_changed_record_is_written_in_pieces() {
+    let text = |bytes: u64| {
+        let mut text = vec![b'x'; bytes as usize];
+        (text[0], text[bytes as usize - 1]) = (b'"', b'"');
+        text
+    };
+    let container = lines("1\n2\n3\n4\n");
+    let mut world = world(&container);
+    let mut broken = text(3 * MIB);
+    broken.pop();
+    let mut two_lines = text(2 * MIB);
+    two_lines.splice(0..0, b"[1,\n".iter().copied());
+    two_lines.push(b']');
+    let acts = [
+        Act::Set(1, text(3 * MIB)),
+        Act::Set(2, broken),
+        Act::Insert(Some(2), two_lines),
+    ];
+    let laid = world.act(acts).laid;
+    assert_as_they_look(&container, &laid);
+
+    let laid = world.act([Act::Set(3, text(65 * MIB))]).laid;
+    let shown = shown(&*container, &*laid);
+    let (done, bytes) = of_rows(&*container, &*laid, &shown, FileKind::Json);
+    assert_eq!((done.records, done.skipped), (4, 1));
+    assert!(bytes.ends_with(&[&text(65 * MIB)[..], b"\n]\n"].concat()));
+    let maker = AsIs(FileKind::Json);
+    let export = Export::of(Arc::clone(&container), &maker).frame(of_json());
+    let (done, _) = export.over(&laid).bytes();
+    assert_eq!((done.outputs, done.skipped), (3, 1));
+    assert_eq!((done.failed, done.first_failed), (1, Some(4)));
+    // Its beginning is shown.
+    let mut rows = Rows::of(&rows_of(&shown[4..]), 9);
+    let most = First { bytes: 9, ..PLENTY };
+    let cancel = Cancel::new();
+    let found = first_of_rows(
+        &*container,
+        &*laid,
+        &mut rows,
+        &maker,
+        &of_json(),
+        most,
+        &cancel,
+    );
+    let found = found.expect("it reads");
+    assert_eq!((&found.text[..], found.failed), ("[\n\"xxx…", 0));
+}
+
+/// A new record is not given to a maker above 64 MiB, as one of the file.
+#[test]
+fn a_new_record_above_the_limit_fails() {
+    let container = lines("1\n");
+    let bytes = 64 * MIB as usize;
+    let new = [bytes, bytes + 1].map(|bytes| Act::Insert(Some(0), vec![b'7'; bytes]));
+    let laid = world(&container).act(new).laid;
+    let maker = make(|record, out, _| {
+        let is_read = record.text.is_some();
+        assert_eq!(is_read, record.bytes <= 64 * MIB);
+        writeln!(io_text(out), "{}", record.bytes).expect("it writes");
+        Ok(if is_read {
+            Made::Outputs(1)
+        } else {
+            Made::Failed
+        })
+    });
+    let (done, text) = Export::of(container, &maker).over(&laid).text();
+    assert_eq!((done.outputs, done.failed, done.first_failed), (2, 1, None));
+    assert_eq!(text, format!("1\n{bytes}\n"));
+}
+
+/// The signal is asked before each new record.
+#[test]
+fn an_export_ends_between_new_records() {
+    let container = lines("1\n");
+    let new = (0..50).map(|_| Act::Insert(Some(0), b"2".to_vec()));
+    let laid = world(&container).act(new).laid;
+    let cancel = Cancel::new();
+    let count = AtomicU64::new(0);
+    let maker = make(|_, out, _| {
+        if count.fetch_add(1, Ordering::SeqCst) == 9 {
+            cancel.cancel();
+        }
+        out.push(b'x');
+        Ok(Made::Outputs(1))
+    });
+    let export = Export::of(container, &maker)
+        .over(&laid)
+        .cancel(&cancel)
+        .threads(1);
+    let error = export.fails(&mut |_| ());
+    assert!(matches!(error, Error::Cancelled), "{error:?}");
+    assert_eq!(count.into_inner(), 10);
+}
+
+/// Changes of which one record has more than can be looked at.
+struct TooMany {
+    laid: Arc<dyn Laid>,
+    record: u64,
+}
+
+impl Laid for TooMany {
+    fn is_empty(&self) -> bool {
+        false
+    }
+
+    fn marks(
+        &self,
+        chunk: &bigjson_core::container::Chunk,
+        cancel: &Cancel,
+    ) -> Result<Option<Arc<bigjson_core::overlay::Marks>>, Error> {
+        self.laid.marks(chunk, cancel)
+    }
+
+    fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error> {
+        if record.start == self.record && look == Look::Whole {
+            return Err(Error::TooLarge { bytes: 9, limit: 8 });
+        }
+        self.laid.now(record, look, cancel)
+    }
+
+    fn inserted(&self, cancel: &Cancel) -> Result<&[bigjson_core::overlay::Inserted], Error> {
+        self.laid.inserted(cancel)
+    }
+
+    fn deleted(&self) -> u64 {
+        self.laid.deleted()
+    }
+}
+
+#[test]
+fn a_record_with_too_many_changes() {
+    let container = lines("1\n2\n3\n");
+    let mut world = world(&container);
+    let laid = world.act([Act::Set(1, b"22".to_vec())]).laid;
+    let rows = rows_of(&shown(&*container, &*laid));
+    let laid: Arc<dyn Laid> = Arc::new(TooMany { laid, record: 2 });
+    let maker = AsIs(FileKind::Jsonl);
+    let cancel = Cancel::new();
+    let failed = Counted {
+        failed: 1,
+        first_failed: Some(2),
+        ..counted(2)
+    };
+    let export = || Export::of(Arc::clone(&container), &maker).over(&laid);
+    assert_eq!(export().text(), (failed, "1\n3\n".to_owned()));
+    // A test that does not read it can still choose it, and only then it fails.
+    for (condition, done) in [("$line == 2", 1), ("$bytes == 2", 1), ("$line == 3", 0)] {
+        let test = ByCondition::of(condition);
+        let choice = Choice::Matching {
+            test: &*test,
+            known: None,
+        };
+        assert_eq!(export().choice(choice).text().0.failed, done, "{condition}");
+    }
+    let mut some = Rows::of(&rows, 9);
+    let found = first_of_rows(
+        &*container,
+        &*laid,
+        &mut some,
+        &maker,
+        &of_lines(),
+        PLENTY,
+        &cancel,
+    );
+    let found = found.expect("it reads");
+    assert_eq!((&found.text[..], found.failed), ("1\n3\n", 1));
+    // Nothing is said for it, so nothing is written.
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("out");
+    let mut some = Rows::of(&rows, 9);
+    let done = export_rows(
+        &*container,
+        &*laid,
+        &mut some,
+        FileKind::Jsonl,
+        to_file(&path, false),
+        &mut |_| (),
+        &cancel,
+    );
+    assert!(matches!(done, Err(Error::TooLarge { .. })), "{done:?}");
+    assert_eq!(names(&folder), [""; 0]);
+}
+
+/// The same export as a plain loop makes it of the records as they look now.
+fn plain_of(
+    shown: &[Shown],
+    test: Option<&dyn RecordTest>,
+    maker: &dyn Maker,
+) -> (Counted, Vec<u8>) {
+    let (mut done, mut all_made) = (counted(0), Vec::new());
+    for shown in shown.iter().filter(|shown| !shown.is_deleted()) {
+        let candidate = Candidate {
+            text: Some(&shown.text),
+            bytes: shown.text.len() as u64,
+            number: shown.number,
+            key: shown.key.as_deref(),
+        };
+        let matches = |test: &dyn RecordTest| {
+            let verdict = test.test(&candidate, &Cancel::new());
+            verdict.expect("it ends").truth.is_true()
+        };
+        if !test.is_none_or(matches) {
+            continue;
+        }
+        let mut made = Vec::new();
+        let ends = maker.make(&candidate, &mut made, &Cancel::new());
+        match ends.expect("it ends") {
+            Made::Outputs(count) => {
+                done.outputs += count;
+                all_made.extend(made);
+            }
+            Made::Broken => done.skipped += 1,
+            Made::Failed => {
+                done.failed += 1;
+                done.first_failed = done.first_failed.or(shown.number);
+            }
+        }
+    }
+    if done.outputs == 0 {
+        return (done, b"[]\n".to_vec());
+    }
+    let bytes = [b"[\n", &all_made[2..], b"\n]\n"].concat();
+    (done, bytes)
+}
+
+/// Opens a pass over changes.
+fn open_over(
+    passes: &Arc<Passes>,
+    container: &Arc<dyn Container>,
+    test: &Arc<dyn RecordTest>,
+    laid: &Arc<dyn Laid>,
+) -> Filtered {
+    let question = Question {
+        name: "the test",
+        test: Arc::clone(test),
+        laid: Arc::clone(laid),
+        rev: 1,
+        focus: 0,
+    };
+    passes.open_over(container, question, Arc::new(|| ()))
+}
+
+/// What is done with a record that is picked by chance.
+fn acts() -> impl Strategy<Value = Vec<(u8, prop::sample::Index, String)>> {
+    let text = prop_oneof![5 => record(), 1 => Just("[bx".to_owned())];
+    prop::collection::vec((0..8_u8, any::<prop::sample::Index>(), text), 0..40)
+}
+
+fn done_to(world: &mut World, acts: Vec<(u8, prop::sample::Index, String)>) -> Arc<dyn Laid> {
+    let records = world.starts.len();
+    let is_list = world.container.kind() == ContainerKind::List;
+    let mut all = Vec::new();
+    for (what, at, text) in acts {
+        let of_file = (records > 0).then(|| at.index(records));
+        all.push(match (what, of_file) {
+            (0..=2, Some(at)) => Act::Set(at, text.into_bytes()),
+            (3, Some(at)) if !is_list => Act::Rename(at, format!("b{}", text.len())),
+            (4 | 5, Some(at)) => Act::Delete(at),
+            (6, _) if is_list => Act::Insert(None, text.into_bytes()),
+            (_, at) if is_list => Act::Insert(at, text.into_bytes()),
+            _ => continue,
+        });
+    }
+    world.act(all).laid
+}
+
+proptest! {
+    #[test]
+    fn every_choice_sees_the_changes(
+        file in files(),
+        acts in acts(),
+        condition in prop::sample::select(&CONDITIONS[..]),
+        records_in_a_chunk in prop_oneof![1..9_usize, 60..61_usize, 200..201_usize],
+        threads in 1..=4_usize,
+        needs_number in any::<bool>(),
+        seed in any::<u64>(),
+        pass in prop::sample::select(vec![
+            Pass::None, Pass::New, Pass::Runs, Pass::Half, Pass::Done,
+        ]),
+    ) {
+        let container = file.open();
+        let mut world = world(&container);
+        let laid = done_to(&mut world, acts);
+        let shown = shown(&*container, &*laid);
+        let maker = Make {
+            make: |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+                let number = record.number.filter(|_| needs_number);
+                Ok(some_outputs(&Candidate { number, ..*record }, out))
+            },
+            needs_number,
+        };
+        let expected = plain_of(&shown, None, &maker);
+        let cut: Arc<dyn Container> = Arc::new(Cut::new(Arc::clone(&container), records_in_a_chunk));
+        let export = || {
+            Export::of(Arc::clone(&cut), &maker).over(&laid).frame(of_json()).threads(threads)
+        };
+        prop_assert_eq!(export().bytes(), expected);
+
+        let by_record = ByCondition::of(condition);
+        let expected = plain_of(&shown, Some(&*by_record), &maker);
+        let whole: Arc<dyn RecordTest> = Arc::new(Whole { test: Arc::clone(&by_record), seed });
+        for test in [by_record, whole] {
+            let passes = Passes::new();
+            let count = if matches!(pass, Pass::None | Pass::New) { 0 } else { 2 };
+            let filtered = open_over(&passes, &cut, &test, &laid);
+            let mut working = Some(workers(&passes, count));
+            match pass {
+                Pass::None | Pass::New | Pass::Runs => {}
+                Pass::Half => {
+                    // Only what a search in the middle needs.
+                    filtered.stop_counting();
+                    let from = cut.extent().span.end / 2;
+                    let mut search = filtered.search(from, Direction::Forward, true);
+                    wait_until("a match", || {
+                        let found = search.next(1, &Cancel::new()).expect("it reads");
+                        found.end != End::Pending
+                    });
+                    working = None;
+                }
+                Pass::Done => drop(wait_until_done(&filtered)),
+            }
+            let known = (!matches!(pass, Pass::None)).then_some(&filtered);
+            let found = export().choice(Choice::Matching { test: &*test, known }).bytes();
+            prop_assert_eq!(&found, &expected, "{} {:?}", condition, pass);
+            drop(working);
+        }
+    }
+
+    #[test]
+    fn the_preview_is_the_start_of_the_export(
+        file in files(),
+        acts in acts(),
+        needs_number in any::<bool>(),
+        outputs in 1..60_u64,
+        records in 1..60_u64,
+        bytes in 1..400_u64,
+        at_once in 1..9_usize,
+    ) {
+        let container = file.open();
+        let mut world = world(&container);
+        let laid = done_to(&mut world, acts);
+        let shown = shown(&*container, &*laid);
+        let make = |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+            let number = record.number.filter(|_| needs_number);
+            Ok(some_outputs(&Candidate { number, ..*record }, out))
+        };
+        let maker = Make { make, needs_number };
+        let (done, whole) = plain_of(&shown, None, &maker);
+        let whole = String::from_utf8(whole).expect("UTF-8");
+        let preview = |most| {
+            let mut rows = Rows::of(&rows_of(&shown), at_once);
+            let cancel = Cancel::new();
+            let found =
+                first_of_rows(&*container, &*laid, &mut rows, &maker, &of_json(), most, &cancel);
+            found.expect("it reads")
+        };
+        let all = preview(PLENTY);
+        let end = if done.outputs == 0 { "" } else { "\n]\n" };
+        prop_assert_eq!(all.text + end, &whole[..]);
+        let numbers = (all.outputs, all.skipped, all.failed, all.is_all);
+        prop_assert_eq!(numbers, (done.outputs, done.skipped, done.failed, true));
+        let there = shown.iter().filter(|shown| !shown.is_deleted()).count();
+        prop_assert_eq!(all.looked, there as u64);
+        let some = preview(First { records, outputs, bytes });
+        let begins = some.text.strip_suffix('…').unwrap_or(&some.text);
+        prop_assert!(whole.starts_with(begins) || some.outputs == 0);
+        prop_assert!(some.text.len() as u64 <= bytes.max(5) && some.looked <= records);
+    }
+}
+
+/// The chunks are those of the program.
+#[test]
+fn outputs_are_the_same_on_every_number_of_threads() {
+    const RECORDS: usize = 50_000;
+    let line = |number: usize, of: &str| {
+        let filler = "f".repeat(300 + number * 7 % 60);
+        format!(
+            "{{\"a\":{},\"of\":\"{of}\",\"n\":{number},\"f\":\"{filler}\"}}",
+            number % 9
+        )
+    };
+    let mut text = (0..RECORDS)
+        .map(|at| line(at, "file") + "\n")
+        .collect::<String>();
+    text.pop();
+    let container: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(text.into_bytes()), 0, None));
+    container.index(&Cancel::new()).expect("it reads");
+    assert!(container.chunks().known > 3);
+    let mut world = world(&container);
+    // A tenth, and many of them in the second chunk.
+    let touched = (0..RECORDS).step_by(20).chain(14_000..16_500);
+    let laid = world
+        .act(touched.map(|at| match at % 7 {
+            0 | 1 => Act::Delete(at),
+            2 | 3 => Act::Insert(Some(at), line(at, "new").into_bytes()),
+            _ => Act::Set(at, line(at + 1, "set").into_bytes()),
+        }))
+        .laid;
+    let shown = shown(&*container, &*laid);
+    let maker = Make {
+        make: |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+            let number = record.number.unwrap_or(0);
+            write!(io_text(out), ",\n{number} ").expect("it writes");
+            out.extend(record.text.expect("it is small"));
+            Ok(Made::Outputs(1))
+        },
+        needs_number: true,
+    };
+    let test = ByCondition::of("a > 6");
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let filtered = open_over(&passes, &container, &test, &laid);
+    wait_until_done(&filtered);
+    let of = |known| Choice::Matching {
+        test: &*test,
+        known,
+    };
+    let choices = [
+        (Choice::Every, false),
+        (of(None), true),
+        (of(Some(&filtered)), true),
+    ];
+    for (choice, is_tested) in choices {
+        let expected = plain_of(&shown, is_tested.then_some(&*test), &maker);
+        assert!(expected.0.outputs > 10_000);
+        for threads in [1, 2, 8] {
+            let export = Export::of(Arc::clone(&container), &maker)
+                .over(&laid)
+                .frame(of_json());
+            let found = export.choice(choice).threads(threads).bytes();
+            assert!(found == expected, "{threads} threads: {:?}", found.0);
+        }
+    }
+}
+
+/// A test that says of every text that it cannot match, and is wrong for one that a change
+/// has brought.
+struct PassesOver;
+
+impl RecordTest for PassesOver {
+    fn test(&self, _: &Candidate<'_>, _: &Cancel) -> Result<Verdict, Error> {
+        Ok(Verdict {
+            truth: bigjson_core::truth::Truth::True,
+            valid: None,
+        })
+    }
+
+    fn cannot_match(&self, _: &[u8]) -> bool {
+        true
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn what_a_test_passes_over_is_tested_when_it_changed() {
+    let container = lines("1\n2\n3\n");
+    let mut world = world(&container);
+    let new = Act::Insert(Some(2), b"4".to_vec());
+    let laid = world.act([Act::Set(1, b"22".to_vec()), new]).laid;
+    let choice = Choice::Matching {
+        test: &PassesOver,
+        known: None,
+    };
+    let maker = AsIs(FileKind::Jsonl);
+    let export = Export::of(container, &maker).over(&laid).choice(choice);
+    assert_eq!(export.text().1, "22\n4\n");
+}
+
+#[test]
+fn a_renamed_member_has_its_new_name() {
+    let maker = make(|record, out, _| {
+        let (key, text) = (record.key, record.text.expect("it is small"));
+        let text = std::str::from_utf8(text).expect("UTF-8");
+        writeln!(io_text(out), "{key:?} {text}").expect("it writes");
+        Ok(Made::Outputs(1))
+    });
+    // Short ones are shown by a walk, and long ones are read behind it.
+    let long = format!("\"{}\"", "x".repeat(3 * MIB as usize));
+    for (value, in_a_chunk) in [("22", 9), ("22", 1), (&long, 9)] {
+        let text = format!("{{\"a\":1,\"b\\u0062\":{value},\"c\":{value},\"d\":4}}");
+        let container = document(text);
+        let mut world = world(&container);
+        let acts = [Act::Rename(1, "new".to_owned()), Act::Set(2, b"3".to_vec())];
+        let laid = world.act(acts).laid;
+        let cut: Arc<dyn Container> = Arc::new(Cut::new(Arc::clone(&container), in_a_chunk));
+        let expected =
+            format!("Some(\"a\") 1\nSome(\"new\") {value}\nSome(\"c\") 3\nSome(\"d\") 4\n");
+        let found = Export::of(Arc::clone(&cut), &maker).over(&laid).text();
+        assert!(
+            found == (counted(4), expected.clone()),
+            "{} bytes",
+            value.len()
+        );
+        let mut rows = Rows::of(&rows_of(&shown(&*container, &*laid)), 9);
+        let (cancel, most) = (
+            Cancel::new(),
+            First {
+                bytes: 9 * MIB,
+                ..PLENTY
+            },
+        );
+        let found = first_of_rows(
+            &*container,
+            &*laid,
+            &mut rows,
+            &maker,
+            &of_lines(),
+            most,
+            &cancel,
+        );
+        assert!(found.expect("it reads").text == expected);
+        // The name that a filter sees.
+        let test = ByCondition::of("$key in [\"new\", \"c\", \"bb\"]");
+        let choice = Choice::Matching {
+            test: &*test,
+            known: None,
+        };
+        let found = Export::of(cut, &maker).over(&laid).choice(choice).text();
+        assert_eq!(found.0, counted(2));
+        assert!(found.1.starts_with("Some(\"new\")"));
+    }
+}
+
+/// Changed records above 2 MiB are made without the walk that comes to them.
+#[test]
+fn long_changed_records_stand_in_their_order() {
+    let long =
+        |letter: char, bytes: u64| format!("\"{}\"", letter.to_string().repeat(bytes as usize));
+    let texts = |largest: u64| {
+        [
+            "1".to_owned(),
+            long('x', 3 * MIB),
+            "2".to_owned(),
+            long('y', 5 * MIB),
+            long('x', 3 * MIB),
+            "3".to_owned(),
+            long('z', 3 * MIB),
+            long('x', largest),
+            "4".to_owned(),
+        ]
+    };
+    // Above 64 MiB only once: that takes its time.
+    let (large, texts) = (texts(65 * MIB), texts(3 * MIB));
+    let names = |(at, text): (usize, &String)| format!("\"n{at}\":{text}");
+    let members: Vec<_> = texts.iter().enumerate().map(names).collect();
+    let acts = |is_list: bool| {
+        let mut acts = vec![
+            Act::Set(1, long('q', 6 * MIB).into_bytes()),
+            Act::Delete(4),
+            Act::Set(5, long('q', 4 * MIB).into_bytes()),
+            Act::Set(6, b"7".to_vec()),
+            // It is small enough now.
+            Act::Set(7, long('q', 18 * MIB).into_bytes()),
+        ];
+        if is_list {
+            let new = |after, text: &str| Act::Insert(Some(after), text.as_bytes().to_vec());
+            acts.extend([
+                new(1, "11"),
+                new(1, "12"),
+                new(3, "13"),
+                new(4, "14"),
+                new(8, "15"),
+            ]);
+        } else {
+            acts.push(Act::Rename(3, "new".to_owned()));
+            acts.push(Act::Rename(6, "other".to_owned()));
+        }
+        acts
+    };
+    let maker = Make {
+        make: |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+            let Some(text) = record.text else {
+                return Ok(Made::Failed);
+            };
+            let (number, key) = (record.number, record.key);
+            let begin = String::from_utf8_lossy(&text[..text.len().min(9)]);
+            write!(io_text(out), ",\n{number:?} {key:?} {} {begin}", text.len())
+                .expect("it writes");
+            Ok(Made::Outputs(1))
+        },
+        needs_number: true,
+    };
+    for container in [
+        lines(large.join("\n")),
+        document(format!("[{}]", texts.join(",\n"))),
+        document(format!("{{{}}}", members.join(","))),
+    ] {
+        let mut world = world(&container);
+        let laid = world
+            .act(acts(container.kind() == ContainerKind::List))
+            .laid;
+        let shown = shown(&*container, &*laid);
+        let by_record = ByCondition::of("$bytes < 3000000 or . contains \"q\"");
+        let whole = |seed| Whole {
+            test: Arc::clone(&by_record),
+            seed,
+        };
+        let passes = Passes::new();
+        let _workers = workers(&passes, 2);
+        let filtered = open_over(&passes, &container, &by_record, &laid);
+        wait_until_done(&filtered);
+        let of = |test, known| Choice::Matching { test, known };
+        let every = plain_of(&shown, None, &maker);
+        let some = plain_of(&shown, Some(&*by_record), &maker);
+        assert_ne!(every, some);
+        let (one, other) = (whole(1), whole(2));
+        for threads in [1, 3] {
+            for (choice, expected) in [
+                (Choice::Every, &every),
+                (of(&*by_record, None), &some),
+                (of(&*by_record, Some(&filtered)), &some),
+                (of(&one, None), &some),
+                (of(&other, None), &some),
+            ] {
+                let export = Export::of(Arc::clone(&container), &maker).over(&laid);
+                let found = export
+                    .frame(of_json())
+                    .choice(choice)
+                    .threads(threads)
+                    .bytes();
+                assert_eq!(found.0, expected.0);
+                let text = String::from_utf8_lossy(&found.1).into_owned();
+                assert_eq!(text, String::from_utf8_lossy(&expected.1));
+            }
+        }
+    }
+}
+
+/// The rest of a chunk behind a long changed record is asked for by the record before it.
+#[test]
+fn the_rest_of_a_chunk_is_found_by_its_records() {
+    let long = format!("\"{}\"", "x".repeat(3 * MIB as usize));
+    let container = lines(format!("1\n{long}\n3\n4\n5\n"));
+    let mut world = world(&container);
+    let laid = world.act([Act::Set(1, b"2".to_vec()), Act::Delete(3)]).laid;
+    let maker = Make {
+        make: |record: &Candidate<'_>, out: &mut Vec<u8>, _: &Cancel| {
+            writeln!(io_text(out), "{:?} {}", record.number, record.bytes).expect("it writes");
+            Ok(Made::Outputs(1))
+        },
+        needs_number: true,
+    };
+    let cut = Arc::new(Cut::new(container, 9));
+    let export = Export::new(Arc::clone(&cut), &maker).over(&laid);
+    // The numbers are those of the chunk.
+    cut.is_vague.store(true, Ordering::SeqCst);
+    assert_eq!(
+        export.text().1,
+        "Some(1) 1\nSome(2) 1\nSome(3) 1\nSome(5) 1\n"
+    );
+    // The user has never named that record.
+    cut.is_other.store(true, Ordering::SeqCst);
+    let error = export.fails(&mut |_| ());
+    assert!(matches!(error, Error::Changed), "{error:?}");
+}
+
+/// As in a walk: a member with a name above 16 MiB is not read, until it has another one.
+#[test]
+fn a_changed_member_with_a_long_name() {
+    let name = "n".repeat(17 * MIB as usize);
+    let container = document(format!("{{\"a\":1,\"{name}\":2,\"b\":3}}"));
+    let mut world = world(&container);
+    let maker = make(|record, out, _| {
+        let Some(text) = record.text else {
+            assert_eq!(record.key, None);
+            return Ok(Made::Failed);
+        };
+        write!(io_text(out), "{:?}", record.key).expect("it writes");
+        out.extend(text);
+        Ok(Made::Outputs(1))
+    });
+    for (act, expected) in [
+        (Act::Set(1, b"5".to_vec()), None),
+        (Act::Rename(1, "c".to_owned()), Some("Some(\"c\")5")),
+    ] {
+        let laid = world.act([act]).laid;
+        let (done, text) = Export::of(Arc::clone(&container), &maker)
+            .over(&laid)
+            .text();
+        let text_of =
+            |expected: Option<&str>| format!("Some(\"a\")1{}Some(\"b\")3", expected.unwrap_or(""));
+        assert_eq!(text, text_of(expected));
+        assert_eq!(done.failed, u64::from(expected.is_none()));
+        let mut rows = Rows::of(&rows_of(&shown(&*container, &*laid)), 9);
+        let cancel = Cancel::new();
+        let found = first_of_rows(
+            &*container,
+            &*laid,
+            &mut rows,
+            &maker,
+            &of_lines(),
+            PLENTY,
+            &cancel,
+        );
+        let found = found.expect("it reads");
+        assert_eq!((found.text, found.failed), (text, done.failed));
+    }
+}
+
+/// Bytes that keep the size of the largest read.
+struct Largest(Vec<u8>, Arc<AtomicU64>);
+
+impl ReadAt for Largest {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.1.fetch_max(buffer.len() as u64, Ordering::SeqCst);
+        self.0.read_at(offset, buffer)
+    }
+}
+
+/// A changed row is read in pieces, as one without changes.
+#[test]
+fn a_large_changed_row_is_not_read_at_once() {
+    let long = format!("\"{}\"\n", "x".repeat(3 * MIB as usize)).into_bytes();
+    let container = lines(long.clone());
+    let largest = Arc::new(AtomicU64::new(0));
+    let bytes = Largest(long.clone(), Arc::clone(&largest));
+    let cut: Arc<dyn Container> = Arc::new(Cut::new(container, 1).reads(bytes));
+    // Its text is that in the file.
+    let laid = world(&cut).act([Act::Rename(0, "other".to_owned())]).laid;
+    let rows = rows_of(&shown(&*cut, &*laid));
+    assert!(rows[0].mark.is_some());
+    largest.store(0, Ordering::SeqCst);
+    let (_, bytes) = {
+        let (mut out, cancel) = (Vec::new(), Cancel::new());
+        let to = To::Stream(&mut out);
+        let format = FileKind::Json;
+        let mut rows = Rows::of(&rows, 1);
+        let done = export_rows(&*cut, &*laid, &mut rows, format, to, &mut |_| (), &cancel);
+        (done.expect("it is written"), out)
+    };
+    assert_eq!(bytes.len(), long.len() - 1 + 5);
+    assert_eq!(largest.load(Ordering::SeqCst), MIB);
+}
+
+/// An export of rows hears of its end before each record with changes.
+#[test]
+fn an_export_of_rows_can_be_stopped() {
+    let container = lines("1\n".repeat(50));
+    let mut world = world(&container);
+    let laid = world
+        .act((0..50).map(|at| Act::Set(at, b"2".to_vec())))
+        .laid;
+    let rows = rows_of(&shown(&*container, &*laid));
+    world.take_asked();
+    let cancel = Cancel::new();
+    struct Stops(Arc<dyn Laid>, Cancel);
+    impl Laid for Stops {
+        fn is_empty(&self) -> bool {
+            false
+        }
+        fn marks(
+            &self,
+            chunk: &bigjson_core::container::Chunk,
+            cancel: &Cancel,
+        ) -> Result<Option<Arc<bigjson_core::overlay::Marks>>, Error> {
+            self.0.marks(chunk, cancel)
+        }
+        fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error> {
+            if record.start == 20 {
+                self.1.cancel();
+            }
+            self.0.now(record, look, cancel)
+        }
+        fn inserted(&self, _: &Cancel) -> Result<&[bigjson_core::overlay::Inserted], Error> {
+            Ok(&[])
+        }
+        fn deleted(&self) -> u64 {
+            0
+        }
+    }
+    let laid = Stops(laid, cancel.clone());
+    let mut told = Vec::new();
+    let done = export_rows(
+        &*container,
+        &laid,
+        &mut Rows::of(&rows, 50),
+        FileKind::Jsonl,
+        To::Stream(&mut io::sink()),
+        &mut |part| told.push(part),
+        &cancel,
+    );
+    assert!(matches!(done, Err(Error::Cancelled)));
+    assert_eq!(world.take_asked().len(), 11);
+    // Those with changes move the progress, too.
+    assert_eq!(told.len(), 11);
+}
+
+/// What waits for a slow reader is bounded with changes as it is without them.
+#[test]
+fn memory_stays_bounded_with_changes() {
+    const RECORDS: usize = 400;
+    let container = lines("1\n".repeat(RECORDS));
+    let mut world = world(&container);
+    // Changed ones, new ones, and those that are picked.
+    let laid = world
+        .act((0..RECORDS).map(|at| match at % 3 {
+            0 => Act::Set(at, b"2".to_vec()),
+            _ => Act::Insert(Some(at), b"3".to_vec()),
+        }))
+        .laid;
+    let mut all = World::new(&container);
+    let of_all = all
+        .act((0..RECORDS).map(|at| Act::Set(at, b"2".to_vec())))
+        .laid;
+    let long = format!("\"{}\"", "x".repeat(3 * MIB as usize));
+    let behind = lines(format!("{long}\n{}", "1\n".repeat(RECORDS)));
+    let mut others = World::new(&behind);
+    let of_rest = others
+        .act(
+            (0..RECORDS)
+                .step_by(2)
+                .map(|at| Act::Set(at, b"2".to_vec())),
+        )
+        .laid;
+    let test = ByCondition::of("$bytes < 9");
+    let whole = Whole { test, seed: 1 };
+    let picked = Choice::Matching {
+        test: &whole,
+        known: None,
+    };
+    for (container, laid, choice, in_a_chunk) in [
+        (&container, &laid, Choice::Every, 200),
+        (&container, &of_all, Choice::Every, 400),
+        (&container, &laid, picked, 50),
+        (&behind, &of_rest, Choice::Every, 500),
+    ] {
+        let kept = Kept::default();
+        let maker = make(|_, out, _| {
+            let bytes = MIB as usize / 2;
+            out.resize(out.len() + bytes, b'o');
+            kept.make(bytes);
+            Ok(Made::Outputs(1))
+        });
+        let cut = Cut::new(Arc::clone(container), in_a_chunk);
+        let export = Export::new(Arc::new(cut), &maker)
+            .over(laid)
+            .choice(choice)
+            .threads(3);
+        // The reader stops at the first bytes, until all threads wait.
+        let mut has_waited = false;
+        let mut drain = Drain {
+            kept: &kept,
+            before: &mut || {
+                if !std::mem::replace(&mut has_waited, true) {
+                    kept.wait_until_quiet(KEPT_BYTES - MIB);
+                }
+            },
+            size: 0,
+        };
+        let done = export.to(To::Stream(&mut drain), &mut |_| (), &mut || Ok(()));
+        assert!(done.expect("it is written").outputs >= 300);
+        // The room of three threads, and what each has in its hands.
+        let most = kept.most();
+        assert!(most <= 3 * (KEPT_BYTES + MIB), "{} MiB", most / MIB);
+    }
+}
+
+/// Lines of 64 MiB that are in no memory: `{"a":1,"f":"xxx…"}`.
+#[cfg(target_os = "linux")]
+struct LongLines(u64);
+
+#[cfg(target_os = "linux")]
+impl ReadAt for LongLines {
+    fn size(&self) -> u64 {
+        self.0 * 64 * MIB
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        let left = self.size().saturating_sub(offset);
+        let count = buffer.len().min(left as usize);
+        buffer[..count].fill(b'x');
+        let end = offset + count as u64;
+        for line in offset / (64 * MIB)..=end / (64 * MIB) {
+            let start = line * 64 * MIB;
+            let head = (start..).zip(b"{\"a\":1,\"f\":\"");
+            let tail = (start + 64 * MIB - 3..).zip(b"\"}\n");
+            for (at, byte) in head.chain(tail) {
+                if (offset..end).contains(&at) {
+                    buffer[(at - offset) as usize] = *byte;
+                }
+            }
+        }
+        Ok(count)
+    }
+}
+
+/// The peak of an export with three threads, in MB, in a process of its own.
+#[cfg(target_os = "linux")]
+fn peak_of(what: &str) -> u64 {
+    use bigjson_core::overlay::changes::NewChange;
+    use bigjson_core::path::PathStep;
+
+    let mut file = overlay_support::lines_of(Arc::new(LongLines(5)));
+    let root = file.root();
+    let set = |path: &str, text: &str| NewChange::Set {
+        path: vec![PathStep::Key(path.to_owned())],
+        text: text.to_owned(),
+    };
+    match what {
+        "untouched" => {}
+        "single" => {
+            for at in 0..5 {
+                file.change(&root, at * 64 * MIB, set("a", "2"));
+            }
+        }
+        "bulk" => {
+            let all = [0, 1, 2, 3, 4];
+            file.bulk(&root, &all, overlay_support::set_all("a", "3"));
+            file.bulk(&root, &all, overlay_support::set_all("a", "4"));
+        }
+        other => panic!("{other}"),
+    }
+    let maker = make(|record, out, _| {
+        let text = record.text.expect("it is read");
+        let tail = text.len() - 8;
+        out.extend([&text[..8], &text[tail..], b"\n"].concat());
+        Ok(Made::Outputs(1))
+    });
+    let laid = file.changes.overlay().over(&root);
+    let export = Export::of(Arc::clone(&file.file), &maker).over(&laid);
+    // What came before does not count.
+    fs::write("/proc/self/clear_refs", "5").expect("Linux takes it");
+    let (done, text) = export.text();
+    let line = match what {
+        "untouched" => "{\"a\":1,\"xxxxxx\"}\n",
+        "single" => "{\"a\":2,\"xxxxxx\"}\n",
+        _ => "{\"a\":4,\"xxxxxx\"}\n",
+    };
+    assert_eq!((done, text), (counted(5), line.repeat(5)));
+    let status = fs::read_to_string("/proc/self/status").expect("Linux tells it");
+    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    let peak = peak.and_then(|rest| rest.split_whitespace().next());
+    let kib: u64 = peak.expect("the peak").parse().expect("a number");
+    kib * 1_024 / 1_000_000
+}
+
+/// Only Linux tells a process its memory without `unsafe` code.
+#[cfg(target_os = "linux")]
+#[test]
+fn memory_stays_within_its_limit() {
+    const WHAT: &str = "BIGJSON_TEST_EXPORT";
+    if let Ok(what) = std::env::var(WHAT) {
+        println!("peak {}", peak_of(&what));
+        return;
+    }
+    let peak = |what: &str| -> u64 {
+        let output = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["memory_stays_within_its_limit", "--exact", "--nocapture"])
+            .env(WHAT, what)
+            .output()
+            .expect("it runs");
+        let text = String::from_utf8_lossy(&output.stdout);
+        let peak = text
+            .split("peak ")
+            .nth(1)
+            .and_then(|rest| rest.lines().next());
+        let peak = peak.unwrap_or_else(|| panic!("{what}: {output:?}"));
+        peak.parse().expect("a number")
+    };
+    let (untouched, single, bulk) = (peak("untouched"), peak("single"), peak("bulk"));
+    println!("untouched {untouched} MB, single {single} MB, bulk {bulk} MB");
+    // One record of 64 MiB, and for each thread a part of a line.
+    assert!(untouched < 160, "{untouched} MB");
+    assert!(
+        single < untouched + 30,
+        "{single} MB, and {untouched} untouched"
+    );
+    // Bulk changes work out their texts in memory of their own: that in the file, that behind
+    // the first one, and in a test build that behind the last. But one record at a time.
+    assert!(
+        bulk < untouched + 250,
+        "{bulk} MB, and {untouched} untouched"
+    );
 }
