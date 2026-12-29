@@ -13,6 +13,7 @@ import {
 	checkContents,
 	checkDocuments,
 	checkLicences,
+	checkNames,
 	checkNoNetwork,
 	checkSecrets,
 	checkSize,
@@ -92,6 +93,7 @@ function packed(manifest, files) {
 	return { manifest, entries, bytes: Buffer.alloc(1000) };
 }
 
+const NAME = JSON.parse(readFileSync(path.join(ROOT, "npm/names.json"), "utf8")).package;
 const read = (name) => readFileSync(path.join(ROOT, name));
 
 // The six packages as they should be.
@@ -100,7 +102,7 @@ function packages() {
 	const names = platforms.map((platform) => `@bigjson/${platform}`);
 	const main = packed(
 		{
-			name: "bigjson",
+			name: NAME,
 			version: "1.2.3",
 			optionalDependencies: Object.fromEntries(names.map((name) => [name, "1.2.3"])),
 		},
@@ -136,6 +138,38 @@ function failed(row, pattern) {
 	assert.match(row.lines.join("\n"), pattern);
 	assert.equal(passed([row]), false);
 }
+
+test("names", (t) => {
+	// Also the texts of this repository.
+	const good = checkNames(ROOT);
+	assert.equal(good.result, "ok", good.lines.join("\n"));
+	const root = folder(t);
+	const write = (file, text) => {
+		mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+		writeFileSync(path.join(root, file), text);
+	};
+	const files = ["README.md", "npm/launcher/README.md", "web/src/banner.ts"];
+	write("npm/names.json", '{"package":"@example/tool"}');
+	for (const file of files) {
+		write(file, "npx @example/tool [FILES]\nnpx playwright install\nnpm install -g @example/tool\n");
+	}
+	assert.equal(checkNames(root).result, "ok");
+	for (const file of files) {
+		const before = readFileSync(path.join(root, file), "utf8");
+		for (const [text, pattern] of [
+			["npx tool a.jsonl", /names tool, not @example\/tool/],
+			["npx --yes @example/tools", /names @example\/tools/],
+			["npm install -g tool", /names tool/],
+			["npx playwright install", /does not say how to start/],
+		]) {
+			write(file, text);
+			const row = checkNames(root);
+			failed(row, pattern);
+			assert.ok(row.lines[0].startsWith(file));
+		}
+		write(file, before);
+	}
+});
 
 const VERSIONS = { "Cargo.toml": "1.2.3", "web/package.json": "1.2.3" };
 
@@ -199,11 +233,11 @@ test("contents", () => {
 		entry(all[at], name).data = Buffer.from(data);
 	};
 	const cases = [
-		[add(MAIN, "notes.txt"), /bigjson: notes\.txt does not belong there/],
+		[add(MAIN, "notes.txt"), /@bigjson\/cli: notes\.txt does not belong there/],
 		[add(LINUX, ".env"), /linux-x64: \.env does not belong there/],
 		[add(LINUX, "bigjson"), /linux-x64: bigjson does not belong there/],
 		[add(WINDOWS, "bigjson"), /win32-x64: bigjson does not belong there/],
-		[drop(MAIN, "LICENSE"), /bigjson: LICENSE is missing/],
+		[drop(MAIN, "LICENSE"), /@bigjson\/cli: LICENSE is missing/],
 		[drop(MAC, "LICENSE"), /darwin-arm64: LICENSE is missing/],
 		[drop(MAIN, "bin/texts.js"), /bin\/texts\.js is missing/],
 		[drop(LINUX, "THIRD-PARTY.txt"), /THIRD-PARTY\.txt is missing/],
@@ -483,7 +517,7 @@ test("a packed file is read whole", () => {
 test("the packages of a folder are read", async (t) => {
 	const root = folder(t);
 	for (const [name, file] of [
-		["bigjson", "a"],
+		[NAME, "a"],
 		["@bigjson/linux-x64", "b"],
 		["@other/linux-x64", "c"],
 	]) {
@@ -494,9 +528,9 @@ test("the packages of a folder are read", async (t) => {
 	mkdirSync(work);
 	const found = await readPackages(root, work);
 	assert.deepEqual(found.map(({ manifest, platform }) => [manifest.name, platform]).sort(), [
+		["@bigjson/cli", undefined],
 		["@bigjson/linux-x64", "linux-x64"],
 		["@other/linux-x64", undefined],
-		["bigjson", undefined],
 	]);
 });
 

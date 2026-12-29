@@ -16,7 +16,7 @@ To run it, build it as under "For contributors".
 Once it is published:
 
 ```sh
-npx bigjson [OPTIONS] [FILES]...
+npx @bigjson/cli [OPTIONS] [FILES]...
 ```
 
 From a build of this repository:

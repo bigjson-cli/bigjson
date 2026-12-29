@@ -90,6 +90,22 @@ export function sourceVersions(root) {
 	};
 }
 
+// The texts that say how to get bigjson name the package of `npm/names.json`.
+export function checkNames(root) {
+	const read = (file) => readFileSync(path.join(root, file), "utf8");
+	const { package: name } = JSON.parse(read("npm/names.json"));
+	const problems = [];
+	for (const file of ["README.md", "npm/launcher/README.md", "web/src/banner.ts"]) {
+		const commands = [...read(file).matchAll(/npx(?: --yes)? ([\w@/.-]+)|npm install -g ([\w@/.-]+)/g)];
+		const named = commands.map((found) => found[1] ?? found[2]).filter((found) => found !== "playwright");
+		if (named.length === 0) {
+			problems.push(`${file} does not say how to start ${name}`);
+		}
+		problems.push(...named.filter((found) => found !== name).map((found) => `${file} names ${found}, not ${name}`));
+	}
+	return judged(problems, `the package is ${name}, and so say the texts`);
+}
+
 export function checkVersions(sources, packages) {
 	const version = sources["Cargo.toml"];
 	const problems = [];
@@ -491,6 +507,7 @@ async function check(dir) {
 		}
 		const packages = await readPackages(dir, work);
 		await row("versions", () => checkVersions(sourceVersions(ROOT), packages));
+		await row("names", () => checkNames(ROOT));
 		await row("licences", () => checkLicences(packages, thirdParty));
 		await row("contents", () => checkContents(packages, ROOT));
 		await row("size", () => checkSize(packages));

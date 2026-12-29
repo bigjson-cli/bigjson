@@ -13,7 +13,7 @@ import * as common from './texts/common.ts';
 import * as pending from './texts/pending.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
-export const START_COMMAND = 'npx bigjson'; // not a text: a command, the same in every language
+export const START_COMMAND = 'npx @bigjson/cli'; // not a text: a command, the same in every language
 
 /** A file that goes on growing is told once in so many milliseconds. */
 const GROWTH_PAUSE = 10_000;
