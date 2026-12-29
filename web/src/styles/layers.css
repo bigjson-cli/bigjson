@@ -178,7 +178,6 @@ select.text-input {
 }
 /* A field that offers names while you type: the same arrow, where the browser has one. */
 .text-input[list]::-webkit-calendar-picker-indicator {
-  display: block;
   width: 14px;
   height: 14px;
   margin: 0;
@@ -186,7 +185,7 @@ select.text-input {
   appearance: none;
   background-image: var(--icon-down);
   background-size: 14px 14px;
-  list-style: none; /* the triangle of Chromium is a list marker */
+  color: transparent; /* the triangle of Chromium, a list marker that `list-style` does not remove */
 }
 @media (forced-colors: active) {
   select.text-input {

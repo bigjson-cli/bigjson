@@ -28,7 +28,7 @@ it('every dropdown has the class with our arrow', async () => {
   // The fields with a list of names, where Chromium draws its triangle as a list marker.
   const field = /^\.text-input\[list\]::-webkit-calendar-picker-indicator \{([^}]*)\}/m.exec(css)?.[1];
   expect(field).toContain('background-image: var(--icon-down);');
-  expect(field).toContain('list-style: none;');
+  expect(field).toContain('color: transparent;');
 });
 
 it('the arrow has the colour of muted text and the shape of the icon, in both themes', async () => {
