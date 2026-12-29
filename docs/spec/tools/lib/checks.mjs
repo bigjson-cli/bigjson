@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lineOf, lockPath, namedFunctions } from './data.mjs';
 import { statusEnum } from './facts.mjs';
-import { list } from './map.mjs';
+import { list, stepsOf } from './map.mjs';
 
 const ACTORS = ['person', 'command line', 'system'];
 const TYPES = ['session', 'file', 'index', 'filter', 'export'];
@@ -160,6 +160,12 @@ function checkMap(map, facts, report) {
   }
   for (const [section, letter] of [['rules', 'R'], ['effects', 'E']]) {
     numbered(rows(section).map((row) => ({ n: Number(row.cells[0]), line: row.line })), (n) => `${letter}-${n}`, report);
+  }
+  const blocks = new Set(map.blocks.map((block) => block.id));
+  for (const row of [...rows('rules'), ...rows('effects')]) {
+    for (const step of stepsOf(row)) {
+      if (!blocks.has(step)) report(row.line, `${row.text.split(' ')[0]} names the step \`${step}\`, which is not in the map`);
+    }
   }
   for (const { line, cells: [ref] } of rows('fields')) {
     if (!DOTTED.test(ref)) report(line, `\`${ref}\` is not \`<collection or type>.<field>\``);

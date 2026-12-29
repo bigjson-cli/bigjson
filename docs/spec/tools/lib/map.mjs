@@ -13,6 +13,9 @@ const KEYS = ['actor', 'when', 'api', 'perm', 'who', 'screen', 'fn', 'read', 'lo
 
 export const list = (field) => field.split(';').map((item) => item.trim()).filter(Boolean);
 
+/** The steps for which a rule or an effect matters: what stands behind its `at`. */
+export const stepsOf = (row) => list(row.cells[row.text.startsWith('R-') ? 3 : 4] ?? '');
+
 const ROWS = {
   about: /^([^|]+?) \| (.+)$/,
   options: /^(--[\w-]+) \| (.+)$/,
@@ -22,8 +25,8 @@ const ROWS = {
   kinds: /^([\w.-]+) (?:"(.*)"|-) \| (.+)$/,
   terms: /^"(.+)" \| ([^|]+) \| (.+)$/,
   codes: /^([\w-]+) \| "(.*)" \| text ([\w.-]+)$/,
-  rules: /^R-(\d+) \| (.+) \| fn (.+)$/,
-  effects: /^E-(\d+) \| ([^|]+) \| (.+) \| fn (.+)$/,
+  rules: /^R-(\d+) \| (.+) \| fn (.+?)(?: \| at (.+))?$/,
+  effects: /^E-(\d+) \| ([^|]+) \| (.+) \| fn (.+?)(?: \| at (.+))?$/,
   fields: /^([\w.-]+) \| ([^|]+) \| (.+)$/,
   events: /^([\w.-]+) \| (".*"|nothing) \| (.+)$/,
 };

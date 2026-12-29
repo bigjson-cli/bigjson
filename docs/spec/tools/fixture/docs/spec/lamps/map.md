@@ -78,10 +78,11 @@ fn: lamps::request
 g1 * cli | a name is given | --lamp | text lamps.burnt | fn lamps::request
 
 ## rules
-R-1 | a name has at most 8 characters | fn lamps::checked
+R-1 | a name has at most 8 characters | fn lamps::checked | at A-1
+R-2 | of several lamps of one name the terminal says "{count:plain} lamps have the name {name}. The last one wins." | fn lamps::request | at T-1; T-2
 
 ## effects
-E-1 | switching on | the files are counted again (files) | fn lampspanel#Panel.refresh
+E-1 | switching on | the files are counted again (files) | fn lampspanel#Panel.refresh | at T-1
 E-2 | renaming | the panel dims | fn lampspanel#Panel.#dim
 
 ## fields

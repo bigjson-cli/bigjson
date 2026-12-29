@@ -34,8 +34,8 @@ The first lines are `# map: <feature>` and `release bigjson=<full commit>`. Then
 | codes | `<error code> \| "<message>" \| text <area>.<id>`; a reason that stands inside of another message (`{reason:text}`) has its own line, under the code of the message around it |
 | transitions | blocks, see below |
 | actions | the same block with the id `A-<n>`: writes that keep the status, and reads that can be refused. The head has the statuses in which it can be done and no arrow: `### A-1 free,open "Rename…"`, or `### A-3 none "…"` when it needs no session |
-| rules | `R-<n> \| <rule> \| fn <functions>` |
-| effects | `E-<n> \| <trigger> \| <effect, and on which other feature> \| fn <functions>` |
+| rules | `R-<n> \| <rule> \| fn <functions>`, and `\| at <ids>` when it matters for steps: `at T-5; T-7; A-6` |
+| effects | `E-<n> \| <trigger> \| <effect, and on which other feature> \| fn <functions>`, and `\| at <ids>` as for a rule |
 | fields | `<collection or type>.<field> \| <type> \| <meaning>`; a field has the name under which it is written: serde's, `usedAt` |
 | events | `<event of the protocol> \| "<a message of the catalogue that the page shows>"` or `nothing` `\| <when it is sent>` |
 

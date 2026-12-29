@@ -207,6 +207,11 @@ test('gaps in the numbers', () => {
   says(broken(MAP, '### A-1', '### A-2'), /map\.md:\d+: A-2 stands where A-1 is expected/);
 });
 
+test('a step named by a rule or an effect that there is not', () => {
+  says(broken(MAP, '| at T-1; T-2', '| at T-1; T-9'), /map\.md:\d+: R-2 names the step `T-9`, which is not in the map/);
+  says(broken(MAP, 'Panel.refresh | at T-1', 'Panel.refresh | at A-7'), /map\.md:\d+: E-1 names the step `A-7`, which is not in the map/);
+});
+
 test('a line of a map that cannot be read is not passed over', () => {
   says(broken(MAP, 'who: any tab', 'whom: any tab'), /map\.md:\d+: this line cannot be read/);
   says(broken(MAP, '## rules', '## notes'), /map\.md:\d+: there is no section `notes`/);
