@@ -59,3 +59,29 @@ text = "The filters of these stages are too long together"
 kind = "error"
 code = "filter"
 text = "This chain is too long for one filter"
+
+[the_rest]
+kind = "label"
+where = "in the tree, the rest below its counterpart"
+text = "the rest"
+
+[rest_of]
+kind = "label"
+where = "a stage with no name that is the rest of another"
+text = "the rest of {other}"
+
+[shown_gone]
+kind = "notification"
+text = "The stage that was shown here was deleted in another tab"
+
+[edited_elsewhere]
+kind = "notification"
+text = "The filter of this stage was changed in another tab"
+
+[file_changed]
+kind = "notification"
+text = "The stages of this list are gone: the file has changed."
+
+[deleted_elsewhere]
+kind = "notification"
+text = "The stage {label:apart} was deleted in another tab"

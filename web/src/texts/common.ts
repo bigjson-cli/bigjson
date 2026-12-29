@@ -9,6 +9,9 @@ export const cancel: Text = /* @__PURE__ */ made(`Cancel`);
 /** action: Close */
 export const close: Text = /* @__PURE__ */ made(`Close`);
 
+/** error: The connection to bigjson was lost. */
+export const connectionLost: Text = /* @__PURE__ */ made(`The connection to bigjson was lost.`);
+
 /** action: Create */
 export const create: Text = /* @__PURE__ */ made(`Create`);
 
@@ -29,6 +32,9 @@ export const name: Text = /* @__PURE__ */ made(`Name`);
 
 /** action: Rename */
 export const rename: Text = /* @__PURE__ */ made(`Rename`);
+
+/** error: The request was stopped. */
+export const requestStopped: Text = /* @__PURE__ */ made(`The request was stopped.`);
 
 /** action: Save */
 export const save: Text = /* @__PURE__ */ made(`Save`);

@@ -11,6 +11,15 @@ use crate::{Text, format};
 /// error: A chain has at most {max:plain} stages
 pub fn chain_too_deep(max: u64) -> Text { Text::made(format!("A chain has at most {max} stages")) }
 
+/// notification: The stage {label:apart} was deleted in another tab
+pub fn deleted_elsewhere(label: impl Display) -> Text { let label = format!("\u{2068}{label}\u{2069}"); Text::made(format!("The stage {label} was deleted in another tab")) }
+
+/// notification: The filter of this stage was changed in another tab
+pub static EDITED_ELSEWHERE: Text = Text::fixed("The filter of this stage was changed in another tab");
+
+/// notification: The stages of this list are gone: the file has changed.
+pub static FILE_CHANGED: Text = Text::fixed("The stages of this list are gone: the file has changed.");
+
 /// error: The filters of these stages are too long together. Delete some stages first.
 pub static FILTERS_TOO_LONG: Text = Text::fixed("The filters of these stages are too long together. Delete some stages first.");
 
@@ -32,8 +41,17 @@ pub static NO_MORE_IDS: Text = Text::fixed("This list cannot have more stages. C
 /// error: This file cannot have stages in more lists. Close it and open it again.
 pub static NO_MORE_LISTS: Text = Text::fixed("This file cannot have stages in more lists. Close it and open it again.");
 
+/// label: the rest of {other}
+pub fn rest_of(other: impl Display) -> Text { Text::made(format!("the rest of {other}")) }
+
 /// error: There is a stage with this filter already
 pub static SAME_FILTER: Text = Text::fixed("There is a stage with this filter already");
+
+/// notification: The stage that was shown here was deleted in another tab
+pub static SHOWN_GONE: Text = Text::fixed("The stage that was shown here was deleted in another tab");
+
+/// label: the rest
+pub static THE_REST: Text = Text::fixed("the rest");
 
 /// error: This chain is too long for one filter
 pub static TOO_LONG_FOR_ONE_FILTER: Text = Text::fixed("This chain is too long for one filter");

@@ -8,6 +8,9 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// notification: Copied
+pub static COPIED: Text = Text::fixed("Copied");
+
 /// status: counted in {elapsed:seconds}
 pub fn counted_in(elapsed: u64) -> Text { let elapsed = format::seconds(elapsed); Text::made(format!("counted in {elapsed}")) }
 
@@ -82,6 +85,9 @@ pub fn record_at(number: u64, share: f64) -> Text { let number = format::number(
 
 /// status: {count:record}
 pub fn records(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(count) }
+
+/// notification: Session {name} was opened in another tab
+pub fn session_elsewhere(name: impl Display) -> Text { Text::made(format!("Session {name} was opened in another tab")) }
 
 /// status: counting stopped at {share:percent0}
 pub fn stopped_at(share: f64) -> Text { let share = format::percent0(share); Text::made(format!("counting stopped at {share}")) }

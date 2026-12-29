@@ -128,6 +128,18 @@ pub static NAME_IN_OBJECT: Text = Text::fixed("the name, in an object");
 /// help: none of these
 pub static NONE_OF_THESE: Text = Text::fixed("none of these");
 
+/// error: The filter was not applied: the connection to bigjson was lost.
+pub static NOT_APPLIED_LOST: Text = Text::fixed("The filter was not applied: the connection to bigjson was lost.");
+
+/// error: The filter was not applied, because the records were opened again. Press Enter to apply it.
+pub static NOT_APPLIED_REOPENED: Text = Text::fixed("The filter was not applied, because the records were opened again. Press Enter to apply it.");
+
+/// error: The filter was not removed: the connection to bigjson was lost.
+pub static NOT_REMOVED_LOST: Text = Text::fixed("The filter was not removed: the connection to bigjson was lost.");
+
+/// error: The filter was not removed, because the records were opened again. Press Enter to remove it.
+pub static NOT_REMOVED_REOPENED: Text = Text::fixed("The filter was not removed, because the records were opened again. Press Enter to remove it.");
+
 /// help: numbers, with spaces around the minus
 pub static NUMBERS_WITH_MINUS: Text = Text::fixed("numbers, with spaces around the minus");
 

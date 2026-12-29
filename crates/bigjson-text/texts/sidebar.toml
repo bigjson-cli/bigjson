@@ -1,0 +1,51 @@
+# The sidebar and the dialog that opens files.
+
+[still_opening]
+kind = "error"
+code = "busy"
+where = "a click on a file of the session that is being opened, `sidebar.ts`"
+text = "bigjson is still opening this file. Try again in a moment."
+
+# The dialog that opens files, `openfiles.ts`.
+
+[open_title]
+kind = "title"
+text = "Open files"
+
+[open_file]
+kind = "action"
+text = "Open file"
+
+[open_count]
+kind = "action"
+where = "the button, when more than one file is chosen"
+text = "Open {count:plain} files"
+
+[folder]
+kind = "reader"
+text = "Folder"
+
+[files]
+kind = "reader"
+text = "Files"
+
+[which_files]
+kind = "reader"
+text = "Which files"
+
+[json_files]
+kind = "label"
+text = "JSON files"
+
+[all_files]
+kind = "label"
+text = "All files"
+
+[recent]
+kind = "label"
+text = "Recent"
+
+[first_entries]
+kind = "hint"
+where = "below a list that is cut"
+text = "Only the first {count:plain} entries are shown."
