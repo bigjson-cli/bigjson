@@ -85,11 +85,6 @@ kind = "error"
 code = "not_open"
 text = "This tab is not open"
 
-[not_open]
-kind = "error"
-code = "not_open"
-text = "This {what} is not open"
-
 [settings_unreadable]
 kind = "warning"
 text = "Your settings cannot be read, so the defaults are used: {reason:system}"
@@ -106,3 +101,56 @@ text = "it cannot be written as JSON"
 [setting_no_key]
 kind = "reason"
 text = "it has no key and value"
+
+[not_regular]
+kind = "reason"
+where = "behind `The file cannot be read:`"
+text = "it is not a regular file"
+
+[not_text]
+kind = "part"
+where = "in the place of the encoding of a file"
+text = "not text"
+
+[link_leads_out]
+kind = "error"
+code = "outside_root"
+text = "Not opened: a link leads out of the project now"
+
+[made_by_another]
+kind = "error"
+code = "outside_root"
+where = "a missing file of a session"
+text = "Not opened: somebody else made this session"
+
+[no_handles]
+kind = "error"
+code = "read_failed"
+text = "The system lets bigjson open no more files"
+
+[left_out]
+kind = "error"
+code = "read_failed"
+where = "the start, and the terminal"
+one = 'The system lets bigjson open no more files, so {count:plain} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.'
+other = 'The system lets bigjson open no more files, so {count:plain} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.'
+
+[folder_silent]
+kind = "error"
+code = "read_failed"
+text = "The folder does not answer. The drive may be disconnected."
+
+[a_folder]
+kind = "reason"
+where = "behind `cannot be written:`"
+text = "it is a folder"
+
+[leads_to_no_name]
+kind = "reason"
+where = "behind `cannot be written:`"
+text = "it leads to something that has no name"
+
+[new_file_displaced]
+kind = "reason"
+where = "behind `cannot be written:`"
+text = "another file took the place of the new one"

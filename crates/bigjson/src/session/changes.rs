@@ -22,7 +22,7 @@ use super::windows::{bad_id, is_ahead};
 use crate::failure::Failure;
 use crate::files::convert::{first_that_fit, value_path};
 use crate::files::pending::PendingNow;
-use crate::files::{File, Files, Track, Waiter, not_open};
+use crate::files::{File, Files, NotOpen, Track, Waiter, not_open};
 use crate::protocol::{
     BulkAction, BulkWhere, Change, ChangeAdd, ChangeAddAnswer, ChangeDiscard, ChangeEntry,
     ChangeList, ChangeListAnswer, ChangeRedo, ChangeRevert, ChangeSummary, ChangeUndo,
@@ -68,7 +68,7 @@ pub(super) async fn add(context: &Context, request: ChangeAdd) -> Result<(), Fai
             Change::Bulk { view, action } => {
                 let view = app.files.hub().view(&tab, view)?;
                 if !Arc::ptr_eq(&view.file, file) {
-                    return Err(not_open("list"));
+                    return Err(not_open(NotOpen::List));
                 }
                 bulk_step(&view, &action, &call.cancel)
             }
@@ -181,7 +181,9 @@ fn has_seen(files: &Files, call: &Call, file: &Arc<File>, rev: Option<u64>) -> R
         .is_ok_and(|open| Arc::ptr_eq(&open, file));
     let is_of_this = rev.is_none_or(|rev| rev >= file.pending_now().first_rev);
     let has_seen = is_open && is_of_this && call.has_seen(file);
-    has_seen.then_some(()).ok_or_else(|| not_open("list"))
+    has_seen
+        .then_some(())
+        .ok_or_else(|| not_open(NotOpen::List))
 }
 
 /// The container of a change, and the record in it that has to be there.

@@ -17,7 +17,7 @@ use bigjson_core::limits::{
     FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX,
     SOURCE_FILES_UNASKED_MAX, START_FAILURES_TOLD,
 };
-use bigjson_text::terminal;
+use bigjson_text::{Text, files as files_texts, sessions as sessions_texts, terminal};
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -36,7 +36,9 @@ pub(crate) mod work;
 
 #[cfg(test)]
 pub(crate) use program::tests::use_the_stack;
-pub(crate) use program::{END_TIME_MAX, Interrupts, complain, hide_panics, printable, runtime};
+pub(crate) use program::{
+    END_TIME_MAX, Interrupts, complain, hide_panics, printable, runtime, say_problem,
+};
 
 use access::{Hosts, Token};
 use connection::{Closer, Connections};
@@ -279,10 +281,9 @@ async fn stop_files(files: &Files, hooks: &Hooks) -> Vec<Failure> {
     let most = hooks.session_end_max.unwrap_or(SESSION_END_TIME_MAX);
     match tokio::time::timeout(most, stopped).await {
         Ok(told) => told.unwrap_or_else(|_| vec![work::internal()]),
-        Err(_) => vec![Failure::new(
+        Err(_) => vec![Failure::said(
             ErrorCode::WriteFailed,
-            "The disk does not answer, so bigjson ends without waiting for it. The last \
-             changes of the session may be missing.",
+            sessions_texts::ENDS_WITHOUT_DISK.clone(),
         )],
     }
 }
@@ -292,17 +293,17 @@ async fn stop_files(files: &Files, hooks: &Hooks) -> Vec<Failure> {
 pub enum StartError {
     #[error("{}", terminal::port_in_use(u64::from(*.0)))]
     PortInUse(u16),
-    #[error("No port from {FIRST_PORT} to {LAST_PORT} is free. Choose another with --port.")]
+    #[error(
+        "{}",
+        terminal::no_free_port(u64::from(FIRST_PORT), u64::from(LAST_PORT))
+    )]
     NoFreePort,
     /// The reason for each file is inside.
-    #[error("None of the files can be opened.")]
+    #[error("{}", terminal::NO_FILE_OPENED)]
     NoFileOpened(Vec<Failure>),
-    #[error("These are {0} files. Add --yes to open more than {SOURCE_FILES_UNASKED_MAX} at once.")]
+    #[error("{}", terminal::needs_yes(*.0 as u64, SOURCE_FILES_UNASKED_MAX as u64))]
     NeedsYes(usize),
-    #[error(
-        "These are more than {SOURCE_FILES_MAX} files. That is the most that bigjson opens at \
-         once from a manifest, a folder or a list."
-    )]
+    #[error("{}", terminal::too_many_files(SOURCE_FILES_MAX as u64))]
     TooManyFiles,
     /// A wrong `--root`, no home folder, an address that is not of this
     /// computer, a session that cannot be opened.
@@ -412,18 +413,14 @@ fn prepare(
         failures.extend(current.write());
         current.has_started();
     }
-    files.report_to_first_tab(
-        prefs_failure
-            .into_iter()
-            .chain(in_short(&failures, " at the start")),
-    );
+    files.report_to_first_tab(prefs_failure.into_iter().chain(in_short(&failures, true)));
     failures.extend(said);
     // Only for the terminal: the page says it when somebody drops or exports a
     // file.
     failures.extend(
         left_alone
             .into_iter()
-            .map(|text| Failure::new(ErrorCode::Internal, text)),
+            .map(|text| Failure::repeated(ErrorCode::Internal, text)),
     );
     Ok(Prepared {
         open_dialog,
@@ -449,7 +446,7 @@ fn open_session(
     name: &str,
     store: &Store,
 ) -> Result<(Locked, Vec<Failure>), Failure> {
-    let note = |text: String| Failure::new(ErrorCode::Internal, text);
+    let note = |text: Text| Failure::said(ErrorCode::Internal, text);
     let mut notes = Vec::new();
     let locked = loop {
         if let Some(id) = sessions.find(name)? {
@@ -461,9 +458,7 @@ fn open_session(
                 .filter(|entry| same_name(&entry.info.name, name))
                 .count();
             if count > 1 {
-                notes.push(note(format!(
-                    "{count} sessions have the name {name}. The one that was used last is open."
-                )));
+                notes.push(note(sessions_texts::same_name(count as u64, name)));
             }
             break locked;
         }
@@ -498,13 +493,12 @@ fn restore(current: &Arc<Current>, steps: &[Step], files: &Files, said: &mut Vec
     let held = state.files.iter().filter(|file| file.is_held).count();
     if held > 0 {
         let who = if current.locked().is_own() {
-            "The page asks for each of them."
+            &sessions_texts::PAGE_ASKS
         } else {
-            "Somebody else made this session. The page asks for each of them."
+            &sessions_texts::PAGE_ASKS_AS_ANOTHER_MADE_IT
         };
-        let files = if held == 1 { "file was" } else { "files were" };
-        let text = format!("{held} {files} not opened. {who}");
-        said.push(Failure::new(ErrorCode::Internal, text));
+        let text = sessions_texts::not_opened(held as u64, who);
+        said.push(Failure::said(ErrorCode::Internal, text));
     }
     said.extend(current.why_missing());
 }
@@ -522,7 +516,7 @@ pub(crate) fn list_sessions(
     let entries = sessions.list().map_err(StartError::Other)?;
     if entries.is_empty() {
         let folder = shown_path(sessions.folder());
-        return Ok(vec![format!("There are no sessions in {folder}")]);
+        return Ok(vec![sessions_texts::none_in(folder).into()]);
     }
     let now = SystemTime::now();
     Ok(entries
@@ -542,10 +536,11 @@ fn line_of(info: &SessionInfo, now: SystemTime) -> String {
         ..
     } = info;
     let word = match state {
-        SessionState::Elsewhere => "  open in another bigjson",
-        SessionState::Damaged => "  cannot be read",
-        SessionState::Free | SessionState::Open => "",
+        SessionState::Elsewhere => Some(&sessions_texts::WORD_ELSEWHERE),
+        SessionState::Damaged => Some(&sessions_texts::WORD_DAMAGED),
+        SessionState::Free | SessionState::Open => None,
     };
+    let word = word.map_or_else(String::new, |word| format!("  {word}"));
     let more = if *files > first.len() as u64 {
         ", …"
     } else {
@@ -556,10 +551,10 @@ fn line_of(info: &SessionInfo, now: SystemTime) -> String {
     } else {
         format!(" ({}{more})", first.join(", "))
     };
-    let unit = if *files == 1 { "file" } else { "files" };
+    let count = sessions_texts::file_count(*files);
     let used = ago(now, *used_at);
     let bytes = size(*bytes);
-    format!("{name}  {files} {unit}{named}  {bytes}  {used}{word}")
+    format!("{name}  {count}{named}  {bytes}  {used}{word}")
 }
 
 /// A size as the page writes it: 1 KB has 1,024 bytes.
@@ -585,14 +580,13 @@ fn ago(now: SystemTime, used_at: i64) -> String {
     let used_at = Duration::from_millis(u64::try_from(used_at).unwrap_or(0));
     let now = now.duration_since(SystemTime::UNIX_EPOCH);
     let minutes = now.unwrap_or_default().saturating_sub(used_at).as_secs() / 60;
-    let (count, unit) = match minutes {
-        0 => return "now".to_owned(),
-        1..60 => (minutes, "minute"),
-        60..1_440 => (minutes / 60, "hour"),
-        _ => (minutes / 1_440, "day"),
+    let text = match minutes {
+        0 => sessions_texts::USED_NOW.clone(),
+        1..60 => sessions_texts::minutes_ago(minutes),
+        60..1_440 => sessions_texts::hours_ago(minutes / 60),
+        _ => sessions_texts::days_ago(minutes / 1_440),
     };
-    let end = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{end} ago")
+    text.into()
 }
 
 /// What opening the files of the command line has given.
@@ -693,14 +687,9 @@ fn open_all(
         }
     }
     if left_out > 0 {
-        failures.push(Failure::new(
+        failures.push(Failure::said(
             ErrorCode::ReadFailed,
-            format!(
-                "The system lets bigjson open no more files, so {left_out} of them {} left out. \
-                 On macOS and Linux, \"ulimit -n\" with a higher number before the start allows \
-                 more.",
-                if left_out == 1 { "was" } else { "were" }
-            ),
+            files_texts::left_out(left_out as u64),
         ));
     }
     if let (Some(current), Some(last)) = (&current, &last) {
@@ -734,9 +723,9 @@ fn open_input(
     // From here on the reader tells a failure itself. It can have ended just now.
     opening.close();
     opening.try_recv().unwrap_or_else(|_| {
-        let notice = "Standard input is not open yet. It opens on the page by itself: lines as \
-                      soon as there are two, a JSON document when all of it is here.";
-        let _ = pipe.notices.send(notice.to_owned());
+        let _ = pipe
+            .notices
+            .send(terminal::INPUT_NOT_OPEN_YET.as_str().to_owned());
         Ok(())
     })
 }
@@ -770,15 +759,16 @@ impl SpareHandles {
 
 /// The page shows one message after the other, so it is told only of the first
 /// ones, and how many there are.
-pub(crate) fn in_short(failures: &[Failure], when: &str) -> Vec<Failure> {
+pub(crate) fn in_short(failures: &[Failure], is_at_start: bool) -> Vec<Failure> {
     let told = failures.iter().take(START_FAILURES_TOLD).cloned();
     let others = failures.len().saturating_sub(START_FAILURES_TOLD);
     let rest = (others > 0).then(|| {
-        let problems = if others == 1 { "problem" } else { "problems" };
-        Failure::new(
-            ErrorCode::Internal,
-            format!("{others} more {problems}{when}. The terminal names them all."),
-        )
+        let text = if is_at_start {
+            terminal::more_problems_at_start(others as u64)
+        } else {
+            terminal::more_problems(others as u64)
+        };
+        Failure::said(ErrorCode::Internal, text)
     });
     told.chain(rest).collect()
 }
@@ -793,12 +783,7 @@ pub(crate) fn remember(store: &Store, file: &Path) {
 
 /// The token and the name of this run.
 fn secrets() -> Result<(Token, String), Failure> {
-    let failure = |error: String| {
-        Failure::new(
-            ErrorCode::Internal,
-            format!("The system gives no random numbers: {error}"),
-        )
-    };
+    let failure = |error: String| Failure::said(ErrorCode::Internal, terminal::no_random(error));
     let token = Token::new().map_err(|error| failure(error.to_string()))?;
     let run = random_name().map_err(|error| failure(error.to_string()))?;
     Ok((token, run))
@@ -830,8 +815,8 @@ async fn bind(host: IpAddr, port: Option<u16>) -> Result<TcpListener, StartError
 }
 
 fn not_bound(error: io::Error) -> StartError {
-    StartError::Other(Failure::new(
+    StartError::Other(Failure::said(
         ErrorCode::Internal,
-        format!("The address cannot be used: {error}. Choose another with --host or --port."),
+        terminal::address_unusable(error),
     ))
 }

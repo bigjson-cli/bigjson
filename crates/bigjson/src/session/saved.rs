@@ -17,6 +17,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
 use bigjson_core::limits::{MESSAGE_MAX_BYTES, MIB, SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
 use bigjson_core::saved::IndexFolder;
+use bigjson_text::{Text, sessions};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -375,7 +376,7 @@ impl Current {
     pub fn why_missing(&self) -> Vec<Failure> {
         let missing = lock(&self.missing);
         let failed = missing.iter().filter_map(|(_, row)| match row.why {
-            MissingWhy::Failed(code) => Some(Failure::new(code, row.message.clone())),
+            MissingWhy::Failed(code) => Some(Failure::repeated(code, row.message.clone())),
             MissingWhy::Held(_) => None,
         });
         failed.collect()
@@ -406,9 +407,9 @@ impl Current {
         let mut found = Vec::new();
         for path in paths {
             let Some(keys) = keys.get(path.as_str()) else {
-                return Err(Failure::new(
+                return Err(Failure::said(
                     ErrorCode::NotFound,
-                    "One of these files is not a missing file of this session",
+                    sessions::NOT_MISSING.clone(),
                 ));
             };
             if seen.insert(path) {
@@ -870,7 +871,7 @@ impl Current {
         self.has_started();
         self.tell_refused(files);
         if !self.locked.has_lock() {
-            self.say(&no_locks(&self.locked.state().name));
+            self.say(no_locks(&self.locked.state().name).as_str());
         }
         // That it was used, and what has moved in its files.
         self.is_due_in(SESSION_WRITE_DELAY);
@@ -886,7 +887,7 @@ impl Current {
         for failure in failures {
             self.say(&failure.message);
         }
-        for failure in in_short(failures, "") {
+        for failure in in_short(failures, false) {
             files.report(failure);
         }
     }
@@ -1023,19 +1024,27 @@ pub(crate) fn name_beside(copy: &Path) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+impl Failure {
+    /// For a sentence that was said before and is told again: that of a missing file of a
+    /// session, or a warning about the folders. Its words are those of the catalogue
+    /// already. Never for other words.
+    pub(crate) fn repeated(code: ErrorCode, message: String) -> Self {
+        Self {
+            code,
+            message,
+            span: None,
+            link: None,
+        }
+    }
+}
+
 /// For the terminal: nothing keeps another bigjson away from the session.
-pub(crate) fn no_locks(name: &str) -> String {
-    format!(
-        "The folder of the session {name} knows no locks. Do not open it in another \
-         bigjson at the same time: both would lose changes."
-    )
+pub(crate) fn no_locks(name: &str) -> Text {
+    sessions::no_locks(name)
 }
 
 pub(crate) fn no_session() -> Failure {
-    Failure::new(
-        ErrorCode::NoSession,
-        "No session is open. Save the open files as a session first.",
-    )
+    Failure::said(ErrorCode::NoSession, sessions::NONE_OPEN.clone())
 }
 
 fn ids_of(open: &HashMap<String, Arc<File>>) -> HashMap<String, FileId> {
@@ -1169,9 +1178,7 @@ pub(super) async fn mend(context: &Context, request: SessionMend) -> Result<(), 
         MendHow::Open | MendHow::Remove => request.path.is_none(),
     };
     if !is_right {
-        return Err(bad_request(
-            "`path` is there only with `move`, which is for one file",
-        ));
+        return Err(bad_request(sessions::PATH_ONLY_WITH_MOVE.as_str()));
     }
     let _turn = context.tab.turn(Kind::Open).await;
     // One change of the open files after the other, also of the session.

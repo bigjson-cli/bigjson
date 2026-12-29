@@ -14,14 +14,23 @@ pub static A_LINK: Text = Text::fixed("a link");
 /// help: View, filter and edit very large JSON and JSONL files in the browser
 pub static ABOUT: Text = Text::fixed("View, filter and edit very large JSON and JSONL files in the browser");
 
+/// error: The address cannot be used: {error:system}. Choose another with --host or --port.
+pub fn address_unusable(error: impl Display) -> Text { Text::made(format!("The address cannot be used: {error}. Choose another with --host or --port.")) }
+
 /// help: bigjson export writes records to a file or to standard output. See bigjson export --help.
 pub static AFTER_HELP: Text = Text::fixed("bigjson export writes records to a file or to standard output. See bigjson export --help.");
 
 /// error: The cache cannot be emptied: {error:system}
 pub fn cache_not_emptied(error: impl Display) -> Text { Text::made(format!("The cache cannot be emptied: {error}")) }
 
+/// error: bigjson cannot start: {error:system}
+pub fn cannot_start(error: impl Display) -> Text { Text::made(format!("bigjson cannot start: {error}")) }
+
 /// help: Write the records of a file, or what a query makes of them, without the browser
 pub static EXPORT_ABOUT: Text = Text::fixed("Write the records of a file, or what a query makes of them, without the browser");
+
+/// error: Something went wrong inside bigjson, at {place:text}.
+pub fn fault_at(place: &Text) -> Text { Text::made(format!("Something went wrong inside bigjson, at {place}.")) }
 
 /// reason: {path} is not a folder but a link or a file, so it is left as it is
 pub fn folder_left_as_is(path: impl Display) -> Text { Text::made(format!("{path} is not a folder but a link or a file, so it is left as it is")) }
@@ -122,6 +131,12 @@ pub static HELP_VERBOSE: Text = Text::fixed("Log what the server does to the ter
 /// help: Open more than 100 files from --from-file, --from-dir and --from-pipe
 pub static HELP_YES: Text = Text::fixed("Open more than 100 files from --from-file, --from-dir and --from-pipe");
 
+/// status: Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.
+pub static INPUT_NOT_OPEN_YET: Text = Text::fixed("Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.");
+
+/// error: Something went wrong inside bigjson. Try again.
+pub static INSIDE_FAULT: Text = Text::fixed("Something went wrong inside bigjson. Try again.");
+
 /// hint: a text that begins with - is joined to its option: {option}='…'
 pub fn joined_to_option(option: impl Display) -> Text { Text::made(format!("a text that begins with - is joined to its option: {option}='…'")) }
 
@@ -137,6 +152,15 @@ pub static MISSING_NONE: Text = Text::fixed("a value is required for '--missing 
 /// error: give omit or JSON, such as null
 pub static MISSING_WANTS: Text = Text::fixed("give omit or JSON, such as null");
 
+/// status: {count:plain} more problem. The terminal names them all. | {count:plain} more problems. The terminal names them all.
+pub fn more_problems(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} more problem. The terminal names them all.")) } else { Text::made(format!("{count} more problems. The terminal names them all.")) } }
+
+/// status: {count:plain} more problem at the start. The terminal names them all. | {count:plain} more problems at the start. The terminal names them all.
+pub fn more_problems_at_start(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} more problem at the start. The terminal names them all.")) } else { Text::made(format!("{count} more problems at the start. The terminal names them all.")) } }
+
+/// error: These are {count:plain} files. Add --yes to open more than {max:plain} at once.
+pub fn needs_yes(count: u64, max: u64) -> Text { Text::made(format!("These are {count} files. Add --yes to open more than {max} at once.")) }
+
 /// part: nothing in it is used or deleted, and dropped files cannot be copied
 pub static NO_COPIES: Text = Text::fixed("nothing in it is used or deleted, and dropped files cannot be copied");
 
@@ -146,11 +170,20 @@ pub fn no_current_folder(error: impl Display) -> Text { Text::made(format!("The 
 /// part: nothing in it is used or deleted, and exports cannot be downloaded
 pub static NO_DOWNLOADS: Text = Text::fixed("nothing in it is used or deleted, and exports cannot be downloaded");
 
+/// error: None of the files can be opened.
+pub static NO_FILE_OPENED: Text = Text::fixed("None of the files can be opened.");
+
+/// error: No port from {first:plain} to {last:plain} is free. Choose another with --port.
+pub fn no_free_port(first: u64, last: u64) -> Text { Text::made(format!("No port from {first} to {last} is free. Choose another with --port.")) }
+
 /// error: Your home folder cannot be found
 pub static NO_HOME_FOLDER: Text = Text::fixed("Your home folder cannot be found");
 
 /// error: This bigjson was built without its page. Run "npm ci" and "npm run build" in web/, then build again.
 pub static NO_PAGE: Text = Text::fixed("This bigjson was built without its page. Run \"npm ci\" and \"npm run build\" in web/, then build again.");
+
+/// error: The system gives no random numbers: {error:system}
+pub fn no_random(error: impl Display) -> Text { Text::made(format!("The system gives no random numbers: {error}")) }
 
 /// error: Open the link that bigjson printed in the terminal.
 pub static NO_TOKEN: Text = Text::fixed("Open the link that bigjson printed in the terminal.");
@@ -176,11 +209,23 @@ pub static NOTHING_HERE: Text = Text::fixed("There is nothing here.");
 /// error: Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe
 pub static NOTHING_PIPED: Text = Text::fixed("Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe");
 
+/// error: Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson export - --query '…'
+pub static NOTHING_PIPED_EXPORT: Text = Text::fixed("Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson export - --query '…'");
+
+/// hint: Open this link in your browser: {url}
+pub fn open_the_link(url: impl Display) -> Text { Text::made(format!("Open this link in your browser: {url}")) }
+
+/// warning: Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted.
+pub static OPEN_TO_NETWORK: Text = Text::fixed("Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted.");
+
 /// help: Use this port
 pub static PORT: Text = Text::fixed("Use this port");
 
 /// error: Port {port:plain} is in use. Choose another with --port.
 pub fn port_in_use(port: u64) -> Text { Text::made(format!("Port {port} is in use. Choose another with --port.")) }
+
+/// hint: Press Ctrl+C to stop bigjson.
+pub static PRESS_TO_STOP: Text = Text::fixed("Press Ctrl+C to stop bigjson.");
 
 /// error: bigjson was started with --read-only, so nothing can be changed
 pub static READ_ONLY: Text = Text::fixed("bigjson was started with --read-only, so nothing can be changed");
@@ -193,3 +238,9 @@ pub fn secret_unusable(path: impl Display, reason: impl Display) -> Text { Text:
 
 /// error: bigjson has stopped.
 pub static SERVER_STOPPED: Text = Text::fixed("bigjson has stopped.");
+
+/// error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list.
+pub fn too_many_files(max: u64) -> Text { Text::made(format!("These are more than {max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.")) }
+
+/// part: an unknown place
+pub static UNKNOWN_PLACE: Text = Text::fixed("an unknown place");

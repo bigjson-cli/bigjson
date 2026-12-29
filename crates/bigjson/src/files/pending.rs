@@ -22,7 +22,7 @@ use bigjson_core::overlay::changes::{Applied, Changes, Overlay, Place, Refused, 
 use bigjson_text::{Text, editing};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{File, Files, Hub, Track, convert, lock, not_open};
+use super::{File, Files, Hub, NotOpen, Track, convert, lock, not_open};
 use crate::failure::Failure;
 use crate::protocol::{ChangesUpdated, ErrorCode, FileId, RecordId, ServerEvent};
 use crate::server::work::Work;
@@ -483,7 +483,7 @@ struct Touched {
 /// `not_open`: this state of the file is not the open one any more.
 fn is_open(hub: &Hub, file: &Arc<File>) -> Result<(), Failure> {
     let is_open = Arc::ptr_eq(&hub.file(file.id())?, file);
-    is_open.then_some(()).ok_or_else(|| not_open("file"))
+    is_open.then_some(()).ok_or_else(|| not_open(NotOpen::File))
 }
 
 pub(super) fn unsaved_in(hub: &Hub) -> Vec<String> {

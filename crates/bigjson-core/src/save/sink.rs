@@ -3,14 +3,13 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+use bigjson_text::exporting;
+
 use super::{Output, not_written};
 use crate::cancel::Cancel;
 use crate::error::Error;
 
 const BUFFER_BYTES: usize = 256 * 1024;
-
-/// What errors call a stream. It has no path.
-const STREAM_NAME: &str = "standard output";
 
 /// Collects small writes. Dropped, it writes nothing more: after an error a stream gets
 /// no further byte.
@@ -102,9 +101,9 @@ impl<'a, W: Output> Sink<'a, W> {
 pub(super) struct Stream<'a>(pub(super) &'a mut dyn Write);
 
 impl Stream<'_> {
-    /// What errors call it.
+    /// What errors call it. It has no path.
     pub(super) fn name() -> &'static Path {
-        Path::new(STREAM_NAME)
+        Path::new(exporting::STANDARD_OUTPUT.as_str())
     }
 }
 

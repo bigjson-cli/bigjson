@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
+use bigjson_text::sessions;
 
 use super::requests::{Context, prefs};
 use super::saved::Current;
@@ -149,21 +150,14 @@ impl Sessions {
     fn check_free(&self, name: &str) -> Result<(), Failure> {
         match self.saved.find(name)? {
             None => Ok(()),
-            Some(_) => Err(Failure::new(
-                ErrorCode::Exists,
-                format!("There is a session {name} already"),
-            )),
+            Some(_) => Err(Failure::said(ErrorCode::Exists, sessions::name_taken(name))),
         }
     }
 }
 
 /// No other bigjson has the session, so this is not `session_busy`.
 fn still_held() -> Failure {
-    Failure::new(
-        ErrorCode::ReadFailed,
-        "This session was open here just now, and something still reads its files: the disk \
-         may not answer. Try again in a moment.",
-    )
+    Failure::said(ErrorCode::ReadFailed, sessions::STILL_HELD.clone())
 }
 
 fn is_open(id: &SessionId, files: &Files) -> bool {

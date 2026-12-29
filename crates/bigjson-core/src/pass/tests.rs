@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use bigjson_text::Text;
 use proptest::prelude::*;
 
 use super::state::Next;
@@ -1009,7 +1010,7 @@ fn the_reason_of_a_failed_test_is_kept() {
     let errors: [(fn() -> Error, _, _); 3] = [
         (
             || Error::IndexRefused {
-                reason: "The index on level would save too little.".to_owned(),
+                reason: Text::data("The index on level would save too little."),
             },
             ErrorCode::IndexRefused,
             "The index on level would save too little.",
@@ -3041,7 +3042,7 @@ fn a_whole_chunk_that_fails_ends_the_pass() {
     let file = lines(numbered(3, |_| true));
     let test = ByChunk::new(starts_with_x(), |_, _, _| {
         Err(Error::IndexRefused {
-            reason: "It would be too large.".to_owned(),
+            reason: Text::data("It would be too large."),
         })
     });
     let failure = fails_alone(&file, test);
