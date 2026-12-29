@@ -128,6 +128,10 @@ pub struct Hooks {
     pub swap: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     /// So many of the next looks at a file that was just saved fail.
     pub saved_faults: Option<Arc<AtomicUsize>>,
+    /// Nobody looks at the old file of a save again before this gate is open: a disk that hangs.
+    pub late_gate: Option<Gate>,
+    /// So long the end of a file waits for that look. The program has its own limit.
+    pub late_wait: Option<Duration>,
 }
 
 /// How long changes on disk are collected before a file is looked at.

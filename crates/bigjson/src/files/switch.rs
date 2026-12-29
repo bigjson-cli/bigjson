@@ -160,10 +160,12 @@ impl Files {
         }
         let (left, gone) = {
             let _alone = self.alone();
+            let late = self.look_before_the_end(None);
             let mut hub = self.hub();
             if !force && let Some(reason) = self.reason_in(&hub) {
                 return Err(reason);
             }
+            Self::tell_late(&hub, &late);
             let gone = hub.begin_switch()?;
             self.shared.access.open_copies(None);
             (lock(&self.shared.session).take(), gone)

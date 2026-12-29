@@ -9,7 +9,8 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::overlay::changes::{NewChange, Step};
 
 use super::super::pending::{STEP_PAUSE, hold_steps};
-use super::super::{File, Files};
+use super::super::{File, Files, lock};
+use super::Late;
 use crate::browse::Access;
 use crate::failure::Failure;
 use crate::folders::Folders;
@@ -150,5 +151,46 @@ fn a_save_of_a_state_that_is_gone() {
         assert_eq!(ended, Some(Ok(())));
     });
     assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
+    files.stop();
+}
+
+/// The look after a while and the one before the end of a file can find the same line.
+#[test]
+fn a_late_write_is_told_once() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let files = files_in(folder.path(), Hooks::default());
+    let path = folder.path().join("a.jsonl");
+    std::fs::write(&path, "1\n").expect("it is written");
+    let file = files.open(&path, None).expect("it opens");
+    let tab = files.hub().add_tab().expect("it runs");
+    tab.is_greeted.store(true, Ordering::Release);
+    let source = Arc::clone(&lock(&file.disk).source);
+    let late = Late::of(&file, &source, None, None).expect("it can be looked at");
+    let late = files.note_late(late);
+    assert!(files.was_just_saved(file.id()));
+    let looks = [Arc::clone(&late), late];
+    {
+        let hub = files.hub();
+        looks
+            .chunks(1)
+            .for_each(|look| Files::tell_late(&hub, look));
+        hub.tell_files();
+    }
+    assert!(!files.was_just_saved(file.id()));
+    let told = async {
+        let mut told = 0;
+        loop {
+            let text = tab.next().await.expect("the tab is open");
+            told += usize::from(text.contains("save.late"));
+            if text.contains("files.updated") && told > 0 {
+                return told;
+            }
+        }
+    };
+    let told =
+        runtime.block_on(async { tokio::time::timeout(Duration::from_secs(20), told).await });
+    assert_eq!(told.expect("the tab hears of it"), 1);
     files.stop();
 }

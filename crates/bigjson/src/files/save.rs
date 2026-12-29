@@ -24,7 +24,7 @@ use std::cell::Cell;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLockReadGuard};
+use std::sync::{Arc, Mutex, RwLockReadGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
@@ -68,6 +68,10 @@ const EVENT_INTERVAL: Duration = Duration::from_millis(1_200 / PROGRESS_EVENTS_P
 /// So long after a save the old file is looked at once more: another program can still write
 /// to it, and nobody would see that.
 const LATE_LOOK_AFTER: Duration = Duration::from_secs(10);
+
+/// So long the end of a file waits for that look when the file ends earlier. A look takes no
+/// time, but for a disk that does not answer.
+const LATE_WAIT: Duration = Duration::from_millis(50);
 
 /// Views and stages can change while it is worked out where they lead. After so many rounds
 /// what is still not known stays so: nothing is worked out under the hub.
@@ -549,6 +553,7 @@ impl Files {
             handle,
         } = named;
         let late = Late::of(old, &source, written.as_ref(), self.hooks().clock.clone());
+        let late = late.map(|late| self.note_late(late));
         let mut moves = Moves::new(old, &overlay, places);
         let made = written.map(|written| self.file_of_written(old, written, handle));
         let made = made.unwrap_or_else(|| Err(internal()));
@@ -742,9 +747,11 @@ impl Files {
             let known = files.into_iter().find(|file| file.key == key)?;
             Some((current, known))
         });
+        let late = self.look_before_the_end(Some(old.id));
         let gone = {
             let mut hub = self.hub();
             drop(saving.take());
+            Self::tell_late(&hub, &late);
             let gone = hub.remove_file(old.id)?;
             if let Some(answer) = answer.take() {
                 answer(Err(&why));
@@ -768,10 +775,10 @@ impl Files {
     }
 
     /// Looks at the old file once more, a while after the save, and lets go of it.
-    fn look_for_what_is_late(&self, late: Option<Late>) {
+    fn look_for_what_is_late(&self, late: Option<Arc<Late>>) {
         let Some(late) = late else { return };
         if late.is_known {
-            return self.tell_late(late.file.id);
+            return Self::tell_late(&self.hub(), &[late]);
         }
         let files = self.downgrade();
         self.shared.runtime.spawn(async move {
@@ -779,22 +786,90 @@ impl Files {
                 Some(clock) => clock.until(late.until).await,
                 None => tokio::time::sleep(LATE_LOOK_AFTER).await,
             }
-            let look = tokio::task::spawn_blocking(move || {
-                let is_late = LastLook::at(&late.source).is_ok_and(|now| now != late.last);
-                (late.file.id, is_late)
-            });
-            if let Ok((id, true)) = look.await
+            let look = tokio::task::spawn_blocking(move || late.has_come().then_some(late));
+            if let Ok(Some(late)) = look.await
                 && let Some(files) = files.upgrade()
             {
-                files.tell_late(id);
+                Self::tell_late(&files.hub(), &[late]);
             }
         });
     }
 
-    fn tell_late(&self, file: FileId) {
-        let hub = self.hub();
-        if hub.file(file).is_ok() {
-            hub.tell_all(&Event::new(ServerEvent::SaveLate(SaveLate { file })));
+    /// Those who end a file find it until somebody has looked.
+    fn note_late(&self, late: Late) -> Arc<Late> {
+        let late = Arc::new(late);
+        let mut lates = lock(&self.shared.lates);
+        lates.retain(|late| late.strong_count() > 0);
+        lates.push(Arc::downgrade(&late));
+        late
+    }
+
+    /// The saves of a file, or of all, whose old file nobody has looked at since.
+    fn just_saved(&self, file: Option<FileId>) -> Vec<Arc<Late>> {
+        let lates = lock(&self.shared.lates);
+        let lates = lates.iter().filter_map(Weak::upgrade);
+        let is_meant = |late: &Arc<Late>| file.is_none_or(|file| file == late.file.id);
+        lates
+            .filter(|late| is_meant(late) && !late.is_told.load(Ordering::Acquire))
+            .collect()
+    }
+
+    /// Whether [`look_before_the_end`](Self::look_before_the_end) would ask the disk.
+    pub(super) fn was_just_saved(&self, file: FileId) -> bool {
+        !self.just_saved(Some(file)).is_empty()
+    }
+
+    /// Looks at the old files at once, because this file, or all of them, will be closed in this
+    /// step: the tabs forget a file then. The caller gives what this finds to
+    /// [`tell_late`](Self::tell_late), under the hub and before the file goes.
+    ///
+    /// Waits for the disk only for a moment. What it says later, and what comes later, can be
+    /// told to no tab: it goes to the log.
+    pub(super) fn look_before_the_end(&self, file: Option<FileId>) -> Vec<Arc<Late>> {
+        let lates = self.just_saved(file);
+        if lates.is_empty() {
+            return lates;
+        }
+        let (found, finds) = mpsc::channel();
+        for late in lates {
+            let (found, gate) = (found.clone(), self.hooks().late_gate.clone());
+            // Each has its own thread, for they can lie on different disks. When none can be had,
+            // it is as with a disk that does not answer.
+            let _ = std::thread::Builder::new().spawn(move || {
+                if let Some(gate) = gate {
+                    gate.wait(&Cancel::new());
+                }
+                if late.has_come() {
+                    // Nobody may wait for it any more.
+                    let _ = found.send(late);
+                }
+            });
+        }
+        drop(found);
+        let until = Instant::now() + self.hooks().late_wait.unwrap_or(LATE_WAIT);
+        let next = || {
+            let left = until.saturating_duration_since(Instant::now());
+            finds.recv_timeout(left).ok()
+        };
+        std::iter::from_fn(next).collect()
+    }
+
+    /// Tells `save.late`, once for each save.
+    pub(super) fn tell_late(hub: &super::Hub, lates: &[Arc<Late>]) {
+        for late in lates {
+            let file = late.file.id;
+            if late.is_told.swap(true, Ordering::AcqRel) {
+                continue;
+            }
+            if hub.file(file).is_ok() {
+                hub.tell_all(&Event::new(ServerEvent::SaveLate(SaveLate { file })));
+            } else {
+                let path = &late.file.path;
+                tracing::warn!(
+                    "Another program wrote to the old {path:?} after it was saved. That is not in \
+                     the new file, and the tabs do not have it open any more"
+                );
+            }
         }
     }
 
@@ -840,18 +915,25 @@ fn lists_of(session: Option<&Arc<Current>>, file: &File) -> Vec<crate::protocol:
 }
 
 /// The old file after a save. Whoever reads it goes on; this keeps it only for the last look.
-struct Late {
+pub(super) struct Late {
     file: Arc<File>,
     source: Arc<SourceFile>,
     /// How it was when the new file got its name.
     last: LastLook,
     /// Somebody has written to it already.
     is_known: bool,
+    /// The tabs have heard of it, or nobody can tell them.
+    is_told: AtomicBool,
     clock: Option<Clock>,
     until: Duration,
 }
 
 impl Late {
+    /// Whether somebody has written to it. Looks at the disk.
+    fn has_come(&self) -> bool {
+        self.is_known || LastLook::at(&self.source).is_ok_and(|now| now != self.last)
+    }
+
     /// `None` when the old file cannot be looked at.
     fn of(
         file: &Arc<File>,
@@ -869,6 +951,7 @@ impl Late {
             source: Arc::clone(source),
             last,
             is_known: written.is_some_and(|written| written.is_late),
+            is_told: AtomicBool::new(false),
             until: now + LATE_LOOK_AFTER,
             clock,
         })

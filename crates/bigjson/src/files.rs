@@ -98,6 +98,8 @@ struct Shared {
     /// The threads of the core start tasks here.
     runtime: Handle,
     watcher: Watcher,
+    /// Those files that were saved a moment ago.
+    lates: Mutex<Vec<Weak<save::Late>>>,
     own_copy: OwnCopy,
     /// A task is about to tell the list of files.
     is_list_due: AtomicBool,
@@ -314,6 +316,7 @@ impl Files {
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
             hooks,
             runtime,
+            lates: Mutex::default(),
             own_copy: OwnCopy::default(),
             is_list_due: AtomicBool::new(false),
             session: Mutex::default(),
@@ -653,8 +656,8 @@ impl Files {
         })
     }
 
-    /// The same on a thread that must not wait. `None`: a step of the file is being made, and
-    /// nothing has changed.
+    /// The same on a thread that must not wait. `None`: a step of the file is being made, or it
+    /// was saved a moment ago and the disk is asked first. Nothing has changed then.
     ///
     /// # Errors
     ///
@@ -666,6 +669,9 @@ impl Files {
         answer: impl FnOnce(),
     ) -> Result<Option<hub::Gone>, Failure> {
         let _step = self.in_one_step();
+        if self.was_just_saved(id) {
+            return Ok(None);
+        }
         let mut act = |file: &File, no_step: &NoStep<'_>| self.take_out_now(file, no_step, answer);
         loop {
             match self.if_at_rest(&*self.get(id)?, dropped, act)? {
@@ -741,9 +747,11 @@ impl Files {
         answer: impl FnOnce(),
     ) -> Result<hub::Gone, Failure> {
         let id = file.id();
+        let late = self.look_before_the_end(Some(id));
         // Before the answer: whoever hears it can rely on it.
         self.forget(file);
         let mut hub = self.hub();
+        Self::tell_late(&hub, &late);
         let gone = hub.remove_file(id)?;
         self.forget_copies_of_others(&hub);
         answer();

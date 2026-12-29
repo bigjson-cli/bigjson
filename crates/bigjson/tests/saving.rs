@@ -2540,6 +2540,117 @@ fn what_comes_too_late_is_told() {
     }
 }
 
+/// What ends a file soon after its save.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    Close,
+    Switch,
+}
+
+impl End {
+    /// Asks for it in a tab. The number of the request.
+    fn begin(self, page: &mut Page) -> u64 {
+        match self {
+            Self::Close => page.tab.send("file.close", page.of_file()),
+            Self::Switch => page
+                .tab
+                .send("session.create", json!({ "name": "s", "files": "none" })),
+        }
+    }
+}
+
+fn is_late(message: &Value) -> bool {
+    message["ev"] == "save.late"
+}
+
+/// Saves a file and gives it as another program has it open that has opened it before.
+fn saved_under_another_program(server: &Server, page: &mut Page, name: &str) -> fs::File {
+    let old = fs::OpenOptions::new().append(true).open(server.path(name));
+    page.add(set("0", json!([]), "2"));
+    page.save();
+    old.expect("it opens")
+}
+
+/// The tabs forget a file when it is closed, so they hear before that what came too late.
+#[test]
+fn what_comes_too_late_is_told_before_the_file_goes() {
+    for end in [End::Close, End::Switch] {
+        for is_written in [true, false] {
+            let what = format!("{end:?}, {is_written}");
+            let clock = Clock::new();
+            let place = Place::new();
+            let server = place.start_with(
+                &[],
+                quiet(Hooks {
+                    clock: Some(clock.clone()),
+                    late_wait: Some(support::PATIENCE),
+                    ..Hooks::default()
+                }),
+            );
+            let mut page = Page::new(&server, "a.jsonl", "1\n");
+            let mut other = page.beside(&server);
+            let mut old = saved_under_another_program(&server, &mut page, "a.jsonl");
+            wait_until("the look later", || clock.is_awaited());
+            if is_written {
+                io::Write::write_all(&mut old, b"late\n").expect("it is written");
+            }
+            page.forget();
+            other.forget();
+            let id = end.begin(&mut page);
+            assert_eq!(page.tab.answer(id).get("ev"), None, "{what}");
+            // Once, or not at all.
+            clock.advance(Duration::from_secs(60));
+            wait_until("the look", || !clock.is_awaited());
+            for page in [&mut page, &mut other] {
+                let is_list = |message: &Value| {
+                    message["ev"] == "files.updated" && message["files"] == json!([])
+                };
+                if !page.tab.waiting.iter().any(is_list) {
+                    let list = page.tab.next_that("the list", is_list);
+                    page.tab.waiting.push_back(list);
+                }
+                page.tab.listen(Duration::from_millis(100));
+                let told = |which: &dyn Fn(&Value) -> bool| {
+                    let all = page.tab.waiting.iter().enumerate();
+                    let told = all.filter(|(_, message)| which(message));
+                    told.map(|(at, _)| at).collect::<Vec<_>>()
+                };
+                let late = told(&is_late);
+                assert_eq!(late.len(), usize::from(is_written), "{what}");
+                if is_written {
+                    assert_eq!(page.tab.waiting[late[0]]["file"], page.file["id"]);
+                    assert!(late[0] < told(&is_list)[0], "{what}: the list comes first");
+                }
+            }
+        }
+    }
+}
+
+/// The disk does not answer: the file goes all the same.
+#[test]
+fn a_look_that_hangs_holds_up_no_end() {
+    for end in [End::Close, End::Switch] {
+        let gate = Gate::new();
+        let _open = OpenAtEnd(gate.clone());
+        let server = Place::new().start_with(
+            &[],
+            quiet(Hooks {
+                late_gate: Some(gate.clone()),
+                ..Hooks::default()
+            }),
+        );
+        let mut page = Page::new(&server, "a.jsonl", "1\n");
+        let mut old = saved_under_another_program(&server, &mut page, "a.jsonl");
+        io::Write::write_all(&mut old, b"late\n").expect("it is written");
+        let id = end.begin(&mut page);
+        assert_eq!(page.tab.answer(id).get("ev"), None, "{end:?}");
+        wait_until("the look", || gate.waiting() == 1);
+        gate.open();
+        page.tab.listen(Duration::from_millis(100));
+        assert!(!page.tab.waiting.iter().any(is_late), "{end:?}");
+    }
+}
+
 // ------------------------------------------------------------- beside the rest
 
 #[test]
@@ -2629,11 +2740,18 @@ fn a_session_is_made_behind_the_rename() {
 #[test]
 fn a_lost_file_stays_in_its_session() {
     let faults = Arc::new(AtomicUsize::new(0));
+    let place = Place::new();
+    let target = place.path("a.jsonl");
     let hooks = quiet(Hooks {
         saved_faults: Some(Arc::clone(&faults)),
+        save_watch: watch(move |step| {
+            if step == SaveStep::Rename {
+                append(&target, "4\n");
+            }
+            Ok(())
+        }),
         ..Hooks::default()
     });
-    let place = Place::new();
     let path = place.write("a.jsonl", "1\n2\n");
     let server = place.start_with(&["--session", "s"], hooks);
     let mut page = Page::open(&server, &path);
@@ -2641,7 +2759,12 @@ fn a_lost_file_stays_in_its_session() {
     page.forget();
     faults.store(2, Ordering::SeqCst);
     assert_eq!(code(&page.not_saved()), "internal");
+    // What came too late is told as long as the tabs know the file.
     let session = page.tab.event("session.updated")["session"].take();
+    let names = page.tab.names();
+    let at = |name: &str| names.iter().position(|it| it.contains(name));
+    assert!(at("save.late").is_some(), "{names:?}");
+    assert!(at("save.late") < at("files.updated"), "{names:?}");
     assert_eq!(session["missing"][0]["path"], path);
     page.tab
         .ask("session.mend", json!({ "files": [path], "how": "open" }));
