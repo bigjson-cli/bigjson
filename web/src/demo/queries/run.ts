@@ -1,9 +1,11 @@
 // The query language of the demo server, part 4: tree -> outputs of a record (Queries
 // reference, sections 5 to 10), and a whole export (sections 12 to 14).
 
+import * as exportDialog from '../../texts/export_dialog.ts';
+import * as exporting from '../../texts/exporting.ts';
 import * as queries from '../../texts/queries.ts';
 import type { Fields } from '../../transport.ts';
-import { FORMATS } from '../evaluate.ts';
+import { FORMATS, Kept } from '../evaluate.ts';
 import { Refusal } from '../handler.ts';
 import { QUERY_BYTES, QUERY_OUTPUT_BYTES, TESTED_BYTES } from '../limits.ts';
 import { utf8Length } from '../text.ts';
@@ -23,7 +25,9 @@ import {
 } from './number.ts';
 import {
   type Arrow,
+  type AskName,
   type Comparison,
+  type Condition,
   type EachName,
   type FunctionName,
   isAll,
@@ -54,6 +58,7 @@ import {
   itemsOf,
   type Json,
   JsonWriter,
+  jsonFor,
   jsonText,
   keep,
   List,
@@ -91,9 +96,23 @@ interface Context {
   bytes: bigint;
   /** The values of the names that hold, from the outside. */
   names: Got[];
+  /** The record itself, as conditions get it. */
+  whole: Shared;
+  /** For the place of a name: its value, as the conditions got it that asked last. */
+  shared: Map<number, Shared>;
   budget: Budget;
 }
+/** A value of which many conditions need the JSON. */
+interface Shared {
+  value: Value;
+  json: string | Kept | undefined;
+}
 type Run = (context: Context) => Got;
+
+const contextOf = (record: QueryRecord, bytes: number, value: Value, budget: Budget): Context => ({
+  ...{ record, bytes: BigInt(bytes), names: [], budget },
+  ...{ whole: { value, json: new Kept(record.text) }, shared: new Map() },
+});
 
 const heldText = (text: string): Text => new Text(text, 'record');
 
@@ -176,7 +195,12 @@ function buildNode(node: Node, isRecord: boolean): Run {
     }
     case 'comparison': {
       const [left, right] = [inner(node.left), inner(node.right)];
-      const test = COMPARISONS[node.operator];
+      const { operator } = node;
+      const isEquality = operator === '==' || operator === '!=';
+      // Only the word `undefined` asks whether a value is there.
+      const isAsked = [node.left, node.right].some(({ type }) => type === 'undefined');
+      const test =
+        isEquality && !isAsked ? ofThose(COMPARISONS[operator], operator === '!=') : COMPARISONS[operator];
       return (context) => {
         const one = look(left(context));
         return test(one, look(right(context)), context.budget);
@@ -319,6 +343,12 @@ const ordered =
     return order !== undefined && fits(order);
   };
 
+/** What is not there equals nothing, not even another value that is not there. */
+const ofThose =
+  (compare: Compare, otherwise: boolean): Compare =>
+  (left, right, budget) =>
+    left === undefined || right === undefined ? otherwise : compare(left, right, budget);
+
 const COMPARISONS: Record<Comparison, Compare> = {
   '==': isEqual,
   '!=': (left, right, budget) => !isEqual(left, right, budget),
@@ -423,6 +453,16 @@ function buildLink(link: Link, isRecord: boolean): RunLink {
         return method(itemsOf(list, context.budget), ask, context.budget);
       };
     }
+    case 'ask': {
+      const ask = buildCondition(link.condition, 'item');
+      const method = ASK[link.name];
+      return (got, context) => {
+        const list = look(got);
+        if (!isList(list)) return undefined;
+        let at = 0;
+        return method(itemsOf(list, context.budget), (item) => ask(item, context, at++), context.budget);
+      };
+    }
     case 'reduce': {
       const call = buildFunction(link.function, isRecord);
       const initial = link.initial && build(link.initial, isRecord);
@@ -457,6 +497,47 @@ function buildFunction(
   };
 }
 
+// -------------------------------------------------------------- conditions
+
+/** `at`: the place of the value in its list. A step has none. */
+type Ask = (value: Value, context: Context, at?: number) => boolean;
+
+/** @param search  a text alone looks at the text of the record, or at the value as an item */
+function buildCondition({ test, names }: Condition, search: 'record' | 'item'): Ask {
+  return (value, context, index) => {
+    const { record, bytes, whole, budget } = context;
+    try {
+      return test({
+        value: value === whole.value ? whole.json : jsonFor(value, budget),
+        search,
+        record: {
+          ...{ line: record.number, bytes: Number(bytes), raw: record.text, key: record.key },
+          value: whole.json as Kept,
+        },
+        ...(index !== undefined && { index }),
+        name: (name) => jsonOfName(names.get(name) as number, context),
+        budget,
+      });
+    } catch (error) {
+      // See `search`.
+      throw error instanceof SyntaxError ? new Stop() : error;
+    }
+  };
+}
+
+/** The value of a name. All conditions that find the same one there share its JSON. */
+function jsonOfName(place: number, { names, whole, shared, budget }: Context): string | Kept | undefined {
+  const value = held(names[place]);
+  if (value === whole.value) return whole.json;
+  let last = shared.get(place);
+  if (!last || last.value !== value) {
+    const json = jsonFor(value, budget);
+    last = { value, json: json === undefined ? undefined : new Kept(json) };
+    shared.set(place, last);
+  }
+  return last.json;
+}
+
 /** `v[x]` */
 function valueAt(got: Got, position: Value, budget: Budget): Got {
   const name = textIn(position, budget);
@@ -480,12 +561,6 @@ const EACH: Record<
     for (const item of items) made.push(keep(call(item, made.length), budget));
     return new List(made);
   },
-  filter: (items, call, budget) => {
-    const made: Value[] = [];
-    let at = 0;
-    for (const item of items) if (look(call(item, at++)) === true) made.push(copy(item, budget));
-    return new List(made);
-  },
   flatMap: (items, call, budget) => {
     const made: Value[] = [];
     let at = 0;
@@ -496,19 +571,27 @@ const EACH: Record<
     }
     return new List(made);
   },
-  some: (items, call) => {
-    let at = 0;
-    for (const item of items) if (look(call(item, at++)) === true) return true;
+};
+
+const ASK: Record<
+  AskName,
+  (items: Iterable<Value>, isKept: (item: Value) => boolean, budget: Budget) => Got
+> = {
+  filter: (items, isKept, budget) => {
+    const made: Value[] = [];
+    for (const item of items) if (isKept(item)) made.push(copy(item, budget));
+    return new List(made);
+  },
+  some: (items, isKept) => {
+    for (const item of items) if (isKept(item)) return true;
     return false;
   },
-  every: (items, call) => {
-    let at = 0;
-    for (const item of items) if (look(call(item, at++)) !== true) return false;
+  every: (items, isKept) => {
+    for (const item of items) if (!isKept(item)) return false;
     return true;
   },
-  find: (items, call, budget) => {
-    let at = 0;
-    for (const item of items) if (look(call(item, at++)) === true) return copy(item, budget);
+  find: (items, isKept, budget) => {
+    for (const item of items) if (isKept(item)) return copy(item, budget);
     return undefined;
   },
 };
@@ -774,21 +857,25 @@ const FUNCTIONS: Record<FunctionName, Call> = {
 function buildSteps(steps: readonly Step[]): (record: Value, context: Context) => Value[] {
   // Behind a step that is no filter the name is another value.
   const made = steps.findIndex(({ name }) => name !== 'filter');
-  const calls = steps.map((step, at) => ({
-    name: step.name,
-    call: buildFunction(step.function, made < 0 || at <= made),
-  }));
+  const calls = steps.map((step, at) => {
+    const isRecord = made < 0 || at <= made;
+    return step.name === 'filter'
+      ? { name: step.name, ask: buildCondition(step.condition, isRecord ? 'record' : 'item') }
+      : { name: step.name, call: buildFunction(step.function, isRecord) };
+  });
   return (record, context) => {
     const { budget } = context;
     let values = [record];
-    for (const { name, call } of calls) {
+    for (const step of calls) {
       const next: Value[] = [];
       for (const value of values) {
         budget.spend(1);
-        const got = call([refTo(value)], context);
-        if (name === 'filter') {
-          if (look(got) === true) next.push(value);
-        } else if (name === 'flatMap' && isList(look(got))) {
+        if (step.name === 'filter') {
+          if (step.ask(value, context)) next.push(value);
+          continue;
+        }
+        const got = step.call([refTo(value)], context);
+        if (step.name === 'flatMap' && isList(look(got))) {
           addItems(next, got, budget);
         } else {
           next.push(keep(got, budget));
@@ -880,9 +967,9 @@ function openWithoutQuery(format: ExportSettings['format']): OpenExport {
 
 /** The value that stands for one that is not there. */
 function missingOf(text: string): { value: Value; json: string } {
-  if (utf8Length(text) > QUERY_BYTES) throw new Refusal('bad_request', 'This value is too long');
+  if (utf8Length(text) > QUERY_BYTES) throw new Refusal('bad_request', exporting.valueTooLong);
   const read = readJson(text);
-  if (!read) throw new Refusal('bad_request', 'The value must be JSON: text needs double quotes');
+  if (!read) throw new Refusal('bad_request', exportDialog.notJson);
   const json = new JsonWriter(null, QUERY_OUTPUT_BYTES).write(read.value).text;
   return { value: read.value, json };
 }
@@ -904,7 +991,7 @@ function runOn(
   try {
     const budget = new Budget();
     budget.read(bytes);
-    const outputs = run(read.value, { record, bytes: BigInt(bytes), names: [], budget });
+    const outputs = run(read.value, contextOf(record, bytes, read.value, budget));
     const writer = new JsonWriter(missing, QUERY_OUTPUT_BYTES);
     const texts: string[] = [];
     let left = QUERY_OUTPUT_BYTES;
@@ -937,7 +1024,7 @@ export function stepsOf(query: string, text: string): number {
   budget.read(bytes);
   const { value } = readJson(text) ?? {};
   const record = { text, number: 1 };
-  buildSteps(parse(query))(value, { record, bytes: BigInt(bytes), names: [], budget });
+  buildSteps(parse(query))(value, contextOf(record, bytes, value, budget));
   return budget.used;
 }
 

@@ -399,8 +399,10 @@ fn a_list_in_a_changed_document_is_found_by_name() {
     let all = tab.send("view.window", window(&view, json!({ "fraction": 0 }), 1, 9));
     let third = tab.whole_window(all).0[2]["id"].clone();
     assert_ne!(third, new);
-    let hello = tab.ask("hello", json!({}));
-    assert_eq!(view_of(&hello)["places"][0]["container"], json!([third]));
+    // The answer of a reload comes just before the session knows where its lists are.
+    hello_that(&mut tab, "the list at its new place", |hello| {
+        view_of(hello)["places"][0]["container"] == json!([third])
+    });
     // One that is gone leaves nothing.
     drop(tab);
     let place = server.stop();
@@ -513,6 +515,9 @@ fn copy_all(from: &Path, to: &Path) {
         let to = to.join(entry.file_name());
         if entry.path().is_dir() {
             copy_all(&entry.path(), &to);
+        } else if entry.file_name() == "lock" {
+            // It is empty, and locked: Windows lets nobody read it then.
+            fs::write(to, "").expect("it is written");
         } else {
             fs::copy(entry.path(), to).expect("it is copied");
         }
@@ -552,13 +557,15 @@ fn the_state_of_a_file_follows_that_of_the_session() {
     let share = || state_in(&folder)["view"]["places"][0]["container"].clone();
     wait_until("the place", || share() == orders_in(&with_orders(false)));
     let identity = index_folders(&folder)[0].join("identity");
-    assert!(identity.exists());
+    // It comes behind the state.
+    wait_until("the first state of the file", || identity.exists());
     fs::write(&path, with_orders(true)).expect("it is written");
     tab.ask("file.reload", json!({ "file": hello["files"][0]["id"] }));
-    // In memory it is moved, and on the disk neither of the two is new.
-    let hello = tab.ask("hello", json!({}));
+    // In memory it is moved, just after the answer, and on the disk neither of the two is new.
     let now = orders_in(&with_orders(true));
-    assert_eq!(view_of(&hello)["places"][0]["container"], now);
+    hello_that(&mut tab, "the list at its new place", |hello| {
+        view_of(hello)["places"][0]["container"] == now
+    });
     assert_eq!(share(), orders_in(&with_orders(false)));
     assert!(!identity.exists(), "a crash now would keep the old place");
     turn(&clock, SESSION_WRITE_DELAY);
@@ -1869,7 +1876,7 @@ fn a_place_keeps_its_last_query() {
         [with, place_in(&path, &json!(["b"]), 0.5)]
     };
     save(&mut tab, &path, &places("$.map(r => r)"));
-    save(&mut tab, &path, &places("$.filter(r => r > 0)"));
+    save(&mut tab, &path, &places("$.filter(. > 0)"));
     drop(tab);
     let server = server.stop().start(&["--session", "s"]);
     let hello = server.greeted_tab().1;
@@ -1880,6 +1887,6 @@ fn a_place_keeps_its_last_query() {
             .find(|place| place["container"] == json!([name]));
         of_list.expect("the place").get("query")
     };
-    assert_eq!(query("a"), Some(&json!("$.filter(r => r > 0)")));
+    assert_eq!(query("a"), Some(&json!("$.filter(. > 0)")));
     assert_eq!(query("b"), None);
 }

@@ -17,6 +17,8 @@ copies.stdin_not_stored
 copies.stdin_read_no_further
 copies.stdin_unreadable
 demo.no_copies
+demo.no_handler
+demo.reads_only_as
 dropping.connection_lost
 dropping.copy_note
 dropping.copy_stopped
@@ -47,7 +49,6 @@ filter_bar.how_many_elements
 filter_bar.not_applied_lost
 filter_bar.not_removed_lost
 filter_bar.one_element_both
-filter_bar.query_placeholder
 filters.every_element
 filters.false_for_broken
 filters.flag_not_supported
@@ -94,6 +95,7 @@ queries.unknown_name
 queries.unknown_name_hyphen
 queries.unknown_type
 records.about
+records.click_value
 records.no_file_open
 records.not_open
 records.not_read_yet
@@ -111,15 +113,11 @@ records.searching_checked
 records.unnumbered
 session_dialogs.copies_maybe_of_pipe
 session_dialogs.copies_of_pipe
-session_dialogs.export_stops
 session_dialogs.indexes_again
-session_dialogs.input_deleted
-session_dialogs.input_open
 session_dialogs.leave_first
 session_dialogs.left
 session_dialogs.now
 session_dialogs.pipe_question
-session_dialogs.reading_ends
 session_dialogs.remembers
 sessions.and_unsaved
 sessions.data_still_coming
@@ -182,7 +180,6 @@ terminal.cache_not_emptied
 terminal.fault_at
 terminal.help_clear_cache
 terminal.help_from_file
-terminal.help_query
 terminal.joined_to_option
 terminal.left_alone
 terminal.missing_none

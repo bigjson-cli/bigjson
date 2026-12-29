@@ -40,11 +40,16 @@ impl Number {
             Some(digits) => (true, digits),
             None => (false, text),
         };
-        let (mantissa, exponent) = match digits.split_once(['e', 'E']) {
-            Some((mantissa, exponent)) => (mantissa, exponent_of(exponent)),
+        // By bytes, because this is most of the work on a small number.
+        let place = |text: &str, is_it: fn(u8) -> bool| text.bytes().position(is_it);
+        let (mantissa, exponent) = match place(digits, |byte| matches!(byte, b'e' | b'E')) {
+            Some(at) => (&digits[..at], exponent_of(&digits[at + 1..])),
             None => (digits, 0),
         };
-        let (before, after) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let (before, after) = match place(mantissa, |byte| byte == b'.') {
+            Some(at) => (&mantissa[..at], &mantissa[at + 1..]),
+            None => (mantissa, ""),
+        };
         // A text that is no number gives any number, and no panic.
         let digit = |byte: u8| i128::from(byte.wrapping_sub(b'0'));
         let all = || before.bytes().chain(after.bytes());

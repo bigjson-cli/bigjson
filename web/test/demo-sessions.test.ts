@@ -3,6 +3,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile, type SampleList } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { ContainerIndexes, OpenSession, SessionId, SessionView } from '../src/protocol/index.ts';
+import * as fileTexts from '../src/texts/files.ts';
+import * as filters from '../src/texts/filters.ts';
+import * as indexes from '../src/texts/indexes.ts';
+import * as sessionTexts from '../src/texts/sessions.ts';
+import * as terminal from '../src/texts/terminal.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 
@@ -120,7 +125,7 @@ it('what cannot be opened says why', async () => {
   });
   const before = await paths(tab);
   await expect(open(tab, 'old audit')).rejects.toEqual(
-    refusal('session_busy', 'The session `old audit` is open in another bigjson.'),
+    refusal('session_busy', sessionTexts.openElsewhere('old audit')),
   );
   const { sessions } = await tab.ask('session.list', {});
   const damaged = sessions.find(({ state }) => state === 'damaged');
@@ -128,7 +133,9 @@ it('what cannot be opened says why', async () => {
   await expect(tab.ask('session.open', { session: damaged?.id ?? '' })).rejects.toEqual(
     refusal('session_damaged'),
   );
-  await expect(tab.ask('session.open', { session: '../..' })).rejects.toEqual(refusal('not_found'));
+  await expect(tab.ask('session.open', { session: '../..' })).rejects.toEqual(
+    refusal('not_found', sessionTexts.noSuchSession),
+  );
   expect(await paths(tab)).toEqual(before);
   expect(other.events).toEqual([]);
 });
@@ -227,7 +234,7 @@ it('a session from open files closes nothing', async () => {
 it('names are checked', async () => {
   const { tab } = start();
   const session = await idOf(tab, 'api errors');
-  const wrong = 'A name has 1 to 64 characters, without / and \\';
+  const wrong = sessionTexts.nameLength(64);
   const attempts = [
     (name: string) => tab.ask('session.create', { name, files: 'current' }),
     (name: string) => tab.ask('session.rename', { session, name }),
@@ -238,7 +245,7 @@ it('names are checked', async () => {
       await expect(attempt(name)).rejects.toEqual(refusal('bad_name', wrong));
     }
     await expect(attempt('March IMPORT')).rejects.toEqual(
-      refusal('exists', 'There is a session `march import` already'),
+      refusal('exists', sessionTexts.nameTaken('March IMPORT')),
     );
   }
   // Its own name in other letters is free.
@@ -262,7 +269,9 @@ it('a session is renamed, duplicated and deleted', async () => {
   await settle();
   expect(other.events).toHaveLength(1); // nothing about sessions that are not open
   expect(id).not.toBe(session);
-  await expect(tab.ask('session.delete', { session })).rejects.toEqual(refusal('busy'));
+  await expect(tab.ask('session.delete', { session })).rejects.toEqual(
+    refusal('busy', sessionTexts.isOpen('errors')),
+  );
   await expect(tab.ask('session.delete', { session: await idOf(tab, 'old audit') })).rejects.toEqual(
     refusal('session_busy'),
   );
@@ -277,7 +286,9 @@ it('what a tab shows is kept', async () => {
   const { tab } = start();
   const place = { file: EVENTS, container: [], filter: 'level == "error"', fraction: 0.5 };
   const view: SessionView = { active: EVENTS, places: [place, { file: ORDERS, container: [], fraction: 0 }] };
-  await expect(tab.ask('session.save', { view })).rejects.toEqual(refusal('no_session'));
+  await expect(tab.ask('session.save', { view })).rejects.toEqual(
+    refusal('no_session', sessionTexts.noneOpen),
+  );
   await open(tab, 'api errors');
   await tab.ask('session.save', { view });
   await open(tab, 'march import');
@@ -298,11 +309,11 @@ it('files that are not there can be mended', async () => {
     ],
   });
   expect((await open(tab, 'mixed'))?.missing).toEqual([
-    { path: gone, name: 'users.jsonl', why: 'not_found', message: `No file at \`${gone}\`` },
+    { path: gone, name: 'users.jsonl', why: 'not_found', message: fileTexts.notFound(gone) },
     { path: '/nowhere.json', name: 'nowhere.json', why: 'not_found', message: expect.any(String) },
     {
       ...{ path: ORDERS, name: 'orders.json', why: 'held' },
-      message: 'Not opened: somebody else made this session',
+      message: fileTexts.madeByAnother,
     },
   ]);
   // What is on the screen does not make the place of a file go that is not there.
@@ -323,7 +334,7 @@ it('files that are not there can be mended', async () => {
   await tab.ask('session.mend', { files: ['/nowhere.json'], how: 'remove' });
   expect(await missing()).toEqual([]);
   await expect(tab.ask('session.mend', { files: ['/nowhere.json'], how: 'open' })).rejects.toEqual(
-    refusal('not_found'),
+    refusal('not_found', sessionTexts.notMissing),
   );
 });
 
@@ -423,23 +434,27 @@ it('what cannot be indexed says why', async () => {
     fields: [],
     records: { state: 'ready', share: 1, bytes: 0, builtAt: null },
   });
-  await expect(create(1, ['level'])).rejects.toEqual(refusal('no_session'));
-  await expect(tab.ask('index.rebuild', { file: 1 })).rejects.toEqual(refusal('no_session'));
+  await expect(create(1, ['level'])).rejects.toEqual(refusal('no_session', sessionTexts.noneOpen));
+  await expect(tab.ask('index.rebuild', { file: 1 })).rejects.toEqual(
+    refusal('no_session', sessionTexts.noneOpen),
+  );
 
   await open(tab, 'api errors');
   const [file, small] = [await fileId(tab), await fileId(tab, USERS)];
   expect(await list(file)).not.toHaveProperty('refused');
   expect((await list(file)).records.bytes).toBeGreaterThan(0);
   expect(await list(small)).toMatchObject({ refused: 'small' });
-  await expect(create(small, ['id'])).rejects.toEqual(refusal('index_refused'));
+  await expect(create(small, ['id'])).rejects.toEqual(refusal('index_refused', indexes.fileIsSmall));
   expect(await list(file, ['0'])).toMatchObject({ refused: 'inside' });
-  await expect(create(file, ['id'], ['0'])).rejects.toEqual(refusal('index_refused'));
+  await expect(create(file, ['id'], ['0'])).rejects.toEqual(refusal('index_refused', indexes.listInRecord));
   for (const text of ['level ==', '[0]', '.', '"a"', '']) {
-    await expect(create(file, [text]), text).rejects.toEqual(refusal('index_refused'));
+    await expect(create(file, [text]), text).rejects.toEqual(
+      refusal('index_refused', filters.expectedFieldPath),
+    );
   }
   const many = Array.from({ length: 16 }, (_, n) => `f${n}`);
   await create(file, many);
-  await expect(create(file, ['one_more'])).rejects.toEqual(refusal('index_refused'));
+  await expect(create(file, ['one_more'])).rejects.toEqual(refusal('index_refused', indexes.tooMany(16)));
   await create(file, ['f0']); // it is there already
   expect((await list(file)).fields.map(({ path }) => path)).toEqual(many);
 });
@@ -644,12 +659,10 @@ it('a damaged session tells nothing, and can only be deleted', async () => {
   const [session] = (await tab.ask('session.list', {})).sessions;
   expect(session).toMatchObject({ state: 'damaged', files: 0, first: [] });
   const id = session?.id ?? '';
-  await expect(tab.ask('session.rename', { session: id, name: 'a' })).rejects.toEqual(
-    refusal('session_damaged'),
-  );
-  await expect(tab.ask('session.duplicate', { session: id, name: 'a' })).rejects.toEqual(
-    refusal('session_damaged'),
-  );
+  // Its name cannot be read either.
+  const damaged = refusal('session_damaged', sessionTexts.cannotBeRead(id, sessionTexts.noFormat));
+  await expect(tab.ask('session.rename', { session: id, name: 'a' })).rejects.toEqual(damaged);
+  await expect(tab.ask('session.duplicate', { session: id, name: 'a' })).rejects.toEqual(damaged);
   await tab.ask('session.delete', { session: id });
   expect((await tab.ask('session.list', {})).sessions).toEqual([]);
 });
@@ -662,13 +675,12 @@ it('a move is for one file and needs its place', async () => {
       { name: 'moved', files: [EVENTS, one, two], view: { active: one, places: [place] }, state: 'open' },
     ],
   });
+  const onlyMove = refusal('bad_request', terminal.messageUnreadable(sessionTexts.pathOnlyWithMove));
   const missing = async () => (await tab.ask('hello', {})).session?.missing.map(({ path }) => path);
   await expect(tab.ask('session.mend', { files: [one, two], how: 'move', path: USERS })).rejects.toEqual(
-    refusal('bad_request'),
+    onlyMove,
   );
-  await expect(tab.ask('session.mend', { files: [one], how: 'move' })).rejects.toEqual(
-    refusal('bad_request'),
-  );
+  await expect(tab.ask('session.mend', { files: [one], how: 'move' })).rejects.toEqual(onlyMove);
   // `path` is only for `move`.
   await tab.ask('session.mend', { files: [one], how: 'open', path: USERS });
   expect([await paths(tab), await missing()]).toEqual([[EVENTS], [one, two]]);

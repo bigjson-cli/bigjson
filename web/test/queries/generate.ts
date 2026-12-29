@@ -6,17 +6,36 @@
 // This needs Node 22.18 or 23.6, or a later one: they run TypeScript without a flag. An older one
 // needs `--experimental-strip-types`. The tests need no such Node.
 //
+// A condition is nothing that Node knows. So each is made as a tree and written twice, once for the
+// language and once for Node (`conditions.ts`), and a query has two texts.
+//
 // Three parts: the records, a check that says where a query leaves the common ground, and the
-// queries. The check reads each query and works it out on each record as JavaScript does, but
+// queries. The check reads the text for Node. It reads each query and works it out on each record as JavaScript does, but
 // refuses whatever the language does otherwise. The types that the random queries are made with
 // cannot tell everything: a sum can be too large, a list empty, a divisor zero.
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseAst } from 'vite';
-import { runInEngine } from './engine.ts';
+import {
+  type Asked,
+  Asker,
+  CONDITION_PARTS,
+  conditionOf,
+  functionOf,
+  JS_START,
+  type Operand,
+  type Test,
+} from './conditions.ts';
+import { factsOf, runInEngine, runWithConditions } from './engine.ts';
+import { type Facts, helpers, type Step } from './helpers.ts';
 
-export interface GeneratedCase {
+/** A query, and the text that Node runs for it. They differ when it has conditions. */
+export interface BothTexts {
   query: string;
+  js: string;
+}
+
+export interface GeneratedCase extends BothTexts {
   expect: string;
 }
 
@@ -29,9 +48,7 @@ export const GENERATED = fileURLToPath(
 );
 
 /** The text of the file. */
-export function generateFile(): string {
-  const records = generateRecords(SEED);
-  const cases = generateCases(SEED, 400, records);
+export function fileOf(records: readonly string[], cases: readonly GeneratedCase[]): string {
   const lines = [
     '{"records": [',
     records.map((record) => JSON.stringify(record)).join(',\n'),
@@ -46,7 +63,7 @@ export function generateFile(): string {
 }
 
 /** Numbers that look random, the same ones for the same seed. */
-class Chance {
+export class Chance {
   #state: number;
 
   constructor(seed: number) {
@@ -76,7 +93,21 @@ class Chance {
     if (choice === undefined) throw new Error('nothing to choose from');
     return choice;
   }
+
+  /** Takes one of the ways. The wanted part is taken much more often than the others. */
+  way<T>(ways: readonly Way<T>[], wanted: string): T {
+    const weights = ways.map(([weight, part]) => (part === wanted ? weight * 25 : weight));
+    let left = this.next() * weights.reduce((sum, weight) => sum + weight, 0);
+    for (const [at, [, , make]] of ways.entries()) {
+      left -= weights[at] ?? 0;
+      if (left < 0) return make();
+    }
+    return this.of(ways)[2]();
+  }
 }
+
+/** A way to make something: how often it is taken, and the part of the language that it is for. */
+type Way<T> = readonly [weight: number, part: string | null, make: () => T];
 
 // ---- The records ----
 
@@ -181,7 +212,7 @@ type Syntax = { start: number; end: number } & (
 /** Works a part of a query out. It gets the values of the names, the innermost one last. */
 type Run = (values: readonly unknown[]) => unknown;
 /** Works a function out, on its arguments. */
-type Asked = (values: readonly unknown[], given: readonly unknown[]) => unknown;
+type Called = (values: readonly unknown[], given: readonly unknown[]) => unknown;
 
 const NUMBER = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/;
 const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -229,10 +260,6 @@ function list(value: unknown, what: string): unknown[] {
 
 function object(value: unknown, what: string): Record<string, unknown> {
   return isObject(value) ? value : refuse(`${what} gets ${kindOf(value)} in place of an object`);
-}
-
-function yes(value: unknown): boolean {
-  return typeof value === 'boolean' ? value : refuse(`a function that decides gives ${kindOf(value)}`);
 }
 
 function calculated(value: number): number {
@@ -422,7 +449,9 @@ const METHODS: Record<
   },
 };
 
-const ASKING = ['map', 'filter', 'flatMap', 'some', 'every', 'find'] as const;
+/** The methods that take a function, and those that take a condition. */
+const CALLING = ['map', 'flatMap'] as const;
+const ASKING = ['filter', 'some', 'every', 'find'] as const;
 
 function onText(on: unknown[] | string): string {
   return isList(on) ? refuse('a method of texts on a list') : on;
@@ -447,13 +476,21 @@ class Reader {
   /** The parts that were worked out, by the names of `PARTS`. */
   readonly used = new Set<string>();
   readonly #source: string;
+  /** What the conditions call. */
+  readonly #functions: ReturnType<typeof helpers>;
 
-  constructor(source: string) {
+  /** @param facts  those of the record that is worked on */
+  constructor(source: string, facts: Facts) {
     this.#source = source;
+    this.#functions = helpers(facts, {
+      used: (part) => this.used.add(part),
+      ...{ odd: refuse, number: calculated, cased, parsed },
+      search: (expression, where) => pattern(expression.source, expression.flags)(where),
+    });
   }
 
   /** The steps behind the `$`, the first one first. */
-  steps(tree: Syntax): { kind: string; run: Asked }[] {
+  steps(tree: Syntax): { kind: string; run: Called }[] {
     if (tree.type === 'Identifier' && tree.name === '$') return [];
     if (tree.type !== 'CallExpression' || tree.optional) return refuse('a query is $ and steps');
     const { callee } = tree;
@@ -461,11 +498,23 @@ class Reader {
     const kind = callee.property.type === 'Identifier' ? callee.property.name : '';
     if (!['filter', 'map', 'flatMap'].includes(kind)) refuse(`"${kind}" is no step`);
     const [given, ...more] = tree.arguments;
-    if (given === undefined || more.length > 0) return refuse('a step takes one function');
-    return [...this.steps(callee.object), { kind, run: this.#asked(given, [], 1, 1) }];
+    if (given === undefined || more.length > 0) return refuse('a step takes one argument');
+    return [
+      ...this.steps(callee.object),
+      { kind, run: kind === 'filter' ? this.#condition(given, []) : this.#asked(given, [], 1, 1) },
+    ];
   }
 
-  #asked(node: Syntax, names: readonly string[], least: number, most: number): Asked {
+  /** The function that stands for a condition. Only its own functions tell what is odd in it. */
+  #condition(node: Syntax, names: readonly string[]): Called {
+    const source = this.#source.slice(node.start, node.end);
+    if (!source.startsWith(JS_START)) return refuse('a function where a condition stands');
+    const make = new Function('C', ...names, `return (${source});`) as (...values: unknown[]) => unknown;
+    return (values, given) =>
+      (make(this.#functions, ...values) as (...given: unknown[]) => unknown)(...given);
+  }
+
+  #asked(node: Syntax, names: readonly string[], least: number, most: number): Called {
     if (node.type !== 'ArrowFunctionExpression') return refuse('no function where one must stand');
     if (!node.expression || node.async) refuse('a function with statements');
     const last = node.params.at(-1);
@@ -622,7 +671,11 @@ class Reader {
     else return refuse('no name behind "."');
     if (!node.computed && node.property.type === 'Identifier') {
       const { name: word } = node.property;
-      if (Object.hasOwn(METHODS, word) || word === 'reduce' || (ASKING as readonly string[]).includes(word)) {
+      if (
+        Object.hasOwn(METHODS, word) ||
+        word === 'reduce' ||
+        [...CALLING, ...ASKING].some((one) => one === word)
+      ) {
         refuse(`${word} without its arguments`);
       }
     }
@@ -712,17 +765,18 @@ class Reader {
         return items.length === 0 ? refuse('reduce of an empty list') : items.reduce(step);
       };
     }
+    const calling = CALLING.find((one) => one === method);
     const asking = ASKING.find((one) => one === method);
-    if (asking !== undefined) {
+    if (calling !== undefined || asking !== undefined) {
       const [first, ...more] = given;
       if (first === undefined || more.length > 0) return refuse(`the arguments of ${method}`);
-      const ask = this.#asked(first, names, 1, 2);
+      const ask = asking ? this.#condition(first, names) : this.#asked(first, names, 1, 2);
       return (on, values) => {
         const items = list(on, method);
         this.used.add(`x.${method}`);
-        if (asking === 'map') return items.map((item, at) => ask(values, [item, at]));
-        if (asking === 'flatMap') return items.flatMap((item, at) => ask(values, [item, at]));
-        return items[asking]((item, at) => yes(ask(values, [item, at])));
+        if (calling === 'map') return items.map((item, at) => ask(values, [item, at]));
+        if (calling === 'flatMap') return items.flatMap((item, at) => ask(values, [item, at]));
+        return items[asking as 'some']((item, at) => ask(values, [item, at]));
       };
     }
     const known = Object.hasOwn(METHODS, method) ? METHODS[method] : undefined;
@@ -830,7 +884,7 @@ function checkWords(node: unknown, source: string): void {
   for (const inner of Object.values(node)) checkWords(inner, source);
 }
 
-/** Works a query out, and throws a `Difference` where it leaves the common ground. */
+/** Works the text for Node out, and throws a `Difference` where it leaves the common ground. */
 function check(query: string, records: readonly string[]): Checked {
   if (SURROGATE.test(query)) refuse('a character above U+FFFF');
   if (/[^\S \n\t]/.test(query)) refuse('white space that is seldom');
@@ -848,26 +902,33 @@ function check(query: string, records: readonly string[]): Checked {
   // The ones around the whole query are those of `source`.
   if (tree.type !== 'ParenthesizedExpression') return refuse('no query');
   checkWords(tree, source);
-  const reader = new Reader(source);
+  const facts = factsOf('null', 0);
+  const reader = new Reader(source, facts);
   const steps = reader.steps(tree.expression);
   if (steps.length === 0) refuse('$ alone is no query');
-  let values = records.map(recordOf);
-  for (const { kind, run } of steps) {
-    if (kind === 'filter') values = values.filter((value) => yes(run([], [value])));
-    else if (kind === 'map') values = values.map((value) => run([], [value]));
-    else values = values.flatMap((value) => run([], [value]));
-  }
-  const lines = values.map((value) => JSON.stringify(value)).filter((line) => line !== undefined);
+  const outputs = records.flatMap((text, at) => {
+    const record = recordOf(text);
+    Object.assign(facts, factsOf(text, at), { record });
+    let values = [record];
+    for (const { kind, run } of steps) {
+      if (kind === 'filter') values = values.filter((value) => run([], [value]));
+      else if (kind === 'map') values = values.map((value) => run([], [value]));
+      else values = values.flatMap((value) => run([], [value]));
+    }
+    return values;
+  });
+  const lines = outputs.map((value) => JSON.stringify(value)).filter((line) => line !== undefined);
   return { outputs: lines.map((line) => `${line}\n`).join(''), used: reader.used };
 }
 
-/** The parts of the language that a query works out on the records, such as `x.filter` for the
- *  method and not the step. Throws where the query leaves the common ground. */
+/** The parts of the language that the text of a query for Node works out on the records, such as
+ *  `x.filter` for the method and not the step, and `c any` for one of a condition. Throws where the
+ *  query leaves the common ground. */
 export function partsOf(query: string, records: readonly string[]): ReadonlySet<string> {
   return check(query, records).used;
 }
 
-/** Why a query and records do not have to give the same here and in JavaScript. `null` when they
+/** Why the text of a query for Node and records do not have to give the same here and in JavaScript. `null` when they
  *  have to. */
 export function differenceOf(query: string, records: readonly string[]): string | null {
   try {
@@ -881,28 +942,67 @@ export function differenceOf(query: string, records: readonly string[]): string 
 
 // ---- The queries ----
 
+/** Both texts of a query. Each `@` in it is the place of a condition. */
+function withConditions(text: string, ...conditions: readonly Asked[]): BothTexts {
+  const put = (write: (one: Asked) => string) => {
+    let at = 0;
+    return text.replaceAll('@', () => write(conditions[at++] as Asked));
+  };
+  return { query: put(conditionOf), js: put(functionOf) };
+}
+
+const path = (...steps: Step[]): Operand => ({ is: 'path', from: 'item', steps });
+const is = (left: Operand, op: string, value: string | number): Test => ({
+  ...{ is: 'compare', op, left },
+  right: { is: 'literal', value },
+});
+const ofRecord = (test: Test): Asked => ({ test, place: 'record', names: [] });
+const ofItem = (test: Test): Asked => ({ test, place: 'method', names: ['r'] });
+const isEven: Operand = { is: 'sign', sign: '%', left: path('id'), right: { is: 'literal', value: 2 } };
+
 /** Queries of the kind that a user writes. */
-export const byHand: readonly string[] = [
+export const byHand: readonly BothTexts[] = [
   '$.map(r => r)',
   '$.map(r => [r.id, r?.note, r.none, r?.rank])',
   '$.map(r => ({time: r.ts, who: r.user.id, city: r.user.city}))',
-  '$.filter(r => r.active).map(r => ({id: r.id, name: r.name}))',
-  '$.filter(r => r.qty > 5 && !r.deleted).map(r => ({id: r.id, total: r.qty * r.price}))',
+  withConditions(
+    '$.filter(@).map(r => ({id: r.id, name: r.name}))',
+    ofRecord({ is: 'alone', value: path('active') }),
+  ),
+  withConditions(
+    '$.filter(@).map(r => ({id: r.id, total: r.qty * r.price}))',
+    ofRecord({
+      is: 'and',
+      tests: [is(path('qty'), '>', 5), { is: 'not', test: { is: 'alone', value: path('deleted') } }],
+    }),
+  ),
   '$.map(r => ({id: r.id, note: r.note ?? "none", rank: r.rank ?? 0}))',
   '$.map(r => ({id: r.id, city: r.extra?.city, level: r.extra?.level}))',
   '$.flatMap(r => r.items)',
   '$.flatMap(r => r.items.map(i => ({order: r.id, sku: i.sku, sum: i.qty * i.price})))',
   '$.flatMap(r => r.tags.concat())',
-  '$.filter(r => r.tags.includes("urgent")).map(r => r.id)',
-  '$.filter(r => r.items.some(i => i.qty > 3)).map(r => ({id: r.id, items: r.items.length}))',
-  '$.filter(r => r.scores.every(s => s >= 0)).map(r => ({id: r.id, scores: r.scores}))',
+  withConditions(
+    '$.filter(@).map(r => r.id)',
+    ofRecord({ is: 'word', op: 'contains', left: path('tags'), right: { is: 'literal', value: 'urgent' } }),
+  ),
+  withConditions(
+    '$.filter(@).map(r => ({id: r.id, items: r.items.length}))',
+    ofRecord({ is: 'any', items: path('items'), test: is(path('qty'), '>', 3) }),
+  ),
+  withConditions(
+    '$.filter(@).map(r => ({id: r.id, scores: r.scores}))',
+    ofRecord({ is: 'all', items: path('scores'), test: is(path(), '>=', 0) }),
+  ),
   '$.map(r => ({id: r.id, best: r.scores.reduce((a, s) => Math.max(a, s), 0)}))',
   '$.map(r => ({id: r.id, total: r.items.reduce((sum, i) => sum + i.qty * i.price, 0)}))',
   '$.map(r => ({...r.user, id: r.id}))',
   '$.map(r => ({id: r.id, keys: Object.keys(r)}))',
   '$.map(r => ({id: r.id, "user-agent": r["user-agent"], größe: r.größe}))',
   '$.map(r => `${r.name} (${`${r.user.city}, ${r.user.address.floor}`})`)',
-  '$.filter(r => /^curl\\/[1-5]/.test(r["user-agent"])).map(r => r["user-agent"])',
+  withConditions(
+    '$.filter(@).map(r => r["user-agent"])',
+    ofRecord({ is: 'matches', left: path('user-agent'), pattern: '/^curl\\/[1-5]/' }),
+  ),
   '$.map(r => ({day: r.ts.slice(0, 10), time: r.ts.split("T")[1]}))',
   '$.map(r => r.name.toUpperCase())',
   '$.map(r => ({id: r.id, size: r.qty >= 10 ? "large" : r.qty > 0 ? "small" : "none"}))',
@@ -913,20 +1013,32 @@ export const byHand: readonly string[] = [
   '$.map(r => ({id: r.id, count: Number(r.count)}))',
   '$.map(r => String(r.id).padStart(6, "0"))',
   '$.map(r => ({id: r.id, last: r.scores.at(-1) ?? null, first: r.scores[0] ?? null}))',
-  '$.map(r => Object.fromEntries(Object.entries(r.counts).filter(e => e[1] > 0)))',
+  withConditions(
+    '$.map(r => Object.fromEntries(Object.entries(r.counts).filter(@)))',
+    ofItem(is(path(1), '>', 0)),
+  ),
   '$.flatMap(r => Object.entries(r.counts).map(e => ({id: r.id, state: e[0], count: e[1]})))',
-  '$.filter(r => "fail" in r.counts).map(r => ({id: r.id, fail: r.counts.fail}))',
+  withConditions(
+    '$.filter(@).map(r => ({id: r.id, fail: r.counts.fail}))',
+    ofRecord({ is: 'exists', path: path('counts', 'fail') }),
+  ),
   '$.map(r => ({id: r.id, price: Math.round(r.price * 100) / 100, low: Math.min(r.rate), high: Math.max(r.qty)}))',
-  '$.map(r => r.items.find(i => i.price > 20)?.sku ?? "nothing dear")',
-  '$.map(r => ({id: r.id, prices: r.items.map(i => i.price)}))\n .filter(o => o.prices.length > 1)\n .map(o => ({...o, prices: o.prices.slice(0, 2)}))',
+  withConditions('$.map(r => r.items.find(@)?.sku ?? "nothing dear")', ofItem(is(path('price'), '>', 20))),
+  withConditions(
+    '$.map(r => ({id: r.id, prices: r.items.map(i => i.price)}))\n .filter(@)\n .map(o => ({...o, prices: o.prices.slice(0, 2)}))',
+    { test: is({ is: 'function', name: 'len', value: path('prices') }, '>', 1), place: 'step', names: [] },
+  ),
   '$.map(r => r.text.trim().replaceAll("\\n", " / "))',
   '$.map(r => ({id: r.id, isEnd: /^(?:end|line two)$/m.test(r.text.replaceAll("\\r", ""))}))',
-  '// the even ones\n$.filter(r => r.id % 2 === 0) /* and their size */.map(r => [r.id, r.größe, r.big])',
+  withConditions(
+    '// the even ones\n$.filter(@) /* and their size */.map(r => [r.id, r.größe, r.big])',
+    ofRecord(is(isEven, '==', 0)),
+  ),
   '$.map(r => ({\n  id: r.id,\n  isLarge: r.größe == "L",\n  tags: r.tags.map((tag, i) => `${i + 1}. ${tag}`),\n}))',
-];
+].map((one) => (typeof one === 'string' ? withConditions(one) : one));
 
 /** What is known of a value. */
-type Type =
+export type Type =
   /** `digits` is the text of a number; `name` is `text`, and none of the names in L13. */
   | { kind: 'whole' | 'number' | 'boolean' | 'null' | 'text' | 'digits' | 'name' }
   /** The text of a JSON value. */
@@ -938,7 +1050,7 @@ type Type =
   | { kind: 'map'; of: Type }
   | { kind: 'object'; members: Members };
 /** `isMaybe`: it can be missing. */
-type Members = Record<string, { type: Type; isMaybe: boolean }>;
+export type Members = Record<string, { type: Type; isMaybe: boolean }>;
 
 const WHOLE: Type = { kind: 'whole' };
 const NUMBERS: Type = { kind: 'number' };
@@ -957,7 +1069,7 @@ const objectOf = (types: Record<string, Type>, maybe: Record<string, Type> = {})
 });
 
 /** What `generateRecords` makes. */
-const RECORD = objectOf(
+export const RECORD = objectOf(
   {
     id: WHOLE,
     ts: TEXT,
@@ -1010,12 +1122,10 @@ interface Typed extends Made {
 interface Path extends Typed {
   isMaybe: boolean;
 }
-interface Known {
+export interface Known {
   name: string;
   type: Type;
 }
-/** A way to make something: how often it is taken, and the part of the language that it is for. */
-type Way<T> = [weight: number, part: string | null, make: () => T];
 
 const made = (written: string, level: number = POSTFIX): Made => ({ text: written, level });
 const held = (one: Made, level: number): string => (one.level < level ? `(${one.text})` : one.text);
@@ -1030,13 +1140,20 @@ const PARTS: readonly string[] = [
   ...['text.includes', 'text.at', 'text.slice', 'text.startsWith', 'text.endsWith', 'text.toLowerCase'],
   ...['text.toUpperCase', 'text.trim', 'text.split', 'text.replaceAll', 'text.padStart', '/re/.test'],
   ...Object.keys(FUNCTIONS),
+  ...CONDITION_PARTS,
 ];
+
+/** The parts that hold a condition. */
+const ASKED = new Set(['x.filter', 'x.some', 'x.every', 'x.find']);
 
 const PATTERNS = [
   ...['/^a/i', '/[a-f]+-[1-9]/', '/\\d{2,}/', '/o$/', '/^.{3,6}$/', '/line|tab/', '/a.*e/s', '/^end$/m'],
   ...['/[^a-z]/', '/\\s/', '/^(?:AB|CD)-\\d+$/', '/\\/[1-4]\\./', '/e|é|ё/', '/^$/', '/ed\\b/', '/T0[0-9]:/'],
 ];
 const MEMBER_NAMES = ['a', 'b', 'key', 'sum', 'label', 'list', 'odd name', 'in', 'x-y', 'größe', 'last'];
+/** So a member of an item has the name of the function around it. */
+const HIDDEN = 'c .r';
+const ITEM_NAMES = ['qty', 'sku', 'price'];
 const ARROW_NAMES = ['x', 'y', 'item', 'it', 'o', 'v', 'entry', '_part', 'élan'];
 
 /** Makes random queries by the types of what stands in them. */
@@ -1044,25 +1161,55 @@ class Writer {
   readonly #chance: Chance;
   /** The part that this query is made for. */
   readonly #wanted: string;
+  /** The conditions so far. In the text stands the place of each, between two signs. */
+  readonly #conditions: Asked[] = [];
 
   constructor(chance: Chance, wanted: string) {
     this.#chance = chance;
     this.#wanted = wanted;
   }
 
-  query(): string {
-    const count = this.#chance.whole(1, 3);
+  /** Both texts of a random query. */
+  query(): BothTexts {
+    const written = this.#steps();
+    const put = (write: (one: Asked) => string) =>
+      written.replace(/@(\d+)@/g, (_, at: string) => write(this.#conditions[Number(at)] as Asked));
+    return { query: put(conditionOf), js: put(functionOf) };
+  }
+
+  get #wantsCondition(): boolean {
+    return this.#wanted.startsWith('c ');
+  }
+
+  #condition(type: Type, place: Asked['place'], names: readonly Known[]): string {
+    const asker = new Asker(this.#chance, this.#wanted, { place, names, record: RECORD });
+    const levels = this.#chance.of([0, 1, 1, 2]);
+    return `@${this.#conditions.push(asker.condition(type, levels)) - 1}@`;
+  }
+
+  #steps(): string {
+    const count = this.#chance.whole(this.#wantsCondition ? 2 : 1, 3);
+    let isOfFile = true;
     let written = '$';
     let type = RECORD;
     for (let step = 1; step <= count; step += 1) {
       const isLast = step === count;
-      const own = { name: this.#chance.of(['r', 'r', 'r', 'x', 'row']), type };
+      const own = {
+        name: this.#chance.of(this.#wanted === HIDDEN ? ITEM_NAMES : ['r', 'r', 'r', 'x', 'row']),
+        type,
+      };
       const levels = this.#chance.whole(1, 4);
-      const kind = this.#chance.of(isLast ? ['map', 'map', 'map', 'flatMap'] : ['filter', 'map', 'flatMap']);
-      let body: Made;
+      const others = this.#wantsCondition
+        ? ['filter', 'filter', 'filter', 'map', 'flatMap']
+        : ['filter', 'map', 'flatMap'];
+      const kind = this.#chance.of(isLast ? ['map', 'map', 'map', 'flatMap'] : others);
       if (kind === 'filter') {
-        body = this.#one(BOOLEAN, levels, [own]);
-      } else if (kind === 'map' || this.#chance.is(0.1)) {
+        written += `.filter(${this.#condition(type, isOfFile ? 'record' : 'step', [])})`;
+        continue;
+      }
+      isOfFile = false;
+      let body: Made;
+      if (kind === 'map' || this.#chance.is(0.1)) {
         const open = this.#open(levels, [own]);
         body = open;
         type = open.type;
@@ -1083,15 +1230,12 @@ class Writer {
     return `${isPlain ? first : `(${names.join(', ')})`} => ${result}`;
   }
 
-  /** Takes one of the ways. The wanted part is taken much more often than the others. */
   #way<T>(ways: readonly Way<T>[]): T {
-    const weights = ways.map(([weight, part]) => (part === this.#wanted ? weight * 25 : weight));
-    let left = this.#chance.next() * weights.reduce((sum, weight) => sum + weight, 0);
-    for (const [at, [, , make]] of ways.entries()) {
-      left -= weights[at] ?? 0;
-      if (left < 0) return make();
-    }
-    return this.#chance.of(ways)[2]();
+    if (!this.#wantsCondition) return this.#chance.way(ways, this.#wanted);
+    const asking = ways.filter(([, part]) => part !== null && ASKED.has(part));
+    return this.#chance.is(0.4) && asking.length > 0
+      ? this.#chance.way(asking, '')
+      : this.#chance.way(ways, '');
   }
 
   /** A name for the function of a method. Now and then it hides another one. */
@@ -1237,7 +1381,7 @@ class Writer {
     ways.push(
       [1, 'list.at', () => made(`${items().text}.at(${this.#chance.of(['-1', '0', '1', '-2', at()])})`)],
       [1, 'list[0]', () => made(`${items().text}[${this.#chance.of(['0', '1', '2', at()])}]`)],
-      [1, 'x.find', () => made(`${items().text}.find(${this.#asking(type, less, known)})`)],
+      [1, 'x.find', () => made(`${items().text}.find(${this.#asking(type, known)})`)],
     );
     if (type.kind === 'text') {
       const on = () => held(this.#one(TEXT, less, known), POSTFIX);
@@ -1255,7 +1399,7 @@ class Writer {
       const keys = Object.entries(of.members).filter(([, one]) => fits(one.type, type) && !one.isMaybe);
       const [key] = this.#chance.of(keys);
       const member = NAME.test(key) ? `?.${key}` : `?.["${key}"]`;
-      ways.push([2, 'x.find', () => made(`${way}.find(${this.#asking(of, less, known)})${member}`)]);
+      ways.push([2, 'x.find', () => made(`${way}.find(${this.#asking(of, known)})${member}`)]);
     }
     return this.#way(ways);
   }
@@ -1272,9 +1416,9 @@ class Writer {
     return () => made(held(this.#one(listOf(of), levels, known), POSTFIX));
   }
 
-  /** The function of a method that asks a question about items of a type. */
-  #asking(of: Type, levels: number, known: readonly Known[]): string {
-    return this.#function(of, known, (inner) => this.#one(BOOLEAN, levels, inner));
+  /** The condition of a method about items of a type. */
+  #asking(of: Type, known: readonly Known[]): string {
+    return this.#condition(of, 'method', known);
   }
 
   /** A function of an item, and now and then of its position. */
@@ -1480,7 +1624,7 @@ class Writer {
           () => {
             const items = this.#someList(levels, known, true);
             const of = items.type.kind === 'list' ? items.type.of : NULL;
-            return made(`${items.text}.${method}(${this.#asking(of, levels, known)})`);
+            return made(`${items.text}.${method}(${this.#asking(of, known)})`);
           },
         ],
       ),
@@ -1514,7 +1658,7 @@ class Writer {
     const spread = () => `...${this.#one(listOf(of), levels, known).text}`;
     const ways: Way<Made>[] = [
       [1, '[...x]', () => made(`[${this.#chance.of([`${spread()}, ${one()}`, `${one()}, ${spread()}`])}]`)],
-      [2, 'x.filter', () => made(`${on().text}.filter(${this.#asking(of, levels, known)})`)],
+      [2, 'x.filter', () => made(`${on().text}.filter(${this.#asking(of, known)})`)],
       [1, 'list.slice', () => made(`${on().text}.slice(${range()})`)],
       [
         1,
@@ -1675,52 +1819,62 @@ class Writer {
 
 /** The same seed gives the same queries. Each runs in the engine without an error. */
 export function generateCases(seed: number, count: number, records: readonly string[]): GeneratedCase[] {
-  const cases = new Map<string, string>();
+  const cases = new Map<string, GeneratedCase>();
   const uses = new Map(PARTS.map((part) => [part, 0]));
-  const take = (query: string, { outputs, used }: Checked) => {
-    const expect = runInEngine(query, records);
+  const take = ({ query, js }: BothTexts, { outputs, used }: Checked) => {
+    const expect = js === query ? runInEngine(js, records) : runWithConditions(js, records);
     // Otherwise the check has looked at something else than what Node runs.
     if (expect !== outputs) throw new Error(`the check and the engine do not agree on ${query}`);
-    cases.set(query, expect);
+    cases.set(query, { query, js, expect });
     for (const part of used) uses.set(part, (uses.get(part) ?? 0) + 1);
   };
-  for (const query of byHand.slice(0, count)) {
-    const difference = differenceOf(query, records);
-    if (difference !== null) throw new Error(`${query}: ${difference}`);
-    take(query, check(query, records));
+  for (const both of byHand.slice(0, count)) {
+    const difference = differenceOf(both.js, records);
+    if (difference !== null) throw new Error(`${both.query}: ${difference}`);
+    take(both, check(both.js, records));
   }
   const chance = new Chance(seed);
   while (cases.size < count) {
     const least = Math.min(...PARTS.map((part) => uses.get(part) ?? 0));
     const part = PARTS.find((one) => uses.get(one) === least) ?? '';
-    const [query, checked] = random(chance, part, records, cases);
-    take(query, checked);
+    const [both, checked] = random(chance, part, records, cases);
+    take(both, checked);
   }
-  return [...cases].map(([query, expect]) => ({ query, expect }));
+  return [...cases.values()];
 }
+
+/** These say the same of every record. */
+const SAME_FOR_ALL = new Set(['c $valid', 'c $key']);
 
 /** A random query in which a part of the language is worked out. */
 function random(
   chance: Chance,
   part: string,
   records: readonly string[],
-  others: ReadonlyMap<string, string>,
-): [string, Checked] {
+  others: ReadonlyMap<string, unknown>,
+): [BothTexts, Checked] {
   for (let attempt = 0; attempt < 20_000; attempt += 1) {
-    const query = new Writer(chance, part).query();
-    if (query.length > 400 || others.has(query)) continue;
+    const both = new Writer(chance, part).query();
+    if (both.query.length > 400 || others.has(both.query)) continue;
     let checked: Checked;
     try {
-      checked = check(query, records);
+      // Most have not the part. A few records tell that soon.
+      if (!check(both.js, records.slice(0, 5)).used.has(part)) continue;
+      checked = check(both.js, records);
     } catch (error) {
       if (error instanceof Difference) continue;
       throw error;
     }
     const { outputs, used } = checked;
     const isTelling = new Set(outputs.split('\n')).size > 2 && outputs.length <= 6_000;
-    if (used.has(part) && isTelling) return [query, checked];
+    // A condition that keeps everything, or nothing, says little.
+    const isOneSided = used.has('c true') !== used.has('c false') && !SAME_FOR_ALL.has(part);
+    if (used.has(part) && isTelling && !isOneSided) return [both, checked];
   }
   throw new Error(`no query with ${part} was found`);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) writeFileSync(GENERATED, generateFile());
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const records = generateRecords(SEED);
+  writeFileSync(GENERATED, fileOf(records, generateCases(SEED, 400, records)));
+}

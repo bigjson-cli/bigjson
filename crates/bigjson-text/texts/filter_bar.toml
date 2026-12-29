@@ -2,7 +2,7 @@
 
 [query_placeholder]
 kind = "placeholder"
-text = "Optional: what to make of each record, such as $.map(r => ({{id: r.id}}))"
+text = "Optional: what to make of each record, such as $.filter(level == \"error\").map(r => r.id)"
 
 [query_label]
 kind = "label"

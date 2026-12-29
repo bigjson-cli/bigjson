@@ -157,8 +157,8 @@ export const presentButNull: Text = /* @__PURE__ */ made(`present, but null`);
 /** label: Query */
 export const queryLabel: Text = /* @__PURE__ */ made(`Query`);
 
-/** placeholder: Optional: what to make of each record, such as $.map(r => ({{id: r.id}})) */
-export const queryPlaceholder: Text = /* @__PURE__ */ made(`Optional: what to make of each record, such as $.map(r => ({id: r.id}))`);
+/** placeholder: Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id) */
+export const queryPlaceholder: Text = /* @__PURE__ */ made(`Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`);
 
 /** help: the raw text */
 export const rawText: Text = /* @__PURE__ */ made(`the raw text`);

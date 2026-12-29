@@ -7,7 +7,7 @@ use memchr::memmem::Finder;
 
 use super::MetaField;
 use super::lexer::Comparison;
-use super::tree::{Literal, TextTest, Tree};
+use super::tree::{Literal, Origin, TextTest, Tree};
 
 /// The most texts of which one must stand in the record. It has to be looked
 /// through for each of them, so with many of them a test costs no more.
@@ -86,7 +86,8 @@ fn groups(tree: &Tree) -> Vec<Vec<&str>> {
 fn is_in_the_record(operand: &Tree) -> bool {
     match operand {
         Tree::Group(inner) => inner.is_value() && is_in_the_record(inner),
-        Tree::Path(_) | Tree::Meta(MetaField::Raw) => true,
+        // What `json` makes of a text need not stand in the record as it is.
+        Tree::Path(Origin::Item | Origin::Record, _) | Tree::Meta(MetaField::Raw) => true,
         _ => false,
     }
 }
@@ -174,6 +175,10 @@ mod tests {
             r#"(level == "error") == false"#,
             r#"level == """#,
             r#"level == b"#,
+            r#"any(level, "x" == $record.level)"#,
+            r#"sum(level, .) == "error""#,
+            r#"text(level) == "error""#,
+            r#"any(., $name == "error")"#,
         ] {
             for record in RECORDS {
                 assert!(!cannot_match(condition, record), "{condition} on {record}");
@@ -188,6 +193,12 @@ mod tests {
             (r#"lower(a) == "ab""#, r#"{"a":"AB"}"#),
             (r#"type(a) == "string""#, r#"{"a":"x"}"#),
             ("\"\u{fffd}\"", "\"x\""),
+            // As it is written there, `text` leaves the blanks out.
+            (r#"text(a) == "[1,2]""#, r#"{"a":[1, 2]}"#),
+            (r#"text(a) == "2""#, r#"{"a":2.0}"#),
+            (r#"json(lower($raw)).a == "x""#, r#"{"A":"X"}"#),
+            (r#"json(a) == "b""#, r#"{"a":"\"b\""}"#),
+            (r#"json(a).b == "c""#, r#"{"a":"{\"b\":\"c\"}"}"#),
         ] {
             assert!(!cannot_match(condition, record), "{condition}");
         }

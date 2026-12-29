@@ -7,6 +7,8 @@ import { Marks } from '../src/marks.ts';
 import type { ValuePath, ViewRecord } from '../src/protocol/index.ts';
 import { renderLine } from '../src/render.ts';
 import source from '../src/render.ts?raw';
+import * as records from '../src/texts/records.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
 import type { Opened } from '../src/windows.ts';
 
 const recordOf = (text: string, facts: Partial<ViewRecord> = {}): ViewRecord => ({
@@ -144,7 +146,7 @@ it('each action has its mark', () => {
   ]);
   expect(codeOf(parts[1])).toBe('"a": {…},3 keys · 500 B');
   expect(codeOf(parts[3])).toBe('"c": "…"500 B');
-  expect(codeOf(parts[4])).toBe('Zoom in to see all');
+  expect(codeOf(parts[4])).toBe(records.zoomToSeeAll);
 
   const cut: Opened = { state: 'text', text: '{"a', bytes: 2_000_000, cut: true };
   const broken = rowsOf(
@@ -159,7 +161,7 @@ it('each action has its mark', () => {
   const error = { offset: 1_234, reason: 'unexpected character', context: '}}' };
   const row = rowOf(errorLine('7', error, true));
   expect(actionsOf(row)).toEqual(['reopen']);
-  expect(codeOf(row)).toBe('Syntax error at byte 1,234: unexpected characterReopen as JSONL}}');
+  expect(codeOf(row)).toBe(`${records.syntaxError(1234, 'unexpected character')}${sidebar.reopenJsonl}}}`);
 });
 
 /** The rows of a record with a filter that looks for these texts. */
