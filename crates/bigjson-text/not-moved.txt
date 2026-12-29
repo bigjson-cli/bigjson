@@ -43,7 +43,6 @@
 1 web/src/layout.ts
 2 web/src/lines.ts
 1 web/src/panels.ts
-5 web/src/render.ts
 27 web/src/rowactions.ts
 102 web/src/sessionspanel.ts
 81 web/src/sidebar.ts

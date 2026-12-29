@@ -103,3 +103,40 @@ text = "No records are left at this stage"
 kind = "action"
 where = "before the name of the stage above"
 text = "Back to "
+
+# The rows of the records, `render.ts`.
+
+[reopen_jsonl]
+kind = "action"
+where = "on a syntax error of a JSON file"
+text = "Reopen as JSONL"
+
+[show_more]
+kind = "action"
+where = "after a value that is cut"
+text = "Show more"
+
+[copy_value]
+kind = "action"
+where = "after a value, and beside a line"
+text = "Copy value"
+
+[more_bytes]
+kind = "part"
+where = "after a value that is cut"
+text = "… +{size:bytes}"
+
+[item_count]
+kind = "part"
+where = "after a list"
+text = "{count:item}"
+
+[key_count]
+kind = "part"
+where = "after an object"
+text = "{count:key}"
+
+[count_and_size]
+kind = "part"
+where = "after a list or an object, with its bytes"
+text = "{count:text} · {size:bytes}"

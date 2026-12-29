@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatCount } from '../format.ts';
+import { formatBytes, formatCount, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** label: record ≈{number:number} */
@@ -13,8 +13,23 @@ export const backTo: Text = /* @__PURE__ */ made(`Back to `);
 /** error: The browser did not allow copying */
 export const copyRefused: Text = /* @__PURE__ */ made(`The browser did not allow copying`);
 
+/** action: Copy value */
+export const copyValue: Text = /* @__PURE__ */ made(`Copy value`);
+
+/** part: {count:text} · {size:bytes} */
+export const countAndSize = (count: Text, size: number): Text => made(`${count} · ${formatBytes(size)}`);
+
 /** error: Something went wrong while filtering */
 export const filterFailed: Text = /* @__PURE__ */ made(`Something went wrong while filtering`);
+
+/** part: {count:item} */
+export const itemCount = (count: number): Text => made(`${plural(count, 'item', 'items')}`);
+
+/** part: {count:key} */
+export const keyCount = (count: number): Text => made(`${plural(count, 'key', 'keys')}`);
+
+/** part: … +{size:bytes} */
+export const moreBytes = (size: number): Text => made(`… +${formatBytes(size)}`);
 
 /** error: No file is open. */
 export const noFileOpen: Text = /* @__PURE__ */ made(`No file is open.`);
@@ -46,6 +61,9 @@ export const partGone: Text = /* @__PURE__ */ made(`This part of the file is gon
 /** status: reading the file… */
 export const readingFile: Text = /* @__PURE__ */ made(`reading the file…`);
 
+/** action: Reopen as JSONL */
+export const reopenJsonl: Text = /* @__PURE__ */ made(`Reopen as JSONL`);
+
 /** hint: record {number} · {share} */
 export const scrollTip = (number: string, share: string): Text => made(`record ${number} · ${share}`);
 
@@ -63,6 +81,9 @@ export const searching: Text = /* @__PURE__ */ made(`searching…`);
 
 /** status: searching… {count:number} records checked */
 export const searchingChecked = (count: number): Text => made(`searching… ${formatCount(count)} records checked`);
+
+/** action: Show more */
+export const showMore: Text = /* @__PURE__ */ made(`Show more`);
 
 /** action: Unfold fully */
 export const unfoldFully: Text = /* @__PURE__ */ made(`Unfold fully`);
