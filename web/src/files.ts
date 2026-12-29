@@ -221,6 +221,7 @@ class Folds extends FoldState {
 
 /** So many records above a new one are followed, in case that those next to it go. */
 const MOST_ABOVE = 100;
+const NONE_ABOVE = { of: null, ids: [], isAll: false };
 
 /** What names a list in the breadcrumb. */
 interface Label {
@@ -288,8 +289,8 @@ export class TabPlace implements Place {
   refused: Refused | null = null;
   count: ViewCount | null = null;
   editor: Editor | null = null;
-  /** The records above that of a new one that is being written, the nearest first. */
-  #above: { ids: readonly RecordId[]; isAll: boolean } = { ids: [], isAll: false };
+  /** The records above one behind which a new one is being written, the nearest first. */
+  #above: { of: RecordId | null; ids: readonly RecordId[]; isAll: boolean } = NONE_ABOVE;
   isBroken = false;
   /** Of a container inside the file. */
   #indexed: number | null = null;
@@ -364,9 +365,11 @@ export class TabPlace implements Place {
   /** See `Windows.above`. As they were seen last: the record itself can be gone by now. */
   get above(): { readonly ids: readonly RecordId[]; readonly isAll: boolean } {
     const { editor, windows } = this;
-    if (!editor?.isNew || !editor.id) return { ids: [], isAll: false };
-    this.#above = windows?.above(editor.id, MOST_ABOVE) ?? this.#above;
-    return this.#above;
+    if (!editor?.isNew || !editor.id) return NONE_ABOVE;
+    const { id: of } = editor;
+    const now = windows?.above(of, MOST_ABOVE);
+    if (now) this.#above = { of, ...now };
+    return this.#above.of === of ? this.#above : NONE_ABOVE;
   }
 
   /** The records whose new ids are wanted after a save. The most important ones come first. */

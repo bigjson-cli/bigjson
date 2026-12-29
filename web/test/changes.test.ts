@@ -1716,6 +1716,18 @@ describe('saved while an editor is open', () => {
     expect(one.place.editor).toEqual({ id: null, isNew: true, text: 'typed' });
     expect(notices).toEqual([]);
   });
+  it('of another new record, of which nobody knows what stands above it', async () => {
+    const page = await showAt200();
+    const { changes, one, viewId, progress } = page;
+    const at = (number: number) => idAt(page, number);
+    changes.openEditor(at(202), 'first', true);
+    changes.closeEditor();
+    // It is not among the rows.
+    changes.openEditor('0+9', 'typed', true);
+    // Those above the first one say nothing of this place.
+    progress(100, { done: true, anchors: [anchorOf(viewId, [], '77', { [at(201)]: '99' })] });
+    expect(one.place.editor).toMatchObject({ id: '77', text: 'typed' });
+  });
   it('and a filter hides what stands above', async () => {
     const page = await show();
     const { changes, session, one, progress, updated } = page;
