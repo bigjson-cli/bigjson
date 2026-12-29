@@ -7,9 +7,17 @@
 import type { TextRange } from '../../protocol/index.ts';
 import type { Text } from '../../text.ts';
 import * as queries from '../../texts/queries.ts';
+import { testOf } from '../evaluate.ts';
 import { QUERY_BYTES, QUERY_DEPTH } from '../limits.ts';
+import {
+  type Around,
+  QueryError as ConditionError,
+  type Cut,
+  type Reading,
+  readCondition,
+} from '../query.ts';
 import { utf8Length } from '../text.ts';
-import { FUNCTION_WORDS, type Lexeme, QueryError, read, STATEMENTS } from './lexer.ts';
+import { ASKING, FUNCTION_WORDS, type Lexeme, QueryError, read, STATEMENTS } from './lexer.ts';
 import { type NumberValue, numberOf, type Sign } from './number.ts';
 
 // -------------------------------------------------------------------- tree
@@ -17,10 +25,25 @@ import { type NumberValue, numberOf, type Sign } from './number.ts';
 export type StepName = 'filter' | 'map' | 'flatMap';
 export const STEPS: readonly StepName[] = ['filter', 'map', 'flatMap'];
 
-/** `.map(r => …)` behind the `$`. The place is that of its name. */
-export interface Step extends TextRange {
-  name: StepName;
-  function: Arrow;
+/** `.map(r => …)` or `.filter(…)` behind the `$`. The place is that of its name. */
+export type Step = TextRange &
+  ({ name: 'filter'; condition: Condition } | { name: 'map' | 'flatMap'; function: Arrow });
+
+/** What `filter`, `some`, `every` and `find` ask about a value. */
+export class Condition {
+  /** The names that it uses, with their places as in `name`. */
+  names: ReadonlyMap<string, number> = new Map();
+  /** Those of them that stand alone, without a step behind them. */
+  alone: ReadonlySet<string> = new Set();
+  /** Whether it is true for a value. */
+  test: ReturnType<typeof testOf> = () => false;
+
+  read(reading: Reading, around: readonly string[]): void {
+    const { names, alone } = reading.uses;
+    this.names = new Map(Array.from(names, (name) => [name, around.lastIndexOf(name)]));
+    this.alone = alone;
+    this.test = testOf(reading);
+  }
 }
 
 /** An arrow function. */
@@ -74,8 +97,10 @@ export type Link = TextRange &
     | { type: 'member'; name: string }
     | { type: 'at'; position: Node }
     | { type: 'method'; name: MethodName; args: Node[] }
-    /** A method that asks a function about each item. */
+    /** A method that calls a function for each item. */
     | { type: 'each'; name: EachName; function: Arrow }
+    /** A method that asks whether to keep an item. */
+    | { type: 'ask'; name: AskName; condition: Condition }
     | { type: 'reduce'; function: Arrow; initial: Node | null }
   );
 
@@ -89,17 +114,18 @@ interface Signature {
 }
 const signature = (args: string, least: number, most = least): Signature => ({ args, least, most });
 
-const EACH = ['map', 'filter', 'flatMap', 'some', 'every', 'find'] as const;
+const EACH = ['map', 'flatMap'] as const;
 export type EachName = (typeof EACH)[number];
+export type AskName = (typeof ASKING)[number];
 
 /** In the order of the reference. The hint looks at them in this order. */
 export const METHODS = {
   map: signature('f', 1),
-  filter: signature('f', 1),
+  filter: signature('condition', 1),
   flatMap: signature('f', 1),
-  some: signature('f', 1),
-  every: signature('f', 1),
-  find: signature('f', 1),
+  some: signature('condition', 1),
+  every: signature('condition', 1),
+  find: signature('condition', 1),
   reduce: signature('f, start', 1, 2),
   includes: signature('x', 1),
   at: signature('i', 1),
@@ -116,7 +142,7 @@ export const METHODS = {
   replaceAll: signature('a, b', 2),
   padStart: signature('n, s', 1, 2),
 };
-export type MethodName = Exclude<keyof typeof METHODS, EachName | 'reduce'>;
+export type MethodName = Exclude<keyof typeof METHODS, EachName | AskName | 'reduce'>;
 
 export const FUNCTIONS = {
   Number: signature('x', 1),
@@ -240,7 +266,9 @@ class Parser {
   readonly #closing: ReadonlyMap<number, number>;
   /** The names that hold here, from the outside. */
   readonly #names: string[] = [];
-  /** The same, for each function. */
+  /** What stands in the brackets of those that ask, in the order of the text. */
+  readonly #unread: { condition: Condition; cut: Cut; around: Around }[] = [];
+  /** The names again, for each function. */
   readonly #functions: string[][] = [];
   #at = 0;
   #depth = 0;
@@ -255,6 +283,18 @@ class Parser {
   }
 
   query(): Step[] {
+    let steps: Step[];
+    try {
+      steps = this.#steps();
+    } catch (error) {
+      this.#readConditions();
+      throw error;
+    }
+    this.#readConditions();
+    return steps;
+  }
+
+  #steps(): Step[] {
     if (this.#next?.text !== '$') this.#fail(queries.expectedQuery);
     this.#at += 1;
     if (!this.#next) this.#fail(queries.expectedStep);
@@ -355,8 +395,39 @@ class Parser {
       this.#fail(queries.noStep(name));
     }
     this.#at += 1;
+    const range = { start: word.start, end: word.end };
+    if (name === 'filter') return { name, condition: this.#condition('step'), ...range };
     const { made } = this.#functionCall(word, name, NAMES_OF_STEP);
-    return { name, function: made, start: word.start, end: word.end };
+    return { name, function: made, ...range };
+  }
+
+  /** The brackets of what asks, and the condition in them. All of it is one level. */
+  #condition(place: 'step' | 'method'): Condition {
+    return this.#within('(', ')', () => {
+      // The lexer puts it behind each such bracket.
+      const { cut } = this.#next as Lexeme;
+      this.#at += 1;
+      const condition = new Condition();
+      this.#unread.push({ condition, cut: cut as Cut, around: { names: [...this.#names], place } });
+      return condition;
+    });
+  }
+
+  /**
+   * Reads the conditions so far, each when all levels of the query around it are left: both can
+   * have 200 of them, and together they are too deep for the stack. The query fails only behind
+   * the conditions that it has come by, so the error of one of them goes first.
+   */
+  #readConditions(): void {
+    for (const { condition, cut, around } of this.#unread) {
+      try {
+        condition.read(readCondition(this.#text, cut, around), around.names);
+      } catch (error) {
+        if (!(error instanceof ConditionError)) throw error;
+        const { message, start, end } = error;
+        throw new QueryError(message, { start, end });
+      }
+    }
   }
 
   /** The brackets of what takes a function, and all in them. */
@@ -436,10 +507,10 @@ class Parser {
   /** Fails at the names of a function that stands where none can. */
   #failFunction(): never {
     const close = this.#closing.get(this.#at);
-    if (this.#symbol !== '(' || close === undefined) this.#fail(queries.functionOnlyInMethods);
+    if (this.#symbol !== '(' || close === undefined) this.#fail(queries.functionOnlyInShaping);
     const first = this.#lexemes[this.#at + 1] as Lexeme;
     const last = this.#lexemes[Math.max(close - 1, this.#at + 1)] as Lexeme;
-    this.#fail(queries.functionOnlyInMethods, { start: first.start, end: last.end });
+    this.#fail(queries.functionOnlyInShaping, { start: first.start, end: last.end });
   }
 
   // ---------------------------------------------------------- the levels
@@ -590,6 +661,9 @@ class Parser {
     if (isOneOf(EACH, name)) {
       const { made } = this.#functionCall(word, name, NAMES_OF_EACH);
       return { type: 'each', name, function: made, ...range() };
+    }
+    if (isOneOf(ASKING, name)) {
+      return { type: 'ask', name, condition: this.#condition('method'), ...range() };
     }
     return { type: 'method', name, args: this.#arguments(word, name, METHODS[name]), ...range() };
   }

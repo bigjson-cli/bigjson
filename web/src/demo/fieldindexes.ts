@@ -63,59 +63,74 @@ function namesOf(steps: Extract<Node, { type: 'path' }>['steps']): string[] {
 }
 
 /** The fields that a condition reads. `isWhole`: it looks at whole records too. */
-function fieldsOf(text: string): { fields: string[][]; isWhole: boolean } {
+export function fieldsOf(text: string): { fields: string[][]; isWhole: boolean } {
   const fields = new Map<string, string[]>();
   let isWhole = false;
-  const visit = (node: Node): void => {
+  const readsSteps = (steps: Extract<Node, { type: 'path' }>['steps']) => {
+    const names = namesOf(steps);
+    if (names.length === 0) isWhole = true;
+    else fields.set(pathText(names), names);
+  };
+  /** `isOfItem`: paths start at an item, so only `$record` leads to a field. */
+  const visit = (node: Node, isOfItem: boolean): void => {
+    const both = (child: Node) => visit(child, isOfItem);
     switch (node.type) {
       case 'or':
       case 'and':
-        node.items.forEach(visit);
+        node.items.forEach(both);
         break;
       case 'not':
       case 'truthy':
       case 'group':
-        visit(node.item);
+      case 'negate':
+        both(node.item);
+        break;
+      case 'calculate':
+        both(node.first);
+        for (const { item } of node.others) both(item);
         break;
       case 'compare':
       case 'text':
-        visit(node.left);
-        visit(node.right);
+        both(node.left);
+        both(node.right);
         break;
       case 'in':
       case 'is':
-        visit(node.left);
+        both(node.left);
         break;
-      case 'call':
-        // The second argument of these speaks of an item of the first.
-        (['any', 'all', 'count'].includes(node.name) ? node.args.slice(0, 1) : node.args).forEach(visit);
+      case 'call': {
+        // What is behind the first argument of these speaks of an item of it.
+        const isOverItems = ['any', 'all', 'count', 'sum'].includes(node.name);
+        for (const [at, argument] of node.args.entries())
+          visit(argument, isOfItem || (isOverItems && at > 0));
         break;
+      }
       case 'path': {
-        const names = namesOf(node.steps);
-        if (names.length === 0) isWhole = true;
-        else fields.set(pathText(names), names);
+        const { base, steps } = node;
+        if (base === 'record' || (base === undefined && !isOfItem)) readsSteps(steps);
+        else if (typeof base === 'object' && 'json' in base) both(base.json);
         break;
       }
       case 'search':
-        isWhole = true;
+        if (!isOfItem) isWhole = true;
         break;
       case 'meta':
         if (node.name === 'raw') isWhole = true;
         break;
     }
   };
-  visit(parse(text));
+  visit(parse(text), false);
   return { fields: [...fields.values()], isWhole };
 }
 
 /** Reads the path of a field as the field list writes it. */
-function readField(text: string): string[] {
+export function readField(text: string): string[] {
   let node: Node | null = null;
   try {
     node = parse(text);
   } catch {}
   if (node?.type === 'truthy') node = node.item;
-  const names = node?.type === 'path' ? namesOf(node.steps) : [];
+  const names = node?.type === 'path' && !node.base ? namesOf(node.steps) : [];
   if (names.length === 0) throw new Refusal('index_refused', filters.expectedFieldPath);
   return names;
 }

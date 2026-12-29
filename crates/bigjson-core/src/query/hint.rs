@@ -1,7 +1,7 @@
 //! The words that the language knows, and which of them a wrong one is close to (Queries
 //! reference, 8.1, 9 and 11).
 
-use super::tree::{Call, Each, Method};
+use super::tree::{Call, Each, Keep, Method};
 use crate::cond::{Kind, MetaField};
 use crate::limits::HINT_MAX_DISTANCE;
 
@@ -21,6 +21,8 @@ pub(super) struct Called<T> {
 pub(super) enum MethodKind {
     /// Its first argument is a function, which it asks about each item.
     Each(Each),
+    /// In its `( )` stands a condition, which it asks about each item.
+    Keep(Keep),
     /// Its first argument is a function too.
     Reduce,
     Plain(Method),
@@ -53,16 +55,20 @@ const fn called<T>(
 /// All methods, in the order of the Queries reference, 11.2.
 pub(super) const METHODS: [Called<MethodKind>; 20] = {
     use MethodKind::{Plain, Reduce};
+    // What does not fit in their `( )` is a mistake of the condition: nobody counts it.
+    const fn keep(keep: Keep, name: &'static str, signature: &'static str) -> Called<MethodKind> {
+        called(name, MethodKind::Keep(keep), signature, 1, 1)
+    }
     const fn each(each: Each, name: &'static str, signature: &'static str) -> Called<MethodKind> {
         called(name, MethodKind::Each(each), signature, 1, 1)
     }
     [
         each(Each::Map, "map", "map(f)"),
-        each(Each::Filter, "filter", "filter(f)"),
+        keep(Keep::Filter, "filter", "filter(condition)"),
         each(Each::FlatMap, "flatMap", "flatMap(f)"),
-        each(Each::Some, "some", "some(f)"),
-        each(Each::Every, "every", "every(f)"),
-        each(Each::Find, "find", "find(f)"),
+        keep(Keep::Some, "some", "some(condition)"),
+        keep(Keep::Every, "every", "every(condition)"),
+        keep(Keep::Find, "find", "find(condition)"),
         called("reduce", Reduce, "reduce(f, start)", 1, 2),
         called("includes", Plain(Method::Includes), "includes(x)", 1, 1),
         called("at", Plain(Method::At), "at(i)", 1, 1),

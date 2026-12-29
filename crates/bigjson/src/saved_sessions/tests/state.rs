@@ -189,7 +189,7 @@ fn a_session_keeps_its_queries() {
     let sessions = place.of_user();
     let queries = vec![
         filter("$.map(r => ({id: r.id}))", false),
-        filter("$.filter(r => r.ok)\n .map(r => r.id)", true),
+        filter("$.filter(ok)\n .map(r => r.id)", true),
         filter("$.flatMap(r => r.items)", false),
     ];
     let file = Path::new("/data/a.json");
