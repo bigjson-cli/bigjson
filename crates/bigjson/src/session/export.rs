@@ -9,6 +9,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
 use bigjson_core::profile::Profile;
 use bigjson_core::save::{Counted, To};
+use bigjson_text::{exporting, saving};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::message::refused_in_read_only;
@@ -154,18 +155,18 @@ async fn read_plan(
 fn download_name(view: &View, format: ExportFormat) -> String {
     let name = Path::new(view.file.name());
     let stem = name.file_stem().unwrap_or(name.as_os_str());
-    let what = if view.filter.is_some() {
-        "filtered"
-    } else {
-        "export"
-    };
     let extension = match format {
         ExportFormat::Jsonl => "jsonl",
         ExportFormat::Json => "json",
         ExportFormat::Csv => "csv",
         ExportFormat::Tsv => "tsv",
     };
-    format!("{}.{what}.{extension}", stem.to_string_lossy())
+    let stem = stem.to_string_lossy();
+    if view.filter.is_some() {
+        exporting::name_filtered(extension, stem).into()
+    } else {
+        exporting::name_export(extension, stem).into()
+    }
 }
 
 /// Where a file at this path is written. Blocks.
@@ -181,12 +182,9 @@ fn target(app: &App, path: &str) -> Result<PathBuf, Failure> {
 /// An export holds only a part of an open file, so it never takes its place.
 fn is_open(target: &Path) -> Failure {
     let name = target.file_name().unwrap_or(target.as_os_str());
-    Failure::new(
+    Failure::said(
         ErrorCode::WriteFailed,
-        format!(
-            "{} is open here. Choose another name.",
-            name.to_string_lossy()
-        ),
+        saving::target_is_open(name.to_string_lossy()),
     )
 }
 
