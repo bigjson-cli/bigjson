@@ -306,9 +306,15 @@ export function mountRowActions(session: Session): void {
 
   /** Off with several files in view. A press says why, also to whoever sees no tooltip. */
   function turnEditing(): void {
-    for (const button of [edit, restore]) button.setAttribute('aria-disabled', String(!session.canEditRows));
-    sayAs(edit, 'title', session.canEditRows ? editing.edit : editing.oneFileToEdit);
-    sayAs(restore, 'title', session.canEditRows ? editing.restore : editing.oneFileToEdit);
+    const isOff = session.canEdit && !session.canEditRows;
+    for (const button of [edit, restore]) {
+      if (isOff) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
+    sayAs(edit, 'title', isOff ? editing.oneFileToEdit : editing.edit);
+    // Its word stands on it.
+    if (isOff) sayAs(restore, 'title', editing.oneFileToEdit);
+    else restore.removeAttribute('title');
   }
 
   function place(): void {

@@ -957,7 +957,7 @@ mark {
   height: 24px;
 }
 .row-actions [aria-disabled="true"] {
-  color: var(--text-faint);
+  opacity: 0.45;
 }
 .conditions {
   max-width: min(420px, calc(100vw - 16px));

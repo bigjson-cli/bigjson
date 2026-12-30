@@ -353,12 +353,22 @@ function editorRow(element: HTMLElement | null): HTMLElement {
   return row;
 }
 
+/** A place in a file of the list. Without an anchor it is the first record. */
+type Start = Pick<Place, 'anchor' | 'fraction' | 'current'> & { file: FileId };
+
+const pick = ({ anchor, fraction, current }: Place) => ({ anchor, fraction, current });
+
 /** The host is the element `#viewport`. */
 export function mountDataView(host: HTMLElement, session: Session): DataView {
   let place: Place | null = null;
   let rows: Rows | null = null;
   /** Several files in view as one list. `rows` and `place` are those of the first row then. */
   let list: OneList<Rows> | null = null;
+  /**
+   * Where the list was put, until that is on the screen: before then `Session.place` can be another
+   * file, and the list can be made again. `by` and `seen`: another anchor there is a newer wish.
+   */
+  let put: { start: Start; by: Place; seen: Place['anchor'] } | null = null;
   let stopListening = () => {};
   /** A "Go to" that came before the view was open. */
   let wish: { place: Place; target: GoTarget } | null = null;
@@ -443,7 +453,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   /** `Session.place` is that of the first row. */
   function standAtTop(of: OneList<Rows>): void {
     const part = scroller.anchor && of.partOf(scroller.anchor.id);
-    if (part) session.standAt(part.file);
+    if (part) {
+      put = null;
+      session.standAt(part.file);
+    }
     follow(of);
   }
   function follow(of: OneList<Rows>): void {
@@ -632,6 +645,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function leaveList(): void {
     list?.stop();
     list = null;
+    put = null;
   }
 
   /** The first record on the screen, or where it was, in the files that are in view now. */
@@ -652,21 +666,28 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       was !== null &&
       was.path.length === 0 &&
       (before !== null || made.parts.some((part) => part.place === was));
+    const isPut = put !== null && !(put.by === next && put.seen !== next.anchor);
     const from = isIn ? was : next;
-    const own = from.file.info.id;
-    const { anchor, current, fraction } = from;
+    const start = put && isPut ? put.start : { ...pick(from), file: from.file.info.id };
+    const { file: own, anchor, current, fraction } = start;
     const key = made.placeFor(`${own}/${anchor?.id ?? 'unread'}`, before?.keys ?? [`${own}`]); // not a text: an id
     list = made;
     edited = session.changes.edited?.editor ?? null;
     rows = made.parts.find((part) => part.place === next)?.rows ?? null;
     applyLook();
     const isThere = anchor !== null && key === `${own}/${anchor.id}`;
-    const start = key === null ? null : isThere ? { ...anchor, id: key } : { id: key, line: 0, px: 0 };
+    const first = key === null ? null : isThere ? { ...anchor, id: key } : { id: key, line: 0, px: 0 };
+    const file = key === null ? undefined : made.partOf(key)?.file.info.id;
+    if (file === undefined) put = null;
+    else {
+      const begun = { file, anchor: null, fraction: 0, current: null };
+      put = { start: file === own ? start : begun, by: next, seen: next.anchor };
+    }
     scroller.setTicks(null);
     scroller.show(
       made.joined,
       {
-        anchor: start,
+        anchor: first,
         fraction: key === null ? 1 : fraction,
         current: current && lineOf({ ...current, file: own }),
       },

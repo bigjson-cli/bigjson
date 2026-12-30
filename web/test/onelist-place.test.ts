@@ -76,3 +76,32 @@ it.each(['a', 'b', 'c'])('when a change in %s is saved', async (name) => {
   await settle();
   expect(rowsOf(shown)[0]).toBe('b5');
 });
+
+it('when another file comes into view, and its view is open before anything is drawn', async () => {
+  const shown = await atB5();
+  const { session } = shown;
+  const [a, b, c] = ['a', 'b', 'c'].map((name) => file(shown, name).info.id) as [number, number, number];
+  session.choose({ files: [b], before: null, last: b });
+  await settle();
+  expect(rowsOf(shown)[0]).toBe('b5');
+  const frames: (() => void)[] = [];
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run));
+  const go = async () => {
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => setTimeout(run));
+    for (const run of frames.splice(0)) run();
+    await settle();
+  };
+  session.choose({ files: [b, c], before: null, last: c });
+  await until(() => file(shown, 'c').place.windows !== null, 'the view');
+  await settle();
+  await go();
+  expect(rowsOf(shown)[0]).toBe('b5');
+  // The same when the filter comes before the frame, and when the file of the first row goes.
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run));
+  session.choose({ files: [a, b, c], before: null, last: a });
+  void session.setFilter('n >= 3');
+  await until(() => file(shown, 'a').place.filter !== null, 'the filter');
+  await settle();
+  await go();
+  expect(rowsOf(shown)[0]).toBe('b5');
+});
