@@ -105,6 +105,25 @@ test('asks before it replaces', async ({ page, run }, testInfo) => {
 
 // ------------------------------------------ what the reviews of the server found
 
+test('a question with a long name keeps its buttons in sight', async ({ page, run }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await openPage(page, await run({ files: [twoThousand()] }));
+  await filtered(page);
+  const name = `${'a'.repeat(234)}.jsonl`;
+  // The path of a test is long already, and a system has a limit for a whole path too.
+  const path = testInfo.outputPath(name);
+  writeFileSync(path, 'mine');
+  await writeTo(page, path);
+  await exportButton(page).click();
+  const question = page.getByRole('dialog', { name: exportTexts.replaceTitle(name) });
+  await expect(question).toBeVisible();
+  const [scrolled, shown] = await question.evaluate((element) => [element.scrollWidth, element.clientWidth]);
+  expect(scrolled).toBe(shown);
+  for (const button of await question.getByRole('button').all()) {
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('a download has the name that the page suggests', async ({ page, run }, testInfo) => {
   const path = testInfo.outputPath('events.log');
   copyFileSync(twoThousand(), path);
