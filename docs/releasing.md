@@ -50,7 +50,7 @@ Advice: public, because the package names the address for faults. Look at the la
 On GitHub, in the repository:
 
 1. **Settings → Environments → New environment** → name `npm` → **Configure environment**.
-2. Tick **Required reviewers**, add yourself, leave "Prevent self-review" off, **Save protection rules**. A public repository has this box on every plan, a private one only with GitHub Enterprise: that is why step 4 comes first. **So while the repository is private, nobody is asked before a version is published: the variable `NPM_PUBLISH` and the tag are the only gates.** Whoever may push a tag may then publish.
+2. **Not needed; the owner decided on 2026-12-30 to go without it.** Then the coordinator asks before each tag, and nothing is published without a yes. Who wants GitHub to ask as well: tick **Required reviewers**, add yourself, leave "Prevent self-review" off, **Save protection rules**. A public repository has this box on every plan, a private one only with GitHub Enterprise: that is why step 4 comes first. **So while the repository is private, nobody is asked before a version is published: the variable `NPM_PUBLISH` and the tag are the only gates.** Whoever may push a tag may then publish.
 3. Under **Deployment branches and tags** choose **Selected branches and tags** and add the tag rule `v*`, if it is offered.
 4. **Do not make the variable yet.** Without `NPM_PUBLISH` the workflow publishes nothing, which is what the first version needs. Later: **Settings → Secrets and variables → Actions → Variables → New repository variable**, name `NPM_PUBLISH`, value `yes`.
 
@@ -150,6 +150,7 @@ From then on a version is: the coordinator raises it, you push the tag, GitHub b
 | What | Who | Where the proof is |
 |---|---|---|
 | All checks of the rules for sessions pass on the commit | a session on Linux | its report |
+| The Rust tests pass for the shipped Linux program, too: `cargo test --workspace --release --no-fail-fast --target x86_64-unknown-linux-musl`. It has another allocator than the normal build | a session on Linux | its report |
 | No fault is open that the release must not have | coordinator | `docs/HANDOFF.md`, "Held faults" |
 | The tests pass on macOS and Windows | GitHub | step 6 |
 | The packages are right | `node npm/check.mjs`, here and in the run | step 7 |
