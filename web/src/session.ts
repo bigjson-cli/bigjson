@@ -60,6 +60,7 @@ import type {
   ViewSpec,
 } from './protocol/index.ts';
 import { placesFor, viewOf } from './savestate.ts';
+import { type InScope, Scope } from './scope.ts';
 import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
 import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
@@ -237,6 +238,8 @@ export class Session {
   readonly changes: Changes;
   readonly look = { wrap: false, colours: true };
   #files: TabFile[] = [];
+  /** What narrows the records of the files in view. */
+  readonly #scope = new Scope();
   #editors: Editors | null = null;
   #active: TabFile | null = null;
   #theme: Theme;
@@ -263,8 +266,8 @@ export class Session {
   /** The newest preview of an export. */
   #preview: AbortController | null = null;
   #viewsOpening = 0;
-  /** The newest filter that the user asked for in each place, also when there is no answer yet. */
-  readonly #wishes = new WeakMap<TabPlace, symbol>();
+  /** The newest filter that the user asked for in each scope, also when there is no answer yet. */
+  readonly #wishes = new WeakMap<Scope, symbol>();
   /** What was told about views whose `view.open` is not answered yet, as far as is known here. */
   readonly #early = new Map<ViewId, { count?: ViewCount; isBroken?: boolean }>();
 
@@ -323,6 +326,7 @@ export class Session {
     this.client = client;
     this.stages = new Stages(this.#stageHost());
     this.changes = new Changes(this.#changeHost());
+    this.#scope.onApplied = (by, before) => this.#leaveOld(by, before);
     this.#theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     client.on('files.updated', ({ files }) => {
       const shown = this.#active?.info.id;
@@ -391,7 +395,7 @@ export class Session {
         // The same stage again keeps what is applied in the bar.
         if (stage === place.stage) return this.#open(place, undefined, { stage });
         // A filter on its way was for the stage that is left: nobody misses it.
-        this.#wishes.delete(place);
+        this.#wishes.delete(place.scope);
         return this.#open(place, { ...NOTHING, search: place.search }, { stage });
       },
       enterFilter: (text) => this.enterFilter(text),
@@ -813,7 +817,7 @@ export class Session {
         if (known !== before[index]) isNew = true;
         if (!known) {
           isNew = true;
-          const file = new TabFile(info, this.#depth);
+          const file = new TabFile(info, this.#depth, this.#scope);
           this.#arrived.add(file);
           return file;
         }
@@ -833,6 +837,8 @@ export class Session {
         this.#arrived.delete(file);
         for (const place of file.places) this.#drop(place);
       }
+      // The next file that is opened begins with all of its records.
+      if (before.length > 0 && this.#files.length === 0) this.#scope.clear();
       if (isNew) this.emit('files');
       const active = this.#active;
       if (active && !this.#files.includes(active)) {
@@ -1294,7 +1300,9 @@ export class Session {
     this.#askForDraft(place);
     // With an outline, the tree comes before the view.
     if (!place.outline) void this.stages.load(place);
-    if (place.windows) {
+    if (this.#takeOver(place)) {
+      // It has the search and the filter that were on their way in another file.
+    } else if (place.windows) {
       this.#tellGone();
       // Another tab can have read the file again while it was hidden, and nothing tells that.
       this.#hint();
@@ -1318,6 +1326,62 @@ export class Session {
     // The file may have been read again, and then its trees are others.
     place.areStagesKnown = false;
     this.#recent = this.#recent.filter((other) => other !== place);
+  }
+
+  /** The places of whole files: they share one search and one filter. */
+  get #roots(): TabPlace[] {
+    return this.#files.flatMap((file) => file.knownPlace([]) ?? []);
+  }
+
+  /** One file shows another search or filter now. The views of the others are old. */
+  #leaveOld(by: InScope, before: Scope['filter']): void {
+    const old = keyOfWanted({ ...NOTHING, search: before?.search ?? '', filter: before?.text ?? '' });
+    for (const place of this.#roots) {
+      const { windows, opening, editor } = place;
+      if (place === by || (!windows && !opening)) continue;
+      // Only a view is told where the record of the editor is after a save.
+      if (place !== this.#place && !(editor && windows)) this.#drop(place);
+      // A newer filter can be on its way here.
+      else if (!opening || keyOfWanted(opening.wanted) === old) void this.#open(place);
+    }
+    if (by !== this.#place && this.#place?.scope === this.#scope) this.emit('filter');
+  }
+
+  /**
+   * Another file is shown while a search or a filter was on its way: it goes along. `false`: none
+   * was, or the view here has it already.
+   */
+  #takeOver(place: TabPlace): boolean {
+    if (place.scope !== this.#scope) return false;
+    const from = this.#roots.find(
+      (other) =>
+        other !== place &&
+        other.opening &&
+        // The filter of a stage is for its own list, and the first view after a session joins them.
+        other.opening.stage === other.stage &&
+        other.joins === null &&
+        keyOfWanted(other.opening.wanted) !== keyOfWanted(other.applied),
+    );
+    const before = from?.opening;
+    const { pause } = place;
+    if (!before && !pause) return false;
+    if (from) from.opening = null;
+    if (before?.held) {
+      // "Show in context" ends both. Its record is not in this file.
+      place.search = '';
+      if (place.draft === before.bar.draft) place.draft = '';
+    }
+    const wanted = { ...(before?.wanted ?? place.applied), search: place.search };
+    if (this.#isShown(place, wanted, place.stage)) {
+      clearTimeout(pause?.timer);
+      place.pause = null;
+      pause?.end(true);
+      if (before) before.next = Promise.resolve(true);
+      return false;
+    }
+    const isOpen = this.#open(place, wanted);
+    if (before) before.next = isOpen;
+    return true;
   }
 
   /**
@@ -1381,7 +1445,7 @@ export class Session {
       // It was deleted while the tree, or the index, was on its way. The place has left it, and
       // the text was a filter in it: it stays in the bar, and the user is told of the stage.
       clearTimeout(slow);
-      this.#wishes.delete(place);
+      this.#wishes.delete(place.scope);
       await this.#open(place, { ...NOTHING, search: place.search }, { stage: place.stage });
       return false;
     }
@@ -1492,7 +1556,7 @@ export class Session {
       this.#tellGone();
     });
     // Nobody has to be told that the filter was not applied: the note says why.
-    if (isLeft) this.#wishes.delete(place);
+    if (isLeft) this.#wishes.delete(place.scope);
     return !isLeft;
   }
 
@@ -1610,7 +1674,7 @@ export class Session {
       if (place === this.#place) this.emit('filter');
       return;
     }
-    this.#wishes.delete(place); // it is answered, and what is wrong is told here
+    this.#wishes.delete(place.scope); // it is answered, and what is wrong is told here
     this.#act(() => {
       const isOnScreen = place === this.#place;
       if (text && link === undefined && (code === 'filter' || code === 'regex')) {
@@ -1733,7 +1797,7 @@ export class Session {
     place.refused = null;
     const wanted = { ...place.wanted, filter: text.trim() };
     const wish = Symbol('filter');
-    this.#wishes.set(place, wish);
+    this.#wishes.set(place.scope, wish);
     // When another stage is on its way, the text is for that one.
     const { stage } = place.opening ?? place;
     const { joins } = place;
@@ -1744,7 +1808,7 @@ export class Session {
       // In the stage of a session it is only a part of what is applied.
       (joins === null && place.applied.filter !== wanted.filter)
     ) {
-      if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted.filter);
+      if (this.#wishes.get(place.scope) === wish) this.#tellLost(place, wanted.filter);
       return false;
     }
     if (wanted.filter) this.#remember('filter', wanted.filter);
@@ -1859,7 +1923,7 @@ export class Session {
     const applying = place?.applying ?? null;
     // Opening the applied filter again is nothing to call back. Removing it is.
     if (!place || applying === null || applying === (place.filter?.text ?? '')) return;
-    this.#wishes.delete(place);
+    this.#wishes.delete(place.scope);
     place.opening = null;
     // Before the first view there is nothing to stay with, so it is asked for again.
     if (place.windows && (place.pause || isSearchApplied(place))) this.emit('filter');
@@ -1900,7 +1964,7 @@ export class Session {
     this.#moved();
     const place = this.#place;
     if (!place?.filter) return;
-    this.#wishes.delete(place);
+    this.#wishes.delete(place.scope);
     const { text, search } = place.filter;
     // Without a search and a filter it is the stage that hides the neighbours.
     const above = place.stages.find(({ id }) => id === place.stage)?.parent ?? null;
@@ -1929,12 +1993,12 @@ export class Session {
     const draft: FilterDraft = new FilterDraft({
       // Of a list that is not on the screen it asks when somebody looks at it again.
       analyze: async (text, cursor) => {
-        if (own !== this.#place) return null;
+        if (own.scope !== this.#place?.scope) return null;
         return this.#analyze('draft', { text, cursor, tree: true });
       },
       changed: () => {
         this.#noteWords(own);
-        if (own === this.#place) this.emit('filter');
+        if (own.scope === this.#place?.scope) this.emit('filter');
       },
     });
     own.filterDraft = draft;
