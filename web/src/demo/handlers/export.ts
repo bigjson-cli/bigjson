@@ -218,12 +218,11 @@ function targetOf(server: DemoServer, given: string, overwrite: boolean): string
 
 /** The views of an export, in the order of its records. */
 function viewsOf(tab: DemoTab, ids: readonly number[]): DemoView[] {
-  const views = ids.map((id) => tab.view(id));
-  if (views.length > TALLY_FILES || new Set(ids).size < ids.length) {
+  if (ids.length > TALLY_FILES || new Set(ids).size < ids.length) {
     // not a text: no page of ours asks for it
     throw new Refusal('bad_request', terminal.messageUnreadable('too many views, or one of them twice'));
   }
-  return views;
+  return ids.map((id) => tab.view(id));
 }
 
 export default {

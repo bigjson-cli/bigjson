@@ -583,6 +583,10 @@ it('a file that is closed meanwhile is left out of a profile', async () => {
   const { sampled, fields } = await asked;
   expect(sampled).toBe(320);
   expect(fields.map(({ path }) => path)).toEqual(['n']);
+  // Nor is it waited for.
+  await settle();
+  step.next();
+  await until(() => tab.events.some(({ ev }) => ev === 'profile.ready'), 'the better profile');
 });
 
 // ------------------------------------------------------------------------- exports
@@ -616,12 +620,37 @@ it('an export of several views', async () => {
   );
 
   await expect(write([first])).rejects.toMatchObject({ code: 'bad_request' });
+  const many = Array.from({ length: 500 }, (_, at) => 1_000 + at);
+  await expect(write(many)).rejects.toMatchObject({ code: 'bad_request' });
   await expect(write([second, second])).rejects.toMatchObject({ code: 'bad_request' });
   const ofOther = await viewOf(open(server), 1, null);
   await expect(write([ofOther + 100])).rejects.toMatchObject({ code: 'not_open' });
   await expect(write([ofOther])).rejects.toMatchObject({ code: 'not_open' });
   const onItself = write([second], { path: '/b.jsonl', overwrite: true });
   await expect(onItself).rejects.toMatchObject({ code: 'write_failed' });
+});
+
+it('a table has the columns of all files', async () => {
+  const step = new Stepper();
+  const samples = [named('a.jsonl', fileOf(['1', '2'])), numbers('b.jsonl', 640)];
+  const tab = open(new DemoServer({ samples, indexing: { steps: 2, step } }));
+  const steps = async () => {
+    for (let i = 0; i < 2; i++) {
+      await settle();
+      step.next();
+    }
+  };
+  await steps();
+  const first = await viewOf(tab, 1, null);
+  // Its records have no fields, so there are no columns.
+  await expect(tab.ask('export', { view: first, format: 'csv' })).rejects.toMatchObject({ code: 'query' });
+  // The other one is indexed from the start, and is waited for.
+  await tab.ask('file.close', { file: 2 });
+  const { file } = await tab.ask('file.open', { path: '/b.jsonl' });
+  const second = await viewOf(tab, file.id, null);
+  const both = tab.ask('export', { view: first, more: [second], format: 'csv' });
+  await steps();
+  expect(await both).toMatchObject({ records: 642, skipped: 0, failed: 0 });
 });
 
 it('an export of several views can be stopped between them', async () => {
