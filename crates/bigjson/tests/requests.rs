@@ -512,6 +512,10 @@ fn a_later_tab_learns_of_a_failed_index() {
 fn a_closed_file_takes_its_failure_with_it() {
     let (server, mut first, file, _error) = with_failed_index();
     first.ask("file.close", json!({ "file": file["id"] }));
+    // The list follows a moment later, and a tab that has come by then would hear it, too.
+    first.next_that("the empty list", |message| {
+        message["ev"] == "files.updated" && message["files"] == json!([])
+    });
     let mut later = server.tab();
     later.ask("prefs.get", json!({}));
     assert!(later.waiting.is_empty(), "{:?}", later.names());
