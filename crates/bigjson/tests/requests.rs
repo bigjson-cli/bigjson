@@ -351,11 +351,8 @@ fn a_reload_tells_that_the_lists_moved() {
 
     server.write("a.json", TWICE);
     assert_eq!(again(&mut tab), Some(json!(2)));
-    let list = named(&mut tab, "orders");
-    let twice = json!({ "file": file["id"], "container": list, "spec": null });
-    let view = tab.ask("view.open", twice);
-    let answer = tab.window(&view["view"], json!({ "fraction": 0 }), 1, 9);
-    assert_eq!(each(&answer, "text"), ["5", "6"]);
+    // `at` gives the last one.
+    assert_eq!(named(&mut tab, "orders"), at(TWICE, "orders"));
     assert_eq!(named(&mut tab, "users"), "container_gone");
 
     // No names lead into a list, or into lines.
