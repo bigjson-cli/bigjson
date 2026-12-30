@@ -163,7 +163,7 @@ test('what is piped in can be closed, and a file be dropped beside it', async ({
   await close.focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Close stdin?' });
-  await expect(dialog).toContainText('bigjson stops reading standard input.');
+  await expect(dialog).toContainText('bigjson stops reading the piped data');
   await dialog.getByRole('button', { name: common.cancel }).click();
   await expect(names(page)).toHaveCount(2);
   await close.focus();

@@ -281,7 +281,7 @@ it('a thousand entries of a cut list, and a thousand chosen files are counted', 
   $('open-files').click();
   await until(() => rows().length === 1_000, 'the files');
   expect(dialog()?.querySelector('.browser-note')?.textContent).toBe(
-    'Only the first 1000 entries are shown.',
+    'Only the first 1000 files and folders are shown',
   );
   // A thousand clicks would mark a thousand rows each, so the message of the button is asked.
   expect(sidebar.openCount(1_000)).toBe('Open 1000 files');

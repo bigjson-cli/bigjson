@@ -154,7 +154,7 @@ test('names from a session are text', async ({ page, run, said }, testInfo) => {
   // A file that is not there.
   await page.goto((await run({ args: ['--session', IMAGE] })).url);
   await expect(page.locator('#files .file.missing')).toContainText(NAME);
-  await expect(page.locator('#files .file.missing')).toContainText('not found');
+  await expect(page.locator('#files .file.missing')).toContainText('Not found');
 
   const injected = await page.evaluate(() => ({
     mark: (window as unknown as { mark?: number }).mark ?? null,
