@@ -329,7 +329,7 @@ it('with `--read-only` nothing is asked for', async () => {
   expect(one.place.kept()).toEqual(['0']);
 });
 
-it('where no editing is offered, a connection that comes back is not asked about changes', async () => {
+it('with `--read-only`, a connection that comes back is not asked about changes', async () => {
   const { client, backend, one, sent } = await show();
   one.place.anchor = { id: '0', line: 0, px: 0 };
   const [connect] = [backend.connect];
@@ -338,7 +338,7 @@ it('where no editing is offered, a connection that comes back is not asked about
     const { onMessage } = transport;
     transport.onMessage = (listener) =>
       onMessage.call(transport, (message) =>
-        listener('limits' in message ? { ...message, editing: false } : message),
+        listener('limits' in message ? { ...message, readOnly: true } : message),
       );
     return transport;
   };

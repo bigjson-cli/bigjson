@@ -20,8 +20,6 @@ pub struct HelloAnswer {
     pub run: String,
     /// Started with `--read-only`.
     pub read_only: bool,
-    /// Whether the page offers editing. With `--read-only` there is none either way.
-    pub editing: bool,
     /// The folders given with `--root`. Empty when there is no such limit.
     pub roots: Vec<String>,
     pub limits: Limits,
