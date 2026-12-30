@@ -1,10 +1,10 @@
 # bigjson UI reference: what the approved preview does
 
-Since 2026-12-29 the look (colours, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. The same design is in the repository, in [`design/`](../../../design/README.md), and is always up to date. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behaviour.
+Since 2026-12-29 the look (colors, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. The same design is in the repository, in [`design/`](../../../design/README.md), and is always up to date. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behavior.
 
 Date: 2026-12-23. Source: `design/mockup/` (`index.html`, `css/`, the non-test modules in `js/`).
 
-This document describes the preview as built. It is for the people who port it to TypeScript and the people who test the port. Data in the preview is simulated; section 12 lists what must not be ported as product behaviour. `(not confirmed)` marks a behaviour that depends on the browser and was not settled by reading the code. **[product]** marks what the preview does not have and the product adds.
+This document describes the preview as built. It is for the people who port it to TypeScript and the people who test the port. The words are those of the product, from the catalogue in `crates/bigjson-text/texts/`; the preview still has some older ones. Data in the preview is simulated; section 12 lists what must not be ported as product behavior. `(not confirmed)` marks a behavior that depends on the browser and was not settled by reading the code. **[product]** marks what the preview does not have and the product adds.
 
 Run: `node design/mockup/serve.mjs`, then open `http://localhost:4173`. Tests: `npm test` in `design/mockup` (222 tests pass).
 
@@ -23,14 +23,14 @@ The page is a grid of three rows: top bar 40px, main area (the rest), status bar
 | Sidebar | 252px, raised background, right border | Files head 34px; file rows 42px each; drop hint (dashed box, margin 8px 12px 4px); Fields head 34px with top border and 8px margin above; field search 26px; field list takes the rest and scrolls; field rows 24px |
 | Content | Column: filter bar, suggestion strip, view bar, data view, pending bar | |
 | Filter bar | Min height 44px, padding 7px 8px, raised background | One row, controls 28px high: mode switch, query box (fills) or schema bar, `Bulk edit`. Error line below the row, 12px, left margin 146px. A 2px accent progress line runs along the bottom edge while counting |
-| Suggestion strip | 34px; 22px when folded | Label, chips (scroll sideways, no scrollbar, right 32px fade out), fold button |
-| View bar | 32px, 12px text | Breadcrumb, spacer, collapse all, expand all, depth buttons, divider, `Colours`, `Wrap` |
+| Suggestion strip | 34px; 22px when collapsed | Label, chips (scroll sideways, no scrollbar, right 32px fade out), collapse button |
+| View bar | 32px, 12px text | Breadcrumb, spacer, collapse all, expand all, depth buttons, divider, `Colors`, `Wrap` |
 | Data view | Fills the rest, clips its content | Rows end 14px from the right edge; the scrollbar is in that strip |
-| Gutter | Width: (digits × 1ch) + 38px; padding right 6px | `digits` = the larger of 3 and the length of the formatted record total (commas counted). Holds change bar (3px, left edge), violation dot (6px, at left 7px, top 8px), record number, fold arrow (18px wide) |
+| Gutter | Width: (digits × 1ch) + 38px; padding right 6px | `digits` = the larger of 3 and the length of the formatted record total (commas counted). Holds change bar (3px, left edge), dot of a record that does not fit (6px, at left 7px, top 8px), record number, expand arrow (18px wide) |
 | Scrollbar | 14px wide track with a left border | Thumb inset 2px each side, radius 4px, at least 28px high. Density canvas 3px wide at the right edge |
 | Pending bar | 36px, top border, raised background | Hidden when nothing is pending. 2px progress line on its top edge while saving |
 | Status bar | 26px, 12px muted text, no wrapping, overflow hidden | Section 9 |
-| Empty state | Replaces the content when no file is open | Centred dashed box, padding 48px 64px, radius 8px, gap 12px |
+| Empty state | Replaces the content when no file is open | Centered dashed box, padding 48px 64px, radius 8px, gap 12px |
 | Drawer | 380px (never more than 100%), absolute at the right of the main area, above the content | Header 44px, body padding 8px and scrolls, optional footer 44px |
 | Popovers and menus | Fixed; radius 8px; padding 6px; max width viewport − 16px; max height the smaller of 560px and viewport − 16px | 4px from their anchor, 8px from window edges; flip above the anchor when there is no room below |
 | Menus | Min width 200px; items min 26px high | |
@@ -39,7 +39,7 @@ The page is a grid of three rows: top bar 40px, main area (the rest), status bar
 | Dialogs | 480px (`wide` and file browser 560px), max width the smaller of 560px and viewport − 32px, max height viewport − 64px | Modal, backdrop black 40% |
 | Open-files dialog body | Box 300px high, columns 150px (Recent) and rest | |
 | Bulk preview | Max height 260px, scrolls | |
-| Toast | Fixed, bottom 40px, centred, above everything | One at a time, 3.5s |
+| Toast | Fixed, bottom 40px, centered, above everything | One at a time, 3.5s |
 | Drop overlay | Covers the window, dashed accent frame inset 12px | Does not take pointer events |
 
 Stacking order (low to high): data notes (2), scrollbar (3), row actions (4), inline-edit note (5), drawer (15), narrow sidebar (20), popovers (40), drop overlay (60), toast (70). Dialogs are native modal dialogs.
@@ -70,7 +70,7 @@ The values are in `web/src/styles/tokens.css`, which has both themes. A change o
 | `--border*` | lines between parts, stronger lines, and the edge of a field |
 | `--text*` | words: normal, muted and faint |
 | `--accent*`, `--focus` | the accent, its hover, the words on it, its soft tint, and the focus outline |
-| `--syn-*` | the colours of keys and values in data |
+| `--syn-*` | the colors of keys and values in data |
 | `--added`, `--modified`, `--deleted` | the marks of pending changes |
 | `--danger`, `--warn` | errors and warnings |
 | `--mark-*` | found text and its line |
@@ -112,9 +112,9 @@ Other variables:
 | Drop overlay headline | 18px, weight 600 |
 | `kbd` | 12px |
 
-Radii: 2px (marks), 3px (small buttons, badges), 5px (controls), 8px (popovers, dialogs, toast). Icons are 16px line icons, stroke 1.5 (12px inside `.btn` and in fold arrows). Disabled buttons are 45% opacity. Keyboard focus: 2px `--focus` outline, offset 1px. Fade-in animation 110–120ms; with reduced motion, no animation.
+Radii: 2px (marks), 3px (small buttons, badges), 5px (controls), 8px (popovers, dialogs, toast). Icons are 16px line icons, stroke 1.5 (12px inside `.btn` and in expand arrows). Disabled buttons are 45% opacity. Keyboard focus: 2px `--focus` outline, offset 1px. Fade-in animation 110–120ms; with reduced motion, no animation.
 
-Toggle buttons (`Colours`, `Wrap`) show a 6px dot before the label: hollow when off, filled accent when on. Pressed segments use `--bg-active`. Primary buttons are accent-filled; destructive buttons have a danger border and text.
+Toggle buttons (`Colors`, `Wrap`) show a 6px dot before the label: hollow when off, filled accent when on. Pressed segments use `--bg-active`. Primary buttons are accent-filled; destructive buttons have a danger border and text.
 
 ---
 
@@ -144,9 +144,9 @@ Toggle buttons (`Colours`, `Wrap`) show a 6px dot before the label: hollow when 
 | File `More` (icon `i-more`), before the `×` **[product]** | Opens the file's menu (section 8) | Shown like the `×`: invisible until the row is hovered or has focus; still reachable by Tab |
 | File `×` | Closes the file (section 8) | Invisible until the row is hovered or has focus; still reachable by Tab |
 | `Find a field` | Filters the field list by a case-insensitive substring of the path. The field count stays the total. The text stays when the file changes | Search input |
-| Field row | In a list: puts the path into the filter input at the caret, adding a space on either side where needed. In an object container: jumps to that member and makes its line current | Hover or keyboard focus opens the field card (list only) |
+| Field row | In a list: puts the path into the filter input at the caret, adding a space on either side where needed. In an object container: jumps to that key and makes its line current | Hover or keyboard focus opens the field card (list only) |
 
-Field row: path (data font), type badge (`str`, `num`, `int`, `bool`, `arr`, `obj`, `null`, or `mix` in the warning colour when more than one type besides null was seen), and, only when the field is not in every record, its share (`≈3.1%`). A field holding both whole and fraction numbers is `num`. Empty list: `No matching field`, or `Reading a sample…` before the profile arrives.
+Field row: path (data font), type badge (`str`, `num`, `int`, `bool`, `arr`, `obj`, `null`, or `mix` in the warning color when more than one type besides null was seen), and, only when the field is not in every record, its share (`≈3.1%`). A field holding both whole and fraction numbers is `num`. Empty list: `No matching field`, or `Reading a sample…` before the profile arrives.
 
 In schema mode the filter input is hidden. A click on a field still writes the path into the hidden filter text, with no visible effect until you return to the filter (not confirmed: depends on how the browser treats a hidden input).
 
@@ -158,9 +158,9 @@ In schema mode the filter input is hidden. A click on a field still writes the p
 | `Types seen` | each type (`string`, `number`, `integer`, `boolean`, `array`, `object`, `null`) with its share |
 | `In numbers` | `minimum`, `median`, `p95`, `maximum`; and `≈N% look like FORMAT` (`≈N% of the strings look like FORMAT` when not all values are strings) |
 | `Top values` | up to 6 buttons `path == value` with share |
-| `Conditions` | up to 4 suggestions for this field (values excluded) with estimates. If there are fewer than 2, two more are added: `exists(path)` (for a field inside an array: `path is not null`) and `missing(path)` |
+| `Filters` | up to 4 suggestions for this field (values excluded) with estimates. If there are fewer than 2, two more are added: `exists(path)` (for a field inside an array: `path is not null`) and `missing(path)` |
 
-A click on a card button applies the condition as the filter; Shift-click adds it with `and`.
+A click on a card button applies its filter; Shift click adds it with `and`.
 
 ### Filter bar
 
@@ -178,9 +178,9 @@ A click on a card button applies the condition as the filter; Shift-click adds i
 
 | Control | What it does |
 |---|---|
-| Chip `condition ≈N%` | Click: apply as the filter. Shift-click: add with `and` |
+| Chip `filter ≈N%` | Click: apply as the filter. Shift click: add with `and` |
 | `More…` | Popover with every suggestion, grouped. Same click rules |
-| Fold button | Folds or unfolds the strip (one setting for all files). Tooltip `Hide suggestions` / `Show suggestions`; `aria-expanded`; the arrow turns over |
+| Collapse button | Collapses or expands the strip (one setting for all files). Tooltip `Hide suggestions` / `Show suggestions`; `aria-expanded`; the arrow turns over |
 | Object container chips `name N items · Zoom in` | Zooms into that list |
 
 ### View bar
@@ -191,7 +191,7 @@ A click on a card button applies the condition as the filter; Shift-click adds i
 | Collapse all | Closes every record to one line | |
 | Expand all | Opens every record **to the selected depth** | |
 | Depth `1` `2` `3` `All` | Opens every record to that depth | The button for the current depth is pressed. At start `2` is pressed while records are collapsed |
-| `Colours` | Syntax colours on or off | Pressed at start |
+| `Colors` | Syntax colors on or off | Pressed at start |
 | `Wrap` | Wraps long lines | Not pressed at start |
 
 ### Data view and drawers, dialogs
@@ -208,7 +208,7 @@ One popover is open at a time. It closes on `Esc` and on a press outside; pressi
 
 ### Records, ids, containers
 
-A **container** is what the view shows as rows: a list (a JSONL file or an array) or the members of an object. An object container cannot be filtered or counted. A large list inside an object is one row (`[…]` `250,000 items`) that you zoom into. Each container of each file keeps its own scroll place, current line, folding, filter, schema, count and JSON editor. `Colours`, `Wrap`, the folded strip and the filter history are global.
+A **container** is what the view shows as rows: a list (a JSONL file or an array) or the members of an object. An object container cannot be filtered or counted. A large list inside an object is one row (`[…]` `250,000 items`) that you zoom into. Each container of each file keeps its own scroll place, current line, collapsed and expanded lines, filter, schema, count and JSON editor. `Colors`, `Wrap`, the collapsed strip and the filter history are global.
 
 ### Scrolling
 
@@ -228,10 +228,10 @@ There is no tall scrolling element. The position is one value:
 
 | Event | What happens |
 |---|---|
-| Fold or unfold one line | The line that was acted on keeps its screen position |
+| Collapse or expand one line | The line that was acted on keeps its screen position |
 | `Show more` | The line keeps its screen position |
-| Collapse all, expand all, depth | The top line stays; if it was folded away, its nearest visible ancestor takes its place (offset reset to 0). All per-record hand toggles are dropped |
-| `Wrap`, `Colours` | The top line stays |
+| Collapse all, expand all, depth | The top line stays; if it is hidden now, its nearest visible ancestor takes its place (offset reset to 0). All per-record hand toggles are dropped |
+| `Wrap`, `Colors` | The top line stays |
 | Window resize | The top line stays. A width change re-measures wrapped heights. An offset larger than the new line height resets to 0 |
 | Apply or clear a filter, change schema | The top record stays at the top. If it is now hidden, the next visible record takes its place (from its first line); if there is none after it, the nearest before |
 | `Show in context` | The record keeps its screen position and flashes for 900ms |
@@ -246,11 +246,11 @@ After any change, the current line follows to the same line or its nearest ances
 - The thumb shows the **place in the file**, not among the matches: (top record id + line ÷ lines of that record) ÷ total records. At the end of the file it is at the bottom. A filter never moves it.
 - Thumb height: track height × (records on screen ÷ total), at least 28px.
 - Hidden when everything fits (at the very start, with the last record drawn).
-- Drag: a tip beside the thumb reads `record N · P%`. The view follows while dragging to the first visible record at or after that place; dragging to the very bottom goes to the end. The thumb stays under the pointer until release.
+- Drag: a tip beside the thumb reads `Record N · P%`. The view follows while dragging to the first visible record at or after that place; dragging to the very bottom goes to the end. The thumb stays under the pointer until release.
 - Press on the track outside the thumb: one page up or down.
 - **Density marks**: only when a count exists (filter applied, or schema mode) and has reported. The file is cut into 400 equal parts; each part with hits gets a 3px accent tick, opacity = the larger of 0.12 and 0.55 × hits ÷ most hits in any part.
 
-### Line kinds, folding, depth
+### Line kinds, collapse and expand, depth
 
 | Kind | Shows |
 |---|---|
@@ -262,19 +262,19 @@ After any change, the current line follows to the same line or its nearest ances
 | raw | a line that is not valid JSON, as its text, with reason `not valid JSON` |
 | editor | the JSON editor in place of the record |
 
-- Only the first line of a record has a number (file position, or `new` for an inserted record). In object containers the number is the member's position.
-- The record's fold arrow is in the gutter; nested arrows sit left of their line. Vertical guide lines mark depth.
+- Only the first line of a record has a number (file position, or `new` for a new record). In object containers the number is the member's position.
+- The record's expand arrow is in the gutter; nested arrows sit left of their line. Vertical guide lines mark depth.
 - A click on an arrow or on `[…]` / `{…}` toggles. On a lazy line it zooms in.
 - Depth: the default is 2 with records collapsed. Opening one record by hand opens it to the selected depth (depth 2: the record and its direct containers).
 - `⌥ click` (`Alt click`) on a record's own arrow opens it fully; it does not close it. On a nested arrow it acts as a normal click.
 - Strings over 400 characters on an expanded line are cut: `… +N KB` and a `Show more` button. A record stays shown in full after `Show more`, also after depth changes.
 - A collapsed record is cut at about 700 characters (6,000 with `Wrap`), ending in `…`.
 
-### Wrap and colours
+### Wrap and colors
 
 - `Wrap`: lines break anywhere, continuation lines indented 2ch further, no fade on collapsed records. Heights are measured once per line.
-- Colours: keys, strings, numbers, booleans, null (italic), punctuation, raw text (muted).
-- `Colours` off: values and keys use the text colour, punctuation muted. Marks stay.
+- Colors: keys, strings, numbers, booleans, null (italic), punctuation, raw text (muted).
+- `Colors` off: values and keys use the text color, punctuation muted. Marks stay.
 - Filter marks: text searched by the applied filter (`contains` / `icontains` with a string, `matches`, a bare `"text"` or `/regex/`) is highlighted inside values and raw lines, on their JSON text. Keys are not marked. `icontains` marks ignore case. No marks in schema mode.
 
 ### Current line and pointer
@@ -288,7 +288,7 @@ After any change, the current line follows to the same line or its nearest ances
 | State | What the user sees |
 |---|---|
 | Indexing | Sidebar row: `indexing N%` and a 2px progress bar. Status: `indexing N%` and a growing record count. The data view is fully usable |
-| Searching (sparse filter) | A note at the top of the view: `searching…` or `searching… N records checked`. The same at the bottom when rows below are still being looked for |
+| Searching (sparse filter) | A note at the top of the view: `Searching…` or `Searching… N records checked`. The same at the bottom when rows below are still being looked for |
 | Search slow (150ms) | The old rows dim to 35% and ignore the pointer; line keys and row actions are off |
 | Filter text refused | Rows stay, dimmed to 60%, until you type again |
 | Schema text invalid | Rows dimmed to 60%; the last good schema stays in use |
@@ -296,7 +296,7 @@ After any change, the current line follows to the same line or its nearest ances
 | Search limit | Note `no match in the next 2,000,000 records (preview limit)`. If nothing at all was found either way, the full-view message gains ` within 2,000,000 records of here (preview limit)` |
 | Counting finished with 0 matches | The message shows without searching, unless edited or deleted records may still be listed |
 | Object container | Members numbered 1, 2, 3. Filter bar disabled, placeholder `Zoom into a list to filter its records`. Strip offers zoom chips. Status `1 key` / `N keys`. No count |
-| Zoomed container | Breadcrumb `file › orders`; its own filter, folding and count; `Backspace` or the file crumb returns. Going back to a file later restores the zoomed container |
+| Zoomed container | Breadcrumb `file › orders`; its own filter, collapsed lines and count; `Backspace` or the file crumb returns. Going back to a file later restores the zoomed container |
 
 A search tries the direction it was asked for, then the other way.
 
@@ -311,7 +311,7 @@ A search tries the direction it was asked for, then the other way.
 - `Enter`: if the text has an error, the old results stay (dimmed) and nothing enters history. Otherwise the text is added to history and applied. Applying the same filter again keeps the count and re-tidies the list (records that no longer match and deleted ones leave as their state requires).
 - `Enter` on empty text removes the filter.
 - Clear `×`: empties the input (the browser's undo can bring it back) and removes the filter.
-- Placeholder: `Filter records, e.g. level == "error" and latency_ms > 500`.
+- Placeholder: `Filter records, such as level == "error" and latency_ms > 500`.
 
 ### Order of Esc in the input
 
@@ -324,7 +324,7 @@ A search tries the direction it was asked for, then the other way.
 The text is checked on every key.
 
 - The wavy underline under the wrong part appears **at once**. An error at the very end underlines the last word.
-- The message `MESSAGE (column N)` and the red box border appear at once, **except** when the error is at the very end of the text (an unfinished condition) and the input has the focus. Then they wait 800ms, and wait again while the completion list is open.
+- The message `MESSAGE (column N)` and the red box border appear at once, **except** when the error is at the very end of the text (an unfinished filter) and the input has the focus. Then they wait 800ms, and wait again while the completion list is open.
 - They also appear at once on `Enter` and when the input loses focus.
 - While waiting, an earlier message stays on screen.
 
@@ -334,14 +334,14 @@ The text is checked on every key.
 |---|---|
 | Draft differs | `Enter to apply` |
 | Counting | `N so far` |
-| Done | `N match · P%` (share of records visited, up to 2 decimals; `match` for any N) |
-| Cancelled, or no filter | empty |
+| Done | `1 match · P%` / `N matches · P%` (share of records visited, up to 2 decimals) |
+| Stopped, or no filter | empty |
 
 Percentages never round a rare share to `0%` or `100%`; they show `<0.01%` or `>99.99%` (with 1 decimal elsewhere: `<0.1%`, `>99.9%`).
 
 ### Completion
 
-- Opens while typing (text not blank), on a click in a non-empty input, on `←` `→` `Home` `End` release, and, also on an empty input, with `↓` or `Ctrl+Space`. Closes on blur, container change, or when nothing fits. Needs a field profile and no text selection.
+- Opens while typing (text not blank), on a click in a non-empty input, on `←` `→` `Home` `End` release, and, also on an empty input, with `↓` or `Ctrl Space`. Closes on blur, container change, or when nothing fits. Needs a field profile and no text selection.
 - Keys when open: `↑` `↓` (wrapping), `Tab` or `Enter` accept, `Esc` close. With Shift held, none of these are taken. A click on a row accepts and keeps the focus.
 - Row: kind badge (`field`, `fn`, `$`, `op`, `val`, `type`), label, detail at right.
 
@@ -350,21 +350,21 @@ Percentages never round a rare share to `0%` or `100%`; they show `<0.01%` or `>
 | Start, after `and` `or` `not` `(` `,` | fields (path or a path segment starts with the typed text; path-start matches first; detail `TYPE · SHARE`), functions (`len(value)` etc.), `$line` `$bytes` `$valid` `$raw` |
 | After a field or a `len`/`type`/`lower`/`upper`/`count` call | operators fitting the field's types: `==` `!=`; numbers `>` `>=` `<` `<=`; strings or arrays `contains`; strings `startswith` `endswith` `matches`; strings or numbers `in`; `is`; `== null` |
 | The caret touches a complete field name with no other field to offer | the same operators, inserted with a space before |
-| After an operator or `in` / `in [` | the field's top values with shares; a numeric field without top values: `minimum`, `median`, `p95`, `maximum` (only before typing); `$valid`: `false` (`broken lines`), `true` (`readable records`). Nothing after `matches`. Accepting right after `in` wraps the value as `[value]` |
+| After an operator or `in` / `in [` | the field's top values with shares; a numeric field without top values: `minimum`, `median`, `p95`, `maximum` (only before typing); `$valid`: `false` (`broken records`), `true` (`readable records`). Nothing after `matches`. Accepting right after `in` wraps the value as `[value]` |
 | After `is` / `is not` | type and format names |
-| After a finished condition, once something is typed | `and` (`both must pass`), `or` (`either may pass`) |
+| After a finished test, once something is typed | `and` (`both must pass`), `or` (`either may pass`) |
 
-Inside `any(`, `all(`, `count(` after the comma, fields are those of the array element, written relative to it. Inserted words get a trailing space (not directly inside a call). Typing a space right after that is swallowed.
+Inside `any(`, `all(`, `count(` after the comma, fields are those of the item, written relative to it. Inserted words get a trailing space (not directly inside a call). Typing a space right after that is swallowed.
 
-Operator details: `equals`, `is not`, `greater than`, `at least`, `less than`, `at most`, `is one of`, `holds`, `begins with`, `ends with`, `regular expression`, `type or format`, `is null`. Function details: `the field is present`, `the field is absent`, `length of text, array, object`, `JSON type name`, `text in lower case`, `text in upper case`, `some element passes`, `every element passes`, `how many elements pass`. `$` details: `record number`, `size of the record`, `false for broken lines`, `the raw text`.
+Operator details: `equals`, `is not`, `greater than`, `at least`, `less than`, `at most`, `is one of`, `holds`, `begins with`, `ends with`, `regular expression`, `type or format`, `is null`. Function details: `the field is present`, `the field is absent`, `length of text, array, object`, `JSON type name`, `text in lower case`, `text in upper case`, `some item passes`, `every item passes`, `how many items pass`. `$` details: `record number`, `size of the record`, `false for broken records`, `the raw text`.
 
 ### History and stars
 
-Held in memory, one list for all files, newest first, no duplicates, no size limit, not persisted. A filter enters when applied without error. The popover lists starred entries first. Each row: the text (click applies, Shift-click adds with `and`) and a star button (`Keep at the top` / `Remove star`). Empty: `Filters you use appear here.`
+Held in memory, one list for all files, newest first, no duplicates, no size limit, not persisted. A filter enters when applied without error. The popover lists starred entries first. Each row: the text (click applies, Shift click adds with `and`) and a star button (label `Add star`, tooltip `Keep at the top`; with a star `Remove star`). Empty: `Filters you use appear here`.
 
 ### Cheat sheet
 
-Buttons; click uses, Shift-click adds with `and` (tooltip `Click to use, Shift-click to add with "and"`).
+Buttons; click uses, Shift click adds with `and` (tooltip `Click to use it. Shift click to add it with "and".`).
 
 | Group | Example → meaning |
 |---|---|
@@ -373,55 +373,55 @@ Buttons; click uses, Shift-click adds with `and` (tooltip `Click to use, Shift-c
 | Sets | `status in [500, 502, 503]` one of these · `service not in ["auth"]` none of these |
 | Existence and types | `missing(trace_id)` also exists(…) · `user.plan == null` present, but null · `latency_ms is string` type of the value · `type(tags) == "array"` type as text |
 | Formats | `not (user.email is email)` also uuid, date-time, url · `trace_id is not uuid` also ipv4, json, int |
-| Arrays | `items[*].price > 100` any element · `any(items, price > 100 and qty >= 2)` one element, both · `count(items, qty > 1) >= 2` how many elements · `tags contains "beta"` holds this value · `len(tags) == 0` length |
+| Arrays | `items[*].price > 100` any item · `any(items, price > 100 and qty >= 2)` one item, both · `count(items, qty > 1) >= 2` how many items · `tags contains "beta"` holds this value · `len(tags) == 0` length |
 | Combine | `level == "warn" or level == "error"` either · `not (level == "info")` opposite · `(status >= 500 or latency_ms > 5000) and service == "api"` group |
-| Record info | `$line > 500000` record number · `$bytes > 900` size of the record · `$valid == false` broken lines · `$raw contains "retry"` the raw text |
+| Record info | `$line > 500000` record number · `$bytes > 900` size of the record · `$valid == false` broken records · `$raw contains "retry"` the raw text |
 
 ### Language rules a tester needs
 
 - Keywords are case-insensitive. `&&`, `||`, `!` mean `and`, `or`, `not`; `=` means `==`. `not` binds tightest, then `and`, then `or`.
 - Strings in `"` or `'`. Dates unquoted ISO (`2026-12-15`, optionally with time and zone; no zone means UTC). Regex `/…/flags`; flags `g` and `y` are ignored.
-- Paths: `a.b`, `a."x y"`, `items[0]`, `items[-1]` (from the end), `items[]` or `items[*]` (every element; one passing element is enough), `.` (the record or element itself).
+- Paths: `a.b`, `a."x y"`, `items[0]`, `items[-1]` (from the end), `items[]` or `items[*]` (every item; one passing item is enough), `.` (the record or item itself).
 - `<` `>` compare two numbers, two strings, or dates only; anything else is false. `==` compares deeply. A missing field is not equal to anything, so `!=` is true for it.
 - A value alone is true unless missing, `null` or `false`.
-- `contains` on an array tests membership. `len` counts characters (code points), elements or keys.
+- `contains` on an array tests membership. `len` counts characters (code points), items or keys.
 - `is` kinds: `string number integer boolean null array object email uuid date-time date ipv4 url json int numeric empty unique`.
-- A bare `"text"` or `/regex/` searches the raw record text (inside `any`/`all`/`count`: the element).
-- A broken line has no fields: any test that reads a field is unknown, also through `not`. Only a filter true without it matches (for example `$valid == false`, `$raw contains "x"`).
+- A bare `"text"` or `/regex/` searches the raw record text (inside `any`/`all`/`count`: the item).
+- A broken record has no fields: any test that reads a field is unknown, also through `not`. Only a filter true without it matches (for example `$valid == false`, `$raw contains "x"`).
 - Evaluation errors count as false.
 
 ### Suggestions
 
 The strip holds at most 14, taken one from each group in turn. `More…` lists all under these headings, in this order. Fields inside arrays get none.
 
-| Group | Rule | Condition |
+| Group | Rule | Filter |
 |---|---|---|
-| Values | field has 2 to 12 distinct values; up to 4, rarest first; null and `""` skipped | `path == value` |
+| Values | field has 2 to 12 distinct values; up to 4, rarest first; null and `""` left out | `path == value` |
 | Missing fields | field present in more than 0.5% and less than 99.5% | `missing(path)` |
 | Type outliers | each type other than the most common (null aside) | `path is TYPE` |
 | Format outliers | one non-null type, and 90% or more but not all strings fit a format | `not (path is FORMAT)` |
 | Numbers | numeric field with more than 50 distinct values, name not `id` or ending `_id` | `path > p95`, `path == 0`, `path < 0` (only those that occur) |
 | Nulls and empties | where they occur | `path == null`, `len(path) == 0` or `path == ""` |
-| Broken lines | the sample has broken lines | `$valid == false` |
+| Broken records | the sample has broken records | `$valid == false` |
 | Large records | sample over 100 records | `$bytes > N` (99th percentile; shown with 1%) |
 
 The estimate is `≈N%`, or a count `≈N` when the share is under 0.1%. Before the profile arrives the strip reads `Reading a sample…`.
 
-### Adding a condition with "and"
+### Adding a filter with "and"
 
-With no applied filter the condition becomes the filter. Otherwise: `APPLIED and CONDITION`; `APPLIED` is put in parentheses if it contains `or` or `||`. It builds on the applied filter, not on unapplied draft text.
+With no applied filter the new one becomes the filter. Otherwise: `APPLIED and NEW`; `APPLIED` is put in parentheses if it contains `or` or `||`. It builds on the applied filter, not on unapplied draft text.
 
 ### Filter by this
 
-A row action. It opens a menu titled `Click to use, Shift-click to add with "and"` with conditions for the line's value (or the picked value):
+A row action. It opens a menu titled `Click to use it. Shift click to add it with "and".` with filters for the line's value (or the picked value):
 
-| Value | Conditions |
+| Value | Filters |
 |---|---|
-| Broken line | `$valid == false` |
+| Broken record | `$valid == false` |
 | Whole record (object) | `key == value` for the first 8 members that are short scalars (up to 60 characters) or null |
 | Array | `len(p) == n`, `len(p) > n`, `exists(p)`, `missing(p)` |
 | Object | `exists(p)`, `missing(p)` |
-| Element of an array | `list contains v`, `not (list contains v)`, `exists(list)`, `missing(list)` |
+| Item of an array | `list contains v`, `not (list contains v)`, `exists(list)`, `missing(list)` |
 | Scalar | `p == v`, `p != v`; numbers also `p > v`, `p < v`; non-empty strings also `p contains v`; then `exists(p)`, `missing(p)` |
 | String over 60 characters | `p startswith "first 60"`, `exists(p)`, `missing(p)` |
 
@@ -433,7 +433,7 @@ In the `More` menu when a filter is applied or schema mode has a schema; hint `c
 
 ### Counting
 
-Runs in the background after a filter or schema view is set, and reports as it goes. `Cancel` in the status bar stops it, keeping the partial figures. Returning later to that container starts it again (also after a cancel).
+Runs in the background after a filter or schema view is set, and reports as it goes. `Cancel` in the status bar stops it, keeping the partial figures. Returning later to that container starts it again (also after a stop).
 
 ---
 
@@ -445,34 +445,34 @@ The first time, the schema is inferred from the field profile. Until the profile
 
 ### Schema bar
 
-| Part | Behaviour |
+| Part | Behavior |
 |---|---|
 | Name | `Inferred schema · N fields` or `Edited schema · N fields` |
 | `Does not fit` / `Fits` | Which records are listed; `Does not fit` at first. Neither is pressed while one kind is chosen. Pressing one clears the kind |
 | Kind tag | The chosen kind with `×` (`Show every kind`) |
-| Summary | `1 record does not fit · P%` / `N records do not fit · P%`, `1 record fits · P%` / `N records fit · P%`, or `N so far`; empty when cancelled |
+| Summary | `1 record does not fit · P%` / `N records do not fit · P%`, `1 record fits · P%` / `N records fit · P%`, or `N so far`; empty when stopped |
 | `Edit schema` | Opens or closes the drawer |
 
 ### Reasons beside records
 
-- A violating record has a red dot in the gutter on its first line.
-- The reason is at the right of a line, in the danger colour, at most 45% of the width, cut with an ellipsis:
-  - collapsed record: `path: message` of the first violation;
-  - folded container: the first violation inside it;
-  - other lines: messages of violations at exactly that line, joined with `; ` (a missing required member is reported on its owner's line);
+- A record that does not fit has a red dot in the gutter on its first line.
+- The reason is at the right of a line, in the danger color, at most 45% of the width, cut with an ellipsis:
+  - collapsed record: `path: message` of the first reason;
+  - collapsed container: the first reason inside it;
+  - other lines: messages of the reasons at exactly that line, joined with `; ` (a missing required key is reported on its owner's line);
   - closing brackets: none;
-  - broken line: `not valid JSON` (also outside schema mode).
+  - broken record: `not valid JSON` (also outside schema mode).
 
 | Keyword | Message |
 |---|---|
 | type | `expected T` (or `T or U`)`, got ACTUAL` (no other rule is checked for that value) |
 | enum | `not one of A, B, C, D, E` (`, …` when more than 5) |
 | const | `expected V` |
-| format (`email`, `uuid`, `date-time`) | `not a valid FORMAT` |
+| format (`email`, `uuid`, `date-time`) | `does not fit the format FORMAT` |
 | minLength / maxLength | `shorter than N characters` / `longer than N characters` |
-| pattern | `does not match the regular expression PATTERN` (an invalid pattern fails every string) |
+| pattern | `does not match the regular expression PATTERN` (one that is not valid fails every string) |
 | minimum / maximum | `less than N` / `more than N` |
-| required | `missing "name"` |
+| required | `missing key "name"` |
 
 Unknown keywords are ignored.
 
@@ -497,7 +497,7 @@ Every edit is a **pending change** laid over the file; the file is untouched unt
 
 ### Inline value
 
-- Starts by: double-click on a scalar value (also inside a collapsed record); `Enter` on a current line whose value is a scalar; the `Edit` row action on a scalar. On an object, array, closing bracket or broken line, `Enter` / `Edit` open the JSON editor instead. A double-click on brackets does nothing.
+- Starts by: double-click on a scalar value (also inside a collapsed record); `Enter` on a current line whose value is a scalar; the `Edit` row action on a scalar. On an object, array, closing bracket or broken record, `Enter` / `Edit` open the JSON editor instead. A double-click on brackets does nothing.
 - The value becomes an input holding its JSON text (strings keep their quotes), 8 to 80 characters wide, all selected.
 - `Enter` commits valid JSON. Invalid: red border and the note `Not valid JSON. Text needs double quotes, as in "warn".` below, updated while typing.
 - `Esc` cancels. Leaving the field commits a valid value and drops an invalid one.
@@ -512,7 +512,7 @@ A small floating group at the right of the hovered row, else of the current line
 | Button | Does |
 |---|---|
 | `Filter by this` | Section 5 |
-| `Copy value` | Copies the line's (or picked) value: strings as they are, others as indented JSON, a broken line as its text. Toast `Copied` / `The browser did not allow copying`; on a lazy list `Zoom in to copy from this list` |
+| `Copy value` | Copies the line's (or picked) value: strings as they are, others as indented JSON, a broken record as its text. Toast `Copied` / `The browser did not allow copying`; on a lazy list `Zoom in to copy from this list` |
 | `Edit` | Inline or JSON editor; on a lazy list `Zoom in to edit this list` |
 | `Restore` | Shown only on deleted records; then only `Copy value`, `Restore`, `More` show |
 | `More` | Menu below |
@@ -526,19 +526,19 @@ A small floating group at the right of the hovered row, else of the current line
 | (divider) | |
 | `Edit record as JSON` | deleted, or lazy list |
 | `Insert record below` | object container |
-| `Duplicate record` | object container, or broken line |
+| `Duplicate record` | object container, or broken record |
 | `Delete record` (danger) or `Restore record` | Delete: object container |
 | (divider, only if an item follows) | |
 | `Zoom in` | shown only on a lazy list |
 | `Show in context` (hint `clears the filter`) | shown only when a filter or schema view is on |
 
-In an object container the path starts with the member name.
+In an object container the path starts with the key.
 
 ### JSON editor
 
 - Replaces the record with a text area of 5 to 22 lines (height = lines × 22px + 48px), a status (`Valid JSON`, or `Not valid JSON: MESSAGE`, first line, 90 characters), `Cancel` and `Apply`.
-- `Apply` is disabled while invalid. `⌘Enter` / `Ctrl+Enter` applies; `Esc` cancels.
-- A broken line opens with its raw text. Applying an unchanged value does nothing.
+- `Apply` is disabled while invalid. `⌘Enter` / `Ctrl Enter` applies; `Esc` cancels.
+- A broken record opens with its raw text. Applying an unchanged value does nothing.
 - One editor per container; opening another drops the first without asking. The draft survives scrolling and switching files. The record stays listed while edited, whatever the filter says. Closing the file discards it without asking.
 - Opening brings the record into view and focuses the text.
 
@@ -546,8 +546,8 @@ In an object container the path starts with the member name.
 
 - **Insert record below**: opens an editor on a new row (`new`) holding `{`, an indented blank line, `}` (valid, so `Apply` is enabled). Nothing is pending until Apply.
 - **Duplicate record**: adds a copy below; toast `Duplicated below`.
-- **Delete record**: on a pending inserted record, the insert is taken back (with its later edits). Otherwise the record stays listed, struck through, and is no longer counted.
-- **Restore**: takes back the delete change (itself undoable). If a bulk change deleted it: toast `A bulk change deletes this record. Revert it in Changes`.
+- **Delete record**: on a new record, the insert is taken back (with its later edits). Otherwise the record stays listed, struck through, and is no longer counted.
+- **Restore**: takes back the delete change (itself undoable). If a bulk change deleted it: toast `A bulk change deletes this record. Revert it in Changes.`.
 
 As built, a running save blocks inline edit, `Edit record as JSON`, undo, redo and the bar and drawer-footer buttons, but **not** insert, duplicate, delete, restore, bulk edit or the drawer's per-change revert.
 
@@ -578,7 +578,7 @@ Text `1 pending change` / `N pending changes`. Buttons:
 
 The bar is hidden when nothing is pending, so after undoing the only change, redo is by keyboard.
 
-**Discard confirmation**: title `Discard all changes?`; text `This discards 1 pending change to FILE. The file on disk stays as it is.` / `This discards N pending changes to FILE. The file on disk stays as it is.`; buttons `Cancel`, `Discard all` (destructive). `Discard all` can be undone.
+**Discard confirmation**: title `Discard all changes?`; text `This discards 1 pending change to FILE. The file on the disk stays as it is.` / `This discards N pending changes to FILE. The file on the disk stays as it is.`; buttons `Cancel`, `Discard all` (destructive). `Discard all` can be undone.
 
 **Save**: progress text `Writing a new copy… N%` with a progress line; then toast `Saved (preview: nothing was written)`. Saved changes stop being pending, state bars go, deleted records leave the list, undo and redo are emptied. A save continues if you switch files.
 
@@ -589,7 +589,7 @@ Title `Changes`. Newest first. Empty: `No pending changes. Double-click a value 
 | Change | Title | Lines below |
 |---|---|---|
 | set | `Record N · path` (or `Record N · whole record`) | before (struck, red edge), after (green edge) |
-| set on an inserted record | `New record after N · path` | before, after |
+| set on a new record | `New record after N · path` | before, after |
 | insert | `New record after N` | after |
 | delete | `Record N · deleted` | |
 | bulk delete | `Delete N records where` | the filter |
@@ -618,9 +618,9 @@ The four change dialogs share this layout: `Where FILTER`; the fields; an error 
 
 - `Add to pending changes` is disabled until all fields parse. Errors (shown only when every field is filled): `Expected a field path such as user.email`, `The new name is one word, without dots or brackets`, `The value must be JSON: text needs double quotes`, or a filter-language message.
 - Before the fields parse, the preview shows whole records. Preview values are cut at 160 characters.
-- A path with `[]` applies to every element; the preview then shows the whole array.
+- A path with `[]` applies to every item; the preview then shows the whole array.
 - Adding shows the toast `Added to pending changes`.
-- Effect: applies to records matching the filter as earlier changes left them, skipping deleted records. Set creates a missing member when its owner exists. Remove deletes object members only, not array positions. Rename replaces an existing member of the new name.
+- Effect: applies to records matching the filter as earlier changes left them, leaving out deleted records. Set creates a missing member when its owner exists. Remove deletes object members only, not array positions. Rename replaces an existing member of the new name.
 
 **Export** dialog `Export matching records`: `Where FILTER`; `Write to` (default folder + file name without extension + `.filtered.jsonl`); `Format` (`JSONL, one record per line`, `JSON array`; changes the extension); `N records to export` (not live); `Cancel`, `Export` → toast `Preview only: no file was written`. **[product]** The dialog has a query, four formats and a preview, and opens for every list: section 19.
 
@@ -639,8 +639,8 @@ All toast texts are in section 11. A toast raised while a dialog is open is plac
 - A 6px yellow dot (tooltip `Has pending changes`) marks a file with pending changes.
 - **The file's menu [product]**: opened by `More` in the file's row in the sidebar. For a JSONL file it has `Reopen as JSON`, for a document `Reopen as JSONL`. The entry reloads the file as the other kind (`file.reload` with `as`). The menu behaves like every other menu (section 3, "Popovers and menus"): `↑` `↓` move, `Esc` closes it and gives the focus back to the button. Below a divider, `Close the others` closes all other files. It is left out when there are none. Phase 2x adds `Indexes…` as its last entry, after a divider: it makes the file active and opens the panel of section 16 for the file itself.
 - **Many files [product]**: with more than 20 open files, a search input `Find a file` stands above the list (like `Find a field`). The list then shows the files whose name contains the text, without regard to case, or `No matching file`; the number in the head stays the total. While there is a text and something is found, the button `Close N files` below the list closes the files that are listed. With 20 files or fewer the input is gone and its text is dropped. The list takes at most 45% of the sidebar and scrolls; a file that becomes active is scrolled into view. When a row that has the focus is closed, the focus goes to the row of the active file; if the search hides that one, to the next listed row, or the last one, or else to the search input.
-- **Closing standard input [product]**: a file that was piped in (`stdin`) is closed only after a question, because it cannot be opened again: title `Close stdin?`, text `bigjson stops reading standard input.` (only while more can arrive) and `The copy of stdin is deleted. What was piped in cannot be opened again.`, buttons `Cancel`, `Close and delete`. When other files are to be closed with it: title `Close stdin and N other files?`, and the further line `The other files stay on the disk as they are.` (for one: `The other file stays on the disk as it is.`).
-- **Close**: with no pending changes, at once. Otherwise: title `Close FILE?`, text `Its 1 pending change will be lost. The file on disk stays as it is.` / `Its N pending changes will be lost. The file on disk stays as it is.`, buttons `Cancel`, `Close without saving`. Closing the active file activates the file now at that position (or the last). Closing drops all state of the file.
+- **Closing piped data [product]**: it stands in the list as `stdin`, and is closed only after a question, because it cannot be opened again: title `Close stdin?`, text `bigjson stops reading the piped data.` (only while more can arrive) and `The copy of stdin is deleted. The piped data cannot be opened again.`, buttons `Cancel`, `Close and delete`. When other files are to be closed with it: title `Close stdin and N other files?`, and the further line `The other files stay on the disk as they are` (for one: `The other file stays on the disk as it is`).
+- **Close**: with no pending changes, at once. Otherwise: title `Close FILE?`, text `It has 1 pending change. It will be lost. The file on the disk stays as it is.` / `It has N pending changes. They will be lost. The file on the disk stays as it is.`, buttons `Cancel`, `Close without saving`. Closing the active file activates the file now at that position (or the last). Closing drops all state of the file.
 
 ### Open files dialog
 
@@ -653,20 +653,20 @@ All toast texts are in section 11. A toast raised while a dialog is open is plac
 
 ### Drop
 
-Dragging files over the window shows `Drop to open` / `JSON, JSONL, NDJSON · any size`. Any file type is accepted. Drops of non-files are ignored. Dropping opens a dialog titled `Opening the dropped file` or `Opening N dropped files`; each file: name, size, `Locating NAME on disk…`, then either:
+Dragging files over the window shows `Drop to open` / `JSON, JSONL, NDJSON · any size`. Any file type is accepted. Drops of non-files are ignored. Dropping opens a dialog titled `Opening the dropped file` or `Opening N dropped files`; each file: name, size, `Locating NAME on the disk…`, then either:
 
 - `Found: ` and a path, or
-- `Could not find this file. Browsers do not reveal where a dropped file lives.`, an input `Paste its full path`, and `Copy it in instead (needs SIZE free)`.
+- `This file cannot be found. Browsers do not reveal where a dropped file lives.`, an input `Paste its full path`, and `Open a copy (needs SIZE free)`.
 
 Footnote `Preview only: nothing was opened.`; button `Done`. Nothing is added to the list.
 
 ### Empty state
 
-`Drop JSON or JSONL files here`, button `Open files…`, `or run: npx @bigjson/cli big.jsonl`. Any open drawer closes.
+`Drop JSON or JSONL files here`, button `Open files…`, `Or run: npx @bigjson/cli big.jsonl`. Any open drawer closes.
 
 ### Switching files
 
-Restores the file's container, scroll place, current line, folding, filter, mode, schema and editor. Indexing starts at a file's first activation. An open popover is not tied to the file. A new field profile is read on the first visit to a container.
+Restores the file's container, scroll place, current line, collapsed lines, filter, mode, schema and editor. Indexing starts at a file's first activation. An open popover is not tied to the file. A new field profile is read on the first visit to a container.
 
 ---
 
@@ -680,15 +680,15 @@ Restores the file's container, scroll place, current line, folding, filter, mode
 | Index | `indexing N%` or `indexed` |
 | Filter group | only when a count exists: see below, then `Cancel` while running |
 | (space) | |
-| Position | button `record N · P%` or `key N · P%` (the top record and the scrollbar position). Tooltip `Go to a record` |
+| Position | button `Record N · P%` or `Key number N · P%` (the top record and the scrollbar position). Tooltip `Go to a record` |
 | Label | `Preview · sample data` |
 
 | Count state | Text |
 |---|---|
-| Running | `counting… N%` |
-| Cancelled | `counting stopped at N%` |
-| Done | `N match · P% · counted in S s` (`record does not fit` / `records do not fit` instead of `match` in schema mode showing violations; `1 record fits · P% · counted in S s` / `N records fit · P% · counted in S s` while `Fits` is chosen) |
-| Done at the limit | `N match · P% · counted first 1,000,000 (preview limit)` |
+| Running | `Counting… N%` |
+| Stopped | `Counting stopped at N%` |
+| Done | `1 match · P% · counted in S s` / `N matches · P% · counted in S s` (`record does not fit` / `records do not fit` instead of `match` / `matches` in schema mode while `Does not fit` is chosen; `1 record fits · P% · counted in S s` / `N records fit · P% · counted in S s` while `Fits` is chosen) |
+| Done at the limit | `N matches · P% · counted first 1,000,000 (preview limit)` |
 
 **Go to**: opened by the position button or `G`. Popover `Go to`: input (placeholder `1204331, 60%, first or last`) and note `A record number up to N, a percentage, first or last`. `Enter` goes; bad input shows `Enter a number, a percentage, first or last` in red.
 
@@ -717,82 +717,82 @@ Under a filter it lands on the first visible record at or after the target (else
 | `⌘S` / `Ctrl S` | global, also while typing | Save | yes |
 | `⌘Z` / `Ctrl Z` | global, not while typing | Undo | yes |
 | `⇧⌘Z` / `Ctrl Shift Z` | global, not while typing | Redo | yes |
-| `⌘Y` / `Ctrl Y` | global, not while typing | Redo | **no** |
+| `⌘Y` / `Ctrl Y` | global, not while typing | Redo | yes |
 | `↑` `↓` | data view | Previous / next line. With none current or current off screen: first line on screen | yes |
 | `PgUp` `PgDn` | data view | Page up / down | yes |
 | `Space` / `Shift Space` | data view | Page down / up | yes |
 | `Home` `End` | data view | First record / end of file | yes |
-| `→` | data view, current line | Unfold (on a lazy list: zoom in) | yes |
-| `←` | data view, current line | Fold an open line; else go to the line that holds it; nothing on a collapsed record | yes |
+| `→` | data view, current line | Expand (on a lazy list: zoom in) | yes |
+| `←` | data view, current line | Collapse an open line; else go to the line that holds it; nothing on a collapsed record | yes |
 | `Enter` | data view, current line | Edit | yes |
-| `⌥ click` / `Alt click` | record fold arrow | Unfold fully | yes |
+| `⌥ click` / `Alt click` | record expand arrow | Expand fully | yes |
 | Double-click | value | Edit it | yes |
 | Shift click | chips, history, cheat sheet, card, Filter by this | Add with `and` | yes |
 | `Enter` | filter input | Apply | yes |
 | `Tab` | completion | Accept | yes |
 | `↓` | filter input | Open completion | yes |
-| `Ctrl Space` | filter input | Open completion | **no** |
-| `↑` `↓`, `Enter` | completion | Move, accept | **no** |
+| `Ctrl Space` | filter input | Open completion | yes |
+| `↑` `↓`, `Enter` | completion | Move, accept | yes |
 | `Esc` | filter input | Close completion; else back to applied filter; else leave to the data | partly (`Back to the applied filter`) |
-| `Enter`, `Esc` | inline value | Commit, cancel | **no** |
-| `⌘Enter` / `Ctrl Enter`, `Esc` | JSON editor | Apply, cancel | **no** |
-| `Esc` | popover, menu, dialog, drawer (focus inside), field card | Close | **no** |
-| `↑` `↓` `Home` `End` | menus, history, all suggestions, file list | Move | **no** |
-| `→` / `←` | field / field card | Enter / leave the card | **no** |
+| `Enter`, `Esc` | inline value | Apply the new value; leave the value as it is | yes |
+| `⌘Enter` / `Ctrl Enter`, `Esc` | JSON editor | Apply the new JSON; leave the record as it is | yes |
+| `Esc` | popover, menu, dialog, drawer (focus inside), field card | Close | yes |
+| `↑` `↓` `Home` `End` | menus, history, all suggestions, file list | Move | yes |
+| `→` / `←` | field / field card | Enter / leave the card | yes |
 
 The line keys ignore any pressed with `⌘`, `Ctrl` or `Alt`. Every shortcut the dialog lists is handled by the code.
 
-Shortcuts dialog (title `Keyboard shortcuts`, button `Close`, 2 columns):
+Shortcuts dialog (title `Keyboard shortcuts`, button `Close`, 2 columns), with the words of the product:
 
 | Section | Entries (meaning: key) |
 |---|---|
-| Filter | Focus the filter: `/` · Apply the filter: `Enter` · Accept a completion: `Tab` · Open completion: `↓` · Back to the applied filter: `Esc` |
-| Move | Previous, next line: `↑ ↓` · Page down (Shift: up): `Space` · Page up, down: `PgUp PgDn` · First, last record: `Home End` · Go to a record or percentage: `G` · Back to the parent list: `Backspace` |
-| Fold | Unfold, fold: `→ ←` · Unfold a record fully: `⌥ click` / `Alt click` |
-| Edit | Edit the current value: `Enter` · Edit a value: `Double-click` · Undo · Redo · Save |
-| General | Open files · This list: `?` · Add a condition with "and": `Shift click` |
+| Filter | Focus the filter: `/` · Apply the filter: `Enter` · Accept a completion: `Tab` · Open completion: `↓`, `Ctrl Space` · Move in the completion list, accept: `↑ ↓ Enter` · Back to the applied filter: `Esc` · Make the filter a stage: `N` · Apply and make it a stage: `⌘Enter` / `Ctrl Enter` |
+| Move | Previous, next line: `↑ ↓` · Next, previous value of a record: `. ,` · Page down (Shift: up): `Space` · Page up, down: `PgUp PgDn` · First, last record: `Home End` · Go to a record or percentage: `G` · Back to the parent list: `Backspace` · All stages: `T` |
+| Collapse and expand | Expand, collapse: `→ ←` · Expand a record fully: `Shift →`, and `⌥ click` / `Alt click` |
+| Edit | Edit the current value: `Enter` · Edit a value: `Double-click` · Apply the new value: `Enter` · Leave the value as it is: `Esc` · Apply the new JSON of a record: `⌘Enter` / `Ctrl Enter` · Leave the record as it is: `Esc` · Undo · Redo · Save |
+| General | Open files · Export, in the export dialog: `⌘Enter` / `Ctrl Enter` · All sessions: `Shift S` · Indexes of the list on screen: `I` · This list: `?` · Add a filter with "and": `Shift click`, `Shift Enter` · Close a menu, dialog or card: `Esc` · Move in a menu or the file list: `↑ ↓ Home End` · Into the card of a field and back: `→ ←` |
 
 ---
 
 ## 11. Wording
 
-`N`, `P`, `FILE`, `NAME`, `FILTER` stand for values. Messages already tabled in sections 5 (cheat sheet, completion details) and 6 (violation messages) are not repeated.
+`N`, `P`, `FILE`, `NAME`, `FILTER` stand for values. Messages already tabled in sections 5 (cheat sheet, completion details) and 6 (reasons) are not repeated.
 
 **Page and top bar**: `bigjson · preview` · `Toggle sidebar` · `Open…` · `Keyboard shortcuts` · `Switch theme`
 
-**Sidebar**: `Files` · `Open files` · `Drop files anywhere to open` · `Fields` · `Find a field` · `No matching field` · `Reading a sample…` · `Has pending changes` · `More`, `Reopen as JSON`, `Reopen as JSONL`, `Close the others`, `Find a file`, `No matching file`, `Close N files` (all seven **[product]**) · `Close` · `Close FILE` · `indexing N%` · `records` · `billion` · `Types seen` · `In numbers` · `Top values` · `Conditions` · `minimum` · `median` · `p95` · `maximum` · `≈P look like FORMAT` · `of the strings ` · `About PATH` (card label)
+**Sidebar**: `Files` · `Open files` · `Drop files anywhere to open` · `Fields` · `Find a field` · `No matching field` · `Reading a sample…` · `Has pending changes` · `More`, `Reopen as JSON`, `Reopen as JSONL`, `Close the others`, `Find a file`, `No matching file`, `Close N files` (all seven **[product]**) · `Close` · `Close FILE` · `indexing N%` · `records` · `billion` · `Types seen` · `In numbers` · `Top values` · `Filters` · `minimum` · `median` · `p95` · `maximum` · `≈P look like FORMAT` · `of the strings ` · `About PATH` (card label)
 
-**Filter bar**: `Filter` · `Schema check` · `Filter records, e.g. level == "error" and latency_ms > 500` · `Zoom into a list to filter its records` · `Enter to apply` · `N so far` · `N match · P` · `Clear the filter` · `Clear` · `Recent filters` · `Filter syntax` · `Bulk edit` · `Filters you use appear here.` · `Star` · `Keep at the top` · `Remove star` · `Click to use, Shift-click to add with "and"` · `MESSAGE (column N)`
+**Filter bar**: `Filter` · `Schema check` · `Filter records, such as level == "error" and latency_ms > 500` · `Zoom into a list to filter its records` · `Enter to apply` · `N so far` · `1 match · P`, `N matches · P` · `Clear the filter` · `Clear` · `Recent filters` · `Filter syntax` · `Bulk edit` · `Filters you use appear here` · `Add star` · `Keep at the top` · `Remove star` · `Click to use it. Shift click to add it with "and".` · `MESSAGE (column N)`
 
-**Filter errors**: `Missing closing quote` · `This text has an escape that JSON does not allow` · `Missing closing "/"` · `This regular expression is not valid` · `Unexpected "c"` · `This ")" has no matching "("` · `Unknown operator "x".` (+ ` Did you mean "y"?`) · `Expected "and" or "or" before x` · `"matches" needs a pattern such as /time ?out/i` · `"OP" needs text, use "matches" for a pattern` · `Expected a type or format after "is"` (or `"is not"`) · `Unknown type "x".` (+ suggestion) · `Expected a list such as ["a", "b"] after "in"` · `Expected a value in the list` · `Missing "x"` · `Expected a value after "x"` · `Expected a field or a value` · `"x" is not a real date` · `Unknown field "$x". Use $line, $bytes, $valid, $raw` · `Unknown function "x".` (+ suggestion) · `"NAME" is written NAME(args)` · `"NAME" needs a field name` · `Expected a field name after "."` · `Expected a position such as [0], or [*]` · `Expected a field path such as user.email`
+**Filter errors**: `Missing closing quote` · `This text has an escape that JSON does not allow` · `Missing closing "/"` · `This regular expression is not valid` · `Unexpected "c"` · `This ")" has no matching "("` · `Unknown operator "x"` (or `Unknown operator "x". Did you mean "y"?`) · `Expected "and" or "or" before x` · `"matches" needs a regular expression such as /time ?out/i` · `"OP" needs a text. Use "matches" for a regular expression.` · `Expected a type or format after "is"` (or `"is not"`) · `Unknown type "x"` (+ suggestion) · `Expected a list such as ["a", "b"] after "in"` · `Expected a value in the list` · `Missing "x"` · `Expected a value after "x"` · `Expected a field or a value` · `"x" is not a real date` · `Unknown field "$x". Use $line, $bytes, $valid, $raw.` · `Unknown function "x"` (+ suggestion) · `"NAME" is written NAME(args)` · `"NAME" needs a field name` · `Expected a field name after "."` · `Expected a position such as [0], or [*]` · `Expected a field path such as user.email`
 
-**Suggestion strip**: `Suggested` · `More…` · `All suggestions` · `Show or hide suggestions` · `Hide suggestions` · `Show suggestions` · `Reading a sample…` · `N items · Zoom in` · `Values` · `Missing fields` · `Type outliers` · `Format outliers` · `Numbers` · `Nulls and empties` · `Broken lines` · `Large records`
+**Suggestion strip**: `Suggested` · `More…` · `All suggestions` · `Show or hide suggestions` · `Hide suggestions` · `Show suggestions` · `Reading a sample…` · `N items · Zoom in` · `Values` · `Missing fields` · `Type outliers` · `Format outliers` · `Numbers` · `Nulls and empties` · `Broken records` · `Large records`
 
-**View bar**: `Collapse all` · `Expand all` · `1` `2` `3` `All` · `Colours` · `Wrap`
+**View bar**: `Collapse all` · `Expand all` · `1` `2` `3` `All` · `Colors` · `Wrap`
 
-**Data view**: `searching…` · `searching… N records checked` · `no match in the next 2,000,000 records (preview limit)` · `No record matches the filter` · `Every record fits the schema` · `No record fits the schema` · ` within 2,000,000 records of here (preview limit)` · `Clear the filter` · `Back to the filter` · `not valid JSON` · `no longer matches` · `Stays listed until the filter is applied again` · `Show more` · `… +SIZE` · `N items` · `N keys` · `new`
+**Data view**: `Searching…` · `Searching… N records checked` · `no match in the next 2,000,000 records (preview limit)` · `No record matches the filter` · `Every record fits the schema` · `No record fits the schema` · ` within 2,000,000 records of here (preview limit)` · `Clear the filter` · `Back to the filter` · `not valid JSON` · `no longer matches` · `Stays listed until the filter is applied again` · `Show more` · `… +SIZE` · `N items` · `N keys` · `new`
 
 **Row actions**: `Filter by this` · `Copy value` · `Edit` · `Restore` · `More` · `Copy path` · `Copy record as JSON` · `Edit record as JSON` · `Insert record below` · `Duplicate record` · `Delete record` · `Restore record` · `Zoom in` · `Show in context` · `clears the filter`
 
 **Editors**: `New value as JSON` · `Not valid JSON. Text needs double quotes, as in "warn".` · `Record as JSON` · `Valid JSON` · `Not valid JSON: MESSAGE` · `Cancel` · `Apply`
 
-**Pending bar, confirmation, drawer**: `1 pending change` · `N pending changes` · `Changes` · `Undo` · `Redo` · `Discard all` · `Save` · `Writing a new copy… N%` · `Discard all changes?` · `This discards 1 pending change to FILE. The file on disk stays as it is.` · `This discards N pending changes to FILE. The file on disk stays as it is.` · `Changes` · `No pending changes. Double-click a value to edit it.` · `Go to this record` · `Revert this change` · `Revert` · `whole record` · `deleted`
+**Pending bar, confirmation, drawer**: `1 pending change` · `N pending changes` · `Changes` · `Undo` · `Redo` · `Discard all` · `Save` · `Writing a new copy… N%` · `Discard all changes?` · `This discards 1 pending change to FILE. The file on the disk stays as it is.` · `This discards N pending changes to FILE. The file on the disk stays as it is.` · `Changes` · `No pending changes. Double-click a value to edit it.` · `Go to this record` · `Revert this change` · `Revert` · `whole record` · `deleted`
 
 **Bulk edit and export**: `Set a field…` · `Remove a field…` · `Rename a field…` · `Delete matching records…` · `Export matching records…` · `Delete matching records` · `Set a field` · `Remove a field` · `Rename a field` · `Export matching records` · `Where ` · `Field` · `Value as JSON` · `New name` · `N records affected` · `, still counting` · `N records to export` · `The record` · `First N records` · `Record N` · `(missing)` · `Add to pending changes` · `The new name is one word, without dots or brackets` · `The value must be JSON: text needs double quotes` · `Write to` · `Format` · `JSONL, one record per line` · `JSON array` · `Export`
 
 **Schema**: `Inferred schema · N fields` · `Edited schema · N fields` · `Reading a sample…` · `Does not fit` · `Fits` · `Show every kind` · `Edit schema` · `1 record does not fit` · `N records do not fit` · `1 record fits` · `N records fit` · `Schema` · `Valid schema` · `Not valid JSON: MESSAGE` · `A schema is a JSON object` · `Reset to inferred` · `Preview supports: …` · `Counting…` · `Every record counted so far fits the schema`
 
-**Files**: `Open files` · `Path` · `Recent` · `JSON files` · `All files` · `Which files` · `Folder` · `Open file` · `Open N files` · `Cancel` · `Close FILE?` · `Its 1 pending change will be lost. The file on disk stays as it is.` · `Its N pending changes will be lost. The file on disk stays as it is.` · `Close without saving` · `Close stdin?`, `Close stdin and N other files?`, `bigjson stops reading standard input.`, `The copy of stdin is deleted. What was piped in cannot be opened again.`, `The other files stay on the disk as they are.`, `Close and delete` (all **[product]**) · `Drop to open` · `JSON, JSONL, NDJSON · any size` · `Opening the dropped file` · `Opening N dropped files` · `Locating NAME on disk…` · `Found: ` · `Could not find this file. Browsers do not reveal where a dropped file lives.` · `Paste its full path` · `Full path` · `Copy it in instead (needs SIZE free)` · `Preview only: nothing was opened.` · `Done` · `Drop JSON or JSONL files here` · `Open files…` · `or run: npx @bigjson/cli big.jsonl`
+**Files**: `Open files` · `Path` · `Recent` · `JSON files` · `All files` · `Which files` · `Folder` · `Open file` · `Open N files` · `Cancel` · `Close FILE?` · `It has 1 pending change. It will be lost. The file on the disk stays as it is.` · `It has N pending changes. They will be lost. The file on the disk stays as it is.` · `Close without saving` · `Close stdin?`, `Close stdin and N other files?`, `bigjson stops reading the piped data.`, `The copy of stdin is deleted. The piped data cannot be opened again.`, `The other files stay on the disk as they are`, `Close and delete` (all **[product]**) · `Drop to open` · `JSON, JSONL, NDJSON · any size` · `Opening the dropped file` · `Opening N dropped files` · `Locating NAME on the disk…` · `Found: ` · `This file cannot be found. Browsers do not reveal where a dropped file lives.` · `Paste its full path` · `Full path` · `Open a copy (needs SIZE free)` · `Preview only: nothing was opened.` · `Done` · `Drop JSON or JSONL files here` · `Open files…` · `Or run: npx @bigjson/cli big.jsonl`
 
-**Status bar and Go to**: `indexed` · `indexing N%` · `N records` · `1 key` · `N keys` · `counting… N%` · `counting stopped at N%` · `counted in S s` · `counted first N (preview limit)` · `Cancel` · `Go to a record` · `record N · P` · `key N · P` · `Preview · sample data` · `Go to` · `Go to record` (input label) · `1204331, 60%, first or last` · `A record number up to N, a percentage, first or last` · `Enter a number, a percentage, first or last`
+**Status bar and Go to**: `indexed` · `indexing N%` · `N records` · `1 key` · `N keys` · `Counting… N%` · `Counting stopped at N%` · `counted in S s` · `counted first N (preview limit)` · `Cancel` · `Go to a record` · `Record N · P` · `Key number N · P` · `Preview · sample data` · `Go to` · `Go to record` (input label) · `1204331, 60%, first or last` · `A record number up to N, a percentage, first or last` · `Enter a number, a percentage, first or last`
 
-**Toasts**: `Copied` · `The browser did not allow copying` · `Zoom in to copy from this list` · `Zoom in to edit this list` · `Zoom into a list to filter its records` · `Wait until the save is done` · `Restore the record before editing it` · `Duplicated below` · `A bulk change deletes this record. Revert it in Changes` · `Added to pending changes` · `Saved (preview: nothing was written)` · `Preview only: no file was written` · `Preview only: just the sample files can be opened` · `Preview only: nothing was copied`
+**Toasts**: `Copied` · `The browser did not allow copying` · `Zoom in to copy from this list` · `Zoom in to edit this list` · `Zoom into a list to filter its records` · `Wait until the save is done` · `Restore the record before editing it` · `Duplicated below` · `A bulk change deletes this record. Revert it in Changes.` · `Added to pending changes` · `Saved (preview: nothing was written)` · `Preview only: no file was written` · `Preview only: just the sample files can be opened` · `Preview only: nothing was copied`
 
 Sizes use decimal units `B KB MB GB TB` (1,000 steps); counts use `en-US` grouping.
 
 ---
 
-## 12. What is simulated (do not port as product behaviour)
+## 12. What is simulated (do not port as product behavior)
 
 `Preview · sample data` in the status bar marks the preview. No file is read or written. Copying to the clipboard and storing the theme are real.
 
@@ -809,7 +809,7 @@ All four are listed at start; the first is active. Records are generated from th
 
 Sample e-mail addresses use `example.com`, `example.org`, `mail.example.net`, `shop.example`.
 
-### Simulated behaviour and timings
+### Simulated behavior and timings
 
 | Thing | In the preview |
 |---|---|
@@ -830,11 +830,11 @@ Sample e-mail addresses use `example.com`, `example.org`, `mail.example.net`, `s
 | Schema keywords | the list in the drawer |
 | Bulk preview search | 250ms, 3 records |
 
-### Internal tuning (implementation values, not behaviour to specify)
+### Internal tuning (implementation values, not behavior to specify)
 
-Search slice 12ms per frame; counting reports about every 120ms, checks for newer requests every 40ms; 400 row elements pooled; 3,000 records of lines cached; blocks of 512 records, at most 40,000 cached. Inserted records have fractional ids.
+Search slice 12ms per frame; counting reports about every 120ms, checks for newer requests every 40ms; 400 row elements pooled; 3,000 records of lines cached; blocks of 512 records, at most 40,000 cached. New records have fractional ids.
 
-Interface timings that are behaviour: stale dimming 150ms; error delay 800ms; schema apply 300ms; field card 350/80/200ms; row actions return 140ms; flash 900ms; toast 3.5s.
+Interface timings that are behavior: stale dimming 150ms; error delay 800ms; schema apply 300ms; field card 350/80/200ms; row actions return 140ms; flash 900ms; toast 3.5s.
 
 ---
 
@@ -845,9 +845,9 @@ Interface timings that are behaviour: stale dimming 150ms; error delay 800ms; sc
 | Page | `lang="en"`; icon sprite `aria-hidden` |
 | Sidebar | `aside`, label `Files and fields`; active file `aria-current` |
 | Icon buttons | `aria-label` (and `title`) |
-| Mode, show, depth, drawer switches | `role="group"` with a label (`Mode`, `Which records`, `How deep records open`, `Drawer view`); buttons use `aria-pressed` |
+| Mode, show, depth, drawer switches | `role="group"` with a label (`Mode`, `Which records`, `Expand levels`, `Drawer view`); buttons use `aria-pressed` |
 | Toggles, stars, kind rows | `aria-pressed` |
-| Filter input | label `Filter`, `role="combobox"`, `aria-controls="completion"`, `aria-expanded`, `aria-activedescendant`, `aria-describedby="filter-error"`; coloured copy `aria-hidden` |
+| Filter input | label `Filter`, `role="combobox"`, `aria-controls="completion"`, `aria-expanded`, `aria-activedescendant`, `aria-describedby="filter-error"`; colored copy `aria-hidden` |
 | Completion | `role="listbox"`; rows `role="option"` with `aria-selected` |
 | Filter error | `role="alert"` |
 | Breadcrumb | `nav`, label `Place in the file` |
@@ -858,15 +858,15 @@ Interface timings that are behaviour: stale dimming 150ms; error delay 800ms; sc
 | Pending text, toast, schema status | `role="status"` |
 | Popovers, field card | `role="dialog"` with a label; menus inside use `role="menu"` / `menuitem` |
 | Dialogs | native modal `dialog` with `aria-label`; the browser keeps the focus inside |
-| Drawer | `aside` labelled with its title; not modal |
+| Drawer | `aside` labeled with its title; not modal |
 | File browser | list `role="listbox"`, `aria-multiselectable`, rows `option` with `aria-selected`; breadcrumb label `Folder` |
 | Bulk error line | `role="alert"` |
 
-Focus handling: popovers return focus on `Esc`; drawers return it on close; the schema violations list keeps the focused row while counting; finishing an inline edit or JSON editor focuses the data view; dialogs use the browser's own initial focus (bulk dialogs focus the first field, else the primary button; the Open dialog focuses the path). Toggling a star rebuilds the list and the focus is lost.
+Focus handling: popovers return focus on `Esc`; drawers return it on close; the list `Does not fit` keeps the focused row while counting; finishing an inline edit or JSON editor focuses the data view; dialogs use the browser's own initial focus (bulk dialogs focus the first field, else the primary button; the Open dialog focuses the path). Toggling a star rebuilds the list and the focus is lost.
 
-Reachable by keyboard: everything in sections 3 and 10. Through the data view: line movement, folding, editing; `Tab` from the view reaches the row actions of the current line.
+Reachable by keyboard: everything in sections 3 and 10. Through the data view: line movement, collapse and expand, editing; `Tab` from the view reaches the row actions of the current line.
 
-**Not** reachable by keyboard: the scrollbar itself, fold arrows and `[…]` `{…}` as focus stops (use `→` `←`), `Show more` (removed from tab order; `Enter` opens the full value in the editor instead), picking a value inside a collapsed record, `Unfold a record fully`, drag and drop. The current line is shown visually only; no `aria-selected` or live announcement marks it. Reduced motion turns animations off.
+**Not** reachable by keyboard: the scrollbar itself, expand arrows and `[…]` `{…}` as focus stops (use `→` `←`), `Show more` (removed from tab order; `Enter` opens the full value in the editor instead), picking a value inside a collapsed record, `Expand a record fully`, drag and drop. The current line is shown visually only; no `aria-selected` or live announcement marks it. Reduced motion turns animations off.
 
 ---
 
@@ -879,22 +879,22 @@ All in `design/mockup/js/`. "Logic" means no DOM or UI code.
 | `app.js` | Entry point; wires panels; top bar, breadcrumb, view bar, nothing-matches message, theme, sidebar | UI |
 | `session.js` | Page state and all actions; topics for panels; talks to the worker and the scroller | Controller (no direct DOM; uses `Worker` and `Scroller`) |
 | `files.js` | Per-file and per-container state, line and error caches, simulated indexing | Logic |
-| `view.js` | Visible records of a container under a filter and edits; neighbour search with time and count limits | Logic |
-| `lines.js` | Record to display lines; fold state | Logic |
+| `view.js` | Visible records of a container under a filter and edits; neighbor search with time and count limits | Logic |
+| `lines.js` | Record to display lines; which are expanded | Logic |
 | `scroller.js` | Virtual scroller: anchor, drawing, current line, line keys | UI |
 | `scrollbar.js` | Custom scrollbar and density marks | UI |
-| `render.js` | Display line to element; syntax colours, marks, reasons | UI |
+| `render.js` | Display line to element; syntax colors, marks, reasons | UI |
 | `rowactions.js` | Clicks and keys in the data view; row action group and menus | UI |
 | `editing.js` | Inline edit, JSON editor, insert, duplicate, delete, restore | UI |
 | `changes.js` | Change log, overlay, undo/redo, bulk effect, change wording | Logic |
 | `pending.js` | Pending bar, discard confirmation, Changes drawer | UI |
 | `bulk.js` | Bulk edit and export dialogs | UI |
-| `filterbar.js` | Filter input colouring, errors, summary, history, cheat sheet | UI |
+| `filterbar.js` | Filter input coloring, errors, summary, history, cheat sheet | UI |
 | `completion.js` | Completion list | UI |
 | `query.js` | Compiles a filter to a test; public entry of the language | Logic |
 | `query-parse.js` | Tokenizer, parser, path reading and writing, error messages | Logic |
 | `query-complete.js` | What may come next at the caret; type badge | Logic |
-| `conditions.js` | Conditions for `Filter by this` | Logic |
+| `conditions.js` | Filters for `Filter by this` | Logic |
 | `predicate.js` | Filter or schema description to a record test | Logic |
 | `profile.js` | Sampled field profile and suggestions | Logic |
 | `schema.js` | Schema inference and validation | Logic |
@@ -929,7 +929,7 @@ In the top bar, after the wordmark and before the divider.
 [=] bigjson  [ No session v ] |  ~/logs/ events.jsonl  JSONL          Open…  ?  o
 ```
 
-- Shows the name of the open session, or `No session` in the muted colour. At most 180px wide, cut with an ellipsis; the tooltip has the full name.
+- Shows the name of the open session, or `No session` in the muted color. At most 180px wide, cut with an ellipsis; the tooltip has the full name.
 - A click opens a menu. With a session: `Rename…`, `Duplicate…`, `Leave the session`, divider, the five other sessions that were used last, divider, `New session…`, `All sessions…`, `Storage…`. Without one: `Save as session…` (only when a file is open), divider, the five sessions, divider, and the same three.
 - In the menu, a session that is open elsewhere is disabled, with the hint `open elsewhere`.
 
@@ -942,7 +942,7 @@ In the top bar, after the wordmark and before the divider.
 |  Find a session                                             |
 |                                                             |
 |  > api errors                    open      3 files          |
-|    events.jsonl, users.jsonl, …      1.2 GB   now       ... |
+|    events.jsonl, users.jsonl, …      1.2 GB   Now       ... |
 |                                                             |
 |    march import                            212 files        |
 |    part-0001.jsonl, part-0002.jsonl, …  96 MB   2 days  ... |
@@ -957,9 +957,9 @@ In the top bar, after the wordmark and before the divider.
 +-------------------------------------------------------------+
 ```
 
-- A list (`role="listbox"`), the one used last first. Each row: name; its state, when it has one (`open`, `open elsewhere`, `cannot be read`); number of files; the first three file names; size on the disk; last use (`now`, `5 minutes`, `2 days`, then the date).
+- A list (`role="listbox"`), the one used last first. Each row: name; its state, when it has one (`open`, `open elsewhere`, `cannot be read`); number of files; the first three file names; size on the disk; last use (`Now`, `5 minutes`, `2 days`, then the date).
 - `↑` `↓` `Home` `End` move, `Enter` or a double-click opens. `Open` is disabled for the open session and for one that is open elsewhere or cannot be read.
-- `More` in a row: `Open`, `Rename…`, `Duplicate…`, divider, `Delete…` (danger). For the open session, `Delete…` is disabled with the hint `leave it first`. For one that cannot be read, only `Delete…`.
+- `More` in a row: `Open`, `Rename…`, `Duplicate…`, divider, `Delete…` (danger). For the open session, `Delete…` is disabled with the hint `Leave it first`. For one that cannot be read, only `Delete…`.
 - `Find a session` filters by a substring of the name or of the three file names, in any case. It is there from eight sessions on.
 - Below the list: `In FOLDER`, the folder of the sessions.
 - Without sessions: `No sessions yet. A session remembers files, filters, places and indexes.` and `New session…`.
@@ -970,19 +970,19 @@ In the top bar, after the wordmark and before the divider.
 | Dialog | Content | Buttons |
 |---|---|---|
 | `New session` | `Name`; when files are open, two choices: `Keep the N open files` (chosen) and `Start empty` | `Cancel`, `Create` |
-| `Save as session` | `Name`, with the name of the active file without its extension, selected; `Remembers the open files, their filters and places.` While copies are being copied: `Copying N files…`. When data still comes through a pipe: `Data is still coming through the pipe. Save without it?` with `Save without it` | `Cancel`, `Save` |
+| `Save as session` | `Name`, with the name of the active file without its extension, selected; `Remembers the open files, their filters and places`. While copies are being copied: `Copying N files…`. While piped data still arrives: `Piped data is still arriving. Save without it?` with `Save without it` | `Cancel`, `Save` |
 | `Rename session` | `Name`, selected | `Cancel`, `Rename` |
-| `Duplicate session` | `Name`, with `NAME copy`; `Indexes are built again when it is opened.` | `Cancel`, `Duplicate` |
-| `Delete NAME?` | `This deletes the session, its filters, indexes and copies (SIZE). Your files stay as they are.` When it has copies of a pipe: `It also deletes N copies of data that came through a pipe. There is no other copy.` | `Cancel`, `Delete` (destructive) |
+| `Duplicate session` | `Name`, with `NAME copy`; `Indexes are built again when it is opened` | `Cancel`, `Duplicate` |
+| `Delete NAME?` | `This deletes the session, its filters, indexes and copies (SIZE). Your files stay as they are.` When it has copies of piped data: `It also deletes N copies of piped data. There is no other copy.` | `Cancel`, `Delete` (destructive) |
 
 An error stands below the field at once when `Enter` or the button is pressed: `A name has 1 to 64 characters, without / and \` · `There is a session NAME already`.
 
 ### Switching
 
 - Opening another session closes all files. The button in the top bar shows the new name at once, and the data view shows `Opening NAME…` until the first file is there.
-- When something would be lost or cut off, one dialog asks. Its text is the sentence of the server, which names every reason, such as `An export is running. Stop it and switch?` or `What was piped in is in no session. Delete it and switch?`. Title `Switch anyway?`, buttons `Cancel`, `Switch anyway`. With pending changes, and while a file is saved, title and button are those of section 21, "Questions before changes are lost".
+- When something would be lost or cut off, one dialog asks. Its text is the sentence of the server, which names every reason, such as `An export is running. Stop it and switch?` or `The piped data is in no session. Delete it and switch?`. Title `Switch anyway?`, buttons `Cancel`, `Switch anyway`. With pending changes, and while a file is saved, title and button are those of section 21, "Questions before changes are lost".
 - Every browser tab follows. One in which nobody asked for it shows the toast `Session NAME was opened in another tab`.
-- `Leave the session` closes all files and shows the empty screen. Toast: `Left NAME. Everything in it is saved.`
+- `Leave the session` closes all files and shows the empty screen. Toast: `You left NAME. Everything in it is saved.`
 
 ### Restoring
 
@@ -992,50 +992,50 @@ An error stands below the field at once when `Enter` or the button is pressed: `
 
 ### Files that are not there
 
-They stay in the file list, below the open ones, in the muted colour. They cannot be made active.
+They stay in the file list, below the open ones, in the muted color. They cannot be made active.
 
 ```text
   Files 3
   | events.jsonl
   |   JSONL · 2,953,052 records · 1 GB
     users.jsonl                         ...
-      not found
+      Not found
     prices.json                         ...
-      not opened: somebody else made this session
+      Not opened: somebody else made this session
 ```
 
-- The second line has the reason: `not found` · `may not be read` · `outside the folders of --root` · `not opened: somebody else made this session` · otherwise the message. The tooltip has the full path.
-- A click, `Enter`, or `More` opens a menu: `Try again` (or `Open` for one that was not opened on sight), `Find it…` (the Open dialog, which picks one file), divider, `Take out of the session`.
+- The second line has the reason: `Not found` · `You are not allowed to read it` · `Outside the folders of --root` · `Not opened: somebody else made this session` · otherwise the message. The tooltip has the full path.
+- A click, `Enter`, or `More` opens a menu: `Try again` (or `Open` for one that was not opened on sight), `Find it…` (the Open dialog, which picks one file), divider, `Remove from the session`.
 - When files were not opened on sight, a banner above the data view: `This session was made by somebody else. N files were not opened.` with `Show them` (a dialog with their full paths) and `Open them all`. Files inside the project are open already (design document, section 14a, "What is trusted").
-- With all files missing, the content shows `None of the files of this session could be opened`, with the list in the sidebar.
+- With all files missing, the content shows `None of the files of this session can be opened`, with the list in the sidebar.
 
 ### The empty screen
 
 ```text
         Drop JSON or JSONL files here
                [ Open files… ]
-        or run: npx @bigjson/cli big.jsonl
+        Or run: npx @bigjson/cli big.jsonl
 
-        Go on with
+        Continue with
         api errors          3 files     2 days
         march import      212 files     3 weeks
         All sessions…
 ```
 
-- `Go on with` lists at most five sessions, the one used last first, as buttons. It is left out when there are none.
+- `Continue with` lists at most five sessions, the one used last first, as buttons. It is left out when there are none.
 - With an open session that has no file: `NAME has no files yet` in place of the first line, and no list.
 
 ### Closing a file
 
-With a session, closing a file takes it out of the session. When it has indexes on fields, bigjson asks: title `Take FILE out of the session?`, text `Its N indexes (SIZE) are deleted. The file stays as it is.`, buttons `Cancel`, `Take out`. For the copy of a dropped file the text ends with `The copy is deleted too. The file that you dropped stays as it is.`
+With a session, closing a file removes it from the session. When it has indexes on fields, bigjson asks: title `Remove FILE from the session?`, text `Its N indexes (SIZE) are deleted. The file stays as it is.`, buttons `Cancel`, `Remove`. For the copy of a dropped file the text ends with `The copy is deleted too, and the file that you dropped stays as it is.`
 
-For what was piped in, the question of section 8 comes instead (`Close stdin?`, `Close stdin and N other files?`), with the sentence about the indexes added. A session can hold several of them. When more than one is to be closed: title `Close N files that were piped in?`, or `Close N files that were piped in and M other files?`, and the text `Their copies are deleted. What was piped in cannot be opened again.` The sentence that bigjson stops reading comes first when one of them is still arriving. `Close the others` and `Close N files` ask once for all files together: `Take N files out of the session?`, `The indexes of M of them (SIZE) are deleted. The files stay as they are.`
+For piped data, the question of section 8 comes instead (`Close stdin?`, `Close stdin and N other files?`), with the sentence about the indexes added. A session can hold several of them. When more than one is to be closed: title `Close N files with piped data?`, or `Close N files with piped data and M other files?`, and the text `Their copies are deleted. The piped data cannot be opened again.` The sentence that bigjson stops reading comes first when one of them is still arriving. `Close the others` and `Close N files` ask once for all files together: `Remove N files from the session?`, `The indexes of M of them (SIZE) are deleted. The files stay as they are.`
 
 ### bigjson has stopped
 
 With a session, the command in the message of a lost connection has `--session=NAME` in place of the list of files, and `--session-dir=FOLDER` before it when the sessions lie in a folder that was given with `--session-dir`.
 
-The command is pasted into a shell, and somebody else may have chosen the name. The folder is quoted as the paths of files are. The name stands bare when it has only letters, digits and `_ . / : -`, and otherwise in double quotes, which every shell reads. It cannot be quoted safely when it has a control character, a curly quote or one of `` $ ` % ! " \ ``. When the name or the folder cannot be quoted safely, there is no command, and the message says `Start it again with this session.`
+The command is pasted into a shell, and somebody else may have chosen the name. The folder is quoted as the paths of files are. The name stands bare when it has only letters, digits and `_ . / : -`, and otherwise in double quotes, which every shell reads. It cannot be quoted safely when it has a control character, a curly quote or one of `` $ ` % ! " \ ``. When the name or the folder cannot be quoted safely, there is no command, and the message says `Start it again with this session`.
 
 ---
 
@@ -1074,28 +1074,28 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 | `building` | `building N% · SIZE` with a 2px progress bar; `More` has `Stop` |
 | `ready` | `ready · SIZE · TIME` |
 | `stopped` | `stopped at N% · SIZE. The built part is used.` |
-| `failed` | the message in the danger colour, for example `There is not enough space for the index` |
+| `failed` | the message in the danger color, for example `There is not enough space for the index` |
 
-- `More` on a field: `Stop` (only while it builds), `Go on` (only when it is stopped or has failed), divider, `Delete` (danger, without a question: it can be built again).
+- `More` on a field: `Stop` (only while it builds; it stops every index of this list that is being built), `Continue` (only when it is stopped or has failed), divider, `Delete` (danger, without a question: it can be built again).
 - `Rebuild all…`, only with a session, reads the file again and builds all its indexes anew. It asks first: title `Rebuild the indexes of FILE?`, text `bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.`, buttons `Cancel`, `Rebuild`. The place on the screen stays, as after a reload.
-- Adding: an input with the field names of the profile, those of the applied filter first. `Enter` or `Add`. For a field inside a list, a note below the input: `items is indexed: items[].price is a part of it.` Several can be added one after the other.
+- Adding: an input with the field names of the profile, those of the applied filter first. `Enter` or `Add`. For a field inside a list, a note below the input: `items is indexed: items[].price is a part of it`. Several can be added one after the other.
 - After a delete the focus goes to the next row, or to the input.
 - Why nothing can be added, in the place of the input:
 
 | Reason | Text |
 |---|---|
-| no session | `Indexes are kept in a session.` with the button `Save as session…` |
-| small | `This file is small: filters on it are fast without an index.` |
+| no session | `Indexes are kept in a session` with the button `Save as session…` |
+| small | `This file is small: filters on it are fast without an index` |
 | inside a line | `A list inside a record cannot be indexed. Go back to the file.` |
 | 16 fields | `16 fields are indexed. Delete one to add another.` |
 
-**In the field card** (section 3), below the conditions: `Index this field`, or `Indexed`, or `Indexing N%`. Not shown for a small file, and not without a session.
+**In the field card** (section 3), below the filters: `Index this field`, or `Indexed`, or `Indexing N%`. Not shown for a small file, and not without a session.
 
-**In the sidebar** a file whose field indexes are being built has the line `indexing level 40%` in place of its records, and its progress bar. The index of the records comes first.
+**In the sidebar** a file whose indexes on fields are being built has the line `indexing level 40%` in place of its records, and its progress bar. The index of the records comes first.
 
 ### In the status bar
 
-- When indexes answered at least half of the file: `N match · P% · counted in S s · index`. The tooltip of `index`: `Answered from the indexes on level, ts`.
+- When indexes answered at least half of the file: `N matches · P% · counted in S s · index`. The tooltip of `index`: `Answered from the indexes on level, ts`.
 - When a count took longer than one second, and the filter reads fields without an index that could have one: a button at the end of the group, `Index level`, or `Index 2 fields`. A click opens the panel and adds them. Without a session it opens `Save as session…` first. It is shown once for each filter, and never for a small file. This is the only suggestion of an index.
 
 ---
@@ -1107,9 +1107,9 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 ```text
 + Storage ------------------------------------------------- x +
 |  SESSIONS                                          1.3 GB   |
-|  api errors    open     indexes 1.2 GB   copies –           |
-|  march import           indexes 96 MB    copies –       ... |
-|  old audit              indexes –        copies 4 MB    ... |
+|  api errors    open     Indexes 1.2 GB   Copies –           |
+|  march import           Indexes 96 MB    Copies –       ... |
+|  old audit              Indexes –        Copies 4 MB    ... |
 |                                                             |
 |  Indexes not used for 30 days            96 MB   [ Clear ]  |
 |  Index cache of files without a session  310 MB  [ Clear ]  |
@@ -1122,7 +1122,7 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 ```
 
 - The sessions, the largest first. `More`: `Open`, `Delete…`, as in the dialog `Sessions`.
-- `Clear` works at once and without a question: everything that it clears is built again when it is needed. Only for copies it asks: `Delete N copies?`, `Copies of dropped files are deleted. Your own files stay as they are.` A button is disabled when there is nothing to clear.
+- `Clear` works at once and without a question: everything that it clears is built again when it is needed. Only for copies it asks: `Delete the copies (SIZE)?`, `Copies of dropped files are deleted. Your own files stay as they are.` A button is disabled when there is nothing to clear.
 - While it works: `Clearing…`. Then the row shows `0 B`, and a toast says `Freed SIZE`.
 - Before the sizes are there: `Adding up…`.
 
@@ -1135,13 +1135,13 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 | Key | Where | Action | Dialog |
 |---|---|---|---|
 | `Shift S` | global, not while typing | All sessions | yes |
-| `I` or `i` | global, not while typing | Indexes of the container on the screen, or closes the panel | yes |
+| `I` or `i` | global, not while typing | Indexes of the list on the screen, or closes the panel | yes |
 
 They stand in the shortcuts dialog under `General`, after `Open files`. Every other control here is a button, a menu, a list or an input, and works by the rules of section 3. All of it can be done without a pointer.
 
 **Narrow windows.** At 900px and less the session button shows only its icon (`i-layers`) and the arrow; its label for screen readers stays the full text. At 380px every dialog is as wide as the window minus 32px, the rows of `Sessions` and `Storage` put their figures on a second line, and the drawer `Indexes` covers the content.
 
-**Words that are not above**: `Session` (label of the button for screen readers: `Session: NAME`, `Session: none`) · `Save as session…` · `New session…` · `All sessions…` · `Leave the session` · `Opening NAME…` · `The session cannot be saved: REASON` (toast, once) · `The session NAME is open in another bigjson.` · `The session NAME cannot be read: REASON` · `Session NAME was saved` · `Renamed to NAME` · `Deleted NAME` · `Index this field` · `Indexed` · `Go on` · `Rebuild all…` · `Take out of the session`.
+**Words that are not above**: `Session` (label of the button for screen readers: `Session: NAME`, `Session: none`) · `Save as session…` · `New session…` · `All sessions…` · `Leave the session` · `Opening NAME…` · `The session cannot be saved: REASON` (toast, once) · `The session NAME is open in another bigjson` · `The session NAME cannot be read: REASON` · `Session NAME was saved` · `Renamed to NAME` · `Deleted NAME` · `Index this field` · `Indexed` · `Continue` · `Rebuild all…` · `Remove from the session`.
 
 **Roles**
 
@@ -1150,7 +1150,7 @@ They stand in the shortcuts dialog under `General`, after `Open files`. Every ot
 | Session button | `aria-haspopup="menu"`, `aria-expanded` |
 | List in `Sessions` | `role="listbox"`, rows `role="option"` with `aria-selected`; the state of a row is a part of its text |
 | A file that is not there | a button with the name and the reason; not `aria-disabled`, because it opens a menu |
-| Progress of an index | `role="progressbar"` with `aria-valuenow`, labelled with the field. Changes are not announced; the end is, through one `role="status"` for the panel: `level is indexed` |
+| Progress of an index | `role="progressbar"` with `aria-valuenow`, labeled with the field. Changes are not announced; the end is, through one `role="status"` for the panel: `level is indexed` |
 | Errors in the dialogs | `role="alert"` |
 
 **What the demo server shows.** Three sessions, kept in memory: `api errors` with the samples `events` and `users`, `march import` with `orders`, and `old audit`, which is open elsewhere. Indexes are built in the steps of the option `indexing`, and never change a result. Sizes are made up, and stable.
@@ -1197,9 +1197,9 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 ### The query
 
-- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.map(r => ({id: r.id}))`. It starts with the draft of this container, else with the query of its last export. Colours, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
+- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`. It starts with the draft of this container, else with the query of its last export. Colors, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
 - **`Start from the fields`** is enabled as soon as the profile of the container on the screen knows a field of the record itself. A click asks the server for the query: `query.analyze` with an empty text. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: nothing is put in then. When the answer has no such completion, the field says `These records have too many fields for this, or too long names. Write a query with those that you want.`
-- **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here.`
+- **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here`.
 
 ### Format, name and settings
 
@@ -1228,7 +1228,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 ### Notes, amount and the end
 
-- **Notes.** With `whole`: `This query needs whole records and is slower`. For a table without a query: `The columns are the fields of the records. Start from the fields to choose them.`, and when the sample is not whole ` A field that only few records have can be missing.`
+- **Notes.** With `whole`: `This query needs whole records and is slower`. For a table without a query: `The columns are the fields of the records. Start from the fields to choose them.`, and when the sample is not whole ` They come from a sample. A field that only few records have can be missing.`
 - **Amount.** `N records to export`, as before; with a query `N records go into the query`. Broken ones: `N broken records are left out` for JSON, for tables and with a query.
 - **At the end:** `Exported 1,204 records to PATH, 3 broken records left out, 1 not finished: the first is record 17`.
 
@@ -1239,20 +1239,20 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 | `Ctrl Enter` / `⌘Enter` | the export dialog | `Export`, or `Download` with `--read-only`; nothing while the button is disabled | yes |
 | `Enter` | query field | A new line; with the completion list open: accept | **no** |
 | `Tab` | query field | Accept a completion; else to the next control | yes, as for the filter |
-| `Ctrl Space`; `↓` on the last line | query field | Open completion | **no** |
+| `Ctrl Space`; `↓` on the last line | query field | Open completion | yes, as for the filter |
 | `Esc` | query field | Close completion; else close the dialog. The draft stays | **no** |
 
 "Dialog" says whether the shortcuts dialog lists the key, as in section 10. All of the dialog can be used without a pointer.
 
 **Narrow windows.** At 480px and less the two selects stand below their labels; the field and the preview keep their height; the dialog scrolls.
 
-**Words of the dialog**: `Export…` · `Export matching records` · `Export records` · `Where ` · `All records` · `Query` · `Optional: what to make of each record, such as $.map(r => ({id: r.id}))` · `Start from the fields` · `These records have too many fields for this, or too long names. Write a query with those that you want.` · `Clear history` · `Queries you use appear here.` · `Format` · `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs` · `Values that are not there` · `Leave them out` · `Write null` · `Write this value` · `The value must be JSON: text needs double quotes` · `Write texts as they are` · `Texts that begin with = + - @ can run as formulas in a spreadsheet` · `For Excel` · `Preview` · `Write to` · `Cancel` · `Download` · `Export`. An error of the query is `MESSAGE (line N, column N)`, always with both numbers; the messages are in the Queries reference, section 11.
+**Words of the dialog**: `Export…` · `Export matching records` · `Export records` · `Where ` · `All records` · `Query` · `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)` · `Start from the fields` · `These records have too many fields for this, or too long names. Write a query with those that you want.` · `Clear history` · `Queries you use appear here` · `Format` · `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs` · `Values that are not there` · `Leave them out` · `Write null` · `Write this value` · `The value must be JSON: text needs double quotes` · `Write texts as they are` · `Texts that begin with = + - @ can run as formulas in a spreadsheet` · `For Excel` · `Preview` · `Write to` · `Cancel` · `Download` · `Export`. An error of the query is `MESSAGE (line N, column N)`, always with both numbers; the messages are in the Queries reference, section 11.
 
 **Roles**
 
 | Element | Roles and attributes |
 |---|---|
-| Query field | `textarea` with `role="combobox"`, `aria-multiline="true"`, label `Query`; the coloured copy is `aria-hidden` |
+| Query field | `textarea` with `role="combobox"`, `aria-multiline="true"`, label `Query`; the colored copy is `aria-hidden` |
 | Error of the query | `role="alert"` |
 | Preview | `role="region"`, label `Preview`; it can be focused |
 | Line below the preview | `role="status"` |
@@ -1267,7 +1267,7 @@ Filters on filters, as a tree. What a stage and its rest are: [design document](
 
 ```text
 | STAGES 5                  | All records 2,000 › level == "error" 62 › api 29                 |
-| v All records       2,000 | [ filter bar                    29 match ] [Next stage] [Export…] |
+| v All records       2,000 | [ filter bar                  29 matches ] [Next stage] [Export…] |
 |   v level == "error"   62 |
 |     v api              29 |
 |         latency_ms > … … |
@@ -1299,7 +1299,7 @@ Filters on filters, as a tree. What a stage and its rest are: [design document](
 - **`Rename…`** opens a dialog. An empty name takes the name away. What the server refuses stands in the dialog.
 - **`Edit the filter`** shows the stage and puts its filter into the bar, which has the focus then. `Enter` changes the stage, its rest and everything below both; `Esc` and the `×` of the bar leave it as it was. A filter that is refused is told under the bar.
 - **`The rest`** shows the rest of the stage, and makes it when there is none. On a rest it leads to the counterpart.
-- **`Copy as one filter`** writes the chain down to the stage as one condition with the same records.
+- **`Copy as one filter`** writes the chain down to the stage as one filter with the same records.
 - **`Delete…`** asks only when there are stages below. The rest of a deleted stage stays. When the stage on the screen goes, the nearest one above it is shown.
 
 ### An empty stage
@@ -1310,7 +1310,7 @@ In place of the records: `No records are left at this stage`, with the button `B
 
 - `Show in context` in the menu of a line empties the bar and stays in the stage. With an empty bar it shows the record in the stage above, and its hint is `shows the stage above`.
 - The export dialog has the line `In All records › LABEL › LABEL` above `Where FILTER`, which is left out when the bar is empty. The labels are those of the chain. Of the filter, at most 200 characters are shown, by the same rules as a label.
-- The field list and the suggested conditions stay those of the container.
+- The field list and the suggested filters stay those of the container.
 
 ### Keyboard
 
@@ -1337,7 +1337,7 @@ At 900px and less the tree lies over the records with the sidebar: `T` opens the
 
 ### A list that is not there yet
 
-When a session comes back to a list inside a document that the index has not reached, the page stays there and says `This part is shown as soon as the file has been read so far.` The list is opened as it was left, with its stage and its filter, when the index has come to it. When the whole file is read and has no such list, it is gone, as in section 4. The page says the same when a list deep in a large one takes longer than a second to be found.
+When a session comes back to a list inside a document that the index has not reached, the page stays there and says `This part is shown as soon as the file has been read so far`. The list is opened as it was left, with its stage and its filter, when the index has come to it. When the whole file is read and has no such list, it is gone, as in section 4. The page says the same when a list deep in a large one takes longer than a second to be found.
 
 ### Another tab
 
@@ -1345,7 +1345,7 @@ The tree is the same in all tabs, and each has its own stage on the screen. A st
 
 ### Words that are not above
 
-`Stages` · `N more stages` (label of the `…` in the chain) · `The tree of stages` · `Make the filter a stage` · `Apply and make it a stage` (shortcuts dialog) · `Rename the stage` · `Name` · `Without a name it is shown by its filter` · `Cancel` · `Rename` · `Delete LABEL?` · `The stage below it is deleted too. The file stays as it is.` · `The N stages below it are deleted too. The file stays as it is.` · `Delete`. As toasts: `The stage LABEL was deleted in another tab` · `The stage that was shown here was deleted in another tab` (when the page was not told its label) · `The filter of this stage was changed in another tab` · `The stages of this list are gone: the file has changed.` · `This stage is no longer there` · `The session has no room for the stages of N lists in FILE. They are gone when you close the file, leave the session or end bigjson.`
+`Stages` · `N more stages` (label of the `…` in the chain) · `All stages` · `Make the filter a stage` · `Apply and make it a stage` (shortcuts dialog) · `Rename the stage` · `Name` · `Without a name it is shown by its filter` · `Cancel` · `Rename` · `Delete LABEL?` · `The stage below it is deleted too. The file stays as it is.` · `The N stages below it are deleted too. The file stays as it is.` · `Delete`. As toasts: `The stage LABEL was deleted in another tab` · `The stage that was shown here was deleted in another tab` (when the page was not told its label) · `The filter of this stage was changed in another tab` · `The stages of this list are gone: the file has changed` · `This stage is no longer there` · `The session has no room for the stages of N lists in FILE. They are gone when you close the file, leave the session or end bigjson.`
 
 ### Roles
 
@@ -1354,7 +1354,7 @@ The tree is the same in all tabs, and each has its own stage on the screen. A st
 | Chain | `nav` with the label `Stages`; the last part has `aria-current="true"`; `›` is `aria-hidden` |
 | `…` in the chain | `aria-haspopup="menu"` |
 | Line while a stage is edited | `role="status"` |
-| Tree | `role="tree"`, labelled by its heading; rows `role="treeitem"` with `aria-level`, `aria-posinset`, `aria-setsize`, `aria-expanded` where there are rows in it, `aria-current="true"` on the stage on the screen, and a label such as `errors, 62 records` or `errors, count not known`. One row is in the tab order; `More` is not |
+| Tree | `role="tree"`, labeled by its heading; rows `role="treeitem"` with `aria-level`, `aria-posinset`, `aria-setsize`, `aria-expanded` where there are rows in it, `aria-current="true"` on the stage on the screen, and a label such as `errors, 62 records` or `errors, count not known`. One row is in the tab order; `More` is not |
 | What a rename is refused for | `role="alert"` |
 
 **What the demo server shows.** It keeps trees by the rules of the program and answers with the same codes; the filters of a chain are tested one after the other. It knows no `$key`.
@@ -1372,9 +1372,9 @@ What pending changes are and what Save does: [design document](2026-12-23-bigjso
 | The value becomes an input | The field stands over the row and is no part of it. When its row leaves the screen it keeps the text and the focus, and the first letter brings the row back |
 | `Enter` edits the value of the line | On a closed record it edits the value that `.` or `,` has picked, else it opens the JSON editor. A value of which the line shows several, because a name comes twice, opens the JSON editor |
 | Leaving the field commits a valid value | The same. When the server refuses it then, a toast says why |
-| `More` has no `Rename key…` and no `Insert record above` | Both are there: `Rename key…` for a member, `Insert record above` for the first record of a list |
+| `More` has no `Rename key…` and no `Insert record above` | Both are there: `Rename key…` for a key, `Insert record above` for the first record of a list |
 | `Delete record` is off in an object | It is on. Off there: insert and duplicate |
-| `Zoom in` only on a lazy list | On every list or object with something in it. `Unfold fully` stands before it for a record |
+| `Zoom in` only on a lazy list | On every list or object with something in it. `Expand fully` stands before it for a record |
 | The record stays listed while it is edited, whatever the filter says | A filter that the record does not match hides the JSON editor. Its text stays, and it is back with the list in which the record stands. Save says that this text is not in the file |
 | `Not valid JSON: MESSAGE`, the first line | The whole message on one line, 90 characters |
 | Records above some size open in the editor | Up to 1 MiB. A larger one: `This record has SIZE, and the limit is LIMIT. Edit single values.` |
@@ -1391,11 +1391,11 @@ What pending changes are and what Save does: [design document](2026-12-23-bigjso
 
 ### A list without a record
 
-Below `This file has no records.`, and the same for a list, stands the button `Insert record`. It opens the JSON editor on a new record. An object has no such button, because a member needs a name, and a filter without a match has `Clear filter` instead.
+Below `This file has no records`, and the same for a list, stands the button `Insert record`. It opens the JSON editor on a new record. An object has no such button, because a new value there needs a key, and a filter without a match has `Clear the filter` instead.
 
 ### Rename key
 
-A popover beside the line, with the name in a field that is selected as a whole, `Cancel` and `Rename`. `Enter` renames, `Esc` closes. The line stays the current one under its new name. The name that is there already: `This object has this key already`. While the record is read again, `Rename` is off after `Enter`, and the name is sent as soon as the record is there. When the record has changed meanwhile: `The record may have changed, and your text for the new name is lost`, or, without the member, `The value that you were editing is gone. Your text for it is lost.`
+A popover beside the line, with the name in a field that is selected as a whole, `Cancel` and `Rename`. `Enter` renames, `Esc` closes. The line stays the current one under its new name. The name that is there already: `This object has this key already`. While the record is read again, `Rename` is off after `Enter`, and the name is sent as soon as the record is there. When the record has changed meanwhile: `The record may have changed, and your text for the new name is lost`, or, without the key, `The value that you were editing is gone. Your text for it is lost.`
 
 ### Bulk edit
 
@@ -1440,7 +1440,7 @@ For piped data it also says what becomes of it. While data arrives: `What is add
 
 **A warning above the records** when another program has written to the old file after a save: `Another program still writes to the old FILE. What it writes is not in the saved file.`, with `Close`. It names the file as it was called when it was saved, and stays until the user closes it, also after another save and when the file is closed.
 
-**The dialogs of a bulk change and of an export** close when another tab saves the file or reads it again: `The file was saved or read again. Open the dialog again.` When the records were opened again for another reason, such as a lost connection: `The records were opened again. Open the dialog again.` An export that runs goes on. When its file is closed or read again, or the connection is lost: `The export was stopped. Start it again.`
+**The dialogs of a bulk change and of an export** close when another tab saves the file or reads it again: `The file was saved or read again. Open the dialog again.` When the records were opened again for another reason, such as a lost connection: `The records were opened again. Open the dialog again.` An export that runs continues. When its file is closed or read again, or the connection is lost: `The export was stopped. Start it again.`
 
 ### Questions before changes are lost
 
@@ -1448,12 +1448,12 @@ Each has `Cancel` first. The number of the changes is that of the moment; when a
 
 | When | Title | Text | Button |
 |---|---|---|---|
-| `Discard all` | `Discard all changes?` | `This discards N pending changes to FILE. The file on disk stays as it is.` | `Discard all`. It can be undone |
-| Closing a file | `Close FILE?` | `It has N pending changes. They will be lost. The file on disk stays as it is.` The last sentence, here and below, only when no file was deleted on the disk | `Close without saving` |
-| Closing several | `Close N files?` | `N pending changes in N files will be lost`, the names of the first three, `and N more`, `The files on disk stay as they are` | `Close without saving` |
+| `Discard all` | `Discard all changes?` | `This discards N pending changes to FILE. The file on the disk stays as it is.` | `Discard all`. It can be undone |
+| Closing a file | `Close FILE?` | `It has N pending changes. They will be lost. The file on the disk stays as it is.` The last sentence, here and below, only when no file was deleted on the disk | `Close without saving` |
+| Closing several | `Close N files?` | `N pending changes in N files will be lost`, the names of the first three, `and N more`, `The files on the disk stay as they are` | `Close without saving` |
 | `Reload`, `Reopen as …`, building an index again | `Read FILE again?` | `It has N pending changes. They will be lost.` | `Discard changes and reload` |
-| Opening, making or leaving a session | `There are pending changes` | the sentence of the server, such as `FILE has pending changes. Discard them and switch?` | `Discard changes and switch` |
-| The same while a file is saved | `A file is being saved` | `FILE is being saved. Stop the save, discard the changes and switch?` | `Stop the save and switch` |
+| Opening, making or leaving a session | `Discard the changes and switch?` | the sentence of the server, such as `FILE has pending changes. Discard them and switch?` | `Discard changes and switch` |
+| The same while a file is saved | `Stop the save and switch?` | `FILE is being saved. Stop the save, discard the changes and switch?` | `Stop the save and switch` |
 | Leaving the page | | the browser asks, in its own words | |
 
 In the terminal the first Ctrl+C asks: `FILE has pending changes. Press Ctrl+C again to end bigjson without saving them.`

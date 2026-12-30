@@ -178,7 +178,7 @@ test('names in a preview are text', async ({ page, run }, testInfo) => {
   await expect(preview).toContainText(`${IMAGE}\tplain\t${SCRIPT}\n${SCRIPT}\t${IMAGE}\t`);
   // In the query: its coloured copy, the completion list, an error, and the history.
   await box.getByRole('button', { name: queries.startFromFields }).click();
-  const field = box.getByRole('combobox', { name: 'Query' });
+  const field = box.getByRole('textbox', { name: 'Query' });
   await expect(field).toHaveValue(/onerror/);
   await expect(box.locator('.query-copy')).toContainText(IMAGE);
   const query = `$.map(r => ({${JSON.stringify(SCRIPT)}: r[${JSON.stringify(IMAGE)}]}))`;

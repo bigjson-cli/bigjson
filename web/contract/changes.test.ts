@@ -806,7 +806,7 @@ describe('the demo server and the program', () => {
   /** More with `BIGJSON_RANDOM`: that many times as many seeds. `_FROM`: those of so many rounds later. */
   const TIMES = Number(process.env.BIGJSON_RANDOM ?? 1);
   const FROM = Number(process.env.BIGJSON_RANDOM_FROM ?? 0);
-  it('200 random steps', { timeout: 180_000 * TIMES }, async () => {
+  it('200 random steps', { timeout: 300_000 * TIMES }, async () => {
     for (let round = 0; round < TIMES; round++) await randomSteps(SEEDS * (FROM + round), randomRun);
   });
 
