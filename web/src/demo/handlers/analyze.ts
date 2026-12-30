@@ -1,19 +1,18 @@
-import type { ContainerPath, FileId } from '../../protocol/index.ts';
 import { formOf } from '../form.ts';
 import type { Handlers } from '../handler.ts';
 import { profileLists } from '../profile.ts';
 import type { Profile } from '../queries/analysis.ts';
 import { complete, parse, QueryError, tokenize } from '../query.ts';
-import type { DemoServer } from '../server.ts';
-import { listsOf } from './profile.ts';
+import type { DemoFile, DemoServer } from '../server.ts';
+import { isAsked, listsOf } from './profile.ts';
 import { profileOf } from './query.ts';
 
 /** The common profile that each server was asked for last: a request comes with each key. */
 const taken = new WeakMap<DemoServer, { state: string; profile: Profile }>();
 
 /** What is known of the fields of several files together. */
-function profileOfFiles(server: DemoServer, ids: readonly FileId[], path: ContainerPath): Profile {
-  const lists = listsOf(server, ids, path).map((file) => {
+function profileOfFiles(server: DemoServer, files: readonly DemoFile[]): Profile {
+  const lists = files.map((file) => {
     const count = server.index(file, [], file.root).records;
     return { id: file.info.id, rev: file.rev, rows: server.pending.rowsThere(file, []), count };
   });
@@ -44,8 +43,10 @@ export default {
     const rows = server.pending.rowsThere(file, path);
     const { container } = rows;
     const { records } = server.index(file, path, container);
-    const ids = [...new Set([id, ...more])];
-    const profile = more.length > 0 ? profileOfFiles(server, ids, path) : profileOf(rows, file.rev, records);
+    const several = listsOf(server, id, path, more);
+    // Until the page has asked for the fields of all, those of the first one are known.
+    const isKnown = several && isAsked(server, several.ids);
+    const profile = isKnown ? profileOfFiles(server, several.files) : profileOf(rows, file.rev, records);
     const known = { ...profile, kind: container.kind };
     const tokens = tokenize(text).map(({ start, end, type }) => ({ start, end, type }));
     const tree = isTree ? formOf(text) : null;

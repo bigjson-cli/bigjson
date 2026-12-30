@@ -8,7 +8,7 @@ import { blocked, filterHelp, type Host, type Part, seen } from './filterhelp.ts
 import { stagesBefore } from './filterstages.ts';
 import { formatCount, formatPercent } from './format.ts';
 import type { HistoryEntry, ProfileGetAnswer, Suggestion, SuggestionGroup } from './protocol/index.ts';
-import type { Session } from './session.ts';
+import type { FieldsInView, Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as popupTexts from './texts/filter_popup.ts';
@@ -48,8 +48,8 @@ export function shareWriter(profile: ProfileGetAnswer, total: number): (suggesti
   };
 }
 
-/** The records of the container, as far as they are known. */
-export const totalOf = (place: Place): number => Math.max(place.found, place.profile?.sampled ?? 0);
+/** The records in view, as far as they are known. */
+export const totalOf = ({ profile, total }: FieldsInView): number => Math.max(total, profile?.sampled ?? 0);
 
 /**
  * The conditions of each group that are listed. When there are too many, the small groups
@@ -224,7 +224,8 @@ export function filterLists(popup: Host): Part {
 
   function showSuggested(): void {
     const place = session.place;
-    const profile = place?.profile ?? null;
+    const { fields } = session;
+    const { profile } = fields;
     if (drawn?.place === place && drawn.profile === profile) return;
     drawn = { place, profile };
     shares = [];
@@ -232,7 +233,7 @@ export function filterLists(popup: Host): Part {
       list.replaceChildren(h('p.empty-note', {}, suggested.readingSample));
       return;
     }
-    const write = shareWriter(profile, totalOf(place));
+    const write = shareWriter(profile, totalOf(fields));
     let listed = 0;
     const sections = byGroup(profile.suggestions).map(([title, items]) => {
       listed += items.length;
@@ -257,9 +258,9 @@ export function filterLists(popup: Host): Part {
 
   /** The estimates follow the number of records. */
   function updateShares(): void {
-    const place = session.place;
-    if (!place?.profile) return;
-    const write = shareWriter(place.profile, totalOf(place));
+    const { fields } = session;
+    if (!fields.profile) return;
+    const write = shareWriter(fields.profile, totalOf(fields));
     for (const { element, suggestion } of shares) say(element, data(write(suggestion)));
   }
 
