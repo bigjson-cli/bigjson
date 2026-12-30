@@ -332,7 +332,7 @@ R-27 | the page says nothing when theme, `Wrap long lines`, `Colors`, depth or t
 R-28 | when a used filter or query is not stored, the page tells only that the history is full, and once until a change succeeds | fn session#Session.#remember | at A-10
 R-29 | a history keeps at most 200 entries without a star; filters with their starred ones take at most 4 MiB, queries at most 2 MiB | fn prefs::drop_oldest | at A-10; A-11; A-12
 R-30 | a star for a text that is not in the history changes nothing | fn prefs::Store::change_history | at A-11
-R-31 | a filter that is blank, and a query that asks for all records, do not go into the history | fn prefs::Step::of | at A-10
+R-31 | a filter that is blank, a query that asks for all records, and a search do not go into the history | fn prefs::Step::of; session#Session.setSearch | at A-10
 R-32 | a tab reads the preferences once, when it starts; a change in one tab does not reach the others, and no event tells of it | fn session#Session.start | at A-6; A-7; A-8; A-9
 R-33 | the lists of filters and queries are asked for each time one is opened, so they show what another tab has done | fn session#Session.#askHistories | at A-10; A-11; A-12
 R-34 | the requests about preferences of one tab are answered in the order in which they were sent | fn session::requests::Reader::start | at A-6; A-12

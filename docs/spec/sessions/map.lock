@@ -66,6 +66,8 @@ files::switch::loss::Loss::covers fd7ac354f3ca0b48
 files::switch::loss::Loss::question 9ff58164a65910f5
 files::switch::loss::Loss::reasons dc2e3a1939465aea
 files::switch::loss::Loss::text 737f950e17ec12bc
+filterlists#filterLists 523a5c28cf38e891
+filterstages#stagesBefore da7a709392ca6b0a
 folders::Folders::seal 78c421c8756dba64
 indexpanel#mountIndexes 521e8be01e034c3f
 saveas#runSave 246177902d5081ed
@@ -120,6 +122,7 @@ saved_sessions::names::same_name c37862e955fe083c
 saved_sessions::project::Place::text_of 24c4414fa4deb9c9
 saved_sessions::session_seal 2d05733c16ca4bb5
 savestate#saved 534de0d44effdfed
+savestate#viewOf 21fef27820d6236d
 savestate#wantedOf a609432cb80cc8fc
 server::Running::stop_within 928e173629a412d4
 server::StartError::exit_code 955ac2c6acfe8262
@@ -147,6 +150,7 @@ session#Session.#sendView 3d2973fa534cc1a4
 session#Session.#switch 0e6b5da625f19b8a
 session#Session.#takeSession deec5e81650e8ece
 session#Session.#takeWanted 58275653020114bd
+session#Session.#zoomChoice cf83d3945ddd0a73
 session#Session.canEdit 6ffc891893d14a6a
 session::saved::Current::change_history f676e83aa4850dea
 session::saved::Current::has_changed 40bf1d943df1d7ca
