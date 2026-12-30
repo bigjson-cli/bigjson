@@ -5,7 +5,7 @@ import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab } from './files.ts';
 import { pathText } from './paths.ts';
 import type { ChangeEntry } from './protocol/index.ts';
-import { ownSaves, runSave, saveFailed, shownName, tellOf, writing } from './saveas.ts';
+import { ownSaves, runSave, saveFailed, sayProgress, shownName, tellOf, writing } from './saveas.ts';
 import type { Session } from './session.ts';
 import { shownText } from './stagebar.ts';
 import { data, type Text } from './text.ts';
@@ -225,8 +225,7 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     const hadFocus = bar.contains(document.activeElement);
     bar.hidden = count === 0 && saving === null;
     const line = said || pending.barCount(count);
-    const element = $('pending-text');
-    if (element.textContent !== line) say(element, line);
+    sayProgress($('pending-text'), line, saving !== null && !progress.hidden);
     progress.hidden = saving === null;
     progress.style.width = `${(saving ?? 0) * 100}%`;
     review.disabled = saving !== null;

@@ -192,8 +192,8 @@ export function mountSaveAs(
       const { saving = null } = file?.pending ?? {};
       // It waits for the changes before it. Only when it has begun can it be stopped.
       if (file && isRunning && isStopped && saving !== null) session.changes.stopSaving(file);
+      sayProgress(state, isRunning ? writing(saving ?? 0) : '', isRunning && !state.hidden);
       state.hidden = !isRunning;
-      say(state, isRunning ? writing(saving ?? 0) : '');
       input.disabled = isRunning;
       saveButton.disabled = isRunning;
       cancelButton.disabled = isRunning && isStopped;
@@ -279,6 +279,16 @@ export function mountSaveAs(
 
 /** "Writing a new copy… 42%": whole percents, so that it is not said again for each part of one. */
 export const writing = (share: number): Text => pending.writing(Math.floor(share * 100) / 100);
+
+/**
+ * Puts a sentence that a save changes into an element with the role `status`. `isGoingOn`: the
+ * begin of this save was said there. A reader does not hear the percents after it, but what comes
+ * at the end.
+ */
+export function sayProgress(element: Element, text: Text | '', isGoingOn: boolean): void {
+  element.setAttribute('aria-live', isGoingOn ? 'off' : 'polite');
+  if (element.textContent !== text) say(element, text);
+}
 
 // ---------------------------------------------------------- before changes are lost
 

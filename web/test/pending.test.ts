@@ -719,14 +719,18 @@ describe('Save', () => {
     await until(() => text('pending-text') === 'Writing a new copy… 0%', 'the start');
     const line = $('pending-progress');
     expect([line.hidden, line.style.width]).toEqual([false, '0%']);
+    // A reader hears the begin and the end, and not each percent.
+    const live = () => $('pending-text').getAttribute('aria-live');
+    expect([$('pending-text').getAttribute('role'), live()]).toEqual(['status', 'polite']);
     await stepUntil(stepper, () => !text('pending-text').endsWith(' 0%'), 'the half');
     expect(text('pending-text')).toMatch(/^Writing a new copy… (49|50)%$/);
     expect(line.style.width).toMatch(/^(49|50)[.%]/);
+    expect(live()).toBe('off');
     $('pending-stop').click();
     await until(() => text('pending-text') === '1 pending change', 'the end');
     // The user has stopped it: nobody has to say so.
     expect([session.notice, dialog()]).toEqual([null, undefined]);
-    expect(line.hidden).toBe(true);
+    expect([line.hidden, live()]).toEqual([true, 'polite']);
 
     save();
     // A second press is no second save.
