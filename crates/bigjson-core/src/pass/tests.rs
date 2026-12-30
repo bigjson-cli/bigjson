@@ -571,6 +571,61 @@ fn kept_results_stay_within_their_limit() {
     assert!(passes.kept_bytes() <= LIMIT);
 }
 
+/// The sum of the bytes is right whatever happens to the passes: [`Passes::kept_bytes`] and
+/// each look at the limit compare it with the passes. And of what nobody uses the newest stays.
+#[test]
+fn the_sum_of_the_bytes_is_always_right() {
+    const LIMIT: u64 = 6_000;
+    let mut seed = 1_u64;
+    let mut chance = |of: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(11);
+        usize::try_from(seed >> 33).expect("it is small") % of
+    };
+    let passes = Passes::with_limit(LIMIT);
+    let _workers = workers(&passes, 2);
+    let new_file = |chunks: usize| lines(numbered(chunks as u64, |n| n % 3 == 0));
+    let mut files: Vec<_> = (0..8).map(|at| new_file(1 + at % 4)).collect();
+    let mut texts: Vec<Vec<u8>> = (0..8)
+        .map(|at| numbered(1 + at % 4, |n| n % 3 == 0))
+        .collect();
+    let mut held: Vec<Filtered> = Vec::new();
+    for _ in 0..1_500 {
+        let at = chance(files.len());
+        match chance(9) {
+            0..=2 => {
+                let name = ["a", "b", "c", "d"][chance(4)];
+                held.push(open(&passes, &files[at], name, starts_with_x()));
+            }
+            3..=5 if !held.is_empty() => drop(held.swap_remove(chance(held.len()))),
+            6 if !held.is_empty() => {
+                let one = &held[chance(held.len())];
+                wait_for("a pass", || one.count().done || one.failure().is_some());
+            }
+            7 => {
+                texts[at].extend(numbered(1, |n| n % 2 == 0));
+                grow(&files[at], texts[at].clone());
+                passes.grown(&dynamic(&files[at]));
+            }
+            8 if chance(4) == 0 => {
+                passes.forget(&dynamic(&files[at]));
+                texts[at] = numbered(2, |n| n % 3 == 0);
+                files[at] = new_file(2);
+            }
+            _ => {}
+        }
+        let state = passes.state();
+        state.bytes();
+        assert!(state.is_in_order());
+    }
+    held.clear();
+    assert!(passes.kept_bytes() <= LIMIT);
+    drop(files);
+    wait_for("the last chunks", || passes.kept_bytes() == 0);
+    assert!(passes.state().passes.is_empty());
+}
+
 #[test]
 fn kinds_take_part_in_the_limit_of_memory() {
     const CHUNKS: u64 = 20;
