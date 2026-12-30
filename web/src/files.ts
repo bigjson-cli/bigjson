@@ -331,6 +331,8 @@ export class TabPlace implements Place {
   /** `null`: the search in the field is applied, or on its way. */
   pause: Pause | null = null;
   filterDraft: FilterDraft | null = null;
+  /** Why the server has not read the draft with this text. */
+  unread: { readonly text: string; readonly message: string } | null = null;
   /** The words of an applied filter, once the draft has them from the server: see `wordsOf`. */
   known: { readonly filter: string; readonly words: string } | null = null;
   draft = '';

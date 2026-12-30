@@ -249,6 +249,18 @@ it('whatever is typed is one value', () => {
   }
 });
 
+it('a long list is shown and read quickly', () => {
+  const values = Array.from({ length: 40_000 }, (_, at) => `name${at}`);
+  const right = values.map((plain) => ({ is: 'text' as const, text: JSON.stringify(plain), plain }));
+  const start = performance.now();
+  const shown = shownRight({ op: 'in', right }, TEXTS);
+  // All of them replaced by others: none is found among those of before.
+  const others = rightOf(list, shown.replaceAll('name', 'other'), TEXTS, right);
+  expect(performance.now() - start).toBeLessThan(1_000);
+  expect(shown).toBe(values.join(', '));
+  expect(others).toHaveLength(values.length);
+});
+
 it('the types of a field, and its switch', () => {
   const type = (name: ValueType) => ({ type: name, share: 1 });
   expect(typesOf(undefined)).toEqual([]);
