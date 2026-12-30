@@ -948,7 +948,14 @@ describe('the offers of a filter, as in the program', () => {
     ['user."x', ['user."x-y" ']],
     ['any(items, ."b', ['any(items, ."b c" ']],
     ['items[*].pa', ['items[].parts ', 'items[].parts[].size ']],
-    ['."user-agent" == ', ['."user-agent" == "x"']],
+    // Behind the values come the fields, the texts first.
+    [
+      '."user-agent" == ',
+      [
+        ...['"x"', 'level ', 'items[]."b c" ', '.and ', 'user ', 'user."x-y" ', 'user.id ', 'items '],
+        ...['items[].parts ', 'items[].parts[].size '],
+      ].map((offer) => `."user-agent" == ${offer}`),
+    ],
     // Behind an open bracket nothing fits.
     ...['.[', 'items[', 'items[*', 'any(items[', '$record['].map((text): [string, string[]] => [text, []]),
     // The values of `items[*].parts` are lists, which have no fields.
