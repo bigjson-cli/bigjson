@@ -2897,11 +2897,9 @@ code.after {
 }
 .ft-act {
   display: flex;
-  opacity: 0.55;
 }
-:is(.ft-row, .ft-head):is(:hover, [data-hover]) .ft-act,
-.ft-act:is(:focus-within, :has([data-focus])) {
-  opacity: 1;
+.ft-act .icon-btn:not(:hover, :is(:focus-visible, [data-focus=visible])) {
+  color: var(--text-faint);
 }
 .ft-wrong {
   grid-column: 1 / -1;
