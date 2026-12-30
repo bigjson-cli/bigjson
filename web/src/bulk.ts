@@ -217,10 +217,6 @@ const SEPARATOR = ' › ';
 const LABEL_SHOWN = 200;
 
 /**
- * The lines at the top of a dialog that say which records it is about: the stage, the filter of
- * the bar, or all records.
- */
-/**
  * Says whether a place shows what it shows now, also in a view that was opened again: the file was
  * saved or read again, and nobody has chosen another filter, stage or file.
  */
@@ -230,6 +226,10 @@ export function sameChoice(session: Session, place: Place): () => boolean {
   return () => session.place === place && chosen() === before;
 }
 
+/**
+ * The lines at the top of a dialog that say which records it is about: the stage, the filter of
+ * the bar, or all records.
+ */
 export function viewLines(place: Place): (HTMLElement | null)[] {
   const filter = place.filter?.text ?? '';
   /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
