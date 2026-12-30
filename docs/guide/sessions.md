@@ -11,14 +11,14 @@ cargo xtask gen --records 1000 --out events.jsonl
 A session is a named piece of work. It remembers:
 
 - the files, and the format that you gave them
-- where you were in each file, and the filter of each list
+- where you were in each file, the search and the filter, and which files are in view
 - the history of filters and of queries, with their stars
 - the indexes
 - the copies of dropped files and of piped data
 
 It does not remember pending changes, text in a filter that you did not apply, which records were collapsed, or exports. Without a session, bigjson remembers none of that.
 
-<!-- after v12: a session also remembers the search and which files are in view. When one filter holds for all files in view, "the filter of each list" above is wrong -->
+A session that was made by an earlier bigjson can have stages, filters in steps. When it is opened, the stages of a file become one filter, and the others are in **Recent**, in the filter popup. A message says so.
 
 ## Make and open a session
 
@@ -97,4 +97,4 @@ An export on the command line has no session, so it does not use these indexes. 
 
 Files of yours are never deleted.
 
-The index cache and the copies outside of sessions are in the cache folder of your user: `~/.cache/bigjson` (Linux, or under `$XDG_CACHE_HOME`), `~/Library/Caches/bigjson` (macOS) or `%LOCALAPPDATA%\bigjson\cache` (Windows). bigjson also saves its settings, such as the recent files, in a configuration folder, also with `--read-only`.
+The index cache and the copies outside of sessions are in the cache folder of your user: `~/.cache/bigjson` (Linux, or under `$XDG_CACHE_HOME`), `~/Library/Caches/bigjson` (macOS) or `%LOCALAPPDATA%\bigjson\cache` (Windows). bigjson also saves its settings, such as the recent files, in a configuration folder.
