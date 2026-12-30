@@ -16,7 +16,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_text::indexes;
 use sha2::{Digest, Sha256};
@@ -492,11 +492,12 @@ impl IndexFolder {
                 temporary = named(&format!(".{:016x}{TEMPORARY_END}", random()));
             }
             // One of a crash, or a link that somebody has put there.
-            match fs::remove_file(&temporary) {
+            match patiently(|| fs::remove_file(&temporary)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
-            let written = write_new(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+            let written = write_new(&temporary, bytes)
+                .and_then(|()| patiently(|| fs::rename(&temporary, path)));
             if written.is_err() {
                 let _ = fs::remove_file(&temporary);
             }
@@ -775,6 +776,30 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Renames or deletes a file. On Windows another program that has it open for a moment is a
+/// reason to try again for a second: a virus scanner looks into each new file.
+///
+/// # Errors
+///
+/// Those of `action`, the last time.
+pub fn patiently<T>(action: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    const PATIENCE: Duration = Duration::from_secs(1);
+    let begun = Instant::now();
+    loop {
+        match action() {
+            Err(error) if is_held(&error) && begun.elapsed() < PATIENCE => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Access denied, a sharing violation or a lock violation. The first can have other reasons.
+fn is_held(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
 /// Whether a folder has this name, and not a link to one.
 fn is_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|facts| facts.is_dir())
@@ -886,6 +911,41 @@ mod tests {
             assert_eq!(left.believes(stamp, 7), step < 2);
             assert_eq!(fields.join("records.data").exists(), step < 3);
         }
+    }
+
+    /// As a virus scanner does, which allows nobody to replace the file meanwhile.
+    #[test]
+    #[cfg(windows)]
+    fn an_index_that_another_program_reads_for_a_moment_is_replaced() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const READ_BESIDE: u32 = 1;
+
+        let place = tempfile::tempdir().expect("a folder");
+        let folder = IndexFolder::new(place.path().join("a"), Seal::new([1; 32]));
+        let identity = Identity {
+            size: 7,
+            modified: SystemTime::UNIX_EPOCH,
+            head: [1; 32],
+            tail: [2; 32],
+        };
+        folder.set_identity(&identity).expect("it writes");
+        let save = |content: &[u8]| folder.save_index(&ContainerPath::File, content.to_vec());
+        save(b"old").expect("it writes");
+        let path = folder.record_file(&ContainerPath::File);
+        let mut alone = OpenOptions::new();
+        alone.read(true).share_mode(READ_BESIDE);
+        let held = alone.open(&path).expect("it is there");
+        // It is held: without patience nobody can replace it.
+        let other = place.path().join("other");
+        fs::write(&other, b"x").expect("it writes");
+        fs::rename(&other, &path).expect_err("somebody has it open");
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        save(b"new").expect("it waits, and writes");
+        reader.join().expect("it ends");
+        assert!(fs::read(&path).expect("it is there").starts_with(b"new"));
     }
 
     #[test]
