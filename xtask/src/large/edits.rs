@@ -29,7 +29,7 @@ const NEW_MEMBER: &[u8] = br#""level":"fatal""#;
 /// Where it begins in a line: the time before it has always the same length.
 const MEMBER_AT: usize = r#"{"ts":"2026-12-01T00:00:00.000Z","#.len();
 
-/// How often a save is killed.
+/// How often a save is killed at some moment. One more kill comes just after its answer.
 const KILLS: usize = 5;
 
 /// The time in which they lie, as a share of what a save takes: the last one can come just
@@ -129,22 +129,32 @@ impl Job {
         let mut copy = self.copy_anew()?;
         let (mut old, mut new, mut left) = (0, 0, 0);
         let mut moments = Vec::new();
-        for (round, place) in Places::new(KILLS_SEED).take(KILLS).enumerate() {
+        for (round, place) in Places::new(KILLS_SEED).take(KILLS + 1).enumerate() {
+            let is_answered = round == KILLS;
             let mut page = Page::start_plain(&self.program, &self.data())?;
             page.forget_peak()?;
             let (file, errors) = change_errors(&mut page, &copy)?;
             let moment = took.mul_f64((round as f64 + place) / KILLS as f64 * KILLS_SHARE);
-            page.driven.send("save", json!({ "file": file["id"] }))?;
-            thread::sleep(moment);
+            if is_answered {
+                page.save(&file)?;
+            } else {
+                page.driven.send("save", json!({ "file": file["id"] }))?;
+                thread::sleep(moment);
+                moments.push(format!("{:.0}", moment.as_secs_f64() * 1e3));
+            }
             peak.take(&page);
             page.driven.kill();
-            moments.push(format!("{:.0}", moment.as_secs_f64() * 1e3));
 
             left += self.leftovers()?.len();
             // That of the kill before was deleted by this save, or is still there alone.
             self.see_leftovers(1);
             let what = format!("the file after kill {}", round + 1);
-            if first_difference(&self.file(), &copy)?.is_none() {
+            let is_old = first_difference(&self.file(), &copy)?.is_none();
+            if is_answered {
+                let fault = "a save that was answered is not in the file";
+                self.looks.is_so(!is_old, fault);
+            }
+            if is_old {
                 old += 1;
                 continue;
             }
@@ -163,7 +173,7 @@ impl Job {
         self.see_leftovers(0);
         self.see_changed(&copy, errors, peak)?;
         Ok(format!(
-            "after {} ms: {old} times the old file, {new} times the new one, and {left} \
+            "after {} ms, and once behind the answer: {old} times the old file, {new} times the new one, and {left} \
              unfinished files, gone after the next save",
             moments.join(", ")
         ))

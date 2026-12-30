@@ -291,6 +291,9 @@ fn every_look_of_the_large_job_can_fail() {
         (
             "save it again, killed five times",
             &[
+                "a save that was answered is not in the file",
+                "the file after kill 6: it is as it should be",
+                "the file after kill 6: 2", // the number of its records
                 "unfinished files, at most 1 expected",
                 "unfinished files, at most 0 expected",
                 "the file with another level: ",
