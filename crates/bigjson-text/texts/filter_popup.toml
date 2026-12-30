@@ -1,0 +1,208 @@
+# The popup of the filter, as code and as a tree, with its two lists.
+
+[code]
+kind = "action"
+text = "Code"
+
+[tree]
+kind = "action"
+text = "Tree"
+
+[view]
+kind = "reader"
+where = "the group of `Code` and `Tree`"
+text = "How the filter is shown"
+
+[tidy_up]
+kind = "action"
+text = "Tidy up"
+
+[tidy_hint]
+kind = "hint"
+text = "Lay the text out again"
+
+[as_code]
+kind = "reader"
+where = "the text field of `Code`"
+text = "Filter as code"
+
+[suggested]
+kind = "action"
+text = "Suggested"
+
+[recent]
+kind = "action"
+text = "Recent"
+
+[syntax]
+kind = "action"
+text = "Syntax"
+
+[applied]
+kind = "status"
+text = "Applied"
+
+[no_filter]
+kind = "status"
+text = "No filter"
+
+[not_applied_yet]
+kind = "status"
+text = "Not applied yet"
+
+[reading]
+kind = "status"
+text = "Reading the filter…"
+
+[clear]
+kind = "action"
+text = "Clear"
+
+[apply]
+kind = "action"
+text = "Apply"
+
+[all_must_pass]
+kind = "part"
+where = "behind `and`"
+text = "all must pass"
+
+[one_is_enough]
+kind = "part"
+where = "behind `or`"
+text = "one is enough"
+
+[none_may_pass]
+kind = "part"
+where = "behind `not` and `and`"
+text = "not all pass"
+
+[no_one_may_pass]
+kind = "part"
+where = "behind `not` and `or`"
+text = "none passes"
+
+[join]
+kind = "reader"
+text = "How these filters join"
+
+[turn_level]
+kind = "hint"
+text = "Turn the result of this level around"
+
+[add_filter]
+kind = "action"
+text = "+ Filter"
+
+[add_level]
+kind = "action"
+text = "+ and/or level"
+
+[into_level]
+kind = "hint"
+text = "Put into a new level"
+
+[remove_level]
+kind = "action"
+text = "Remove this level"
+
+[remove_row]
+kind = "reader"
+text = "Remove the filter on {field:data}"
+
+[remove_empty]
+kind = "reader"
+text = "Remove this empty filter"
+
+[field]
+kind = "placeholder"
+text = "Field"
+
+[comparison]
+kind = "reader"
+text = "Comparison"
+
+[value]
+kind = "placeholder"
+text = "Value"
+
+[values]
+kind = "placeholder"
+text = "Values, with commas"
+
+[field_to_compare]
+kind = "reader"
+text = "Field to compare with"
+
+[is_value]
+kind = "part"
+where = "the switch between a value and a field"
+text = "value"
+
+[is_field]
+kind = "part"
+where = "the same switch"
+text = "field"
+
+[is_value_short]
+kind = "part"
+where = "the same switch, where it is narrow"
+text = "v"
+
+[is_field_short]
+kind = "part"
+where = "the same switch, where it is narrow"
+text = "f"
+
+[to_field]
+kind = "hint"
+text = "Compares with a value. Click for another field."
+
+[to_value]
+kind = "hint"
+text = "Compares with another field. Click for a value."
+
+[stays_text]
+kind = "hint"
+text = "This filter has no single field and value, so it stays text"
+
+[has_error]
+kind = "empty"
+text = "The tree can show the filter once its text has no error"
+
+[go_to_code]
+kind = "action"
+text = "Go to the code"
+
+[too_long]
+kind = "empty"
+text = "This filter is too long for the tree"
+
+[choose_field]
+kind = "error"
+text = "Choose a field for this value"
+
+[choose_value]
+kind = "error"
+text = "Choose a value for {field:data}"
+
+[choose_other]
+kind = "error"
+text = "Choose a field to compare with {field:data}"
+
+[no_field_name]
+kind = "error"
+text = "This is not a field name"
+
+[mend_first]
+kind = "hint"
+where = "why `Apply` is off"
+text = "The filter has an error"
+
+[click_to_add]
+kind = "hint"
+text = "Click to add it to your filter"
+
+[add_to_filter]
+kind = "action"
+text = "Add to the filter"

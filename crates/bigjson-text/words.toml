@@ -10,6 +10,7 @@
 "line" = { kind = "thing", meaning = "One line of text in a file, a filter or a query", not = "" }
 "new record" = { kind = "thing", meaning = "A record that was inserted or duplicated and is not saved yet", not = "inserted record, member" }
 "list" = { kind = "thing", meaning = "Records that belong together: a file, or an array inside it", not = "container, view, array" }
+"in view" = { kind = "state", meaning = "Its records are in the list on the screen", not = "" }
 "item" = { kind = "thing", meaning = "One value in an array inside a record", not = "element, entry" }
 "object" = { kind = "thing", meaning = "A JSON value with keys", not = "" }
 "key" = { kind = "thing", meaning = "The name of a value in an object", not = "member, property, attribute" }
@@ -26,6 +27,9 @@
 "piped data" = { kind = "thing", meaning = "What another program sends to bigjson", not = "the pipe, stdin, what was piped in" }
 "stdin" = { kind = "thing", meaning = "The name that piped data has in the list of files. Nowhere else", not = "" }
 "filter" = { kind = "thing", meaning = "The text that chooses records", not = "condition, search, query" }
+"search" = { kind = "thing", meaning = "Plain text that is looked for in the whole record, beside the filter", not = "" }
+"tree" = { kind = "thing", meaning = "The filter as rows, with levels of \"and\" and \"or\"", not = "" }
+"level" = { kind = "thing", meaning = "Filters that are joined with one word. In `Expand levels`: how deep a record is open", not = "" }
 "suggested filter" = { kind = "thing", meaning = "A filter that bigjson offers", not = "condition, suggestion alone" }
 "match" = { kind = "thing", meaning = "A record that the filter lets through", not = "hit, result" }
 "regular expression" = { kind = "thing", meaning = "A search text between slashes", not = "pattern, regex" }
@@ -111,7 +115,6 @@
 "others" = "a plain word"
 "expression" = "right in `regular expression`"
 "result" = "right for what a filter gives as a whole"
-"level" = "right for how deep a value stands"
 "dropped" = "right for a file that was dropped on the page"
 "failed" = "right for work that did not end well"
 "position" = "right for the number of an item in an array"
@@ -137,7 +140,6 @@
 "run" = "right for a program and for work that goes on"
 "open" = "right for a file, a session and a list"
 "open on its own" = "one text of today has it, and it will change"
-"search" = "right for looking for the next match"
 "storage" = "the title of the dialog"
 "project" = "right for the folder around a folder of sessions"
 
@@ -181,12 +183,13 @@ not_in = ["schema"]
 id = "chain"
 find = '''\b(chains?|trees?)\b'''
 say = "stages"
+not_in = ["filter_popup"]
 
 [[rule]]
 id = "container"
 find = '''\b(containers?|views?)\b'''
 say = "list"
-not_in = ["terminal"]
+not_in = ["terminal", "files_in_view"]
 
 [[rule]]
 id = "fold"
