@@ -1696,6 +1696,31 @@ mod tests {
         files.stop();
     }
 
+    /// The last look of a Save as for a file that it has replaced can come when bigjson has ended
+    /// and no file is open any more. One that was open until then stays in the session.
+    #[test]
+    fn a_file_that_was_open_at_the_end_was_not_replaced() {
+        for is_missing in [false, true] {
+            let folder = tempfile::tempdir().expect("a folder");
+            let runtime = runtime().expect("a runtime");
+            let _entered = runtime.enter();
+            let files = with_session(&folder);
+            let path = folder.path().join("b.jsonl");
+            fs::write(&path, "1\n").expect("it is written");
+            files.open(&path, None).expect("it opens");
+            let current = files.current().expect("a session");
+            let new = current.locked().state().files[0].clone();
+            if is_missing {
+                let why = Error::NotFound { path };
+                current.is_missing(&new, why.into(), false);
+            }
+            files.stop();
+            files.forget_replaced(&current, &new);
+            let left = current.locked().state().files;
+            assert_eq!(left.is_empty(), is_missing);
+        }
+    }
+
     /// Opens a gate at the end, also after a failure: a thread would wait for ever.
     struct OpenAtEnd(Gate);
 
