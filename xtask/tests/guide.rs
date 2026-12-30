@@ -231,3 +231,127 @@ fn a_link_to_nothing_is_found() {
     assert!(said.contains("a.md:3: there is no heading #c"), "{said}");
     assert!(said.contains("not opened: https://example.com/x"), "{said}");
 }
+
+#[test]
+fn a_server_that_leaves_a_file_out_is_found() {
+    let text = "<!-- file: one.jsonl -->\n```json\n{\"n\":1}\n```\n\n\
+                ```sh\nbigjson one.jsonl missing.json\n```\n";
+    let Some(said) = faulty("examples", text) else {
+        return;
+    };
+    assert!(
+        said.contains("a.md:6:") && said.contains("it serves, but says"),
+        "{said}"
+    );
+    assert!(said.contains("No file at missing.json"), "{said}");
+}
+
+#[test]
+fn a_command_in_a_block_that_is_not_run_is_found() {
+    let text = "```console\n$ bigjson a.json\n```\n\n```\nbigjson a.json\n```\n\n\
+                ~~~sh\nbigjson a.json\n~~~\n\n```bash\nbigjson a.json\n```\n";
+    let Some(said) = faulty("examples", text) else {
+        return;
+    };
+    for line in [1, 5, 9, 13] {
+        let found = format!("a.md:{line}: a command of bigjson is run only in a ```sh block");
+        assert!(said.contains(&found), "{line}: {said}");
+    }
+}
+
+#[test]
+fn an_example_that_leads_out_of_its_folder_is_found() {
+    // What a run without the guard has left behind.
+    let escaped = ["bigjson-guide-out", "bigjson-guide-gen.jsonl"]
+        .map(|name| std::env::temp_dir().join(name));
+    for file in &escaped {
+        let _ = fs::remove_file(file);
+    }
+    let outside = tempfile::tempdir().unwrap();
+    let absolute = outside.path().join("b.jsonl");
+    let absolute = absolute.to_str().unwrap().replace('\\', "/");
+    let text = format!(
+        "<!-- file: ../bigjson-guide-out -->\n```json\n1\n```\n\n\
+         ```sh\ncargo xtask gen --records 1 --out ../bigjson-guide-gen.jsonl\n```\n\n\
+         ```sh\nbigjson export a.jsonl --out '{absolute}'\n\
+         bigjson export a.jsonl -o'{absolute}'\n\
+         bigjson export - < ../a.jsonl\n```\n"
+    );
+    let Some(said) = faulty("examples", &text) else {
+        return;
+    };
+    assert!(
+        said.contains("a.md:2: ../bigjson-guide-out: a file of the examples"),
+        "{said}"
+    );
+    assert_eq!(said.matches("leads out of the folder").count(), 4, "{said}");
+    assert!(escaped.iter().all(|file| !file.exists()));
+}
+
+#[test]
+fn an_option_behind_ssh_is_checked() {
+    let text =
+        "```sh not run: a server\nssh -t user@example.com 'bigjson --readonly a.jsonl'\n```\n";
+    let Some(said) = faulty("options", text) else {
+        return;
+    };
+    assert!(
+        said.contains("a.md:2: there is no option --readonly"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_mark_without_its_block_is_found() {
+    let text = "<!-- file: a -->\n<!-- file: b -->\n```json\n1\n```\n";
+    let Some(said) = faulty("examples", text) else {
+        return;
+    };
+    assert!(
+        said.contains("a.md:1: nothing follows the mark \"file: a\""),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_text_block_apart_from_its_command_is_found() {
+    let text = "```sh\nbigjson --version\n```\n\nIt prints:\n\n```text\nbigjson …\n```\n";
+    let Some(said) = faulty("examples", text) else {
+        return;
+    };
+    assert!(
+        said.contains("a.md:7: a text block is compared only"),
+        "{said}"
+    );
+}
+
+/// A program of the test stands in for bigjson: it leaves a child that holds its error
+/// output.
+#[cfg(unix)]
+#[test]
+fn a_child_that_holds_the_error_output_does_not_keep_the_check_waiting() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let docs = folder.path().join("docs/guide");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("a.md"), "```sh\nbigjson --version\n```\n").unwrap();
+    let id = folder.path().join("child");
+    let program = folder.path().join("bigjson");
+    let script = format!(
+        "#!/bin/sh\nsleep 60 >/dev/null &\necho $! > '{}'\n",
+        id.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let root = folder.path().to_str().unwrap();
+    let (passed, said) = guide(&program, &["--root", root, "--only", "examples"]);
+
+    let child = fs::read_to_string(id).unwrap();
+    let _ = Command::new("kill").arg(child.trim()).status();
+    assert!(
+        !passed && said.contains("still holds its error output"),
+        "{said}"
+    );
+}

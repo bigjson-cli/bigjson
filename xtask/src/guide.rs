@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 /// How long one command may take. Reached only when something is wrong.
 const COMMAND_TIME_MAX: Duration = Duration::from_secs(120);
 
+/// How long what a command has started may hold its error output after it has ended.
+const HELD_TIME_MAX: Duration = Duration::from_secs(5);
+
 /// Programs whose words in a line are theirs, and not options of bigjson.
 const OTHER_PROGRAMS: [&str; 7] = ["cargo", "ssh", "find", "kubectl", "npm", "npx", "git"];
 
@@ -212,6 +215,9 @@ impl Language {
 /// - A `text` or `text exit: N` block behind an `sh` block, with blank lines alone between
 ///   them, is what the last command of that block prints.
 /// - Fenced `filter` and `query` blocks hold one text of that language.
+///
+/// A mark without its block, a `text` block that belongs to no command, and a command of
+/// bigjson in a block that is not run are wrong.
 fn parse(text: &str) -> Vec<(usize, Block)> {
     let lines: Vec<&str> = text.lines().collect();
     let mut blocks: Vec<(usize, Block)> = Vec::new();
@@ -228,15 +234,19 @@ fn parse(text: &str) -> Vec<(usize, Block)> {
             .and_then(|rest| rest.strip_suffix("-->"))
         {
             let comment = comment.trim();
-            if comment.starts_with("file:") || comment.starts_with("run-table:") {
-                mark = Some((number, comment.to_owned()));
+            if (comment.starts_with("file:") || comment.starts_with("run-table:"))
+                && let Some((number, lost)) = mark.replace((number, comment.to_owned()))
+            {
+                let why = format!("nothing follows the mark {lost:?}");
+                blocks.push((number, Block::Wrong(why)));
             }
             behind_commands = false;
-        } else if let Some(info) = line.strip_prefix("```") {
+        } else if let Some(fence) = fence(line) {
+            let info = &line[fence.len()..];
             let indent = lines[at].len() - lines[at].trim_start().len();
             let mut body = String::new();
             at += 1;
-            while at < lines.len() && lines[at].trim() != "```" {
+            while at < lines.len() && lines[at].trim() != fence {
                 let inner = lines[at];
                 body.push_str(inner.get(indent..).unwrap_or(inner.trim_start()));
                 body.push('\n');
@@ -252,7 +262,7 @@ fn parse(text: &str) -> Vec<(usize, Block)> {
             if let Some((_, mark)) = mark.take_if(|(_, mark)| mark.starts_with("file:")) {
                 let name = mark["file:".len()..].trim().to_owned();
                 blocks.push((number, Block::File { name, body }));
-            } else if word == "sh" {
+            } else if word == "sh" && fence == "```" {
                 let rest = rest.trim();
                 let not_run = match rest.strip_prefix("not run") {
                     Some(reason) => Some(reason.trim_start_matches(':').trim().to_owned()),
@@ -289,6 +299,12 @@ fn parse(text: &str) -> Vec<(usize, Block)> {
                         blocks.push((number, Block::Wrong(why)));
                     }
                 }
+            } else if word == "text" {
+                let why = "a text block is compared only directly behind its sh block".to_owned();
+                blocks.push((number, Block::Wrong(why)));
+            } else if body.lines().any(is_command) {
+                let why = "a command of bigjson is run only in a ```sh block".to_owned();
+                blocks.push((number, Block::Wrong(why)));
             } else if let Some(language) = Language::of(word) {
                 let text = body.trim_end().to_owned();
                 blocks.push((number, Block::Language { language, text }));
@@ -314,6 +330,52 @@ fn parse(text: &str) -> Vec<(usize, Block)> {
         blocks.push((number, Block::Wrong(why)));
     }
     blocks
+}
+
+/// The fence that a line begins a block with.
+fn fence(line: &str) -> Option<&'static str> {
+    ["```", "~~~"]
+        .into_iter()
+        .find(|fence| line.starts_with(fence))
+}
+
+/// Whether a line of a block is a command of bigjson, with or without a prompt.
+fn is_command(line: &str) -> bool {
+    let line = line.trim_start();
+    let line = line.strip_prefix("$ ").unwrap_or(line);
+    line.split_whitespace().next() == Some("bigjson")
+}
+
+/// Whether a path of an example may lead out of the folder of the examples.
+fn leads_out(path: &str) -> bool {
+    path.starts_with(['/', '\\'])
+        || Path::new(path).is_absolute()
+        || path.split(['/', '\\']).any(|part| part == "..")
+}
+
+/// The first word of a command that may lead out. The texts of a filter, of a query and of
+/// a value are no paths.
+fn outside(args: &[String]) -> Option<&str> {
+    let mut is_text = false;
+    for arg in args {
+        if std::mem::take(&mut is_text) {
+            continue;
+        }
+        if ["--filter", "--query", "--missing"].contains(&arg.as_str()) {
+            is_text = true;
+            continue;
+        }
+        let value = match arg.split_once('=') {
+            Some(("--filter" | "--query" | "--missing", _)) => continue,
+            Some((option, value)) if option.starts_with('-') => value,
+            // `-oPATH`, in one word.
+            _ => arg.strip_prefix("-o").unwrap_or(arg),
+        };
+        if leads_out(value) {
+            return Some(arg);
+        }
+    }
+    None
 }
 
 /// A marked table: `what` is `filter on name` or `query on name`.
@@ -422,6 +484,13 @@ impl<'a> Run<'a> {
                     say(Check::Languages, why);
                 }
             }
+            Block::File { name, .. } if leads_out(&name) => {
+                let why = format!("{name}: a file of the examples lies in their folder");
+                say(Check::Examples, why.clone());
+                if !examples {
+                    say(Check::Languages, why);
+                }
+            }
             Block::File { name, body } => {
                 let path = self.folder.join(&name);
                 let folder = path.parent().unwrap_or(&self.folder);
@@ -517,6 +586,15 @@ impl<'a> Run<'a> {
                 );
                 continue;
             };
+            let path = input.as_deref().filter(|name| leads_out(name));
+            if let Some(path) = path.or_else(|| outside(&args)) {
+                let why = format!("{command}: {path} leads out of the folder of the examples");
+                say(Check::Examples, why.clone());
+                if makes_files {
+                    say(Check::Languages, why);
+                }
+                continue;
+            }
             let input = match input {
                 Some(name) => match fs::File::open(self.folder.join(&name)) {
                     Ok(file) => Some(file),
@@ -558,14 +636,7 @@ impl<'a> Run<'a> {
             .spawn()
             .map_err(|error| format!("{}: {error}", program.display()))?;
         let out = lines(child.stdout.take().expect("piped"));
-        let errors = thread::spawn({
-            let mut stream = child.stderr.take().expect("piped");
-            move || {
-                let mut text = Vec::new();
-                let _ = stream.read_to_end(&mut text);
-                String::from_utf8_lossy(&text).into_owned()
-            }
-        });
+        let errors = lines(child.stderr.take().expect("piped"));
         let until = Instant::now() + COMMAND_TIME_MAX;
         let mut ran = Ran::default();
         loop {
@@ -604,7 +675,20 @@ impl<'a> Run<'a> {
         }
         let status = child.wait().map_err(|error| error.to_string())?;
         ran.code = status.code();
-        ran.errors = errors.join().unwrap_or_default();
+        let until = Instant::now() + HELD_TIME_MAX;
+        loop {
+            match errors.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(line) => {
+                    ran.errors.push_str(&line);
+                    ran.errors.push('\n');
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    ran.held = true;
+                    break;
+                }
+            }
+        }
         Ok(ran)
     }
 }
@@ -618,6 +702,8 @@ struct Ran {
     /// It printed a link: what was wrong when its page was asked for.
     page: Option<Result<(), String>>,
     late: bool,
+    /// Something that it started still holds its error output.
+    held: bool,
 }
 
 impl Ran {
@@ -631,10 +717,20 @@ fn judge(ran: &Ran, expected: Option<&Expected>, makes_files: bool) -> Option<St
     if ran.late {
         return Some(format!("it did not end within {COMMAND_TIME_MAX:?}"));
     }
+    if ran.held {
+        return Some(format!(
+            "something that it started still holds its error output after {HELD_TIME_MAX:?}"
+        ));
+    }
     if let Some(page) = &ran.page {
         return match (page, expected) {
             (Err(why), _) => Some(why.clone()),
             (Ok(()), Some(_)) => Some("it starts a server, so no text is compared".to_owned()),
+            // A server that leaves a file out says so there, and serves the others.
+            (Ok(()), None) if !ran.errors.trim().is_empty() => Some(format!(
+                "it serves, but says on standard error: {}",
+                ran.errors.trim_end()
+            )),
             (Ok(()), None) => None,
         };
     }
@@ -856,9 +952,12 @@ fn options(
             for part in line.split('|') {
                 let command = part.trim_start().trim_start_matches('`');
                 let first = command.split_whitespace().next().unwrap_or_default();
-                if OTHER_PROGRAMS.contains(&first) {
-                    continue;
-                }
+                // Behind `ssh` stands a command of bigjson for the other computer.
+                let part = match first {
+                    "ssh" => part.find("bigjson ").map_or("", |at| &part[at..]),
+                    first if OTHER_PROGRAMS.contains(&first) => "",
+                    _ => part,
+                };
                 for option in long_options(part) {
                     if !defined.contains(&option) {
                         let name = shown(root, file);
@@ -947,13 +1046,14 @@ fn targets(text: &str) -> Vec<(usize, String)> {
 
 /// The lines that are not in a fenced block, with their numbers.
 fn prose(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut fenced = false;
+    let mut fenced = None;
     text.lines().enumerate().filter_map(move |(at, line)| {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-            return None;
+        match (fenced, fence(line.trim_start())) {
+            (None, Some(begins)) => fenced = Some(begins),
+            (Some(open), Some(ends)) if open == ends => fenced = None,
+            _ => return fenced.is_none().then_some((at + 1, line)),
         }
-        (!fenced).then_some((at + 1, line))
+        None
     })
 }
 
