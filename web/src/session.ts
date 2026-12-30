@@ -3,7 +3,7 @@
 import { type ChangeHost, Changes } from './changes.ts';
 import { type Chosen, type Listed, listChanged, NONE, viewOnly } from './chosen.ts';
 import { type Client, RequestError } from './client.ts';
-import { CommonFields } from './commonfields.ts';
+import { CommonFields, isSameProfile } from './commonfields.ts';
 import { combine } from './conditions.ts';
 import type { Editors } from './editing.ts';
 import {
@@ -251,6 +251,8 @@ export class Session {
   readonly tallies: Tallies;
   readonly look = { wrap: false, colours: true };
   #files: TabFile[] = [];
+  /** The same by their ids. Asked for each file in view. */
+  #byId: ReadonlyMap<FileId, TabFile> = new Map();
   /** What narrows the records of the files in view. */
   readonly #scope = new Scope();
   /** The view that was on its way with another search or filter when its file was closed. */
@@ -926,6 +928,8 @@ export class Session {
     file.take(info, this.#depth);
     file.readings += 1;
     file.disk = null;
+    // This tab asks for the new profile itself, so no `profile.ready` comes for it.
+    this.#common.heard(info.id);
     this.#forgetLate(file);
     this.#forgetChange(file);
     this.emit('files');
@@ -952,7 +956,7 @@ export class Session {
   }
 
   #fileOf(id: FileId | null): TabFile | null {
-    return this.#files.find(({ info }) => info.id === id) ?? null;
+    return (id !== null && this.#byId.get(id)) || null;
   }
 
   /** Takes over the list of the server. */
@@ -980,6 +984,7 @@ export class Session {
         }
         return known;
       });
+      this.#byId = new Map(this.#files.map((file) => [file.info.id, file]));
       for (const file of before) {
         if (this.#files.includes(file)) continue;
         this.#arrived.delete(file);
@@ -2550,7 +2555,12 @@ export class Session {
       const fields = { file: place.file.info.id, container: place.path };
       const profile = await this.client.request('profile.get', fields);
       if (place.profileRequest !== request) return;
+      const before = place.profile;
       place.profile = profile;
+      // The program tells a tab nothing of what it has answered. Another tab can have had the file
+      // read again: then this answer is the only news.
+      const isOther = before !== null && !isSameProfile(before, profile);
+      if (isOther && place.path.length === 0) this.#common.heard(place.file.info.id);
       if (place === this.#place) this.emit('profile');
     } catch {
       // The page goes on without a profile. What is wrong with the container, the view tells.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CHOICE_REST, CommonFields } from '../src/commonfields.ts';
+import { CHOICE_REST, CommonFields, isSameProfile } from '../src/commonfields.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { TALLY_FILES_MAX } from '../src/limits.ts';
@@ -157,6 +157,23 @@ it('no more files are named than the program takes', async () => {
   await rest();
   expect(host.asked[0]?.files).toHaveLength(TALLY_FILES_MAX);
   expect(host.fields.files).toHaveLength(TALLY_FILES_MAX);
+});
+
+it('a profile is the same when its fields and shares are', () => {
+  const of = (...fields: [string, number][]) =>
+    ({ ...profileOf(9), fields: fields.map(([path, presence]) => ({ path, presence })) }) as ProfileGetAnswer;
+  const one = of(['a', 1], ['b', 0.5]);
+  expect(isSameProfile(one, of(['a', 1], ['b', 0.5]))).toBe(true);
+  for (const other of [
+    { ...one, sampled: 8 },
+    { ...one, whole: false },
+    of(['a', 1]),
+    of(['a', 1], ['b', 0.5], ['c', 1]),
+    of(['a', 1], ['c', 0.5]),
+    of(['a', 1], ['b', 0.4]),
+  ]) {
+    expect(isSameProfile(one, other)).toBe(false);
+  }
 });
 
 it('the demo gives the fields and their offers', async () => {

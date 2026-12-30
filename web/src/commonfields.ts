@@ -21,6 +21,16 @@ interface Common {
   readonly profile: ProfileGetAnswer;
 }
 
+/** Whether two profiles of a file list the same fields with the same shares. */
+export function isSameProfile(one: ProfileGetAnswer, other: ProfileGetAnswer): boolean {
+  if (one.sampled !== other.sampled || one.whole !== other.whole) return false;
+  if (one.fields.length !== other.fields.length) return false;
+  return one.fields.every(({ path, presence }, at) => {
+    const same = other.fields[at];
+    return same?.path === path && same.presence === presence;
+  });
+}
+
 export class CommonFields {
   readonly #host: FieldsHost;
   #files: readonly FileId[] = [];

@@ -3,6 +3,7 @@
 // the demo server.
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { viewAll, viewOnly } from '../src/chosen.ts';
+import { CHOICE_REST } from '../src/commonfields.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { filterLists } from '../src/filterlists.ts';
 import type { FileId } from '../src/protocol/index.ts';
@@ -99,6 +100,55 @@ it('the suggested filters are for all in view', async () => {
     use.textContent?.startsWith('missing(level)'),
   );
   expect(share?.querySelector('span')?.textContent).toBe('25%');
+});
+
+const common = ({ backend }: Shown) => backend.requests('profile.get').filter(({ more }) => more).length;
+
+it('a file that this tab has read again brings new fields', async () => {
+  const shown = await show();
+  const { session } = shown;
+  await all(session);
+  expect(common(shown)).toBe(1);
+  // The program tells this tab nothing: it has asked for the profile of the file itself.
+  shown.backend.keepsBack = (message) => 'ev' in message && message.ev === 'profile.ready';
+  await session.reload(session.files[0] as (typeof session.files)[number]);
+  await until(() => common(shown) === 2, 'the fields after the reload');
+  // Also of one that is in view and not on the screen.
+  await session.reload(session.files[1] as (typeof session.files)[number]);
+  await until(() => common(shown) === 3, 'the fields after the other reload');
+});
+
+it('another profile of a file is news, also when only its answer tells', async () => {
+  const shown = await show();
+  const { session, backend } = shown;
+  await all(session);
+  const lookAt = async (last: number) => {
+    session.choose({ ...session.chosen, last: last as FileId });
+    await settle();
+  };
+  await lookAt(2);
+  await lookAt(1);
+  // The same profile again is none.
+  await new Promise((resolve) => setTimeout(resolve, 2 * CHOICE_REST));
+  expect(common(shown)).toBe(1);
+  // Another tab has had it read again while this one asked.
+  // Without the number of the request that it answers.
+  const known = Object.entries(session.place?.profile ?? {}).filter(([name]) => name !== 're');
+  const own = { ...Object.fromEntries(known), sampled: 29 };
+  backend.reply = (message) =>
+    message.op === 'profile.get' && message.file === 1 && !message.more ? own : undefined;
+  await lookAt(2);
+  await lookAt(1);
+  await until(() => common(shown) === 2, 'the common fields');
+  // After `profile.ready` one request is enough.
+  const next = { ...own, sampled: 28 };
+  backend.reply = (message) =>
+    message.op === 'profile.get' && message.file === 1 && !message.more ? next : undefined;
+  backend.push({ ev: 'profile.ready', file: 1, container: [] });
+  await until(() => common(shown) === 3, 'the common fields after the news');
+  await new Promise((resolve) => setTimeout(resolve, 3 * CHOICE_REST));
+  expect(session.place?.profile?.sampled).toBe(28);
+  expect(common(shown)).toBe(3);
 });
 
 it('news of one of the files, and a new connection, ask again', async () => {

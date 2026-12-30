@@ -316,12 +316,14 @@ function mountFields(session: Session, to: SidebarActions): void {
     const wanted = search.value.trim().toLowerCase();
     const matches = (path: string) => path.toLowerCase().includes(wanted);
 
+    const exact = profile?.whole ?? false;
+
     const entries = isObject ? (profile?.members ?? []) : (profile?.fields ?? []);
     const items = isObject
       ? (profile?.members ?? []).flatMap((member, index) =>
           matches(member.key) ? [memberRow(member, index)] : [],
         )
-      : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field));
+      : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field, exact));
     say(count, profile ? data(String(entries.length)) : '');
     list.replaceChildren(...items);
     if (!session.place) return;
@@ -353,10 +355,9 @@ function mountFields(session: Session, to: SidebarActions): void {
     return h('li', {}, row(data(member.key), BADGES[member.type], null, jump));
   }
 
-  function fieldRow(field: Field): HTMLLIElement {
+  function fieldRow(field: Field, exact: boolean): HTMLLIElement {
     const types = field.types.filter(({ type }) => type !== 'null');
     const badge = types.length > 1 ? filters.typeMix : BADGES[types[0]?.type ?? 'null'];
-    const exact = session.fields.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
     const button = row(data(field.path), badge, share === '' ? null : data(share), () => {
