@@ -102,5 +102,5 @@ text = "This file is in a folder of bigjson. Use Save as."
 [target_in_own_folder]
 kind = "error"
 code = "write_failed"
-where = "Save as into a folder where bigjson keeps its own files"
+where = "Save as, or an export, into a folder where bigjson keeps its own files"
 text = "bigjson keeps its own files in this folder and deletes some of them. Choose another folder."

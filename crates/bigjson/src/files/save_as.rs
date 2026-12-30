@@ -117,10 +117,7 @@ impl Files {
         // A folder on the way, or the file itself, can have become a link meanwhile.
         let real = self.shared.access.resolve_new(path)?;
         for path in [path, &real] {
-            if self.is_in_own_folder(path) {
-                let text = texts::TARGET_IN_OWN_FOLDER.clone();
-                return Err(Failure::said(ErrorCode::WriteFailed, text));
-            }
+            self.is_for_the_user(path)?;
         }
         let facts = fs::metadata(path).ok();
         let is_file = facts.as_ref().is_some_and(fs::Metadata::is_file);
@@ -154,6 +151,16 @@ impl Files {
             ticket,
             path: path.to_owned(),
         })
+    }
+
+    /// Why nothing is written there for the user: bigjson keeps files of its own there. The path
+    /// is canonical.
+    pub(crate) fn is_for_the_user(&self, path: &Path) -> Result<(), Failure> {
+        if self.is_in_own_folder(path) {
+            let text = texts::TARGET_IN_OWN_FOLDER.clone();
+            return Err(Failure::said(ErrorCode::WriteFailed, text));
+        }
+        Ok(())
     }
 
     /// Whether bigjson keeps files of its own there. It deletes them by its own rules.

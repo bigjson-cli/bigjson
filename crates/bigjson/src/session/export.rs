@@ -180,6 +180,7 @@ fn download_name(view: &View, format: ExportFormat) -> String {
 fn target(app: &App, path: &str) -> Result<PathBuf, Failure> {
     let target = app.browser.access().resolve_new(Path::new(path))?;
     // Also without `overwrite`: the user would be asked, and refused after that.
+    app.files.is_for_the_user(&target)?;
     if app.files.is_open_at(&target) {
         return Err(is_open(&target));
     }
