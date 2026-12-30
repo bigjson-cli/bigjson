@@ -15,11 +15,13 @@ import { arrowKeys } from './layers.ts';
 import { pickFile } from './openfiles.ts';
 import type { Field, FileId, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
 import { askToDrop, dropChanges, reloadFile } from './saveas.ts';
-import type { Session } from './session.ts';
+import type { FieldsInView, Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
 import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
+import * as inViewTexts from './texts/files_in_view.ts';
 import * as filters from './texts/filters.ts';
+import * as layout from './texts/layout.ts';
 import * as texts from './texts/sidebar.ts';
 import * as statusBar from './texts/status_bar.ts';
 import * as suggested from './texts/suggestions.ts';
@@ -281,8 +283,11 @@ function mountFields(session: Session, to: SidebarActions): void {
   const count = $('field-count');
   const search = $('field-search') as HTMLInputElement;
   const card = fieldCard(session);
-  /** The container and its fields that are listed. */
-  let shown: { place: Place | null; profile: Place['profile'] } = { place: null, profile: null };
+  const heading = document.querySelector('.fields-head h2') as HTMLElement; // not a text: a selector
+  /** The fields that are listed, and the container that they are of. `null`: that of several files. */
+  let shown: { place: Place | null; fields: FieldsInView } | null = null;
+  /** With several files in view it does not matter which of them is on the screen. */
+  const placeOf = ({ files }: FieldsInView): Place | null => (files > 1 ? null : session.place);
 
   /** The path of the field that has the focus, or whose card has it. */
   function focusedField(): string | null {
@@ -294,17 +299,18 @@ function mountFields(session: Session, to: SidebarActions): void {
   }
 
   function showFields(): void {
-    const { place } = session;
+    const { fields } = session;
+    const place = placeOf(fields);
     const before = focusedField();
-    if (place !== shown.place) card.close();
+    if (shown && place !== shown.place) card.close();
+    shown = { place, fields };
+    say(heading, fields.files > 1 ? inViewTexts.fieldsOf(fields.files) : layout.fields);
     // A file that grows has a new profile again and again: the card stays as long as its field.
-    card.renew(() => listFields(place, before));
+    card.renew(() => listFields(fields, before));
   }
 
   /** `before`: the path of the field that had the focus. */
-  function listFields(place: Place | null, before: string | null): void {
-    const profile = place?.profile ?? null;
-    shown = { place, profile };
+  function listFields({ profile }: FieldsInView, before: string | null): void {
     // Only an object with few members reports them. A larger one is profiled like a list.
     const isObject = Boolean(profile?.members);
     const wanted = search.value.trim().toLowerCase();
@@ -318,7 +324,7 @@ function mountFields(session: Session, to: SidebarActions): void {
       : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field));
     say(count, profile ? data(String(entries.length)) : '');
     list.replaceChildren(...items);
-    if (!place) return;
+    if (!session.place) return;
     if (items.length === 0) {
       list.append(h('li.side-note', {}, profile ? texts.noField : suggested.readingSample));
     }
@@ -350,7 +356,7 @@ function mountFields(session: Session, to: SidebarActions): void {
   function fieldRow(field: Field): HTMLLIElement {
     const types = field.types.filter(({ type }) => type !== 'null');
     const badge = types.length > 1 ? filters.typeMix : BADGES[types[0]?.type ?? 'null'];
-    const exact = session.place?.profile?.whole ?? false;
+    const exact = session.fields.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
     const button = row(data(field.path), badge, share === '' ? null : data(share), () => {
@@ -366,8 +372,12 @@ function mountFields(session: Session, to: SidebarActions): void {
   session.on('place profile', showFields);
   session.on('files', () => {
     // Told also for a file that grows, or whose indexes do. The fields are the same then.
-    const { place } = session;
-    if (place !== shown.place || (place?.profile ?? null) !== shown.profile) showFields();
+    const { fields } = session;
+    const isSame =
+      placeOf(fields) === shown?.place &&
+      fields.profile === shown.fields.profile &&
+      fields.files === shown.fields.files;
+    if (!isSame) showFields();
   });
 }
 
@@ -523,8 +533,12 @@ function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion
   return found;
 }
 
-/** What the card says about the index of its field. `null`: nothing, and no element. */
+/**
+ * What the card says about the index of its field. `null`: nothing, and no element. An index is one
+ * of one file, so with several in view it says nothing.
+ */
 function indexLine(session: Session, path: string): HTMLElement | null {
+  if (session.fields.files > 1) return null;
   const entry = indexEntry(session, path);
   entry?.classList.add('card-index');
   return entry;
@@ -532,8 +546,8 @@ function indexLine(session: Session, path: string): HTMLElement | null {
 
 /** What the card says. */
 function content(session: Session, field: Field, close: () => void): HTMLElement[] {
-  const place = session.place as Place;
-  const { profile } = place;
+  const { fields } = session;
+  const { profile } = fields;
   const exact = profile?.whole ?? false;
   const share = (value: number) => data(exact ? formatPercent(value) : formatShare(value));
   const fact = (label: Text, value: Text) =>
@@ -578,7 +592,7 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
   const values = field.top
     .slice(0, CARD_VALUES)
     .map(({ value, share: of }) => example(`${field.path} == ${value}`, share(of)));
-  const write = profile ? shareWriter(profile, totalOf(place)) : null;
+  const write = profile ? shareWriter(profile, totalOf(fields)) : null;
   const conditions = conditionsOf(field, profile?.suggestions ?? []).map((each) =>
     typeof each === 'string' ? example(each, null) : example(each.text, data(write?.(each) ?? '')),
   );
