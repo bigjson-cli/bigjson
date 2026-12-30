@@ -25,7 +25,7 @@ The menu **More** of a record or a line has:
 |---|---|
 | **Edit record as JSON** | The whole record in an editor. Only for a record up to 1 MiB |
 | **Rename key…** | A new name for one key. Refused when the object has that name already |
-| **Insert record above**, **Insert record below** | A new record. A green mark stands beside it |
+| **Insert record below** | A new record. A green mark stands beside it. The first record also has **Insert record above** |
 | **Duplicate record** | The same record again, up to 16 MiB |
 | **Delete record** | The record stays listed, struck through, until you save. **Restore record** takes it back |
 
@@ -42,14 +42,14 @@ A bulk change does one thing to every record that the filter lets through:
 | Set a field | The value is replaced. When the record has no such field but the object around it exists, the field is added |
 | Remove a field | The field is removed |
 | Rename a field | The field gets the new name. A field that has that name already is removed |
-| Delete matching records | The record is marked deleted |
+| Delete the records | The record is marked deleted |
 
 <!-- after v12: how to open a bulk change: the menu More, then Bulk edit, and the names of its four entries -->
 <!-- after v12: how to say which records, by the filter and the search -->
 
 A path such as `items[].price` changes the price in every item. The dialog shows how many records the change applies to, and the first three before and after. You can add it only when all of them are counted. Broken records stay as they are for set, remove and rename, and records above 64 MiB stay as well; the dialog says how many.
 
-A bulk change takes the records that matched when you added it. It is one step to undo. A broken record matches no filter on a field, so **Delete matching records** leaves it: filter on `$valid == false` to find it.
+A bulk change takes the records that matched when you added it. It is one step to undo. A broken record matches no filter on a field, so a bulk change that deletes leaves it: filter on `$valid == false` to find it.
 
 ## Undo, redo, discard
 
@@ -65,7 +65,7 @@ The bar below the records counts the pending changes. **Changes** opens the list
 
 A record that was changed and no longer matches the filter stays listed with `no longer matches`, until the filter is applied again.
 
-Pending changes live in memory. **They are lost if bigjson is killed or crashes.** The page asks before you close the tab, and Ctrl+C in the terminal names the files with pending changes and waits for a second Ctrl+C. Pending changes are not kept in a [session](sessions.md).
+Pending changes live in memory. **They are lost if bigjson is killed or crashes.** The page asks before you close the tab, and Ctrl+C in the terminal names the files with pending changes and waits for a second Ctrl+C. When you close the terminal, or the connection to a server ends, bigjson ends without asking. Pending changes are not kept in a [session](sessions.md).
 
 ## Save
 
@@ -75,7 +75,7 @@ What Save keeps and what it does not:
 
 | Kept | Not kept |
 |---|---|
-| Every byte of records that you did not change, line ends, a byte-order mark, permission bits, the newline at the end or its absence | Owner, group, access-control lists, extended attributes |
+| Every byte of records that you did not change, line ends, a byte-order mark, the newline at the end or its absence, permission bits, and the group where the system allows it | Access-control lists, extended attributes, and the owner when the file belongs to somebody else. Only root keeps that owner |
 
 A symbolic link stays a link: bigjson writes the file that it points to. A file with several hard links is not saved in place, because Save would change only one of them: use **Save as…**.
 
