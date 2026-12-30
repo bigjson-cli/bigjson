@@ -560,3 +560,22 @@ it(
   },
   LONG,
 );
+
+it('the arrow keys wait at a row too, while what is missing there is on its way', async () => {
+  const { list, state, second } = await failingBeside(1);
+  list.scroller.jump({ id: second[0] as string }, 1, 'top');
+  await until(() => list.keys()[0] === second[0], 'the file');
+  await list.scroll(() => list.scroller.page(1), '2/below', false);
+  await settle();
+  const next = second[second.indexOf(list.joined.next('2/below', -1)) + 1];
+  list.scroller.select(list.joined.lines('2/below')[0] as Line);
+  expect(list.scroller.current?.id).toBe('2/below');
+  state.isBroken = false;
+  list.backend.reply = () => 'hold';
+  list.scroller.moveBy(1);
+  await settle();
+  list.scroller.selectNeighbour(1);
+  expect(list.scroller.current?.id).toBe('2/below');
+  list.backend.release();
+  await until(() => list.keys().includes(next as string), 'the rest of the file');
+});

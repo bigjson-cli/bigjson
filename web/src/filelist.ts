@@ -286,7 +286,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     });
   }
 
-  function showFile(file: ListedFile, inView: ReadonlySet<FileId>): void {
+  function showFile(file: ListedFile, inView: ReadonlySet<FileId>, hasBox: boolean): void {
     const { id, isList, state, share } = file;
     const { before } = host.chosen;
     const { row, close } = rows.get(id) as FileRow;
@@ -298,7 +298,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       ...{
         name: data(file.name),
         path: data(file.path),
-        hasBox: host.files.length > 1,
+        hasBox,
         isIn,
         isAlone,
         isOff: !isList,
@@ -353,7 +353,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     // A row is changed, never made again, so that the focus and a double click survive.
     files.forEach((file, at) => {
       if (!rows.has(file.id)) rows.set(file.id, makeRow(file.id));
-      showFile(file, inView);
+      showFile(file, inView, !isOne);
       place((rows.get(file.id) as FileRow).row.item, at);
     });
     missing.forEach((file, at) => {

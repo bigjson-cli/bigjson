@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, Weak};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
-use bigjson_core::profile::{Listed, Profile, profile_of_lists};
+use bigjson_core::limits::MIB;
+use bigjson_core::path::FieldStep;
+use bigjson_core::profile::{Field, Listed, Profile, Scalar, SeenValue, Shape, profile_of_lists};
 use futures_util::FutureExt;
 use futures_util::future::select_all;
 use tokio::sync::watch;
@@ -19,14 +21,19 @@ use tokio::time::Instant;
 
 use super::{FIRST_RECORDS_TIME_MAX, is_outdated, is_small, last_bulk, wait_for_first};
 use crate::failure::Failure;
+use crate::files::convert::message_bytes;
 use crate::files::track::Job;
 use crate::files::{Files, NotOpen, Track, convert, lock, not_open};
 use crate::protocol::{FileId, ProfileGetAnswer};
 use crate::server::work::internal;
 use crate::session::tab::{Call, Kind, Tab};
 
-/// How many are kept, for all tabs. One can have ten thousand fields.
+/// How many are kept, for all tabs.
 const KEPT_MAX: usize = 8;
+
+/// And how much memory they take together. One can have ten thousand fields with long names. The
+/// newest stays, whatever it takes: a page has just asked for it.
+const KEPT_MAX_BYTES: usize = 64 * MIB as usize;
 
 #[derive(Default)]
 pub(crate) struct Commons {
@@ -61,9 +68,12 @@ struct Common {
     members: Vec<Member>,
     /// Those of the open ones that could not be read.
     left_out: Vec<FileId>,
+    /// Without what only `profile.get` tells, and what only a schema is made from.
     profile: Arc<Profile>,
     answer: Arc<ProfileGetAnswer>,
     is_small: bool,
+    /// About how much memory it takes.
+    bytes: usize,
 }
 
 /// A file as it was before the sample was taken.
@@ -72,6 +82,47 @@ struct Member {
     rev: u64,
     bytes: u64,
     records: u64,
+}
+
+impl State {
+    /// Puts one in front, and lets the last ones go that there is no room for.
+    fn keep(&mut self, common: Arc<Common>) {
+        self.kept.retain(|other| other.ids != common.ids);
+        self.kept.insert(0, common);
+        self.kept.truncate(KEPT_MAX);
+        let mut left = KEPT_MAX_BYTES;
+        let fit = self.kept.iter().take_while(|common| {
+            let rest = left.checked_sub(common.bytes);
+            left = rest.unwrap_or(0);
+            rest.is_some()
+        });
+        let fit = fit.count().max(1);
+        self.kept.truncate(fit);
+    }
+}
+
+/// About how much memory the fields of a profile take.
+fn bytes_of(fields: &[Field]) -> usize {
+    let of_value = |value: &SeenValue| {
+        let text = match &value.value {
+            Scalar::Number(text) | Scalar::String(text) => text.len(),
+            Scalar::Null | Scalar::Boolean(_) => 0,
+        };
+        size_of::<SeenValue>() + text
+    };
+    let of_step = |step: &FieldStep| {
+        let name = match step {
+            FieldStep::Key(name) => name.len(),
+            FieldStep::Position(_) | FieldStep::Each => 0,
+        };
+        size_of::<FieldStep>() + name
+    };
+    let of_field = |field: &Field| {
+        let steps: usize = field.path.0.iter().map(of_step).sum();
+        let values: usize = field.values.iter().map(of_value).sum();
+        size_of::<Field>() + steps + values
+    };
+    fields.iter().map(of_field).sum()
 }
 
 /// Stops a sample when its result is of no use any more.
@@ -307,10 +358,18 @@ impl Files {
                 None => profile_of_lists(&lists, files.passes().walk(&cancel)),
             }?;
             let bytes = members.iter().map(|member| member.bytes).sum();
+            let is_small = is_small(&profile, bytes);
+            let answer = convert::profile(&profile);
+            let profile = Profile {
+                suggestions: Vec::new(),
+                shape: Shape::default(),
+                ..profile
+            };
             Ok(Common {
                 ids,
-                is_small: is_small(&profile, bytes),
-                answer: Arc::new(convert::profile(&profile)),
+                is_small,
+                bytes: message_bytes(&answer) + bytes_of(&profile.fields),
+                answer: Arc::new(answer),
                 profile: Arc::new(profile),
                 members,
                 left_out: Vec::new(),
@@ -368,9 +427,7 @@ async fn run(files: Files, ids: Vec<FileId>, news: Arc<watch::Sender<News>>) {
         let mut state = lock(&commons.state);
         state.running.retain(|running| !is_this(running));
         if let Ok(common) = &taken {
-            state.kept.retain(|other| other.ids != ids);
-            state.kept.insert(0, Arc::clone(common));
-            state.kept.truncate(KEPT_MAX);
+            state.keep(Arc::clone(common));
         }
     }
     news.send_replace(Some(taken));

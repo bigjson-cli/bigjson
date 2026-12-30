@@ -342,7 +342,7 @@ impl Filter {
         is_late
     }
 
-    pub(super) fn rev(&self) -> Option<u64> {
+    pub(in crate::session) fn rev(&self) -> Option<u64> {
         lock(&self.at).as_ref().map(|at| at.moment.rev)
     }
 

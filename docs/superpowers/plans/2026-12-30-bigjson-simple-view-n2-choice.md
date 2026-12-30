@@ -12,7 +12,12 @@
 
 - [x] 4. `filelist.ts` with `styles/filelist.css`: the list on a host that the tests fake
 
-**Third step**, after a word of the coordinator: session, files, state of the session, sidebar, title.
+**Third step:** the page.
+
+- [x] 5. One search, one filter and one draft for all files in view: `Scope` in `files.ts` and `session.ts`
+- [x] 6. The choice in the session, and what a session keeps: `savestate.ts`, decision 42
+- [x] 7. The list in `sidebar.ts`, the counts of every file, the title, the popup that stays open
+- [x] 8. The browser tests with the real program, `contract`, the screens of `design/`
 
 ## Decisions
 
@@ -36,8 +41,17 @@
 - **The `+` that opens files** stands at the right end of the heading row, beside `All files` or `File`, as a control of its own (coordinator).
 - **A box that is off** (one object) stays in reach of the keys, with its reason.
 
-## What the third step does with these files
+- **An open view of a whole file shows what is applied.** When one file applies another search or filter, the others let go of their views. The file on the screen, and one with an open editor, are opened again: only a view is told where the record of an editor is after a save. So nothing has to compare the view of a file with the filter.
+- **What is on its way goes along** when another file is shown, or when its file is closed: a filter, a search that waits for the next key, and `Show in context`.
+- **A file that is one object has the search and the filter, too,** as the design says that they stay. A filter for records then often hides all that is in the object. See the questions of the report.
+- **A new file that is opened when nothing is open** begins without a search and a filter.
+- **Only the file on the screen joins its stage** with the filter after an older session. The stages of the others stay in the tree, and `Recent` has them.
+- **Zooming into a list** leaves its file alone in view, and the way back brings the files back. A choice made meanwhile is the newer one. As soon as several files are in view, each of them is whole.
+- **The title counts the lists in view.** With an object among the open files, `All 3 files` stands for three of four.
+- **The counts are asked for only when a search or a filter is applied,** and not before the way to a stage is joined: until then the filter is a part.
 
-- `TALLY_FILES_MAX` moves from `tallies.ts` to `limits.ts`.
-- `Scope` gets `filterDraft` of v4a. `CheckView` comes with the schema check, in a later release.
-- `look` is called when the filter, the list of files, the choice, or `rev` or `reading` of a file is another one; `lost` when the connection goes.
+## What is left
+
+- The records of several files as one list, `No record matches in these 2 files`, `Look in all files`, and the record in the status bar: n3. Until then the records are those of the file that was clicked last.
+- The screen `SimpleFiles` of `design/` stays drawn until then.
+- The schema check: `CheckView` in `Scope`, and what the rows say of it.

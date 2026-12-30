@@ -883,6 +883,72 @@ describe('the files in view', () => {
   const name = (at: number) => $('files').querySelectorAll<HTMLElement>('.pick')[at];
   const title = () => [$('file-name').textContent, $('file-name').parentElement?.title];
 
+  it('the fields are those of all files in view', async () => {
+    const samples = ['a', 'b'].map((name, at) => ({
+      ...fileOf(Array.from({ length: 30 - 20 * at }, () => JSON.stringify({ both: 1, [name]: 'x' }))),
+      name: `${name}.jsonl`,
+    }));
+    const { session } = await openPage({ samples });
+    const heading = () => document.querySelector('.fields-head h2')?.textContent;
+    const listed = () => rows().map((row) => [...row.children].map(({ textContent }) => textContent));
+    await until(() => rows().length === 2, 'the fields of one file');
+    expect(heading()).toBe('Fields');
+
+    name(0)?.click();
+    // Until they are known, nothing is said of them.
+    expect([heading(), rows().length]).toEqual(['Fields of 2 files', 0]);
+    expect($('fields').textContent).toBe('Reading a sample…');
+    await until(() => rows().length === 3, 'the fields of both files');
+    expect(listed()).toEqual([
+      ['both', 'int', ''],
+      ['a', 'str', '75%'],
+      ['b', 'str', '25%'],
+    ]);
+    expect($('field-count').textContent).toBe('3');
+
+    // Another one of them on the screen changes nothing, and the card stays.
+    vi.useFakeTimers();
+    rows()[2]?.focus();
+    vi.advanceTimersByTime(1_000);
+    expect(card()?.textContent).toContain('b == "x"');
+    expect(card()?.textContent).toContain('25%');
+    session.choose({ ...session.chosen, last: 2 });
+    expect(session.active?.info.id).toBe(2);
+    expect(card()).not.toBeNull();
+    vi.useRealTimers();
+
+    // The filter that a click begins is one of all files.
+    rows()[2]?.click();
+    const row = () => session.place?.filterDraft?.tree?.nodes[0];
+    await until(() => row() !== undefined, 'the row');
+    expect(row()).toMatchObject({ field: 'b' });
+
+    name(1)?.click();
+    await until(() => heading() === 'Fields' && rows().length === 2, 'the fields of one file again');
+  });
+
+  it('an index is of one file, so the card of several says nothing of it', async () => {
+    const saved = [{ name: 'work', files: ['/a.jsonl', '/b.jsonl'], state: 'open' as const }];
+    const { backend, session } = await openPage({ samples: three().slice(0, 2), sessions: saved });
+    await until(() => session.indexes !== null && rows().length === 1, 'the fields and the indexes');
+    // As of files that are large enough for one.
+    const records = { state: 'ready', bytes: 1, share: 1 };
+    for (const file of [1, 2])
+      backend.push({ ev: 'index.updated', file, container: [], records, fields: [] });
+    const entry = async () => {
+      vi.useFakeTimers();
+      rows()[0]?.focus();
+      vi.advanceTimersByTime(1_000);
+      vi.useRealTimers();
+      expect(card()).not.toBeNull();
+      return card()?.querySelector('.card-index') !== null;
+    };
+    expect(await entry()).toBe(true);
+    name(0)?.click();
+    await until(() => session.fields.files === 2 && rows().length === 1, 'the fields of both');
+    expect(await entry()).toBe(false);
+  });
+
   it('every row says its matches, also of files that are not in view', async () => {
     const { session } = await openPage({ samples: three() });
     expect(matches()).toEqual([null, null, null, null]);
