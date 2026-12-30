@@ -306,6 +306,8 @@ it('every way leads to its place', () => {
       next: vi.fn(),
       tree: vi.fn(),
       save: vi.fn(),
+      undo: vi.fn(),
+      redo: vi.fn(),
       commit: vi.fn(),
       saveFileAs: vi.fn(),
       exports: vi.fn(),
@@ -334,7 +336,7 @@ it('every way leads to its place', () => {
   vi.mocked(mountStagesPanel).mockImplementation(() => ({ focus: open.tree }));
   vi.mocked(mountExport).mockImplementation(() => ({ open: open.exports }));
   vi.mocked(mountSaveAs).mockImplementation(() => ({ open: open.saveFileAs }));
-  vi.mocked(mountPending).mockImplementation(() => ({ save: open.save }));
+  vi.mocked(mountPending).mockImplementation(() => ({ save: open.save, undo: open.undo, redo: open.redo }));
   const editing = { commit: open.commit } as unknown as Editing;
   vi.mocked(mountEditing).mockImplementation(() => editing);
   // The top bar is still the first one, before what it opens is there.
@@ -363,7 +365,7 @@ it('every way leads to its place', () => {
   expect(leads(mountHelp, 'openIndexes')).toEqual([['indexes']]);
   expect(leads(mountHelp, 'nextStage')).toEqual([['next']]);
   expect(leads(mountHelp, 'focusStages')).toEqual([['tree']]);
-  expect(leads(mountHelp, 'save')).toEqual([['save']]);
+  for (const name of ['save', 'undo', 'redo']) expect(leads(mountHelp, name)).toEqual([[name]]);
   expect(leads(mountPending, 'commit')).toEqual([['commit']]);
   expect(leads(mountPending, 'saveAs', 'why')).toEqual([['saveFileAs', undefined, 'why']]);
   // The save of a file can fail when another one is on the screen.

@@ -395,6 +395,33 @@ describe('an edit', () => {
     }
   });
 
+  it('reads what is in the quotes of a value', async () => {
+    const page = await popup();
+    await page.type('path', page.box('field'));
+    for (const [words, pattern] of [
+      ['"1"', '/1/'],
+      [`'a"b\\'c'`, `/a"b'c/`],
+    ] as const) {
+      await page.choose(page.box('op'), '==');
+      await page.type(words, page.box('value'));
+      await page.choose(page.box('op'), 'matches');
+      expect(page.draft.text).toBe(`path matches ${pattern}`);
+    }
+  });
+
+  it('changes nothing with a choice that is there already', async () => {
+    const text = '(level=="a")&&(code == "b")';
+    const page = await popup(text);
+    await page.click('and');
+    await page.choose(page.box('op'), '==');
+    expect(partOf()).toBe('op');
+    expect(page.draft.text).toBe(text);
+    await page.type('c', page.box('value'));
+    await page.draft.undo();
+    // There was one step, and no other.
+    expect(page.draft.text).toBe(text);
+  });
+
   it('turns the switch, and empties the box', async () => {
     const page = await popup('level == "error"');
     await page.click(texts.toField);
@@ -467,6 +494,18 @@ describe('an edit', () => {
     expect(said(page.host.querySelector('p'))).toBe(texts.reading);
     await settled;
     expect(active()).toBe(page.box('field'));
+  });
+
+  it('does not pull the focus back when it has gone on', async () => {
+    const page = await popup('level == "a"');
+    const other = document.createElement('button');
+    document.body.append(other);
+    page.box('field').focus();
+    const settled = page.draft.setText('z == 1');
+    other.focus();
+    await settled;
+    expect(page.rows()).toEqual(['z | == | 1']);
+    expect(active()).toBe(other);
   });
 
   it('draws no other row for a key', async () => {
@@ -551,6 +590,57 @@ describe('an edit', () => {
 });
 
 describe('a list', () => {
+  const MANY = JSON.stringify(
+    Object.fromEntries([
+      ['a (b)', 'x'],
+      ['c\u202ed', 'x'],
+      ...Array.from({ length: 250 }, (_, n) => [`f${n}`, n]),
+    ]),
+  );
+
+  it('ends a function around a name with parentheses', async () => {
+    const page = await popup('', { records: [MANY] });
+    await page.type('len(."a', page.box('field'));
+    await page.key('ArrowDown', 'Enter');
+    expect(page.box('field').value).toBe('len(."a (b)")');
+  });
+
+  it('draws 200 entries, and shows a sign that turns the text as an escape', async () => {
+    const page = await popup('', { records: [MANY] });
+    page.box('field').focus();
+    page.box('field').click();
+    await settle();
+    expect(page.offers()).toHaveLength(200);
+    expect(page.offers()).toContain('."c\\u202ed"');
+  });
+
+  it('goes when its box loses the focus, and not for a press on it', async () => {
+    const page = await popup('level == "a"');
+    page.box('field').focus();
+    await page.key('ArrowDown');
+    const list = page.host.querySelector('.ft-list') as HTMLElement;
+    for (const type of ['pointerdown', 'mousedown']) {
+      expect(list.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }))).toBe(false);
+    }
+    expect(page.offers()).not.toEqual([]);
+    page.box('value').focus();
+    expect(page.offers()).toEqual([]);
+  });
+
+  it('follows its box when something scrolls', async () => {
+    const page = await popup('level == "a"');
+    const box = page.box('field');
+    let top = 100;
+    box.getBoundingClientRect = () => new DOMRect(10, top, 200, 30);
+    box.focus();
+    await page.key('ArrowDown');
+    const list = page.host.querySelector('.ft-list') as HTMLElement;
+    expect(list.style.top).toBe('133px');
+    top = 60;
+    page.host.dispatchEvent(new Event('scroll'));
+    expect(list.style.top).toBe('93px');
+  });
+
   it('never puts an entry in place of what was typed after it', async () => {
     const page = await popup('service in ["a"]');
     await page.type('ap', page.box('value'));
@@ -699,6 +789,34 @@ describe('a wrong row', () => {
     page.box('field').focus();
     await settle();
     expect(marked(page)).toEqual([page.box('code', 1)]);
+  });
+
+  it('stays marked for each key while another row is not finished', async () => {
+    const page = await popup(FILTER);
+    await page.type('a b', page.box('field', 1));
+    page.box('value').focus();
+    await settle();
+    await page.type('', page.box('value'));
+    expect(page.draft.state.is).toBe('unfinished');
+    expect(marked(page)).toEqual([page.box('field', 1)]);
+    const box = page.box('field', 2);
+    box.value = 'pat';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    // Before the answer.
+    expect(marked(page)).toEqual([page.box('field', 1)]);
+    await settle();
+    expect(marked(page)).toEqual([page.box('field', 1)]);
+  });
+
+  it('says a long message cut, and without signs that turn it', async () => {
+    const page = await popup(FILTER);
+    await page.type('a b', page.box('field', 1));
+    const { wrong } = page.draft;
+    const message = `\u202e${'x'.repeat(400)}`;
+    Object.defineProperty(page.draft, 'wrong', { get: () => ({ ...wrong, message }) });
+    page.box('value').focus();
+    await settle();
+    expect(said(page.host.querySelector('.ft-wrong'))).toBe(`\\u202e${'x'.repeat(194)}…`);
   });
 
   it('gets some time while somebody types', async () => {

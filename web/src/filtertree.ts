@@ -69,6 +69,13 @@ const OVER_ITEMS = /^(any|all|count|sum|exists|missing)\($/;
 /** Signs that a box would drop, or that would turn the direction of its text. */
 const UNSEEN = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 
+/**
+ * A part in quotes. One that nobody closed goes to the end: to look for another end from each quote in
+ * it would take seconds.
+ */
+const QUOTED = /"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)/gs;
+const QUOTED_OR_SPACE = new RegExp(`${QUOTED.source}|\\s+`, 'gs');
+
 const BADGES: Partial<Record<CompletionKind, Text>> = {
   field: layout.badgeField,
   record: layout.badgeField,
@@ -83,6 +90,7 @@ const isBlank = (node: Node): boolean =>
 const otherJoin = ({ join }: Level) => (join === 'and' ? 'or' : 'and');
 // not a text: the language of filters
 const wordOf = ({ not, op }: Pick<Row, 'not' | 'op'>): string => (not ? `not ${op}` : op);
+// not a text: the language of filters
 const isKindOp = (op: string): boolean => op === 'is' || op === 'is not';
 
 /** The words of one node alone. */
@@ -91,14 +99,9 @@ const aloneOf = (node: Node): string => writtenOf({ not: false, join: 'and', nod
 const escaped = (text: string): string =>
   text.replace(UNSEEN, (sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-/**
- * A field as its box shows it. Between its words a line break is only white space. A quote that nobody
- * closed goes to the end: to look for another end from each quote in it would take seconds.
- */
+/** A field as its box shows it. Between its words a line break is only white space. */
 const shownField = (field: string): string =>
-  field.replace(/"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|\s+/gs, (part) =>
-    part.trim() ? escaped(part) : ' ',
-  );
+  field.replace(QUOTED_OR_SPACE, (part) => (part.trim() ? escaped(part) : ' '));
 
 /** The values of a row for a box of one line: a number can have a line break behind its sign. */
 const onOneLine = (right: readonly FilterValue[]): FilterValue[] =>
@@ -112,6 +115,26 @@ function shownValue(row: Row, seen: readonly ValueType[]): string {
   if (row.rightIs === 'field') return shownField(shown);
   return right.map(({ text }) => escaped(text)).join(', ');
 }
+
+/** What a value says: of a text in quotes, what is in them. */
+function plainOf({ is, text, plain }: FilterValue): string {
+  if (plain !== undefined || is !== 'text') return plain ?? text;
+  const inside = text.slice(1, -1);
+  const json = text.startsWith("'") ? inside.replace(/\\.|"/gs, (sign) => QUOTES[sign] ?? sign) : inside;
+  try {
+    return JSON.parse(`"${json}"`) as string;
+  } catch {
+    return text;
+  }
+}
+/** A quote in single quotes, and as JSON has it. */
+const QUOTES: Record<string, string> = { "\\'": "'", '"': '\\"' };
+
+/** Whether a choice changes nothing. */
+const isSameRow = (one: Row, other: Row): boolean =>
+  wordsOfRow(one) === wordsOfRow(other) && one.isEmptyList === other.isEmptyList;
+const wordsOfRow = ({ not, field, op, right, rightIs }: Row): string =>
+  JSON.stringify([not, field, op, rightIs, right.map(({ is, text }) => [is, text])]);
 
 /** How a node is drawn at this depth. The top has the depth 1. */
 function shapeOf(node: Node, depth: number): 'level' | 'row' | 'code' {
@@ -134,7 +157,7 @@ function withComparison(row: Row, { op, not }: Pick<Row, 'op' | 'not'>, seen: re
   if (!first) return { ...next, ...(isEmptyList && isOfList(op) && { isEmptyList }) };
   if (isKindOp(op) !== (first.is === 'kind')) return { ...next, right: [] };
   if ((op === 'matches') !== (first.is === 'pattern')) {
-    return { ...next, right: rightOf(next, first.plain ?? first.text, seen) };
+    return { ...next, right: rightOf(next, plainOf(first), seen) };
   }
   return isOfList(op) ? next : { ...next, right: [first] };
 }
@@ -457,8 +480,10 @@ class RowView extends BoxView {
 
   /** Another row in place of this one, not from typing: its boxes are drawn anew. */
   take(row: Row, part: Part): void {
-    this.draw(row);
-    this.owner.put(this, row, part);
+    const isSame = isSameRow(row, this.node);
+    this.draw(isSame ? this.node : row);
+    // The filter keeps the words that somebody wrote in Code, and there is no step to take back.
+    if (!isSame) this.owner.put(this, row, part);
   }
 
   typed(part: Part, text: string): void {
@@ -594,6 +619,7 @@ class LevelView extends View {
   }
 
   #change(change: Partial<Level>): void {
+    if (change.join === this.node.join) return; // it is pressed already
     this.owner.put(this, { ...this.node, ...change });
   }
 
@@ -676,6 +702,8 @@ class Tree implements FilterTree, Owner {
   #first: Row | null = null;
   /** The focus was here, or is wanted here, and there was no box for it. */
   #isFocusOwed = false;
+  /** Where the focus was then. When it has gone on from there, nobody pulls it back. */
+  #owedAt: Element | null = null;
   /** The box that is marked. */
   #wrong: { view: BoxView; part: Part } | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -704,7 +732,8 @@ class Tree implements FilterTree, Owner {
       this.#boxes()
         .at(Math.min(at, this.#boxes().length - 1))
         ?.focus();
-    else if (isLost || this.#isFocusOwed) this.focus();
+    else if (isLost) this.focus();
+    else if (this.#isFocusOwed && document.activeElement === this.#owedAt) this.focus();
     this.#mark();
   }
 
@@ -746,6 +775,7 @@ class Tree implements FilterTree, Owner {
     this.#first = null;
     const target = this.#boxes()[0] ?? this.#body.querySelector('button');
     this.#isFocusOwed = !target;
+    this.#owedAt = document.activeElement;
     if (first && this.#viewOf(first)) this.focusOn(first, 'value');
     else target?.focus();
   }
@@ -870,7 +900,7 @@ class Tree implements FilterTree, Owner {
     if (rightIs === 'field') {
       const asked = base + text;
       const offers = await this.#ask(asked);
-      const fields = offers?.filter(({ kind, insert }) => isOperand(kind) && !OVER_ITEMS.test(insert));
+      const fields = offers?.filter(({ kind }) => isOperand(kind));
       const entries = fields?.map((offer) => ({
         ...entryOf(offer),
         take: () => this.#takeField(view, closed(replaced(asked, offer).slice(base.length), offer)),
@@ -881,10 +911,10 @@ class Tree implements FilterTree, Owner {
     // Of a list only its last item is still being typed.
     const typed = rightOf(node, text, seen);
     const last = isOfList(op) ? (/,\s*$/.test(text) ? undefined : typed.at(-1)) : undefined;
-    const needle = isOfList(op) ? (last?.plain ?? last?.text ?? '') : text.trim();
+    const needle = isOfList(op) ? (last ? plainOf(last) : '') : text.trim();
     /** The items beside the one that is being typed. */
     const keptOf = ({ right }: Row) => (last ? right.slice(0, -1) : right);
-    const has = new Set(isOfList(op) ? keptOf(node).map((value) => value.plain ?? value.text) : []);
+    const has = new Set(isOfList(op) ? keptOf(node).map(plainOf) : []);
     const offers = await this.#ask(base);
     const entries = offers
       ?.filter(({ kind }) => kind !== 'function' && kind !== 'operator')
@@ -895,12 +925,12 @@ class Tree implements FilterTree, Owner {
           return isOfList(op) ? [] : [{ ...entryOf(offer), take }];
         }
         const value = filterValueOf(offer, node, seen);
-        if (!value || has.has(value.plain ?? value.text)) return [];
+        if (!value || has.has(plainOf(value))) return [];
         const take = () => {
           const { isEmptyList: _, ...row } = view.node;
           view.take({ ...row, right: isOfList(op) ? [...keptOf(view.node), value] : [value] }, 'value');
         };
-        return [{ ...entryOf(offer), label: value.plain ?? value.text, take }];
+        return [{ ...entryOf(offer), label: plainOf(value), take }];
       });
     return entries ? { entries } : null;
   }
@@ -984,7 +1014,7 @@ class Tree implements FilterTree, Owner {
   #mark(): void {
     const { draft } = this.#popup;
     // The mark of before stays until the answer.
-    if (draft.state.is === 'asking') return;
+    if (draft.state.is === 'asking' || !draft.answer) return;
     clearTimeout(this.#timer);
     const { wrong } = draft;
     const view = wrong?.box && this.#viewOf(wrong.box.node);
@@ -1025,7 +1055,8 @@ const replaced = (text: string, { from, to, insert }: Completion): string =>
 
 /** A field that was chosen inside of a function ends it. */
 function closed(text: string, { kind }: Completion): string {
-  const isOpen = /^[a-z]+\([^()]*$/i.test(text);
+  // A name in quotes can have parentheses of its own.
+  const isOpen = /^[a-z]+\([^()]*$/i.test(text.replace(QUOTED, ''));
   return isOpen && kind !== 'function' ? `${text})` : text;
 }
 
@@ -1064,7 +1095,9 @@ function comparisonsOf(offers: readonly Completion[]): Comparison[] {
       if (has.has('startswith')) others.push({ op: 'icontains', not: false, detail: syntax.wordIcontains });
       return [own, ...others];
     }
+    // not a text: the language of filters
     if (op === 'in') return [own, { op: 'not in', not: false, detail: syntax.wordNoneOf }];
+    // not a text: the language of filters
     if (op === 'is') return [own, { op: 'is not', not: false, detail: syntax.wordHasOtherType }];
     return [own];
   });

@@ -233,14 +233,15 @@ function rectAt(copy: HTMLElement, offset: number): DOMRect | null {
   const texts = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
   const mark = h('span', {}, data('\u200b')); // not a text: a sign without a width
   let left = offset;
-  for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
-    if (left <= node.data.length) {
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const { length } = node.nodeValue ?? '';
+    if (left <= length) {
       const range = document.createRange();
       range.setStart(node, left);
       range.insertNode(mark);
       break;
     }
-    left -= node.data.length;
+    left -= length;
   }
   if (!mark.isConnected) {
     if (copy.textContent) return null;
