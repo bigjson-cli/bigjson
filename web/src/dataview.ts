@@ -866,7 +866,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return;
     }
     if (list) {
-      goInList(rows, place.file.info.id, target);
+      goInList(list, target);
       return;
     }
     if (typeof target === 'object' && 'number' in target) {
@@ -888,11 +888,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   }
 
   /** A number is one of the file of the first row. All else is about the whole list. */
-  function goInList({ windows }: Rows, file: FileId, target: GoTarget): void {
+  /** A number is one of the file of the first row, the rest are places in the whole list. */
+  function goInList(of: OneList<Rows>, target: GoTarget): void {
     if (typeof target === 'object' && 'number' in target) {
-      windows.seek({ number: target.number }, 1, (record) => {
-        if (record && list) scroller.jump({ id: list.keyOf({ file, id: record.id }, null) }, 1, 'select');
-      });
+      const part = of.parts.find((one) => one.place === place);
+      if (!part) return;
+      of.joined.countIn(part);
+      scroller.jump({ number: target.number }, 1, 'select');
       return;
     }
     const fraction = target === 'first' ? 0 : target === 'last' ? 1 : target.fraction;

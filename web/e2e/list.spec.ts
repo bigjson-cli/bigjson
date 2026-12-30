@@ -157,7 +157,18 @@ test('Try again reads a file anew that was replaced after the count', async ({ p
     await page.keyboard.press('PageUp');
     await expect(again).toBeVisible({ timeout: 500 });
   }).toPass();
+  // The first records of the file are here, and the row stands behind the last of them.
+  const texts = () => viewport.locator('.flow .row .code').allTextContents();
+  const reason = (await texts()).findIndex((text) => text.startsWith('b.jsonl'));
+  const last = JSON.parse((await texts())[reason - 1] as string) as { n: number; of: string };
+  expect(last.of).toBe('b.jsonl');
+  expect((await texts())[reason + 1]).toContain('{"n":0,"of":"c.jsonl"}');
   await again.click();
   await expect(again).toHaveCount(0);
-  await expect(viewport.locator('.row').filter({ hasText: '{"n":39999,"of":"b.jsonl"}' })).toBeVisible();
+  await expect.poll(texts).toContain(`{"n":${last.n + 1},"of":"b.jsonl"}`);
+  // To its end nothing is missing any more.
+  await page.keyboard.press('End');
+  await page.keyboard.press('PageUp');
+  await page.keyboard.press('PageUp');
+  await expect.poll(texts).toContain('{"n":39999,"of":"b.jsonl"}');
 });

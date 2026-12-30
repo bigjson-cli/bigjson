@@ -201,6 +201,8 @@ export class Joined implements Source {
   readonly #host: JoinedHost;
   #wish: Wish | null = null;
   #digits = 3;
+  /** See `countIn`. */
+  #numbered: number | null = null;
 
   constructor(parts: readonly Part[], host: JoinedHost) {
     this.#parts = parts;
@@ -659,7 +661,11 @@ export class Joined implements Source {
 
   /** The file of an id has to be in the list: see `placeBehind`. */
   seek(from: WindowFrom, dir: Direction, found: (key: RowKey | null) => void): void {
-    if ('number' in from) throw new Error('A number belongs to one file.');
+    if ('number' in from) {
+      if (this.#numbered === null) throw new Error('A number belongs to one file.');
+      this.#begin(this.#numbered, from, dir, found);
+      return;
+    }
     if ('id' in from) {
       const { at, id } = this.#of(from.id);
       if (at < 0) throw new Error('The file of this row is not in the list.');
@@ -677,6 +683,11 @@ export class Joined implements Source {
     const at = after < 0 ? this.#parts.length - 1 : after - 1;
     const [start = 0, end = 1] = this.#starts.slice(at, at + 2);
     this.#begin(at, { fraction: (offset - start) / (end - start) }, dir, found);
+  }
+
+  /** A number that is looked for from now on is one of the records of this file. */
+  countIn(part: Part): void {
+    this.#numbered = this.#places.get(part.key) ?? null;
   }
 
   /** The first record from the start of a file on; behind the last file, the last record. */

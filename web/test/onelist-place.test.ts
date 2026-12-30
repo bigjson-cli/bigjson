@@ -127,15 +127,38 @@ it('when its place in the file becomes another one before the list is drawn', as
   const { session } = shown;
   const [b, c] = ['b', 'c'].map((name) => file(shown, name).info.id) as [number, number];
   const place = file(shown, 'b').place as TabPlace;
-  const { id } = place.windows?.next(shown.line(5).id, 1) as { id: string };
+  const next = place.windows?.next(shown.line(5).id, 1) as { id: string };
   const frames: (() => void)[] = [];
   vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run));
   session.choose({ files: [b, c], before: null, last: b });
   // After a save the records have other ids, and a record can be asked for.
-  place.anchor = { id, line: 0, px: 0 };
+  place.anchor = { id: next.id, line: 0, px: 0 };
   session.view.show(place);
   vi.stubGlobal('requestAnimationFrame', (run: () => void) => setTimeout(run));
   for (const run of frames.splice(0)) run();
   await settle();
   expect(rowsOf(shown)[0]).toBe('b11');
+});
+
+it('a record by its number is one of the file of the first row, and scrolling ends the search for it', async () => {
+  const shown = await atB5();
+  const { session, backend } = shown;
+  session.goTo({ number: 21 });
+  await settle();
+  expect(rowsOf(shown)[0]).toBe('b20');
+  expect(session.view.current).toMatchObject({ file: file(shown, 'b').info.id });
+  const isNumber = (ask: { op: string; from?: object }) =>
+    ask.op === 'view.window' && 'number' in (ask.from ?? {});
+  backend.reply = (ask) => (isNumber(ask as never) ? 'hold' : undefined);
+  session.goTo({ number: 2 });
+  await settle();
+  // The scroller knows of the search: after a moment the rows are pale.
+  await until(() => session.view.waiting, 'the pale rows');
+  shown.wheel(3 * LINE);
+  await settle();
+  expect(session.view.waiting).toBe(false);
+  expect(rowsOf(shown)[0]).toBe('b23');
+  backend.release();
+  await settle();
+  expect(rowsOf(shown)[0]).toBe('b23');
 });
