@@ -130,6 +130,9 @@ fn bulk_previews() {
             {"id": "0", "number": 1, "before": "\"pro\"", "after": null},
             {"id": "9+1", "number": null, "before": null, "after": "\"pro\""}]}"#,
     );
+    answer::<BulkPreview>(
+        r#"{"re": 18, "count": 4, "complete": true, "tooLarge": 2, "samples": []}"#,
+    );
 }
 
 #[test]

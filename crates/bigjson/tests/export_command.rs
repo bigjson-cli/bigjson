@@ -1576,3 +1576,30 @@ fn progress_on_a_terminal() {
         "{\"n\":1}\r\n{\"n\":2}\r\nWrote 2 records.\r\n"
     );
 }
+
+/// A running bigjson has changes of the file. They are pending there, and the command reads the
+/// file.
+#[test]
+fn the_command_knows_no_changes() {
+    let content = numbered_lines(3);
+    let server = Place::new().start(&[]);
+    let path = server.write("a.jsonl", &content);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    tab.view(&file);
+    for change in [
+        json!({ "kind": "set", "container": [], "id": "0", "path": ["n"], "text": "70" }),
+        json!({ "kind": "delete", "container": [], "id": "8" }),
+        json!({ "kind": "insert", "container": [], "after": null, "text": "0" }),
+    ] {
+        tab.ask(
+            "change.add",
+            json!({ "file": file["id"], "change": change }),
+        );
+    }
+    let wrote = |count: u64| exporting::wrote(count).as_str().to_owned();
+    let all = export(&server.place, &["a.jsonl"]);
+    assert_eq!(all.done(&wrote(3)), content);
+    let some = export(&server.place, &["--filter", "n < 3", "a.jsonl"]);
+    assert_eq!(some.done(&wrote(2)), numbered_lines(2));
+}

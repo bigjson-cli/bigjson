@@ -158,6 +158,7 @@ pub(super) struct Tally {
     pub(super) matched: u64,
     pub(super) checked: u64,
     pub(super) too_large: u64,
+    pub(super) large: u64,
     pub(super) broken: u64,
     /// The bytes that these chunks cover.
     pub(super) covered: u64,
@@ -254,6 +255,7 @@ impl Tally {
         self.matched += u64::from(checked.matched);
         self.checked += u64::from(checked.left());
         self.too_large += checked.too_large.len() as u64;
+        self.large += checked.large.len() as u64;
         self.broken += u64::from(checked.broken.count());
         self.covered += checked.span.len();
         self.answered += checked.answered_bytes();
@@ -265,6 +267,7 @@ impl Tally {
         self.matched -= u64::from(checked.matched);
         self.checked -= u64::from(checked.left());
         self.too_large -= checked.too_large.len() as u64;
+        self.large -= checked.large.len() as u64;
         self.broken -= u64::from(checked.broken.count());
         self.covered -= checked.span.len();
         self.answered -= checked.answered_bytes();

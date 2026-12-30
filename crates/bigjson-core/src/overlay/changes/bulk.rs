@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::cancel::Cancel;
+use crate::cond::quoted;
 use crate::container::{
-    Chunk, Container, Direction, LongRecords, Place as At, Query, Record, Walk,
+    Chunk, Container, Direction, LongRecords, Place as At, Query, Record, Walk, room_for,
 };
 use crate::error::Error;
 use crate::limits::{
@@ -25,7 +26,7 @@ use crate::overlay::changes::{Action, Place, Refused};
 use crate::overlay::text::{Act, Style, act, respaced};
 use crate::overlay::{Frozen, Splice};
 use crate::pass::Matches;
-use crate::path::{ContainerPath, FieldPath, FieldStep};
+use crate::path::{ContainerPath, FieldPath, FieldStep, PathStep};
 use crate::record::RecordId;
 use crate::scan::machine::{Machine, Step};
 use crate::scan::validate;
@@ -77,6 +78,82 @@ impl Bulk {
 
     pub fn is_delete(&self) -> bool {
         self.action == Action::Delete
+    }
+
+    fn path(&self) -> &[FieldStep] {
+        match &self.action {
+            Action::Set { path, .. } | Action::Remove { path } | Action::Rename { path, .. } => {
+                &path.0
+            }
+            Action::Delete => &[],
+        }
+    }
+
+    /// Whether its path can lead to a member of the records of a container inside its own
+    /// ones, by the last step to that container. The names there are those in the file, and
+    /// `renamed` tells those that a bulk change has given since. What comes before that step
+    /// is not compared.
+    pub fn leads_into(&self, last: Option<&PathStep>, renamed: impl Fn(&str) -> bool) -> bool {
+        let [before @ .., _, FieldStep::Key(_)] = self.path() else {
+            return false;
+        };
+        match (before.last(), last) {
+            (Some(FieldStep::Key(name)), Some(PathStep::Key(own))) => name == own || renamed(name),
+            (Some(FieldStep::Key(_)), _) | (_, Some(PathStep::Key(_))) => false,
+            _ => true,
+        }
+    }
+
+    /// Whether it gives a member this name.
+    pub fn renames_to(&self, name: &str) -> bool {
+        matches!(&self.action, Action::Rename { to, .. } if to == name)
+    }
+
+    /// Whether it can make a field in the records themselves. With more steps it changes a
+    /// value that a record has already.
+    pub fn is_of_records(&self) -> bool {
+        self.path().len() <= 1
+    }
+
+    /// A record with the field to which its path leads, and nothing else. `None` when it makes
+    /// none, and when `is_gone` says so of its name.
+    pub fn made(&self, is_gone: impl Fn(&str) -> bool) -> Option<Vec<u8>> {
+        let name = match (&self.action, self.path().last()) {
+            (Action::Set { .. }, None) => return Some(self.text.to_vec()),
+            (Action::Set { .. }, Some(FieldStep::Key(name))) => name,
+            (Action::Rename { to, .. }, _) => to,
+            _ => return None,
+        };
+        (!is_gone(name)).then(|| format!("{{{}:null}}", quoted(name)).into_bytes())
+    }
+
+    /// Whether it takes this name out of every record in which `earlier` can have put it. Only
+    /// the same path and the same set are known to hold all of them.
+    pub fn takes(&self, name: &str, earlier: &Self) -> bool {
+        let is_taken = match &self.action {
+            // One that gives the same name again makes the field itself.
+            Action::Remove { path } | Action::Rename { path, .. } => {
+                let around = earlier
+                    .path()
+                    .split_last()
+                    .map_or(&[][..], |(_, around)| around);
+                matches!(path.0.split_last(), Some((FieldStep::Key(own), before))
+                    if own == name && before == around)
+            }
+            // Another record stands there.
+            Action::Set { path, .. } => path.0.is_empty(),
+            // It still has its fields, and can be restored.
+            Action::Delete => false,
+        };
+        let is_same = |(one, other): (&(Chunk, Matches), &(Chunk, Matches))| {
+            one.0.span == other.0.span && one.1 == other.1
+        };
+        let (own, before) = (&self.set, &earlier.set);
+        is_taken
+            && self.list == earlier.list
+            && own.chunks.len() == before.chunks.len()
+            && own.inserted == before.inserted
+            && own.chunks.iter().zip(&*before.chunks).all(is_same)
     }
 
     /// How deep in a record the objects lie whose members it changes.
@@ -320,7 +397,7 @@ fn owners(record: &[u8], splices: &[Splice]) -> Result<Vec<u64>, Error> {
 /// What an action makes of one record, with `text` as that of a set. `None`: nothing. A record
 /// above [`TESTED_RECORD_MAX_BYTES`] stays as it is, and so does one that would grow above it
 /// or get more splices than one record may have.
-fn acted(
+pub(super) fn acted(
     record: &[u8],
     action: &Action,
     text: &[u8],
@@ -354,7 +431,7 @@ pub(super) fn size_with(size: u64, splices: &[Splice]) -> u64 {
 /// The text with these splices.
 pub(super) fn text_with(text: &[u8], splices: &[Splice]) -> Vec<u8> {
     let size = size_with(text.len() as u64, splices);
-    let mut new = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+    let mut new = Vec::with_capacity(room_for(usize::try_from(size).unwrap_or(0)));
     let mut at = 0;
     for splice in splices {
         let span = splice.span.range();
@@ -513,14 +590,8 @@ fn text_for_all(text: &str) -> Result<Vec<u8>, Refused> {
     Ok(text.as_bytes()[valid.span.range()].to_vec())
 }
 
-/// Makes a bulk change. `None`: its set has no record.
-pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, Refused> {
-    let NewBulk {
-        at,
-        mut set,
-        action,
-        label,
-    } = new;
+/// The text that an action puts in: none but for a set.
+pub(super) fn text_of(action: &Action) -> Result<Arc<[u8]>, Refused> {
     let check_size = |text: &str| {
         let bytes = text.len() as u64;
         if bytes > CHANGE_TEXT_MAX_BYTES {
@@ -529,7 +600,7 @@ pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, 
         }
         Ok(())
     };
-    let text = match &action {
+    Ok(match action {
         Action::Set { text, .. } => {
             check_size(text)?;
             text_for_all(text)?.into()
@@ -539,7 +610,18 @@ pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, 
             Arc::default()
         }
         Action::Remove { .. } | Action::Delete => Arc::default(),
-    };
+    })
+}
+
+/// Makes a bulk change. `None`: its set has no record.
+pub(super) fn make(maker: &Maker<'_>, new: NewBulk) -> Result<Option<MadeBulk>, Refused> {
+    let NewBulk {
+        at,
+        mut set,
+        action,
+        label,
+    } = new;
+    let text = text_of(&action)?;
     maker.check_place(&at)?;
     let list = super::single::list_of(&at);
     if action == Action::Delete {

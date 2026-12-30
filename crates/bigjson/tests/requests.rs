@@ -568,19 +568,12 @@ fn the_requests_of_this_phase_answer() {
     let mut tab = server.tab();
     let file = tab.open(&path);
     let id = file["id"].clone();
-    let action = json!({ "op": "delete" });
-    for (op, fields) in [
-        ("changes.export", json!({ "file": id })),
-        ("bulk.preview", json!({ "view": 1, "action": action })),
-        // This one is of phase 4.
-        ("schema.infer", json!({ "file": id, "container": [] })),
-    ] {
-        let request = tab.send(op, fields);
-        let error = tab.answer(request);
-        assert_eq!(error["code"], "internal", "{op}: {error}");
-        assert_eq!(error["message"], terminal::NOT_YET.as_str());
-        tab.settle();
-    }
+    // This one is of phase 4.
+    let request = tab.send("schema.infer", json!({ "file": id, "container": [] }));
+    let error = tab.answer(request);
+    assert_eq!(error["code"], "internal", "{error}");
+    assert_eq!(error["message"], terminal::NOT_YET.as_str());
+    tab.settle();
 }
 
 /// Whether it changes something, so that `--read-only` refuses it. A new request does not

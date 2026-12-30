@@ -1429,17 +1429,18 @@ fn records_too_large_are_counted_apart() {
     ));
     let passes = Passes::new();
     let _workers = workers(&passes, 2);
-    for (condition, too_large, matched) in [
-        ("a = 1", 1, 1),
-        ("$bytes > 7", 0, 1),
-        ("$bytes < 8", 0, 2),
-        ("not (a = 1)", 1, 1),
+    for (condition, too_large, matched, large) in [
+        ("a = 1", 1, 1, 0),
+        ("$bytes > 7", 0, 1, 1),
+        ("$bytes < 8", 0, 2, 0),
+        ("$bytes > 0", 0, 3, 1),
+        ("not (a = 1)", 1, 1, 0),
     ] {
         let filtered = open(&passes, &file, condition, ByCondition::of(condition));
         let count = wait_until_done(&filtered);
         assert_eq!(
-            (count.too_large, count.matched),
-            (too_large, matched),
+            (count.too_large, count.matched, count.large),
+            (too_large, matched, large),
             "{condition}"
         );
         assert_eq!((count.checked, count.broken), (3, 0));
@@ -2687,6 +2688,7 @@ fn large_open_records_are_tested() {
     let passes = Passes::new();
     let _workers = workers(&passes, 1);
     for (condition, matched, too_large) in [("a == 1", 101, 1), ("$bytes > 100", 2, 0)] {
+        let large = 1 - too_large;
         let held = Arc::new(Mutex::new(Vec::new()));
         let test = ByCondition::of(condition);
         let (asks, seen) = (ByCondition::of(condition), Arc::clone(&held));
@@ -2718,6 +2720,7 @@ fn large_open_records_are_tested() {
                 (matched, too_large, 102, 0),
                 "{condition}, {name}"
             );
+            assert_eq!(count.large, large, "{condition}, {name}");
             assert_eq!(*lock(&held), [(17, true, true), (65, false, false)]);
             assert!((count.from_index - 1.0).abs() < 1e-9);
         }
