@@ -32,13 +32,13 @@ function lockPictures(options, flow, maps) {
 main((words) => {
   const options = readArgs(words);
   const maps = mapsOf(options.root);
-  const map = maps.find((each) => each.feature === options.rest[0]);
+  // A flow can have the name of a feature. Only a flow has pictures.
+  const map = options.rest.length === 1 && maps.find((each) => each.feature === options.rest[0]);
   if (!map) {
     const flow = flowsOf(options.root).find((each) => each.file === options.rest[0] && each.data);
     if (!flow) throw new Error(USAGE);
     return lockPictures(options, flow, maps);
   }
-  if (options.rest.length !== 1) throw new Error(USAGE);
   const { functions } = factsOf(sourceOf(options));
   const lines = [];
   const unfound = [];
