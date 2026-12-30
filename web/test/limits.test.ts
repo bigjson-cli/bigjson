@@ -157,8 +157,8 @@ it('the limits are those of the program', async () => {
 });
 
 describe('limits equal the Rust file', () => {
-  it('all fourteen are there', () => {
-    expect(Object.keys(ui)).toHaveLength(14);
+  it('all seventeen are there', () => {
+    expect(Object.keys(ui)).toHaveLength(17);
   });
 
   it.each(Object.entries(ui))('%s', (name, value) => {

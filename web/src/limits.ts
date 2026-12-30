@@ -30,3 +30,9 @@ export const CHANGE_TEXT_MAX_BYTES = 1024 * 1024;
 export const DUPLICATE_MAX_BYTES = 16 * 1024 * 1024;
 /** Most changes in an answer to `change.list`, the newest ones. */
 export const CHANGE_LIST_MAX = 1_000;
+/** Files in view with something in them that are opened before they are on the screen. */
+export const UI_FILES_AHEAD = 8;
+/** Views that the page keeps for files in view. Each has up to `UI_WINDOW_CACHE_RECORDS`. */
+export const UI_VIEWS_KEPT = 24;
+/** Steps that the draft of the filter popup can take back. */
+export const UI_FILTER_STEPS = 200;
