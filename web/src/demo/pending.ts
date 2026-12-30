@@ -746,7 +746,9 @@ export class DemoPending {
     checkAround(place);
     if (overlay.rowsOf(place).isGone) throw gone();
     if (set.size === 0) return null;
-    const { text, within } = spec;
+    const { text } = spec;
+    // Blanks alone are no search.
+    const within = spec.within?.filter((link) => !link.search || link.text.trim() !== '');
     const where: BulkWhere = {
       mode: 'filter',
       text: cut(text),
