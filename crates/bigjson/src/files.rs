@@ -196,6 +196,8 @@ pub struct File {
     is_unkept: AtomicBool,
     indexes: FileIndexes,
     pending: pending::FilePending,
+    /// Of a dropped copy that is open without a session: see [`Folders::hold_copy`].
+    held_copy: Mutex<Option<std::fs::File>>,
     /// Only in a test that counts them.
     _handle: Option<FileHandle>,
     files: Weak<Shared>,
@@ -1321,6 +1323,7 @@ impl Files {
             is_unkept: AtomicBool::new(is_unkept),
             indexes: FileIndexes::default(),
             pending: pending::FilePending::new(root, kind, rev),
+            held_copy: Mutex::new(self.shared.folders.hold_copy(real)),
             _handle: handle,
             files: Arc::downgrade(&self.shared),
         });
@@ -1456,6 +1459,8 @@ impl File {
     /// Ends the work on the file. What reads it at this moment stops soon.
     fn close(&self) {
         self.is_closed.store(true, Ordering::Release);
+        // At once, and not when the last thread lets go of the file.
+        drop(lock(&self.held_copy).take());
         self.root.job().cancel();
         for track in lock(&self.inside).values().filter_map(Weak::upgrade) {
             track.job().cancel();

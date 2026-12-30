@@ -442,6 +442,43 @@ fn the_index_of_the_copy_is_not_saved() {
     assert!(is_empty(&program.place.folders().index));
 }
 
+/// A dropped file that somebody has open can have changes that wait for a save, so its copy is
+/// needed as that of standard input is.
+#[test]
+fn a_dropped_copy_that_is_open_is_deleted_by_nobody_else() {
+    let place = Arc::new(Place::new());
+    let copy = place.folders().copies.join(format!("{:032x}.json", 1));
+    fs::create_dir_all(copy.parent().expect("a folder")).expect("a folder");
+    fs::write(&copy, "[1]").expect("a copy");
+    fs::write(copy.with_extension("json.name"), "a.json").expect("its name");
+    let shown = bigjson::browse::shown_path(&fs::canonicalize(&copy).expect("it is there"));
+    // Two have it open.
+    let start = || Program::start(Arc::clone(&place), &["--port", "0"]);
+    let programs = [start(), start()];
+    let [one, two] = programs.each_ref().map(|program| {
+        let mut tab = program.greeted_tab().0;
+        let file = tab.open(&shown);
+        (tab, file)
+    });
+    let later = std::time::SystemTime::now() + Duration::from_secs(8 * 24 * 60 * 60);
+    let clear = || {
+        let (code, _, errors) = Program::start(Arc::clone(&place), &["--clear-cache"]).end();
+        assert_eq!((code, errors.as_str()), (Some(0), ""));
+        copy.exists()
+    };
+    assert_eq!(place.folders().remove_old_copies(later), 0);
+    assert!(clear(), "two have it open");
+    for (mut tab, file) in [one, two] {
+        assert!(clear(), "somebody has it open");
+        // Read again, it is still the same copy.
+        tab.ask("file.reload", serde_json::json!({ "file": file["id"] }));
+        assert!(clear(), "it was read again");
+        tab.ask("file.close", serde_json::json!({ "file": file["id"] }));
+    }
+    assert!(!clear(), "nobody has it open");
+    assert_eq!(copies(&place), [] as [PathBuf; 0]);
+}
+
 /// Another bigjson of the same user, at its start and with `--clear-cache`.
 #[test]
 fn a_copy_in_use_is_deleted_by_nobody_else() {

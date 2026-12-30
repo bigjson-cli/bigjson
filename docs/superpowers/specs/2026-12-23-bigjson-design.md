@@ -1145,7 +1145,7 @@ A browser never tells a page where a dropped file lives, so bigjson looks for it
 3. A file with the same name, size and time whose hashes match is opened in place. Several matches: the user picks one.
 4. No match: the dialog asks for the path, or offers "Open a copy". The page then uploads the file into bigjson's cache folder. The dialog says that edits change the copy and that Save as writes it elsewhere.
 
-**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. The copy of standard input goes earlier: see below. While a session is open, copies are made in the session and stay as long as it has the file ([section 14a](#14a-sessions)).
+**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. A copy that is open in a bigjson is deleted by no other one, neither for its age nor with `--clear-cache`: it has a lock as that of standard input does (below). The copy of standard input goes earlier: see below. While a session is open, copies are made in the session and stay as long as it has the file ([section 14a](#14a-sessions)).
 
 The hashes need a secure context, which `127.0.0.1` is. With `--host` over plain HTTP the page cannot hash. The match is then by name, size and time only, and the user always confirms.
 
