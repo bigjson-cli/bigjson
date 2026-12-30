@@ -311,6 +311,32 @@ describe('a list that the index has not reached', () => {
     ]);
   });
 
+  for (const [filter, first] of [
+    ['total > 5', 'filter'],
+    ['total > 5', 'search'],
+    ['', 'filter'],
+    ['', 'search'],
+  ] as const) {
+    for (const isNow of [true, false]) {
+      const how = `${first} first, ${isNow ? 'at once' : 'after the pause'}`;
+      it(`has the filter that is entered meanwhile beside the search: "${filter}", ${how}`, async () => {
+        const { session, asked, step } = await restart();
+        const enter = async () => {
+          await session.setFilter(filter);
+          await settle();
+        };
+        if (first === 'filter') await enter();
+        await session.setSearch('total', { isNow });
+        if (first === 'search') await enter();
+        for (let at = 0; at < 4; at++) await step(true);
+        await isOpen(session);
+        expect(session.place).toMatchObject({ stage: 1, filter: { text: filter, search: 'total' } });
+        expect(session.place?.draft).toBe(filter);
+        expect(JSON.parse(asked.at(-1) as string)[1].text).toBe(filter);
+      });
+    }
+  }
+
   it('keeps its stage also when a message had no room for the filters', async () => {
     const { session, step, list } = await restart(4, false);
     expect(session.place).toMatchObject({ path: [list], stage: 1, stages: [{ text: 'total > 1' }] });
