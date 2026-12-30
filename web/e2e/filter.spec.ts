@@ -202,7 +202,7 @@ test('stops a search and a count', async ({ page, run }) => {
   await expect(searchOn).toBeHidden();
 });
 
-test('Search on goes to where a stopped jump was going', async ({ page, run }) => {
+test('Continue the search goes to where a stopped jump was going', async ({ page, run }) => {
   skipElsewhere();
   test.setTimeout(600_000);
   const path = needle();

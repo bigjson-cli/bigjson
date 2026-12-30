@@ -651,7 +651,7 @@ test.describe('a picked value is brought into the view', () => {
     await isSeen(page);
     await picked(page).click();
     // The row is drawn anew.
-    await toggle(page, 'Colours');
+    await toggle(page, 'Colors');
     await isSeen(page);
     for (const width of [700, 560, 1280]) {
       await page.setViewportSize({ width, height: 720 });

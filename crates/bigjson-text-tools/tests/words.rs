@@ -105,7 +105,7 @@ fn an_old_text_is_a_text() {
     assert!(is_sorted(old().lines()), "sort old.txt, each id once");
 
     let small = "[good]\nkind = \"action\"\ntext = \"Close\"\n\
-                 [bad]\nkind = \"action\"\ntext = \"Expand\"\n";
+                 [bad]\nkind = \"action\"\ntext = \"Unfold\"\n";
     let small = catalogue_of([("x", small)]).expect("a catalogue");
     assert_eq!(
         not_old(&words.wrong(&small), "x.bad\nx.gone\nx.good\n"),
@@ -295,7 +295,7 @@ fn each_rule_finds_its_word() {
         ("pattern", "It needs a pattern"),
         ("chain", "The chain has too many stages"),
         ("container", "This view is gone"),
-        ("collapse", "Collapse all"),
+        ("fold", "Fold all"),
         ("cancel-work", "The export was canceled"),
         ("skip", "Broken records are skipped"),
         ("drop-changes", "Drop them and switch"),

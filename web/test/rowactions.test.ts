@@ -219,7 +219,7 @@ it('a press on an action does not reach the keys of the records', async () => {
   expect(keys).toHaveBeenCalledOnce();
 });
 
-it('in an object the path starts with the name of the member', async () => {
+it('in an object the path starts with the the key, in an object', async () => {
   const file: SampleFile = { ...sample, kind: 'json', content: [{ key: 'meta', value: RECORD }] };
   const { session, hover, pick, entry } = await withRow('compact', { file });
   const copyText = vi.spyOn(session, 'copyText').mockResolvedValue();
@@ -643,7 +643,7 @@ it('the picked value is said', async () => {
   expect(await heard('.')).toBe(last); // the last one
   expect(await heard(',')).toBe('d[1]: []');
   // An open record has no pick.
-  expect(await heard('ArrowRight')).toBe('Record 1, unfolded, 4 keys');
+  expect(await heard('ArrowRight')).toBe('Record 1, expanded, 4 keys');
   expect(await heard('ArrowDown')).toBe('a: 1');
   await key('.');
   expect(status()).toBe('a: 1');
@@ -1332,7 +1332,7 @@ it('a new record that is taken back leaves the one beside it current', async () 
   await choose(2, editing.deleteRecord);
   expect(current()?.textContent).toBe('3');
   await until(() => status() !== '', 'a sentence');
-  expect(status()).toBe('Record 3, folded, 2 keys');
+  expect(status()).toBe('Record 3, collapsed, 2 keys');
   press('ArrowDown');
   await settle();
   expect(current()?.textContent).toBe('4');
@@ -1505,10 +1505,10 @@ describe('everything has a key', () => {
     };
     await choose(records.unfoldFully);
     await until(() => status() !== '', 'a sentence');
-    expect(status()).toBe('Record 1, unfolded, 1 key');
+    expect(status()).toBe('Record 1, expanded, 1 key');
     await choose(editing.deleteRecord);
     await until(() => status() !== '', 'a sentence');
-    expect(status()).toBe('Record 1, unfolded, 1 key, deleted');
+    expect(status()).toBe('Record 1, expanded, 1 key, deleted');
     await choose(editing.restoreRecord, true);
     expect($('viewport').querySelector('.row.deleted')).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 250));

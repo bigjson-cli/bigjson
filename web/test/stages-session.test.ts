@@ -726,7 +726,7 @@ describe('a stage that was deleted is left, whatever becomes of the view above',
     expect(place.count?.cancelled).toBe(true);
     expect(stages.countOf(place, 1)).toBeNull();
     backend.reply = () => undefined;
-    // "Search on", or `Enter` in the empty bar.
+    // "Continue the search", or `Enter` in the empty bar.
     session.tryAgain();
     await until(() => place.count?.matched === 500, 'the stage above');
     await counted();

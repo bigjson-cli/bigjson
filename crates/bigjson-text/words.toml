@@ -90,7 +90,7 @@
 "rebuild" = { kind = "action", meaning = "To make an index anew", not = "" }
 "apply" = { kind = "action", meaning = "To make the text in the bar the filter", not = "run, submit" }
 "copy (action)" = { kind = "action", meaning = "To put something on the clipboard", not = "" }
-"fold, unfold" = { kind = "action", meaning = "To close a record to one line, and to open it", not = "collapse, expand, open, close" }
+"collapse, expand" = { kind = "action", meaning = "To close a record to one line, and to open it", not = "fold, unfold, open, close" }
 "zoom in" = { kind = "action", meaning = "To show a list inside a record on its own", not = "drill down, open on its own" }
 "drop" = { kind = "action", meaning = "To let go of a file over the page", not = "" }
 "show" = { kind = "action", meaning = "To put something on the screen", not = "display, view" }
@@ -188,9 +188,9 @@ say = "list"
 not_in = ["terminal"]
 
 [[rule]]
-id = "collapse"
-find = '''\b(collapse|expand)\w*\b'''
-say = "fold, unfold"
+id = "fold"
+find = '''\b(un)?fold(s|ed|ing)?\b'''
+say = "collapse, expand"
 
 [[rule]]
 id = "cancel-work"

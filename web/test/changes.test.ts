@@ -727,7 +727,7 @@ describe('find leads into a record with changes', () => {
     expect(one.place).toBe(place);
     await answer('container.find', { container: ['0', 'items'] });
     expect(one.place.path).toEqual(['0', 'items']);
-    expect(one.place.crumbs[1]?.label).toBe('record 1');
+    expect(one.place.crumbs[1]?.label).toBe('Record 1');
     // The user has gone elsewhere meanwhile.
     session.zoomTo([]);
     session.zoomIn(renamed);
@@ -1143,7 +1143,7 @@ describe('after a save each place is where it was', () => {
     const page = await showAt200();
     const { session, one, progress } = page;
     session.zoomTo([idAt(page, 200), 'items'], 'items');
-    one.setLabel([idAt(page, 200)], 'record 200', true);
+    one.setLabel([idAt(page, 200)], 'Record 200', true);
     const { place } = one;
     await until(() => Boolean(place.windows), 'the list');
     place.draft = 'typed';
@@ -1154,19 +1154,19 @@ describe('after a save each place is where it was', () => {
     expect(one.knownPlace(container)).toBe(place);
     expect(one.knownPlace([idAt(page, 200), 'items'])).toBeNull();
     // Which number the record has now, nobody knows.
-    expect(place.crumbs.map(({ label }) => label)).toEqual(['one.jsonl', 'record', 'items']);
+    expect(place.crumbs.map(({ label }) => label)).toEqual(['one.jsonl', 'Record', 'items']);
     await until(() => Boolean(place.windows), 'the list again');
     expect(page.backend.requests('view.open').at(-1)).toMatchObject({ container });
     // Where the record has not moved, its number stays.
-    one.setLabel(container.slice(0, 1), 'record 203', true);
+    one.setLabel(container.slice(0, 1), 'Record 203', true);
     page.updated(5, 1, []);
     progress(100, { done: true, anchors: [anchorOf(viewOf(place), container, null)] });
-    expect(place.crumbs[1]?.label).toBe('record 203');
+    expect(place.crumbs[1]?.label).toBe('Record 203');
   });
   it.each([
     // The number of a record can be another one now. The name of a member is not.
-    ['a record', false, {}, 'record'],
-    ['a changed record', true, {}, 'record'],
+    ['a record', false, {}, 'Record'],
+    ['a changed record', true, {}, 'Record'],
     ['a member', false, { key: 'orders' }, 'orders'],
     ['a changed member', true, { key: 'orders' }, 'orders'],
   ])('the breadcrumb of %s that has moved', async (_, isChanged, more, label) => {
@@ -1179,7 +1179,7 @@ describe('after a save each place is where it was', () => {
     session.zoomIn({ ...lineOf(from), path: ['items'], kind: 'open' });
     if (isChanged) await answer('container.find', { container: [from, 'items'] });
     expect(one.place.path).toEqual([from, 'items']);
-    expect(one.place.crumbs[1]?.label).toBe('key' in more ? 'orders' : 'record 200');
+    expect(one.place.crumbs[1]?.label).toBe('key' in more ? 'orders' : 'Record 200');
     await until(() => Boolean(one.place.windows), 'the list');
     progress(100, { done: true, anchors: [anchorOf(viewOf(one.place), [to, 'items'], null)] });
     expect(one.place.crumbs[1]?.label).toBe(label);

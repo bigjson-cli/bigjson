@@ -120,7 +120,7 @@ test('row actions', async ({ page, run, browserName }) => {
       .locator('.code > .k')
       .click();
     await menu(suggestions.zoomIn);
-    await expect(page.locator('#crumbs button')).toHaveText([/orders\.json/, 'orders', 'record 2', 'lines']);
+    await expect(page.locator('#crumbs button')).toHaveText([/orders\.json/, 'orders', 'Record 2', 'lines']);
     await expect(record(page, '1')).toContainText('"sku"');
   });
 });
@@ -137,7 +137,7 @@ test('opens a large record in parts', async ({ page, run }, testInfo) => {
   await expect(stub).toContainText(records.itemCount(200_000));
   // A large list is opened on its own.
   await stub.locator('.stub').click();
-  await expect(page.locator('#crumbs button')).toHaveText(['large.jsonl', 'record 1', 'list']);
+  await expect(page.locator('#crumbs button')).toHaveText(['large.jsonl', 'Record 1', 'list']);
   await expect(page.locator('#st-records')).toHaveText('200,000 records');
 });
 

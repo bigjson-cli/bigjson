@@ -661,7 +661,7 @@ const VIEWER: Action[] = [
   ],
   [
     '3',
-    'Colours and Wrap',
+    'Colors and Wrap',
     'Tab, Enter',
     async ({ page, use, press }) => {
       for (const [name, atFirst] of [
@@ -709,7 +709,7 @@ const VIEWER: Action[] = [
   ],
   [
     '4',
-    'Unfold, fold, and unfold a record fully',
+    'Expand, collapse, and expand a record fully',
     '→ ←, Shift →',
     async ({ page, press }) => {
       const inside = rows(page).filter({ hasText: /^\s*"level":/ });
