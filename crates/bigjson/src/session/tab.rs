@@ -60,7 +60,6 @@ pub(crate) struct Tab {
     news: Notify,
     load: watch::Sender<Load>,
     calls: Mutex<Calls>,
-    asked: Mutex<Vec<(FileId, u64)>>,
     /// One for each [`Kind`].
     turns: [Arc<Semaphore>; 6],
 }
@@ -201,7 +200,6 @@ impl Tab {
             news: Notify::new(),
             load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
-            asked: Mutex::default(),
             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
         }
     }
@@ -365,19 +363,6 @@ impl Tab {
         self.stop_all(&not_open(NotOpen::File), |call| {
             call.is_step() || is_save(call)
         });
-    }
-
-    /// The server has asked this tab whether the changes of these files may be lost.
-    #[allow(dead_code, reason = "package q calls it")]
-    pub fn was_asked(&self, files: Vec<(FileId, u64)>) {
-        *lock(&self.asked) = files;
-    }
-
-    /// Whether this tab was asked about these changes of a file, and no newer ones. `force`
-    /// says yes to that question and to no other.
-    #[allow(dead_code, reason = "package q calls it")]
-    pub fn knows_of(&self, file: FileId, rev: u64) -> bool {
-        lock(&self.asked).contains(&(file, rev))
     }
 
     /// Ends the exports as `cancel` does.
@@ -1210,19 +1195,5 @@ mod tests {
             let is_stopped = call.cancel.is_cancelled();
             assert_eq!(is_stopped, is_stopped_with_its_tab, "{stops:?}");
         }
-    }
-
-    /// `force` says yes to what the user has read, and to no newer change.
-    #[test]
-    fn a_tab_knows_what_it_was_asked() {
-        let tab = Tab::new(1);
-        assert!(!tab.knows_of(FileId(1), 0));
-        tab.was_asked(vec![(FileId(1), 4), (FileId(2), 9)]);
-        assert!(tab.knows_of(FileId(1), 4) && tab.knows_of(FileId(2), 9));
-        assert!(!tab.knows_of(FileId(1), 5) && !tab.knows_of(FileId(3), 4));
-        // Only the last question counts.
-        tab.was_asked(vec![(FileId(1), 5)]);
-        assert!(tab.knows_of(FileId(1), 5));
-        assert!(!tab.knows_of(FileId(1), 4) && !tab.knows_of(FileId(2), 9));
     }
 }
