@@ -190,3 +190,73 @@ describe('the focus never falls out of the popup', () => {
     await stays(p);
   });
 });
+
+describe('the focus never moves onto Clear history by itself', () => {
+  async function inRecent() {
+    const p = await popup(['n == 1', 'n == 2']);
+    p.type('n == 77');
+    await p.recent(2);
+    const list = p.all<HTMLElement>('.list')[0] as HTMLElement;
+    const clear = () => p.all('.list button.clear')[0];
+    const step = async () => {
+      p.undoKey();
+      await settle();
+      p.key('Z', { ctrlKey: true, shiftKey: true });
+      await settle();
+    };
+    return { p, list, clear, step };
+  }
+
+  it('stays on the list itself, which Tab reaches', async () => {
+    const { p, list, clear, step } = await inRecent();
+    list.focus();
+    await step();
+    expect(document.activeElement).toBe(list);
+    p.key('Enter');
+    expect(clear()).toBeDefined();
+    expect((await p.session.history()).length).toBe(2);
+  });
+
+  it('goes to the nearest filter when the button that had it is gone', async () => {
+    const { p, clear } = await inRecent();
+    (clear() as HTMLButtonElement).focus();
+    await p.session.star('n == 1', true);
+    await p.session.star('n == 2', true);
+    await until(() => clear() === undefined, 'the list without Clear history');
+    expect(document.activeElement).toBe(p.uses().at(-1));
+  });
+
+  it('keeps it where it was also after a step of the draft', async () => {
+    const { p, step } = await inRecent();
+    const first = p.uses()[0] as HTMLButtonElement;
+    first.focus();
+    await step();
+    expect((document.activeElement as HTMLElement).dataset.text).toBe(first.dataset.text);
+    expect((document.activeElement as HTMLElement).className).toBe('use');
+  });
+});
+
+it('a list of Suggested that has the focus itself keeps it', async () => {
+  const p = await popup();
+  const list = p.all<HTMLElement>('.list')[0] as HTMLElement;
+  list.focus();
+  const place = p.session.place as NonNullable<typeof p.session.place>;
+  place.profile = { fields: [], sampled: 1, whole: true, suggestions: [] };
+  p.session.emit('profile');
+  await settle();
+  expect(document.activeElement).toBe(list);
+});
+
+it('with one row wrong and another not finished, the lists say why nothing is added', async () => {
+  const p = await popup();
+  const row = (field: string, ...right: string[]) => ({
+    ...{ not: false, field, op: '==', rightIs: 'value' as const },
+    right: right.map((text) => ({ is: 'number' as const, text })),
+  });
+  await p.draft().setTree({ not: false, join: 'and', nodes: [row('a b', '1'), row('n')] });
+  await settle();
+  expect(p.draft().state.is).toBe('unfinished');
+  expect(p.draft().wrong).not.toBeNull();
+  expect(p.all<HTMLElement>('.lists-note')[0]?.textContent).toBe(popupTexts.mendFirst);
+  expect(p.uses()[0]?.getAttribute('aria-disabled')).toBe('true');
+});
