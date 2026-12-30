@@ -615,6 +615,21 @@ describe('a file that cannot be read has one row that says why', () => {
     }
   });
 
+  it('a row that was met from below is asked for the last records, also by whoever looks from above', () => {
+    const list = broken([2, 9, 2], 1);
+    list.find(END, -1);
+    list.walk('f2/1', -1);
+    list.joined.moved();
+    list.joined.next('f2/0', -1);
+    list.world.run();
+    list.joined.look('f0/1', 'f2/0', 1);
+    const asked: unknown[] = [];
+    source(list, 1).seek = (from, dir) => asked.push([from, dir]);
+    list.joined.moved();
+    list.joined.next('f0/1', 1);
+    expect(asked).toEqual([[END, -1]]);
+  });
+
   it('a row that has left the screen is met anew, from either side', () => {
     const list = broken([2, 9, 2], 1);
     list.find(END, -1);
