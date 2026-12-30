@@ -720,6 +720,15 @@ describe('a place in a session', () => {
     expect(later.session.place?.filter?.text).toBe('$key == "y"');
   });
 
+  it('an object gets no search from a session', async () => {
+    const { session } = await open({
+      active: '/one.json',
+      places: [place('one.json', { search: 'zzz', filter: '$key == "y"' })],
+    });
+    expect(session.place).toMatchObject({ search: '', filter: { text: '$key == "y"' } });
+    expect(session.place?.filter?.search).toBeUndefined();
+  });
+
   it('an object of an older bigjson keeps its filter, and gives it to nobody', async () => {
     const { session, go, history } = await open({
       active: '/one.json',
@@ -792,6 +801,43 @@ describe('a place in a session', () => {
     expect(await history()).toEqual(['n > 7']);
     await go(1);
     expect(session.place?.filter?.text).toMatch(/n > 1.*n > 3/);
+  });
+
+  it('nor does it let go of a view when a stage waits in another file', async () => {
+    const wanted = { filter: 'n >= 5' };
+    const at = (name: string, more: object = {}) => place(name, { ...wanted, ...more });
+    const later = [...SAMPLES, ...['d', 'e', 'f'].map((name) => lines(`${name}.jsonl`, 30))];
+    const first = await show({
+      samples: later,
+      sessions: [
+        ...[{ name: 'work', state: 'open' as const, files: ['/a.jsonl'] }].map((one) => ({
+          ...one,
+          view: { active: '/a.jsonl', chosen: ['/a.jsonl'], wanted, places: [at('a.jsonl')] },
+        })),
+        {
+          name: 'next',
+          files: ['/d.jsonl', '/e.jsonl', '/f.jsonl'],
+          view: {
+            ...{ active: '/f.jsonl', chosen: ['/f.jsonl'], wanted },
+            places: [at('f.jsonl'), at('e.jsonl', { stages: STAGES, stage: 1 })],
+          },
+        },
+      ],
+    });
+    const backend = new TestBackend(first.backend.server);
+    const other = await second(first.backend, backend);
+    // It has shown the first of the files when it hears of their session.
+    backend.keepsBack = (message) => 'ev' in message && message.ev === 'session.updated';
+    const { sessions } = await first.session.sessions();
+    const next = sessions.find(({ name }) => name === 'next');
+    await first.session.openSession(next?.id ?? '');
+    await settle();
+    expect(other.files[0]?.place.windows).not.toBeNull();
+    backend.letIn();
+    await settle();
+    expect(other.active?.info.name).toBe('f.jsonl');
+    expect(other.files.map(({ place }) => (place as TabFile['place']).joins)).toEqual([null, 1, null]);
+    expect(other.files[0]?.place.windows).not.toBeNull();
   });
 
   it('a second tab does not open what it shows already', async () => {
@@ -926,6 +972,33 @@ describe('what happens in between', () => {
     backend.push(told(session, (info) => (info.id === 1 ? [] : [info])));
     await settle();
     expect(session.place?.filter).toBeNull();
+  });
+
+  it.each([
+    ['with a view', true],
+    ['without a view', false],
+  ])('a file in the list, %s, that another page has read again has no old news', async (_, hasView) => {
+    const { session, backend, file } = await show();
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    await settle();
+    backend.push({ ev: 'file.changed', file: 2, what: 'changed', canSaveAs: false });
+    // The file can be told for another reason: the news stays.
+    backend.push(told(session, (info) => [info.id === 2 ? { ...info, pending: 1 } : info]));
+    await settle();
+    expect(file(1).disk).not.toBeNull();
+    const views: unknown[] = [];
+    session.on('index', () => views.push(file(1).place.windows));
+    if (hasView) backend.server.closeViews(backend.server.file(2));
+    else {
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      session.closePart(file(1).place);
+    }
+    const isCut = (info: OpenFile) => [info.id === 2 && !hasView ? { ...info, size: 9 } : info];
+    backend.push(told(session, isCut));
+    await settle();
+    expect(file(1).disk).toBeNull();
+    // The sums have not its records of before.
+    if (hasView) expect(views).toContain(null);
   });
 
   it('a file that has grown under another filter is counted again', async () => {
@@ -1198,6 +1271,25 @@ describe('what happens in between', () => {
       session.activate(file(2));
       await settle();
       expect(session.place?.filter?.text).toBe('n > 1');
+    });
+
+    it('that is refused in a file that comes leaves no old rows beside an editor', async () => {
+      const { session, backend, file } = await open();
+      const { place } = file(0) as TabFile;
+      backend.release();
+      await settle();
+      place.editor = { id: '0', isNew: false, text: '{}' } as never;
+      const old = place.windows?.view.id;
+      session.standAt(file(1));
+      backend.reply = (sent) => (sent.op === 'view.open' && sent.file === 1 ? 'hold' : undefined);
+      await session.setFilter('n >= 5');
+      expect([place.windows?.view.id, place.opening !== null]).toEqual([old, true]);
+      void session.setFilter('n >');
+      session.choose({ files: [1, 3], before: null, last: 3 });
+      backend.release();
+      await settle();
+      expect(session.place?.refused).not.toBeNull();
+      expect(place.windows?.view.id).not.toBe(old);
     });
 
     it('in a list inside of a file is no news for the files', async () => {

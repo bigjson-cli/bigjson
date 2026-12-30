@@ -103,6 +103,7 @@ Both stand side by side where there is room, else one below the other. The reaso
 - **[filled in]** To zoom into a list of a record leaves only that file in view. `Backspace` brings the files back.
 - **[filled in]** Bulk edit and export take what is listed, from every file in view. A bulk edit is one step to undo. Whether an export makes one file or several is settled with the export to several files.
 - **[filled in]** The session keeps which files are in view.
+- **[filled in]** Known limit: a file that is one object has a filter of its own. When it is on the screen while the lists have a search or a filter, the session keeps those of the lists, and the filter of the object is gone after the next start. A state has room for one filter of the file on the screen, and by it bigjson knows a state that an older version has changed.
 - The menu of a file stays at the end of its row.
 
 ## 8. Where the rest goes

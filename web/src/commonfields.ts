@@ -23,14 +23,12 @@ interface Common {
   readonly profile: ProfileGetAnswer;
 }
 
-/** Whether two profiles of a file list the same fields with the same shares. */
+/** Whether two profiles of a file say the same, with the types, the values and the suggestions. */
 export function isSameProfile(one: ProfileGetAnswer, other: ProfileGetAnswer): boolean {
-  if (one.sampled !== other.sampled || one.whole !== other.whole) return false;
-  if (one.fields.length !== other.fields.length) return false;
-  return one.fields.every(({ path, presence }, at) => {
-    const same = other.fields[at];
-    return same?.path === path && same.presence === presence;
-  });
+  if (one.sampled !== other.sampled || one.fields.length !== other.fields.length) return false;
+  const saysOf = ({ sampled, whole, partly, fields, suggestions }: ProfileGetAnswer) =>
+    JSON.stringify([sampled, whole, partly, fields, suggestions]);
+  return saysOf(one) === saysOf(other);
 }
 
 export class CommonFields {

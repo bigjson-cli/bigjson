@@ -183,6 +183,11 @@ kind = "status"
 where = "the second line of a file, behind its kind"
 text = "{count:record} · {size:bytes}"
 
+[members_and_size]
+kind = "status"
+where = "the second line of a file that is one object"
+text = "{count:key} · {size:bytes}"
+
 [billions_and_size]
 kind = "status"
 where = "the same, for a number of records that has no room"

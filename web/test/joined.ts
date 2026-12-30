@@ -289,6 +289,8 @@ export interface List {
   calls: () => number;
   /** The rows that were to keep their place. */
   held: RowKey[];
+  /** What was told of searches that have failed. */
+  told: Text[];
   /** Where a search has ended. `undefined`: it was not called. */
   find(from: WindowFrom, dir?: Direction): RowKey | null | undefined;
   /** The keys from one on. It throws when the list waits and nothing is on its way. */
@@ -302,11 +304,13 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
   prepare(files);
   let calls = 0;
   const held: RowKey[] = [];
+  const told: Text[] = [];
   const joined = new Joined(files, {
     changed: (hold) => {
       calls += 1;
       if (hold !== undefined) held.push(hold);
     },
+    failed: (why) => told.push(why),
     draw: () => {
       throw new Error('for the host');
     },
@@ -336,7 +340,7 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
       at = next;
     }
   };
-  return { world, files, joined, calls: () => calls, held, find, walk };
+  return { world, files, joined, calls: () => calls, held, told, find, walk };
 }
 
 export const keysOf = (files: readonly FakeFile[]): RowKey[] => files.flatMap(({ keys }) => keys);

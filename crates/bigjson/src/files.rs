@@ -5,7 +5,7 @@
 //! is read. What has to arrive in a fixed order, such as an answer before the
 //! events that follow from it, is put in line under one hold of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
@@ -198,6 +198,8 @@ pub struct File {
     session: Mutex<Option<InSession>>,
     /// See [`File::is_unkept`].
     is_unkept: AtomicBool,
+    /// The containers inside it that were opened since then: see [`File::hold_until_kept`].
+    held_until_kept: Mutex<VecDeque<Arc<Track>>>,
     indexes: FileIndexes,
     pending: pending::FilePending,
     /// Of a dropped copy that is open without a session: see [`Folders::hold_copy`].
@@ -1339,6 +1341,7 @@ impl Files {
             is_closed: AtomicBool::new(false),
             session: Mutex::new(session),
             is_unkept: AtomicBool::new(is_unkept),
+            held_until_kept: Mutex::default(),
             indexes: FileIndexes::default(),
             pending: pending::FilePending::new(root, kind, rev),
             held_copy: Mutex::new(self.shared.folders.hold_copy(real)),
@@ -1459,6 +1462,7 @@ impl File {
         if self.is_closed() {
             track.job().cancel();
         }
+        self.hold_until_kept(&track);
         if let Some(shared) = self.files.upgrade() {
             track.job().start_index(&Files { shared });
         }

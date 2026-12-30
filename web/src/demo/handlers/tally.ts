@@ -22,7 +22,10 @@ export default {
     const condition = conditionOf(spec.text, spec.within ?? []);
     // not a text: no page of ours asks for it
     if (!condition) throw unreadable('a tally without a filter');
-    tallies.get(tab)?.end();
+    const before = tallies.get(tab);
+    // This one has waited longer than a newer one: that one wins, as in the program.
+    if (before && before.id > id) return { tally: id };
+    before?.end();
     const wanted = files.map(({ file }) => file);
     const tally = new Tally(id, wanted, condition, server, tab);
     tallies.set(tab, tally);

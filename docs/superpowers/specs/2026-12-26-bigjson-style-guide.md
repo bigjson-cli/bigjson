@@ -47,7 +47,7 @@ What holds a rule stands behind it. **Words** is `every_text_keeps_to_the_dictio
    Good: `Reading a sample…`. Bad: `searching…`.
 10. **One sentence alone has no full stop; two or more all have one.** A question ends with `?`. Buttons, titles, labels and placeholders have no full stop. Nothing has `!`; `…` is one sign. *Outside, and Words for `!` and `...`; for the kinds `help` and `reader`, a reviewer.*
     Good: `No file at {path}`. Bad: `This list is empty.`
-11. **Numbers go through the catalogue:** `1,204`, `62 matches`, `1 match`, `<0.1%`. 1 KB is 1,000 bytes. A size has one decimal below 100, and none when it is 0: `3 MB`, `41.3 MB`, `310 MB`. *`numbers_are_written_as_in_the_page`; that a text has no number or plural made by hand, a reviewer. The format `3 MB` comes with package l6b; until then `3.0 MB` is written.*
+11. **Numbers go through the catalogue:** `1,204`, `62 matches`, `1 match`, `<0.1%`. 1 KB is 1,000 bytes. A size has one decimal below 100, and none when it is 0: `3 MB`, `41.3 MB`, `310 MB`. *`numbers_are_written_as_in_the_page`; that a text has no number or plural made by hand, a reviewer.*
     Good: `{count:record}`. Bad: `{count} records`.
 12. **What the user wrote stands apart.** Names, files and paths stand bare. Words from a filter or a query stand in `"…"`. No backquotes. *Reviewer. The checker does not read what is quoted, so a word of ours is never put in quotes.*
     Good: `Unknown function "{name}"`.
