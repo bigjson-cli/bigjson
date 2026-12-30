@@ -686,15 +686,16 @@ describe('the demo server and the program', () => {
     });
   });
 
-  /** More with `BIGJSON_RANDOM`: that many times as many seeds. */
+  /** More with `BIGJSON_RANDOM`: that many times as many seeds. `_FROM`: those of so many rounds later. */
   const TIMES = Number(process.env.BIGJSON_RANDOM ?? 1);
+  const FROM = Number(process.env.BIGJSON_RANDOM_FROM ?? 0);
   it('200 random steps', { timeout: 180_000 * TIMES }, async () => {
-    for (let round = 0; round < TIMES; round++) await randomSteps(SEEDS * round, randomRun);
+    for (let round = 0; round < TIMES; round++) await randomSteps(SEEDS * (FROM + round), randomRun);
   });
 
   it('a saved file is the same', { timeout: 60_000 * TIMES }, async () => {
     for (let round = 0; round < TIMES; round++) {
-      await randomSteps(SEEDS * round, async (sides, sample, seed) => {
+      await randomSteps(SEEDS * (FROM + round), async (sides, sample, seed) => {
         const file = await compare(sides, (side) => side.open(sample.name));
         const roll = dice(seed + 55_555);
         // The second save is one of what the first one has made.
