@@ -249,7 +249,7 @@ export function filterLists(popup: Host): Part {
       return h('section', {}, h('h2', {}, title), ...buttons);
     });
     const rest = profile.suggestions.length - listed;
-    const hadFocus = list.contains(document.activeElement);
+    const hadFocus = document.activeElement !== list && list.contains(document.activeElement);
     list.replaceChildren(...sections, ...(rest > 0 ? [h('p.rest', {}, suggested.notListed(rest))] : []));
     showState();
     if (hadFocus) (list.querySelector<HTMLElement>('button') ?? tabs.get(tab))?.focus();
@@ -304,10 +304,16 @@ export function filterLists(popup: Host): Part {
     return h('div.row', {}, use, star);
   }
 
+  const kindOf = (button: Element): string =>
+    ['star', 'clear', 'use'].find((kind) => button.classList.contains(kind)) ?? '';
+
   function showRecent(): void {
     if (history === null) return;
+    // The list itself, which `Tab` reaches, keeps the focus by itself when it is made again.
     const focused = document.activeElement as HTMLElement | null;
-    const held = list.contains(focused) ? focused : null;
+    const held = focused !== list && list.contains(focused) ? focused : null;
+    /** Where it was among the buttons, for when the button is gone. */
+    const at = held ? [...list.querySelectorAll('button')].indexOf(held as HTMLButtonElement) : -1;
     const entries = recentEntries(history, session.place?.filter?.text ?? '');
     const parts: HTMLElement[] = entries.map(row);
     if (entries.length === 0) parts.push(h('p.empty-note', {}, filterBar.historyEmpty));
@@ -325,12 +331,13 @@ export function filterLists(popup: Host): Part {
     list.replaceChildren(...parts);
     if (!held) return;
     // A list that is made again keeps the focus where it was.
-    const same = [...list.querySelectorAll<HTMLElement>('button')].find(
-      (button) =>
-        button.classList.contains('star') === held.classList.contains('star') &&
-        button.dataset.text === held.dataset.text,
+    const buttons = [...list.querySelectorAll('button')];
+    const same = buttons.find(
+      (button) => kindOf(button) === kindOf(held) && button.dataset.text === held.dataset.text,
     );
-    (same ?? list.querySelector<HTMLElement>('button') ?? tabs.get(tab))?.focus();
+    // Never onto `Clear history` by itself: the next `Enter` would delete what has no undo.
+    const near = buttons.slice(0, at + 1).findLast((button) => button.matches('.use'));
+    (same ?? near ?? list.querySelector<HTMLElement>('button.use') ?? tabs.get(tab))?.focus();
   }
 
   listen();
