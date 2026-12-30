@@ -165,7 +165,11 @@ function openFrame(
   const popover = openPopover(button ?? h('i'), content, {
     ...{ cls: 'filter-popup', label: layout.filter, focus: false },
     // An `Esc` inside is for a list first: `pressed` gets what is left.
-    isKept: (event) => event.type === 'keydown' && popover.el.contains(event.target as Node),
+    // And a click on the files changes what is filtered, and not the filter.
+    isKept: ({ type, target }) =>
+      type === 'keydown'
+        ? popover.el.contains(target as Node)
+        : (target as Element).closest?.('#files') != null,
     onClose: closed,
   });
   const { el } = popover;
