@@ -666,6 +666,23 @@ it('records that are too large stay as they are', async () => {
   await until(() => of.one<HTMLElement>('.large-stay').hidden === true, 'no line');
 });
 
+it('a sentence that is hidden is not said', async () => {
+  const of = await page();
+  of.backend.reply = ({ op }) =>
+    op === 'bulk.preview' ? { count: 12, complete: true, samples: [], tooLarge: 2 } : undefined;
+  await of.open(bulkEdit.deleteMatches);
+  const said = () =>
+    (of.dialog().getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent)
+      .filter((text) => text !== '');
+  await until(() => !of.one('.large-stay').hidden, 'all sentences');
+  const where = `${exportTexts.whereFilter}n >= 0`;
+  expect(said()).toEqual([where, '12 records affected', '2 records above 64 MiB stay as they are']);
+  of.count({ matched: 12, cancelled: true });
+  expect(said()).toEqual([where]);
+});
+
 it('what a reader says of each dialog', async () => {
   const of = await page();
   const said = () =>
