@@ -13,6 +13,7 @@ import type {
   BulkAction,
   Change,
   FileId,
+  SaveAnswer,
   ServerEvent,
   StageFilter,
   ViewRecord,
@@ -991,8 +992,8 @@ async function savedAlike(
       return side.plain({
         // A document of the program is indexed again after a save.
         file: { ...answer.file, records: null },
-        size: 'identity' in answer && answer.identity.size,
-        anchors: 'anchors' in answer && inOrder(answer.anchors),
+        size: 'identity' in answer && (answer as SaveAnswer).identity.size,
+        anchors: 'anchors' in answer && inOrder((answer as SaveAnswer).anchors),
         // The program joins events that a slow tab has not heard yet, so the first can be the last.
         begins: isEvent(first, 'save.progress') && (first.done || first.written === 0),
         told: { ...last, ...('anchors' in last && { anchors: inOrder(last.anchors) }) },
