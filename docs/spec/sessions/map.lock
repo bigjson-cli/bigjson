@@ -10,6 +10,11 @@ browse::upload::copy_into 3372e63b6ed2ecd7
 cli::session_name 3e6d5da73b5cb7a8
 client#ProtocolClient.#failAll ba3ce38b0b163f57
 client#ProtocolClient.#send e48c06b6e2a65daf
+core::save::replace::Work::write 5a29a0717347303e
+core::save::replace::content::NewFile::bring_to_disk ee8ccbd2ea3be019
+core::save::replace::save b263a48e1cdcc8a3
+core::save::target::beginning_of 8f8cd12314f2af3e
+core::save::target::clear 870d32ffe6d923ee
 core::source::SourceFile::open c44eabae27659057
 core::source::first_record_offset eedb03bfae768f0c
 files::Files::copy_of_copy e707fca9da17a45b
