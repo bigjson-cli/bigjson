@@ -27,8 +27,8 @@ use crate::error::Error;
 use crate::formats::Format;
 use crate::kind::ContainerKind;
 use crate::limits::{
-    CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, SAMPLE_MAX_RECORDS, SAMPLE_PLACE_MAX_BYTES,
-    SAMPLE_PLACES, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
+    CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, SAMPLE_AFTER_INDEX_UNDER_BYTES, SAMPLE_MAX_RECORDS,
+    SAMPLE_PLACE_MAX_BYTES, SAMPLE_PLACES, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
 };
 use crate::overlay::{Laid, Look, Mark, Now, Untouched};
 use crate::path::FieldPath;
@@ -378,6 +378,100 @@ pub fn profile_of_table(
     taken(container, laid, Some(Beside::MOST), how)
 }
 
+/// The fewest records of one list in the profile of several, when it has as many.
+const LEAST_OF_A_LIST: u64 = 20;
+
+/// One of the lists of [`profile_of_lists`].
+#[derive(Clone, Copy)]
+pub struct Listed<'a> {
+    /// Its records.
+    pub container: &'a dyn Container,
+    /// What was changed in them.
+    pub laid: &'a dyn Laid,
+}
+
+/// One profile of the records of several lists as they look now, as if they stood behind each
+/// other in one: the shares are those of all records of the sample, and a field that only a
+/// later list has comes behind those of the lists before.
+///
+/// Lists under [`SAMPLE_AFTER_INDEX_UNDER_BYTES`](crate::limits::SAMPLE_AFTER_INDEX_UNDER_BYTES)
+/// are indexed first. When all are such and have no more than [`SAMPLE_MAX_RECORDS`] records
+/// together, all of these are read. Otherwise each list has a sample of its own as in
+/// [`profile`], with the part of [`SAMPLE_MAX_RECORDS`] that its bytes have of all, and at
+/// least 20 records when it has as many.
+///
+/// It is [`whole`](Profile::whole) when that of each list would be, and
+/// [`provisional`](Profile::provisional) and [`partly`](Profile::partly) when that of one
+/// would be. It is never about [`members`](Profile::members). The profile of one list is that
+/// of [`profile_over_within`].
+///
+/// # Errors
+///
+/// As [`profile_within`], with the place in `lists` of the one that was being read.
+pub fn profile_of_lists(lists: &[Listed<'_>], how: Walk<'_>) -> Result<Profile, (usize, Error)> {
+    let mut are_small = true;
+    let mut sizes = Vec::with_capacity(lists.len());
+    for (at, list) in lists.iter().enumerate() {
+        let bytes = list.container.extent().span.len();
+        if bytes < SAMPLE_AFTER_INDEX_UNDER_BYTES {
+            let indexed = list.container.index(how.cancel);
+            indexed.map_err(|error| (at, error))?;
+        } else {
+            are_small = false;
+        }
+        sizes.push((bytes, list.container.progress().records));
+    }
+    let bytes: u64 = sizes.iter().map(|size| size.0).sum();
+    // Those of the lists that are still to come.
+    let mut records: u64 = sizes.iter().map(|size| size.1).sum();
+    let is_all_read = are_small && records <= SAMPLE_MAX_RECORDS;
+    let mut found = Collected::default();
+    for (at, (list, size)) in lists.iter().zip(sizes).enumerate() {
+        records -= size.1;
+        let much = if lists.len() == 1 {
+            Much::OF_ONE
+        } else if is_all_read {
+            Much {
+                room: SAMPLE_MAX_RECORDS.saturating_sub(found.sampled + records),
+                ..Much::OF_ONE
+            }
+        } else {
+            let part = u128::from(SAMPLE_MAX_RECORDS) * u128::from(size.0);
+            let part = u64::try_from(part / u128::from(bytes.max(1))).unwrap_or(u64::MAX);
+            let most = part.max(LEAST_OF_A_LIST);
+            Much {
+                most,
+                least: LEAST_OF_A_LIST,
+                room: most,
+            }
+        };
+        let added = found.add(list.container, list.laid, much, None, how);
+        added.map_err(|error| (at, error))?;
+    }
+    let last = lists.len().saturating_sub(1);
+    let made = found.finish(None, how.cancel);
+    made.map_err(|error| (last, error))
+}
+
+/// How many records of a list are looked at.
+#[derive(Clone, Copy, Debug)]
+struct Much {
+    /// Of those in the file.
+    most: u64,
+    /// As many when there are, wherever they are.
+    least: u64,
+    /// With the new ones. When there are more, no new one is looked at.
+    room: u64,
+}
+
+impl Much {
+    const OF_ONE: Self = Self {
+        most: SAMPLE_MAX_RECORDS,
+        least: 0,
+        room: SAMPLE_MAX_RECORDS,
+    };
+}
+
 /// How much is read of the records that were changed on their own, beside a sample. The one
 /// that comes to the end of the bytes is the last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,122 +494,172 @@ fn taken(
     beside: Option<Beside>,
     how: Walk<'_>,
 ) -> Result<Profile, Error> {
-    let cancel = how.cancel;
-    let is_untouched = laid.is_empty();
-    let mut tree = fields::Tree::new();
-    let mut sizes = Vec::new();
-    // For the records that are not long.
-    let mut own = Vec::new();
-    let mut awake = None;
-    let deleted = Cell::new(0);
-    let read = Cell::new(0);
-    let mut take = |record: &Record| {
-        let in_file = record.text();
-        // A bulk change reads all of a record to tell how it looks, into memory of its own.
-        // So its place is there before.
-        let mut held = Some(match in_file {
-            Some(text) if text.len() <= TESTED_RECORD_MAX_BYTES => {
-                // Among long records the memory is used again: new memory for each took a
-                // tenth of the time. It is let go as soon as there is none.
-                if text.len() > LONG_RECORD_ABOVE_BYTES {
-                    awake.get_or_insert_with(|| how.long.stay_awake());
-                } else {
-                    awake = None;
-                }
-                how.hold_for(text.len())?
-            }
-            _ => how.hold_for(0)?,
-        });
-        let (now, can_be_read) = if is_untouched {
-            (None, true)
-        } else {
-            look(laid, record, cancel)?
-        };
-        if now.as_ref().is_some_and(|now| now.mark == Mark::Deleted) {
-            deleted.set(deleted.get() + 1);
-            return Ok(());
-        }
-        let bytes = container.bytes();
-        let (source, text): (&dyn ReadAt, Option<Span>) = match &now {
-            Some(now) => (&now.text, Some(Span::new(0, now.text.size()))),
-            None => (&*bytes, in_file),
-        };
-        sizes.extend(text.map(Span::len));
-        let is_read = |text: &Span| can_be_read && text.len() <= TESTED_RECORD_MAX_BYTES;
-        let Some(text) = text.filter(is_read) else {
-            return Ok(());
-        };
-        if room_of(text.len()) > in_file.map_or(0, |text| room_of(text.len())) {
-            // Nobody asks for a place with one in his hands.
-            held = None;
-            awake.get_or_insert_with(|| how.long.stay_awake());
-        }
-        let mut held = match held {
-            Some(held) => held,
-            None => how.hold_for(text.len())?,
-        };
-        let memory = held.memory(&mut own, text.range().len());
-        read_text(source, text, memory, cancel)?;
-        read.set(read.get() + text.len());
-        tree.add(memory, cancel)
-    };
-    let sample = sample::sample(container, cancel, &mut take)?;
-    let mut sampled = sample.sampled - deleted.get();
-    if let Some(most) = beside.filter(|_| !sample.whole) {
-        let before = read.get();
-        let records = usize::try_from(most.records).unwrap_or(usize::MAX);
-        for record in laid.changed_alone(records, cancel)? {
-            take(&record)?;
-            if read.get() - before >= most.bytes {
-                break;
-            }
-        }
-    }
-    // What follows takes time and reads no records.
-    drop((own, awake));
-    let new = laid.inserted(cancel)?;
-    let has_room = sampled + new.len() as u64 <= SAMPLE_MAX_RECORDS;
-    let is_whole = sample.whole && (new.is_empty() || has_room);
-    if is_whole {
-        for new in new {
-            sampled += 1;
-            sizes.push(new.text.len() as u64);
-            if new.text.len() as u64 <= TESTED_RECORD_MAX_BYTES {
-                tree.add(&new.text, cancel)?;
-            }
-        }
-    } else if beside.is_some() {
-        // They are in memory, so all of them can be looked at.
-        for new in new {
-            if new.text.len() as u64 <= TESTED_RECORD_MAX_BYTES {
-                tree.add(&new.text, cancel)?;
-            }
-        }
-        if !sample.whole {
-            for made in laid.made_by_bulks(cancel)? {
-                tree.add(&made, cancel)?;
-            }
-        }
-    }
+    let mut found = Collected::default();
+    found.add(container, laid, Much::OF_ONE, beside, how)?;
     let members = match container.kind() {
         ContainerKind::Object => members::members(container, laid, how)?,
         ContainerKind::List => None,
     };
-    let mut suggestions = suggest::Suggestions::default();
-    suggestions.records(tree.broken, sampled, sizes);
-    let (partly, cut) = (tree.partly, tree.cut);
-    let shape = tree.shape(partly || cut, cancel)?;
-    let fields = tree.into_fields(cancel, &mut suggestions)?;
-    Ok(Profile {
-        sampled,
-        whole: is_whole && !cut,
-        provisional: sample.provisional,
-        fields,
-        members,
-        suggestions: suggestions.finish(sampled, cancel)?,
-        partly: partly || cut,
-        shape,
-    })
+    found.finish(members, how.cancel)
+}
+
+/// What the samples of the lists so far have shown.
+struct Collected {
+    tree: fields::Tree,
+    /// The size of each record.
+    sizes: Vec<u64>,
+    sampled: u64,
+    whole: bool,
+    provisional: bool,
+}
+
+impl Default for Collected {
+    fn default() -> Self {
+        Self {
+            tree: fields::Tree::new(),
+            sizes: Vec::new(),
+            sampled: 0,
+            whole: true,
+            provisional: false,
+        }
+    }
+}
+
+impl Collected {
+    /// Takes a sample of one more list.
+    fn add(
+        &mut self,
+        container: &dyn Container,
+        laid: &dyn Laid,
+        much: Much,
+        beside: Option<Beside>,
+        how: Walk<'_>,
+    ) -> Result<(), Error> {
+        let cancel = how.cancel;
+        let is_untouched = laid.is_empty();
+        let Self { tree, sizes, .. } = self;
+        // For the records that are not long.
+        let mut own = Vec::new();
+        let mut awake = None;
+        let deleted = Cell::new(0);
+        let read = Cell::new(0);
+        let mut take = |record: &Record| {
+            let in_file = record.text();
+            // A bulk change reads all of a record to tell how it looks, into memory of its own.
+            // So its place is there before.
+            let mut held = Some(match in_file {
+                Some(text) if text.len() <= TESTED_RECORD_MAX_BYTES => {
+                    // Among long records the memory is used again: new memory for each took a
+                    // tenth of the time. It is let go as soon as there is none.
+                    if text.len() > LONG_RECORD_ABOVE_BYTES {
+                        awake.get_or_insert_with(|| how.long.stay_awake());
+                    } else {
+                        awake = None;
+                    }
+                    how.hold_for(text.len())?
+                }
+                _ => how.hold_for(0)?,
+            });
+            let (now, can_be_read) = if is_untouched {
+                (None, true)
+            } else {
+                look(laid, record, cancel)?
+            };
+            if now.as_ref().is_some_and(|now| now.mark == Mark::Deleted) {
+                deleted.set(deleted.get() + 1);
+                return Ok(());
+            }
+            let bytes = container.bytes();
+            let (source, text): (&dyn ReadAt, Option<Span>) = match &now {
+                Some(now) => (&now.text, Some(Span::new(0, now.text.size()))),
+                None => (&*bytes, in_file),
+            };
+            sizes.extend(text.map(Span::len));
+            let is_read = |text: &Span| can_be_read && text.len() <= TESTED_RECORD_MAX_BYTES;
+            let Some(text) = text.filter(is_read) else {
+                return Ok(());
+            };
+            if room_of(text.len()) > in_file.map_or(0, |text| room_of(text.len())) {
+                // Nobody asks for a place with one in his hands.
+                held = None;
+                awake.get_or_insert_with(|| how.long.stay_awake());
+            }
+            let mut held = match held {
+                Some(held) => held,
+                None => how.hold_for(text.len())?,
+            };
+            let memory = held.memory(&mut own, text.range().len());
+            read_text(source, text, memory, cancel)?;
+            read.set(read.get() + text.len());
+            tree.add(memory, cancel)
+        };
+        let sample = sample::sample(container, (much.most, much.least), cancel, &mut take)?;
+        let mut sampled = sample.sampled - deleted.get();
+        if let Some(most) = beside.filter(|_| !sample.whole) {
+            let before = read.get();
+            let records = usize::try_from(most.records).unwrap_or(usize::MAX);
+            for record in laid.changed_alone(records, cancel)? {
+                take(&record)?;
+                if read.get() - before >= most.bytes {
+                    break;
+                }
+            }
+        }
+        // What follows takes time and reads no records.
+        drop((own, awake));
+        let new = laid.inserted(cancel)?;
+        let has_room = sampled + new.len() as u64 <= much.room;
+        let is_whole = sample.whole && (new.is_empty() || has_room);
+        if is_whole {
+            for new in new {
+                sampled += 1;
+                sizes.push(new.text.len() as u64);
+                if new.text.len() as u64 <= TESTED_RECORD_MAX_BYTES {
+                    tree.add(&new.text, cancel)?;
+                }
+            }
+        } else if beside.is_some() {
+            // They are in memory, so all of them can be looked at.
+            for new in new {
+                if new.text.len() as u64 <= TESTED_RECORD_MAX_BYTES {
+                    tree.add(&new.text, cancel)?;
+                }
+            }
+            if !sample.whole {
+                for made in laid.made_by_bulks(cancel)? {
+                    tree.add(&made, cancel)?;
+                }
+            }
+        }
+        self.sampled += sampled;
+        self.whole &= is_whole;
+        self.provisional |= sample.provisional;
+        Ok(())
+    }
+
+    fn finish(self, members: Option<Vec<Member>>, cancel: &Cancel) -> Result<Profile, Error> {
+        let Self {
+            tree,
+            sizes,
+            sampled,
+            ..
+        } = self;
+        let mut suggestions = suggest::Suggestions::default();
+        suggestions.records(tree.broken, sampled, sizes);
+        let (partly, cut) = (tree.partly, tree.cut);
+        let shape = tree.shape(partly || cut, cancel)?;
+        let fields = tree.into_fields(cancel, &mut suggestions)?;
+        Ok(Profile {
+            sampled,
+            whole: self.whole && !cut,
+            provisional: self.provisional,
+            fields,
+            members,
+            suggestions: suggestions.finish(sampled, cancel)?,
+            partly: partly || cut,
+            shape,
+        })
+    }
 }
 
 /// How a record looks now. `None`: as in the file. `false`: it holds more changes than can be

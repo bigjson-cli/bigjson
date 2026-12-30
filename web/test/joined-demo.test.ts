@@ -51,6 +51,8 @@ class Rows implements Source {
     const next = this.windows.next(id, dir);
     return typeof next === 'string' ? next : next.id;
   }
+  failure = (dir: Direction) => this.windows.failure(dir)?.message ?? null;
+  retry = () => this.windows.retry();
   fraction(id: RecordId, share: number): number {
     const { start, end } = this.windows.view;
     const record = this.windows.record(id);
@@ -112,6 +114,7 @@ async function show(counts: readonly number[], { filter, prepare }: Options = {}
     readonly info: OpenFile;
     readonly isEmpty = false;
     readonly isCounting = false;
+    readonly reading = '';
     source: Rows | null = null;
     failed: Text | null = null;
     #isOpening = false;
@@ -137,6 +140,7 @@ async function show(counts: readonly number[], { filter, prepare }: Options = {}
         if (!limits) return;
         const windows = new Windows(client, id, [], view, limits, { fraction: 0, size }, spec !== null);
         windows.onChange(() => joined.changed());
+        windows.onFailure(() => joined.changed());
         this.source = new Rows(this.key, windows);
         opened.push(this.key);
         live.push(this.key);
@@ -348,11 +352,12 @@ it('a border whose window has failed once goes on with the next move', async () 
     failures += 1;
     return failures === 1 ? failure('internal') : undefined;
   };
+  list.expect(list.all.toSpliced(30, 0, '2/above'));
   list.start();
   await until(() => list.keys().length > 20, 'the first rows');
   const seen = await list.scroll(() => list.scroller.moveBy(5 * LINE), list.all.at(-1) as string, false);
   expect(failures).toBeGreaterThan(1);
-  expect([...seen]).toEqual(list.all);
+  expect([...seen].filter((key) => key !== '2/above')).toEqual(list.all);
 });
 
 it(
@@ -393,6 +398,46 @@ it(
     };
     expect(await walk(1)).toEqual(list.all);
     expect(await walk(-1)).toEqual(list.all.toReversed());
+    expect(list.wrong).toEqual([]);
+  },
+  LONG,
+);
+
+it(
+  'a disk that fails in the middle of a file',
+  async () => {
+    const list = await show([100, 1_000, 50]);
+    let isBroken = true;
+    list.backend.reply = (message) => {
+      const { view } = list.places.get('2')?.source?.windows ?? {};
+      if (!isBroken || message.op !== 'view.window' || message.view !== view?.id) return undefined;
+      return 'id' in message.from && message.dir === 1 ? failure('internal') : undefined;
+    };
+    const there = list.all
+      .filter((key) => key.startsWith('2/'))
+      .slice(0, list.client.hello?.limits.windowRecords);
+    const others = (file: string) => list.all.filter((key) => key.startsWith(file));
+    const expected = [...others('1/'), ...there, '2/below', ...others('3/')];
+    list.expect(expected);
+    list.start();
+    await until(() => list.keys().length > 20, 'the first rows');
+    const [first, last] = [expected[0] as string, expected.at(-1) as string];
+    expect([...(await list.scroll(() => list.scroller.page(1), last))]).toEqual(expected);
+    expect(await list.scroll(() => list.scroller.page(-1), first)).toEqual(new Set(expected));
+    expect(list.wrong).toEqual([]);
+    isBroken = false;
+    list.scroller.jump({ fraction: 0 }, 1, 'top');
+    // It is asked again when it comes near, and the rest takes the place of the row.
+    await list.scroll(() => list.scroller.page(1), there.at(-1) as string);
+    await until(
+      () => list.joined.next(there.at(-1) as string, 1) === list.all[100 + there.length],
+      'the rest',
+    );
+    list.expect(list.all);
+    list.wrong.length = 0;
+    list.scroller.jump({ fraction: 0 }, 1, 'top');
+    await until(() => list.keys()[0] === first, 'the first rows');
+    expect([...(await list.scroll(() => list.scroller.page(1), last))]).toEqual(list.all);
     expect(list.wrong).toEqual([]);
   },
   LONG,

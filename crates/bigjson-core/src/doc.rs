@@ -284,18 +284,44 @@ impl Containers {
         }
         .follow(record.text_start, steps)?
         .ok_or(Error::ContainerGone)?;
+        self.open_spot(bytes, path, spot, limit)
+    }
+
+    /// Finds the container that these names lead to, as [`find`](Self::find) does, and opens
+    /// it. The index of `file` is not needed for that. So this also opens one that breaks off
+    /// with its document: such a document has no record there, and [`open`](Self::open)
+    /// refuses the path when the index has come to that place.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`find`](Self::find). [`Error::ContainerGone`] also without names.
+    pub fn open_by_names(
+        &self,
+        file: &dyn Container,
+        names: &[String],
+        cancel: &Cancel,
+    ) -> Result<(ContainerPath, Arc<dyn Container>), Error> {
+        let (path, spot) = names::find_spot(&self.registry, file, names, cancel)?;
+        let bytes = file.bytes();
+        let limit = bytes.size();
+        let container = self.open_spot(bytes, &path, spot, limit)?;
+        Ok((path, container))
+    }
+
+    fn open_spot(
+        &self,
+        bytes: Arc<dyn ReadAt>,
+        path: &ContainerPath,
+        spot: locate::Spot,
+        limit: u64,
+    ) -> Result<Arc<dyn Container>, Error> {
         let shape = match spot.kind {
             ValueKind::Array => Shape::Array,
             ValueKind::Object => Shape::Object,
             _ => return Err(Error::ContainerGone),
         };
-        Ok(Registry::open(
-            &self.registry,
-            bytes,
-            path,
-            (shape, spot.start, spot.end),
-            limit,
-        ))
+        let place = (shape, spot.start, spot.end);
+        Ok(Registry::open(&self.registry, bytes, path, place, limit))
     }
 }
 

@@ -59,8 +59,8 @@ pub static FORMAT_LABEL: Text = Text::fixed("Format");
 /// status: {count:record} goes into the query | {count:record} go into the query
 pub fn goes_into_query(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "record", "records"); if is_one { Text::made(format!("{count} goes into the query")) } else { Text::made(format!("{count} go into the query")) } }
 
-/// warning: Texts that begin with = + - @ can run as formulas in a spreadsheet
-pub static GUARD_NOTE: Text = Text::fixed("Texts that begin with = + - @ can run as formulas in a spreadsheet");
+/// warning: Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet
+pub static GUARD_NOTE: Text = Text::fixed("Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet");
 
 /// label: In 
 pub static IN_STAGE: Text = Text::fixed("In ");

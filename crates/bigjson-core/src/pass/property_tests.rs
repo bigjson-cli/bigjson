@@ -11,7 +11,7 @@ use super::test_support::*;
 use super::{Candidate, Count, Filtered, Passes, RecordTest};
 use crate::cancel::Cancel;
 use crate::cond::compile;
-use crate::container::{Container, Direction, End, Place, Query, Record};
+use crate::container::{Chunk, Container, Direction, End, LongRecords, Place, Query, Record, Walk};
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
 use crate::generated::{Json, json, spaces, string};
@@ -157,6 +157,49 @@ fn plain(container: &dyn Container, text: &[u8], test: &dyn RecordTest) -> Vec<(
     all.iter().zip(1..).map(test_one).collect()
 }
 
+/// The bytes that these records take, by the container alone: each to the next one of its
+/// chunk, and the last one of a chunk to the end of its text.
+fn bytes_of(container: &dyn Container, starts: &[u64]) -> u64 {
+    let starts: BTreeSet<u64> = starts.iter().copied().collect();
+    let cancel = Cancel::new();
+    let mut sum = 0;
+    for index in 0..container.chunks().known {
+        let chunk = container.chunk(index).expect("it is known");
+        let mut records = Vec::new();
+        walk_all(container, &chunk, &cancel, &mut |record| {
+            records.push(record)
+        });
+        for (at, record) in records.iter().enumerate() {
+            let next = records.get(at + 1).map(|next| next.start);
+            let end = next.or(record.text_end).expect("it has an end");
+            sum += if starts.contains(&record.start) {
+                end - record.start
+            } else {
+                0
+            };
+        }
+    }
+    sum
+}
+
+fn walk_all(
+    container: &dyn Container,
+    chunk: &Chunk,
+    cancel: &Cancel,
+    each: &mut dyn FnMut(Record),
+) {
+    let how = Walk {
+        cancel,
+        alone: &std::sync::Mutex::new(()),
+        long: &LongRecords::default(),
+    };
+    let walked = container.walk(chunk, how, &mut |walked| {
+        each(walked.record);
+        Ok(())
+    });
+    walked.expect("it reads");
+}
+
 fn check_searches(filtered: &Filtered, matches: &[u64], places: &[u64], most: usize) {
     for &from in places {
         for inclusive in [true, false] {
@@ -281,6 +324,7 @@ proptest! {
         prop_assert_eq!(count.checked, expected.len() as u64);
         prop_assert_eq!(count.total, Some(expected.len() as u64));
         prop_assert_eq!(count.density.iter().sum::<u64>(), count.matched);
+        prop_assert_eq!(count.matched_bytes, bytes_of(&*container, &matches));
         let broken = expected.iter().filter(|one| one.1 && one.2).count();
         prop_assert_eq!((count.broken, count.too_large), (broken as u64, 0));
 

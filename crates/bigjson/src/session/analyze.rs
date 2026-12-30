@@ -6,14 +6,16 @@
 //! lists under the boxes of the popup ask with a small text of their own, without
 //! the tree: they and the filter do not end each other.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use bigjson_core::cond::{self, Analysis};
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
-use bigjson_core::limits::MIB;
+use bigjson_core::limits::{MIB, TALLY_FILES_MAX};
 
-use super::requests::{Context, not_yet};
+use super::message::bad_request;
+use super::requests::Context;
 use super::tab::{Call, Tab};
 use crate::failure::Failure;
 use crate::files::{Files, Track, convert};
@@ -86,14 +88,15 @@ async fn analysed(
     request: Analyze,
 ) -> Result<AnalyzeAnswer, Failure> {
     check_length(&request.text)?;
-    if !request.more.is_empty() {
-        return Err(not_yet());
-    }
+    let several = several(files, request.file, &request.container, &request.more)?;
     let track = track(files, work, call, request.file, &request.container).await?;
     let files = files.clone();
     typed
         .run(move || {
-            let profile = files.latest_profile(&track);
+            let profile = match several {
+                Some(ids) => files.latest_common(&track, &ids),
+                None => files.latest_profile(&track),
+            };
             let cursor = usize::try_from(request.cursor).unwrap_or(usize::MAX);
             let analysis = cond::analyze(&request.text, cursor, track.kind(), profile.as_deref());
             let form = (request.tree && analysis.error.is_none())
@@ -105,6 +108,39 @@ async fn analysed(
             }
         })
         .await
+}
+
+/// The files of a request that names more than one, each of them once. Those that are not open
+/// any more are among them.
+///
+/// # Errors
+///
+/// `bad_request`.
+pub(super) fn several(
+    files: &Files,
+    file: FileId,
+    container: &ContainerPath,
+    more: &[FileId],
+) -> Result<Option<Vec<FileId>>, Failure> {
+    if more.is_empty() {
+        return Ok(None);
+    }
+    if !container.0.is_empty() {
+        // not a text: for whoever writes a page, ours never asks so
+        return Err(bad_request("several files, and a list inside one of them"));
+    }
+    let mut seen = HashSet::new();
+    let all = std::iter::once(&file).chain(more).copied();
+    let ids: Vec<_> = all.filter(|&id| seen.insert(id)).collect();
+    if ids.len() > TALLY_FILES_MAX {
+        // not a text: for whoever writes a page, ours never asks so
+        return Err(bad_request("a profile of too many files"));
+    }
+    if !files.are_lists(&ids) {
+        // not a text: for whoever writes a page, ours never asks so
+        return Err(bad_request("one of several files is no list"));
+    }
+    Ok((ids.len() > 1).then_some(ids))
 }
 
 /// The container that the request names. A tab has one such request at a time,

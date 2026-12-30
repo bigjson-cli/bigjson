@@ -80,7 +80,8 @@ pub(crate) struct CompiledFilter {
     /// Two filters with one name give the same results.
     name: String,
     condition: Placed,
-    room: Room,
+    /// `None`: whoever has made it by [`again`](Self::again) keeps the room.
+    room: Option<Room>,
     /// As the page has sent it, for the list of changes.
     scope: BulkWhere,
 }
@@ -110,9 +111,19 @@ impl CompiledFilter {
         Ok(Self {
             name,
             condition,
-            room,
+            room: Some(room),
             scope,
         })
+    }
+
+    /// The same for one more list of a tally, which keeps this one and with it the room.
+    pub(super) fn again(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            condition: self.condition.clone(),
+            room: None,
+            scope: self.scope.clone(),
+        }
     }
 }
 
@@ -355,7 +366,7 @@ impl Filter {
             begins: Mutex::default(),
             turn: Mutex::default(),
             is_stopped: AtomicBool::new(false),
-            room: Mutex::new(Some(room)),
+            room: Mutex::new(room),
             news,
             told: Mutex::new(Told::Nothing),
         })
@@ -589,6 +600,7 @@ pub(super) fn stop_counts(files: &Files, tab: &Tab, request: u64) {
             failure,
             rev,
             is_quiet,
+            ..
         }) = filter.count(view.id)
         else {
             continue;
@@ -1292,6 +1304,7 @@ mod tests {
     fn seen(count: ViewCount) -> Seen {
         Seen {
             count,
+            bytes: 0,
             failure: None,
             rev: 0,
             is_quiet: false,

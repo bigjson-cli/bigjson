@@ -25,6 +25,7 @@ mod stages;
 mod storage;
 pub(crate) mod switch;
 pub(crate) mod tab;
+mod tally;
 mod windows;
 
 use crate::server::App;

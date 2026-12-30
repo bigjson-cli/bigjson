@@ -1,0 +1,711 @@
+//! `tally.*`: the counts of many files, some at a time.
+
+mod support;
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+use bigjson::server::testing::{Hooks, PassGate, guessed_filter_bytes, load};
+use bigjson_core::limits::{GIB, TALLY_FILES_AT_ONCE, TALLY_FILES_MAX};
+use bigjson_text::filters;
+use serde_json::{Value, json};
+use support::indexes::pass_threads;
+use support::server::{
+    LINES_PER_CHUNK, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines, wait_until,
+};
+use support::tab::{Tab, window, with_filter};
+
+/// A tab with open files.
+struct Page {
+    server: Server,
+    tab: Tab,
+    files: Vec<Value>,
+}
+
+/// The events of a tally up to one with `done`.
+struct Told {
+    /// The last count of each file, by its id.
+    counts: BTreeMap<u64, Value>,
+    /// The files in the order in which they were done.
+    ended: Vec<u64>,
+    events: usize,
+}
+
+fn id(file: &Value) -> u64 {
+    file["id"].as_u64().expect("a number")
+}
+
+/// The fields of a `tally.open`. A text that begins with `?` has a search in front of the
+/// filter: `?word?level == 1`.
+fn tally(files: &[Value], text: &str) -> Value {
+    let files: Vec<Value> = files
+        .iter()
+        .map(|file| json!({ "file": file["id"] }))
+        .collect();
+    json!({ "files": files, "spec": spec(text) })
+}
+
+fn spec(text: &str) -> Value {
+    let Some((search, text)) = text.strip_prefix('?').and_then(|text| text.split_once('?')) else {
+        return json!({ "mode": "filter", "text": text });
+    };
+    let within = json!([{ "text": search, "search": true }]);
+    json!({ "mode": "filter", "text": text, "within": within })
+}
+
+impl Page {
+    fn new(contents: &[&[u8]]) -> Self {
+        Self::with(contents, Hooks::default())
+    }
+
+    fn with(contents: &[&[u8]], hooks: Hooks) -> Self {
+        let place = Place::new();
+        let paths: Vec<String> = (0..)
+            .zip(contents)
+            .map(|(at, content)| place.write(&format!("{at:03}.jsonl"), content))
+            .collect();
+        let server = place.start_with(&[], hooks);
+        let mut tab = server.tab();
+        let files: Vec<Value> = paths.iter().map(|path| tab.open(path)).collect();
+        for file in &files {
+            tab.indexed(file);
+        }
+        Self { server, tab, files }
+    }
+
+    fn open(&mut self, text: &str) -> u64 {
+        let answer = self.tab.ask("tally.open", tally(&self.files, text));
+        answer["tally"].as_u64().expect("a number")
+    }
+
+    fn counts(&mut self, tally: u64) -> Value {
+        self.tab.next_that("the counts of a tally", |message| {
+            message["ev"] == "tally.counts" && message["tally"] == tally
+        })
+    }
+
+    fn told(&mut self, tally: u64) -> Told {
+        let mut told = Told {
+            counts: BTreeMap::new(),
+            ended: Vec::new(),
+            events: 0,
+        };
+        loop {
+            let event = self.counts(tally);
+            told.events += 1;
+            for count in event["counts"].as_array().expect("a list") {
+                let file = count["file"].as_u64().expect("a number");
+                if count["done"] == true {
+                    told.ended.push(file);
+                }
+                told.counts.insert(file, count.clone());
+            }
+            if event["done"] == true {
+                return told;
+            }
+        }
+    }
+
+    /// What one more round says: it is about this file alone.
+    fn only(&mut self, tally: u64, file: usize) -> Value {
+        let mut told = self.told(tally);
+        let id = id(&self.files[file]);
+        let count = told.counts.remove(&id).expect("the file is told");
+        assert!(
+            told.counts.is_empty(),
+            "others were told: {:?}",
+            told.counts
+        );
+        assert_eq!(told.ended, [id], "it is counted once");
+        count
+    }
+
+    /// The first one of a file. A page changes only what it shows.
+    fn change(&mut self, file: usize, text: &str) {
+        let shown = self.files[file].clone();
+        let view = self.tab.view(&shown);
+        let change = json!({
+            "kind": "set", "container": [], "id": "0", "path": [], "text": text,
+        });
+        let fields = json!({ "file": self.files[file]["id"], "change": change });
+        self.tab.ask("change.add", fields);
+        self.tab.ask("view.close", json!({ "view": view["id"] }));
+    }
+
+    fn of_file(&mut self, op: &str, file: usize) -> Value {
+        let fields = json!({ "file": self.files[file]["id"] });
+        self.tab.ask(op, fields)
+    }
+
+    /// Nothing of a tally is in line after a while in which the server has worked.
+    fn hears_nothing(&mut self) {
+        self.tab.listen(Duration::from_millis(400));
+        let is_told = |message: &Value| message["ev"] == "tally.counts";
+        assert!(
+            !self.tab.waiting.iter().any(is_told),
+            "{:?}",
+            self.tab.names()
+        );
+    }
+
+    fn passes(&self) -> usize {
+        load(self.server.running()).passes
+    }
+}
+
+fn gated() -> (Hooks, PassGate) {
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        pass_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    (hooks, gate)
+}
+
+fn mixed(seed: u64, index: u64) -> u64 {
+    let mixed = (seed ^ index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed ^ (mixed >> 29)
+}
+
+#[test]
+fn a_tally_counts_like_views() {
+    let contents: Vec<String> = (0..40)
+        .map(|file| {
+            let lines = mixed(7, file) % 60;
+            let line = |line: u64| match mixed(file, line) % 6 {
+                0 => format!("{{\"n\":{line},\"level\":\"error\"}}\n"),
+                1 => format!("{{\"n\":{line},\"level\":\"info\",\"tags\":[1,\"é\"]}}\r\n"),
+                2 => "broken {\n".to_owned(),
+                3 => "\n".to_owned(),
+                _ => format!("{{\"n\":{line}}}\n"),
+            };
+            (0..lines).map(line).collect()
+        })
+        .collect();
+    let bytes: Vec<&[u8]> = contents.iter().map(String::as_bytes).collect();
+    let mut page = Page::new(&bytes);
+    let files = page.files.clone();
+    for text in [
+        "level == \"error\"",
+        "n > 10 and missing(level)",
+        "not $valid",
+        "$line % 3 == 1",
+        "\"é\"",
+        "n >= 0 or not (n >= 0)",
+        "?ERR?",
+        "?é?n > 5",
+        "?broken?not $valid",
+    ] {
+        // Everything stands in one chunk, so the bytes are the lines with their ends.
+        let one = page.open(text);
+        let told = page.told(one);
+        assert_eq!(told.counts.len(), files.len());
+        for (file, content) in files.iter().zip(&contents) {
+            let fields = json!({ "file": file["id"], "container": [], "spec": spec(text) });
+            let view = page.tab.ask("view.open", fields)["view"].take();
+            let of_view = page.tab.counted(&view);
+            let of_tally = &told.counts[&id(file)];
+            assert_eq!(of_tally["matched"], of_view["matched"], "{text}");
+            assert_eq!(of_tally["checked"], of_view["checked"], "{text}");
+            assert_eq!(of_tally["rev"], 0);
+            assert_eq!(of_tally.get("failed"), None);
+            if ["level == \"error\"", "?ERR?"].contains(&text) {
+                let is_match = |line: &&str| line.contains("error");
+                let mut size: usize = content
+                    .split_inclusive('\n')
+                    .filter(is_match)
+                    .map(str::len)
+                    .sum();
+                // The last record of a chunk ends with its text.
+                size -= usize::from(content.lines().last().is_some_and(|last| is_match(&last)));
+                assert_eq!(of_tally["bytes"], size);
+            }
+            page.tab.ask("view.close", json!({ "view": view["id"] }));
+        }
+    }
+}
+
+#[test]
+fn the_files_come_in_their_order() {
+    const FILES: usize = 20;
+    let lines = numbered_lines(3);
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[lines.as_bytes(); FILES], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    // Not the order in which they were opened.
+    page.files.reverse();
+    let order: HashMap<u64, usize> = page.files.iter().map(id).zip(0..).collect();
+    let one = page.open("n > 1");
+    wait_until("the first files", || page.passes() == TALLY_FILES_AT_ONCE);
+    let mut ended = 0;
+    while ended < FILES {
+        assert!(page.passes() <= TALLY_FILES_AT_ONCE);
+        gate.let_through(1);
+        let mut round = 0;
+        while round == 0 {
+            let event = page.counts(one);
+            for count in event["counts"].as_array().expect("a list") {
+                if count["done"] == true {
+                    let place = order[&count["file"].as_u64().expect("a number")];
+                    // Those that were before it are done, or were at work beside it.
+                    assert!(place < ended + TALLY_FILES_AT_ONCE, "{place} after {ended}");
+                    round += 1;
+                }
+            }
+        }
+        assert_eq!(round, 1, "one chunk is one file");
+        ended += round;
+    }
+}
+
+#[test]
+fn many_small_files() {
+    let lines = numbered_lines(5);
+    let mut page = Page::new(&[lines.as_bytes(); TALLY_FILES_MAX]);
+    let one = page.open("n > 2");
+    let begun = Instant::now();
+    let told = page.told(one);
+    let most = 1 + begun.elapsed().as_millis() / 100;
+    assert!(told.events as u128 <= most, "{} in {most}", told.events);
+    assert_eq!(told.counts.len(), TALLY_FILES_MAX);
+    assert!(
+        told.counts
+            .values()
+            .all(|count| { (&count["matched"], &count["checked"]) == (&json!(3), &json!(5)) })
+    );
+    // What is not held is inside the limit of the passes.
+    assert_eq!(page.passes(), 0);
+}
+
+#[test]
+fn a_new_tally_ends_the_old_one() {
+    let lines = numbered_lines(3);
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[lines.as_bytes(); 20], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    let first = page.open("n > 1");
+    wait_until("the first files", || page.passes() == TALLY_FILES_AT_ONCE);
+    let all = std::mem::take(&mut page.files);
+    page.files = all[..1].to_vec();
+    let second = page.open("n > 2");
+    assert_ne!(first, second);
+    // What came before the answer.
+    page.tab.waiting.clear();
+    // None of the old ones is left when the answer comes.
+    assert!(page.passes() <= 1, "{}", page.passes());
+    gate.open();
+    assert_eq!(page.told(second).counts.len(), 1);
+    page.tab.settle();
+    let is_old = |message: &Value| message["ev"] == "tally.counts";
+    assert!(!page.tab.waiting.iter().any(is_old));
+
+    page.files = all;
+    // In the middle of its events, too.
+    for round in 0..40 {
+        let old = page.open(&format!("n > {round}"));
+        if round % 2 == 0 {
+            page.counts(old);
+        }
+        let new = page.open("n == 1");
+        page.tab.waiting.clear();
+        loop {
+            let event = page.tab.event("tally.counts");
+            assert_eq!(event["tally"], new);
+            if event["done"] == true {
+                break;
+            }
+        }
+        page.tab.settle();
+        assert!(page.tab.waiting.iter().all(|event| event["tally"] != old));
+    }
+
+    // One that is closed says nothing more, and an old number closes nothing.
+    gate.close();
+    let last = page.open("n > 0");
+    page.tab.ask("tally.close", json!({ "tally": second }));
+    wait_until("the files", || page.passes() == TALLY_FILES_AT_ONCE);
+    page.tab.ask("tally.close", json!({ "tally": last }));
+    page.tab.waiting.clear();
+    assert_eq!(page.passes(), 0);
+    gate.open();
+    page.hears_nothing();
+}
+
+#[test]
+fn a_tally_follows_its_files() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes(); 3]);
+    let one = page.open("n > 1");
+    let told = page.told(one);
+    assert!(told.counts.values().all(|count| count["matched"] == 2));
+    assert!(told.counts.values().all(|count| count["bytes"] == 15));
+
+    page.change(1, "{\"n\":9}");
+    let count = page.only(one, 1);
+    assert_eq!((&count["matched"], &count["rev"]), (&json!(3), &json!(1)));
+    // As large as it is in the file.
+    assert_eq!(count["bytes"], 23);
+    page.of_file("change.undo", 1);
+    let count = page.only(one, 1);
+    assert_eq!((&count["matched"], &count["rev"]), (&json!(2), &json!(2)));
+
+    page.change(1, "{\"n\":10}");
+    assert_eq!(page.only(one, 1)["matched"], 3);
+    page.of_file("save", 1);
+    let count = page.only(one, 1);
+    assert_eq!(
+        (&count["matched"], &count["bytes"]),
+        (&json!(3), &json!(24))
+    );
+
+    let mut file = OpenOptions::new()
+        .append(true)
+        .open(page.server.path("002.jsonl"))
+        .expect("the file is there");
+    file.write_all(b"{\"n\":4}\n{\"n\":0}\n")
+        .expect("it is written");
+    drop(file);
+    let mut count = page.only(one, 2);
+    if count["checked"] == 4 {
+        // It was looked at between the two lines.
+        count = page.only(one, 2);
+    }
+    assert_eq!(
+        (&count["matched"], &count["checked"]),
+        (&json!(3), &json!(5))
+    );
+    assert_eq!(count["bytes"], 24);
+
+    page.server.write("000.jsonl", "{\"n\":7}\n");
+    page.of_file("file.reload", 0);
+    let count = page.only(one, 0);
+    assert_eq!(
+        (&count["matched"], &count["checked"]),
+        (&json!(1), &json!(1))
+    );
+
+    page.of_file("file.close", 0);
+    page.hears_nothing();
+    // The others go on.
+    page.change(1, "{\"n\":1}");
+    assert_eq!(page.only(one, 1)["matched"], 2);
+    assert_eq!(page.passes(), 0);
+}
+
+/// A step tests what differs, whether or not a view has gone on before.
+#[test]
+fn a_step_reads_no_chunk_again() {
+    const CHUNKS: usize = 6;
+    let lines = chunks_of_lines(CHUNKS);
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[&lines], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    gate.open();
+    let one = page.open("n > 1");
+    page.told(one);
+    assert_eq!(gate.read(), CHUNKS);
+    let all = (CHUNKS * LINES_PER_CHUNK) as u64;
+    for round in 1..4 {
+        page.change(0, &format!("{{\"n\":{}}}", round * 5));
+        assert_eq!(page.only(one, 0)["matched"], all);
+        page.of_file("change.undo", 0);
+        assert_eq!(page.only(one, 0)["matched"], all - 1);
+        assert_eq!(gate.read(), CHUNKS, "round {round}");
+    }
+    let file = page.files[0].clone();
+    let view = page.tab.filter(&file, "n > 1");
+    page.tab.counted(&view);
+    for round in 1..4 {
+        page.change(0, &format!("{{\"n\":{}}}", round * 5));
+        assert_eq!(page.only(one, 0)["matched"], all);
+        page.tab
+            .count_that(&view, "the count of the step", |count| {
+                count["matched"] == all && count["done"] == true
+            });
+        page.of_file("change.undo", 0);
+        assert_eq!(page.only(one, 0)["matched"], all - 1);
+        page.tab.count_that(&view, "the count without it", |count| {
+            count["matched"] == all - 1 && count["done"] == true
+        });
+    }
+    // One of the two can find that the other has left its state, and then counts once more.
+    assert!(gate.read() <= 2 * CHUNKS, "{}", gate.read());
+}
+
+/// Steps come while a file is counted.
+#[test]
+fn a_step_in_the_middle_of_a_count() {
+    let lines = chunks_of_lines(12);
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[&lines], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    let one = page.open("n > 5");
+    gate.let_through(3);
+    page.tab.next_that("a part of the count", |message| {
+        message["ev"] == "tally.counts" && message["counts"][0]["checked"] != 0
+    });
+    page.change(0, "{\"n\":6}");
+    gate.open();
+    let told = page.told(one);
+    let count = &told.counts[&id(&page.files[0])];
+    let all = 12 * LINES_PER_CHUNK as u64;
+    assert_eq!(
+        (&count["matched"], &count["rev"]),
+        (&json!(all - 4), &json!(1))
+    );
+    assert_eq!(told.ended.len(), 1);
+}
+
+/// Whatever moment a step meets, the last count is that of the newest state.
+#[test]
+fn no_step_is_missed() {
+    let lines = chunks_of_lines(3);
+    let mut page = Page::new(&[&lines]);
+    let shown = page.files[0].clone();
+    page.tab.view(&shown);
+    let all = 3 * LINES_PER_CHUNK as u64;
+    let mut rev = 0;
+    for round in 0..20 {
+        let one = page.open(&format!("n > 1 and n != {}", 1_000 + round));
+        for step in 0..=round % 4 {
+            if step == 2 {
+                page.counts(one);
+            }
+            let change = json!({
+                "kind": "set", "container": [], "id": "0", "path": [],
+                "text": format!("{{\"n\":{}}}", rev % 2 * 5),
+            });
+            page.tab.ask(
+                "change.add",
+                json!({ "file": shown["id"], "change": change }),
+            );
+            rev += 1;
+        }
+        loop {
+            let event = page.counts(one);
+            let Some(count) = event["counts"].get(0) else {
+                continue;
+            };
+            if event["done"] == true && count["rev"] == rev {
+                // The first of the steps has set 0.
+                assert_eq!(count["matched"], all - rev % 2, "round {round}");
+                break;
+            }
+        }
+    }
+}
+
+/// Nothing is wrong with a file that is read again or closed while it is counted.
+#[test]
+fn a_file_goes_in_the_middle_of_a_count() {
+    let (large, small) = (chunks_of_lines(12), numbered_lines(3));
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[&large, &large, small.as_bytes()], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    let one = page.open("n > 1");
+    wait_until("the threads", || gate.waiting() == pass_threads());
+    page.of_file("file.reload", 0);
+    page.of_file("file.close", 1);
+    gate.open();
+    let told = page.told(one);
+    let all = 12 * LINES_PER_CHUNK as u64;
+    let count = &told.counts[&id(&page.files[0])];
+    assert_eq!(
+        (&count["matched"], count.get("failed")),
+        (&json!(all - 1), None)
+    );
+    // Nobody could count it, or a part of it was told before.
+    let closed = told.counts.get(&id(&page.files[1]));
+    assert!(closed.is_none_or(|count| count["failed"] == true || count["done"] == false));
+    assert_eq!(told.counts[&id(&page.files[2])]["matched"], 2);
+}
+
+#[test]
+fn a_file_that_cannot_be_counted() {
+    let hooks = Hooks {
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    let lines = numbered_lines(3);
+    let large = numbered_lines(1_000);
+    let mut page = Page::with(
+        &[lines.as_bytes(), large.as_bytes(), lines.as_bytes()],
+        hooks,
+    );
+    let path = page.server.write("one.json", "{\"n\":2,\"m\":3}");
+    let object = page.tab.open(&path);
+    let path = page.server.write("list.json", "[{\"n\":2},{\"n\":1}]");
+    let list = page.tab.open(&path);
+    page.files.extend([object.clone(), list.clone()]);
+    let cut = OpenOptions::new()
+        .write(true)
+        .open(page.server.path("001.jsonl"))
+        .expect("the file is there");
+    cut.set_len(10).expect("it is cut");
+    page.of_file("file.close", 2);
+    let one = page.open("n > 1");
+    let told = page.told(one);
+    let failed = |at: usize| told.counts[&id(&page.files[at])]["failed"] == true;
+    assert_eq!(
+        [0, 1, 2, 3, 4].map(failed),
+        [false, true, true, true, false]
+    );
+    assert_eq!(told.counts[&id(&page.files[0])]["matched"], 2);
+    assert_eq!(told.counts[&id(&list)]["matched"], 1);
+    // The page hears what is wrong with the one that was cut, and it can be read again.
+    assert_eq!(page.tab.event("file.changed")["what"], "changed");
+    page.of_file("file.reload", 1);
+    let count = page.only(one, 1);
+    assert_eq!(count.get("failed"), None);
+    assert_eq!(count["checked"], 2);
+}
+
+#[test]
+fn a_tally_of_nothing() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes()]);
+    for blank in [" \t ", "? \t? "] {
+        let blank = tally(&page.files, blank);
+        assert_eq!(page.tab.refused("tally.open", blank), "bad_request");
+    }
+    let too_many = vec![page.files[0].clone(); TALLY_FILES_MAX + 1];
+    let too_many = tally(&too_many, "n > 1");
+    assert_eq!(page.tab.refused("tally.open", too_many), "bad_request");
+    page.hears_nothing();
+    // Without a file there is nothing to wait for, and one that is named twice is counted once.
+    let none = page.tab.ask("tally.open", tally(&[], "n > 1"));
+    let told = page.told(none["tally"].as_u64().expect("a number"));
+    assert_eq!((told.counts.len(), told.events), (0, 1));
+    let twice = vec![page.files[0].clone(); 2];
+    let twice = page.tab.ask("tally.open", tally(&twice, "n > 1"));
+    let told = page.told(twice["tally"].as_u64().expect("a number"));
+    assert_eq!((told.counts.len(), told.ended.len()), (1, 1));
+}
+
+#[test]
+fn a_refused_filter_is_said_once() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes(); 3]);
+    let request = page.tab.send("tally.open", tally(&page.files, "level =="));
+    let error = page.tab.answer(request);
+    assert_eq!(
+        (&error["ev"], &error["code"]),
+        (&json!("error"), &json!("filter"))
+    );
+    let fields = with_filter(&page.files[0], json!([]), "level ==");
+    let of_view = page.tab.send("view.open", fields);
+    let of_view = page.tab.answer(of_view);
+    assert!(error["span"].is_object(), "{error}");
+    assert_eq!(
+        (&error["span"], &error["message"]),
+        (&of_view["span"], &of_view["message"])
+    );
+    page.hears_nothing();
+}
+
+/// The search of a window goes before the count of a tally.
+#[test]
+fn the_user_goes_first() {
+    let (large, small) = (chunks_of_lines(60), numbered_lines(3));
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[&large, small.as_bytes()], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    let shown = page.files.remove(1);
+    let one = page.open("n > 1");
+    wait_until("the threads", || gate.waiting() == pass_threads());
+    let view = page.tab.filter(&shown, "n > 2");
+    let from = json!({ "fraction": 0 });
+    let id = page.tab.send("view.window", window(&view, from, 1, 10));
+    page.tab.settle();
+    // Those at the gate have their chunks already. The next one is that of the window.
+    gate.let_through(pass_threads() + 1);
+    let (records, _) = page.tab.whole_window(id);
+    assert_eq!(records.len(), 1);
+    gate.open();
+    assert_eq!(page.told(one).counts.len(), 1);
+}
+
+#[test]
+fn it_leaves_with_its_tab() {
+    let lines = numbered_lines(3);
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[lines.as_bytes(); 20], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    let mut other = page.server.tab();
+    let file = page.files[0].clone();
+    page.open(&heavy("a"));
+    wait_until("the first files", || page.passes() == TALLY_FILES_AT_ONCE);
+    let refused = |tab: &mut Tab| {
+        let id = tab.send("view.open", with_filter(&file, json!([]), &heavy("b")));
+        tab.answer(id)["message"] == filters::NO_ROOM.as_str()
+    };
+    assert!(refused(&mut other), "the condition takes its room");
+    let Page { server, tab, .. } = page;
+    drop(tab);
+    wait_until("the end of the passes", || {
+        load(server.running()).passes == 0
+    });
+    wait_until("the end of the condition", || {
+        let mut tab = server.tab();
+        !refused(&mut tab)
+    });
+}
+
+/// A view and the tally of its tab get the next heavy filter one after the other. The tally of
+/// another tab still needs its own.
+#[test]
+fn a_view_and_its_tally_change_together() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes(); 2]);
+    let file = page.files[0].clone();
+    let mut old = page.tab.filter(&file, &heavy("a"));
+    page.open(&heavy("a"));
+    for name in ["b", "c"] {
+        let new = page.tab.filter(&file, &heavy(name));
+        page.tab.ask("view.close", json!({ "view": old["id"] }));
+        page.open(&heavy(name));
+        old = new;
+    }
+    // Also when the tally comes first.
+    page.open(&heavy("d"));
+    let new = page.tab.filter(&file, &heavy("d"));
+    page.tab.ask("view.close", json!({ "view": old["id"] }));
+
+    let mut other = page.server.tab();
+    other.ask("tally.open", tally(&page.files, &heavy("d")));
+    let fields = with_filter(&file, json!([]), &heavy("e"));
+    let request = page.tab.send("view.open", fields);
+    assert_eq!(
+        page.tab.answer(request)["message"],
+        filters::NO_ROOM.as_str()
+    );
+    page.tab.ask("view.close", json!({ "view": new["id"] }));
+}
+
+/// The user types another heavy filter: the tally of the one before makes room for the next.
+#[test]
+fn a_tally_takes_the_room_of_the_one_before() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes(); 3]);
+    for name in ["a", "b", "c"] {
+        let one = page.open(&heavy(name));
+        assert_eq!(page.told(one).counts.len(), 3);
+    }
+}
+
+/// A filter that takes more than half of the memory that all together may take.
+fn heavy(name: &str) -> String {
+    let one = |n: usize| format!("n matches /{name}{n}[a-c].{{1400}}x/");
+    let mut text = one(0);
+    for n in 1..300 {
+        let longer = format!("{text} or {}", one(n));
+        if guessed_filter_bytes(&longer, pass_threads()) > 9 * GIB / 10 {
+            break;
+        }
+        text = longer;
+    }
+    assert!(guessed_filter_bytes(&text, pass_threads()) > GIB / 2);
+    text
+}

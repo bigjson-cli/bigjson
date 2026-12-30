@@ -61,13 +61,13 @@
   padding-inline: 12px;
   color: var(--danger);
 }
-.lists .list h3,
-.lists .items h3 {
+.lists .list h2,
+.lists .items h2 {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
 }
-.lists .list h3 {
+.lists .list h2 {
   margin: 8px 6px 2px;
 }
 .lists button.use,
@@ -83,11 +83,11 @@
   border-radius: 5px;
   text-align: left;
 }
-.lists button.use:hover:not(:disabled),
+.lists button.use:hover:not([aria-disabled="true"]),
 .lists button.clear:hover {
   background: var(--bg-active);
 }
-.lists button.use:disabled {
+.lists button.use[aria-disabled="true"] {
   color: var(--text-muted);
 }
 .lists button.use code {
@@ -179,7 +179,7 @@
   overscroll-behavior: contain;
 }
 /* The name of a group stays at the top of the list. */
-.lists .items h3 {
+.lists .items h2 {
   position: sticky;
   top: 0;
   z-index: 1;
