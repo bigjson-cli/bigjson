@@ -134,7 +134,9 @@ test('stops a waiting export', async ({ page, run, context }, testInfo) => {
     await openPage(on, program);
     // A filter of its own, and a slow one: its export waits for its pass, so the two
     // that run take long. The first record matches at once, so that one can click.
-    await applyFilter(on, `$line == 1 or $raw matches /(\\w+\\W+){${words}}\\d{9}/`);
+    // Three patterns: the pass has to go on until all pages are there, also on a busy computer.
+    const slow = [9, 10, 11].map((digits) => `$raw matches /(\\w+\\W+){${words}}\\d{${digits}}/`);
+    await applyFilter(on, `$line == 1 or ${slow.join(' or ')}`);
     await expect(on.locator('.filter-popup')).toHaveCount(0);
     await expect(on.locator('#search-count')).toContainText('so far');
     await openExport(on);
@@ -145,6 +147,8 @@ test('stops a waiting export', async ({ page, run, context }, testInfo) => {
   for (const [at, other] of others.entries()) await open(other, `running-${at}.jsonl`, 40 + at);
   await open(page, 'waiting.jsonl', 42);
   dropFromMemory(path);
+  // An export whose pass is ready waits for nobody.
+  for (const one of [...others, page]) await expect(one.locator('#search-count')).toContainText('so far');
   for (const other of others) await exportButton(other).click();
   await exportButton(page).click();
   await expect(dialog(page)).toContainText('Exporting…');

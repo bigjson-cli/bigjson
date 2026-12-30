@@ -1493,6 +1493,11 @@ export class Session {
     const place = this.#place;
     if (!place) return;
     this.#recent = [...this.#recent.filter((other) => other !== place), place];
+    // What a stage of another file adds to the filter is not for this one. It is asked for again
+    // when that file is shown.
+    for (const other of this.#roots) {
+      if (other.joins !== null && other.file !== place.file) other.opening = null;
+    }
     // A place that waits for a view stays: the filter of the user may be on its way there. So
     // does one with an editor: only a view is told where its record is after a save.
     const idle = this.#recent.filter(
@@ -1555,7 +1560,10 @@ export class Session {
     const old = keyOfWanted({ ...NOTHING, search: before?.search ?? '', filter: before?.text ?? '' });
     for (const place of this.#roots) {
       const { windows, opening, editor } = place;
-      if (place === by || (!windows && !opening)) continue;
+      if (place === by) continue;
+      // Its stage was about the filter of before.
+      if ((before?.text ?? '') !== (this.#scope.filter?.text ?? '')) place.joins = null;
+      if (!windows && !opening) continue;
       // Only a view is told where the record of the editor is after a save.
       if (place !== this.#place && !(editor && windows)) this.#drop(place);
       // A newer filter can be on its way here.
@@ -1577,10 +1585,8 @@ export class Session {
 
   /** The view that is on its way, when it has another search or filter than is applied. */
   #newsOf(place: TabPlace): Opening | null {
-    const { opening, joins } = place;
-    // The first view after a session joins its stage with the filter.
-    const isNews =
-      opening !== null && joins === null && keyOfWanted(opening.wanted) !== keyOfWanted(place.applied);
+    const { opening } = place;
+    const isNews = opening !== null && keyOfWanted(opening.wanted) !== keyOfWanted(place.applied);
     return isNews ? opening : null;
   }
 
@@ -1788,7 +1794,11 @@ export class Session {
       this.#tellGone();
     });
     // Nobody has to be told that the filter was not applied: the note says why.
-    if (isLeft) this.#wishes.delete(place.scope);
+    if (isLeft) {
+      this.#wishes.delete(place.scope);
+      // That of the session has no other place any more.
+      if (below === before) void this.#keepFilters([below]);
+    }
     return !isLeft;
   }
 
@@ -1803,24 +1813,38 @@ export class Session {
     wanted: Wanted,
     isWanted: () => boolean,
   ): Promise<{ filter: string; note: string } | null> {
-    let way: ReturnType<typeof chainOf> = [];
+    const own = wanted.filter ? [{ text: wanted.filter }] : [];
+    const join = async (within: ReturnType<typeof chainOf>) =>
+      (await this.client.request('stages.text', { within })).text;
+    /** What stands before the filter of the bar in the last question. */
+    let before = 0;
     try {
       // The place has only its name: a message has not always room for the filters.
       const list = { file: place.file.info.id, container: place.path };
       const { stages } = await this.client.request('stages.get', list);
       if (!isWanted()) return null;
-      way = chainOf(stages, stage);
+      const way = chainOf(stages, stage);
       // The filter was one in the stage, and alone has other records.
       if (way.length === 0) return { filter: '', note: stageTexts.fileChanged };
-      const within = [...way, ...(wanted.filter ? [{ text: wanted.filter }] : [])];
-      const { text } = await this.client.request('stages.text', { within });
+      before = way.length;
+      let text: string | null = await join([...way, ...own]).catch((error) => {
+        // With the filter of the bar it can be one deeper than a chain may be.
+        if (asError(error).code !== 'stage_refused' || own.length === 0) throw error;
+        return null;
+      });
+      if (text === null) {
+        const whole = await join(way);
+        if (!isWanted()) return null;
+        before = 1;
+        text = await join([{ text: whole }, ...own]);
+      }
       if (!isWanted()) return null;
       return { filter: text, note: viewBar.stagesJoined };
     } catch (error) {
       if (!isWanted()) return null;
       const { code, message, span, link } = asError(error);
       const isRefused = code === 'filter' || code === 'regex' || code === 'stage_refused';
-      if (isRefused && link !== way.length) return { filter: '', note: viewBar.stagesNotJoined };
+      if (isRefused && link !== before) return { filter: '', note: viewBar.stagesNotJoined };
       // Behind the way stands the filter of the bar. When that is wrong, it is refused like every other.
       this.#openFailed(place, wanted, new RequestError(code, message, span));
       return null;

@@ -71,7 +71,7 @@ export function stagesBefore(popup: Host, changed: () => void, refused: () => vo
         );
         // not a text: by this the list finds the button again that had the focus. It is no filter.
         button.dataset.text = `stage ${stage.id}`;
-        return h('div.row', {}, button);
+        return h('div.entry', {}, button);
       });
       return h('section', {}, h('h2', {}, viewBar.recentStages), ...rows);
     },

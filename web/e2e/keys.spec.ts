@@ -736,7 +736,7 @@ test('a star keeps the focus', async ({ page, run }) => {
   const history = page.locator('.filter-popup .lists .list');
   // With a star it goes to the top.
   const texts = history.locator('code');
-  const star = history.locator('.row').filter({ hasText: oldest }).locator('.star');
+  const star = history.locator('.entry').filter({ hasText: oldest }).locator('.star');
   await expect(texts.last()).toHaveText(oldest);
   await star.focus();
   for (const [isOn, place] of [

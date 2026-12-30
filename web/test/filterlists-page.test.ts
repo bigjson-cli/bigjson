@@ -88,7 +88,7 @@ describe('recent replaces', () => {
     for (const text of ['n == 1', 'n == 2', 'n == 3']) await page.session.setFilter(text);
     await page.session.star('n == 1', true);
     click(page.tab(popupTexts.recent));
-    await until(() => page.all('.list .row').length === 3, 'the history');
+    await until(() => page.all('.list .entry').length === 3, 'the history');
     const texts = () => page.all('.list button.use').map((b) => b.textContent);
     return { ...page, texts };
   }
@@ -110,7 +110,7 @@ describe('recent replaces', () => {
 
   it('a star is set and taken away', async () => {
     const { all, session } = await recent();
-    const star = () => all<HTMLButtonElement>('.list .row .star')[2];
+    const star = () => all<HTMLButtonElement>('.list .entry .star')[2];
     expect(star()?.getAttribute('aria-pressed')).toBe('false');
     expect(star()?.getAttribute('aria-label')).toBe(filterBar.star);
     click(star());
@@ -120,7 +120,7 @@ describe('recent replaces', () => {
 
   it('the focus stays on a star that was pressed', async () => {
     const { all } = await recent();
-    const star = () => all<HTMLButtonElement>('.list .row .star')[2];
+    const star = () => all<HTMLButtonElement>('.list .entry .star')[2];
     star()?.focus();
     click(star());
     await until(() => all('.list .star[aria-pressed="true"]').length === 2, 'the star');
@@ -146,7 +146,7 @@ describe('recent replaces', () => {
     click(tab(popupTexts.recent));
     await until(() => isKept, 'the first answer');
     await session.setFilter('n == 1');
-    await until(() => all('.list .row').length === 1, 'the newer answer');
+    await until(() => all('.list .entry').length === 1, 'the newer answer');
     await until(() => all('.list .star').length === 1, 'the star');
     backend.letIn();
     await settle();
@@ -170,7 +170,7 @@ describe('an error stops adding', () => {
     expect(q('.lists-note')?.textContent).toBe(popupTexts.mendFirst);
     await session.setFilter('n == 1');
     click(tab(popupTexts.recent));
-    await until(() => all('.list .row').length === 1, 'the history');
+    await until(() => all('.list .entry').length === 1, 'the history');
     expect(q('.lists-note')?.hidden).toBe(true);
     click(items()[0]);
     expect(draft.replace).toHaveBeenCalledWith('n == 1');
