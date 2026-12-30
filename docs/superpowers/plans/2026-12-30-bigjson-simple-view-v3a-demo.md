@@ -7,7 +7,7 @@
 - [x] 3. `the demo searches as the program`: `demo/stages.ts`, the table of v1
 - [x] 4. `analyze` with `tree`, the lane of it in `demo/server.ts`, `holds`, `filterView`
 - [x] 5. `one change is taken back`: `change.undo` with `seq`
-- [ ] 6. `web/contract/filters.test.ts`: 10,000 random filters and 200 random searches on both servers
+- [x] 6. `web/contract/filters.test.ts`: 10,000 random filters and 200 random searches on both servers
 - [x] 7. The fields of a session, as v2b keeps them: `demo/sessions.ts`
 - [ ] 8. `claude/simple` and what the part takes from merged, all checks
 
