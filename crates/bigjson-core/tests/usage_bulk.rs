@@ -1582,6 +1582,31 @@ fn an_edit_stays_in_an_item_whose_object_is_a_new_member() {
     assert_eq!(saved, "{\"b\":1,\"a\":{\"l\":[{\"n\":5}]}}");
 }
 
+/// The same when the text of the neighbour has a member that a bulk change sets, too.
+#[test]
+fn an_edit_stays_with_an_item_beside_one_with_a_set_member() {
+    for (earlier, is_set) in (0..40).flat_map(|n| [(n, false), (n, true)]) {
+        let mut open = lines("[8,9]\n");
+        let root = open.root();
+        let list = open.inside(0, &[]);
+        let last = RecordId::File(records(&list)[1].start);
+        open.new_record(&list, Some(last), insert("7"));
+        let inserted = open.changes.list().last().expect("it is there").seq;
+        if is_set {
+            open.bulk(&root, &[0], set_all("[1]", "5"));
+        }
+        for text in 0..earlier {
+            open.bulk(&root, &[0], set_all("[-2]", &(100 + text).to_string()));
+        }
+        open.bulk(&root, &[0], set_all("[-2]", "{\"n\":1}"));
+        open.bulk(&root, &[0], set_all("[].n", "2"));
+        open.change(&root, 0, set(&[item(1)], "9999"));
+        open.revert(inserted);
+        assert_eq!(open.saved(), "[{\"n\":2},9999]\n", "{earlier}");
+        assert_eq!(resting(&open), [], "{earlier}");
+    }
+}
+
 /// At the limit of the names, and beyond it, an edit is written, or it rests and says so. Each of
 /// these has once gone wrong.
 #[test]
