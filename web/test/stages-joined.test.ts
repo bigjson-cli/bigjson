@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // A list whose place names a stage: the way to it becomes one filter. The page runs on the demo
 // server, with the real data view.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { joinedText } from '../src/demo/stages.ts';
@@ -371,4 +371,70 @@ it('a refusal that nobody waits for any more changes nothing', async () => {
   const text = joinedText([...WAY, { text: 'n < 10' }]);
   expect(specs()).toEqual([{ mode: 'filter', text }]);
   expect(tab).toMatchObject({ filter: { text }, draft: text, refused: null });
+});
+
+describe('as many stages as a list can have below each other', () => {
+  /** `n > 0`, `n > 1`, and so on, each one in the one before. */
+  const deep = (depth: number): SessionStage[] =>
+    Array.from({ length: depth }, (_, at) => ({
+      ...{ id: at + 1, text: `n > ${at}`, fraction: 0 },
+      ...(at > 0 && { parent: at }),
+    }));
+  const wayOf = (depth: number) => deep(depth).map(({ text }) => ({ text }));
+
+  for (const depth of [19, 20]) {
+    for (const filter of ['', 'n < 100']) {
+      it(`${depth} stages, ${filter ? 'with' : 'without'} a filter in the bar`, async () => {
+        const place = placeOf({ stages: deep(depth), stage: depth, ...(filter && { filter }) });
+        const { session, tab, counted } = await show(place);
+        await counted();
+        // Those from `depth` on: the record itself counts too.
+        const matched = (filter ? 100 : 1_000) - depth;
+        expect(session.place?.count).toMatchObject({ matched, checked: 1_000 });
+        expect(tab).toMatchObject({ joins: null, isDraft: false, refused: null });
+        expect(session.notice).toBe(viewBar.stagesJoined);
+      });
+    }
+
+    it(`${depth} stages, with a wrong filter in the bar`, async () => {
+      const { session, tab, counted } = await show(
+        placeOf({ stages: deep(depth), stage: depth, filter: 'n <' }),
+      );
+      await counted();
+      expect(session.place?.count).toMatchObject({ matched: 1_000 - depth });
+      expect(tab).toMatchObject({ filter: { text: joinedText(wayOf(depth)) }, draft: 'n <', isDraft: true });
+      expect(tab.refused?.start).toBe(3);
+      expect(session.notice).toBe(viewBar.stagesJoined);
+    });
+  }
+
+  it('20 stages that are too long for one filter', async () => {
+    const stages = deep(20).with(19, { id: 20, parent: 19, text: DEEP, rest: true, fraction: 0 });
+    const { session, tab, specs } = await show(placeOf({ stages, stage: 20, filter: 'n < 100' }));
+    expect(specs()).toEqual([null]);
+    expect(tab).toMatchObject({ filter: null, joins: null, draft: 'n < 100', refused: null });
+    expect(session.notice).toBe(viewBar.stagesNotJoined);
+  });
+
+  it('a filter that is entered between the two questions is the one that counts', async () => {
+    let asked = 0;
+    const { session, backend, tab, specs, ways } = await show(
+      placeOf({ stages: deep(20), stage: 20, filter: 'n < 100' }),
+      {
+        prepare: (backend) => {
+          // The first is refused, the second one waits.
+          backend.reply = ({ op }) => (op === 'stages.text' && ++asked === 2 ? 'hold' : undefined);
+        },
+      },
+    );
+    expect(ways()).toHaveLength(2);
+    const entered = session.setFilter('n < 50');
+    await settle();
+    backend.release();
+    expect(await entered).toBe(true);
+    await settle();
+    expect(specs()).toHaveLength(1);
+    expect(tab.filter?.text).toContain('n < 50');
+    expect(ways().filter((way) => way.some(({ text }) => text === 'n < 100'))).toHaveLength(1);
+  });
 });

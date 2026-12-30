@@ -1682,24 +1682,38 @@ export class Session {
     wanted: Wanted,
     isWanted: () => boolean,
   ): Promise<{ filter: string; note: string } | null> {
-    let way: ReturnType<typeof chainOf> = [];
+    const own = wanted.filter ? [{ text: wanted.filter }] : [];
+    const join = async (within: ReturnType<typeof chainOf>) =>
+      (await this.client.request('stages.text', { within })).text;
+    /** What stands before the filter of the bar in the last question. */
+    let before = 0;
     try {
       // The place has only its name: a message has not always room for the filters.
       const list = { file: place.file.info.id, container: place.path };
       const { stages } = await this.client.request('stages.get', list);
       if (!isWanted()) return null;
-      way = chainOf(stages, stage);
+      const way = chainOf(stages, stage);
       // The filter was one in the stage, and alone has other records.
       if (way.length === 0) return { filter: '', note: stageTexts.fileChanged };
-      const within = [...way, ...(wanted.filter ? [{ text: wanted.filter }] : [])];
-      const { text } = await this.client.request('stages.text', { within });
+      before = way.length;
+      let text: string | null = await join([...way, ...own]).catch((error) => {
+        // With the filter of the bar it can be one deeper than a chain may be.
+        if (asError(error).code !== 'stage_refused' || own.length === 0) throw error;
+        return null;
+      });
+      if (text === null) {
+        const whole = await join(way);
+        if (!isWanted()) return null;
+        before = 1;
+        text = await join([{ text: whole }, ...own]);
+      }
       if (!isWanted()) return null;
       return { filter: text, note: viewBar.stagesJoined };
     } catch (error) {
       if (!isWanted()) return null;
       const { code, message, span, link } = asError(error);
       const isRefused = code === 'filter' || code === 'regex' || code === 'stage_refused';
-      if (isRefused && link !== way.length) return { filter: '', note: viewBar.stagesNotJoined };
+      if (isRefused && link !== before) return { filter: '', note: viewBar.stagesNotJoined };
       // Behind the way stands the filter of the bar. When that is wrong, it is refused like every other.
       this.#openFailed(place, wanted, new RequestError(code, message, span));
       return null;
