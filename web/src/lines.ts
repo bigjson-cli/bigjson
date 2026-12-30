@@ -95,6 +95,8 @@ export interface LinesOf {
   record: ViewRecord | null;
   /** Only needed without a record. */
   id?: RecordId;
+  /** The id of its lines, when it is not that of the record: see `rowkey.ts`. */
+  name?: string;
   folds: FoldState;
   /** `Windows.opened` for this record. Only called for what must be unfolded. */
   opened(path: ValuePath): Opened;
@@ -107,8 +109,8 @@ export interface LinesOf {
 }
 
 export function buildLines(source: LinesOf): Line[] {
-  const { record, folds, id = '' } = source;
-  if (!record) return [new Line(id, ROOT, 'gone')];
+  const { record, folds, id = '', name = id } = source;
+  if (!record) return [new Line(name, ROOT, 'gone')];
   const builder = new Builder(source, record);
   if (record.valid === false) builder.addBroken();
   else if (/^\s*[[{]/.test(record.text)) builder.addContainer(folds.isOpen(record.id, []));
@@ -273,7 +275,7 @@ class Builder {
   }
 
   #add(at: At, kind: LineKind, suffix?: string, depth?: number): Line {
-    const line = new Line(this.#record.id, at, kind, suffix, depth);
+    const line = new Line(this.#source.name ?? this.#record.id, at, kind, suffix, depth);
     this.#lines.push(line);
     return line;
   }
