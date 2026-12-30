@@ -16,9 +16,9 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::STACK_BYTES;
 use bigjson_core::limits::{
     KINDS_PER_RECORD_MAX, SCHEMA_CHECK_MAX_DEPTH, SCHEMA_MAX_BYTES, SCHEMA_MAX_STEPS,
-    SCHEMA_REGEX_FORMAT_STEPS, SCHEMA_STEPS_PER_VALUE, SCHEMA_VALUES_MAX, TESTED_RECORD_MAX_BYTES,
-    VIOLATION_KIND_MAX_BYTES, VIOLATION_KINDS_MAX, VIOLATION_MESSAGE_MAX_CHARS,
-    VIOLATION_PATH_MAX_BYTES,
+    SCHEMA_REGEX_FORMAT_STEPS, SCHEMA_SEARCH_MAX_UNITS, SCHEMA_STEPS_PER_VALUE, SCHEMA_VALUES_MAX,
+    TESTED_RECORD_MAX_BYTES, VIOLATION_KIND_MAX_BYTES, VIOLATION_KINDS_MAX,
+    VIOLATION_MESSAGE_MAX_CHARS, VIOLATION_PATH_MAX_BYTES,
 };
 use bigjson_core::path::PathStep;
 use bigjson_core::schema::{Checked, KindTable, OTHER_KINDS, Schema, Violations};
@@ -439,6 +439,40 @@ fn a_record_takes_the_same_work_each_time() {
         });
         assert_eq!(work(&read(&schema), record), first, "{schema}");
     }
+}
+
+/// A search that runs out of its units has no answer, and "it finds nothing" is one: here it
+/// would make the record fit.
+#[test]
+fn searches_that_are_given_up_say_nothing() {
+    let pattern = |number: usize| {
+        let number = 100 + number;
+        json!({ "pattern": format!("(?s)a.*b[a-z]{{30}}q|[\\pL--a-z]{{110}}{number}") })
+    };
+    let text = json!(letters(20_000, "ab", 88_172_645_463_325_252)).to_string();
+    let run = |is_not: bool| {
+        let one = |number| {
+            let pattern = pattern(number);
+            if is_not {
+                json!({ "not": pattern })
+            } else {
+                pattern
+            }
+        };
+        let all: Vec<Value> = (0..95).map(one).collect();
+        let (schema, record) = (read(json!({ "allOf": all })), text.clone());
+        let (said, steps) = on_a_thread(move || counted(&schema, &record));
+        assert_eq!(said, Checked::Untested, "under not: {is_not}");
+        // Not the steps were used up, but the units of the searches: ten for one of these.
+        assert!(
+            (SCHEMA_SEARCH_MAX_UNITS / 10..allowed(1) + 10_000).contains(&steps),
+            "{steps}"
+        );
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| run(true));
+        scope.spawn(|| run(false));
+    });
 }
 
 /// Expressions as people write them, on as many texts as a long record has.
