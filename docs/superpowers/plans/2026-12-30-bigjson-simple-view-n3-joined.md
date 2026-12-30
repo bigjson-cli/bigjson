@@ -32,6 +32,9 @@
 - **A gap is a row.** `Source` has `failure(dir)`, why the records beyond could not be read, and `retry()`. The scroller does not ask for them, so one file alone is as before. `Joined` shows the rows that are there, then one row with the reason, then the next file, in both directions. Its words are those of the server, as for a value that cannot be opened.
 - The row stays while it is asked again, once for each move. When the rest was read, it goes, but not while it is the first one on the screen: then the rest follows it.
 - **A file whose first window fails has one row too**, `unread`, from whichever side one comes, and a jump into it ends there. Each way is tried once for each move. Its records take the place of the row when it can be read, and a file with nothing in it takes the row away. Only when the view has gone (`not_open`, a lost connection) there is no row: another view will come.
+- **The row stands for the side from which one has met it**, until it leaves the screen. From above the first records take its place, from below the last ones, and then what stands below keeps its place: `JoinedHost.changed(hold)` names that row, and `Scroller.changed(hold)` holds it. So the end stays the end.
+- **Beyond the row nobody goes before the answer** of the try that a move has begun, or a whole file goes by unseen after one passing failure. On a disk that fails for good the rows behind it wait for that answer with each move.
+- **A move asks again for all that has failed**, also where the rows are here: they can be old, when what was to renew them has failed.
 - Whoever comes from below to a file whose end cannot be read sees that row, and from above the records that can be read. Once these are there, they are seen from below too.
 
 ## For the second half

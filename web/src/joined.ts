@@ -34,8 +34,11 @@ export interface Part {
 }
 
 export interface JoinedHost {
-  /** Something can be drawn that was not there before, or a search has ended. */
-  changed(): void;
+  /**
+   * Something can be drawn that was not there before, or a search has ended. `hold`: a row that keeps
+   * its place on the screen, when it is there. Without one it is the first row that does.
+   */
+  changed(hold?: RowKey): void;
   /** Draws the row of a file that has failed: a line without a record, with a reason. */
   draw(line: Line): HTMLElement;
 }
@@ -69,8 +72,6 @@ interface Gap {
   readonly id: RecordId;
   readonly why: Text;
   readonly lines: readonly Line[];
-  /** The user has moved since. */
-  isOld: boolean;
 }
 
 /** The ids of the rows of gaps, by the way one goes when one meets them. No record has such a one. */
@@ -90,6 +91,11 @@ interface Unread {
   readonly lines: readonly Line[];
   /** The ways in which its first record was looked for since the user has moved. */
   readonly tried: Set<Direction>;
+  /**
+   * The way in which one has met its row. What is found takes the place of the row for that way: the
+   * first records from above, the last ones from below. `null`: the row is not on the screen.
+   */
+  side: Direction | null;
   /** Something was found in it since. */
   isRead: boolean;
 }
@@ -174,6 +180,10 @@ export class Joined implements Source {
   readonly #unread = new Map<number, Unread>();
   /** By the way one goes when one meets them, and the place of the file. */
   readonly #gaps: Record<Direction, Map<number, Gap>> = { 1: new Map(), [-1]: new Map() };
+  /** The first row of the last frame. */
+  #top: RowKey | null = null;
+  /** See `JoinedHost.changed`. */
+  #hold: RowKey | undefined;
   /**
    * Files in which a search has found nothing, with what was known of them then. `isOld`: whoever
    * has its view open asks again. When the view was closed since, it is not opened for that.
@@ -254,7 +264,8 @@ export class Joined implements Source {
     const before = this.#unreadAt(at);
     const lines = before?.why === why ? before.lines : why ? reasonLine(part, UNREAD, why) : [];
     const tried = before?.tried ?? new Set();
-    const unread = { source, reading: part.reading, why, lines, tried, isRead: false };
+    const side = before?.side ?? null;
+    const unread = { source, reading: part.reading, why, lines, tried, side, isRead: false };
     this.#unread.set(at, unread);
     return unread;
   }
@@ -286,9 +297,14 @@ export class Joined implements Source {
     const part = this.#parts[at] as Part;
     if (id === UNREAD) {
       if (!this.has(key)) return 'pending';
-      // It is asked again here, too. What was found stands behind the row until that is left.
-      const first = dir === 1 ? this.#edge(at, dir) : 'none';
-      return first === 'none' || first === key ? this.#nextFile(at, dir) : first;
+      const unread = this.#unreadAt(at) as Unread;
+      if (unread.side !== dir) return this.#nextFile(at, dir); // back to where one came from
+      // It is asked again here, too, and nobody goes on before the answer: a whole file would go by
+      // unseen. What was found stands behind the row until that is left.
+      const found = this.#edge(at, dir);
+      if (found !== 'none' && found !== key) return found;
+      const edge = this.#edges[dir].get(at);
+      return edge && 'asked' in edge ? 'pending' : this.#nextFile(at, dir);
     }
     const way = gapOf(id);
     if (way) {
@@ -312,17 +328,12 @@ export class Joined implements Source {
     const next = source.next(id, dir);
     if (next !== 'pending') return next;
     const known = this.#gap(at, dir);
-    if (known?.isOld) {
-      known.isOld = false;
-      source.retry();
-      source.next(id, dir); // which asks again
-    }
     const why = source.failure(dir);
     if (why && (known?.id !== id || known.why !== why)) {
       const part = this.#parts[at] as Part;
       const { reading } = part;
       const lines = reasonLine(part, GAPS[dir], why);
-      this.#gaps[dir].set(at, { source, reading, id, why, lines, isOld: false });
+      this.#gaps[dir].set(at, { source, reading, id, why, lines });
     }
     // While it is asked for again, its row stays.
     return why || known?.id === id ? GAPS[dir] : 'pending';
@@ -371,7 +382,10 @@ export class Joined implements Source {
     const known = gap ?? this.#edges[dir].get(at);
     const unread = this.#unreadAt(at);
     if (unread && !unread.isRead && !(known && 'id' in known && source.has(known.id))) {
-      return this.#tryAgain(at, source, dir, unread);
+      unread.side ??= dir;
+      const found = this.#tryAgain(at, source, unread.side, unread);
+      // An answer for the other way is not where one comes in here.
+      return unread.isRead && unread.side !== dir ? 'pending' : found;
     }
     if (!known || ('asked' in known && known.asked !== source)) return this.#look(at, source, dir);
     if ('asked' in known) return 'pending';
@@ -414,23 +428,33 @@ export class Joined implements Source {
   }
 
   #setEdge(at: number, dir: Direction, id: RecordId | null, facts: string): void {
-    this.#found(at);
     if (id === null) {
       this.#edges[dir].delete(at);
       this.#noteNothing(this.#parts[at] as Part, facts);
       return;
     }
     this.#edges[dir].set(at, { id });
+    this.#found(at);
     this.#nothing.delete(this.#parts[at] as Part);
   }
 
-  /** The row of an unread file can be the first one on the screen: `look` takes it away. */
+  /**
+   * Something was found in a file. Its row goes, but not when it is the first one on the screen: the
+   * place hangs on it, and `look` takes it away.
+   */
   #found(at: number): void {
     const unread = this.#unread.get(at);
-    if (unread) unread.isRead = true;
+    if (!unread) return;
+    unread.isRead = true;
+    if (this.#top === rowKey(this.#parts[at] as Part, UNREAD)) return;
+    this.#unread.delete(at);
+    if (unread.side !== -1) return;
+    // Whoever came from below keeps the rows below.
+    this.#hold = this.#nextFile(at, 1);
   }
 
   #noteNothing(part: Part, facts: string): void {
+    this.#unread.delete(this.#places.get(part.key) as number); // there is nothing to tell of it
     this.#nothing.set(part, { facts, isOld: false });
   }
   /** Nothing was found in it the last time, and what is known of it is the same. */
@@ -467,7 +491,9 @@ export class Joined implements Source {
       for (const [at, edge] of this.#edges[dir]) this.#checkEdge(at, dir, edge);
     }
     this.#checkWish();
-    this.#host.changed();
+    const hold = this.#hold;
+    this.#hold = undefined;
+    this.#host.changed(hold);
   }
 
   #checkEdge(at: number, dir: Direction, edge: Edge): void {
@@ -497,7 +523,9 @@ export class Joined implements Source {
   /** The search of the user ends at the row that says why. */
   #fail(wish: Wish, asked: Source): void {
     const { at, dir } = wish;
-    const { why } = this.#noteUnread(at, asked, dir);
+    const unread = this.#noteUnread(at, asked, dir);
+    unread.side = dir;
+    const { why } = unread;
     const way = WAYS.find((one) => this.#gap(at, one));
     if (why) {
       this.#wish = null;
@@ -645,10 +673,11 @@ export class Joined implements Source {
   }
   moved(): void {
     for (const { tried } of this.#unread.values()) tried.clear();
-    for (const dir of WAYS) {
-      for (const gap of this.#gaps[dir].values()) gap.isOld = true;
+    for (const source of this.#open) {
+      source.moved();
+      // Also where the rows are here: they can be old, and what brings the new ones has failed.
+      if (WAYS.some((dir) => source.failure(dir))) source.retry();
     }
-    for (const source of this.#open) source.moved();
     for (const dir of WAYS) {
       for (const [at, edge] of this.#edges[dir]) {
         if ('id' in edge && !this.#isSure(at, dir, edge.id)) this.#edges[dir].delete(at);
@@ -689,6 +718,8 @@ export class Joined implements Source {
       if (one && other && source.has(one) && source.has(other)) source.look(one, other, dir);
     }
     this.#fetchAhead(dir === 1 ? last.at : first.at, dir, shown);
+    this.#top = top;
+    for (const [at, unread] of this.#unread) if (at < first.at || at > last.at) unread.side = null;
     this.#closeGaps(top);
     this.#needed = this.#asked;
     this.#asked = new Set();
