@@ -40,6 +40,8 @@ In the program:
 | A new record at the start of a list took over its spacing only when the index had come to the first record. The step waits for it now, and so does `container.find`, which said `bad_id`. | design |
 | A new record at the start did not see a bulk change of the first record, and took the spacing of the file. | design, "Spacing of a raw edit" |
 
+**Not mended, seed 458 of the 2,000:** an edit moves to another member. In `{"n":1,"o":{}}` delete `n`, rename the member `o` to `n` in its list, set `n` in all records to `null`, set or rename `["n"]` in the record, and take the deletion back. The last edit was made in `o`. The program gives it to `n`, the demo leaves it at `o`. An edit has to stay where it was made (`a_change_stays_with_a_value_that_a_bulk_change_brought`), so the demo is right. It is of the kind of "An edit can still move to another value" in `docs/HANDOFF.md`, and waits with it.
+
 In the demo:
 
 | Point | Fault |
