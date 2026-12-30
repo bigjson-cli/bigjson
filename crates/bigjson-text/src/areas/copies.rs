@@ -47,7 +47,7 @@ pub fn rest_not_stored(error: impl Display) -> Text { Text::made(format!("The re
 /// error: The copy was stopped, because nothing more of the file came
 pub static STALLED: Text = Text::fixed("The copy was stopped, because nothing more of the file came");
 
-/// label: stdin
+/// part: stdin
 pub static STDIN_NAME: Text = Text::fixed("stdin");
 
 /// error: The piped data cannot be copied: {error:system}

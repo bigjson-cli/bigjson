@@ -332,6 +332,7 @@ fn each_rule_finds_its_word() {
 
     // Other ways to say the same.
     for (id, text) in [
+        ("fold", "Unfold a record"),
         ("take-out", "Take … out"),
         ("take-out", "The file was taken out"),
         ("take-out", "This takes the open file out of the session"),
@@ -350,6 +351,7 @@ fn each_rule_finds_its_word() {
         ("x", "action", "Cancel"),
         ("terminal", "help", "Read standard input"),
         ("log", "", "Standard input has ended"),
+        ("copies", "part", "stdin"),
         ("x", "hint", "Drop a file here"),
         ("schema", "hint", "It has a list of patterns"),
         (

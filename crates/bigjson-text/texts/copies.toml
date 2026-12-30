@@ -50,7 +50,7 @@ code = "upload"
 text = "The connection was lost during the copy"
 
 [stdin_name]
-kind = "label"
+kind = "part"
 text = "stdin"
 
 [stopped]

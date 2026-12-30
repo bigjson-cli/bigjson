@@ -115,7 +115,6 @@ control
 copied
 copies
 copying
-could
 count
 counted
 counting

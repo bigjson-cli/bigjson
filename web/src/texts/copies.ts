@@ -42,7 +42,7 @@ export const restNotStored = (error: string): Text => made(`The rest of the pipe
 /** error: The copy was stopped, because nothing more of the file came */
 export const stalled: Text = /* @__PURE__ */ made(`The copy was stopped, because nothing more of the file came`);
 
-/** label: stdin */
+/** part: stdin */
 export const stdinName: Text = /* @__PURE__ */ made(`stdin`);
 
 /** error: The piped data cannot be copied: {error:system} */

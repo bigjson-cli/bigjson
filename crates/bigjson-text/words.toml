@@ -24,6 +24,7 @@
 "disk" = { kind = "thing", meaning = "Where files are kept", not = "drive, storage" }
 "copy" = { kind = "thing", meaning = "A file that bigjson made for itself, from a dropped file or from piped data", not = "upload" }
 "piped data" = { kind = "thing", meaning = "What another program sends to bigjson", not = "the pipe, stdin, what was piped in" }
+"stdin" = { kind = "thing", meaning = "The name that piped data has in the list of files. Nowhere else", not = "" }
 "filter" = { kind = "thing", meaning = "The text that chooses records", not = "condition, search, query" }
 "suggested filter" = { kind = "thing", meaning = "A filter that bigjson offers", not = "condition, suggestion alone" }
 "match" = { kind = "thing", meaning = "A record that the filter lets through", not = "hit, result" }
@@ -237,7 +238,7 @@ say = "save"
 id = "pipe"
 find = '''\bthe pipe\b|\ba pipe\b|\bpiped in\b|\bstandard input\b|\bstdin\b'''
 say = "piped data"
-not_in = ["terminal", "log"]
+not_in = ["terminal", "log", "copies"]
 
 [[rule]]
 id = "drive"
