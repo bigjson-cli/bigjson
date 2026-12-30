@@ -67,6 +67,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-fail-fast
 cargo test -p bigjson-text-tools
+node --test "npm/test/*.test.mjs"
 (cd web && npm run contract && npm run e2e -- --trace off --project=chromium)
 (cd web && npm run design)
 git status --porcelain    # prints nothing
