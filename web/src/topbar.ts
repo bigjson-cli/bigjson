@@ -1,12 +1,14 @@
 // The top bar, the title of the tab, the empty screen, and whether the sidebar
 // is open.
 import { START_COMMAND } from './banner.ts';
+import { allInView } from './chosen.ts';
 import { $, keyLabel } from './dom.ts';
 import { h, say, sayAs } from './doors.ts';
 import type { SessionInfo } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { lastUsed, STATES, switchTo } from './sessionspanel.ts';
-import { data } from './text.ts';
+import { data, type Text } from './text.ts';
+import * as filesInView from './texts/files_in_view.ts';
 import * as topBar from './texts/top_bar.ts';
 
 /** The empty screen offers so many sessions, the ones used last. */
@@ -97,6 +99,12 @@ function mountGoOn(session: Session, to: TopbarActions): void {
   session.on('files session connection look', () => void refresh());
 }
 
+/** What the title says of several files in view. */
+const namesOf = ({ chosen, listed, inView }: Session): Text =>
+  allInView(chosen, listed) === true
+    ? filesInView.allTitle(inView.length)
+    : filesInView.filesTitle(inView.length);
+
 export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSignal): void {
   const main = $('main');
   const content = $('content');
@@ -119,13 +127,17 @@ export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSi
       document.querySelector('title') ?? document.head.appendChild(document.createElement('title'));
     // not a text: the name of the product
     const product = data('bigjson');
-    say(title, info ? topBar.tabTitle(info.name) : product);
+    const { inView } = session;
+    const several = inView.length > 1 ? namesOf(session) : null;
+    say(title, info ? topBar.tabTitle(several ?? info.name) : product);
     // A copy has another name than the file on disk, so the folder is cut at the separator.
-    const path = info?.path ?? '';
+    const path = several ? '' : (info?.path ?? '');
     say(dir, data(path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)));
-    say(name, data(info?.name ?? ''));
-    sayAs(whole, 'title', data(path)); // it is cut when there is no room
-    say(format, data(info?.kind.toUpperCase() ?? ''));
+    say(name, several ?? data(info?.name ?? ''));
+    // It is cut when there is no room. Of several files it has the names, one in each line.
+    sayAs(whole, 'title', data(several ? inView.map((file) => file.info.name).join('\n') : path));
+    say(format, data(several ? '' : (info?.kind.toUpperCase() ?? '')));
+    format.hidden = several !== null;
   }
 
   function setSidebar(open: boolean): void {
@@ -138,7 +150,10 @@ export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSi
   narrow.addEventListener('change', (event) => setSidebar(!event.matches), { signal });
   setSidebar(!narrow.matches);
   $('files').addEventListener('click', (event) => {
-    if ((event.target as Element).closest('.open') && matchMedia(NARROW).matches) setSidebar(false);
+    // A file was chosen alone. Who adds one goes on in the list.
+    const isMore = event.shiftKey || event.ctrlKey || event.metaKey;
+    const isFile = (event.target as Element).closest('.file .open') !== null;
+    if (isFile && !isMore && matchMedia(NARROW).matches) setSidebar(false);
   });
 
   $('toggle-theme').onclick = () => session.setTheme(session.theme === 'dark' ? 'light' : 'dark');

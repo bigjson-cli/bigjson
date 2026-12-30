@@ -63,6 +63,7 @@ import type {
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
 import { type InScope, Scope } from './scope.ts';
 import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
+import { Tallies } from './tallies.ts';
 import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as filterBar from './texts/filter_bar.ts';
@@ -89,6 +90,8 @@ export type Topic =
   /** The search and the filter that are applied, what stands in their fields, the draft, a refusal, a fault of the pass. */
   | 'filter'
   | 'count'
+  /** How many records of each open file match. */
+  | 'counts'
   /** The filters or the queries that were used. */
   | 'history'
   /** The tree of the container on the screen, the stage that is shown, what is edited, a count. */
@@ -198,6 +201,8 @@ function belowStage(spec: ViewSpec | null, chain: readonly StageFilter[]): ViewS
 const missingOf = (saved: OpenSession | null): string =>
   JSON.stringify(saved?.missing.map(({ path }) => path) ?? []);
 
+/** What can make another count of a file. */
+const COUNTED_TOPICS: readonly Topic[] = ['filter', 'files', 'changes', 'index', 'connection'];
 /** What tells that something else may be on the screen. */
 const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter', 'stages'];
 
@@ -237,6 +242,8 @@ export class Session {
   readonly client: Client;
   readonly stages: Stages;
   readonly changes: Changes;
+  /** The matches of every open file, also of those that are not in view. */
+  readonly tallies: Tallies;
   readonly look = { wrap: false, colours: true };
   #files: TabFile[] = [];
   /** What narrows the records of the files in view. */
@@ -332,6 +339,18 @@ export class Session {
     this.client = client;
     this.stages = new Stages(this.#stageHost());
     this.changes = new Changes(this.#changeHost());
+    this.tallies = new Tallies({
+      open: async (files) => {
+        const spec = specOf(this.#narrows);
+        if (!spec) return null;
+        const fields = { files: files.map((file) => ({ file })), spec };
+        const answer = await client.request('tally.open', fields).catch(() => null);
+        return answer?.tally ?? null;
+      },
+      close: (tally) => void client.request('tally.close', { tally }).catch(nothing),
+      changed: () => this.emit('counts'),
+    });
+    client.on('tally.counts', (event) => this.tallies.told(event));
     this.#scope.onApplied = (by, before) => this.#leaveOld(by, before);
     this.#theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     client.on('files.updated', ({ files }) => {
@@ -648,9 +667,29 @@ export class Session {
     this.#topics.clear();
     if (told.size === 0) return;
     if (SCREEN_TOPICS.some((topic) => told.has(topic))) this.#noteScreen();
+    if (COUNTED_TOPICS.some((topic) => told.has(topic))) this.#countFiles();
     for (const { topics, run } of [...this.#listeners]) {
       if (topics.some((topic) => told.has(topic))) run();
     }
+  }
+
+  /** What narrows the files in view: applied, and not only typed. */
+  get #narrows(): Wanted {
+    const { search = '', text = '' } = this.#scope.filter ?? {};
+    // Until the way to the stage of a session is joined with it, the filter is only a part.
+    const isPart = this.#roots.some(({ joins }) => joins !== null);
+    return isPart ? NOTHING : { ...NOTHING, search, filter: text };
+  }
+
+  /** Asks how many records of each file match, where that is not known. */
+  #countFiles(): void {
+    if (this.client.state !== 'open') return;
+    const wanted = this.#narrows;
+    const files = this.#files.map(({ info, pending, readings }) => ({
+      ...{ id: info.id, isList: info.holds === 'list', rev: pending.rev },
+      reading: `${readings} ${info.kind} ${info.size}`,
+    }));
+    this.tallies.look(specOf(wanted) && keyOfWanted(wanted), files, this.#choice.files);
   }
 
   /** Shows a message: the topic `notice`. */
@@ -2518,6 +2557,7 @@ export class Session {
     this.#act(() => {
       this.emit('connection');
       if (client.state !== 'open') {
+        this.tallies.lost();
         this.#hasLostViews = true;
         this.#setGoing(null);
         return;

@@ -255,7 +255,8 @@ function openFrame(
   async function askWords(filter: string): Promise<void> {
     if (isAsking) return;
     isAsking = true;
-    const fields = { file: place.file.info.id, container: place.path, text: filter, cursor: 0 };
+    const { file, path } = session.place ?? place;
+    const fields = { file: file.info.id, container: path, text: filter, cursor: 0 };
     const answer = await session.client.request('analyze', fields).catch(() => null);
     isAsking = false;
     if (!answer || isClosed) return;
@@ -495,7 +496,8 @@ function openFrame(
   // ------------------------------------------------------------- it changes
 
   function changed(): void {
-    if (session.place !== place) {
+    // Other files in view have the same filter. A list inside of a file has one of its own.
+    if ((session.place as TabPlace | null)?.scope !== place.scope) {
       popover.close(false);
       return;
     }

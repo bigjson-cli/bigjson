@@ -171,40 +171,6 @@
   overflow-wrap: anywhere;
 }
 
-/* ------------------------------------------- the files that are not there */
-.file.missing {
-  height: auto;
-  min-height: 42px;
-}
-.file.missing .missing-open {
-  display: block;
-  width: 100%;
-  min-height: 42px;
-  padding: 3px 12px;
-  color: var(--text-muted);
-  text-align: left;
-}
-.file.missing .missing-open:focus-visible {
-  outline-offset: -2px;
-}
-.file.missing .name,
-.file.missing .reason {
-  display: block;
-  padding-right: 24px;
-}
-.file.missing .name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file.missing .reason {
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.file.missing .more {
-  opacity: 1;
-}
-
 /* ------------------------------------------------ the list of the empty screen */
 .go-on {
   display: grid;
