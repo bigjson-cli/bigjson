@@ -7,9 +7,11 @@ import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as layout from '../src/texts/layout.ts';
+import * as pending from '../src/texts/pending.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
+import { area, field, pendingIs, toast, value } from './edits.ts';
 import {
   answered,
   applyTyped,
@@ -31,7 +33,7 @@ import { generate, type Program } from './program.ts';
 
 /**
  * The keys that the dialog lists. A new one needs a step below; those of stages have theirs in
- * `stages.spec.ts`, and those of the group `Edit` get theirs when phase 3 is joined.
+ * `stages.spec.ts`, and those of the group `Edit` in the test after this one.
  */
 const LISTED = [
   '/',
@@ -115,7 +117,6 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
 
 test('every shortcut', async ({ page, run }) => {
   const path = generate('orders.json', { dataset: 'orders', records: 2_000 });
-  // With editing, so that the list has every key that the page knows.
   await openPage(page, await run({ files: [path], cwd: dirname(path) }));
   const dialog = (name: string) => page.getByRole('dialog', { name });
   const press = (key: string) => page.keyboard.press(key);
@@ -371,6 +372,70 @@ test('every shortcut', async ({ page, run }) => {
     await page.locator('#viewport').focus();
     await press('Backspace');
     await expect(page.locator('#crumbs button')).toHaveCount(1);
+  });
+});
+
+test('every shortcut of the group Edit', async ({ page, run }, testInfo) => {
+  const path = linesOf(testInfo.outputPath('edit.jsonl'), ['{"n":1,"text":"a"}', '{"n":2}']);
+  await openPage(page, await run({ files: [path] }));
+  const press = (key: string) => page.keyboard.press(key);
+  const first = record(page, '1');
+
+  await test.step('Enter edits the current value, and takes the new one', async () => {
+    await page.locator('#viewport').focus();
+    await press('ArrowDown');
+    await press('.');
+    await press('Enter');
+    await expect(field(page)).toHaveValue('1');
+    await page.keyboard.type('11');
+    await press('Enter');
+    await expect(first).toContainText('"n":11');
+  });
+
+  await test.step('a double-click edits a value, and Esc leaves it as it was', async () => {
+    await value(first, ['text']).dblclick();
+    await expect(field(page)).toHaveValue('"a"');
+    await page.keyboard.type('"b"');
+    await press('Escape');
+    await expect(field(page)).toHaveCount(0);
+    await expect(first).toContainText('"text":"a"');
+    await pendingIs(page, 1);
+  });
+
+  await test.step('Ctrl Enter takes a record, and Esc leaves it as it was', async () => {
+    for (const [key, shown] of [
+      ['Escape', '{"n":2}'],
+      ['ControlOrMeta+Enter', '{"n":22}'],
+    ] as const) {
+      await record(page, '2').locator('.num').click();
+      await press('Enter');
+      await expect(area(page)).toBeFocused();
+      await area(page).fill('{"n":22}');
+      await press(key);
+      await expect(area(page)).toHaveCount(0);
+      await expect(record(page, '2')).toContainText(shown);
+    }
+    await pendingIs(page, 2);
+  });
+
+  await test.step('Ctrl Z takes back, Ctrl Shift Z and Ctrl Y bring back', async () => {
+    for (const key of ['ControlOrMeta+Shift+z', 'ControlOrMeta+y']) {
+      await press('ControlOrMeta+z');
+      await pendingIs(page, 1);
+      await expect(record(page, '2')).toContainText('{"n":2}');
+      await press(key);
+      await pendingIs(page, 2);
+      await expect(record(page, '2')).toContainText('{"n":22}');
+    }
+  });
+
+  await test.step('Ctrl S saves, also while a value is typed', async () => {
+    await value(first, ['text']).dblclick();
+    await page.keyboard.type('"c"');
+    await press('ControlOrMeta+s');
+    await expect(toast(page, pending.saved)).toBeVisible();
+    await pendingIs(page, 0);
+    expect(readFileSync(path, 'utf8')).toBe('{"n":11,"text":"c"}\n{"n":22}\n');
   });
 });
 
