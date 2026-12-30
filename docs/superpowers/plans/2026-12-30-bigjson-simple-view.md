@@ -18,7 +18,7 @@
 | How does an edit become text? | The page writes the whole text from the tree. The words of boxes that were not edited stay |
 | What becomes of the stages of a session? | The way to the shown stage becomes the filter. Every stage stays in the session and stands in `Recent`. Nothing is deleted |
 | One list over several files: where? | In the page, over one view for each file near the screen |
-| Can the popup and the bar be used before the files? | Yes. Packages v1 to v12 make a whole that can be released. n1 to n8 come after |
+| Can the popup and the bar be used before the files? | Yes. Packages v1 to v12, with n1, make a whole that can be released. n2 to n8 come after |
 | What of phase 4 comes first? | c1 at once, then c2. s3 waits for v10. See "Phase 4 beside it" |
 | Is anything slow? | No: see the numbers below |
 
@@ -72,7 +72,7 @@ The seams were built in scratch copies of `d1113f8` and `b9ed002`, which are thr
 - Every number of a limit is a constant: in Rust in `limits.rs`, in the page in `web/src/limits.ts`, in the demo in `web/src/demo/limits.ts`.
 - `cargo tree -p bigjson -e normal` prints the same packages before and after. `web/package-lock.json` does not change.
 - A package that changes what a screen shows changes `design/` in the same branch. It takes its screens out of the section "Not built yet" of `screens.json`.
-- **No release is made from `main` between the merge of v8 and that of v12.** Before v8 the page is that of today. After v12 it is whole.
+- **No release is made from `main` between the merge of v8 and that of v12.** Before v8 the page is that of today. After v12 it is whole. p4-s3 to p4-w may be on `main` then: nothing of a check can be seen. From the merge of p4-f1 to that of p4-j no release is made.
 - Commits: one line in the imperative with a prefix, no body, no line about a tool.
 
 ---
@@ -262,7 +262,7 @@ p4-q has `session/filter.rs` after n1. When n1 is late, q goes first and n1 merg
 39. **`Save` saves every file in view that has changes**, one after the other. The first that fails stops the row, and the bar names it. The bar says `7 changes in 2 files`, and behind it `3 changes in files out of view` when there are any. `Changes` lists them under their files. Question 4 asks the owner for this.
 40. **A check over files:** `isOn`, `show` and the kind are of the scope, the schema is of the file. A kind that a file does not know lists nothing of it.
 41. **An opened file** is in view alone, as today. The click on it leads back to the files before.
-42. **What a session keeps:** `chosen`, and `wanted` with search and filter of the files in view. The page always sends both. **Only the root place of `active` carries the filter too**, so that an older bigjson shows it. An older one keeps `chosen` and `wanted` as they were and changes the rest. So they count only when `active` is in `chosen` and the filter of its root place equals `wanted.filter`. The program looks at that when it reads a state, and gives a page both or neither. Without them it is an old state: the filter of the shown file becomes that of the view, and the filters of the other files go into the history, unless they are there.
+42. **What a session keeps:** `chosen`, and `wanted` with search and filter of the files in view. The page always sends both. **Only the root place of `active` carries the filter too**, so that an older bigjson shows it. An older one keeps `chosen` and `wanted` as they were and changes the rest. So they count only when `active` is in `chosen` and the filter of its root place equals `wanted.filter`. The program looks at that when it reads a state, and gives a page both or neither. Without them it is an old state: the search and the filter of the shown file become those of the view, and the filters of the other files go into the history, unless they are there.
 43. **A file that fails** never stops the list. When its view cannot be opened, the list has one row for it, which says why. When a search in it fails, it is passed over until the user moves; the reason is told as for one file. When everything has failed, the list says so, and not that nothing matches.
 44. **When the file of the first row is taken out of the view**, the list goes on at the first record behind it.
 
@@ -1012,7 +1012,7 @@ The marks of all searches come first, then those of the last link.
 @@
      #[ts(optional)]
      pub filter: Option<String>,
-+    /// The search of a list inside of a file. That of a whole file stands in `wanted`.
++    /// The search of a list inside of a file. That of a whole file stands here until n2, and then in `wanted`.
 +    #[serde(default, skip_serializing_if = "Option::is_none")]
 +    #[ts(optional)]
 +    pub search: Option<String>,
@@ -2294,7 +2294,7 @@ class Cut {
 -  'profile.get': inList,
 -  analyze: { ...inList, text, cursor: count },
 +  'profile.get': { ...inList, more: absentOr(listOf(count)) },
-+  analyze: { ...inList, text, cursor: count, tree: absentOr(flag) },
++  analyze: { ...inList, text, cursor: count, tree: absentOr(flag), more: absentOr(listOf(count)) },
    export: {
 -    ...{ view: count, format, path: maybe(text), overwrite: absentOr(flag), ...query },
 +    ...{
@@ -2307,6 +2307,11 @@ class Cut {
 +    },
      ...{ guard: maybe(flag), excel: absentOr(flag) },
    },
+@@
+   'change.add': { ...inFile, change, rev: maybe(count) },
+-  'change.undo': inFile,
++  'change.undo': { ...inFile, seq: maybe(count) },
+   'change.redo': inFile,
 --- web/src/demo/handlers/analyze.ts
 @@
 +import { formOf } from '../form.ts';
@@ -2507,8 +2512,8 @@ import type { Field, FilterValue, ValueType } from './protocol/index.ts';
 const NUMBER = /^-?\s*\d+(\.\d+)?(e[+-]?\d+)?$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/i;
 const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/s;
-/** One item of a list: everything up to a comma that is not in quotes. */
-const ITEM = /(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,])+/gs;
+/** One item of a list: a text in quotes, or everything up to the next comma. */
+const ITEM = /\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?=,|$)|[^,]+/gs;
 const PATTERN = /^\/(?:[^/\\[]|\\.|\[(?:[^\]\\]|\\.)*\])+\/[imsx]*$/s;
 
 /** One value. The rules are in the order of the design: the first that fits. */
@@ -2532,6 +2537,7 @@ export function rightOf(
   { op, rightIs }: Pick<Row, 'op' | 'rightIs'>,
   typed: string,
   seen: readonly ValueType[],
+  before: readonly FilterValue[] = [],
 ): FilterValue[] {
   const text = typed.trim();
   if (!text || !hasRight(op)) return [];
@@ -2541,13 +2547,16 @@ export function rightOf(
   if (op === 'matches') return [{ is: 'pattern', text: PATTERN.test(text) ? text : inSlashes(text) }];
   if (!isOfList(op)) return [oneValue(text, seen)];
   const items = typed.match(ITEM)?.filter((item) => item.trim() !== '') ?? [];
-  return items.map((item) => oneValue(item, seen));
+  // An item that nobody touched keeps its value.
+  const known = new Map(before.map((value) => [shownRight({ op, right: [value] }, seen), value]));
+  return items.map((item) => known.get(item.trim()) ?? oneValue(item, seen));
 }
 
 /** What the box shows. A text has no quotes, unless it would be read as something else without them. */
 export function shownRight({ op, right }: Pick<Row, 'op' | 'right'>, seen: readonly ValueType[]): string {
   const shown = right.map(({ is, text, plain }) => {
-    if (is !== 'text' || plain === undefined || JSON.stringify(plain) !== text) return text;
+    if (is !== 'text' || plain === undefined) return text;
+    if (JSON.stringify(plain) !== text || /^["']/.test(plain)) return text;
     const again = rightOf({ op, rightIs: 'value' }, plain, seen);
     return again.length === 1 && again[0]?.text === text ? plain : text;
   });
@@ -3297,6 +3306,7 @@ export class Joined implements Source {
     this.#wish = null;
     // As in a list of one file: nobody is called when a search has failed.
     if (this.#failed.size === 0) wish.found(null);
+    else this.#host.changed();
   }
 
   #goOn(wish: Wish): void {
@@ -3836,7 +3846,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `one line for the second line` | a laid-out text; two blanks in quotes; a regular expression with a line break in it | single blanks; quotes and the expression as they are |
 | `each value both ways` | the five rules of Popup 5, with fields seen as text, number, both and never; `TRUE`, `NULL`, `- 5` | from the box to the text and back. Typed again, each is what it was |
 | `a row knows its right side` | `a == b`; `c in ["x, y", 1]`; `m matches /x/i`; `e in []` | a field; a text with its `plain` and a number, shown as `"x, y", 1`; a pattern; a list that is empty and whole |
-| `one function writes the right side` | `in`: `a, "b, c", 5`, commas without a value; `matches`: `a/b`, `/a/i`, `/v1/orders`; `is`; a field | `["a", "b, c", 5]`; `/a\/b/`, `/a/i`, `/\/v1\/orders/`; the word; as typed |
+| `one function writes the right side` | `in`: `a, "b, c", 5`, commas without a value, `O'Brien, D'Angelo`, and one item of `[1, 2]` edited in a field that has only texts; `matches`: `a/b`, `/a/i`, `/v1/orders`; `is`; a field | `["a", "b, c", 5]`; `["O'Brien", "D'Angelo"]`; the other item as it was; `/a\/b/`, `/a/i`, `/\/v1\/orders/`; the word; as typed |
 | `an edit keeps every other box` | one of 20 rows is edited, with single quotes, `1.0`, a code row and a `not` around it | all others letter by letter |
 | `a field box is no filter` | `a == 1 or b`, `a b`, `len(a`, `)`, `a) or (b` | that row is wrong, no other; the text of the others stays |
 | `a box of code stays whole` | `a or b` typed into it | in parentheses in the text; the rows around it as before |
@@ -3944,6 +3954,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 **Pitfalls**
 
 - Tree splits no list and strips no quotes by itself: a row has its values one by one with `is` and `plain`. An edit of a right side drops `isEmptyList`.
+- `rightOf` gets the values that the row had as `before`, so that an edit of one item keeps the others.
 - A redraw while somebody types takes the caret away. Draw a row anew only when its own node has changed.
 - The answer for a list can come after the box has gone on: compare box and text.
 - The width of a row at 640px and less: Popup 10. Two lines only for a finger.
@@ -4320,6 +4331,7 @@ The page compares the id of the tally: an event of the one before can be on its 
 
 - A bulk change needs the view of each file with its count done. Files without a view are opened for it, 200 at a time: the program takes 256 requests of a tab at once. They are closed when the change is made or refused.
 - `change.undo` without `seq` takes back whatever is last. Only the button `Undo` may send it so.
+- What was taken back after a refusal is not offered by `Redo`.
 - `rev` belongs to one file. Nothing of `Changes` may be looked up by a record id alone.
 - 500 files with a bulk change each take their share of the 512 MiB for pending changes together.
 
