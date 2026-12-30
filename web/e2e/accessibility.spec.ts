@@ -1087,7 +1087,7 @@ test('everything has a key: files', async ({ page, run }, testInfo) => {
 const SESSIONS: Action[] = [
   [
     '15',
-    'Go on with a session',
+    'Continue with a session',
     'Tab, Enter',
     async ({ page, use }) => {
       await use(page.locator('#go-on').getByRole('button', { name: /^s1/ }));
