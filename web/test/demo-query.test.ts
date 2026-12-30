@@ -128,11 +128,11 @@ it('a record that is too large to test', () => {
 
 it('the texts to mark', () => {
   const { highlights } = compile(
-    'not "a" or m matches /b+/gi or m contains "c" or m icontains "D" or /e/ or m startswith "f" or l == "g"',
+    'not "a" or m matches /b+/i or m contains "c" or m icontains "D" or /e/ or m startswith "f" or l == "g"',
   );
   expect(highlights).toEqual([
     { kind: 'text', text: 'a', ignoreCase: false },
-    { kind: 'pattern', pattern: 'b+', flags: 'gi' },
+    { kind: 'pattern', pattern: 'b+', flags: 'i' },
     { kind: 'text', text: 'c', ignoreCase: false },
     { kind: 'text', text: 'D', ignoreCase: true },
     { kind: 'pattern', pattern: 'e', flags: '' },

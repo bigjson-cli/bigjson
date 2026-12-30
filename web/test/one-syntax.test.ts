@@ -138,16 +138,6 @@ const LEFT_OUT = {
   ],
 };
 
-/**
- * Patterns: the filter bar of the demo leaves them to the browser, and a query reads them as the
- * program does (differences 11 to 14 of `src/demo/query.ts`). So the query gives what the case
- * expects, and the bar does not.
- */
-const PATTERNS = [
-  ...['s matches /^.$/', 's matches /^\\d$/', 's matches /t i m e/x', 's matches /a/g', 's matches /a/u'],
-  ...['s matches /a(?=b)/', 's matches /(?<!a)b/', 's matches /(a)\\1/'],
-];
-
 /** Both places of the demo give something else than the case, by these differences of that list. */
 const DIFFERENCES: Record<number, string[]> = {
   6: [
@@ -183,7 +173,6 @@ describe('every case of the conditions', () => {
 
   it('says the same there, with its error at the same place', () => {
     const wrong = inside
-      .filter(({ condition }) => !PATTERNS.includes(condition))
       .map(({ condition, record }) => ({
         condition,
         bar: moved(inBar(condition, record), condition),
@@ -199,10 +188,6 @@ describe('every case of the conditions', () => {
     });
     const known = Object.values(DIFFERENCES).flat();
     expect(other.map(({ condition }) => condition).toSorted()).toEqual(known.toSorted());
-    for (const pattern of PATTERNS) {
-      const { record, expect: wanted } = cases.find(({ condition }) => condition === pattern) as Case;
-      expect([pattern, gives(inBar(pattern, record))]).not.toEqual([pattern, wanted]);
-    }
   });
 
   it('has its error at the same place everywhere, also with white space at its end', () => {
@@ -226,7 +211,7 @@ describe('every case of the conditions', () => {
   it('has the same colours', () => {
     let count = 0;
     for (const { condition } of cases) {
-      if (OLD_FORM.test(condition) || !closes(condition).isEach || PATTERNS.includes(condition)) continue;
+      if (OLD_FORM.test(condition) || !closes(condition).isEach) continue;
       const end = condition.length + 9;
       const bar = tokenize(condition).map(({ start, end: last, type, problem }) => {
         // What is not closed takes the `)` of the query with it.
