@@ -1621,3 +1621,145 @@ describe('a search', () => {
     });
   });
 });
+
+describe('the draft of the popup', () => {
+  /** A page with an applied filter, and its draft. */
+  const drafted = async (filter: string, samples?: SampleFile[], options: DemoOptions = {}) => {
+    const shown = await show(samples, options);
+    const { session } = shown;
+    if (filter) await session.setFilter(filter);
+    const place = session.place as Place;
+    const draft = session.draftOf(place);
+    await until(() => draft.state.is !== 'asking', 'the answer');
+    return { ...shown, place, draft };
+  };
+
+  it('begins with the applied filter, and is one for each list', async () => {
+    const { session, place, draft, file, backend } = await drafted('n > 9', [
+      numbered(20),
+      numbered(10, 'other.jsonl'),
+    ]);
+    expect(draft).toMatchObject({ text: 'n > 9', state: { is: 'right' } });
+    expect(draft.tree?.nodes).toHaveLength(1);
+    expect(backend.requests('analyze').at(-1)).toMatchObject({ file: 1, text: 'n > 9', tree: true });
+    expect(session.draftOf(place)).toBe(draft);
+    expect(place.filterDraft).toBe(draft);
+    session.activate(file(1));
+    const other = session.draftOf(session.place as Place);
+    expect(other).not.toBe(draft);
+    expect(other.state).toEqual({ is: 'empty' });
+  });
+
+  it('typing in it applies nothing, and is told', async () => {
+    const { session, place, draft, topics, filters } = await drafted('n > 9');
+    const asked = filters().length;
+    topics.length = 0;
+    await draft.setText('n > 10');
+    expect(topics).toContain('filter');
+    expect(place).toMatchObject({ filter: { text: 'n > 9' }, isDraft: false });
+    expect(filters()).toHaveLength(asked);
+    expect(session.place?.filterDraft?.text).toBe('n > 10');
+  });
+
+  it('as it is applied, it begins anew with another filter', async () => {
+    const { session, draft } = await drafted('n > 9 and odd');
+    await draft.layOut(); // only white space
+    expect(draft.text).toBe('n > 9\nand odd');
+    await session.useCondition('n < 50', true);
+    expect(draft.text).toBe('n > 9 and odd and n < 50');
+    await until(() => draft.state.is === 'right', 'the answer');
+    await draft.undo(); // the applied filter is no step
+    expect(draft.text).toBe('n > 9 and odd and n < 50');
+    // Taken away from the bar.
+    await session.setFilter('');
+    expect(draft).toMatchObject({ text: '', state: { is: 'empty' } });
+    await session.useCondition('odd', true);
+    expect(draft.text).toBe('odd');
+  });
+
+  it('one that differs stays', async () => {
+    const { session, draft } = await drafted('n > 9');
+    await draft.setText('n > 10');
+    await session.useCondition('odd', true);
+    expect(draft.text).toBe('n > 10');
+    await session.setFilter('');
+    expect(draft.text).toBe('n > 10');
+  });
+
+  it('one with a row that is not finished stays', async () => {
+    const { session, draft } = await drafted('n > 9');
+    const { tree } = draft;
+    if (!tree) throw new Error('there is no tree');
+    const row = { not: false, field: 'odd', op: '==', right: [], rightIs: 'value' as const };
+    await draft.setTree({ ...tree, nodes: [...tree.nodes, row] });
+    expect(draft.state).toMatchObject({ is: 'unfinished', field: 'odd' });
+    await session.setFilter('n > 20');
+    expect(draft.tree?.nodes).toHaveLength(2);
+  });
+
+  it('applied from the popup, it keeps its steps', async () => {
+    const { session, draft } = await drafted('n > 9');
+    await draft.setText('n > 10  and odd');
+    expect(await session.setFilter(draft.text)).toBe(true);
+    expect(draft.text).toBe('n > 10  and odd');
+    await draft.layOut();
+    await draft.undo();
+    expect(draft.text).toBe('n > 9');
+    await draft.undo(true);
+    // The words are known, so it is as it is applied.
+    await session.setFilter('n > 11');
+    expect(draft.text).toBe('n > 11');
+  });
+
+  it('a search leaves it', async () => {
+    const { session, draft } = await drafted('n > 9');
+    await draft.setText('n > 10');
+    await draft.setText('n > 9');
+    await session.setSearch('true', { isNow: true });
+    await draft.undo();
+    expect(draft.text).toBe('n > 9'); // one step for what is typed
+    await draft.undo(true);
+    expect(draft).toMatchObject({ text: 'n > 9' });
+  });
+
+  it('an answer that was lost is asked for again', async () => {
+    const samples = [numbered(20), numbered(10, 'other.jsonl')];
+    const { session, backend, client, draft, file } = await drafted('n > 9', samples);
+    backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+    const typed = draft.setText('n > 10');
+    session.activate(file(1));
+    session.draftOf(session.place as Place);
+    void session.analyze('odd', 3); // its own request ends the one before
+    backend.release();
+    await typed;
+    expect(draft.state).toEqual({ is: 'asking' });
+    session.activate(file(0));
+    await until(() => draft.state.is === 'right', 'the answer');
+
+    backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+    void draft.setText('n > 11');
+    backend.lose();
+    backend.reply = () => undefined;
+    await until(() => client.state === 'open', 'the connection');
+    await until(() => draft.state.is === 'right', 'the answer after the connection');
+    expect(draft.text).toBe('n > 11');
+  });
+
+  it('a list under a box and the draft', async () => {
+    const { session, backend } = await drafted('n > 9');
+    backend.sent.length = 0;
+    const analyzed = session.analyze('n > 10', 6);
+    const older = session.complete('n == ', 5);
+    const completed = session.complete('odd == ', 7);
+    expect((await analyzed)?.tree).toMatchObject({ kind: 'level' });
+    expect(await older).toBeNull();
+    const list = await completed;
+    expect(list?.completions.map(({ label }) => label)).toContain('true');
+    expect(list).not.toHaveProperty('tree');
+    expect(backend.requests('analyze').map(({ text, tree }) => [text, tree])).toEqual([
+      ['n > 10', true],
+      ['n == ', undefined],
+      ['odd == ', undefined],
+    ]);
+  });
+});

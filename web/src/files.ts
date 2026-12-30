@@ -2,6 +2,7 @@
 // each container the place, the folds and the profile. No DOM, no requests.
 import { type Editor, NOTHING_PENDING, type Pending } from './changes.ts';
 import type { RequestError } from './client.ts';
+import type { FilterDraft } from './filterdraft.ts';
 import { FoldState, keyOf } from './folds.ts';
 import type {
   ContainerIndexes,
@@ -120,6 +121,8 @@ export interface Place {
   readonly editing: StageId | null;
   /** What stands in the search field. It is applied 300 ms after the last key. */
   readonly search: string;
+  /** The draft of the filter popup. Made when it is opened for the first time. */
+  readonly filterDraft: FilterDraft | null;
   /** What stands in the input. It stays with the container, as the anchor does. */
   readonly draft: string;
   /** What stands in the query field of the export. It stays with the container. */
@@ -322,6 +325,9 @@ export class TabPlace implements Place {
   search = '';
   /** `null`: the search in the field is applied, or on its way. */
   pause: Pause | null = null;
+  filterDraft: FilterDraft | null = null;
+  /** The words of an applied filter, once the draft has them from the server: see `wordsOf`. */
+  known: { readonly filter: string; readonly words: string } | null = null;
   draft = '';
   queryDraft = '';
   query: string | null = null;

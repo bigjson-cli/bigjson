@@ -13,6 +13,8 @@ import {
   TabFile,
   type TabPlace,
 } from './files.ts';
+import { FilterDraft } from './filterdraft.ts';
+import { wordsOf } from './filtertext.ts';
 import { keyOf } from './folds.ts';
 import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
 import { pathInside } from './paths.ts';
@@ -27,6 +29,7 @@ import type {
   FileChanged,
   FileId,
   FileKind,
+  FilterView,
   HistoryEntry,
   IndexProgress,
   Limits,
@@ -78,7 +81,7 @@ export type Topic =
   | 'going'
   | 'notice'
   | 'connection'
-  /** The filter that is applied, the text in the input, a refusal, a fault of the pass. */
+  /** The search and the filter that are applied, what stands in their fields, the draft, a refusal, a fault of the pass. */
   | 'filter'
   | 'count'
   /** The filters or the queries that were used. */
@@ -239,6 +242,7 @@ export class Session {
   #going: { number: number } | null = null;
   #notice: string | null = null;
   #isStripFolded = false;
+  #filterView: FilterView = 'tree';
   /** Views that the server did not know while a save was running. */
   readonly #refused = new WeakSet<Windows>();
   /** The change state of the file when a view was opened. */
@@ -252,6 +256,8 @@ export class Session {
   readonly #fullHistories = new Set<'filter' | 'query'>();
   /** The newest text that was sent for its colours, errors and completions. */
   #analyzed: symbol | null = null;
+  /** The same for a list under a box. */
+  #completed: symbol | null = null;
   #analyzedQuery: symbol | null = null;
   /** The newest preview of an export. */
   #preview: AbortController | null = null;
@@ -522,6 +528,10 @@ export class Session {
   get isStripFolded(): boolean {
     return this.#isStripFolded;
   }
+  /** The view of the filter popup that was used last. */
+  get filterView(): FilterView {
+    return this.#filterView;
+  }
   /** A "Go to" that waits for the index. */
   get going(): { number: number } | null {
     return this.#going;
@@ -577,6 +587,7 @@ export class Session {
         this.look.wrap = prefs.wrap;
         this.look.colours = prefs.colours;
         this.#isStripFolded = prefs.stripFolded;
+        this.#filterView = prefs.filterView;
         this.#takeHistories(prefs);
         this.#depth = prefs.depth ?? Number.POSITIVE_INFINITY;
         for (const file of this.#files) for (const { folds } of file.places) folds.depth = this.#depth;
@@ -1279,6 +1290,7 @@ export class Session {
     this.emit('filter');
     this.emit('count');
     this.emit('stages');
+    this.#askForDraft(place);
     // With an outline, the tree comes before the view.
     if (!place.outline) void this.stages.load(place);
     if (place.windows) {
@@ -1409,6 +1421,8 @@ export class Session {
       // What was typed since the call stays.
       place.draft = isTyped || typed !== draft ? typed : wanted.filter;
     }
+    const isDraftApplied = this.#isDraftApplied(place);
+    const { filter: before } = place.applied;
     place.filter = isFiltered
       ? {
           text: wanted.filter,
@@ -1427,8 +1441,9 @@ export class Session {
       place.draft = '';
       place.refused = null;
     }
-    if (place !== this.#place) return true;
     this.#act(() => {
+      if (wanted.filter !== before) this.#followFilter(place, isDraftApplied);
+      if (place !== this.#place) return;
       if (isHeld) {
         const change = () => {
           place.anchor = { id: held.id, line: 0, px: 0 };
@@ -1834,15 +1849,72 @@ export class Session {
     if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
   }
 
-  /** For the text in the input. `null` when a newer call was made or it failed. */
+  /** The draft of the filter popup of a list. It begins with the filter that is applied there. */
+  draftOf(place: Place): FilterDraft {
+    const own = place as TabPlace;
+    if (own.filterDraft) return own.filterDraft;
+    const draft: FilterDraft = new FilterDraft({
+      // Of a list that is not on the screen it asks when somebody looks at it again.
+      analyze: async (text, cursor) => (own === this.#place ? this.analyze(text, cursor) : null),
+      changed: () => {
+        this.#noteWords(own);
+        if (own === this.#place) this.emit('filter');
+      },
+    });
+    own.filterDraft = draft;
+    void draft.start(own.applied.filter);
+    return draft;
+  }
+
+  /** The words of the applied filter, when the draft has the same text. */
+  #noteWords(place: TabPlace): void {
+    const { filterDraft: draft, applied } = place;
+    if (!draft?.answer || draft.text.trim() !== applied.filter) return;
+    place.known = { filter: applied.filter, words: wordsOf(draft.text, draft.answer.tokens) };
+  }
+
+  /** Whether nothing in the draft differs from the applied filter. White space does not count. */
+  #isDraftApplied({ filterDraft: draft, applied: { filter }, known }: TabPlace): boolean {
+    // A row that waits for its value is in the tree, and not in the text.
+    if (!draft || draft.state.is === 'unfinished') return false;
+    if (draft.text.trim() === filter) return true;
+    return known?.filter === filter && draft.isApplied(known.words) === true;
+  }
+
+  /** Another filter was applied. A draft that was as the one before begins anew; any other stays. */
+  #followFilter(place: TabPlace, wasApplied: boolean): void {
+    const { filterDraft: draft, applied } = place;
+    // It was applied from the popup: its steps stay.
+    if (draft?.text.trim() === applied.filter) this.#noteWords(place);
+    else if (wasApplied) void draft?.start(applied.filter);
+  }
+
+  /** The answer for a draft can have been lost: to another list, or with the connection. */
+  #askForDraft({ filterDraft: draft }: TabPlace): void {
+    if (draft?.text.trim() && (!draft.answer || draft.state.is === 'asking')) void draft.setText(draft.text);
+  }
+
+  /** For the text in the input or the draft, with its tree. `null` when a newer call was made or it failed. */
   async analyze(text: string, cursor: number): Promise<AnalyzeAnswer | null> {
-    const { place } = this;
-    if (!place) return null;
     const newest = Symbol('analyze');
     this.#analyzed = newest;
-    const fields = { file: place.file.info.id, container: place.path, text, cursor };
-    const answer = await this.client.request('analyze', fields).catch(() => null);
+    const answer = await this.#analyze({ text, cursor, tree: true });
     return this.#analyzed === newest ? answer : null;
+  }
+
+  /** `analyze` for a list under a box: it replaces only others of its kind. The answer has no tree. */
+  async complete(text: string, cursor: number): Promise<AnalyzeAnswer | null> {
+    const newest = Symbol('complete');
+    this.#completed = newest;
+    const answer = await this.#analyze({ text, cursor });
+    return this.#completed === newest ? answer : null;
+  }
+
+  async #analyze(asked: { text: string; cursor: number; tree?: true }): Promise<AnalyzeAnswer | null> {
+    const { place } = this;
+    if (!place) return null;
+    const fields = { file: place.file.info.id, container: place.path, ...asked };
+    return this.client.request('analyze', fields).catch(() => null);
   }
 
   /** Of a query, for the container on screen. `null` when a newer call was made or it failed. */
@@ -2245,6 +2317,13 @@ export class Session {
     this.#isStripFolded = isFolded;
     this.emit('look');
     this.#store({ key: 'stripFolded', value: isFolded });
+  }
+
+  setFilterView(view: FilterView): void {
+    if (view === this.#filterView) return;
+    this.#filterView = view;
+    this.emit('look');
+    this.#store({ key: 'filterView', value: view });
   }
 
   /** The setting counts for this tab, also when it cannot be stored. */
