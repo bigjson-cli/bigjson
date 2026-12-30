@@ -28,8 +28,8 @@ use bigjson_core::span::Span;
 
 use overlay_support::{
     Opened, chunks, deleted, document, document_of, edited, edits, field, find, insert, item, key,
-    lines, lines_of, named, now, opened, records, remove_all, rename, rename_all, replace, saved,
-    seen, set, set_all, set_of, untouched,
+    lines, lines_of, named, now, opened, records, remove_all, rename, rename_all, rename_nth,
+    replace, saved, seen, set, set_all, set_of, untouched,
 };
 
 fn code(refused: Result<impl std::fmt::Debug, Refused>) -> ErrorCode {
@@ -1074,6 +1074,71 @@ fn an_edit_stays_with_a_value_that_was_new() {
     assert_eq!(saved, "{\"price\":6}");
 }
 
+/// Where that value has come from makes no difference: it stands in the file, or a single change or
+/// a bulk change has brought it. The edit stays with the text of the bulk change that was edited.
+#[test]
+fn an_edit_stays_wherever_the_replaced_value_came_from() {
+    let of_item = |name: &str| [item(0), key(name)];
+    let sets = |open: &mut Opened, root: &Place, path: &str, text: &str| {
+        open.bulk(root, &[0], set_all(path, text))
+    };
+    type Bring<'a> = &'a dyn Fn(&mut Opened, &Place);
+    let brings: [(&str, Bring<'_>); 3] = [
+        ("[{\"n\":1,\"n\":2}]", &|_, _| ()),
+        ("[0]", &|open, root| {
+            open.change(root, 0, set(&[item(0)], "{\"n\":1,\"n\":2}"));
+        }),
+        ("[0]", &|open, root| {
+            open.bulk(root, &[0], set_all("[0]", "{\"n\":1,\"n\":2}"));
+        }),
+    ];
+    let edits: [(&[NewChange], &str); 5] = [
+        (&[rename_nth(&of_item("n"), "a", 1)], "\"a\":{\"x\":1}"),
+        (&[set(&of_item("n"), "5")], "\"n\":5"),
+        (
+            &[
+                rename_nth(&of_item("n"), "a", 1),
+                set(&[item(0), key("a"), key("x")], "5"),
+            ],
+            "\"a\":{\"x\":5}",
+        ),
+        (
+            &[
+                set(&[item(0), key("n"), key("x")], "5"),
+                rename_nth(&of_item("n"), "a", 1),
+            ],
+            "\"a\":{\"x\":5}",
+        ),
+        (
+            &[rename(&[item(0), key("n"), key("x")], "n")],
+            "\"n\":{\"n\":1}",
+        ),
+    ];
+    for (at, (text, bring)) in brings.iter().enumerate() {
+        for (edit, (changes, member)) in edits.iter().enumerate() {
+            let mut open = lines(&format!("{text}\n"));
+            let root = open.root();
+            bring(&mut open, &root);
+            let gone = sets(&mut open, &root, "[0]", "{}");
+            sets(&mut open, &root, "[].n", "{\"x\":1}");
+            for change in *changes {
+                open.change(&root, 0, change.clone());
+            }
+            let before = format!("[{{{member}}}]\n");
+            assert_eq!(open.saved(), before, "{at} {edit}");
+            open.revert(gone);
+            // Of two members with one name a bulk change sets the last one, and that was edited.
+            let after = format!("[{{\"n\":1,{member}}}]\n");
+            assert_eq!(open.saved(), after, "{at} {edit}");
+            assert_eq!(resting(&open), [], "{at} {edit}");
+            assert!(open.undo());
+            assert_eq!(open.saved(), before, "{at} {edit}");
+            assert!(open.redo());
+            assert_eq!(open.saved(), after, "{at} {edit}");
+        }
+    }
+}
+
 /// The same when two bulk changes have set the new member, and the first of them goes as well.
 #[test]
 fn an_edit_stays_with_a_member_that_was_new_twice() {
@@ -1376,6 +1441,127 @@ fn an_edit_of_a_value_with_many_texts_does_not_rest_for_a_later_member() {
             format!("{{\"a\":5,\"late\":{}}}\n", times - 1)
         );
         assert_eq!(resting(&open), []);
+    }
+}
+
+/// A text has one name for each name of the object that got it. When these are so many that some
+/// are lost, the text is still found by the one that is left, and the edit stays with it. Each bulk
+/// change gives an item twice as many names, and a member one more.
+#[test]
+fn an_edit_stays_in_an_object_with_many_texts() {
+    for (text, object, member, before, behind) in [
+        ("[0]", "[0]", "[0].n", "[", "]"),
+        ("{\"o\":0}", "o", "o.n", "{\"o\":", "}"),
+    ] {
+        for case in 0..160 {
+            let (earlier, is_renamed, was_there) = (case / 4, case % 2 == 1, case % 4 > 1);
+            let mut open = lines(&format!("{text}\n"));
+            let root = open.root();
+            let mut brings = |text: &str| open.bulk(&root, &[0], set_all(object, text));
+            for text in 0..earlier {
+                brings(&(100 + text).to_string());
+            }
+            brings("{\"n\":1}");
+            let gone = brings(if was_there { "{\"n\":3}" } else { "{}" });
+            open.bulk(&root, &[0], set_all(member, "2"));
+            let step = if object == "o" { key("o") } else { item(0) };
+            let way = [step, key("n")];
+            let (edit, edited) = if is_renamed {
+                (rename(&way, "a"), "{\"a\":2}")
+            } else {
+                (set(&way, "5"), "{\"n\":5}")
+            };
+            open.change(&root, 0, edit);
+            let expected = format!("{before}{edited}{behind}\n");
+            assert_eq!(open.saved(), expected);
+            open.revert(gone);
+            assert_eq!(open.saved(), expected, "{text} {case}");
+            assert_eq!(resting(&open), [], "{text} {case}");
+        }
+    }
+}
+
+/// The same when the text that was edited goes, and the one before it is there again.
+#[test]
+fn an_edit_stays_with_an_older_text_in_an_object_with_many_texts() {
+    for earlier in 0..40 {
+        let mut open = lines("[0]\n");
+        let root = open.root();
+        for text in 0..earlier {
+            open.bulk(&root, &[0], set_all("[0]", &(100 + text).to_string()));
+        }
+        open.bulk(&root, &[0], set_all("[0]", "{}"));
+        open.bulk(&root, &[0], set_all("[0].n", "1"));
+        let gone = open.bulk(&root, &[0], set_all("[0].n", "2"));
+        open.change(&root, 0, set(&[item(0), key("n")], "5"));
+        open.revert(gone);
+        assert_eq!(open.saved(), "[{\"n\":5}]\n", "{earlier}");
+        assert_eq!(resting(&open), [], "{earlier}");
+    }
+}
+
+/// The texts of an item go to the one before it when a new item goes. The edit stays with the item
+/// that was edited.
+#[test]
+fn an_edit_stays_with_an_item_whose_texts_went_to_its_neighbour() {
+    for case in 0..80 {
+        let (earlier, has_member) = (case / 2, case % 2 == 1);
+        let mut open = lines("[8,9]\n");
+        let root = open.root();
+        let list = open.inside(0, &[]);
+        let last = RecordId::File(records(&list)[1].start);
+        open.new_record(&list, Some(last), insert("7"));
+        let inserted = open.changes.list().last().expect("it is there").seq;
+        for text in 0..=earlier {
+            let text = format!("{{\"b\":{text}}}");
+            open.bulk(&root, &[0], set_all("[-2]", &text));
+        }
+        let mut brought = format!("{{\"b\":{earlier}}}");
+        if has_member {
+            // It stands in the text, which has two parts then.
+            open.bulk(&root, &[0], set_all("[].n", "1"));
+            brought = format!("{{\"b\":{earlier},\"n\":1}}");
+        }
+        let edit = open.change(&root, 0, set(&[item(1)], "5"));
+        assert_eq!(open.saved(), "[8,5,7]\n");
+        open.revert(inserted);
+        assert_eq!(open.saved(), format!("[{brought},5]\n"), "{case}");
+        assert!(!resting(&open).contains(&edit), "{case}");
+    }
+}
+
+/// But when the text that was edited is somewhere else then, under a name that is lost, the edit
+/// rests. It never goes to the member whose place the text had taken.
+#[test]
+fn an_edit_in_an_object_with_many_texts_never_goes_to_another_member() {
+    for has_later in [false, true] {
+        let mut open = lines("[{\"o\":0}]\n");
+        let root = open.root();
+        let bulk =
+            |open: &mut Opened, path: &str, text: &str| open.bulk(&root, &[0], set_all(path, text));
+        let texts = ["{\"o\":0}", "101", "{}", "103", "104", "{\"o\":5}"];
+        let around = texts.map(|text| bulk(&mut open, "[0]", text));
+        bulk(&mut open, "[0].o", "{}");
+        bulk(&mut open, "[0].o", "{ }");
+        bulk(&mut open, "[0].o.z", "1");
+        let way = |name: &str| [item(0), key("o"), key(name)];
+        open.change(&root, 0, set(&way("z"), "3"));
+        let renamed = open.change(&root, 0, rename(&way("z"), "n"));
+        bulk(&mut open, "[0].o.n", "20");
+        let edit = open.change(&root, 0, set(&way("n"), "5"));
+        // A later text lies on the one that was edited.
+        if has_later {
+            bulk(&mut open, "[0].o.n", "21");
+        }
+        for seq in [renamed, around[1], around[5], around[4], around[3]] {
+            open.revert(seq);
+        }
+        let shown = if has_later { 21 } else { 20 };
+        assert_eq!(
+            open.saved(),
+            format!("[{{\"o\":{{\"z\":3,\"n\":{shown}}}}}]\n")
+        );
+        assert_eq!(resting(&open), [edit]);
     }
 }
 

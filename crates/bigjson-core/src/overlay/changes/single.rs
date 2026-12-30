@@ -1,5 +1,6 @@
 //! What one change of one record does to all that is pending.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
@@ -339,21 +340,46 @@ impl Text {
     fn place(&self, names: &Names) -> Option<u64> {
         let found = |index| Some((index, self.place_of(names, index)?));
         let (index, place) = (0..names.len()).find_map(found)?;
-        // Of so many names some are lost. When only the first one is left, a text that was there
-        // can be somewhere else now, and nobody knows it.
-        let is_lost = index + 1 == NAMES_MAX
-            && matches!(names[index - 1], Which::Text { seq, .. } if self.has_new_member(seq));
+        // Of so many names some are lost. Then a text that was there can be somewhere else now
+        // under a name that nobody knows any more, and the edit belongs to that one.
+        let is_lost = names.len() == NAMES_MAX && self.can_be_elsewhere(names, index);
         (!is_lost).then_some(place)
+    }
+
+    /// Whether a newer text than the one with the name at `index` can be there, too.
+    fn can_be_elsewhere(&self, names: &Names, index: usize) -> bool {
+        let is_beside = |pair: &[Which]| pair[0].is_beside(pair[1]);
+        let newer = names[..index]
+            .iter()
+            .filter(|one| !one.is_beside(names[index]));
+        let newer: BTreeSet<u64> = newer
+            .filter_map(|one| match one {
+                Which::Text { seq, .. } => Some(*seq),
+                Which::File(_) => None,
+            })
+            .collect();
+        if !newer.is_empty() && self.has_part(|part| names.can_have(part, &newer)) {
+            return true;
+        }
+        // Each text has a name yet while one has two: see `kept_of`. Otherwise whole texts can be
+        // lost, and they are older than all that are left, but for the first one.
+        index + 1 == NAMES_MAX
+            && !names.windows(2).any(is_beside)
+            && matches!(names[index - 1], Which::Text { seq, .. } if self.has_new_member(seq))
     }
 
     /// Whether a member is there that a bulk change with a number below this one has added.
     fn has_new_member(&self, below: u64) -> bool {
+        self.has_part(|part| part.is_new_member(below))
+    }
+
+    fn has_part(&self, is_it: impl Fn(&Part) -> bool) -> bool {
         let of_pieces = self.pieces.iter().flat_map(|piece| {
             let news = piece.news.iter().map(|new| &new.new.parts);
             piece.put.iter().map(|put| &put.parts).chain(news)
         });
         let mut all = self.own.iter().map(|own| &own.parts).chain(of_pieces);
-        all.any(|parts| parts.iter().any(|part| part.is_new_member(below)))
+        all.any(|parts| parts.iter().any(&is_it))
     }
 
     /// Whether a value is there. Most often it is where it was, so the pieces at that place are

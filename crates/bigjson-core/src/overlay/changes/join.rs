@@ -14,7 +14,7 @@
 //! looked at (`settle`), into a state of its own that holds only the record. When a single
 //! change comes on top, that becomes a part of the sets, and [`Fixed`] says so.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
@@ -59,7 +59,7 @@ impl Which {
     }
 
     /// Whether both are the same place in the text of one change.
-    fn is_beside(self, other: Self) -> bool {
+    pub fn is_beside(self, other: Self) -> bool {
         let place = |which| match which {
             Self::File(_) => None,
             Self::Text { seq, at, .. } => Some((seq, at)),
@@ -162,6 +162,24 @@ impl Names {
         }
     }
 
+    /// Whether a value that begins with this part has one of the texts with these numbers, and can be
+    /// this value. It is another one when both began where no other value did.
+    pub fn can_have(&self, part: &Part, texts: &BTreeSet<u64>) -> bool {
+        // A text that takes the place of a value starts with it.
+        if part.from != 0 {
+            return false;
+        }
+        let there = part.replaced();
+        let is_of = |one: &Which| matches!(one, Which::Text { seq, .. } if texts.contains(seq));
+        if !texts.contains(&part.seq) && !there.is_some_and(|names| names.iter().any(is_of)) {
+            return false;
+        }
+        match (self.last(), there.and_then(|names| names.last())) {
+            (Some(own), Some(there)) => own == there || !own.is_unique() || !there.is_unique(),
+            _ => true,
+        }
+    }
+
     fn is_equal(&self, other: &Self, known: &mut Compared) -> bool {
         self.all == other.all
             && match (&self.within, &other.within) {
@@ -184,6 +202,25 @@ fn some_of<T>(mut all: impl ExactSizeIterator<Item = T>, most: usize) -> Vec<T> 
     let mut some: Vec<T> = all.by_ref().take(most - 1).collect();
     some.extend(all.last());
     some
+}
+
+/// The names that a value keeps. Of each text the last one goes on being its name when the object
+/// around it, or the value whose place it took, gets another text: it comes from the beginning of
+/// that one. So the others of the older texts go first.
+fn kept_of(all: &[Which]) -> Vec<Which> {
+    let is_last = |at: usize| all.get(at + 1).is_none_or(|next| !next.is_beside(all[at]));
+    let lasts = (0..all.len()).filter(|at| is_last(*at)).count();
+    let mut others = NAMES_MAX.saturating_sub(lasts);
+    let mut kept = Vec::with_capacity(all.len().min(lasts + others));
+    for (at, name) in all.iter().enumerate() {
+        if is_last(at) {
+            kept.push(*name);
+        } else if others > 0 {
+            others -= 1;
+            kept.push(*name);
+        }
+    }
+    some_of(kept.into_iter(), NAMES_MAX)
 }
 
 /// To what a change has brought its text.
@@ -329,7 +366,7 @@ pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Names> {
         None => part.brought.clone().filter(|one| !one.anchors.is_empty()),
     };
     Some(Names {
-        all: some_of(all.into_iter(), NAMES_MAX).into(),
+        all: kept_of(&all).into(),
         within,
     })
 }
