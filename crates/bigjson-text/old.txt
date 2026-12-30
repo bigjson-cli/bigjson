@@ -1,6 +1,4 @@
 copies.stdin_name
-storage.row_copies
-storage.row_indexes
 suggestions.broken_lines
 suggestions.not_listed
 terminal.about

@@ -44,11 +44,11 @@ pub fn in_folder(path: impl Display) -> Text { Text::made(format!("In {path}")) 
 /// action: Open
 pub static OPEN_SESSION: Text = Text::fixed("Open");
 
-/// label: copies {size}
-pub fn row_copies(size: impl Display) -> Text { Text::made(format!("copies {size}")) }
+/// label: Copies {size}
+pub fn row_copies(size: impl Display) -> Text { Text::made(format!("Copies {size}")) }
 
-/// label: indexes {size}
-pub fn row_indexes(size: impl Display) -> Text { Text::made(format!("indexes {size}")) }
+/// label: Indexes {size}
+pub fn row_indexes(size: impl Display) -> Text { Text::made(format!("Indexes {size}")) }
 
 /// label: Sessions
 pub static SESSIONS: Text = Text::fixed("Sessions");
