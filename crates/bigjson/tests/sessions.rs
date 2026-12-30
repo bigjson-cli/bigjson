@@ -2240,7 +2240,9 @@ fn lists_with_stages_leave_the_choice() {
     let lists = vec!["[1]"; LISTS].join(",");
     let path = place.write("a.json", format!("[{lists}]"));
     let server = place.start(&["--session", "a", "a.json"]);
-    let (mut tab, hello) = server.greeted_tab();
+    // Before its index has come there, a list that nobody has seen is not found.
+    let hello = indexed(&server);
+    let mut tab = server.tab();
     let file = &hello["files"][0]["id"];
     let mut view = view_with(&[&path], "s", "a == 1");
     let mut places = Vec::new();
