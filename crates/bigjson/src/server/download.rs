@@ -171,7 +171,7 @@ impl Downloads {
     ///
     /// # Errors
     ///
-    /// `write_failed` when too many downloads wait already; `internal` when the
+    /// `busy` when too many downloads wait already; `internal` when the
     /// server has stopped or the system gives no random numbers.
     pub fn offer(&self, file: PathBuf, name: String) -> Result<String, Failure> {
         self.offer_for(file, name, DOWNLOAD_LIFETIME)
