@@ -31,10 +31,17 @@ Files: `xtask/src/measure.rs`, `xtask/src/large.rs`, `xtask/src/drive.rs`, `xtas
 
 ## Tasks
 
-- [ ] 1. A command that is killed leaves no program: test with `TERM` and `KILL`, then `drive.rs`
-- [ ] 2. The steps of `large`: `change one value and save`, `save a bulk change`, `save it again, killed five times`, `save on a disk without room`; each look can fail; the readers that compare name the place
-- [ ] 3. The rows of `measure`: `save one value`, `bulk change`, `save all of it`; each look can fail
-- [ ] 4. Run both with the shipped program, nothing beside it, and check in the tables
-- [ ] 5. What misses a goal: the cause, with a profile
-- [ ] 6. The index that stood still for 6 s after a file of 315 MB was made: the disk or the program
-- [ ] 7. Take each guard out once; all checks; push once; report
+- [x] 1. A command that is killed leaves no program: test with `TERM` and `KILL`, then `drive.rs`
+- [x] 2. The steps of `large`: `change one value and save`, `save a bulk change`, `save it again, killed five times`, `save on a disk without room`; each look can fail; the readers that compare name the place
+- [x] 3. The rows of `measure`: `save one value`, `bulk change`, `save all of it`; each look can fail
+- [x] 4. Run both with the shipped program, nothing beside it, and check in the tables
+- [x] 5. What misses a goal: the cause, with a profile
+- [x] 6. The index that stood still for 6 s after a file of 315 MB was made: the disk or the program
+- [x] 7. Take each guard out once; all checks; push once; report
+
+## Findings
+
+- **Every goal for editing and saving is met with 10 GB**, so nothing was made faster: the numbers stand in `docs/measurements/targets.md` and `large-file.md`.
+- **A sixth kill** comes just after the answer to a save, so that the new file is always looked at once. The other five are at moments of time.
+- **The index that stood still for 6 s is the disk.** A start in a new session with one field index flushes 20 small files. With an idle disk, 315 MB just written and not yet on the disk: all is ready after 0.30 to 0.42 s (12 rounds). While three other programs fill the disk: 8.1 to 8.5 s, and the flushes alone take 7.9 to 8.7 s of that, over all threads. Nothing else in the program waits. The flushes are asked for by the design (an index that a session names is on the disk).
+- **The system can refuse for a moment to forget a file** (1 to 3 times, on a busy machine). `cool` asks again.

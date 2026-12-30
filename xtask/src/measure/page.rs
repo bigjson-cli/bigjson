@@ -36,6 +36,10 @@ pub const LONG_WAIT: Duration = Duration::from_secs(1200);
 /// Between two looks at something that tells nobody when it changes.
 pub const LOOK_AGAIN: Duration = Duration::from_millis(10);
 
+/// How often the system is asked to forget a file. On a busy machine a page that somebody
+/// has in hand at that moment stays.
+const COOL_TRIES: usize = 20;
+
 /// The most records that a page asks for at once.
 pub const WINDOW: u64 = 200;
 
@@ -80,12 +84,21 @@ pub fn failed(what: &str) -> impl FnOnce(io::Error) -> Failed + '_ {
 
 /// Takes a file out of memory, or says that this is not possible here.
 pub fn cool(path: &Path) -> Result<(), Failed> {
-    if drop_from_memory(path) {
+    if is_done_at_last(|| drop_from_memory(path)) {
         return Ok(());
     }
     Err(Failed(
         "the system does not take the file out of memory".to_owned(),
     ))
+}
+
+fn is_done_at_last(mut ask: impl FnMut() -> bool) -> bool {
+    (0..COOL_TRIES).any(|round| {
+        if round > 0 {
+            thread::sleep(LOOK_AGAIN);
+        }
+        ask()
+    })
 }
 
 /// Reads a file, so that it is in memory if there is room.
@@ -869,6 +882,21 @@ mod tests {
     #[test]
     fn a_file_that_cannot_leave_the_memory_is_told() {
         assert!(cool(Path::new("no/such/file")).is_err());
+    }
+
+    #[test]
+    fn a_busy_system_is_asked_again() {
+        let after = |refusals: usize| {
+            let mut asked = 0;
+            let is_done = is_done_at_last(|| {
+                asked += 1;
+                asked > refusals
+            });
+            (is_done, asked)
+        };
+        assert_eq!(after(0), (true, 1));
+        assert_eq!(after(3), (true, 4));
+        assert_eq!(after(COOL_TRIES), (false, COOL_TRIES));
     }
 
     #[test]
