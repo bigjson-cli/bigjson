@@ -411,6 +411,7 @@ mod tests {
                 },
             ],
             partly: true,
+            shape: profile::Shape::default(),
         };
         let answer = serde_json::to_value(super::profile(&given)).expect("JSON");
         assert_eq!(

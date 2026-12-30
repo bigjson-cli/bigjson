@@ -1,0 +1,114 @@
+# Why a schema is refused (Schema reference, section 11). `place` is a JSON pointer into the
+# schema, such as `#/properties/a/type`.
+
+[not_json]
+kind = "error"
+code = "schema"
+where = "under the text of the schema"
+text = "Not valid JSON: {reason:text} (line {line:plain}, column {column:plain})"
+
+[not_a_schema]
+kind = "error"
+code = "schema"
+where = "under the text of the schema"
+text = "Not a valid schema: {reason:text}"
+
+[outside]
+kind = "error"
+code = "schema_ref"
+where = "under the text of the schema"
+text = "References to other files or URLs are not followed: {reference}"
+
+[not_an_object]
+kind = "reason"
+text = "a schema is a JSON object"
+
+[too_long]
+kind = "reason"
+text = "a schema has at most {max:number} bytes"
+
+[needs_schema]
+kind = "reason"
+text = "{place} must be a schema"
+
+[needs_list_of_schemas]
+kind = "reason"
+text = "{place} must be a list of schemas"
+
+[needs_object_of_schemas]
+kind = "reason"
+text = "{place} must be an object of schemas"
+
+[needs_type]
+kind = "reason"
+text = "{place} must be the name of a type or a list of such names"
+
+[unknown_type]
+kind = "reason"
+text = "{place} names the unknown type {name}"
+
+[needs_list]
+kind = "reason"
+text = "{place} must be a list"
+
+[needs_text]
+kind = "reason"
+text = "{place} must be a text"
+
+[needs_list_of_texts]
+kind = "reason"
+text = "{place} must be a list of texts"
+
+[needs_object]
+kind = "reason"
+text = "{place} must be an object"
+
+[needs_number]
+kind = "reason"
+text = "{place} must be a number"
+
+[needs_number_above_zero]
+kind = "reason"
+text = "{place} must be a number above 0"
+
+[needs_whole_number]
+kind = "reason"
+text = "{place} must be a whole number from 0"
+
+# `yes` and `no` are the words of JSON, `true` and `false`.
+[needs_true_or_false]
+kind = "reason"
+text = "{place} must be {yes} or {no}"
+
+[leads_to_nothing]
+kind = "reason"
+text = "{place} leads to nothing"
+
+[leads_back]
+kind = "reason"
+text = "{place} leads back to itself"
+
+[pattern_not_valid]
+kind = "reason"
+text = "{place} is not a valid regular expression"
+
+# The reference says "uses" here and in the next one: a word that `plain.txt` does not have yet.
+[look_around]
+kind = "reason"
+text = "{place} has look-around such as (?=…), which is not supported"
+
+[back_references]
+kind = "reason"
+text = '{place} has back-references such as \1, which are not supported'
+
+[pattern_too_large]
+kind = "reason"
+text = "{place} is a regular expression that is too large"
+
+[too_many_patterns]
+kind = "reason"
+text = "{place} is one regular expression too many: a schema has at most {max:number}"
+
+[patterns_too_long]
+kind = "reason"
+text = "{place} is one regular expression too many: together they have at most {max:number} bytes"
