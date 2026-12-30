@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -27,6 +27,9 @@ const LAST_WORDS_TIME_MAX: Duration = Duration::from_secs(1);
 
 /// Between two looks at something that tells nobody when it changes.
 const LOOK_AGAIN: Duration = Duration::from_millis(2);
+
+/// How long a process may take until it is seen to run its program.
+const SETTLE_TIME_MAX: Duration = Duration::from_secs(1);
 
 /// How many of the last lines about problems are kept.
 const PROBLEMS_MAX: usize = 20;
@@ -67,31 +70,32 @@ impl Driven {
     /// running. On Linux one is refused; a compiled wrapper that starts another program is
     /// not noticed. `data` cannot be empty: the program would use the folders of the user.
     pub fn start(program: &Path, args: &[&OsStr], data: &Path) -> Result<Self, Failed> {
-        Self::start_as(program, args, data, is_itself)
+        Self::start_as(program, args, data, runs_instead)
     }
 
     /// As `start`, and takes a script. For tests that need one in place of the program.
     #[cfg(test)]
     #[allow(dead_code, reason = "used by tests/drive.rs")]
     pub fn start_script(script: &Path, args: &[&OsStr], data: &Path) -> Result<Self, Failed> {
-        Self::start_as(script, args, data, |_, _| true)
+        Self::start_as(script, args, data, |_, _| None)
     }
 
     fn start_as(
         program: &Path,
         args: &[&OsStr],
         data: &Path,
-        is_right: fn(&Path, u32) -> bool,
+        instead: fn(&Path, u32) -> Option<PathBuf>,
     ) -> Result<Self, Failed> {
         if data.as_os_str().is_empty() {
             return Err(Failed("the folder for the data has no name".to_owned()));
         }
         let began = Instant::now();
         let mut process = Process::start(program, args, data)?;
-        if !is_right(program, process.child.id()) {
+        if let Some(runs) = instead(program, process.child.id()) {
             return Err(Failed(format!(
-                "{} is not the program itself, but something that starts it",
-                program.display()
+                "{} is not the program itself, but something that starts it: {} runs",
+                program.display(),
+                runs.display()
             )));
         }
         let link = process.link(ANSWER_TIME_MAX)?;
@@ -490,12 +494,22 @@ impl Drop for Process {
     }
 }
 
-/// Whether the process runs this very file. For a script it is the shell that runs.
-/// `true` where the system does not tell, and for one that has ended already.
-fn is_itself(program: &Path, process: u32) -> bool {
-    match fs::read_link(format!("/proc/{process}/exe")) {
-        Ok(runs) => fs::canonicalize(program).is_ok_and(|program| program == runs),
-        Err(_) => true,
+/// What the process runs when that is not this very file. For a script it is the shell.
+/// `None` where the system does not tell, and for one that has ended already.
+///
+/// One look is not enough: on one of the machines of GitHub the first one found something
+/// else once. A script stays one, however often it is looked at.
+fn runs_instead(program: &Path, process: u32) -> Option<PathBuf> {
+    let begun = Instant::now();
+    loop {
+        let runs = fs::read_link(format!("/proc/{process}/exe")).ok()?;
+        if fs::canonicalize(program).is_ok_and(|program| program == runs) {
+            return None;
+        }
+        if begun.elapsed() > SETTLE_TIME_MAX {
+            return Some(runs);
+        }
+        thread::sleep(LOOK_AGAIN);
     }
 }
 
