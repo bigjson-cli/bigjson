@@ -618,6 +618,26 @@ describe.each([
     expect(session.saved?.changed).toBeUndefined();
   });
 
+  it('a place keeps its search', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const [work, empty] = [await shown.idOf('work'), await shown.idOf('empty')];
+    expect(await session.setSearch('odd', { isNow: true })).toBe(true);
+    await session.openSession(empty);
+    const saved = backend
+      .requests('session.save')
+      .at(-1)
+      ?.view.places.find(({ search }) => search);
+    expect(saved).toMatchObject({ file: DOCUMENT, filter: 'n >= 100', search: 'odd' });
+    backend.sent.length = 0;
+    await session.openSession(work);
+    await until(() => Boolean(session.place?.windows), 'the view');
+    expect(session.place).toMatchObject({ search: 'odd', filter: { text: 'n >= 100', search: 'odd' } });
+    expect(shown.opened()).toEqual([
+      [listA, { mode: 'filter', text: 'n >= 100', within: [{ text: 'odd', search: true }] }],
+    ]);
+  });
+
   it('a place keeps its query', async () => {
     const shown = await show({}, (backend) => {
       backend.reply = ({ op }) =>
