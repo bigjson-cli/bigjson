@@ -181,7 +181,7 @@ async fn previewed(
         // The columns are those of the moment of the rows.
         let (taken, profile) = if settings.needs_fields() {
             settings.missing()?;
-            let taken = taken_of(app, Arc::clone(&view)).await?;
+            let taken = taken_of(app, Arc::clone(&view), &context.call.cancel).await?;
             files.start_track(taken.track());
             let profile = files.profile_at(&view.track, taken.moment(), false);
             let profile = profile.await?;
@@ -217,7 +217,7 @@ async fn previewed(
         Some(taken) => taken,
         None => tokio::select! {
             biased;
-            taken = taken_of(app, view) => taken?,
+            taken = taken_of(app, view, &context.call.cancel) => taken?,
             () = time.is_over() => return Ok(nothing_yet()),
         },
     };
