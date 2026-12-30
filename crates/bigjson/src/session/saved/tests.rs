@@ -8,6 +8,7 @@ use crate::browse::Access;
 use crate::folders::Folders;
 use crate::protocol::{
     FileKind, PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionStage, StageId,
+    ViewKind,
 };
 use crate::saved_sessions::{Origin, SavedSessions};
 use crate::server::testing::runtime;
@@ -76,6 +77,7 @@ fn list(name: &str) -> ContainerPath {
 
 fn place_in(file: &str, name: &str) -> SessionPlace {
     SessionPlace {
+        search: None,
         file: file.to_owned(),
         container: list(name),
         filter: None,
@@ -122,6 +124,8 @@ fn with_tree(file: &str, name: &str) -> SessionPlace {
 
 fn view(places: Vec<SessionPlace>) -> SessionView {
     SessionView {
+        chosen: Vec::new(),
+        wanted: None,
         active: None,
         places,
     }
@@ -517,6 +521,7 @@ fn the_files_leave_the_rest_of_a_message_to_the_view() {
     // And the open files, which stand in `hello` beside it.
     let open: Vec<_> = (0..500)
         .map(|number| OpenFile {
+            holds: ViewKind::List,
             id: FileId(number),
             path: odd[0].clone(),
             name: "a".to_owned(),
