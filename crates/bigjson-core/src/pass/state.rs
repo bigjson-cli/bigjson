@@ -366,6 +366,15 @@ impl State {
         self.clock
     }
 
+    /// Whether [`open`](Self::open) would go on with a pass that has counted something.
+    pub(super) fn has_counted(&self, container: &Arc<dyn Container>, name: &str, rev: u64) -> bool {
+        let mut known = self.passes_of(address(Arc::as_ptr(container)).addr());
+        known.any(|(_, pass)| {
+            let is_it = pass.name == name && pass.rev == rev && pass.failure.is_none();
+            is_it && pass.tally.chunks > 0
+        })
+    }
+
     /// The pass for this container, name and `rev`, with one more hold: its number
     /// and that of the hold. The test comes back when it is not needed.
     pub(super) fn open(

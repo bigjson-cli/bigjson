@@ -16,7 +16,7 @@ use bigjson_core::container::{Chunk, Container, Direction, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::limits::{CHANGE_TEXT_MAX_BYTES, PROGRESS_EVENTS_PER_SECOND};
 use bigjson_core::overlay::changes::{Action, Step};
-use bigjson_core::pass::{Answered, Candidate, Count, Filtered, RecordTest, Verdict};
+use bigjson_core::pass::{Answered, Candidate, Count, Filtered, News, RecordTest, Verdict};
 use bigjson_core::rows::{RowPlace, RowSearch};
 use bigjson_text::{Text, editing, files as files_texts, filters};
 use tokio::sync::watch;
@@ -328,6 +328,44 @@ impl Filter {
         filter: CompiledFilter,
         moment: Moment,
     ) -> Result<Self, Failure> {
+        let open = |files: &Files, name: &str, test: Arc<dyn RecordTest>, news: News| {
+            let passes = files.passes();
+            let pass = passes.open_at(track, name, test, &moment, news)?;
+            Ok(Some((pass, moment)))
+        };
+        let opened = Self::opened_by(files, track, filter, open)?;
+        opened.ok_or_else(|| Error::Fault.into())
+    }
+
+    /// A filter that goes on from what another one of its name has counted, or from what is
+    /// kept of the moment `before`. `None`: nobody has counted anything. The caller then opens
+    /// one that begins anew.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the system gives no thread.
+    pub(super) fn go_on(
+        files: &Files,
+        track: &Arc<Track>,
+        filter: CompiledFilter,
+        before: Option<Moment>,
+    ) -> Result<Option<Self>, Failure> {
+        Self::opened_by(files, track, filter, |files, name, test, news| {
+            files.passes().go_on(track, name, &test, before, &news)
+        })
+    }
+
+    fn opened_by(
+        files: &Files,
+        track: &Arc<Track>,
+        filter: CompiledFilter,
+        open: impl FnOnce(
+            &Files,
+            &str,
+            Arc<dyn RecordTest>,
+            News,
+        ) -> Result<Option<(Filtered, Moment)>, Failure>,
+    ) -> Result<Option<Self>, Failure> {
         let CompiledFilter {
             name,
             condition,
@@ -348,13 +386,16 @@ impl Filter {
         let asked = Arc::<ByCondition>::clone(&test);
         let unindexed = files.unindexed(track, condition.condition().reads());
         let failures_before = track.index_failures();
+        let Some((pass, moment)) = open(files, &name, asked, tell)? else {
+            return Ok(None);
+        };
         let held = Held {
-            pass: Arc::new(passes.open_at(track, &name, asked, &moment, tell)?),
+            pass: Arc::new(pass),
             condition,
             in_use: passes.hold(),
         };
-        let route = passes.route(track, &name, moment.rev);
-        Ok(Self {
+        let route = passes.route(track, &name, &moment);
+        Ok(Some(Self {
             name,
             test,
             scope,
@@ -370,7 +411,7 @@ impl Filter {
             room: Mutex::new(room),
             news,
             told: Mutex::new(Told::Nothing),
-        })
+        }))
     }
 
     pub(super) fn highlights(&self) -> Vec<Highlight> {
@@ -1922,6 +1963,59 @@ mod tests {
             let told = told_until_right(&place, &view, &mut None).await;
             assert_eq!((told.len(), &told[0]["matched"]), (1, &json!(0)));
             assert_eq!(told[0]["cancelled"], true);
+        });
+    }
+
+    /// A view has counted all and is on its way: it has left the state from which somebody else
+    /// comes, and the file is further already. Nobody reads the file again for that.
+    #[test]
+    fn a_filter_goes_on_from_wherever_another_one_is() {
+        in_runtime(async {
+            let gate = PassGate::new();
+            gate.open();
+            let place = Place::of("1\n2\n3\n", Some(gate.clone()));
+            let view = place.view(&place.call(), ". > 1").await;
+            place.files.start_track(&view.track);
+            place.counted(&view).await;
+            let read = gate.read();
+            gate.close();
+            let go_on_as = async |text: &str| {
+                let filter = place.compiled(&all(), text).await.expect("it compiles");
+                let opened = Filter::go_on(&place.files, &view.track, filter, None);
+                opened.expect("there are threads")
+            };
+            first_line(&place, "5");
+            go_on(&place, &view);
+            first_line(&place, "6");
+            let filter = go_on_as(". > 1").await.expect("the view has counted all");
+            assert_eq!((filter.rev(), place.file.rev()), (Some(1), 2));
+            let reached = filter.catch_up(&place.files, (&view.file, &view.track), true);
+            assert_eq!(reached.expect("it is open"), Reached::Newest);
+            let until = Instant::now() + PATIENCE;
+            loop {
+                let seen = filter.count(ViewId(0)).expect("it is open");
+                if seen.count.done {
+                    assert_eq!((seen.rev, seen.count.matched), (2, 3));
+                    break;
+                }
+                assert!(Instant::now() < until, "it reads the file again");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(gate.read(), read);
+            drop(filter);
+
+            // The gate is closed, so this one has begun and counted nothing.
+            let _begun = place.view(&place.call(), ". > 2").await;
+            assert!(go_on_as(". > 2").await.is_none(), "nothing is counted");
+            let filter = view.filter.as_ref().expect("a filter");
+            assert_eq!(filter.route_moments(), 1);
+            filter.end();
+            assert_eq!(
+                filter.route_moments(),
+                0,
+                "it still holds a state of the file"
+            );
+            assert!(go_on_as(". > 1").await.is_none(), "the view has ended");
         });
     }
 
