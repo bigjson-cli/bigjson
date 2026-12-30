@@ -349,7 +349,7 @@ it('a failed download shows no path', async () => {
     ['outside_root', `${path} is outside`, exportTexts.notWritten],
     ['write_failed', 'C:\\downloads\\6b1f is gone', exportTexts.notWritten],
     // The program names no path, and says what to do.
-    ['write_failed', '8 downloads are waiting already.', '8 downloads are waiting already.'],
+    ['busy', '8 downloads are waiting already.', '8 downloads are waiting already.'],
   ];
   for (const [code, message, shown] of answers) {
     backend.reply = ({ op }) => (op === 'export' ? failure(code, message) : undefined);

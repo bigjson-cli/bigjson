@@ -88,8 +88,6 @@ function reasonOf({ code, message }: RequestError, isDownload: boolean): Text | 
   if (code === 'cancelled') return null;
   if (!isDownload) return message;
   if (code === 'no_space') return texts.noSpaceDownload;
-  // Such as "8 downloads are waiting already", which says what to do.
-  if (code === 'write_failed' && !/[\\/]/.test(message)) return message;
   const isAboutPath = ['write_failed', 'exists', 'outside_root', 'not_found', 'no_permission', 'read_only'];
   return isAboutPath.includes(code) ? texts.notWritten : message;
 }

@@ -135,7 +135,7 @@ impl Downloads {
     ///
     /// # Errors
     ///
-    /// `write_failed` when the folder cannot be made, and when too many
+    /// `write_failed` when the folder cannot be made, `busy` when too many
     /// downloads wait already.
     pub fn place(&self) -> Result<PathBuf, Failure> {
         if self.is_full() {
@@ -271,7 +271,7 @@ fn lock(offers: &Mutex<Offers>) -> MutexGuard<'_, Offers> {
 
 fn too_many() -> Failure {
     Failure::said(
-        ErrorCode::WriteFailed,
+        ErrorCode::Busy,
         exporting::too_many_downloads(OFFERS_MAX as u64),
     )
 }
@@ -477,7 +477,7 @@ mod tests {
             .map(|_| offer(DOWNLOAD_LIFETIME).expect("a file").1)
             .map(|offered| offered.expect("there is room"))
             .collect();
-        let refusal = Failure::said(ErrorCode::WriteFailed, exporting::too_many_downloads(8));
+        let refusal = Failure::said(ErrorCode::Busy, exporting::too_many_downloads(8));
         // Told before anything is written, and again at the end.
         assert_eq!(downloads.place(), Err(refusal.clone()));
         let (file, refused) = offer(DOWNLOAD_LIFETIME).expect("a file");
