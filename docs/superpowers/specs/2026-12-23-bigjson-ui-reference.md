@@ -740,16 +740,19 @@ Under a filter it lands on the first visible record at or after the target (else
 
 ---
 
-## 10. Keyboard shortcuts
+## 10. Keyboard shortcuts **[product]**
 
-"Dialog" says whether the shortcuts dialog lists it. Global keys do nothing while a modal dialog is open (the browser's own `⌘S` / `⌘O` then applies). Plain global keys do nothing while the focus is in an input, text area, select or editable element.
+As the product has them. "Dialog" says whether the shortcuts dialog lists the key. Global keys do nothing while a modal dialog is open (the browser's own `⌘S` / `⌘O` then applies). Those without `⌘` or `Ctrl` do nothing while the focus is in an input, text area, select or editable element; those of a list need an open file.
 
 | Key | Where | Action | Dialog |
 |---|---|---|---|
-| `/` | global | Focus the filter and select its text | yes |
+| `/` | global | Go to the search, and select its text | yes |
+| `F` or `f` | global | Open the filter popup | yes |
 | `?` | global | Shortcuts dialog | yes |
 | `G` or `g` | global | Go to | yes |
 | `Backspace` | global, when zoomed | Back to the parent list | yes |
+| `I` or `i` | global | Indexes of the list on the screen, or closes the panel | yes |
+| `Shift S` | global, also without a file | All sessions | yes |
 | `⌘O` / `Ctrl O` | global, also while typing | Open files | yes |
 | `⌘S` / `Ctrl S` | global, also while typing | Save | yes |
 | `⌘Z` / `Ctrl Z` | global, not while typing | Undo | yes |
@@ -761,20 +764,31 @@ Under a filter it lands on the first visible record at or after the target (else
 | `Home` `End` | data view | First record / end of file | yes |
 | `→` | data view, current line | Expand (on a lazy list: zoom in) | yes |
 | `←` | data view, current line | Collapse an open line; else go to the line that holds it; nothing on a collapsed record | yes |
-| `Enter` | data view, current line | Edit | yes |
-| `⌥ click` / `Alt click` | record expand arrow | Expand fully | yes |
+| `Shift →` | data view, current line | Expand the record fully | yes |
+| `.` `,` | data view, a collapsed record | Next, previous value of the record; the actions of the line are about it | yes |
+| `Enter` | data view, current line | Edit the value, or the record; a picked value | yes |
+| `Shift F10`, the menu key | data view, current line | The menu of the line | no |
+| `⌥ click` / `Alt click` | expand arrow of a record | Expand fully | yes |
 | Double-click | value | Edit it | yes |
-| Shift click | chips, history, cheat sheet, card, Filter by this | Add with `and` | yes |
-| `Enter` | filter input | Apply | yes |
+| `Enter` | search | Look at once, and go to the records | yes |
+| `Esc` | search | Empty it; when it is empty, go to the records | no |
+| `⌘Enter` / `Ctrl Enter` | filter popup | Apply | yes |
+| `Enter` | a box of `Tree` | Apply; with an entry of its list chosen: accept that | no |
 | `Tab` | completion | Accept | yes |
-| `↓` | filter input | Open completion | yes |
-| `Ctrl Space` | filter input | Open completion | yes |
+| `↓` | `Code`, on its last line | Open completion | yes |
+| `Ctrl Space` | `Code` | Open completion | yes |
 | `↑` `↓`, `Enter` | completion | Move, accept | yes |
-| `Esc` | filter input | Close completion; else back to applied filter; else leave to the data | partly (`Back to the applied filter`) |
-| `Enter`, `Esc` | inline value | Apply the new value; leave the value as it is | yes |
+| `⌘Z`, `⇧⌘Z` / `Ctrl Z`, `Ctrl Shift Z` | filter popup | Undo, redo the draft; never the pending changes | no |
+| `Esc` | filter popup | Close the list of completions; else the popup, which keeps the draft | partly (`Close a menu, dialog or card`) |
+| Shift click, `Shift Enter` | suggested and recent filters, the syntax, the card of a field, `Filter by this` | Add with `and` | yes |
+| `Enter`, `Esc` | the field of a value | Apply the new value; leave the value as it is | yes |
 | `⌘Enter` / `Ctrl Enter`, `Esc` | JSON editor | Apply the new JSON; leave the record as it is | yes |
+| `⌘Enter` / `Ctrl Enter` | export dialog | Export | yes |
 | `Esc` | popover, menu, dialog, drawer (focus inside), field card | Close | yes |
-| `↑` `↓` `Home` `End` | menus, history, all suggestions, file list | Move | yes |
+| `↑` `↓` `Home` `End` | menus, recent queries, the list of the Open dialog | Move | yes |
+| `↑` `↓` | the list of files | Move along the names, or along the boxes | no |
+| `Enter`, `Space` | the name of a file | View only this file; add it or take it out | no |
+| `⌘A` / `Ctrl A` | the list of files | View all files | no |
 | `→` / `←` | field / field card | Enter / leave the card | yes |
 
 The line keys ignore any pressed with `⌘`, `Ctrl` or `Alt`. Every shortcut the dialog lists is handled by the code.
@@ -783,11 +797,13 @@ Shortcuts dialog (title `Keyboard shortcuts`, button `Close`, 2 columns), with t
 
 | Section | Entries (meaning: key) |
 |---|---|
-| Filter | Focus the filter: `/` · Apply the filter: `Enter` · Accept a completion: `Tab` · Open completion: `↓`, `Ctrl Space` · Move in the completion list, accept: `↑ ↓ Enter` · Back to the applied filter: `Esc` · Make the filter a stage: `N` · Apply and make it a stage: `⌘Enter` / `Ctrl Enter` |
-| Move | Previous, next line: `↑ ↓` · Next, previous value of a record: `. ,` · Page down (Shift: up): `Space` · Page up, down: `PgUp PgDn` · First, last record: `Home End` · Go to a record or percentage: `G` · Back to the parent list: `Backspace` · All stages: `T` |
-| Collapse and expand | Expand, collapse: `→ ←` · Expand a record fully: `Shift →`, and `⌥ click` / `Alt click` |
-| Edit | Edit the current value: `Enter` · Edit a value: `Double-click` · Apply the new value: `Enter` · Leave the value as it is: `Esc` · Apply the new JSON of a record: `⌘Enter` / `Ctrl Enter` · Leave the record as it is: `Esc` · Undo · Redo · Save |
-| General | Open files · Export, in the export dialog: `⌘Enter` / `Ctrl Enter` · All sessions: `Shift S` · Indexes of the list on screen: `I` · This list: `?` · Add a filter with "and": `Shift click`, `Shift Enter` · Close a menu, dialog or card: `Esc` · Move in a menu or the file list: `↑ ↓ Home End` · Into the card of a field and back: `→ ←` |
+| Filter | Go to the search: `/` · Go to the records: `Enter` · Open the filter: `F` · Apply the filter: `⌘Enter` / `Ctrl Enter` · Accept a completion: `Tab` · Open completion: `↓` · Open completion: `Ctrl Space` · Move in the completion list, accept: `↑ ↓ Enter` |
+| Move | Previous, next line: `↑ ↓` · Next, previous value of a record: `. ,` · Page down (Shift: up): `Space` · Page up, down: `PgUp PgDn` · First, last record: `Home End` · Go to a record or percentage: `G` · Back to the parent list: `Backspace` |
+| Collapse and expand | Expand, collapse: `→ ←` · Expand a record fully: `Shift →` · Expand a record fully: `⌥ click` / `Alt click` |
+| Edit | Edit the current value: `Enter` · Edit a value: `Double-click` · Apply the new value: `Enter` · Leave the value as it is: `Esc` · Apply the new JSON of a record: `⌘Enter` / `Ctrl Enter` · Leave the record as it is: `Esc` · Undo: `⌘Z` / `Ctrl Z` · Redo: `⇧⌘Z` / `Ctrl Shift Z` · Redo: `⌘Y` / `Ctrl Y` · Save: `⌘S` / `Ctrl S` |
+| General | Open files: `⌘O` / `Ctrl O` · Export, in the export dialog: `⌘Enter` / `Ctrl Enter` · All sessions: `Shift S` · Indexes of the list on screen: `I` · This list: `?` · Add a filter with "and": `Shift click` · Add a filter with "and": `Shift Enter` · Close a menu, dialog or card: `Esc` · Move in a menu or the file list: `↑ ↓ Home End` · Into the card of a field and back: `→ ←` |
+
+Below them stand four sentences about writing a filter inside of a query.
 
 ---
 
@@ -1580,7 +1596,6 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 | Section 3, "Filter bar", "Suggestion strip" and "View bar" | One bar above the records: the search, `Filter` and `More`. The records start below it |
 | Section 5, the filter bar: the input, the order of `Esc`, the history and the cheat sheet | The filter popup, with `Recent` and `Syntax`. The language, the colors, the errors and the completion list are those of section 5 |
 | Section 5, the suggestions below the bar | `Suggested` in the popup |
-| Section 10, the keys of the filter input, and `N` and `Ctrl Enter` "apply, and make it a stage" | The keys below |
 | Section 19, the button `Export…` beside `Bulk edit` | The entries of `More` |
 | Section 20, stages | Gone. A session that has stages opens with their filters joined, and says so |
 | Section 21, the button `Bulk edit` | The entry of `More` |
