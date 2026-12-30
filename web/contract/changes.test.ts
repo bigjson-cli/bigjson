@@ -784,7 +784,7 @@ describe('the demo server and the program', () => {
       '{"o":{"n":5}}',
       false,
     ]);
-    // An item gets twice as many names with each bulk change, and the program keeps not all of them.
+    // Each bulk change gives the item one more name, and the program keeps not all of very many.
     const many: typeof histories = [
       [
         '{"l":[0]}',

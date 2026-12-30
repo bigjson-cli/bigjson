@@ -1446,8 +1446,8 @@ fn an_edit_of_a_value_with_many_texts_does_not_rest_for_a_later_member() {
 
 /// A text has one name for each name of the object that got it. When these are so many that some
 /// are lost, the text is still found by the one that is left, and the edit stays with it. Each bulk
-/// change gives an item twice as many names, and a member one more: with 31 texts it has 32, with 32
-/// it has 33, and with 63 it has 64.
+/// change gives an item or a member one more: with 31 texts it has 32, with 32 it would have 33,
+/// and with 63 it would have 64.
 #[test]
 fn an_edit_stays_in_an_object_with_many_texts() {
     for (text, object, member, before, behind) in [
@@ -1531,10 +1531,10 @@ fn an_edit_stays_with_an_item_whose_texts_went_to_its_neighbour() {
     }
 }
 
-/// But when the text that was edited is somewhere else then, under a name that is lost, the edit
-/// rests. It never goes to the member whose place the text had taken.
+/// The text goes from one member to another, and the object around it has lost most of its texts.
+/// The edit goes with the text, and not to the member whose place that had taken.
 #[test]
-fn an_edit_in_an_object_with_many_texts_never_goes_to_another_member() {
+fn an_edit_goes_with_its_text_in_an_object_with_many_texts() {
     for has_later in [false, true] {
         let mut open = lines("[{\"o\":0}]\n");
         let root = open.root();
@@ -1549,7 +1549,7 @@ fn an_edit_in_an_object_with_many_texts_never_goes_to_another_member() {
         open.change(&root, 0, set(&way("z"), "3"));
         let renamed = open.change(&root, 0, rename(&way("z"), "n"));
         bulk(&mut open, "[0].o.n", "20");
-        let edit = open.change(&root, 0, set(&way("n"), "5"));
+        open.change(&root, 0, set(&way("n"), "5"));
         // A later text lies on the one that was edited.
         if has_later {
             bulk(&mut open, "[0].o.n", "21");
@@ -1557,13 +1557,89 @@ fn an_edit_in_an_object_with_many_texts_never_goes_to_another_member() {
         for seq in [renamed, around[1], around[5], around[4], around[3]] {
             open.revert(seq);
         }
-        let shown = if has_later { 21 } else { 20 };
+        let shown = if has_later { 21 } else { 5 };
         assert_eq!(
             open.saved(),
             format!("[{{\"o\":{{\"z\":3,\"n\":{shown}}}}}]\n")
         );
-        assert_eq!(resting(&open), [edit]);
+        assert_eq!(resting(&open), []);
     }
+}
+
+/// An item that came with a text began under several names, and any of them can be the one that is
+/// left: here the object around its list is a new member then.
+#[test]
+fn an_edit_stays_in_an_item_whose_object_is_a_new_member() {
+    let saved = without_the_first("{\"b\":1}", |open, root| {
+        let first = open.change(root, 0, rename(&[key("b")], "a"));
+        open.bulk(root, &[0], set_all("a", "{}"));
+        open.bulk(root, &[0], set_all("a.l", "[0]"));
+        open.bulk(root, &[0], set_all("a.l[0]", "{\"n\":1}"));
+        let way = [key("a"), key("l"), item(0), key("n")];
+        open.change(root, 0, set(&way, "5"));
+        first
+    });
+    assert_eq!(saved, "{\"b\":1,\"a\":{\"l\":[{\"n\":5}]}}");
+}
+
+/// At the limit of the names, and beyond it, an edit is written, or it rests and says so. Each of
+/// these has once gone wrong.
+#[test]
+fn an_edit_at_the_limit_of_the_names_is_written_or_rests() {
+    // By hand a member takes the name of one that is gone, and that one is there again.
+    for texts in [5, 29, 30, 31, 32, 33, 63] {
+        let mut open = lines("{\"b\":0}\n");
+        let root = open.root();
+        for text in 0..texts {
+            open.bulk(&root, &[0], set_all("b", &(1_000 + text).to_string()));
+        }
+        open.bulk(&root, &[0], set_all("a", "1"));
+        let removed = open.bulk(&root, &[0], remove_all("a"));
+        open.change(&root, 0, rename(&[key("b")], "a"));
+        open.bulk(&root, &[0], set_all("a", "77"));
+        open.change(&root, 0, set_one("a", "9999"));
+        open.revert(removed);
+        assert_eq!(open.saved(), "{\"b\":9999,\"a\":77}\n", "{texts}");
+        assert_eq!(resting(&open), [], "{texts}");
+    }
+    let of_item = |texts: &[(&str, &str)], way: &[PathStep], back: &[usize]| {
+        let mut open = lines("[{\"o\":0}]\n");
+        let root = open.root();
+        let made = texts.iter().map(|(path, text)| (*path, *text));
+        let made: Vec<u64> = made
+            .map(|(path, text)| open.bulk(&root, &[0], set_all(path, text)))
+            .collect();
+        open.change(&root, 0, set(way, "9999"));
+        for at in back {
+            open.revert(made[*at]);
+        }
+        (open.saved(), resting(&open))
+    };
+    let texts = [
+        ("[0]", "{}"),
+        ("[0]", "101"),
+        ("[0]", "{\"o\":2}"),
+        ("[0]", "{}"),
+        ("[0]", "{\"o\":4}"),
+        ("[0]", "{}"),
+        ("[0].o", "{\"n\":4,\"z\":0}"),
+        ("[0].o.n", "20"),
+        ("[0].o.n", "77"),
+    ];
+    let way = |name: &str| [item(0), key("o"), key(name)];
+    let expected = "[{\"o\":{\"n\":9999,\"z\":0}}]\n".to_owned();
+    assert_eq!(of_item(&texts, &way("n"), &[8, 5]), (expected, Vec::new()));
+    let texts = [
+        ("[0]", "{}"),
+        ("[0]", "102"),
+        ("[0]", "{\"o\":5}"),
+        ("[0].o", "{}"),
+        ("[0].o", "{\"z\":1}"),
+        ("[0].o.z", "20"),
+        ("[0].o.z", "77"),
+    ];
+    let expected = "[{\"o\":{\"z\":9999}}]\n".to_owned();
+    assert_eq!(of_item(&texts, &way("z"), &[4]), (expected, Vec::new()));
 }
 
 /// The member that comes back began in an older text than the one that was edited.

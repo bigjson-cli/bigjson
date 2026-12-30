@@ -14,7 +14,7 @@
 //! looked at (`settle`), into a state of its own that holds only the record. When a single
 //! change comes on top, that becomes a part of the sets, and [`Fixed`] says so.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
@@ -59,7 +59,7 @@ impl Which {
     }
 
     /// Whether both are the same place in the text of one change.
-    pub fn is_beside(self, other: Self) -> bool {
+    fn is_beside(self, other: Self) -> bool {
         let place = |which| match which {
             Self::File(_) => None,
             Self::Text { seq, at, .. } => Some((seq, at)),
@@ -78,6 +78,8 @@ pub(super) struct Names {
     /// Where the text of a bulk change stands in which the value began. `None`: its last name is
     /// that of no other value.
     within: Option<Arc<Brought>>,
+    /// A bulk change has put a text in the place of this item of a list. See [`Names::lasting`].
+    is_item: bool,
 }
 
 impl std::ops::Deref for Names {
@@ -106,6 +108,7 @@ impl<const N: usize> From<[Which; N]> for Names {
         Self {
             all: all.into(),
             within: None,
+            is_item: false,
         }
     }
 }
@@ -116,6 +119,21 @@ impl Names {
     fn before(&self, index: usize) -> Option<usize> {
         let mut rest = (index + 1)..self.len();
         rest.find(|at| !self[*at].is_beside(self[index]))
+    }
+
+    /// The names by which a later bulk change can tell the value. A text that has taken the place of
+    /// an item is there only as long as that item, and is never a value of its own: so of an item
+    /// the names of its beginning say all. With every name, each bulk change would double them.
+    fn lasting(&self, is_item: bool) -> &[Which] {
+        if !is_item && !self.is_item {
+            return &self.all;
+        }
+        let own = |last: &Which| {
+            self.iter()
+                .rposition(|one| !one.is_beside(*last) && one != last)
+        };
+        let from = self.last().and_then(own).map_or(0, |at| at + 1);
+        &self.all[from..]
     }
 
     /// Whether these can be the names of one value at two moments, between which an earlier change
@@ -162,24 +180,6 @@ impl Names {
         }
     }
 
-    /// Whether a value that begins with this part has one of the texts with these numbers, and can be
-    /// this value. It is another one when both began where no other value did.
-    pub fn can_have(&self, part: &Part, texts: &BTreeSet<u64>) -> bool {
-        // A text that takes the place of a value starts with it.
-        if part.from != 0 {
-            return false;
-        }
-        let there = part.replaced();
-        let is_of = |one: &Which| matches!(one, Which::Text { seq, .. } if texts.contains(seq));
-        if !texts.contains(&part.seq) && !there.is_some_and(|names| names.iter().any(is_of)) {
-            return false;
-        }
-        match (self.last(), there.and_then(|names| names.last())) {
-            (Some(own), Some(there)) => own == there || !own.is_unique() || !there.is_unique(),
-            _ => true,
-        }
-    }
-
     fn is_equal(&self, other: &Self, known: &mut Compared) -> bool {
         self.all == other.all
             && match (&self.within, &other.within) {
@@ -204,25 +204,6 @@ fn some_of<T>(mut all: impl ExactSizeIterator<Item = T>, most: usize) -> Vec<T> 
     some
 }
 
-/// The names that a value keeps. Of each text the last one goes on being its name when the object
-/// around it, or the value whose place it took, gets another text: it comes from the beginning of
-/// that one. So the others of the older texts go first.
-fn kept_of(all: &[Which]) -> Vec<Which> {
-    let is_last = |at: usize| all.get(at + 1).is_none_or(|next| !next.is_beside(all[at]));
-    let lasts = (0..all.len()).filter(|at| is_last(*at)).count();
-    let mut others = NAMES_MAX.saturating_sub(lasts);
-    let mut kept = Vec::with_capacity(all.len().min(lasts + others));
-    for (at, name) in all.iter().enumerate() {
-        if is_last(at) {
-            kept.push(*name);
-        } else if others > 0 {
-            others -= 1;
-            kept.push(*name);
-        }
-    }
-    some_of(kept.into_iter(), NAMES_MAX)
-}
-
 /// To what a change has brought its text.
 #[derive(Debug)]
 pub(super) struct Brought {
@@ -233,6 +214,8 @@ pub(super) struct Brought {
     pub replaced: Option<Names>,
     /// The names of the object, when a text has come to it or to what is around it.
     pub around: Option<Names>,
+    /// It took the place of an item of a list.
+    pub is_item: bool,
 }
 
 impl Brought {
@@ -291,6 +274,7 @@ impl Part {
             anchors: Box::default(),
             replaced: Some(names),
             around: None,
+            is_item: false,
         });
         Self {
             start: 0,
@@ -300,19 +284,22 @@ impl Part {
         }
     }
 
-    /// The same for a bulk change. `around` are the names of the object, or of the value.
-    pub fn of_bulk(seq: u64, around: &Names, replaced: Option<Names>) -> Self {
-        let anchors = some_of(around.iter(), NAMES_MAX);
+    /// The same for a bulk change. `object` are the names of the object around the member. An item of
+    /// a list has none. `None`: neither that nor a value is given.
+    pub fn of_bulk(seq: u64, object: Option<&Names>, replaced: Option<Names>) -> Option<Self> {
+        let (is_item, around) = (object.is_none(), object.or(replaced.as_ref())?.clone());
+        let anchors = some_of(around.lasting(is_item).iter(), NAMES_MAX);
         let brought = Brought {
             anchors: anchors.into_iter().map(|which| which.anchor()).collect(),
             replaced,
             // An object of the file is told by its name alone.
-            around: (around.len() > 1 || around.within.is_some()).then(|| around.clone()),
+            around: (around.len() > 1 || around.within.is_some()).then_some(around),
+            is_item,
         };
-        Self {
+        Some(Self {
             brought: Some(Arc::new(brought)),
             ..Self::whole(seq, None)
-        }
+        })
     }
 
     fn anchors(&self) -> &[u64] {
@@ -365,9 +352,13 @@ pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Names> {
         Some(names) => names.within.clone(),
         None => part.brought.clone().filter(|one| !one.anchors.is_empty()),
     };
+    let is_item =
+        inside == 0 && part.from == 0 && part.brought.as_ref().is_some_and(|one| one.is_item)
+            || replaced.is_some_and(|names| names.is_item);
     Some(Names {
-        all: kept_of(&all).into(),
+        all: some_of(all.into_iter(), NAMES_MAX).into(),
         within,
+        is_item,
     })
 }
 
@@ -1801,6 +1792,7 @@ mod tests {
                         anchors: [edit.span.start].into(),
                         replaced: Some([first].into()),
                         around: None,
+                        is_item: false,
                     })),
                     ..Part::whole(step + 1, None)
                 };
@@ -1865,7 +1857,7 @@ mod tests {
         let own: Names = [Which::File(7)].into();
         let mut names = own.clone();
         for seq in 1..=1_000 {
-            let part = Part::of_bulk(seq, &own, Some(names.clone()));
+            let part = Part::of_bulk(seq, Some(&own), Some(names.clone())).expect("a part");
             names = which_at(&[part], 0).expect("a value");
             let count = usize::try_from(seq).expect("it is small") + 1;
             assert_eq!(names.len(), count.min(NAMES_MAX));
@@ -1873,7 +1865,7 @@ mod tests {
             assert!(matches!(names[0], Which::Text { seq: newest, .. } if newest == seq));
         }
         // What is brought into it has a name for each of these, up to its own limit.
-        let part = Part::of_bulk(2_000, &names, None);
+        let part = Part::of_bulk(2_000, Some(&names), None).expect("a part");
         let inside = which_at(&[part], 3).expect("a value");
         assert_eq!(inside.len(), NAMES_MAX);
         let last = Which::Text {
