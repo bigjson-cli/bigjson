@@ -267,3 +267,14 @@ describe('steps behind the dot', () => {
     expect(errorOf('[0] == 1').message).toBe(filters.expectedFieldOrValue);
   });
 });
+
+it('a pattern is no text, also when something is calculated with it', () => {
+  for (const op of ['contains', 'icontains', 'startswith', 'endswith']) {
+    const [start, end] = [3 + op.length, 6 + op.length];
+    const error = { message: filters.needsTextNotPattern(op), start, end };
+    expect(errorOf(`a ${op} /x/`)).toEqual(error);
+    expect(errorOf(`a ${op} /x/ / 2`)).toEqual(error);
+    expect(errorOf(`a ${op} /x/ - `)).toEqual(error);
+  }
+  expect(errorOf('a matches x').message).toBe(filters.matchesNeedsPattern);
+});
