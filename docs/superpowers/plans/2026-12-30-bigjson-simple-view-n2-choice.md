@@ -8,7 +8,11 @@
 - [x] 2. `tallies.ts`: which files are counted, in which order; what a file and all files say; counts that are kept
 - [x] 3. `scope.ts`: what one search and one filter narrow
 
-**Second step**, after a word of the coordinator: session, files, state of the session, sidebar, title, keys.
+**Second step**, one more module of its own:
+
+- [x] 4. `filelist.ts` with `styles/filelist.css`: the list on a host that the tests fake
+
+**Third step**, after a word of the coordinator: session, files, state of the session, sidebar, title.
 
 ## Decisions
 
@@ -26,8 +30,13 @@
 - **Counts of the last 20 filters are kept.** While somebody types a search, each pause makes another one.
 - **A place sees its scope through `InScope`,** so `place.filter`, `place.draft` and the others stay as they are for all who read them. The fields without an index are of each file: they are not in the scope.
 
-## What the second step does with these files
+- **The list of files is mounted by nobody yet,** and no page links its style sheet. Both come with `sidebar.ts`.
+- **What the rows of today have and the preview does not show stays:** the mark of pending changes, the bar of an index, the button that closes, files of the session that are missing, `Close 3 files` below a search. The kind of a file goes from the row, as in the design: the title has it.
+- **The path of a file** is the tooltip of its name; the rest of the row has the hint of the click.
+- **A box that is off** (one object) stays in reach of the keys, with its reason.
 
-- `TallyCounts`, `FileCount` of `tallies.ts` are those of the seam "Protocol"; they go when the messages are there. `TALLY_FILES_MAX` moves to `limits.ts`.
+## What the third step does with these files
+
+- `TALLY_FILES_MAX` moves from `tallies.ts` to `limits.ts`.
 - `Scope` gets `filterDraft` of v4a. `CheckView` comes with the schema check, in a later release.
 - `look` is called when the filter, the list of files, the choice, or `rev` or `reading` of a file is another one; `lost` when the connection goes.
