@@ -13,7 +13,7 @@ use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::save::{SaveStep, SaveWatch};
-use bigjson_text::{Text, copies, editing, quitting, sessions};
+use bigjson_text::{Text, copies, editing, indexes, quitting, sessions};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, errors_in, field_files, fields, gated, index, listed as listed_indexes, logs,
@@ -1599,12 +1599,7 @@ fn both_reasons_are_told_at_once() {
     for (name, fields) in [("session.open", to(&Value::Null)), ("session.create", new)] {
         let message = message(name, fields);
         assert!(
-            is_both(
-                &message,
-                &sessions::EXPORT_RUNNING,
-                "a",
-                &sessions::LOSE_BOTH
-            ),
+            is_both(&message, &quitting::EXPORT_RUNS, "a", &sessions::LOSE_BOTH),
             "{message}"
         );
     }
@@ -1621,13 +1616,13 @@ fn a_pipe_and_an_unsaved_session_are_told_at_once() {
         (
             "session.open",
             to(&Value::Null),
-            &sessions::INPUT_OPEN,
+            &quitting::DATA_COMES,
             &sessions::LOSE_BOTH,
         ),
         (
             "session.create",
             from_open("two"),
-            &sessions::DATA_STILL_COMING,
+            &quitting::DATA_COMES,
             &sessions::GO_ON_AND_LOSE,
         ),
     ] {
@@ -2048,8 +2043,7 @@ fn a_session_that_cannot_be_written() {
 /// to the end of the reading alone would not say so.
 #[test]
 fn open_input_does_not_hide_that_no_session_has_the_data() {
-    let both = "Piped data is still arriving, and the piped data is in no session. Switch, and \
-                lose both?";
+    let both = "Piped data is still arriving, and it is in no session. Switch, and lose both?";
     for is_beside_a_session in [false, true] {
         let (program, _input, mut tab, _) = piped(&[], "1\n2\n", false);
         if is_beside_a_session {
@@ -2214,37 +2208,23 @@ fn no_change_is_lost_in_a_crowd() {
 
 /// How the sentence of a session `name` that cannot be saved begins in a question.
 fn not_saved_of(name: &str) -> String {
-    let begins = sessions::THE_SESSION.as_str();
-    let named = sessions::the_session_named(name);
-    let sentence = sessions::not_saved("");
-    sentence.as_str().replacen(begins, named.as_str(), 1)
+    format!("session {name} cannot be saved: ")
 }
 
 /// The same in the question about the session alone.
 fn asked_alone(name: &str) -> String {
-    let sentence = sessions::unsaved_switch("\0");
-    let (before, _) = sentence.as_str().split_once('\0').expect("a place");
-    format!("{before}{}", not_saved_of(name))
+    format!("The {}", not_saved_of(name))
 }
 
 /// What stands behind the reason of the system.
 fn lose_changed() -> String {
-    let sentence = sessions::unsaved_switch("\0");
-    sentence
-        .as_str()
-        .split_once('\0')
-        .expect("a place")
-        .1
-        .to_owned()
+    ". Switch and lose what changed?".to_owned()
 }
 
-/// Whether `message` asks about `reason` and about the session `name` at once.
-fn is_both(message: &str, reason: &Text, name: &str, question: &Text) -> bool {
-    let reason = reason.as_str();
-    let first = reason.split_once(". ").map_or(reason, |(first, _)| first);
-    let both = sessions::and_unsaved(first, question, "\0");
-    let (start, end) = both.as_str().split_once('\0').expect("a place");
-    message.starts_with(&format!("{start}{}", not_saved_of(name))) && message.ends_with(end)
+/// Whether `message` asks about something that `begins` it and about the session `name` at once.
+fn is_both(message: &str, begins: &Text, name: &str, question: &Text) -> bool {
+    message.starts_with(&format!("{begins}, and the {}", not_saved_of(name)))
+        && message.ends_with(&format!(". {question}"))
 }
 
 /// The thread of an index does not notice that its file was closed, because the disk does
@@ -2691,8 +2671,7 @@ fn a_reading_does_not_hide_that_no_session_has_the_data() {
     let _open = OpenPassesAtEnd(gate);
     let mut tab = server.tab();
     piped_file(&mut tab, "arriving");
-    let expected = "Piped data is still arriving, and the piped data is in no session. Switch, and \
-                    lose both?";
+    let expected = "Piped data is still arriving, and it is in no session. Switch, and lose both?";
     // Without a session there is none to leave.
     let new = json!({ "name": "new", "files": "none" });
     assert_eq!(told(&mut tab, "session.create", new), busy(expected));
@@ -2700,6 +2679,23 @@ fn a_reading_does_not_hide_that_no_session_has_the_data() {
     let _input = saved_without(input, &mut tab, false);
     let other = duplicate(&mut tab, "mine");
     all_ways_ask(&mut tab, &other, "busy", |message| message == expected);
+}
+
+/// A session is open, so nobody is told that none is.
+#[test]
+fn a_file_beside_the_session_has_no_indexes_to_rebuild() {
+    let (server, input, gate) = piping(&[]);
+    let _open = OpenPassesAtEnd(gate);
+    let mut tab = server.tab();
+    let file = piped_file(&mut tab, "arriving");
+    let _input = saved_without(input, &mut tab, true);
+    assert_eq!(
+        told(&mut tab, "index.rebuild", json!({ "file": file["id"] })),
+        (
+            "index_refused".to_owned(),
+            indexes::FILE_NOT_IN_SESSION.to_string()
+        )
+    );
 }
 
 #[test]
@@ -2719,7 +2715,7 @@ fn pending_changes_do_not_hide_piped_data_that_no_session_has() {
 /// The session that cannot be written is the last of the reasons in the sentence.
 #[test]
 fn a_session_that_cannot_be_written_is_told_with_each_reason() {
-    let reading = "Piped data is still arriving, the piped data is in no session";
+    let reading = "Piped data is still arriving, it is in no session";
     let changes = "stdin has pending changes, the piped data is in no session";
     for (has_ended, has_changes, begins) in [
         (true, false, None),
@@ -2739,7 +2735,7 @@ fn a_session_that_cannot_be_written_is_told_with_each_reason() {
         all_ways_ask(&mut tab, &other, "unsaved", |message| match begins {
             None => is_both(
                 message,
-                &sessions::PIPED_IN_NO_SESSION,
+                &quitting::DATA_IN_NO_SESSION,
                 "mine",
                 &sessions::LOSE_BOTH,
             ),
@@ -2787,13 +2783,13 @@ fn a_yes_about_an_export_does_not_delete_piped_data() {
     let id = id_of(&mut tab, "mine");
     // The tab was asked about the export while the session still had nothing to lose.
     let _export = exporting(&server, &file);
-    let expected = "An export is running, piped data is still arriving, and the piped data is in no \
-                    session. Switch, and lose all of it?";
+    let expected = "An export is running, piped data is still arriving, and it is in no session. \
+                    Switch, and lose all of it?";
     assert_eq!(told(&mut tab, "session.open", to(&other)), busy(expected));
     change(&mut tab, &file);
     // A change since the question is a new reason.
     let now = "stdin has pending changes, an export is running, piped data is still arriving, and \
-               the piped data is in no session. Switch, and lose all of it?";
+               it is in no session. Switch, and lose all of it?";
     assert_eq!(told(&mut tab, "session.open", by_force(&other)), busy(now));
     tab.ask("session.open", by_force(&other));
     assert_ne!(id, other);

@@ -153,7 +153,7 @@ const MARKUP = `
 
 <footer class="statusbar">
   <span class="st-group"><span id="st-format"></span><i class="vr"></i><span id="st-records"></span><i class="vr"></i><span id="st-size"></span><i class="vr"></i><span id="st-index"></span></span>
-  <span class="st-group st-filter" id="st-filter" hidden><i class="vr"></i><span id="st-count"></span><button id="st-cancel">${text(common.cancel)}</button><span id="st-from-index" hidden></span><button id="st-index-hint" type="button" hidden></button></span>
+  <span class="st-group st-filter" id="st-filter" hidden><i class="vr"></i><span id="st-count"></span><button id="st-cancel">${text(common.stop)}</button><span id="st-from-index" hidden></span><button id="st-index-hint" type="button" hidden></button></span>
   <span class="grow"></span>
   <span class="st-group"><button id="st-position" title="${text(layout.goToRecord)}"></button></span>
 </footer>

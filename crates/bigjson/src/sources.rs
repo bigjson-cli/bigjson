@@ -214,8 +214,7 @@ fn read_short(from: impl Read) -> Result<Vec<u8>, String> {
     let read = from.take(SOURCE_LIST_MAX_BYTES + 1).read_to_end(&mut bytes);
     read.map_err(|error| error.to_string())?;
     if bytes.len() as u64 > SOURCE_LIST_MAX_BYTES {
-        let limit = SOURCE_LIST_MAX_BYTES / bigjson_core::limits::MIB;
-        return Err(paths::list_too_large(limit).into());
+        return Err(paths::list_too_large(SOURCE_LIST_MAX_BYTES).into());
     }
     if bytes.starts_with(BYTE_ORDER_MARK) {
         bytes.drain(..BYTE_ORDER_MARK.len());
@@ -454,7 +453,7 @@ mod tests {
         let limit = SOURCE_LIST_MAX_BYTES;
         let read = |bytes| read_short(io::repeat(b'a').take(bytes)).map(|read| read.len() as u64);
         assert_eq!(read(limit), Ok(limit));
-        let too_large = paths::list_too_large(4).to_string();
+        let too_large = "it is larger than 4.2 MB".to_owned();
         assert_eq!(read(limit + 1), Err(too_large.clone()));
         let endless = read_short(io::repeat(b'a'));
         assert_eq!(endless, Err(too_large));

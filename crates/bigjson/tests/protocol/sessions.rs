@@ -19,13 +19,14 @@ fn sessions_are_answered() {
     let list = answer::<SessionList>(
         r#"{"re": 1, "folder": "/data/sessions", "sessions": [
             {"id": "api-errors-3f9a61c2", "name": "API errors", "state": "open", "files": 4,
-             "first": ["a.jsonl", "b.jsonl", "c.json"], "bytes": 5000, "usedAt": 1766448000123},
+             "first": ["a.jsonl", "b.jsonl", "c.json"],
+             "piped": 1, "bytes": 5000, "usedAt": 1766448000123},
             {"id": "b-00000001", "name": "b", "state": "free", "files": 0, "first": [],
-             "bytes": 0, "usedAt": -1},
+             "piped": 0, "bytes": 0, "usedAt": -1},
             {"id": "c-00000002", "name": "c", "state": "elsewhere", "files": 1,
-             "first": ["a.jsonl"], "bytes": 9, "usedAt": 0},
+             "first": ["a.jsonl"], "piped": 0, "bytes": 9, "usedAt": 0},
             {"id": "00000003", "name": "00000003", "state": "damaged", "files": 0, "first": [],
-             "bytes": 9, "usedAt": 0}]}"#,
+             "piped": 0, "bytes": 9, "usedAt": 0}]}"#,
     );
     let states: Vec<_> = list.sessions.iter().map(|session| session.state).collect();
     assert_eq!(

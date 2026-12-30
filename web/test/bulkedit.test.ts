@@ -677,10 +677,13 @@ it('records that are too large stay as they are', async () => {
   await of.open(bulkEdit.removeField);
   of.type('path', 'n');
   await ready(of);
-  expect(of.one('.large-stay').textContent).toBe('2 records above 64 MiB stay as they are');
+  expect(of.one('.large-stay').textContent).toBe('2 records above 67.1 MB stay as they are');
   answer(1);
   of.type('path', 'user');
-  await until(() => of.one('.large-stay').textContent === '1 record above 64 MiB stays as it is', 'the line');
+  await until(
+    () => of.one('.large-stay').textContent === '1 record above 67.1 MB stays as it is',
+    'the line',
+  );
   of.count({ matched: 12, cancelled: true });
   expect(of.one('.large-stay').hidden).toBe(true);
   of.count({ matched: 12, done: true });
@@ -702,7 +705,7 @@ it('a sentence that is hidden is not said', async () => {
       .filter((text) => text !== '');
   await until(() => !of.one('.large-stay').hidden, 'all sentences');
   const where = `${exportTexts.whereFilter}n >= 0`;
-  expect(said()).toEqual([where, '12 records affected', '2 records above 64 MiB stay as they are']);
+  expect(said()).toEqual([where, '12 records affected', '2 records above 67.1 MB stay as they are']);
   of.count({ matched: 12, cancelled: true });
   expect(said()).toEqual([where]);
 });

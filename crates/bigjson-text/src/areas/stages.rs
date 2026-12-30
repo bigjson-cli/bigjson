@@ -14,8 +14,8 @@ pub fn below_many(count: u64) -> Text { let count = format::number(count); Text:
 /// warning: The stage below it is deleted too
 pub static BELOW_ONE: Text = Text::fixed("The stage below it is deleted too");
 
-/// error: Stages can be at most {max:plain} deep
-pub fn chain_too_deep(max: u64) -> Text { Text::made(format!("Stages can be at most {max} deep")) }
+/// error: Stages can be at most {max:number} deep
+pub fn chain_too_deep(max: u64) -> Text { let max = format::number(max); Text::made(format!("Stages can be at most {max} deep")) }
 
 /// action: Copy as one filter
 pub static COPY_AS_FILTER: Text = Text::fixed("Copy as one filter");
@@ -56,8 +56,8 @@ pub static GONE: Text = Text::fixed("This stage is no longer there");
 /// warning: {gone:text}. The file stays as it is.
 pub fn gone_then_file_stays(gone: &Text) -> Text { Text::made(format!("{gone}. The file stays as it is.")) }
 
-/// error: A name has 1 to {max:plain} characters
-pub fn name_length(max: u64) -> Text { Text::made(format!("A name has 1 to {max} characters")) }
+/// error: A name has 1 to {max:character}
+pub fn name_length(max: u64) -> Text { let max = format::counted(max, "character", "characters"); Text::made(format!("A name has 1 to {max}")) }
 
 /// error: A stage needs a filter
 pub static NEEDS_FILTER: Text = Text::fixed("A stage needs a filter");
@@ -101,8 +101,8 @@ pub static THE_REST: Text = Text::fixed("the rest");
 /// error: These stages are too long for one filter
 pub static TOO_LONG_FOR_ONE_FILTER: Text = Text::fixed("These stages are too long for one filter");
 
-/// error: A file has at most {max:plain} lists with stages. Delete the stages of some first.
-pub fn too_many_lists(max: u64) -> Text { Text::made(format!("A file has at most {max} lists with stages. Delete the stages of some first.")) }
+/// error: A file has at most {max:number} lists with stages. Delete the stages of some first.
+pub fn too_many_lists(max: u64) -> Text { let max = format::number(max); Text::made(format!("A file has at most {max} lists with stages. Delete the stages of some first.")) }
 
-/// error: A list has at most {max:plain} stages. Delete some first.
-pub fn too_many_stages(max: u64) -> Text { Text::made(format!("A list has at most {max} stages. Delete some first.")) }
+/// error: A list has at most {max:number} stages. Delete some first.
+pub fn too_many_stages(max: u64) -> Text { let max = format::number(max); Text::made(format!("A list has at most {max} stages. Delete some first.")) }

@@ -17,8 +17,8 @@ pub static COPY_ARRIVING: Text = Text::fixed("This is a copy of piped data that 
 /// error: This copy will be deleted, because the session has a copy of its own. Use Save as.
 pub static COPY_BESIDE_SESSION: Text = Text::fixed("This copy will be deleted, because the session has a copy of its own. Use Save as.");
 
-/// error: This is a copy of a dropped file, and it is deleted after {count:day}. Use Save as.
-pub fn copy_dropped(count: u64) -> Text { let count = format::counted(count, "day", "days"); Text::made(format!("This is a copy of a dropped file, and it is deleted after {count}. Use Save as.")) }
+/// error: This is a copy of a dropped file. After {count:day}, the next start of bigjson deletes it. Use Save as.
+pub fn copy_dropped(count: u64) -> Text { let count = format::counted(count, "day", "days"); Text::made(format!("This is a copy of a dropped file. After {count}, the next start of bigjson deletes it. Use Save as.")) }
 
 /// error: This is a copy of a dropped file, and it is deleted when you close the file. Use Save as.
 pub static COPY_IN_SESSION: Text = Text::fixed("This is a copy of a dropped file, and it is deleted when you close the file. Use Save as.");

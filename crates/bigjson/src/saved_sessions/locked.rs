@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bigjson_core::saved::{IndexFolder, Seal};
 
-use super::content::{Content, Context, LeftOut, no_room_for_trees, not_saved, sealed, tidy};
+use super::content::{
+    Content, Context, Fitted, LeftOut, NotSaved, no_room_for_trees, not_saved, sealed, tidy,
+};
 use super::lock::Lock;
 use super::project::Place;
 use super::{COPIES, FileKey, INDEXES, NEW_STATE_FILE, STATE_FILE, Settings, State};
@@ -133,10 +135,10 @@ impl Locked {
     /// # Errors
     ///
     /// `write_failed`. The next call tries again.
-    pub fn write(&self) -> Result<(), Failure> {
+    pub fn write(&self) -> Result<(), NotSaved> {
         // While somebody else writes, this waits: what is written then can be older.
         let lock = self.inner.lock();
-        self.inner.write(&lock, Files::MayGo)
+        self.inner.write(&lock, Ok)
     }
 
     /// Whether this user's bigjson wrote what was read.
@@ -176,7 +178,8 @@ impl Locked {
 impl Drop for Locked {
     fn drop(&mut self) {
         let mut lock = self.inner.lock();
-        if let Err(failure) = self.inner.write(&lock, Files::MayGo) {
+        let written: Result<(), NotSaved> = self.inner.write(&lock, Ok);
+        if let Err(failure) = written.map_err(Failure::from) {
             tracing::warn!("{failure}");
         }
         // Nobody has asked for these.
@@ -214,7 +217,7 @@ impl Inner {
             memory.is_changed = true;
             std::mem::replace(&mut memory.content.state.name, name.to_owned())
         };
-        let written = self.write(&lock, Files::Stay);
+        let written = self.write(&lock, Fitted::with_all_files);
         if written.is_err() {
             self.memory().content.state.name = before;
         }
@@ -222,7 +225,12 @@ impl Inner {
     }
 
     /// Needs the lock, so that one after the other writes. Nothing is written without.
-    fn write(&self, lock: &MutexGuard<'_, Option<Lock>>, files: Files) -> Result<(), Failure> {
+    /// `check` can refuse a state in which not every file has room.
+    fn write<E: From<NotSaved>>(
+        &self,
+        lock: &MutexGuard<'_, Option<Lock>>,
+        check: impl FnOnce(Fitted) -> Result<Fitted, E>,
+    ) -> Result<(), E> {
         if lock.is_none() {
             return Ok(());
         }
@@ -238,10 +246,7 @@ impl Inner {
                 place: &self.place,
                 copies: &copies,
             };
-            let mut fitted = memory.content.fitted(context, max)?;
-            if files == Files::Stay {
-                fitted = fitted.with_all_files()?;
-            }
+            let fitted = check(memory.content.fitted(context, max)?)?;
             memory.content = fitted.content;
             memory.leaves_out(LeftOut {
                 files: fitted.refused,
@@ -252,17 +257,11 @@ impl Inner {
             fitted.line
         };
         let written = write_state(&self.settings, &self.folder, &line, &self.seal);
-        written.inspect_err(|_| self.memory().is_changed = true)
+        written.map_err(|failure| {
+            self.memory().is_changed = true;
+            failure.into()
+        })
     }
-}
-
-/// What happens to files that have no room in the state.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Files {
-    /// They are left out, and the caller is told.
-    MayGo,
-    /// Nothing is written then.
-    Stay,
 }
 
 /// Replaces the state of a session. `seal` is that of the session.
@@ -271,11 +270,11 @@ pub(super) fn write_state(
     folder: &Path,
     line: &[u8],
     seal: &Seal,
-) -> Result<(), Failure> {
+) -> Result<(), NotSaved> {
     let text = sealed(line, &state_seal(seal));
     let (path, new) = (folder.join(STATE_FILE), folder.join(NEW_STATE_FILE));
     let written = settings.disk.replace_file(&path, &new, &text);
-    written.map_err(|error| not_saved(&error))
+    written.map_err(|error| NotSaved::new(&error))
 }
 
 /// The seal of the state, from that of the session.

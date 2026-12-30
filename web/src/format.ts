@@ -1,4 +1,5 @@
 // How numbers, sizes, shares and times are written, everywhere in the UI.
+import { data, type Text } from './text.ts';
 
 const WHOLE = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 
@@ -30,15 +31,28 @@ export const formatShare = (share: number): string => (share === 1 ? '100%' : `�
 export const formatEstimate = (share: number, total: number): string =>
   share < 0.001 ? `≈${formatCount(Math.max(1, Math.round(share * total)))}` : `≈${formatPercent(share)}`;
 
+/** 3000000 -> "3 MB", 41300000 -> "41.3 MB". 1 KB has 1,000 bytes. */
 export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let size = bytes;
   let unit = 0;
-  while (size >= 1000 && unit < units.length - 1) {
+  // What would be written as 1000 is 1 of the next unit.
+  while (size >= 999.5 && unit < units.length - 1) {
     size /= 1000;
     unit += 1;
   }
-  return `${size >= 100 || unit === 0 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`;
+  const written = size >= 100 || unit === 0 ? `${Math.round(size)}` : size.toFixed(1);
+  return `${written.replace(/\.0$/, '')} ${units[unit]}`;
+}
+
+/**
+ * A size and its limit for one sentence. When both would read the same, they are written to the
+ * byte: "1,048,577 B" and "1,048,576 B".
+ */
+export function bytesApart(one: number, other: number): [Text, Text] {
+  const isSame = one !== other && formatBytes(one) === formatBytes(other);
+  const write = (value: number): Text => data(isSame ? `${formatCount(value)} B` : formatBytes(value));
+  return [write(one), write(other)];
 }
 
 export const formatSeconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;

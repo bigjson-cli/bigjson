@@ -800,7 +800,10 @@ fn a_full_state_drops_the_oldest() {
     });
     let full = locked.state();
     assert_eq!((full.files.len(), full.view.places.is_empty()), (1, false));
-    assert_eq!(code(locked.write()), Some(ErrorCode::WriteFailed));
+    assert_eq!(
+        code(locked.write().map_err(Failure::from)),
+        Some(ErrorCode::WriteFailed)
+    );
     // Nothing is lost in memory either: the user can take the star away.
     assert_eq!(locked.state(), full);
     assert_eq!(locked.refused(), []);
@@ -877,7 +880,7 @@ fn queries_go_before_files_when_the_state_is_full() {
     // Queries with a star alone: nothing is written, and nothing is lost in memory.
     locked.change(|state| state.queries = vec![filter("s".repeat(20_000), true)]);
     let full = locked.state();
-    let failure = locked.write().expect_err("it has no room");
+    let failure = Failure::from(locked.write().expect_err("it has no room"));
     assert_eq!(failure.code, ErrorCode::WriteFailed);
     assert_eq!(
         failure.message,
@@ -1034,7 +1037,7 @@ fn too_many_values_are_the_reason() {
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
     let message = &refused[0].message;
-    assert!(message.ends_with("500000 values"), "{message}");
+    assert!(message.ends_with("500,000 values"), "{message}");
     assert_eq!(locked.state().files.len(), 1);
 }
 
@@ -1399,7 +1402,7 @@ fn what_cannot_be_read_is_not_written_over() {
     drop(long);
     let failure = sessions.open(&made).err().expect("it is too large");
     assert_eq!(failure.code, ErrorCode::SessionDamaged);
-    assert!(failure.message.contains("64 MiB"), "{}", failure.message);
+    assert!(failure.message.contains("67.1 MB"), "{}", failure.message);
     assert_eq!(
         fs::metadata(&file).expect("the state").len(),
         64 * 1024 * 1024 + 1
@@ -1501,7 +1504,7 @@ fn a_state_that_cannot_be_written_is_tried_again() {
     let locked = sessions.create("a", State::default()).expect("a session");
     locked.change(|state| state.history.push(filter("a", false)));
     works.store(false, std::sync::atomic::Ordering::Relaxed);
-    let failure = locked.write().expect_err("it cannot be written");
+    let failure = Failure::from(locked.write().expect_err("it cannot be written"));
     assert_eq!(failure.code, ErrorCode::WriteFailed);
     assert_eq!(
         failure.message,
@@ -1920,10 +1923,10 @@ fn the_file_on_the_screen_leaves_a_state_last() {
     assert_eq!(steps(4_000, held), expected);
 }
 
-/// A count of lists has no separator of thousands, and one list is not "lists".
+/// One list is not "lists".
 #[test]
-fn a_count_of_lists_is_written_as_it_is() {
-    for (lists, counted) in [(1, "1 list"), (1_000, "1000 lists")] {
+fn a_count_of_lists_is_written_as_in_the_page() {
+    for (lists, counted) in [(1, "1 list"), (1_000, "1,000 lists")] {
         assert_eq!(
             content::no_room_for_trees("a.json", lists).message,
             format!(

@@ -1,6 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatCount } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** error: Unexpected "{source}" after the end of the query */
@@ -150,8 +151,8 @@ export const tooManyColumns: Text = /* @__PURE__ */ made(`A table can have at mo
 /** error: These records have more than 1,000 fields. Write a query with those that you want. */
 export const tooManyFields: Text = /* @__PURE__ */ made(`These records have more than 1,000 fields. Write a query with those that you want.`);
 
-/** error: This query has more than {max:plain} regular expressions */
-export const tooManyPatterns = (max: number): Text => made(`This query has more than ${max} regular expressions`);
+/** error: This query has more than {max:number} regular expressions */
+export const tooManyPatterns = (max: number): Text => made(`This query has more than ${formatCount(max)} regular expressions`);
 
 /** error: Two columns have the name "{name}" */
 export const twoColumns = (name: string): Text => made(`Two columns have the name "${name}"`);

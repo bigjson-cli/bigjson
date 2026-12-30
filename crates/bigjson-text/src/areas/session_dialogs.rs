@@ -8,11 +8,8 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
-/// warning: It also deletes its copies. For piped data there is no other copy.
-pub static COPIES_MAYBE_OF_PIPE: Text = Text::fixed("It also deletes its copies. For piped data there is no other copy.");
-
-/// warning: It also deletes {count:plain} copy of piped data. There is no other copy. | It also deletes {count:plain} copies of piped data. There is no other copy.
-pub fn copies_of_pipe(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("It also deletes {count} copy of piped data. There is no other copy.")) } else { Text::made(format!("It also deletes {count} copies of piped data. There is no other copy.")) } }
+/// warning: It also deletes {count:number} copy of piped data. There is no other copy. | It also deletes {count:number} copies of piped data. There is no other copy.
+pub fn copies_of_pipe(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("It also deletes {count} copy of piped data. There is no other copy.")) } else { Text::made(format!("It also deletes {count} copies of piped data. There is no other copy.")) } }
 
 /// label: {name} copy
 pub fn copy_name(name: impl Display) -> Text { Text::made(format!("{name} copy")) }

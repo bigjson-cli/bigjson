@@ -13,8 +13,8 @@ export const copyArriving: Text = /* @__PURE__ */ made(`This is a copy of piped 
 /** error: This copy will be deleted, because the session has a copy of its own. Use Save as. */
 export const copyBesideSession: Text = /* @__PURE__ */ made(`This copy will be deleted, because the session has a copy of its own. Use Save as.`);
 
-/** error: This is a copy of a dropped file, and it is deleted after {count:day}. Use Save as. */
-export const copyDropped = (count: number): Text => made(`This is a copy of a dropped file, and it is deleted after ${plural(count, 'day', 'days')}. Use Save as.`);
+/** error: This is a copy of a dropped file. After {count:day}, the next start of bigjson deletes it. Use Save as. */
+export const copyDropped = (count: number): Text => made(`This is a copy of a dropped file. After ${plural(count, 'day', 'days')}, the next start of bigjson deletes it. Use Save as.`);
 
 /** error: This is a copy of a dropped file, and it is deleted when you close the file. Use Save as. */
 export const copyInSession: Text = /* @__PURE__ */ made(`This is a copy of a dropped file, and it is deleted when you close the file. Use Save as.`);

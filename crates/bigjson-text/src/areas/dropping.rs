@@ -50,8 +50,8 @@ pub static OPEN_FILE: Text = Text::fixed("Open");
 /// title: Opening the dropped file
 pub static OPENING_DROPPED_FILE: Text = Text::fixed("Opening the dropped file");
 
-/// title: Opening {count:plain} dropped files
-pub fn opening_dropped_files(count: u64) -> Text { Text::made(format!("Opening {count} dropped files")) }
+/// title: Opening {count:number} dropped files
+pub fn opening_dropped_files(count: u64) -> Text { let count = format::number(count); Text::made(format!("Opening {count} dropped files")) }
 
 /// status: Opening {path}…
 pub fn opening_path(path: impl Display) -> Text { Text::made(format!("Opening {path}…")) }
