@@ -108,7 +108,8 @@ function buildMenu(
 
   const exportLabel = label();
   const exports = entry('menuitem', leaveFor(actions.exportRecords));
-  exports.append(exportLabel);
+  const exportReason = h('span.hint');
+  exports.append(exportLabel, exportReason);
 
   let areChangesShown = false;
   const bulkLabel = label();
@@ -152,7 +153,7 @@ function buildMenu(
   });
 
   function draw(): void {
-    const { place, canEdit, canEditBulk, look } = session;
+    const { place, canEdit, canEditBulk, canExport, look } = session;
     const isNarrowed = Boolean(place?.filter);
     const count = place?.count ?? null;
     const found = count?.matched ?? 0;
@@ -160,8 +161,10 @@ function buildMenu(
     const isWhole = count?.done && !count.cancelled;
 
     // A filter that matches nothing has nothing to write; all records of a list always have.
-    turn(exports, Boolean(place?.windows && (!isNarrowed || found > 0)));
-    say(exportLabel, isNarrowed && isWhole && found ? viewBar.exportRecords(found) : viewBar.exportDialog);
+    turn(exports, Boolean(canExport && place?.windows && (!isNarrowed || found > 0)));
+    const isCounted = canExport && isNarrowed && isWhole && found > 0;
+    say(exportLabel, isCounted ? viewBar.exportRecords(found) : viewBar.exportDialog);
+    say(exportReason, canExport ? '' : editing.oneFileFirst);
 
     const isSaving = Boolean(place && place.file.pending.saving !== null);
     const canChange = Boolean(canEditBulk && place?.windows && isNarrowed && found > 0 && !isSaving);
