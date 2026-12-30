@@ -2224,3 +2224,33 @@ fn what_a_build_answers() {
     assert!(last.is_open_ended);
     assert_eq!(lines.bytes().size(), 1_800);
 }
+
+/// As a virus scanner does, which allows nobody to replace the file meanwhile.
+#[test]
+#[cfg(windows)]
+fn a_list_that_another_program_reads_for_a_moment_is_replaced() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const READ_BESIDE: u32 = 1;
+
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    let test = indexes.build(&paths(&["a"])).expect("it is made");
+    do_chunk(&*test, &*container, 0, &Cancel::new()).expect("it writes");
+    indexes.save().expect("it writes");
+    let list = site.data_of(Some("a")).with_extension("list");
+    let before = fs::read(&list).expect("it is there");
+    do_chunk(&*test, &*container, 1, &Cancel::new()).expect("it writes");
+    let mut alone = fs::OpenOptions::new();
+    let held = alone.read(true).share_mode(READ_BESIDE).open(&list);
+    let held = held.expect("it is there");
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    indexes.save().expect("it waits, and writes");
+    reader.join().expect("it ends");
+    assert_ne!(fs::read(&list).expect("it is there"), before);
+}
