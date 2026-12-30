@@ -198,7 +198,8 @@ async function compare<T>(
 /**
  * A step on both. Which records may look different after a bulk change each server finds out in its
  * own way: some more are never wrong, nor is `null` for "any record". So with `isBulk` they are not
- * compared: `checkTouched` looks whether one is missing.
+ * compared: `checkTouched` looks whether one is missing. After a single change both name the same
+ * ones, and `null` is wrong when the other one can name them.
  */
 async function compareStep<T extends { told?: { touched: unknown } }>(
   sides: readonly [Side, Side],
@@ -211,7 +212,7 @@ async function compareStep<T extends { told?: { touched: unknown } }>(
     error.message += ` after ${about}`;
     throw error;
   });
-  if (ofDemo?.told && ofProgram?.told && (isBulk || ofProgram.told.touched === null)) {
+  if (ofDemo?.told && ofProgram?.told && isBulk) {
     ofDemo.told.touched = ofProgram.told.touched;
   }
   expect(ofDemo, about).toEqual(ofProgram);
