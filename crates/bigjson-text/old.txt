@@ -7,15 +7,6 @@ session_dialogs.left
 session_dialogs.now
 session_dialogs.pipe_question
 session_dialogs.remembers
-sessions.and_unsaved
-sessions.data_still_coming
-sessions.go_on_and_lose
-sessions.input_open
-sessions.list_not_found
-sessions.open_elsewhere
-sessions.page_asks
-sessions.piped_in_no_session
-sessions.the_session
 sidebar.close_piped
 sidebar.close_piped_and_others
 sidebar.conditions

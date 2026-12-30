@@ -958,7 +958,7 @@ mod tests {
             ),
             (
                 sessions::list_not_found("a.json", "orders"),
-                "The list orders in a.json was not found in time, so its place is not restored.",
+                "The list orders in a.json was not found in time, so its place is not restored",
             ),
             (
                 sessions::and_unsaved("One", &sessions::LOSE_BOTH, "two"),

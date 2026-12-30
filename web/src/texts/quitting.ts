@@ -22,8 +22,8 @@ export const asked = (lost: Text, question: Text): Text => made(`${lost}. ${ques
 /** status: A change is being made */
 export const changeRuns: Text = /* @__PURE__ */ made(`A change is being made`);
 
-/** part: piped data is still coming */
-export const dataStillComes: Text = /* @__PURE__ */ made(`piped data is still coming`);
+/** part: piped data is still arriving */
+export const dataStillComes: Text = /* @__PURE__ */ made(`piped data is still arriving`);
 
 /** warning: Press Ctrl+C again to end bigjson and lose all of it */
 export const endAndLoseAll: Text = /* @__PURE__ */ made(`Press Ctrl+C again to end bigjson and lose all of it`);

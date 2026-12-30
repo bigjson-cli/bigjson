@@ -11,7 +11,7 @@ use crate::{Text, format};
 /// reason: an object
 pub static AN_OBJECT: Text = Text::fixed("an object");
 
-/// question: {first}, and the {unsaved}. {question:text}
+/// warning: {first}, and the {unsaved}. {question:text}
 pub fn and_unsaved(first: impl Display, question: &Text, unsaved: impl Display) -> Text { Text::made(format!("{first}, and the {unsaved}. {question}")) }
 
 /// error: Another session was opened
@@ -23,8 +23,8 @@ pub fn cannot_be_read(name: impl Display, reason: &Text) -> Text { Text::made(fo
 /// reason: its folder for copies is a link or a file
 pub static COPIES_IS_NO_FOLDER: Text = Text::fixed("its folder for copies is a link or a file");
 
-/// question: Data is still coming through the pipe. Save without it?
-pub static DATA_STILL_COMING: Text = Text::fixed("Data is still coming through the pipe. Save without it?");
+/// question: Piped data is still arriving. Save without it?
+pub static DATA_STILL_COMING: Text = Text::fixed("Piped data is still arriving. Save without it?");
 
 /// part: {count:plain} day ago | {count:plain} days ago
 pub fn days_ago(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} day ago")) } else { Text::made(format!("{count} days ago")) } }
@@ -59,14 +59,14 @@ pub static FOREIGN_COPY_NAME: Text = Text::fixed("the name of a copy is not one 
 /// reason: the key of a file is not one of bigjson
 pub static FOREIGN_KEY: Text = Text::fixed("the key of a file is not one of bigjson");
 
-/// question: Go on without it, and lose what changed?
-pub static GO_ON_AND_LOSE: Text = Text::fixed("Go on without it, and lose what changed?");
+/// question: Continue without it, and lose what changed?
+pub static GO_ON_AND_LOSE: Text = Text::fixed("Continue without it, and lose what changed?");
 
 /// part: {count:plain} hour ago | {count:plain} hours ago
 pub fn hours_ago(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} hour ago")) } else { Text::made(format!("{count} hours ago")) } }
 
-/// question: Standard input is still open. Stop reading it and switch?
-pub static INPUT_OPEN: Text = Text::fixed("Standard input is still open. Stop reading it and switch?");
+/// question: Piped data is still arriving. Stop reading it and switch?
+pub static INPUT_OPEN: Text = Text::fixed("Piped data is still arriving. Stop reading it and switch?");
 
 /// error: The session {name} is open
 pub fn is_open(name: impl Display) -> Text { Text::made(format!("The session {name} is open")) }
@@ -80,11 +80,11 @@ pub fn link_in_folder(name: impl Display) -> Text { Text::made(format!("{name} i
 /// reason: it is a link or a file
 pub static LINK_OR_FILE: Text = Text::fixed("it is a link or a file");
 
-/// warning: The list {name} in {file} was not found in time, so its place is not restored.
-pub fn list_not_found(file: impl Display, name: impl Display) -> Text { Text::made(format!("The list {name} in {file} was not found in time, so its place is not restored.")) }
+/// warning: The list {name} in {file} was not found in time, so its place is not restored
+pub fn list_not_found(file: impl Display, name: impl Display) -> Text { Text::made(format!("The list {name} in {file} was not found in time, so its place is not restored")) }
 
-/// warning: Whether the lists in {file} are still where they were was not found out in time. Their places stay as they are, and the next start looks again.
-pub fn lists_unsure(file: impl Display) -> Text { Text::made(format!("Whether the lists in {file} are still where they were was not found out in time. Their places stay as they are, and the next start looks again.")) }
+/// warning: The lists in {file} were not all checked in time. Their places stay as they are, and the next start looks again.
+pub fn lists_unsure(file: impl Display) -> Text { Text::made(format!("The lists in {file} were not all checked in time. Their places stay as they are, and the next start looks again.")) }
 
 /// reason: its lock is a link or a folder
 pub static LOCK_IS_NO_FILE: Text = Text::fixed("its lock is a link or a folder");
@@ -158,8 +158,8 @@ pub fn not_locked(error: impl Display, name: impl Display) -> Text { Text::made(
 /// error: One of these files is not a missing file of this session
 pub static NOT_MISSING: Text = Text::fixed("One of these files is not a missing file of this session");
 
-/// warning: {count:plain} file was not opened. {who:text} | {count:plain} files were not opened. {who:text}
-pub fn not_opened(count: u64, who: &Text) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} file was not opened. {who}")) } else { Text::made(format!("{count} files were not opened. {who}")) } }
+/// warning: {count:plain} file was not opened. {who:text}. | {count:plain} files were not opened. {who:text}.
+pub fn not_opened(count: u64, who: &Text) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} file was not opened. {who}.")) } else { Text::made(format!("{count} files were not opened. {who}.")) } }
 
 /// reason: it is not a copy of bigjson
 pub static NOT_OWN_COPY: Text = Text::fixed("it is not a copy of bigjson");
@@ -173,17 +173,17 @@ pub fn not_saved(reason: impl Display) -> Text { Text::made(format!("The session
 /// reason: it is not UTF-8: {error:system}
 pub fn not_utf8(error: impl Display) -> Text { Text::made(format!("it is not UTF-8: {error}")) }
 
-/// error: The session {name} is open in another bigjson.
-pub fn open_elsewhere(name: impl Display) -> Text { Text::made(format!("The session {name} is open in another bigjson.")) }
+/// error: The session {name} is open in another bigjson
+pub fn open_elsewhere(name: impl Display) -> Text { Text::made(format!("The session {name} is open in another bigjson")) }
 
 /// error: Another session was opened meanwhile, so this file was not opened
 pub static OPENED_MEANWHILE: Text = Text::fixed("Another session was opened meanwhile, so this file was not opened");
 
-/// hint: The page asks for each of them.
-pub static PAGE_ASKS: Text = Text::fixed("The page asks for each of them.");
+/// hint: The page asks for each of them
+pub static PAGE_ASKS: Text = Text::fixed("The page asks for each of them");
 
-/// warning: Somebody else made this session. The page asks for each of them.
-pub static PAGE_ASKS_AS_ANOTHER_MADE_IT: Text = Text::fixed("Somebody else made this session. The page asks for each of them.");
+/// warning: Somebody else made this session, so the page asks for each of them
+pub static PAGE_ASKS_AS_ANOTHER_MADE_IT: Text = Text::fixed("Somebody else made this session, so the page asks for each of them");
 
 /// reason: its path is not a full one
 pub static PATH_NOT_FULL: Text = Text::fixed("its path is not a full one");
@@ -191,11 +191,11 @@ pub static PATH_NOT_FULL: Text = Text::fixed("its path is not a full one");
 /// reason: its path is not valid UTF-8
 pub static PATH_NOT_UTF8: Text = Text::fixed("its path is not valid UTF-8");
 
-/// reason: `path` is there only with `move`, which is for one file
-pub static PATH_ONLY_WITH_MOVE: Text = Text::fixed("`path` is there only with `move`, which is for one file");
+/// reason: "path" is there only with "move", which is for one file
+pub static PATH_ONLY_WITH_MOVE: Text = Text::fixed("\"path\" is there only with \"move\", which is for one file");
 
-/// question: What was piped in is in no session. Delete it and switch?
-pub static PIPED_IN_NO_SESSION: Text = Text::fixed("What was piped in is in no session. Delete it and switch?");
+/// question: The piped data is in no session. Delete it and switch?
+pub static PIPED_IN_NO_SESSION: Text = Text::fixed("The piped data is in no session. Delete it and switch?");
 
 /// reason: a session has room for {max:plain} MiB
 pub fn room_in_mib(max: u64) -> Text { Text::made(format!("a session has room for {max} MiB")) }
@@ -218,7 +218,7 @@ pub fn state_too_large(max: u64) -> Text { Text::made(format!("its state has mor
 /// error: This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.
 pub static STILL_HELD: Text = Text::fixed("This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.");
 
-/// part: The session
+/// label: The session
 pub static THE_SESSION: Text = Text::fixed("The session");
 
 /// part: session {name}

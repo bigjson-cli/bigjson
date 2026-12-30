@@ -400,13 +400,13 @@ describe.each([
     ],
     [
       'an export and a reading',
-      'An export is running, and piped data is still coming. Switch, and lose both?',
+      'An export is running, and piped data is still arriving. Switch, and lose both?',
       ANYWAY,
       false,
     ],
     [
       'piped data and a reading',
-      'Standard input is still open, and the piped data is in no session. Switch, and lose both?',
+      'Piped data is still arriving, and the piped data is in no session. Switch, and lose both?',
       ANYWAY,
       false,
     ],
