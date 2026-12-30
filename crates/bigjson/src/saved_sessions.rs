@@ -41,7 +41,9 @@ use bigjson_text::{Text, sessions};
 use directories::UserDirs;
 
 use self::content::{Content, Context, Damaged, is_sealed, not_saved, sealed, split, tidy};
-pub(crate) use self::content::{check_with_room, hold_view, length_of};
+pub(crate) use self::content::{
+    check_with_room, hold_view, length_of, search_with_room, wanted_with_room,
+};
 use self::disk::Disk;
 use self::lock::{Lock, Share, TryLock};
 pub(crate) use self::locked::Locked;
