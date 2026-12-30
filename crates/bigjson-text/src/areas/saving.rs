@@ -59,5 +59,5 @@ pub static TARGET_IN_OWN_FOLDER: Text = Text::fixed("bigjson keeps its own files
 /// error: {file} is open here. Choose another name.
 pub fn target_is_open(file: impl Display) -> Text { Text::made(format!("{file} is open here. Choose another name.")) }
 
-/// error: Saving needs about {needed:bytes}, and {free:bytes} are free
-pub fn too_little_space(free: u64, needed: u64) -> Text { let free = format::bytes(free); let needed = format::bytes(needed); Text::made(format!("Saving needs about {needed}, and {free} are free")) }
+/// error: Saving needs about {needed:text}, and {free:text} are free
+pub fn too_little_space(free: &Text, needed: &Text) -> Text { Text::made(format!("Saving needs about {needed}, and {free} are free")) }
