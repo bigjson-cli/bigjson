@@ -14,10 +14,10 @@
 - [x] 5. `LineRef.file`, and `session.placeOf(line)`: the id of a line stays that of the record, for everybody outside of the scroller
 - [x] 6. A module of its own (`onelist.ts`) for the views of the files in view: opens them, keeps `UI_VIEWS_KEPT`, tells the list of each change and each failure
 - [x] 7. The data view shows several files as one list; `n3 LIST`
-- [x] 7a. Editing in the list: every step goes to the file of its line (`LineRef.file`, `Session.placeOf`, `isShown`, `Changes.edited`). Changing all matches at once stays off (`canEditBulk`): n5
-- [ ] 8. The place stays when files are chosen, taken out, filtered, read again, saved
-- [ ] 9. The row under the mouse, the line between files, `Go to record`, `Try again`, a refresh that fails for good
-- [ ] 10. Frame time, the walk over 200 files, memory with 24 full views; `design/`; all checks
+- [x] 7a. Editing in the list: every step goes to the file of its line (`LineRef.file`, `Session.placeOf`, `isShown`, `Changes.edited`). Changing all matches at once stays off (`canEditBulk`): n5. In Release 1 editing with several files in view is off as a whole, by `EDITS_SEVERAL_FILES` in `onelist.ts`, and the page says why; n5 turns it on
+- [x] 8. The place stays when files are chosen, taken out, filtered, read again, saved
+- [x] 9. The row under the mouse, the line between files, `Go to record`, `Try again`, a refresh that fails for good
+- [x] 10. Frame time, the walk over 200 files, memory with 24 full views; `design/`; all checks
 
 ## Decisions
 
@@ -65,3 +65,12 @@
 - **`session.place` is that of the file of the first row, or of the one with the open editor.** Whoever acts on a line asks `session.placeOf(line)`. To go through: `rowactions` (165, 170, 293, 339, 343, 404, 442, 520), `recordeditor` (178 to 492), `editing` (78, 443 to 539), and in the session `toggleFold`, `showInFull`, `zoomIn`, `showInContext`, `copyValue`, `#refresh`. About the changes of several files (`pending`, `saveas`, `banner`) and exports (`bulk`, `bulkedit`) n5 and n6 decide.
 - **The views.** Today four stay open (`OPEN_VIEWS`), and with another filter those of the other files are dropped (`#leaveOld`). For the files in view the new module decides both: a view goes only when `Joined.needs` says no and no editor is open there, and an old one is opened again when the list asks for it. The rows on the screen stay until the first new ones are here.
 - **`Part`** comes from a place: `isEmpty` and `isCounting` from `tallies.of(id)`, `reading` from the change state and `readings`. A file whose count will not come is not counting.
+
+## The second half: what came out
+
+- **What cannot be read** has a row with its reason and `Try again`, one for each file. It asks for all of them again. There is no message over the whole list: the other files stay to be seen.
+- **Rows that are old and cannot be read again** are told in a message with the name of the file. Only then: everything else has its row.
+- **The same filter once more** is applied once more in each file in view that was replaced or changed.
+- **The count in the search field and in the status bar** is that of the tally, for the files in view. `Cancel` stops the search for records, and not this count: the list at the side needs it, too.
+- **The list stays where it was put until that is on the screen.** Before that `session.place` can be another file, whose view can open first.
+- **Measured** with the real program, 200 files of 2,000 records, against one file with all 400,000: the work of the page in a frame while the wheel turns is 7 ms against 5.7 ms in the median, 10 ms against 8.5 ms in the 95th percentile. With the thumb dragged to 200 places the right file was there after 38 ms in the median, 77 ms at most, and the page had at most 7.3 MB. A view that was read whole takes 0.85 MB for 2,000 records of 230 bytes, so 24 of them about 20 MB. Not measured: 24 views of large records.

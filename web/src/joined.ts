@@ -108,6 +108,7 @@ interface Unread {
 function reasonLine(part: Part, id: RecordId, why: Text): readonly Line[] {
   const line = new Line(rowKey(part, id), ROOT, 'waiting');
   line.reason = why;
+  line.action = 'again';
   return [line];
 }
 

@@ -8,7 +8,8 @@ import type { RecordId } from './protocol/index.ts';
 import { placeBehind, type RowKey, rowKey, splitKey } from './rowkey.ts';
 import type { Source } from './scroller.ts';
 import type { Session } from './session.ts';
-import type { Text } from './text.ts';
+import { type Text, told } from './text.ts';
+import { fileFailed } from './texts/files_in_view.ts';
 import type { Windows } from './windows.ts';
 
 /**
@@ -64,7 +65,8 @@ export class ListPart<R extends PartRows> implements Part {
     return says?.is === 'counting' && says.matched === 0;
   }
   get failed(): Text | null {
-    return this.place.windows ? null : (this.place.failed?.message ?? null);
+    const { windows, failed, file } = this.place;
+    return windows || !failed ? null : fileFailed(file.info.name, told(failed.message));
   }
   open(): void {
     this.#session.openPart(this.place);

@@ -353,12 +353,22 @@ function editorRow(element: HTMLElement | null): HTMLElement {
   return row;
 }
 
+/** A place in a file of the list. Without an anchor it is the first record. */
+type Start = Pick<Place, 'anchor' | 'fraction' | 'current'> & { file: FileId };
+
+const pick = ({ anchor, fraction, current }: Place) => ({ anchor, fraction, current });
+
 /** The host is the element `#viewport`. */
 export function mountDataView(host: HTMLElement, session: Session): DataView {
   let place: Place | null = null;
   let rows: Rows | null = null;
   /** Several files in view as one list. `rows` and `place` are those of the first row then. */
   let list: OneList<Rows> | null = null;
+  /**
+   * Where the list was put, until that is on the screen: before then `Session.place` can be another
+   * file, and the list can be made again. `by` and `seen`: another anchor there is a newer wish.
+   */
+  let put: { start: Start; by: Place; seen: Place['anchor'] } | null = null;
   let stopListening = () => {};
   /** A "Go to" that came before the view was open. */
   let wish: { place: Place; target: GoTarget } | null = null;
@@ -381,7 +391,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         place.fraction = rows.fraction(id, 0);
       }
       const flow = host.querySelector<HTMLElement>('.flow');
-      if (flow) rows?.drawn(flow);
+      if (flow) drawn(flow);
       session.emit('frame');
     },
     current() {
@@ -420,10 +430,33 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   const placeOf = (line: Line): Place | null => (list ? (list.partOf(line.id)?.place ?? null) : place);
   const rowsOf = (line: Line): Rows | null => (list ? (list.partOf(line.id)?.rows ?? null) : rows);
 
+  /** Rows are on the screen: they get their marks, and the first row of each other file its line. */
+  function drawn(flow: HTMLElement): void {
+    if (!list) {
+      rows?.drawn(flow);
+      return;
+    }
+    const files = new Set<Rows>();
+    let above: string | null = null;
+    for (const row of flow.querySelectorAll<HTMLElement>('.row')) {
+      const line = scroller.lineAt(row);
+      if (!line) continue;
+      const { file } = splitKey(line.id);
+      row.classList.toggle('file-start', above !== null && above !== file);
+      above = file;
+      const own = rowsOf(line);
+      if (own) files.add(own);
+    }
+    for (const own of files) own.drawn(flow);
+  }
+
   /** `Session.place` is that of the first row. */
   function standAtTop(of: OneList<Rows>): void {
     const part = scroller.anchor && of.partOf(scroller.anchor.id);
-    if (part) session.standAt(part.file);
+    if (part) {
+      put = null;
+      session.standAt(part.file);
+    }
     follow(of);
   }
   function follow(of: OneList<Rows>): void {
@@ -436,6 +469,12 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const said = h('span');
   const remedy = h('button.btn', { type: 'button' });
+  /** Other files have matches. It is in the message only then. */
+  const elsewhere = h('button.btn', {
+    type: 'button',
+    onclick: () =>
+      session.choose({ files: session.files.map(({ info }) => info.id), before: null, last: null }),
+  });
   const message = h('div.nothing', { role: 'status', hidden: true }, said, remedy);
 
   /** The container has records, but none of them matches. That it has none at all, `banner.ts` says. */
@@ -443,7 +482,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     scroller.nothing === 'empty' &&
     Boolean(place?.filter) &&
     // All of them can be new ones.
-    (rows?.windows.view.records !== 0 || Boolean(place?.count?.total));
+    (list !== null || rows?.windows.view.records !== 0 || Boolean(place?.count?.total));
 
   /** Below the records that were found, when the user has stopped the search. */
   const stoppedText = h('span');
@@ -522,15 +561,22 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   }
 
   function tellNothing(): void {
-    if (session.place?.isBroken) {
+    // In a list the rows of the file say so, and those of the others are to be seen.
+    if (!list && session.place?.isBroken) {
       tellInstead(files.fault, common.tryAgain, () => session.tryAgain());
     } else if (place === session.place && scroller.nothing === 'stopped') {
       tellInstead(stoppedSaid, records.searchOn, resume);
     } else if (place && place === session.place && hasNoMatch()) {
-      tellInstead(viewBar.noMatchIn(place.file.info.name), viewBar.showAll, () => {
+      const { inView } = session;
+      const text = list ? viewBar.noMatchInFiles(inView.length) : viewBar.noMatchIn(place.file.info.name);
+      // Those of a list inside of a file are not in the count of the files.
+      const all = place.path.length === 0 ? session.tallies.all : null;
+      const hasOthers = all !== null && all.is !== 'failed' && inView.length < session.files.length;
+      const showAll = () => {
         void session.setSearch('', { isNow: true });
         void session.setFilter('');
-      });
+      };
+      tellInstead(text, viewBar.showAll, showAll, hasOthers ? all.matched : 0);
     } else {
       hideMessage();
     }
@@ -543,9 +589,15 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (hadFocus) host.focus();
   }
 
-  function tellInstead(text: Text | '', action: Text | (Text | Node)[], run: () => void): void {
+  /** @param others  so many matches are in files that are not in view */
+  function tellInstead(text: Text | '', action: Text, run: () => void, others = 0): void {
     say(said, text);
-    remedy.replaceChildren(...[action].flat());
+    if (others === 0) elsewhere.remove();
+    else {
+      say(elsewhere, viewBar.lookInAll(others));
+      if (elsewhere.nextElementSibling !== remedy) remedy.before(elsewhere);
+    }
+    say(remedy, action);
     remedy.onclick = run;
     message.hidden = false;
     if (!message.isConnected) host.append(message);
@@ -593,6 +645,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function leaveList(): void {
     list?.stop();
     list = null;
+    put = null;
   }
 
   /** The first record on the screen, or where it was, in the files that are in view now. */
@@ -613,21 +666,28 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       was !== null &&
       was.path.length === 0 &&
       (before !== null || made.parts.some((part) => part.place === was));
+    const isPut = put !== null && !(put.by === next && put.seen !== next.anchor);
     const from = isIn ? was : next;
-    const own = from.file.info.id;
-    const { anchor, current, fraction } = from;
+    const start = put && isPut ? put.start : { ...pick(from), file: from.file.info.id };
+    const { file: own, anchor, current, fraction } = start;
     const key = made.placeFor(`${own}/${anchor?.id ?? 'unread'}`, before?.keys ?? [`${own}`]); // not a text: an id
     list = made;
     edited = session.changes.edited?.editor ?? null;
     rows = made.parts.find((part) => part.place === next)?.rows ?? null;
     applyLook();
     const isThere = anchor !== null && key === `${own}/${anchor.id}`;
-    const start = key === null ? null : isThere ? { ...anchor, id: key } : { id: key, line: 0, px: 0 };
+    const first = key === null ? null : isThere ? { ...anchor, id: key } : { id: key, line: 0, px: 0 };
+    const file = key === null ? undefined : made.partOf(key)?.file.info.id;
+    if (file === undefined) put = null;
+    else {
+      const begun = { file, anchor: null, fraction: 0, current: null };
+      put = { start: file === own ? start : begun, by: next, seen: next.anchor };
+    }
     scroller.setTicks(null);
     scroller.show(
       made.joined,
       {
-        anchor: start,
+        anchor: first,
         fraction: key === null ? 1 : fraction,
         current: current && lineOf({ ...current, file: own }),
       },
@@ -668,6 +728,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     }
   });
   session.on('frame filter count place', tellState);
+  // Only the message: `tellState` gives the focus back, once.
+  session.on('counts', tellNothing);
   // Files can come into view, or go, while the place stays.
   session.on('files', () => {
     if (!place || place !== session.place || place.path.length > 0) return;
@@ -839,6 +901,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         break;
       case 'reopen':
         if (own) reloadFile(session, own.file, 'jsonl');
+        break;
+      case 'again':
+        session.tryAgain();
+        // Those whose view is there ask for what they could not read.
+        list?.joined.retry();
+        list?.joined.moved();
+        list?.joined.changed();
     }
   }
 
@@ -868,7 +937,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   // --------------------------------------------------------------- the keys
 
   function right(line: Line, isHeld = false): void {
-    if (line.kind === 'stub' || line.kind === 'lazy' || line.kind === 'more')
+    if (line.kind === 'stub' || line.kind === 'lazy' || line.kind === 'more' || line.action === 'again')
       act(line, line.action ?? '', false);
     // The text of a value that was cut comes before what is folded.
     else if (line.action === 'more') act(line, 'more', false);

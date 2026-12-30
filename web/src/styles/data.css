@@ -244,6 +244,10 @@
   text-decoration: underline;
 }
 
+/* The first row of the next file of a list. It takes no room: the scroller knows how high a row is. */
+.row.file-start {
+  box-shadow: inset 0 1px 0 var(--border-strong);
+}
 /* What the filter and the search look for. It takes no room, so that a mark that comes later moves nothing. */
 mark {
   border-radius: 2px;
