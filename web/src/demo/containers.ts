@@ -128,7 +128,10 @@ export function listRecordOf(list: Container, at: number, key: string | undefine
 function longList(list: SampleList, start: number, form: 'lines' | 'array'): Container {
   const { count } = list;
   if (count === 0) {
-    const nothing = { count, record: () => undefined as never, indexFrom: () => 0 };
+    const record = (): DemoRecord => {
+      throw new Error('a list without records'); // not a text: a fault of the demo
+    };
+    const nothing = { count, record, indexFrom: () => 0 };
     return { kind: 'list', form, start, end: form === 'lines' ? start : start + 2, ...nothing };
   }
   const blockBytes = Math.round(list.recordBytes * BLOCK_RECORDS);

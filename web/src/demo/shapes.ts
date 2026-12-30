@@ -190,10 +190,13 @@ const hasHalfPair = (value: unknown): boolean => {
 /** What is wrong with the form of a request, in the words of a library. `null`: nothing. */
 export function faultIn(message: { op: string }): string | null {
   const { op } = message;
-  if (!Object.hasOwn(SHAPES, op)) return `unknown variant \`${op}\``;
+  if (!Object.hasOwn(SHAPES, op)) {
+    return `unknown variant \`${op}\``; // not a text: the words of a library
+  }
   const fields = message as unknown as Record<string, unknown>;
   let wrong = wrongOf(SHAPES[op as Op], fields);
   if (op === 'prefs.set') wrong ??= PREFS[fields.key as string]?.(fields.value) ? undefined : 'value';
   if (wrong !== undefined) return `\`${wrong}\``;
+  // not a text: the words of a library
   return hasHalfPair(message) ? 'lone surrogate' : null;
 }
