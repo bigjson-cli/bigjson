@@ -340,9 +340,11 @@ describe('a list that the index has not reached', () => {
         if (first === 'search') await enter();
         for (let at = 0; at < 4; at++) await step(true);
         await isOpen(session);
-        expect(session.place).toMatchObject({ stage: 1, filter: { text: filter, search: 'total' } });
-        expect(session.place?.draft).toBe(filter);
-        expect(JSON.parse(asked.at(-1) as string)[1].text).toBe(filter);
+        // Not `total > 2`, which stood below the stage.
+        const text = filter ? `(total > 1) and (${filter})` : 'total > 1';
+        expect(session.place).toMatchObject({ joins: null, filter: { text, search: 'total' } });
+        expect(session.place?.draft).toBe(text);
+        expect(JSON.parse(asked.at(-1) as string)[1].text).toBe(text);
       });
     }
   }
