@@ -9,7 +9,7 @@ import * as inViewTexts from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
-import { applyFilter, count, expect, test } from './page.ts';
+import { applyFilter, count, expect, test, wheel } from './page.ts';
 import { runExport } from './program.ts';
 
 const NAMES = ['a.jsonl', 'b.jsonl', 'c.jsonl'];
@@ -159,10 +159,17 @@ test('Try again reads a file anew that was replaced after the count', async ({ p
   }).toPass();
   // The first records of the file are here, and the row stands behind the last of them.
   const texts = () => viewport.locator('.flow .row .code').allTextContents();
-  const reason = (await texts()).findIndex((text) => text.startsWith('b.jsonl'));
-  const last = JSON.parse((await texts())[reason - 1] as string) as { n: number; of: string };
+  const reasonAt = async () => (await texts()).findIndex((text) => text.startsWith('b.jsonl'));
+  // It can be the first row of the screen, or the last one.
+  await expect(async () => {
+    const at = await reasonAt();
+    if (at < 1) await wheel(page, -66);
+    else if (at + 1 >= (await texts()).length) await wheel(page, 66);
+    expect(at).toBeGreaterThan(0);
+    expect((await texts())[at + 1]).toContain('{"n":0,"of":"c.jsonl"}');
+  }).toPass();
+  const last = JSON.parse((await texts())[(await reasonAt()) - 1] as string) as { n: number; of: string };
   expect(last.of).toBe('b.jsonl');
-  expect((await texts())[reason + 1]).toContain('{"n":0,"of":"c.jsonl"}');
   await again.click();
   await expect(again).toHaveCount(0);
   await expect.poll(texts).toContain(`{"n":${last.n + 1},"of":"b.jsonl"}`);

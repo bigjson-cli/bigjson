@@ -100,6 +100,8 @@ it('as long as a file is not counted it is the number so far', async () => {
   expect(said('search-count')).toMatch(/^\d so far$/);
   expect($('search-count').getAttribute('aria-busy')).toBe('true');
   expect(said('st-count')).toMatch(/^Counting… \d+%$/);
+  const [percent] = /\d+%/.exec(said('st-count') ?? '') ?? [];
+  expect($('count-progress').style.width).toBe(percent);
   isHeld = false;
   backend.letIn();
   await settle();

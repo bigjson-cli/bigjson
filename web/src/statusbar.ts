@@ -200,7 +200,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     } else if (sum?.isCounting) {
       const all = session.inView.reduce((sum, { found }) => sum + found, 0);
       const percent = Math.min(99, Math.floor((100 * sum.checked) / Math.max(1, all)));
-      progress.style.width = `$percent%`;
+      progress.style.width = `${percent}%`;
       text = statusBar.counting(percent);
     }
     filter.hidden = !text && stop.hidden;
