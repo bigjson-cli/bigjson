@@ -574,15 +574,10 @@ fn the_requests_of_this_phase_answer() {
         json!({ "file": id, "container": [], "spec": null }),
     )["view"]["id"]
         .clone();
-    let spec = json!({ "mode": "filter", "text": "a" });
     for (op, fields) in [
         // This one is of phase 4.
         ("schema.infer", json!({ "file": id, "container": [] })),
-        // These are of the simple view.
-        (
-            "tally.open",
-            json!({ "files": [{ "file": id }], "spec": spec }),
-        ),
+        // This one is of the simple view.
         (
             "export",
             json!({ "view": view, "format": "jsonl", "more": [view] }),

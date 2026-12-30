@@ -299,7 +299,7 @@ impl Drop for OnRoute {
 
 /// How far a filter has got with the changes of its file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reached {
+pub(in crate::session) enum Reached {
     Newest,
     /// It is still at an older state, and may go on at this time.
     Later(Instant),
@@ -307,13 +307,15 @@ pub(super) enum Reached {
 
 /// The count of a filter as it was asked for.
 #[derive(Debug)]
-pub(super) struct Seen {
-    pub(super) count: ViewCount,
+pub(in crate::session) struct Seen {
+    pub(in crate::session) count: ViewCount,
+    /// The bytes that the matches take in the file.
+    pub(in crate::session) bytes: u64,
     /// Why the pass has ended early.
-    pub(super) failure: Option<Error>,
-    pub(super) rev: u64,
+    pub(in crate::session) failure: Option<Error>,
+    pub(in crate::session) rev: u64,
     /// What differs from the state before is not looked at yet, and the count was done there.
-    pub(super) is_quiet: bool,
+    pub(in crate::session) is_quiet: bool,
 }
 
 impl Filter {
@@ -351,7 +353,7 @@ impl Filter {
     /// # Errors
     ///
     /// `not_open` when the view has ended.
-    pub(super) fn catch_up(
+    pub(in crate::session) fn catch_up(
         &self,
         files: &Files,
         (file, track): (&File, &Arc<Track>),
@@ -516,7 +518,7 @@ impl Filter {
     }
 
     /// The count at this moment.
-    pub(super) fn count(&self, view: ViewId) -> Result<Seen, Failure> {
+    pub(in crate::session) fn count(&self, view: ViewId) -> Result<Seen, Failure> {
         let (pass, rev, is_quiet) = {
             let at = lock(&self.at);
             let at = at.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
@@ -527,6 +529,7 @@ impl Filter {
         let count = pass.count();
         Ok(Seen {
             is_quiet: is_quiet && !count.done && failure.is_none(),
+            bytes: count.matched_bytes,
             count: view_count(view, count),
             failure,
             rev,
