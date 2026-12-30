@@ -6,7 +6,9 @@ conditions#combine fc1852eaaff7d13c
 conditions#conditionsFor 672b83f8f36fbabd
 core::cond::chain::compile_chain 8e8627572d9e2d4b
 core::cond::chain::parsed 16668401ba6f761f
+core::cond::eval::test_text 3d8f2932200bfb0b
 core::cond::form::form 2cacb305f673f77a
+core::cond::lexer::Mistake::first fa7b8a50b72d7b28
 core::cond::lexer::tokens 460af79c2bc2faad
 core::cond::parser::parse 0c55e9b59ab17b9c
 core::cond::pattern::Pattern::new 91786b55bb6d9e06
@@ -68,6 +70,7 @@ searchbar#isObject 6ba3bc208fdfaa3a
 searchbar#mountSearchBar c6262f690ac786cc
 session#Session.#break bc0d9f7d3bf2b675
 session#Session.#connectionChanged a3a36d516d0a49e5
+session#Session.#failed 2a93cbe091ac849a
 session#Session.#followFilter cc411bc2f90219c0
 session#Session.#gone ea54fabfd34273a1
 session#Session.#isShown 099fa60b4891e4a6

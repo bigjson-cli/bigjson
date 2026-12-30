@@ -58,6 +58,7 @@
     {"from": "ready", "to": "unfinished", "label": "A field or a value is missing"},
     {"from": "ready", "to": "wrong", "label": "The text has a mistake"},
     {"from": "ready", "to": "asked", "label": "Nothing is wrong"},
+    {"from": "ready", "to": "refused", "label": "The connection is lost"},
     {"from": "unfinished", "to": "popup", "label": "It is filled in"},
     {"from": "wrong", "to": "code", "label": "It is mended"},
     {"from": "asked", "to": "refused", "label": "Too much memory, or the text is wrong"},
