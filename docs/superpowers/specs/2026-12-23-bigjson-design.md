@@ -491,6 +491,8 @@ Every part has a seal of its own, and every file a format version ([section 14a]
 
 ## 8b. Stages
 
+**Approved on 2026-12-30, not built yet:** the [simple view](2026-12-30-bigjson-simple-view-design.md) takes the stages off the page. Search, filter and schema check narrow the list together. The stages of a session are read as one filter, and stay in the session.
+
 **Approved by the owner on 2026-12-25.** He asked for: filtering step by step, each step on what the one before left; going back to an earlier step and starting another from it; all of it saved, and shown as a tree. He approved the rest as proposed, with the four defaults marked **Decision (owner)** below.
 
 A filter so far is one text for a container. To narrow it, the user makes the text longer. With **stages** he narrows step by step:
@@ -861,6 +863,8 @@ The name in `X-File-Name` is used for display and for the extension only. The se
 
 ### Requests
 
+**Approved on 2026-12-30, not built yet:** the [simple view](2026-12-30-bigjson-simple-view-design.md) and the [filter popup](2026-12-30-bigjson-filter-popup-design.md) add `tally.open` and `tally.close` (counts of many files), `tree` in `analyze`, a search in `within`, and `more` files in `analyze`, `profile.get` and `export`. `stages.change` goes.
+
 A field with `?` is optional. The last column is the phase that delivers the message.
 
 | Name | Fields | Answer | Phase |
@@ -1199,6 +1203,8 @@ A session is a named piece of work: files, what was looked at in them, their fil
 | The indexes on fields | [Section 8a](#8a-field-indexes) |
 | Copies | What came through a pipe, and dropped files that were copied, as long as the session has them |
 
+**Approved on 2026-12-30, not built yet:** with the [simple view](2026-12-30-bigjson-simple-view-design.md) a session also remembers the search and which files are in view, and one filter counts for all of them.
+
 Not remembered: pending changes, text in the filter input that was not applied, folds, the current line, exports.
 
 **Decisions:**
@@ -1320,6 +1326,8 @@ Deleting a session first renames its folder to `.deleted-<8 hex digits>`. Then `
 A new session is built under the name `.new-<8 hex digits>` and gets its real name as the last step, when its state is on the disk. The seals use the real name from the start, and the lock is taken after the renaming. What a crash leaves behind is deleted at a start like `.deleted-…`, but only when nothing in it has changed for a day: another bigjson may be building it.
 
 ## 15. UI
+
+**Approved on 2026-12-30, not built yet:** the [simple view](2026-12-30-bigjson-simple-view-design.md) and the [filter popup](2026-12-30-bigjson-filter-popup-design.md) replace the filter bar, the suggestion strip and the view bar.
 
 A TypeScript port of `design/mockup/`, module for module, with no UI framework. Strict TypeScript, Vite for building, Vitest for unit tests, Playwright for end-to-end tests. The [UI reference](2026-12-23-bigjson-ui-reference.md) says what each screen does.
 
