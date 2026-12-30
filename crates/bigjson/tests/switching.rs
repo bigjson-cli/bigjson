@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
-use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks};
+use bigjson::server::testing::{
+    Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks, lists_at_work, lists_in_use,
+};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::save::{SaveStep, SaveWatch};
 use bigjson_text::{Text, copies, editing, indexes, quitting, sessions};
@@ -988,7 +990,12 @@ fn a_list_that_is_opened_before_the_state_is_written_is_saved_too() {
     wait_until("the state", || gate.waiting() == 1);
     let view = orders(&mut tab, &hello["files"][0]);
     orders_indexed(&mut tab, &view);
+    // Else the thread of its index, or the end of the view, can hold the index long enough.
+    wait_until("the end of its index", || {
+        lists_at_work(server.running()) == 0
+    });
     tab.ask("view.close", json!({ "view": view["id"] }));
+    wait_until("the end of its use", || lists_in_use(server.running()) == 0);
     gate.open();
     drop(tab);
     let (hooks, _, _open) = no_indexing();

@@ -11,7 +11,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use bigjson_core::cancel::Cancel;
@@ -1225,6 +1225,28 @@ impl File {
         let session = lock(&self.session);
         let session = session.as_ref();
         session.is_some_and(|session| session.folder.is_some() && !session.seat.has_left())
+    }
+
+    /// How many of its lists somebody holds beside the file itself.
+    pub(crate) fn lists_in_use(&self) -> usize {
+        let held = lock(&self.held_until_kept);
+        let by_file = |list: &Weak<Track>| {
+            let is_it = |held: &&Arc<Track>| std::ptr::eq(Arc::as_ptr(held), list.as_ptr());
+            held.iter().filter(is_it).count()
+        };
+        let inside = lock(&self.inside);
+        let in_use = |list: &&Weak<Track>| list.strong_count() > by_file(list);
+        inside.values().filter(in_use).count()
+    }
+
+    /// How many of its lists a thread still works on. Its job has the index, also when the list
+    /// itself is gone.
+    pub(crate) fn lists_at_work(&self) -> usize {
+        let inside = lock(&self.inside);
+        let inside = inside.values().filter_map(Weak::upgrade);
+        inside
+            .filter(|list| Arc::strong_count(list.job()) > 1)
+            .count()
     }
 
     /// Nothing of the file is kept, so nobody waits for that. To be called after each change
