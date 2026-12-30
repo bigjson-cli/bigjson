@@ -150,7 +150,6 @@ impl Job {
             new.records.push((one.clone(), said));
         }
         if has_kinds {
-            // These are gone, or have another text. To keep the kinds of each record would
             // These are gone, or have another text. With the kinds beside each record they need
             // not be asked again, but that can take far more room than the texts.
             for (gone, _) in known.values() {
