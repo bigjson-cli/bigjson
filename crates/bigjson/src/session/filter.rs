@@ -944,10 +944,11 @@ mod tests {
     use crate::files::conditions::Conditions;
     use crate::files::pending::pretend;
     use crate::folders::Folders;
-    use crate::protocol::{ContainerPath, FileId, PathStep};
+    use crate::protocol::{ContainerPath, FileId, PathStep, StageFilter};
     use crate::server::testing::{Hooks, PassGate, runtime};
     use crate::session::requests::show;
     use crate::session::tab::{Call, Stops};
+    use crate::session::tally::told_of;
     use futures_util::FutureExt;
     use serde_json::{Value, json};
 
@@ -1042,16 +1043,28 @@ mod tests {
             path: &ContainerPath,
             text: &str,
         ) -> Result<CompiledFilter, Failure> {
+            self.compiled_of(path, chain_of(text)).await
+        }
+
+        async fn compiled_of(
+            &self,
+            path: &ContainerPath,
+            chain: Chain,
+        ) -> Result<CompiledFilter, Failure> {
             let list = List {
                 tab: self.tab.id,
                 file: self.file.id(),
                 container: path.clone(),
             };
-            CompiledFilter::new(&self.files, &self.work, chain_of(text), &list).await
+            CompiledFilter::new(&self.files, &self.work, chain, &list).await
         }
 
         async fn view_in(&self, call: &Call, path: ContainerPath, text: &str) -> View {
-            let condition = self.compiled(&path, text).await.expect("it compiles");
+            self.view_of(call, path, chain_of(text)).await
+        }
+
+        async fn view_of(&self, call: &Call, path: ContainerPath, chain: Chain) -> View {
+            let condition = self.compiled_of(&path, chain).await.expect("it compiles");
             let track = self.file.track(&path, &Cancel::new());
             let track = track.expect("a container");
             let moment = self.files.moment(&self.file, &track);
@@ -1744,18 +1757,33 @@ mod tests {
         });
     }
 
+    fn above_one() -> Chain {
+        chain_of(". > 1")
+    }
+
+    /// The same, and a search beside it.
+    fn above_one_with_a_seven() -> Chain {
+        let search = StageFilter {
+            text: "7".to_owned(),
+            rest: false,
+            search: true,
+        };
+        let chain = Chain::of(". > 1".to_owned(), vec![search]);
+        chain.expect("it is short").expect("it is not blank")
+    }
+
     /// A view of which one chunk is counted, another one that shares its pass, and threads that
     /// hang. They do so as long as the last one is held: it keeps the pass from before a step.
-    async fn with_one_chunk() -> (Place, Arc<View>, Arc<Call>, View, Shown) {
+    async fn with_one_chunk(chain: fn() -> Chain) -> (Place, Arc<View>, Arc<Call>, View, Shown) {
         let threads = crate::files::threads();
         let gate = PassGate::new();
         gate.let_through(1);
         let line = format!("7{}\n", " ".repeat((4 << 20) - 2));
         let place = Place::of(&line.repeat(2 * threads), Some(gate.clone()));
         let call = place.call();
-        let view = place.view(&call, ". > 1").await;
+        let view = place.view_of(&call, all(), chain()).await;
         let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
-        let other = place.view(&place.call(), ". > 1").await;
+        let other = place.view_of(&place.call(), all(), chain()).await;
         let filter = view.filter.as_ref().expect("a filter");
         let until = Instant::now() + PATIENCE;
         // The index too: the total that it tells is news.
@@ -1827,14 +1855,30 @@ mod tests {
     fn a_stopped_count_has_no_old_numbers_after_a_step() {
         in_runtime(async {
             // What is told after each step: the records that are counted, and those that match.
-            type Case = (&'static str, fn(&Place), Option<(u64, u64)>);
-            let steps: [Case; 3] = [
-                ("no match", |place| all_lines(place, "0"), Some((1, 0))),
-                ("still a match", |place| all_lines(place, "8"), None),
-                ("one more", one_more, Some((2, 2))),
+            type Case = (&'static str, fn() -> Chain, fn(&Place), Option<(u64, u64)>);
+            let steps: [Case; 4] = [
+                (
+                    "no match",
+                    above_one,
+                    |place| all_lines(place, "0"),
+                    Some((1, 0)),
+                ),
+                (
+                    "still a match",
+                    above_one,
+                    |place| all_lines(place, "8"),
+                    None,
+                ),
+                ("one more", above_one, one_more, Some((2, 2))),
+                (
+                    "no match of the search",
+                    above_one_with_a_seven,
+                    |place| all_lines(place, "8"),
+                    Some((1, 0)),
+                ),
             ];
-            for (what, make, expected) in steps {
-                let (place, view, call, other, before) = with_one_chunk().await;
+            for (what, chain, make, expected) in steps {
+                let (place, view, call, other, before) = with_one_chunk(chain).await;
                 stop_counts(&place.files, &place.tab, call.id());
                 place.drain();
                 make(&place);
@@ -1866,7 +1910,7 @@ mod tests {
     #[test]
     fn a_count_that_is_stopped_with_old_numbers_is_put_right() {
         in_runtime(async {
-            let (place, view, call, other, before) = with_one_chunk().await;
+            let (place, view, call, other, before) = with_one_chunk(above_one).await;
             drop(other);
             all_lines(&place, "0");
             assert_eq!(go_on(&place, &view), Reached::Newest);
@@ -1878,6 +1922,36 @@ mod tests {
             let told = told_until_right(&place, &view, &mut None).await;
             assert_eq!((told.len(), &told[0]["matched"]), (1, &json!(0)));
             assert_eq!(told[0]["cancelled"], true);
+        });
+    }
+
+    /// A step comes while a file of a tally is counted: its row does not show the numbers from
+    /// before as those of the new state.
+    #[test]
+    fn a_tally_tells_no_old_numbers_after_a_step() {
+        in_runtime(async {
+            let (place, view, _, other, before) = with_one_chunk(above_one).await;
+            drop(other);
+            let filter = view.filter.as_ref().expect("a filter");
+            let told = || {
+                let seen = filter.count(view.id).expect("it is open");
+                let told = told_of(place.file.id(), &seen, place.file.rev());
+                told.map(|count| (count.rev, count.checked, count.matched, count.done))
+            };
+            assert_eq!(told(), Some((0, 1, 1, false)));
+            all_lines(&place, "0");
+            assert_eq!(go_on(&place, &view), Reached::Newest);
+            assert_eq!(told(), None);
+            drop(before);
+            let until = Instant::now() + PATIENCE;
+            let first = loop {
+                if let Some(first) = told() {
+                    break first;
+                }
+                assert!(Instant::now() < until, "nobody looks at the step");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            };
+            assert_eq!((first.0, first.2), (place.file.rev(), 0));
         });
     }
 

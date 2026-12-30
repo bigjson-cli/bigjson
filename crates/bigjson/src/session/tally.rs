@@ -20,7 +20,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep_until};
 
 use super::chain::Chain;
-use super::filter::follow::Reached;
+use super::filter::follow::{Reached, Seen};
 use super::filter::{CompiledFilter, Filter};
 use super::message::bad_request;
 use super::requests::{Context, not_yet};
@@ -273,6 +273,25 @@ fn failed(file: FileId, rev: u64) -> FileCount {
     }
 }
 
+/// What the tab hears of a count, when the newest state of the file is `newest`.
+///
+/// The whole count of an older state is old news. So are the numbers from before a step, whether
+/// the count was done then or not, as long as nobody has looked at what differs: those of the
+/// newest state follow.
+pub(super) fn told_of(file: FileId, seen: &Seen, newest: u64) -> Option<FileCount> {
+    let done = seen.count.done && seen.rev == newest;
+    let is_part = seen.count.checked > 0 && !seen.count.done && !seen.is_late;
+    (done || is_part).then_some(FileCount {
+        file,
+        rev: seen.rev,
+        matched: seen.count.matched,
+        bytes: seen.bytes,
+        checked: seen.count.checked,
+        done,
+        failed: false,
+    })
+}
+
 impl One {
     /// Puts those of the files that rest and have changed in front of the line. Reads nothing.
     fn look_again(
@@ -354,19 +373,10 @@ impl One {
             if let Some(error) = seen.failure {
                 return Err(filter.failure_of(track, error));
             }
-            let done = seen.count.done && seen.rev == known.pending.rev;
-            // The whole count of an older state is old news, and so is that number after the step
-            // as long as nobody has looked at what differs: that of the newest state follows.
-            if done || (seen.count.checked > 0 && !seen.count.done && !seen.is_quiet) {
-                let _ = tell.send(FileCount {
-                    file: file.id(),
-                    rev: seen.rev,
-                    matched: seen.count.matched,
-                    bytes: seen.bytes,
-                    checked: seen.count.checked,
-                    done,
-                    failed: false,
-                });
+            let told = told_of(file.id(), &seen, known.pending.rev);
+            let done = told.as_ref().is_some_and(|count| count.done);
+            if let Some(count) = told {
+                let _ = tell.send(count);
             }
             if done {
                 file.look_for_damage(track.job().path());
