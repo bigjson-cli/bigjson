@@ -25,7 +25,7 @@ The fourth fault is of the same kind, but has another cause: a value keeps 32 na
 - [x] 1. The five steps as a test that fails; the cause
 - [x] 2. The mend, in the core and in the model
 - [x] 3. The fourth held fault
-- [ ] 4. 20,000 runs of 200 steps in the core; 2,000 seeds of `web/contract/changes.test.ts`; the demo server
+- [x] 4. 40,000 runs of 200 steps in the core, and 2,000 seeds of `web/contract/changes.test.ts`: no difference; the demo server mended
 - [x] 5. The three tests
-- [ ] 6. The bench `overlay` before and after
-- [ ] 7. Each guard out once; merge `origin/main`; all checks; one push; the report
+- [x] 6. The bench `overlay` before and after: the times differ by up to 30 % from run to run, so the instructions were counted, too: at most 1.8 % more in one part
+- [x] 7. Each guard out once; merge `origin/main`; all checks; one push; the report
