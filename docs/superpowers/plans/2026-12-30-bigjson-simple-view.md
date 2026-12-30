@@ -2866,7 +2866,7 @@ export class FileSteps {
 
 v4 writes all texts of both parts into four areas, with these words. They were tried: `cargo texts` runs, and `cargo test -p bigjson-text-tools` passes with the changes below. **The owner has to say yes to them first** (question 1).
 
-**`words.toml`:** five new terms, and three rules that do not hold in the area of the approved words.
+**`words.toml`:** new terms, and rules that do not hold in the area of the approved words.
 
 | Term | Meaning |
 |---|---|
@@ -2876,7 +2876,7 @@ v4 writes all texts of both parts into four areas, with these words. They were t
 | in view | Its records are in the list on the screen |
 | collapse all, expand levels | The two entries of the menu |
 
-The rule `chain` gets `not_in = ["filter_popup"]`, `container` gets `files_in_view`, `collapse` gets `not_in = ["view_bar"]`.
+The rule `chain` gets `not_in = ["filter_popup"]`, `container` gets `files_in_view`. **The rule `collapse` goes with l6a**, which says "collapse, expand" everywhere and has the last term of the table. The trial had no l6a, so it gave that rule `not_in = ["view_bar"]`; v4 needs neither.
 
 **`plain.txt`:** against, adds, always, code, comparison, compares, equal, f, finds, join, lay, means, second, smaller, tidy, turn, utc, v, viewed, zone. `terminal.about` leaves `old.txt`, because the dictionary knows `search` now.
 
@@ -3786,7 +3786,7 @@ No package changes them. The coordinator settles these with a `docs:` pull reque
 
 | # | Question | Advice |
 |---|---|---|
-| 1 | The approved words need five new terms, exceptions from three rules and 20 plain words in the dictionary ("Words"). `v` and `f` for the narrow switch are among them. Yes? | **Yes.** They are the words that you approved in the preview. v4 waits for it |
+| 1 | The approved words need four new terms, exceptions from two rules and 20 plain words in the dictionary ("Words"). `v` and `f` for the narrow switch are among them. Yes? | **Yes.** They are the words that you approved in the preview. v4 waits for it |
 | 2 | An export from several files makes one file for now, one file after the other. Right, until the export into several files has its design? | **Yes.** n6 waits for it, and nothing else |
 | 3 | The menu says that `Bulk edit` is `not in a schema check`. The spec and package q of phase 4 offer it there: "change all records of one kind". Which one holds? | **Offer it in a check** when a kind is chosen, as acceptance 4 of phase 4 says. It is the quickest way to mend a file. The menu would then say `choose a kind first`. If not, package q goes |
 | 4 | The stages of old sessions stay in the session and in `Recent` for good. Is that enough, or shall the list be cleared with `Clear history`? | **Keep them.** They take little room, and nobody has to decide anything |
