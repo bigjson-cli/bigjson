@@ -1,0 +1,169 @@
+# Open files
+
+bigjson opens JSON and JSONL files of any size in your browser, on your own computer. **Nothing leaves your computer** (see [what is sent where](remote.md#what-is-sent-where)). A JSONL file has one record on each line. A JSON file is read as one JSON document, and each item of its list, or each key of its object, is a record.
+
+The rest of the guide: [edit and save](edit.md) · [filters](filter.md) · [export](export.md) · [sessions and indexes](sessions.md) · [a file on a server](remote.md) · [limits](limits.md) · [speed and memory](performance.md)
+
+## Start
+
+bigjson has no released package yet, so build it from the source. You need Rust and Node.js.
+
+```sh not run: builds the program from the source
+(cd web && npm ci && npm run build)
+cargo build --release -p bigjson
+```
+
+The program is `target/release/bigjson`. The guide writes it as `bigjson`: put that folder on your path, or write the whole path.
+
+<!-- after r: how to install: npm install -g @bigjson/cli, and the command is bigjson -->
+
+`bigjson --help` lists every option, and `bigjson --version` prints the version.
+
+```sh
+bigjson --version
+```
+```text
+bigjson …
+```
+
+## Example files
+
+The examples in this guide use files made by the repository itself:
+
+```sh
+cargo xtask gen --records 1000 --out events.jsonl
+cargo xtask gen --dataset orders --records 200 --out orders.json
+cargo xtask gen --records 50 --out logs/monday.jsonl
+cargo xtask gen --records 50 --out logs/old/sunday.jsonl
+```
+
+## Open a file from the terminal
+
+```sh
+bigjson events.jsonl
+bigjson events.jsonl orders.json
+```
+
+bigjson prints a link and opens it in your browser. It runs until you press Ctrl+C. With `--no-open` it only prints the link.
+
+A folder in place of a file opens the dialog that opens files, at that folder. Without any file, the page starts empty.
+
+```sh
+bigjson logs
+bigjson --no-open events.jsonl
+```
+
+## Open many files
+
+`--from-dir` opens the JSON and JSONL files of a folder: those whose names end with `.json`, `.jsonl` or `.ndjson`. With `--recursive`, also those of its subfolders, but not of hidden ones, of `node_modules` or behind symbolic links.
+
+```sh
+bigjson --from-dir logs
+bigjson --from-dir logs --recursive
+```
+
+`--from-file` opens the files that a JSON file names. Relative paths count from the folder of that file. An item can be a path, or a path with the format to read it as.
+
+<!-- file: manifest.json -->
+```json
+["events.jsonl", {"path": "logs/monday.jsonl", "as": "jsonl"}]
+```
+
+```sh
+bigjson --from-file manifest.json
+```
+
+With a list on piped data, `--from-pipe=paths` takes one path on each line, and `--from-pipe=paths0` takes paths with a zero byte after each, as `find -print0` writes them.
+
+<!-- file: list.txt -->
+```
+events.jsonl
+orders.json
+```
+
+```sh
+bigjson --from-pipe=paths < list.txt
+```
+
+```sh not run: find needs a shell
+find . -name '*.jsonl' -print0 | bigjson --from-pipe=paths0
+```
+
+`--from-file`, `--from-dir` and `--from-pipe` open up to 100 files without asking. For more, add `--yes`. bigjson does not open more than 500 of them.
+
+```sh
+bigjson --from-dir logs --yes
+```
+
+## Read what another program writes
+
+```sh not run: needs a cluster
+kubectl logs -f my-pod | bigjson --from-pipe
+```
+
+Without `--from-pipe`, bigjson does not read piped data. With it, the data shows while it arrives, under the name `stdin`.
+
+```sh
+bigjson --from-pipe < events.jsonl
+```
+
+- bigjson writes the data to a copy of its own, so it can be larger than your memory. The copy is deleted when bigjson ends, and Ctrl+C does not ask about it. In a [session](sessions.md) it stays.
+- A JSON document opens only when all of it has arrived. Lines show while they arrive, from the second one on. With `--as jsonl` the first one shows at once.
+- Closing `stdin` in the page asks first, because the data cannot be read again. The other program is not stopped.
+- To keep it, use **Save as…** (see [edit and save](edit.md)).
+
+## Open files in the page
+
+**Open…** in the top bar, the plus beside **Files** in the sidebar, or the keys Ctrl O (⌘ O on a Mac) open the dialog **Open files**. It lists folders and JSON files; **All files** shows every file. You can type a path, and choose several files at once. **Recent** lists the files opened last.
+
+You can also drop files on the page. A browser does not tell a page where a dropped file is, so bigjson looks for it on the disk by its name, size, time and content. When it finds it, the file is opened where it is, and changes go to your file. When it does not, you can paste its full path, or choose **Open a copy (needs … free)**. Changes then go to the copy, not to your file. A dropped folder cannot be opened: choose its files, or use `--from-dir`.
+
+## JSON or JSONL
+
+A name that ends with `.jsonl` or `.ndjson` is read as JSONL. Any other file is JSONL when its first line is one JSON value and more follows; else it is one JSON document. `--as json` or `--as jsonl` decides for the files of the command line and for piped data.
+
+```sh
+bigjson --as jsonl events.jsonl
+```
+
+When a file was read the wrong way, the menu of the file in the sidebar has **Reopen as JSON** or **Reopen as JSONL**.
+
+## Very large files
+
+A file of any size shows at once. bigjson reads it in the background to know where every record starts. Until then the record numbers are marked `≈`, because they are estimates.
+
+- In a JSONL file you can jump anywhere with the scrollbar or with **Go to** (the key `G`), also while it is read.
+- A JSON document is read from its start on one processor core, and you cannot scroll past the part read so far.
+- A record above 1 MiB opens in parts. A large list inside a record shows with its size and count, and you can **Zoom in** to read it.
+
+## Broken records
+
+A line that is not valid JSON, or not UTF-8, is shown as raw text with the reason. A blank line is broken with the reason `empty line`. A filter does not match a broken record, unless it asks for one: see [filters](filter.md#broken-records).
+
+In a JSON document a syntax error ends the list. The records before it show, with the place and the reason of the error, and **Reopen as JSONL** when the file may have one value on each line.
+
+A file that is UTF-16 or UTF-32, or starts like a binary file, is refused. bigjson reads UTF-8.
+
+## A file that changes on the disk
+
+| What happened | What bigjson does |
+|---|---|
+| A JSONL file has new lines at its end | They are added, and a short message says how many records. The page does not move |
+| The file was deleted | A message above the records. bigjson still shows what it had open, and **Save as…** writes it elsewhere |
+| The file changed in any other way | A message above the records with **Reload**. With pending changes, see [edit and save](edit.md#when-something-goes-wrong) |
+
+## Close a file
+
+The button at a file in the sidebar closes it. Nothing on the disk changes. With pending changes, bigjson asks first. In a session, closing a file removes it from the session.
+
+## When a file does not open
+
+bigjson says why in the terminal and in the page, and opens the others. When none of the files can be opened, it ends with exit code 1. With `--session` it starts all the same, and the session lists the files with the reason.
+
+```sh
+bigjson missing.json
+```
+```text exit: 1
+No file at …
+None of the files can be opened
+```

@@ -2401,7 +2401,8 @@ fn open_below(folder: &std::path::Path) -> Vec<PathBuf> {
 /// Whether nobody holds the lock of a session any more.
 fn is_given_back(session: &std::path::Path) -> bool {
     let lock = fs::File::open(session.join("lock")).expect("the lock");
-    lock.try_lock().is_ok()
+    // Closing alone would leave the lock to a program that another test starts in this instant.
+    lock.try_lock().is_ok() && lock.unlock().is_ok()
 }
 
 #[test]

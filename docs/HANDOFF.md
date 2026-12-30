@@ -56,18 +56,14 @@ The owner's order (2026-12-30). **Release 1 comes first: "make it works first".*
 
 Known, not mended, in no package of a plan. The owner asked not to widen the work, so each waits for a package that has the file, or for the owner's word.
 
-- **A wrong value in the saved file, after five steps in one order.** In `{"n":1,"o":{}}`: delete `n`; rename `o` to `n`; set `n` in all records with a bulk change; edit `n` in the record; take back only the old deletion, in the drawer. The edit then moves to the other member. The record on the screen shows it before the save. Undo step by step is right. Found by 1 of 2,000 random runs (seed 458, task list of j-same). The review: the release can go out with it, the mend is about 10 to 30 lines around `Part::of_bulk` and `Text::place` and needs a long random run. It comes first after the release.
 - **Memory with changes in long records.** `Holders::walk` (`crates/bigjson-core/src/overlay/changes/laid.rs`) makes a room of its own for each call: 9 edits in each of 20 lines of 60 MiB took 489 to 513 MB, against a goal of 250. The review of b2 saw 446 to 486 MB with a bulk change. One shared room is a change of 8 lines and gave 113 to 173 MB there, but took 2.7 times as long.
 - **Memory of many bulk changes in one large record.** Since the mend of b2 a value keeps all its names (at most 32). A single edit in a record with 1,000,000 items under 4 bulk changes had a peak of 1.7 GB; the limit of 512 MiB is looked at only after the step is worked out. Idea: fewer names, 8 for instance.
-- **An edit can still move to another value** after a rename, 32 texts on that one value, an edit, and 32 reverts one by one. It should rest instead.
 - **Two savers at the same moment.** Between the last look at the file and the rename lies a short gap: what another program writes in it is lost. No system offers a way around it that works everywhere.
 - **A reload overtakes a waiting change** (`web/src/changes.ts`, `#untilSure`). Idea: look into `#trusts` again after the wait.
 - **After a jump by id the server holds the old top record** (`web/src/windows.ts`). Idea: compare with `told` too.
-- **A repaired index can still hide a loss** when the file has grown by a whole chunk since: see p of phase 5 in the notes.
 - **The normal Linux build passes 250 MB** in about half of the runs with 15 threads on lines of 15 to 60 MiB (302 MB at most); the shipped build never did (212 MB at most). On a busy machine both do.
 - **After a broken connection a second `Apply` makes a second record.** Program and demo do the same.
-- **An export of a list that is gone** writes 0 records and, with `overwrite`, leaves an empty file; `export.preview` refuses.
-- **Three tests of j-same to mend:** a lone `\r` in a typed value has no row in `a_new_value_on_one_line_stays_as_typed`; `the_first_record_of_a_list_is_waited_for` can miss its fault under load, because `settle` can overtake `change.add`; the comparison of the servers does not see a program that always says `touched: null`.
+- **In two orders of steps the demo places an edit differently than the program.** A bulk change adds `price`, another sets it, you edit it, and the first is taken back: the edit rests in the demo and stays with `price` in the program. `cost` is renamed to `price`, set by a bulk change, edited, and the rename taken back: the demo puts the edit at `cost`, the program at `price`. The design says what the program does.
 
 ## Decisions of the owner
 

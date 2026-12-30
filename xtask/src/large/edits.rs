@@ -436,7 +436,10 @@ fn changed_lines(old: &Path, new: &Path) -> Result<(u64, Option<String>), Failed
 fn small_disk(folder: &Path, bytes: u64) -> Result<PathBuf, Failed> {
     let folder = folder.join(SMALL_DISK);
     fs::create_dir_all(&folder).map_err(failed("the folder cannot be made"))?;
-    mount(&folder, bytes, false)?;
+    if let Err(failed) = mount(&folder, bytes, false) {
+        let _ = fs::remove_dir(&folder);
+        return Err(failed);
+    }
     Ok(folder)
 }
 

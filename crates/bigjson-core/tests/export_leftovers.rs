@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{Container, Record};
@@ -109,6 +109,23 @@ fn export_over(path: &Path) {
     let done = export_with(path, true, &Cancel::new(), || ()).expect("it is written");
     assert_eq!(done.records, LINES as u64);
     assert!(fs::read(path).expect("a file") == content());
+}
+
+/// An export clears the leftover away, now that nobody reads it. A child that another test
+/// starts right now has a copy of each open file of this process, and so the lock, until its
+/// own program begins: then a later export does it.
+fn clears_it(path: &Path) {
+    let folder = path.parent().expect("a folder");
+    let begun = Instant::now();
+    loop {
+        export_over(path);
+        let names = names(folder);
+        if names == ["a.jsonl"] {
+            return;
+        }
+        assert!(begun.elapsed() < PATIENCE, "{names:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A folder, and the target in it, which is not there yet.
@@ -484,8 +501,7 @@ fn a_leftover_that_is_read_stays() {
 
     // Nobody reads it any more.
     drop(source);
-    export_over(&path);
-    assert_eq!(names(folder.path()), ["a.jsonl"]);
+    clears_it(&path);
 }
 
 #[test]
@@ -501,8 +517,7 @@ fn a_leftover_that_another_process_has_open_stays() {
     export_over(&path);
     assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
     drop(source);
-    export_over(&path);
-    assert_eq!(names(folder.path()), ["a.jsonl"]);
+    clears_it(&path);
 }
 
 /// Somebody has opened what a crash has left, and saves it in its place. The new file is still
@@ -540,8 +555,7 @@ fn a_leftover_that_was_saved_in_place_stays() {
     assert_eq!(names(&root), [OURS, "a.jsonl"]);
     // Nobody reads it any more.
     drop(written);
-    export_over(&path);
-    assert_eq!(names(&root), ["a.jsonl"]);
+    clears_it(&path);
 }
 
 /// Another program can lock its own files as it likes.
