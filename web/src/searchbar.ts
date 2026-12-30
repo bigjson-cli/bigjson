@@ -7,7 +7,7 @@ import { h, openMenu, say, sayAs, toast } from './doors.ts';
 import type { Place, Refused } from './files.ts';
 import type { FilterPopup } from './filterpopup.ts';
 import { onOneLine, wordsOf } from './filtertext.ts';
-import { togglePopover } from './layers.ts';
+import { closePopover, togglePopover } from './layers.ts';
 import type { Member, Token } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -343,6 +343,11 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     togglePopover(lists, () => {
       const { place } = session;
       if (!place) return;
+      // Its lists have other ids when the file was read again or saved, here or in another tab.
+      const { readings } = place.file;
+      const stop = session.on('files', () => {
+        if (place.file.readings !== readings) closePopover();
+      });
       const items = insidesOf(place).map((member) => ({
         label: data(cut(member.key, SHOWN_NAME)),
         ...(member.children !== null && { hint: suggestions.itemsZoomIn(member.children) }),
@@ -352,7 +357,10 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
       openMenu(lists, items, {
         cls: 'has-menu zoom-lists',
         label: viewBar.zoomInto,
-        onClose: () => lists.setAttribute('aria-expanded', 'false'),
+        onClose: () => {
+          stop();
+          lists.setAttribute('aria-expanded', 'false');
+        },
       });
     });
 

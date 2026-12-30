@@ -238,6 +238,17 @@ test('another tab finds the list by its name, too', async ({ page, run, context 
   await reload(other);
   await expect(rows(page)).toHaveText([/"order":1/, /"order":2/]);
   await expect(crumbs(page)).toHaveText(['shop.json', 'orders']);
+
+  // A menu that names the lists by where they were is not left open.
+  await page.bringToFront();
+  await crumbs(page).first().click();
+  await page.locator('#zoom-into').click();
+  await expect(page.locator('.zoom-lists .item')).toHaveText([/^settings/, /^orders/]);
+  writeFileSync(path, shop({ orders: [{ order: 1 }], settings }));
+  await reload(other);
+  await expect(page.locator('.zoom-lists')).toBeHidden();
+  await zoomInto(page, 'orders');
+  await expect(rows(page)).toHaveText([/"order":1/]);
 });
 
 test('a place in a list is given up for the list when the file has changed', async ({

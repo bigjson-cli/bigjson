@@ -1101,6 +1101,7 @@ export class Session {
           known.readings += 1;
           known.disk = null;
           this.emit('disk');
+          this.#common.heard(info.id);
           this.#forgetLate(known);
           this.#forgetChange(known);
         }

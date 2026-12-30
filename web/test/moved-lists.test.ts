@@ -1,11 +1,16 @@
 // @vitest-environment happy-dom
 // A file that is another one after a reload: the lists in it are found again by their names.
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
+import { $ } from '../src/dom.ts';
 import type { TabFile, TabPlace } from '../src/files.ts';
+import type { FilterPopup } from '../src/filterpopup.ts';
+import { closePopover } from '../src/layers.ts';
+import { buildLayout } from '../src/layout.ts';
 import type { ContainerPath, RequestMessage } from '../src/protocol/index.ts';
 import { viewOf } from '../src/savestate.ts';
+import { mountSearchBar } from '../src/searchbar.ts';
 import { Session } from '../src/session.ts';
 import * as records from '../src/texts/records.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
@@ -40,6 +45,7 @@ const TURNED: Members = [
 const sessions: Session[] = [];
 beforeEach(() => document.body.replaceChildren());
 afterEach(() => {
+  closePopover();
   for (const session of sessions.splice(0)) session.client.close();
 });
 
@@ -272,4 +278,48 @@ it('a name that comes too late is given to no other list', async () => {
   await settle();
   expect(server.file(id).root.record(0)).toMatchObject({ key: 'users', id: at });
   expect(file.hasLabel([at])).toBe(false);
+});
+
+describe('the menu with the lists', () => {
+  const items = () => [...document.querySelectorAll<HTMLElement>('.zoom-lists .item')];
+  const names = () => items().map((item) => item.querySelector('.text')?.textContent);
+  const withBar = async () => {
+    const shown = await open();
+    buildLayout(document.body);
+    mountSearchBar(shown.session, { isOpen: false } as FilterPopup);
+    shown.session.emit('place');
+    await until(() => !$('zoom-into').hidden, 'the lists');
+    return shown;
+  };
+
+  it.each(['this tab', 'another tab'])('goes when %s reads the file again', async (who) => {
+    const { server, session, file, id } = await withBar();
+    $('zoom-into').click();
+    expect(names()).toEqual(['orders', 'users', 'limits']);
+    const reader = who === 'this tab' ? { session, file } : await tab(server);
+    server.rewrite(id, documentOf(TURNED));
+    await reader.session.reload(reader.file);
+    await settle();
+    expect(items()).toEqual([]);
+    await until(() => !$('zoom-into').hidden, 'the lists again');
+    $('zoom-into').click();
+    expect(names()).toEqual(['users', 'orders', 'limits']);
+  });
+
+  it.each(['this tab', 'another tab'])('is not there until the new lists are: %s', async (who) => {
+    const { server, backend, session, file, id } = await withBar();
+    const reader = who === 'this tab' ? { session, file } : await tab(server);
+    server.rewrite(id, documentOf(TURNED));
+    backend.keepsBack = (message) => 'members' in message;
+    await reader.session.reload(reader.file);
+    await settle();
+    expect($('zoom-into').hidden).toBe(true);
+    backend.letIn();
+    await settle();
+    $('zoom-into').click();
+    items()[1]?.click();
+    await until(() => Boolean(session.place?.path.length && session.place.windows), 'the list');
+    expect(session.place?.path).toEqual([server.file(id).root.record(1).id]);
+    expect(session.place?.crumbs.at(-1)?.label).toBe('orders');
+  });
 });

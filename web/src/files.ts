@@ -492,6 +492,13 @@ export class TabPlace extends InScope implements Place {
     this.wasReached = false;
   }
 
+  /** The records have other ids now, and a profile that names the members of an object has the old ones. */
+  forgetMembers(): void {
+    if (this.profile?.members) this.profile = null;
+    // One that is on its way can have them, too.
+    this.profileRequest = null;
+  }
+
   /** Lets go of the view. The place itself stays, with its filter. */
   dropView(): void {
     if (this.windows) this.#before = { view: this.windows.view.id, top: this.windows.told };
@@ -591,6 +598,7 @@ export class TabFile implements FileTab {
   #loseLists(): void {
     const places = this.places.map((place) => {
       const { path, crumbs } = place;
+      place.forgetMembers();
       if (path.length === 0) return place;
       const label = this.#labels.get(keyOf(path.slice(0, 1)));
       place.lost ??= {
@@ -657,6 +665,7 @@ export class TabFile implements FileTab {
       const saved = place.anchorIn(anchors);
       const to = saved ? saved.container : followed(place.path, ids);
       place.moveTo(anchors);
+      place.forgetMembers();
       if (!to) {
         gone.push(place);
         continue;
