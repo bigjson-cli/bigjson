@@ -16,7 +16,9 @@ files::indexes::FieldFolders::new f5641669e44bb598
 files::save_as::Files::is_for_the_user 17ea17caaa92eeee
 files::save_as::Files::no_place_to_save 9a129d9150733e97
 files::switch::Files::switch_to 6745baf4d33f4324
-filterbar#mountHistory aadb7741f57e1025
+filterlists#filterLists 210fd207fc8637a5
+filterlists#recentEntries 12fd5abba3a4452f
+filterpopup#mountFilterPopup f695b90353c8478b
 folders::Folders::clear_cache 28e4646ac01e467b
 folders::Folders::find 0d8db5f9a2ff0d1b
 folders::Folders::find_from 6fc90086bb20742a
@@ -41,11 +43,11 @@ prefs::Store::add_all_recent efbd55fb01300504
 prefs::Store::change 972e977a9f00ae8e
 prefs::Store::change_history 1b58eeffbcf52cf9
 prefs::Store::open 60c27e69efc1205f
-prefs::Store::prefs 4da84c9237bbfe7f
+prefs::Store::prefs ccb41f91c067d2c1
 prefs::Store::read_again 198f66e4c7c76da0
 prefs::Store::set ab6ea0c2ba6295b4
 prefs::Store::store f29760ef8c81f202
-prefs::Store::write b8aa03e66a0f18e5
+prefs::Store::write c19afe2b576651f5
 prefs::check_length ce2043f9275dc507
 prefs::check_query_length f797ba9b65f336e8
 prefs::drop_oldest aafbc6a1cb1dfb00
@@ -71,8 +73,9 @@ server::work::Work::run_in_time 05dc7e23cfffb459
 session#Session.#askHistories ad62bcbc32fed084
 session#Session.#remember e02fe5ff194eb525
 session#Session.#store a910b18e840f7c42
-session#Session.start cfd85a20fa4885ab
-session::requests::Reader::start ff9f57de3ee26a03
+session#Session.setFilterView a8b3cc16e6e7449a
+session#Session.start 32c0b4cf17efc744
+session::requests::Reader::start f62fec744ce8f01a
 session::requests::prefs 959b674054f9e627
 session::requests::set_pref 26be32b6b6780022
 session::requests::stops 38c33fd93bf51f48

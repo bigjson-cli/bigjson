@@ -978,7 +978,6 @@ for (const way of ['save', 'save as'] as const) {
       await writeAs(page, testInfo.outputPath(name));
       await expect(toast(page, pending.savedAs(name))).toBeVisible();
     }
-    // A session that is opened again has its stage and the filter below it as one filter.
     const isBack = async () => {
       await expect(page.locator('#file-name')).toHaveText(name);
       await expect(page.locator('#files .file')).toHaveCount(1);
