@@ -421,6 +421,30 @@ describe('when the rows cannot go on', () => {
     expect(tap(shown)).toBe(true);
   });
 
+  it('in a single record of many lines', async () => {
+    const fields = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`f${i}`, i]));
+    const shown = await show({ samples: [fileOf([JSON.stringify(fields)])] });
+    shown.session.toggleFold(shown.line(0));
+    await still();
+    shown.session.goTo('last');
+    await still();
+    fling(shown, -60);
+    await draw(25);
+    expect(frame).toEqual([]);
+    expect(tap(shown)).toBe(true);
+  });
+
+  it('because there are none', async () => {
+    const shown = await show();
+    await shown.session.setFilter('n >= 100000');
+    await until(() => shown.rows().length === 0, 'the empty list');
+    await still();
+    fling(shown, -60);
+    await draw(25);
+    expect(frame).toEqual([]);
+    expect(tap(shown)).toBe(true);
+  });
+
   it('for a moment only, they go on', async () => {
     const shown = await show({ samples: [records(100_000)] });
     shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
