@@ -78,6 +78,8 @@ function board(name: string, theme: string): string {
     $preview: { width: Number(width), height: Number(height) },
   });
   const isShared = sheet === 'screens.css';
+  // The canvas drops a text that is a line end alone, and a line of code then runs into the next one.
+  const lines = body.replaceAll(/(<span[^>]*>)\n(<\/span>)/g, '$1<br>$2');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -93,7 +95,7 @@ ${isShared ? 'body{margin:0}' : withUploads(read(`screens/${sheet}`)).trim()}
 </style>
 </helmet>
 <div class="${box}" data-theme="{{ theme }}" style="width: ${width}px; height: ${height}px">
-${body.replaceAll('{{', '{&#8203;{')}
+${lines.replaceAll('{{', '{&#8203;{')}
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='${properties}'>
