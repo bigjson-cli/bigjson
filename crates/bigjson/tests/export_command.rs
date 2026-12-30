@@ -819,7 +819,7 @@ fn a_list_in_a_document_that_breaks_off() {
     for content in [whole, &long] {
         place.write("a.json", content);
         let broken = exporting::document_broken(content.len() as u64, &json::INCOMPLETE);
-        for path in ["z", "z.p", "n", "nothing"] {
+        for path in ["n", "nothing"] {
             let ended = export(&place, &["a.json", "--in", path, "-o", "b.jsonl"]);
             let said = format!("{}\n{broken}", exporting::in_nothing(path, "a.json"));
             assert_eq!(ended.refused(), (Some(1), said.as_str()), "{path}");
@@ -828,6 +828,33 @@ fn a_list_in_a_document_that_breaks_off() {
         // All of this one is there.
         let ended = export(&place, &["a.json", "--in", "o"]);
         assert_eq!(ended.done(exporting::wrote(2).as_str()), "1\n2\n");
+        // These break off themselves.
+        for (path, written) in [("z", ""), ("z.p", "4\n")] {
+            let ended = export(&place, &["a.json", "--in", path]);
+            let count = written.lines().count() as u64;
+            let said = format!("{}\n{broken}", exporting::wrote(count));
+            let told = (ended.code, ended.errors.trim_end(), ended.out());
+            assert_eq!(told, (Some(1), said.as_str(), written), "{path}");
+        }
+    }
+}
+
+/// What is there of a list that breaks off is written, however far the index of the document
+/// has come by then.
+#[test]
+fn a_list_that_breaks_off_is_written_every_time() {
+    let place = Place::new();
+    for (items, times) in [(11, 5), (100_000, 20)] {
+        let content = format!("{{\"o\":[{}1", "1,".repeat(items - 1));
+        place.write("a.json", &content);
+        let broken = exporting::document_broken(content.len() as u64, &json::INCOMPLETE);
+        let said = format!("{}\n{broken}", exporting::wrote(items as u64));
+        for time in 0..times {
+            let ended = export(&place, &["a.json", "--in", "o", "--no-cache"]);
+            let told = (ended.code, ended.errors.trim_end());
+            assert_eq!(told, (Some(1), said.as_str()), "{items} items, {time}");
+            assert_eq!(ended.out().lines().count(), items);
+        }
     }
 }
 
