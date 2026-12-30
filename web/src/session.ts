@@ -378,9 +378,9 @@ export class Session {
       if (isGone && this.#closings === 0) this.#isUsed = false;
       this.#settle();
       this.#takeFiles(files);
-      // Another tab may have reloaded the file: then the view is gone.
+      // Another tab may have reloaded a file in view: then its view is gone.
       this.#hintChanged();
-      this.#hint();
+      for (const place of this.#shownPlaces) this.#hint(false, place);
     });
     client.on('session.updated', ({ session }) => this.#takeSession(session));
     client.on('changes.updated', (event) => this.changes.take(event));
@@ -571,9 +571,17 @@ export class Session {
   get canEditBulk(): boolean {
     return this.canEdit && !this.isOneOfSeveral;
   }
+  /** Whether an export can be written: it is about one view. Of several files it is still to come. */
+  get canExport(): boolean {
+    return !this.isOneOfSeveral;
+  }
   /** Several files are in view as one list, and `place` is that of the first row. */
   get isOneOfSeveral(): boolean {
     return this.#place !== null && this.#isPart(this.#place);
+  }
+  /** What the menu and the bars speak of: the list on the screen, or that of each file in view. */
+  get placesInView(): readonly Place[] {
+    return this.#shownPlaces;
   }
   /** The matches of all files in view. `null`: nothing narrows them, or they cannot be counted. */
   get countInView(): Sum | null {
@@ -999,7 +1007,7 @@ export class Session {
           this.#arrived.add(file);
           return file;
         }
-        const { kind, holds } = known.info;
+        const { kind, holds, size } = known.info;
         const root = known.knownPlace([]);
         // What narrows the lists does not narrow an object, and the other way round.
         const isOther = info.holds !== holds && root !== null;
@@ -1010,6 +1018,11 @@ export class Session {
         if (known.take(info, this.#depth)) {
           isNew = true;
           this.changes.check(known);
+          // Read again by another tab. Without a view of it nothing else tells that.
+          if (known.disk && info.size !== size) {
+            known.disk = null;
+            this.emit('disk');
+          }
           // The end of its index can be told here first.
           if (known.indexed === 1) this.#openReached(known, 0);
           this.emit('index');
@@ -2334,11 +2347,14 @@ export class Session {
     }
   }
 
-  /** Opens the view again, after a fault or a stopped count. */
+  /** Opens the view again, after a fault or a stopped count, or when its file is another one now. */
   tryAgain(): void {
     for (const place of this.#shownPlaces) {
-      if (place.opening) continue; // a newer view is on its way
-      if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
+      const { opening, windows, isBroken, count, failed, file } = place;
+      if (opening) continue; // a newer view is on its way
+      // Its pass has ended with the file of before, and answers nothing more.
+      const isReplaced = windows !== null && file.rewrites !== this.#askedAt.get(windows);
+      if (isBroken || count?.cancelled || failed || isReplaced) void this.#open(place);
     }
   }
 
@@ -2571,6 +2587,8 @@ export class Session {
         this.emit('disk');
       }
       if (place === this.#place) this.#show();
+      // The sums of the files in view had its records.
+      else this.emit('index');
     });
   }
 
@@ -2687,9 +2705,10 @@ export class Session {
       place.profile = profile;
       // The program tells a tab nothing of what it has answered. Another tab can have had the file
       // read again: then this answer is the only news.
-      const isOther = before !== null && !isSameProfile(before, profile);
-      const isNews = isOther || this.#common.refused !== null;
-      if (isNews && place.path.length === 0) this.#common.heard(place.file.info.id);
+      if (this.#common.isWanted && place.path.length === 0) {
+        const isOther = before !== null && !isSameProfile(before, profile);
+        if (isOther || this.#common.refused !== null) this.#common.heard(place.file.info.id);
+      }
       if (place === this.#place) this.emit('profile');
     } catch {
       // The page goes on without a profile. What is wrong with the container, the view tells.
@@ -2811,11 +2830,13 @@ export class Session {
   }
 
   foldAll(expanded: boolean, depth?: number): void {
-    const { place } = this;
-    if (!place) return;
+    const places = this.#shownPlaces;
+    if (places.length === 0) return;
     this.#view.update(() => {
-      place.folds.setAll(expanded, depth);
-      place.windows?.setWhole(expanded);
+      for (const { folds, windows } of places) {
+        folds.setAll(expanded, depth);
+        windows?.setWhole(expanded);
+      }
     });
     this.emit('look');
     if (depth === undefined) return;

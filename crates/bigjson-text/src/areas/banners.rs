@@ -23,6 +23,9 @@ pub fn deleted(name: impl Display) -> Text { let name = format!("\u{2068}{name}\
 /// empty: This file has no records
 pub static FILE_EMPTY: Text = Text::fixed("This file has no records");
 
+/// warning: {count:file} was not opened: a link leads out of the project now | {count:file} were not opened: each has a link that leads out of the project now
+pub fn links_lead_out(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "file", "files"); if is_one { Text::made(format!("{count} was not opened: a link leads out of the project now")) } else { Text::made(format!("{count} were not opened: each has a link that leads out of the project now")) } }
+
 /// empty: This list is empty
 pub static LIST_EMPTY: Text = Text::fixed("This list is empty");
 

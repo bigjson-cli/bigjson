@@ -23,6 +23,9 @@ pub fn folded_items(count: u64, name: &Text) -> Text { let count = format::count
 /// reader: {name:text}, collapsed, {count:key}
 pub fn folded_keys(count: u64, name: &Text) -> Text { let count = format::counted(count, "key", "keys"); Text::made(format!("{name}, collapsed, {count}")) }
 
+/// reader: {file:data}, {line:text}
+pub fn in_file(file: impl Display, line: &Text) -> Text { Text::made(format!("{file}, {line}")) }
+
 /// reader: {name:text}, a text of {size:bytes}
 pub fn long_text(name: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("{name}, a text of {size}")) }
 

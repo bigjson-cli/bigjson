@@ -196,7 +196,7 @@ text = "This is not a field name"
 
 [mend_first]
 kind = "hint"
-where = "why `Apply` is off"
+where = "above the lists of the filter popup, when nothing can be added to the draft"
 text = "The filter has an error"
 
 [click_to_add]
