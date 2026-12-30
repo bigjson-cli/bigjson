@@ -16,7 +16,7 @@ Written 2026-12-30 (UTC). Repository `nullseal/bigjson`.
 | Language | l0 to l5 and l3c are on `main`. l6a is built; then l6d, l6b, l7 |
 | The design in the source | complete: `design/`, held by `npm run design` in `web/` |
 | Simple view: one bar, the filter as a popup, the files in view | The design is approved, and its plan is `2026-12-30-bigjson-simple-view.md`. v1 is at work |
-| Feature documentation | A sample, the sessions, on `claude/feature-docs`. It waits for the owner's word |
+| Feature documentation | The sample is approved. Six features are being written on `claude/fd-<feature>`, from `claude/feature-docs` |
 | Generate records | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192. Do not ask again |
 | Other data sources; import of CSV and other files, in stages such as flatten | On the roadmap, looked into: `2026-12-30-bigjson-sources-research.md`. Only when the owner asks |
 
@@ -43,7 +43,9 @@ The owner's order (2026-12-30). **Release 1 comes first: "make it works first".*
 | | Export | n6; several files and a `.zip` (proposal shown, waits for the owner) |
 | **3** | Other | The rest of phase 4 (schema check), n7, n8; generating records; other data sources |
 
-- **Stages, editing and export are built and stay as they are** until the owner decides otherwise. A fault in them that loses or changes data is mended in Release 1: 3-fix is one.
+- **Editing and export are built and stay as they are.** A fault in them that loses or changes data is mended in Release 1: 3-fix is one.
+- **The stages bar goes in Release 1**, with v10, as the approved design says. The stages of a session become one filter, and `Recent` keeps each of them.
+- **Decided for Release 1 (the owner, 2026-12-30):** import means JSON files, folders and pipes as today, and CSV comes later; English only; nothing is published before the simple view is in; the new words of the simple view are accepted (question 1 of its plan); the feature documentation follows the sample. Reading and filter are documented after v12.
 - **No package of Release 2 or 3 starts before Release 1 is out.** One that was already at work is finished, reviewed and merged.
 - **n1 to n4 name packages of phase 4 under "Needs".** They are built without the part for the schema check. Each brief says what is left out.
 - **v12 names v11 under "Needs".** It runs after v10.
