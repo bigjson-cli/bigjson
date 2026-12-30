@@ -346,3 +346,40 @@ export const SYNTAX: readonly HelpGroup[] = [
     ],
   },
 ];
+
+/** The room around the card, and between it and what it is beside. */
+const MARGIN = 8;
+const GAP = 4;
+/** Below this width the card does not stand left of the list, but at the line. */
+const NARROW = 720;
+
+interface Box {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly width: number;
+}
+
+/**
+ * Where the card of a line stands: left of the list, else at the right end of the line when it
+ * is wide, else below it or above it. It does not leave the window.
+ */
+export function cardPlace(
+  line: Box,
+  list: Box,
+  size: { width: number; height: number },
+  window: { width: number; height: number },
+): { left: number; top: number } {
+  const { width, height } = size;
+  const isLeft = list.left - width - MARGIN >= MARGIN && window.width > NARROW;
+  const isRight = !isLeft && list.width >= width + 260;
+  let left = line.left;
+  if (isLeft) left = list.left - width - MARGIN;
+  else if (isRight) left = list.right - width - 24;
+  const below = line.bottom + GAP;
+  let top = line.top - MARGIN;
+  if (!isLeft && !isRight) top = below + height <= window.height - MARGIN ? below : line.top - height - GAP;
+  const clamp = (value: number, room: number) => Math.max(MARGIN, Math.min(value, room - MARGIN));
+  return { left: clamp(left, window.width - width), top: clamp(top, window.height - height) };
+}
