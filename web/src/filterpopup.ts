@@ -119,7 +119,8 @@ function openFrame(
   /** The text that Code lays out when it is known, unless somebody types before. */
   let toLayOut: string | null = null;
   let refusal: Refusal | null = null;
-  let isApplying = false;
+  /** The newest `Apply` that is on its way. */
+  let applying: { readonly text: string } | null = null;
   let isClosed = false;
   /** The words of the applied filter, when the session does not know them. */
   let asked: { filter: string; words: string } | null = null;
@@ -372,23 +373,28 @@ function openFrame(
     });
   }
 
+  /** For another text a second `Apply` takes the place of the first. */
   async function apply(): Promise<void> {
-    if (isApplying) return;
-    isApplying = true;
+    if (applying?.text === draft.text) return;
+    const mine = { text: draft.text };
+    applying = mine;
+    /** Who has written on, or gone elsewhere, is not disturbed. */
+    const isWanted = () => !isClosed && applying === mine && draft.text === mine.text;
     try {
-      const { text } = draft;
       await known();
-      if (isClosed || draft.text !== text) return;
+      if (!isWanted()) return;
       isImpatient = true;
       const now = stateNow().is;
-      if (now === 'wrong' || now === 'unfinished') showState();
-      else await send(text);
+      // Whether the text says what the tree shows, only its answer tells.
+      if (now === 'asking' && draft.tree) tell({ text: filterPopup.reading, tone: '' });
+      else if (now === 'wrong' || now === 'unfinished') showState();
+      else await send(mine.text, isWanted);
     } finally {
-      isApplying = false;
+      if (applying === mine) applying = null;
     }
   }
 
-  async function send(text: string): Promise<void> {
+  async function send(text: string, isWanted: () => boolean): Promise<void> {
     // The same words in another layout are the same filter: no other view, and no second entry in Recent.
     const wanted = isApplied() ? place.applied.filter : text;
     refusal = null;
@@ -398,8 +404,7 @@ function openFrame(
     });
     const isDone = await session.setFilter(wanted);
     stop();
-    // Who has written on, or gone elsewhere, is not disturbed.
-    if (isClosed || draft.text !== text) return;
+    if (!isWanted()) return;
     if (isDone) {
       popover.close(false);
       (document.getElementById(BUTTON) ?? document.getElementById('viewport'))?.focus();
