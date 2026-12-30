@@ -62,15 +62,15 @@
 | Save of one changed value in 10.000 GB |  | 10.9 s | 10.7 s | 11.0 s | 3 |  |
 | The same, as a share of that `cp`: one changed value in 10.000 GB | at most 2 | 1.10 | 1.05 | 1.14 | 3 | yes |
 | Peak memory during the save of one changed value in 10.000 GB | under 300 MB | 22.3 MB | 22.0 MB | 22.4 MB | 3 | yes |
-| A bulk change on 1001914 records, added: the answer | within 1 s | 6.92 ms | 6.37 ms | 8.59 ms | 3 | yes |
-| A bulk change on 1001914 records, undone: the answer | within 1 s | 0.807 ms | 0.488 ms | 2.14 ms | 3 | yes |
-| A bulk change on 1001914 records, done again: the answer | within 1 s | 0.567 ms | 0.444 ms | 0.586 ms | 3 | yes |
-| The count of its filter after each of these, until it is complete |  | 4.00 s | 1.44 s | 5.22 s | 9 |  |
-| The next 200 records while scrolling, with that change pending, in memory | within 30 ms | 1.89 ms | 1.63 ms | 2.85 ms | 200 | yes |
-| A jump, with that change pending, in memory | under 200 ms | 1.88 ms | 1.65 ms | 3.36 ms | 200 | yes |
-| A jump while the count after it runs, with that change pending, in memory | under 200 ms | 2.49 ms | 1.77 ms | 7.81 ms | 200 | yes |
-| Peak memory during all of that | under 300 MB | 50.7 MB | 50.7 MB | 50.7 MB | 1 | yes |
-| What it holds more for each record of the change |  | 15.8 B | 15.8 B | 15.8 B | 1 |  |
+| A bulk change on 1001914 records, added: the answer | within 1 s | 6.41 ms | 5.66 ms | 6.66 ms | 3 | yes |
+| A bulk change on 1001914 records, undone: the answer | within 1 s | 0.308 ms | 0.244 ms | 0.418 ms | 3 | yes |
+| A bulk change on 1001914 records, done again: the answer | within 1 s | 0.270 ms | 0.198 ms | 0.428 ms | 3 | yes |
+| The count of its filter after each of these, until it is complete |  | 2.97 s | 1.13 s | 3.23 s | 9 |  |
+| The next 200 records while scrolling, with that change pending, in memory | within 30 ms | 1.68 ms | 1.49 ms | 4.23 ms | 200 | yes |
+| A jump, with that change pending, in memory | under 200 ms | 1.63 ms | 1.44 ms | 1.92 ms | 200 | yes |
+| A jump while the count after it runs, with that change pending, in memory | under 200 ms | 1.87 ms | 1.63 ms | 11.6 ms | 200 | yes |
+| Peak memory during all of that | under 300 MB | 42.0 MB | 42.0 MB | 42.0 MB | 1 | yes |
+| What it holds more for each record of the change, one pending |  | 5.60 B | 4.99 B | 6.23 B | 3 |  |
 | `cp` of the file and a flush, before the save of a change in 1001914 records of 10.000 GB |  | 10.7 s | 10.5 s | 11.0 s | 3 |  |
 | Save of a change in 1001914 records of 10.000 GB |  | 10.3 s | 9.90 s | 10.4 s | 3 |  |
 | The same, as a share of that `cp`: a change in 1001914 records of 10.000 GB | at most 3 | 0.936 | 0.924 | 0.994 | 3 | yes |
@@ -86,3 +86,4 @@ Made by `cargo xtask measure --size 10GB --runs 3`. A target is met when every r
 - The shipped Linux program has the allocator mimalloc; the normal build has that of the system, here the C library.
 - A save, and the copy with `cp` just before it, read the file from the disk, and both end when all is on the disk. Each share is that of such a pair.
 - The row "A jump while a count runs" was taken in a second run, just after the others, with `--only 'jump while counting'`. In the first run its file had not stayed in memory as a whole, so the command refused the row.
+- The rows from "A bulk change on 1001914 records, added" to "What it holds more for each record of the change" were taken again on commit b3e694abe44f, with `--only 'bulk change'`. Before that, a change of each run stayed pending, so the memory was that of three.
