@@ -404,7 +404,8 @@ at most 50 GB.
 | `web/` | The UI, in TypeScript |
 | `npm/` | Launcher, package names and the smoke test of the npm packages |
 | `xtask/` | Developer commands |
-| `design/mockup/` | The approved preview of the UI |
+| `design/` | The design system and every screen; how they stay up to date: [`design/README.md`](design/README.md) |
+| `design/mockup/` | The first approved preview of the UI |
 | `docs/` | The design spec and the plans |
 
 ## For contributors
@@ -444,6 +445,17 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+The design in `design/` is always that of the page. `npm test` compares its style
+sheets, and this compares every screen:
+
+```sh
+npm run design
+```
+
+A change of the look, or of what a screen shows, changes the design in the same pull
+request: `npx vitest run test/design.test.ts -u` and `npm run design -- -u` write it
+again. [`design/README.md`](design/README.md) has the rest.
 
 The program and the page together are tested in `web/`, after `npm run build`
 and `cargo build --release -p bigjson`:

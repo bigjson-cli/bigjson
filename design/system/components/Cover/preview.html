@@ -1,0 +1,53 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bigjson</title>
+<style>
+  body { margin: 0; overflow: hidden; background: var(--bg); color: var(--text); }
+  .cover { position: relative; width: 960px; height: 288px; overflow: hidden; }
+  .art { position: absolute; top: 0; left: 480px; width: 480px; height: 288px; }
+  .blk { rx: var(--radius-float); }
+  .unit { rx: var(--radius-small); }
+  .accent { fill: var(--accent); } .calm { fill: var(--border-strong); }
+  .key { fill: var(--syn-key); } .string { fill: var(--syn-string); } .number { fill: var(--syn-number); } .bool { fill: var(--syn-bool); }
+  .words { position: absolute; left: 24px; bottom: 24px; max-width: 440px; }
+  .name { margin: 0; font: 600 96px/.9 var(--font-data); letter-spacing: -0.02em; }
+  .name b { color: var(--accent); font-weight: inherit; }
+  .tag { margin: 14px 0 0 4px; color: var(--text-muted); font: 14px/20px var(--font-ui); }
+</style>
+</head>
+<body>
+<div class="cover">
+<svg class="art" viewBox="0 0 480 288" width="480" height="288" aria-hidden="true">
+<!--
+  blocks      accent 154x220 bled off the top (the one accent, the largest colour) - border-strong 304x154 bled off the right (the page around the data) - syn-key 132x90 and syn-string 66x90 bled off the bottom (the two colours seen most in a record)
+  arrangement a record unfolded: one tall slab, the rest moved in beside it, all edges on the 22px line
+  pattern     bars at the height of the line, indented by level, from "The data comes first" and "syn-... colours belong to JSON"
+  scales      pitch and gutters = line (22px); corners radius-float, bars radius-small (half their height)
+-->
+<rect class="blk accent" x="22" y="-22" width="154" height="220"/>
+<rect class="blk calm" x="198" y="44" width="304" height="154"/>
+<rect class="blk key" x="198" y="220" width="132" height="90"/>
+<rect class="blk string" x="352" y="220" width="66" height="90"/>
+<rect class="unit key" x="220" y="52" width="44" height="6"/>
+<rect class="unit string" x="275" y="52" width="66" height="6"/>
+<rect class="unit key" x="242" y="74" width="66" height="6"/>
+<rect class="unit number" x="319" y="74" width="44" height="6"/>
+<rect class="unit key" x="242" y="96" width="44" height="6"/>
+<rect class="unit key" x="264" y="118" width="44" height="6"/>
+<rect class="unit string" x="319" y="118" width="110" height="6"/>
+<rect class="unit key" x="264" y="140" width="66" height="6"/>
+<rect class="unit bool" x="341" y="140" width="33" height="6"/>
+<rect class="unit key" x="242" y="162" width="55" height="6"/>
+<rect class="unit string" x="308" y="162" width="88" height="6"/>
+<rect class="unit key" x="220" y="184" width="22" height="6"/>
+</svg>
+<div class="words">
+<h1 class="name"><b>b</b>igjson</h1>
+<p class="tag">JSON files of any size, in your browser, on your computer</p>
+</div>
+</div>
+</body>
+</html>
