@@ -66,7 +66,7 @@ async function recent(stages = STAGES, prepare: (backend: TestBackend) => void =
 
 it('every stage is in recent, with its name or its text', async () => {
   const { section, labels, backend } = await recent();
-  expect(section()?.querySelector('h3')?.textContent).toBe(viewBar.recentStages);
+  expect(section()?.querySelector('h2')?.textContent).toBe(viewBar.recentStages);
   // A rest stands behind its stage, and each one before those below it.
   expect(labels()).toEqual([
     ...['the late ones', 'n < 900', stageTexts.restOf('the late ones')],
@@ -97,10 +97,10 @@ it('a click puts the way into the draft, and nothing is applied', async () => {
   await click(1);
   const way = [{ text: 'n > 500' }, { text: 'n < 900' }];
   expect(backend.requests('stages.text').map(({ within }) => within)).toEqual([way]);
-  expect(draft.setText.mock.calls).toEqual([[joinedText(way)]]);
+  expect(draft.replace.mock.calls).toEqual([[joinedText(way)]]);
   await click(2, true);
   expect(draft.add.mock.calls).toEqual([[joinedText([{ text: 'n > 500', rest: true }])]]);
-  expect(draft.setText).toHaveBeenCalledTimes(1);
+  expect(draft.replace).toHaveBeenCalledTimes(1);
   expect(session.place?.filter).toBeNull();
   expect(backend.count('view.open')).toBe(0);
 });
@@ -112,7 +112,7 @@ it('a way that is too long says why on a click', async () => {
   expect(session.place?.filter).toBeNull();
   await click(labels().indexOf('deep'));
   expect(session.notice).toBe(stageTexts.tooLongForOneFilter);
-  expect(draft.setText).not.toHaveBeenCalled();
+  expect(draft.replace).not.toHaveBeenCalled();
 });
 
 it('only the last click counts, and none after the popup is closed', async () => {
@@ -127,12 +127,12 @@ it('only the last click counts, and none after the popup is closed', async () =>
   await click(1);
   for (const answer of answers) answer();
   await settle();
-  expect(draft.setText).toHaveBeenCalledTimes(1);
+  expect(draft.replace).toHaveBeenCalledTimes(1);
   await click(0);
   part.close();
   answers.at(-1)?.();
   await settle();
-  expect(draft.setText).toHaveBeenCalledTimes(1);
+  expect(draft.replace).toHaveBeenCalledTimes(1);
 });
 
 it('a list without stages has no such group', async () => {
@@ -145,7 +145,7 @@ it('a list without stages has no such group', async () => {
   expect(section()).toBeNull();
   backend.release();
   await settle();
-  expect(draft.setText).not.toHaveBeenCalled();
+  expect(draft.replace).not.toHaveBeenCalled();
   session.activate(file(0));
   await settle();
   expect(buttons()).toHaveLength(STAGES.length);

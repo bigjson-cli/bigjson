@@ -51,8 +51,8 @@ describe('the search of the help', () => {
   it('shows 45 lines in their 8 groups', async () => {
     const { lines, all } = await help();
     expect(lines()).toHaveLength(45);
-    expect(all('h3')).toHaveLength(8);
-    expect(SYNTAX.map(({ title }) => title)).toEqual(all('h3').map((h) => h.textContent));
+    expect(all('h2')).toHaveLength(8);
+    expect(SYNTAX.map(({ title }) => title)).toEqual(all('h2').map((h) => h.textContent));
   });
 
   it.each([
@@ -116,7 +116,7 @@ describe('the search of the help', () => {
 
 describe('the groups', () => {
   const layout = (all: <E extends Element>(s: string) => E[]) => {
-    all<HTMLElement>('h3').forEach((h, i) => {
+    all<HTMLElement>('h2').forEach((h, i) => {
       Object.defineProperty(h, 'offsetHeight', { value: 26, configurable: true });
       Object.defineProperty(h.nextElementSibling as Element, 'offsetTop', {
         value: i * 100 + 26,
@@ -304,7 +304,7 @@ describe('an error stops adding', () => {
     line('==').focus();
     expect(card().textContent).toContain(popupTexts.mendFirst);
     expect(card().textContent).not.toContain(popupTexts.clickToAdd);
-    expect((card().querySelector('button') as HTMLButtonElement).disabled).toBe(true);
+    expect(card().querySelector('button')?.getAttribute('aria-disabled')).toBe('true');
     await until(() => true, 'done');
   });
 });

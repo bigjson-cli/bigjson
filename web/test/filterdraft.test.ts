@@ -628,3 +628,26 @@ it('a replaced question leaves the draft as it is', async () => {
   expect(draft.state).toEqual({ is: 'right' });
   expect(rowsOf(treeOf(draft))).toHaveLength(1);
 });
+
+it('a filter from a list is a step of its own, also after typing and after another one', async () => {
+  const { draft } = await started('n == 1');
+  await draft.setText('n == 2');
+  await draft.replace('n == 3');
+  await draft.replace('n == 4');
+  await draft.setText('n == 5');
+  for (const before of ['n == 4', 'n == 3', 'n == 2', 'n == 1']) {
+    await draft.undo();
+    expect(draft.text).toBe(before);
+  }
+});
+
+it('the same filter again is no step, and typing after it is one', async () => {
+  const { draft } = await started('n == 1');
+  await draft.setText('n == 2');
+  await draft.replace('n == 2');
+  await draft.setText('n == 3');
+  await draft.undo();
+  expect(draft.text).toBe('n == 2');
+  await draft.undo();
+  expect(draft.text).toBe('n == 1');
+});
