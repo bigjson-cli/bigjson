@@ -1,0 +1,11 @@
+/* only for the examples of this design system */
+.ds { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; padding: 16px; }
+.ds.col { flex-direction: column; align-items: stretch; }
+.ds-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ds-note { margin: 0 0 6px; color: var(--text-muted); font-size: 12px; }
+.ds-cell { min-width: 0; }
+.ds-area { position: relative; overflow: hidden; border: 1px solid var(--border); }
+.ds .popover, .ds .dialog, .ds .toast, .ds .banner.connection { position: static; margin: 0; transform: none; animation: none; }
+.ds .popover, .ds .dialog, .ds .dialog ul, .ds .dialog [role="listbox"], .ds .dialog .storage-list, .ds .dialog .session-list { max-height: none; }
+.ds .drawer { position: static; height: 100%; animation: none; }
+.ds-frame { display: grid; grid-template-rows: 40px minmax(0, 1fr) 26px; position: relative; overflow: hidden; }

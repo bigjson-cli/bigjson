@@ -1,0 +1,10 @@
+# DataRows
+
+A record is one line until it is unfolded; then it has one line for each value.
+
+- Each line is 22px (`line`), in the data font at 13px. Ligatures are off.
+- The gutter holds the number of the record and the arrow, in `text-faint`. The number of the current line is in `text`.
+- **Collapsed:** the whole record on one line, faded over the last 56px. **Unfolded:** two characters for each level, with a hairline in `border` for each. A folded value shows `{…}` or `[…]` and how much it holds.
+- The five kinds of values have five colours (`syn-string`, `syn-number`, `syn-bool`, `syn-null`, and `syn-key` for keys); brackets are quieter (`syn-punct`). `null` is also in italics.
+- The row under the pointer has a light `bg-hover`, the current one the full `bg-hover`. A row that was looked up has `accent-soft`.
+- The file is shown as it is: same order, same spelling of numbers and texts.
