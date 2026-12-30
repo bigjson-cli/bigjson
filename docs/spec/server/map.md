@@ -171,7 +171,7 @@ fx: the server ends the requests of the tab, but a save and a save as go on; ope
 
 ## rules
 R-1 | the address is 127.0.0.1 unless --host names another one | fn server::start_with | at A-1
-R-2 | with --host and an address that is not of this computer alone (loopback), standard error says "Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link" | fn server::program::serve | at A-1
+R-2 | with --host and an address that is not of this computer alone (loopback), standard error says "Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link." | fn server::program::serve | at A-1
 R-3 | with --host 0.0.0.0 or ::, one link is printed for each address of this computer of that family, without IPv6 link-local ones, the loopback one first | fn server::addresses::reachable; server::addresses::of_open_host | at A-1
 R-4 | without --port the first free port from 4191 to 4290 is taken; a port that the system refuses with no permission is passed over | fn server::bind | at A-1
 R-5 | the files are opened before the port is bound; when the port cannot be had, they are closed again and the session is written | fn server::start_with | at A-1

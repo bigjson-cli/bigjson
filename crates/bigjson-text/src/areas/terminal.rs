@@ -212,8 +212,8 @@ pub static NOTHING_PIPED_EXPORT: Text = Text::fixed("bigjson export - needs pipe
 /// hint: Open this link in your browser: {url}
 pub fn open_the_link(url: impl Display) -> Text { Text::made(format!("Open this link in your browser: {url}")) }
 
-/// warning: Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link
-pub static OPEN_TO_NETWORK: Text = Text::fixed("Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link");
+/// warning: Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link.
+pub static OPEN_TO_NETWORK: Text = Text::fixed("Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link.");
 
 /// help: Use this port
 pub static PORT: Text = Text::fixed("Use this port");

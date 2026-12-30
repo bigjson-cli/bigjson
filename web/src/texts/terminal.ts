@@ -208,8 +208,8 @@ export const nothingPipedExport: Text = /* @__PURE__ */ made(`bigjson export - n
 /** hint: Open this link in your browser: {url} */
 export const openTheLink = (url: string): Text => made(`Open this link in your browser: ${url}`);
 
-/** warning: Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link */
-export const openToNetwork: Text = /* @__PURE__ */ made(`Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link`);
+/** warning: Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link. */
+export const openToNetwork: Text = /* @__PURE__ */ made(`Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link.`);
 
 /** help: Use this port */
 export const port: Text = /* @__PURE__ */ made(`Use this port`);
