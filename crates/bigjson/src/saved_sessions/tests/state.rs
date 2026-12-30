@@ -32,6 +32,7 @@ fn full(folder: &Path) -> State {
                 kind: Some(FileKind::Jsonl),
                 origin: Origin::Folder(folder.to_owned()),
                 is_held: true,
+                is_link: false,
                 indexed: vec![
                     IndexedFields {
                         container: ContainerPath(Vec::new()),
@@ -142,6 +143,7 @@ fn a_state_is_written_as_in_the_plan() {
                 kind: Some(FileKind::Jsonl),
                 origin: Origin::Folder(logs.clone()),
                 is_held: true,
+                is_link: false,
                 indexed: vec![IndexedFields {
                     container: ContainerPath(Vec::new()),
                     fields: vec!["level".to_owned(), "ts".to_owned()],
@@ -397,6 +399,41 @@ fn other_line_ends_change_no_seal() {
     let text = fs::read_to_string(&file).expect("the state");
     fs::write(&file, text.replace('\n', "\r\n")).expect("written");
     assert!(open(&sessions, &made).is_own());
+}
+
+/// Why a file waits for a word of the user is told by nobody else.
+#[test]
+fn the_reason_of_somebody_else_does_not_count() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let mut state = small("a");
+    state["files"] = json!([
+        {"key": key(1).0, "path": "/outside/b.jsonl", "origin": {"from": "named"}, "held": true,
+         "link": true},
+        {"key": key(2).0, "path": "./a.jsonl", "origin": {"from": "named"}, "link": true},
+    ]);
+    let links = |locked: &Locked| -> Vec<bool> {
+        let state = locked.state();
+        state.files.iter().map(|file| file.is_link).collect()
+    };
+    write_state(&sessions.folder().join(&made.0), &state);
+    let locked = open(&sessions, &made);
+    assert_eq!(
+        (held(&locked.state()), links(&locked)),
+        (vec![true, false], vec![false; 2])
+    );
+    // In a state of the user's own it does.
+    locked.change(|state| {
+        for file in &mut state.files {
+            file.is_link = true;
+        }
+    });
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    let locked = open(&sessions, &made);
+    assert!(locked.is_own());
+    assert_eq!(links(&locked), [true, false]);
 }
 
 fn held(state: &State) -> Vec<bool> {

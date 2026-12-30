@@ -34,7 +34,7 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::folders::{canonical, is_real_folder};
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileKind, OpenSession, PathStep, RecordId, ServerEvent,
+    ContainerPath, ErrorCode, FileKind, Held, OpenSession, PathStep, RecordId, ServerEvent,
     SessionUpdated,
 };
 use crate::saved_sessions::{FileKey, FilePlace, Locked, Origin, SavedFile, State};
@@ -195,8 +195,8 @@ enum Outcome {
     Read(Arrival),
     /// It is open already, under this path.
     IsOpen(PathBuf),
-    /// Somebody else named it.
-    Held(Failure),
+    /// The user has to allow it first.
+    Held(Held),
     Failed(Failure),
     /// The session was let go meanwhile.
     Stopped,
@@ -273,7 +273,7 @@ impl Files {
             }
             current.locked().change(|state| {
                 for known in state.files.iter_mut().filter(|it| it.key == file.key) {
-                    known.is_held = false;
+                    (known.is_held, known.is_link) = (false, false);
                     known.kind = kind.or(known.kind);
                 }
             });
@@ -518,7 +518,7 @@ impl Files {
         let Wanted { file, to, is_asked } = wanted;
         // Not even looked at. A path alone can make Windows log in to another computer.
         if file.is_held && !is_asked {
-            return Outcome::Held(held());
+            return Outcome::Held(if file.is_link { Held::Link } else { Held::Held });
         }
         let place = current.path_of(&file.place);
         let path = to.as_ref().unwrap_or(&place);
@@ -541,10 +541,9 @@ impl Files {
             && let Some(project) = current.project()
             && leads_out(project, path)
         {
-            return Outcome::Held(Failure::said(
-                ErrorCode::OutsideRoot,
-                files::LINK_LEADS_OUT.clone(),
-            ));
+            // In a session of somebody else it is one more of the files that they named.
+            let is_own = current.locked().is_own();
+            return Outcome::Held(if is_own { Held::Link } else { Held::Held });
         }
         let real = match self.shared.access.resolve(path) {
             Ok(real) => real,
@@ -594,7 +593,7 @@ impl Files {
         // Two entries can lead to one file: through a link, or in a state that somebody
         // else wrote. The first one stays.
         let mut twice: Vec<(SavedFile, PathBuf)> = Vec::new();
-        let mut held: Vec<FileKey> = Vec::new();
+        let mut held: HashMap<FileKey, Held> = HashMap::new();
         let mut allowed: Vec<FileKey> = Vec::new();
         for (wanted, outcome) in outcomes {
             let Wanted { file, to, is_asked } = wanted;
@@ -616,15 +615,15 @@ impl Files {
                     }
                 }
                 Outcome::Held(why) => {
-                    held.push(file.key.clone());
-                    current.is_missing(&file, why, true);
+                    held.insert(file.key.clone(), why);
+                    current.is_held(&file, why);
                 }
                 Outcome::Failed(why) => {
                     // The user has allowed this file, and not another one.
                     if is_asked && to.is_none() {
                         allowed.push(file.key.clone());
                     }
-                    current.is_missing(&file, why, false);
+                    current.is_missing(&file, why);
                 }
                 Outcome::Stopped => {}
             }
@@ -653,8 +652,12 @@ impl Files {
                 hand_over(state, current, file, path);
             }
             for file in &mut state.files {
-                file.is_held |= held.contains(&file.key);
-                file.is_held &= !allowed.contains(&file.key);
+                if let Some(why) = held.get(&file.key) {
+                    (file.is_held, file.is_link) = (true, *why == Held::Link);
+                }
+                if allowed.contains(&file.key) {
+                    (file.is_held, file.is_link) = (false, false);
+                }
             }
             tidy_names(state, current);
         });
@@ -675,7 +678,7 @@ impl Files {
             if hub.is_taken(&file.path) {
                 // What was read is gone in a moment. The file that comes there takes its place
                 // in the session, too, unless that save fails.
-                current.is_missing(&saved, saving(), false);
+                current.is_missing(&saved, saving());
                 continue;
             }
             // Opened by another request meanwhile, mostly with the same key.
@@ -757,6 +760,7 @@ impl Files {
             kind: if is_piped { Some(file.kind) } else { kind },
             origin,
             is_held: false,
+            is_link: false,
             indexed: Vec::new(),
         };
         let has_left = || {
@@ -987,7 +991,7 @@ impl Files {
         let place = current.place_of(&path);
         let known = current.locked().state().files;
         if let Some(file) = known.into_iter().find(|file| file.place == place) {
-            current.is_missing(&file, why, false);
+            current.is_missing(&file, why);
             return Added::Known;
         }
         let Ok(key) = FileKey::random() else {
@@ -999,6 +1003,7 @@ impl Files {
             kind,
             origin,
             is_held: false,
+            is_link: false,
             indexed: Vec::new(),
         };
         current
@@ -1008,7 +1013,7 @@ impl Files {
         if !state.files.iter().any(|known| known.key == file.key) {
             return Added::NotRemembered;
         }
-        current.is_missing(&file, why, false);
+        current.is_missing(&file, why);
         Added::New
     }
 
@@ -1370,7 +1375,7 @@ fn settle(state: &mut State, current: &Current, file: &SavedFile, arrival: &Arri
     };
     let old = current.shown(entry);
     entry.place = current.place_of(&arrival.file.path);
-    entry.is_held = false;
+    (entry.is_held, entry.is_link) = (false, false);
     let new = current.shown(entry);
     move_places(state, &old, &new, &file.key, &arrival.moved);
 }
@@ -1531,10 +1536,6 @@ pub(super) fn shown_container(path: path::ContainerPath) -> ContainerPath {
     ContainerPath([first].into_iter().chain(steps).collect())
 }
 
-fn held() -> Failure {
-    Failure::said(ErrorCode::OutsideRoot, files::MADE_BY_ANOTHER.clone())
-}
-
 pub(crate) fn no_handles() -> Failure {
     Failure::said(ErrorCode::ReadFailed, files::NO_HANDLES.clone())
 }
@@ -1549,7 +1550,7 @@ mod tests {
     use crate::browse::Access;
     use crate::files::Histories;
     use crate::folders::Folders;
-    use crate::protocol::{SessionAnchor, SessionPlace, SessionStage, Stage, StageId};
+    use crate::protocol::{MissingWhy, SessionAnchor, SessionPlace, SessionStage, Stage, StageId};
     use crate::saved_sessions::SavedSessions;
     use crate::server::testing::{Clock, Gate, Hooks, runtime};
     use crate::server::work::Work;
@@ -1581,6 +1582,76 @@ mod tests {
         files
     }
 
+    /// A link that comes while the session is being opened. In a session of somebody else it is
+    /// one more of the files that they named, whatever the link says.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_comes_meanwhile_is_told_as_the_session_is() {
+        for is_own in [true, false] {
+            let folder = tempfile::tempdir().expect("a folder");
+            let runtime = runtime().expect("a runtime");
+            let _entered = runtime.enter();
+            let root = fs::canonicalize(folder.path()).expect("a path");
+            let (inside, outside) = (root.join("p/a.json"), root.join("x.json"));
+            fs::create_dir(root.join("p")).expect("a folder");
+            for path in [&inside, &outside] {
+                fs::write(path, "[1]").expect("it is written");
+            }
+            let folders = Folders::under(&root.join("data"), &root);
+            let access = Access::new(&[], &folders).expect("no roots");
+            let given = root.join("p/sessions");
+            let sessions = SavedSessions::new(&folders, Some(&given)).expect("a folder");
+            let locked = sessions.create("a", State::default()).expect("a session");
+            let id = locked.id().clone();
+            locked.change(|state| {
+                state.files.push(SavedFile {
+                    key: FileKey::random().expect("a key"),
+                    place: FilePlace::Path(inside.clone()),
+                    kind: None,
+                    origin: Origin::Named,
+                    is_held: false,
+                    is_link: false,
+                    indexed: Vec::new(),
+                });
+            });
+            locked.write().expect("it is written");
+            drop(locked);
+            if !is_own {
+                let path = given.join(&id.0).join("session.jsonl");
+                let text = fs::read_to_string(&path).expect("a state");
+                let line = text.lines().next().expect("a line");
+                let seal = "0".repeat(64);
+                fs::write(&path, format!("{line}\n{{\"seal\":\"{seal}\"}}\n")).expect("written");
+            }
+            let locked = sessions.open(&id).expect("it opens");
+            assert_eq!(locked.is_own(), is_own);
+            assert!(!locked.state().files[0].is_held);
+            fs::remove_file(&inside).expect("it goes");
+            std::os::unix::fs::symlink(&outside, &inside).expect("a link");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+            let project = sessions.project().map(Path::to_path_buf);
+            let current = Arc::new(Current::new(locked, None, project, &hooks, notices));
+            let files = Files::new(folders, access, true, Work::new(), hooks);
+            files.restore(&current);
+            assert!(files.hub().files().is_empty());
+            let rows = current.rows();
+            let (why, message) = if is_own {
+                (Held::Link, &files::LINK_LEADS_OUT)
+            } else {
+                (Held::Held, &files::MADE_BY_ANOTHER)
+            };
+            assert_eq!(rows[0].1.why, MissingWhy::Held(why));
+            assert_eq!(rows[0].1.message, message.as_str());
+            let file = &current.locked().state().files[0];
+            assert_eq!((file.is_held, file.is_link), (true, is_own));
+            files.stop();
+        }
+    }
+
     /// A session is full, and a file of it moves to another path: no other one goes for it.
     #[test]
     fn a_full_session_keeps_all_when_a_file_moves() {
@@ -1598,6 +1669,7 @@ mod tests {
             kind: None,
             origin: Origin::Named,
             is_held: false,
+            is_link: false,
             indexed: Vec::new(),
         };
         for count in [SESSION_FILES_MAX - 1, SESSION_FILES_MAX] {
@@ -1655,6 +1727,7 @@ mod tests {
             kind: None,
             origin: Origin::Named,
             is_held: false,
+            is_link: false,
             indexed: Vec::new(),
         };
         Files::moves_to(&current, &file, (&new, Some(&seat)), &Moved::nothing());
@@ -1718,7 +1791,7 @@ mod tests {
             let new = current.locked().state().files[0].clone();
             if is_missing {
                 let why = Error::NotFound { path };
-                current.is_missing(&new, why.into(), false);
+                current.is_missing(&new, why.into());
             }
             files.stop();
             files.forget_replaced(&current, &new);

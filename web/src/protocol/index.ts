@@ -831,7 +831,7 @@ export type FsRecentAnswer = {
  */
 files: Array<RecentFile>, };
 
-export type Held = "held";
+export type Held = "held" | "link";
 
 /**
  * `hello`: the first request of a page. Phase 1.
@@ -1075,8 +1075,9 @@ export type MendHow = "open" | "move" | "remove";
 export type MissingFile = { path: string, name: string, 
 /**
  * `not_found`, `no_permission`, `outside_root`, `encoding`, `read_failed` and so
- * on. `held`: somebody else wrote this session, and the user has not said yet
- * that this file may be opened.
+ * on. `held`: somebody else named this file. `link`: the session is the user's own, and a
+ * link leads to a file out of its project now. For both, the user has not said yet that it
+ * may be opened.
  */
 why: MissingWhy, message: string, };
 

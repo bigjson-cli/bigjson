@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Handles, Hooks, lists_told, session_writes};
 use bigjson_core::limits::{SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
-use bigjson_text::sessions;
+use bigjson_text::{files, sessions};
 use serde_json::{Value, json};
 #[cfg(unix)]
 use support::program::Program;
@@ -983,7 +983,7 @@ fn a_link_that_came_later_leads_nowhere() {
     let (mut tab, hello) = server.greeted_tab();
     // `c.json` is `e.json` now.
     assert_eq!(open(&hello), ["e.json", "x.json"]);
-    let held = |name: &str| (name.to_owned(), "held".to_owned());
+    let held = |name: &str| (name.to_owned(), "link".to_owned());
     let said = &server.running().failures()[0].message;
     assert!(
         said.starts_with(sessions::not_opened(2, &sessions::PAGE_ASKS).as_str()),
@@ -996,6 +996,73 @@ fn a_link_that_came_later_leads_nowhere() {
     tab.ask("session.mend", mend(&[path], "open"));
     let session = tab.event("session.updated")["session"].take();
     assert_eq!(missing(&session), [held("b.json")]);
+    assert_eq!(
+        session["missing"][0]["message"],
+        files::LINK_LEADS_OUT.as_str()
+    );
+    // The next start does not look at it, and knows the reason all the same. That of a file
+    // that somebody else named is another one.
+    drop(tab);
+    let place = server.stop();
+    let folder = place.path("p/sessions");
+    let mut inside = fs::read_dir(&folder).expect("the sessions").flatten();
+    let made = inside.find(|entry| entry.path().is_dir());
+    let state = state_in(&made.expect("a session").path());
+    let entry = |name: &str| {
+        let files = state["files"].as_array().expect("files");
+        let is_it = |file: &&Value| file["path"].as_str().expect("a path").ends_with(name);
+        files.iter().find(is_it).expect("it is there").clone()
+    };
+    assert_eq!(
+        (&entry("b.json")["held"], &entry("b.json")["link"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(entry("x.json").get("link"), None);
+    let server = place.start(&args);
+    let hello = server.greeted_tab().1;
+    assert_eq!(open(&hello), ["e.json", "x.json"]);
+    assert_eq!(missing(&hello["session"]), [held("b.json")]);
+
+    // The same state is of somebody else now: what it says about the reason does not count.
+    let place = server.stop();
+    fs::remove_dir_all(&folder).expect("it goes");
+    let mut theirs = state.clone();
+    theirs["files"].as_array_mut().expect("files").push(
+        json!({ "key": "00000000000000aa", "path": "/outside/y.json",
+            "origin": { "from": "named" }, "held": true, "link": true }),
+    );
+    forge(&folder, "a-12345678", &theirs);
+    let server = place.start(&args);
+    let (mut tab, hello) = server.greeted_tab();
+    let whys = |session: &Value| -> Vec<String> {
+        missing(session).into_iter().map(|(_, why)| why).collect()
+    };
+    // Also the file outside that was open, and the link that the user had allowed.
+    assert!(!open(&hello).iter().any(|name| name == "x.json"));
+    let rows = whys(&hello["session"]);
+    assert!(
+        rows.len() >= 3 && rows.iter().all(|why| why == "held"),
+        "{rows:?}"
+    );
+    let messages = hello["session"]["missing"].as_array().expect("rows");
+    assert!(
+        messages
+            .iter()
+            .all(|row| row["message"] == files::MADE_BY_ANOTHER.as_str())
+    );
+    // Nor does it when the user's bigjson has written it, and both reasons are there then.
+    let own = server.write("p/own.json", "[7]");
+    tab.open(&own);
+    drop(tab);
+    let place = server.stop();
+    fs::remove_file(&own).expect("it goes");
+    std::os::unix::fs::symlink(&outside, &own).expect("a link");
+    let server = place.start(&args);
+    let hello = server.greeted_tab().1;
+    let mut both = rows.clone();
+    both.push("link".to_owned());
+    assert_eq!(whys(&hello["session"]), both);
+    assert!(!open(&hello).iter().any(|name| name == "x.json"));
 }
 
 #[cfg(unix)]

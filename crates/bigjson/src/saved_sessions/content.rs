@@ -207,6 +207,8 @@ struct FileEntry {
     origin: OriginEntry,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     held: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    link: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     indexed: Vec<IndexedEntry>,
     #[serde(flatten)]
@@ -700,6 +702,7 @@ fn file_of(mut entry: Entry, context: Context, unknown: &mut Unknown) -> Result<
     }
     let kind = entry.take("kind")?;
     let is_held = entry.take("held")?.unwrap_or(false);
+    let is_link = entry.take("link")?.unwrap_or(false);
     unknown.keep(&["file", &key.0], entry.others());
     Ok(SavedFile {
         key,
@@ -707,6 +710,7 @@ fn file_of(mut entry: Entry, context: Context, unknown: &mut Unknown) -> Result<
         kind,
         origin,
         is_held,
+        is_link,
         indexed,
     })
 }
@@ -738,6 +742,7 @@ fn file_entry(file: &SavedFile, context: Context, unknown: &Unknown) -> FileEntr
             unknown: unknown.of(&["origin", key]),
         },
         held: file.is_held,
+        link: file.is_held && file.is_link,
         indexed: file
             .indexed
             .iter()
