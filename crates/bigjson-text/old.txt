@@ -1,9 +1,4 @@
 copies.stdin_name
-export_dialog.no_space_download
-export_dialog.not_written
-export_dialog.queries_empty
-export_dialog.so_far
-export_dialog.some_fields_note
 exporting.file_name
 exporting.out_dash
 exporting.out_nameless
