@@ -161,7 +161,7 @@ R-2 | a notice marks the files at its paths; one without a path, or that says no
 R-3 | when a folder begins to be watched, its open files are marked, so a change from before is found | fn files::watch::watch_folders
 R-4 | marked files are looked at 200 ms after the first notice, so a file that is written all the time is still followed | fn files::watch::look_at_marked
 R-5 | one thread looks at a file at a time; a change during a look causes another one | fn files::watch::Files::check
-R-6 | files are also looked at after they are read again, when reading shows that the file is another one, and before a save | fn files::Files::start_again; session::requests::Context::note_change; files::watch::Files::look_now
+R-6 | files are also looked at after they are read again, when reading shows that the file is another one, before a save, and after bigjson writes into its copy of piped data | fn files::Files::start_again; session::requests::Context::note_change; files::watch::Files::look_now; files::Files::write_own_copy
 R-7 | there is no timer: without notices of the system, a change is found by the look at the focus, which is only for the file on the screen, or by one of the other looks | fn files::watch::watch_folders; session#Session.#focused
 R-8 | a folder that cannot be watched, or a watcher that cannot start, is only written to the log; nothing is shown | fn files::watch::watch_folders; files::watch::Watcher::start
 R-9 | a path that now is a link leading elsewhere, or outside of the folders of --root, counts as changed; one that leads nowhere as gone | fn files::watch::Files::state_on_disk | at T-2; T-3; T-6

@@ -10,6 +10,7 @@ files::Files::put_back bbda6c2362107606
 files::Files::read_again fbfe429bf20be2fb
 files::Files::read_for a5d98de846cd405e
 files::Files::start_again 1ae30a771cce2f57
+files::Files::write_own_copy bf4f915e312ff23b
 files::hub::Hub::file a0673fc13dfa952d
 files::hub::Hub::replace_file 159dae753b55b6c1
 files::hub::Hub::tell_missed e4f7bf593bbdd29b

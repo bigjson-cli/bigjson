@@ -44,6 +44,7 @@
     {"from": "replaced", "to": "reload", "label": "@banners.reload"},
     {"from": "pending", "to": "reload", "label": "@banners.reload"},
     {"from": "back", "to": "reload", "label": "@banners.reload"},
+    {"from": "back", "to": "reload", "label": "@sidebar.reopen_json"},
     {"from": "gone-kept", "to": "reload", "label": "@sidebar.reopen_json"},
     {"from": "gone-lost", "to": "reload", "label": "@sidebar.reopen_json"},
     {"from": "reload", "to": "ask", "label": "Yes"},
