@@ -17,7 +17,7 @@ Plan: [phase 5](2026-12-26-bigjson-phase-5-hardening.md), "Package o", and the n
 | `↑` in a fresh field card goes to the last button but one | Holds. Also in every other list of buttons that has the focus itself |
 | A key right after `Home` can be lost | Holds: `Home` asks the server, and its answer overrides what the next key has done |
 | `#export-query` breaks two rules of axe | Holds: ARIA gives a field of several lines no role `combobox` |
-| The button of the delete-session dialog is red on green | Not any more: `destructive` takes the place of `primary`. No test holds it |
+| The button of the delete-session dialog is red on green | Not any more: `destructive` takes the place of `primary`, and a test holds it |
 | The count line of a bulk dialog is not announced | Holds |
 | `Bulk edit` is not reached while it is off | Holds. It stands in the filter bar, which the simple view replaces: left alone, and named in the report |
 
