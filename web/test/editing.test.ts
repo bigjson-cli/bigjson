@@ -109,6 +109,13 @@ const setOf = (page: Page, path: ValuePath, text: string): Change => ({
   ...{ kind: 'set', container: [], id: page.id(0), path, text },
 });
 
+it('a new record goes into a list without one', async () => {
+  const page = await show();
+  page.editing.insertAbove(null);
+  await settle();
+  expect(page.session.place?.editor).toMatchObject({ id: null, isNew: true });
+});
+
 describe('a value becomes a field', () => {
   it('by a double-click', async () => {
     const page = await show();

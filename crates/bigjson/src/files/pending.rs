@@ -466,12 +466,6 @@ impl Files {
             }
         }
     }
-
-    /// The files that have pending changes, by name, for a question to the user.
-    #[allow(dead_code, reason = "package q calls it")]
-    pub(crate) fn unsaved_names(&self) -> Vec<String> {
-        unsaved_in(&self.hub())
-    }
 }
 
 /// What a step has touched.
@@ -734,7 +728,6 @@ mod tests {
         let (laid, rev) = file.laid(&file.root);
         assert!(laid.is_empty());
         assert_eq!(rev, 0);
-        assert!(place.files.unsaved_names().is_empty());
     }
 
     /// The old state goes on while the file is read again.
@@ -793,8 +786,6 @@ mod tests {
             let asked = question_for(&place.files.hub());
             assert_eq!(asked.as_ref().map(Text::as_str), Some(question));
         }
-        let names = place.files.unsaved_names();
-        assert_eq!(names, ["b.jsonl", "c.jsonl", "d.jsonl"]);
     }
 
     #[test]
@@ -978,12 +969,12 @@ mod tests {
             assert_eq!(code(&ended), refused, "{end:?}");
         }
         drop(file.steps_of_save());
-        assert_eq!(place.files.saving_names(), ["a.jsonl"]);
+        assert!(file.is_saving());
         assert!(!stop.is_cancelled());
         place.files.stop_saves();
         assert!(stop.is_cancelled());
         drop(saving);
-        assert!(place.files.saving_names().is_empty());
+        assert!(!file.is_saving());
         drop(file.begin_save(&Cancel::new()).expect("none runs"));
         let ended = soon(&place.end(&file, End::Close, Some(3)), "the end");
         assert_eq!(code(&ended), None);

@@ -28,6 +28,24 @@ const popovers = () => [...document.querySelectorAll('.popover')];
 const press = (key: string, target: Element | null = document.activeElement) =>
   target?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 
+it('the sentences at the start of a dialog describe it', () => {
+  const describe_ = (body: Node) => {
+    const { el, close } = openDialog({ title: 'Title', body, actions: [{ label: 'Close' }] });
+    const ids = el.getAttribute('aria-describedby');
+    const said = ids?.split(' ').map((id) => document.getElementById(id)?.textContent);
+    close();
+    return said;
+  };
+  expect(describe_(h('p', {}, 'It is lost.'))).toEqual(['It is lost.']);
+  const alert = h('p', { role: 'alert' }, 'Wrong.');
+  const own = h('p', { id: 'own' }, 'Two.');
+  const form = h('div.form', {}, h('p', {}, 'One.'), alert, own, h('input'), h('p', {}, 'Below the field.'));
+  expect(describe_(form)).toEqual(['One.', 'Two.']);
+  expect(own.id).toBe('own');
+  expect(describe_(h('ul', {}, h('li', {}, 'a')))).toBeUndefined();
+  expect(describe_(document.createTextNode('text'))).toBeUndefined();
+});
+
 it('one popover at a time', () => {
   openPopover(anchor, h('p', {}, 'one'));
   openPopover(anchor, h('p', {}, 'two'));

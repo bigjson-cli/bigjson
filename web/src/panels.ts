@@ -62,6 +62,7 @@ export function mountPanels(session: Session): void {
     saveAs: openSaveAs,
     drawers,
     commit: () => editing.commit(),
+    hasDraft: (file) => editor.hasDraft(file),
   });
   mountSidebar(session, { openIndexes });
   const { focus: focusStages } = mountStagesPanel(session);

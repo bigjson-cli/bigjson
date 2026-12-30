@@ -171,6 +171,11 @@ impl Work {
             .count()
     }
 
+    /// How many previews have a place. They take it when they know the state that they are about.
+    pub fn placed_previews(&self) -> usize {
+        PREVIEWS - self.previews.available_permits()
+    }
+
     /// How many previews look at records.
     pub fn previewing(&self) -> usize {
         PREVIEWS - self.looks.available_permits()

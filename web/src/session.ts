@@ -486,11 +486,11 @@ export class Session {
   }
 
   /**
-   * Whether the page offers editing: the server does, and bigjson was not started with
-   * `--read-only`. All that changes records asks this; what writes a file asks `readOnly`.
+   * Whether the page offers editing: not with `--read-only`, and not before the server has
+   * said that. All that changes records asks this; what writes a file asks `readOnly`.
    */
   get canEdit(): boolean {
-    return (this.client.hello?.editing ?? false) && !this.readOnly;
+    return this.client.hello !== null && !this.readOnly;
   }
   get isStripFolded(): boolean {
     return this.#isStripFolded;

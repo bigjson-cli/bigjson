@@ -5,8 +5,11 @@ import { quoted, START_COMMAND } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
+import type { Editing } from '../src/editing.ts';
 import type { FileTab } from '../src/files.ts';
+import type { View } from '../src/protocol/index.ts';
 import * as pending from '../src/texts/pending.ts';
+import type { Windows } from '../src/windows.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 
@@ -357,7 +360,7 @@ it('why there are no records', async () => {
   let nothing: 'empty' | 'failed' | null = null;
   const { session } = await openPage({ samples: [events] });
   Object.defineProperty(session.view, 'nothing', { get: () => nothing });
-  const message = () => document.querySelector('.nothing:not([hidden])')?.textContent ?? null;
+  const message = () => document.querySelector('.nothing:not([hidden]) span')?.textContent ?? null;
   nothing = 'empty';
   session.emit('frame');
   expect(message()).toBe('This file has no records.');
@@ -375,6 +378,36 @@ it('why there are no records', async () => {
   session.emit('frame');
   expect(message()).toBeNull();
   expect($('viewport').textContent).not.toContain('A fault.');
+});
+
+it('an empty list offers a first record', async () => {
+  const { session } = await openPage({ samples: [events] });
+  let nothing: 'empty' | 'failed' | null = 'empty';
+  Object.defineProperty(session.view, 'nothing', { get: () => nothing });
+  const insert = vi.spyOn(session.editors?.editing as Editing, 'insertAbove').mockImplementation(() => {});
+  const button = () =>
+    document.querySelector<HTMLButtonElement>('.nothing:not([hidden]) button:not([hidden])');
+  session.emit('frame');
+  expect(button()?.textContent).toBe('Insert record');
+  button()?.click();
+  expect(insert).toHaveBeenCalledExactlyOnceWith(null);
+  // Not where the reason is another one, in an object, and with `--read-only`.
+  const { place } = session;
+  if (place) place.failed = { code: 'read_failed', message: 'The file cannot be read.' } as never;
+  nothing = 'failed';
+  session.emit('frame');
+  expect(button()).toBeNull();
+  nothing = 'empty';
+  const kind = vi.spyOn(place?.windows as Windows, 'view', 'get');
+  kind.mockReturnValue({ ...(place?.windows?.view as View), kind: 'object' });
+  session.emit('frame');
+  expect(button()).toBeNull();
+  kind.mockRestore();
+  session.emit('frame');
+  expect(button()).not.toBeNull();
+  Object.assign(session.client.hello as object, { readOnly: true });
+  session.emit('frame');
+  expect(button()).toBeNull();
 });
 
 // Spec, section 6: a notice says how many records were added, whichever tab or

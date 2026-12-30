@@ -834,7 +834,6 @@ it('the strip stays folded', async () => {
       version: '',
       run: server.run,
       readOnly: true,
-      editing: true,
       roots: [],
       limits: {},
       files: [],
