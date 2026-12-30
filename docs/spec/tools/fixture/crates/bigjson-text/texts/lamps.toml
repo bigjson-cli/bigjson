@@ -1,0 +1,58 @@
+# Made-up lamps.
+
+[no_such_lamp]
+kind = "error"
+code = "not_found"
+text = "There is no lamp {name}"
+
+[lamps_on]
+kind = "error"
+code = "busy"
+by = "count"
+one = "{count:plain} lamp is on"
+other = "{count:plain} lamps are on"
+
+[sure]
+kind = "question"
+text = 'Switch "{name}" on?'
+
+[sure_title]
+kind = "title"
+text = "Switching on"
+
+[cannot_be_used]
+kind = "error"
+code = "busy"
+text = "The lamp {name} cannot be used: {reason:text}"
+
+[burnt]
+kind = "reason"
+text = "its bulb is burnt"
+
+[switch_now]
+kind = "action"
+text = "Switch now"
+
+[dim]
+kind = "action"
+text = "Dim"
+
+[read_out]
+kind = "reader"
+text = "Nothing leads on"
+
+[word_off]
+kind = "status"
+text = "Off"
+
+[word_on]
+kind = "status"
+text = "On"
+
+[from_command_line]
+kind = "label"
+text = "From the command line"
+
+[changed]
+kind = "notification"
+text = "The lamp changed"
