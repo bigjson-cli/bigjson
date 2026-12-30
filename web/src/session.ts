@@ -1730,19 +1730,16 @@ export class Session {
 
   /** Applies the search of a place, with the filter and the stage that are there or on their way. */
   #search(place: TabPlace): void {
-    const { pause, opening: before, file, path } = place;
+    const { pause, opening: before } = place;
     const wanted = { ...(before?.wanted ?? place.applied), search: place.search };
     const { stage } = before ?? place;
-    const isHere = this.#fileOf(file.info.id) === file && file.knownPlace(path) === place;
-    // One without a view is opened with its search when somebody looks at it.
+    // Of a list that is gone nothing is left, and one without a view is opened when somebody looks at it.
     const isSeen = before !== null || place.windows !== null || place === this.#place;
-    const isShown = this.#isShown(place, wanted, stage);
-    if (isHere && isSeen && !isShown) {
+    if (isSeen && !this.#isShown(place, wanted, stage)) {
       const isOpen = this.#open(place, wanted, before ?? {});
       if (before) before.next = isOpen;
       if (place.pause !== pause) return;
     } else if (before) {
-      before.next = Promise.resolve(isShown);
       place.opening = null;
       if (place === this.#place) this.emit('filter');
     }

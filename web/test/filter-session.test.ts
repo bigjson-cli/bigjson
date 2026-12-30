@@ -1454,6 +1454,52 @@ describe('a search', () => {
     expect(notices).not.toHaveBeenCalled();
   });
 
+  it('nor is the filter lost when its answer comes behind the pause', async () => {
+    const shown = await open();
+    const { session, backend, history } = shown;
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const filter = session.setFilter('n > 9');
+    const search = session.setSearch('red');
+    await until(() => backend.count('view.open') === 2, 'the end of the pause');
+    backend.release();
+    expect(await Promise.all([filter, search])).toEqual([true, true]);
+    expect(await history()).toEqual(['n > 9']);
+  });
+
+  it('a filter that waits for the pause makes room for the next one', async () => {
+    const shown = await open();
+    const { session, backend, history } = shown;
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const first = session.setFilter('n > 9');
+    const search = session.setSearch('red');
+    backend.release();
+    await until(() => backend.count('view.close') === 1, 'the end of the old one');
+    const second = session.setFilter('n > 20');
+    expect(await Promise.all([first, search, second])).toEqual([false, true, true]);
+    expect(await history()).toEqual(['n > 20']);
+  });
+
+  it('an applied filter that is refused at last is not asked for again and again', async () => {
+    const shown = await open();
+    const { session, backend } = shown;
+    await session.setFilter('n > 9');
+    backend.sent.length = 0;
+    backend.reply = ({ op }) => (op === 'view.open' ? failure('filter') : undefined);
+    const search = session.setSearch('red');
+    expect(await session.setFilter('n > 9')).toBe(false);
+    expect(await search).toBe(false);
+    await settle();
+    expect(opened(shown)).toEqual([['red', 'n > 9']]);
+  });
+
+  it('blanks beside a filter are none', async () => {
+    const { session } = await open();
+    await session.setSearch('  ', { isNow });
+    await session.setFilter('n > 9');
+    expect(session.place?.filter).not.toHaveProperty('search');
+    expect(session.place?.search).toBe('  ');
+  });
+
   it('of two filters around a key only the last one counts', async () => {
     const shown = await open();
     const { session, backend, history, notices } = { notices: vi.fn(), ...shown };
@@ -1545,6 +1591,36 @@ describe('a search', () => {
     await context;
     expect(await search).toBe(true);
     expect(session.place).toMatchObject({ search: 'red', draft: '', filter: { text: '', search: 'red' } });
+  });
+
+  it('nor what is typed into the bar before that', async () => {
+    const shown = await open();
+    const { session, backend, line } = shown;
+    await session.setSearch('green', { isNow });
+    await session.setFilter('n > 50');
+    await drawn(shown);
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const context = session.showInContext(line(4));
+    session.draftFilter('n > 1');
+    const search = session.setSearch('red');
+    backend.release();
+    await context;
+    expect(await search).toBe(true);
+    expect(session.place).toMatchObject({ draft: 'n > 1', filter: { text: '', search: 'red' } });
+  });
+
+  it('show in context of a search leaves the stage', async () => {
+    const shown = await open();
+    const { session, line } = shown;
+    vi.spyOn(session.stages, 'load').mockResolvedValue();
+    const place = session.place as TabPlace;
+    Object.assign(place, { stages: [{ id: 1, text: 'n > 9' }] });
+    await session.stages.show(1);
+    await session.setSearch('red', { isNow });
+    await drawn(shown);
+    await session.showInContext(line(0));
+    expect(place).toMatchObject({ stage: 1, search: '', filter: { text: '' } });
+    expect(place.filter).not.toHaveProperty('search');
   });
 
   it('it stays with a stage, and comes before it', async () => {
@@ -1704,11 +1780,13 @@ describe('the draft of the popup', () => {
     const { session, draft } = await drafted('n > 9');
     await draft.setText('n > 10');
     await draft.setText('n > 9');
+    await draft.setText('n > 9 and odd');
+    await session.setFilter(draft.text);
+    await draft.layOut();
     await session.setSearch('true', { isNow: true });
-    await draft.undo();
-    expect(draft.text).toBe('n > 9'); // one step for what is typed
-    await draft.undo(true);
-    expect(draft).toMatchObject({ text: 'n > 9' });
+    expect(draft.text).toBe('n > 9\nand odd');
+    await draft.undo(); // one step for all that was typed
+    expect(draft.text).toBe('n > 9');
   });
 
   it('an answer that was lost is asked for again', async () => {
@@ -1722,6 +1800,10 @@ describe('the draft of the popup', () => {
     backend.release();
     await typed;
     expect(draft.state).toEqual({ is: 'asking' });
+    // As long as another list is on the screen, nobody is asked: it has other fields.
+    const asked = backend.count('analyze');
+    await draft.setText('n > 12');
+    expect(backend.count('analyze')).toBe(asked);
     session.activate(file(0));
     await until(() => draft.state.is === 'right', 'the answer');
 
