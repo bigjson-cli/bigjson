@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Container, Direction, Place as At, Query};
+use bigjson_core::container::{Container, Direction, End, Place as At, Query};
 use bigjson_core::error::Error;
 use bigjson_core::limits::{CHANGE_LIST_MAX, CHANGE_TEXT_MAX_CHARS, MESSAGE_MAX_BYTES, MIB};
 use bigjson_core::overlay::changes::{Action, Applied, Changes, Entry, NewChange, Step, What};
@@ -53,11 +53,8 @@ pub(super) async fn add(context: &Context, request: ChangeAdd) -> Result<(), Fai
     // Held, so that it need not be opened again.
     let _track = match named(&change) {
         Some((container, record)) => {
-            let offset = match record {
-                Some(record) => record_id(record)?.file_offset(),
-                None => None,
-            };
-            Some(reached(context, id, container.clone(), offset).await?)
+            let record = record.map(record_id).transpose()?;
+            Some(reached(context, id, container.clone(), record).await?)
         }
         None => None,
     };
@@ -205,24 +202,28 @@ fn record_id(id: &RecordId) -> Result<record::RecordId, Failure> {
     id.0.parse().map_err(|_| bad_id(id))
 }
 
-/// Opens a container, and waits until its index knows whether a record starts at `offset`:
-/// just after a save or a reload it can be behind.
+/// Opens a container, and waits until its index knows whether the file has this record, and
+/// without one until it knows the first: a new record at the start takes over what stands there.
+/// Just after a save or a reload, or without a view of the container, it can be behind.
 async fn reached(
     context: &Context,
     file: FileId,
     container: ContainerPath,
-    offset: Option<u64>,
+    record: Option<record::RecordId>,
 ) -> Result<Arc<Track>, Failure> {
     let (_, track) = context.track(file, container).await?;
-    let Some(offset) = offset else {
-        return Ok(track);
+    let from = match record.map(record::RecordId::file_offset) {
+        Some(Some(offset)) => At::Record(offset),
+        // It is behind no record of the file.
+        Some(None) => return Ok(track),
+        None => At::Offset(track.extent().span.start),
     };
     let (files, work) = (&context.app.files, &context.app.work);
     let mut waiter = Waiter::new(&track);
     loop {
         waiter.mark();
         let (container, cancel) = (Arc::clone(&track), context.call.cancel.clone());
-        let ask = move || is_behind(&*container, offset, &cancel);
+        let ask = move || is_behind(&*container, from, &cancel);
         if !work.run(&work.records, ask).await? {
             return Ok(track);
         }
@@ -240,16 +241,19 @@ async fn reached(
 }
 
 /// Whether the index has to go on. Every other fault is told by the step itself. Blocks.
-fn is_behind(container: &dyn Container, offset: u64, cancel: &Cancel) -> bool {
+fn is_behind(container: &dyn Container, from: At, cancel: &Cancel) -> bool {
     let before = container.progress();
     let query = Query {
-        from: At::Record(offset),
+        from,
         direction: Direction::Forward,
         count: 1,
         inclusive: true,
     };
-    let found = container.records(&query, cancel);
-    found.is_err_and(|error| is_ahead(&error, offset, before, container))
+    match (container.records(&query, cancel), from) {
+        (Err(error), At::Record(offset)) => is_ahead(&error, offset, before, container),
+        (Ok(found), At::Offset(_)) => found.records.is_empty() && found.end == End::Pending,
+        _ => false,
+    }
 }
 
 /// The change of one record as the core takes it. Blocks.
@@ -374,7 +378,7 @@ fn first_and_all_that_fit<T: Serialize>(
 }
 
 /// `first`: see [`PendingNow::first_rev`].
-fn shown(entry: &Entry<'_>, first: u64) -> ChangeEntry {
+pub(super) fn shown(entry: &Entry<'_>, first: u64) -> ChangeEntry {
     let container = shown_container(entry.container);
     // Only a bulk change has none.
     let id = RecordId(entry.record.map(|id| id.to_string()).unwrap_or_default());
@@ -524,8 +528,9 @@ pub(super) async fn find(context: &Context, request: ContainerFind) -> Result<()
     let record = record_id(&request.record)?;
     let steps = value_path(&request.path);
     let Context { app, tab, call, .. } = context;
-    has_seen(&app.files, call, &app.files.get(request.file)?, request.rev)?;
-    let (file, track) = context.track(request.file, request.container).await?;
+    let file = app.files.get(request.file)?;
+    has_seen(&app.files, call, &file, request.rev)?;
+    let track = reached(context, request.file, request.container, Some(record)).await?;
     let _turn = tab.turn(Kind::Record).await;
     let work = &app.work;
     let (of, cancel) = (Arc::clone(&file), call.cancel.clone());

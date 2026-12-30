@@ -1440,7 +1440,7 @@ describe('exports and previews', () => {
   it('a stopped export writes nothing', async () => {
     const step = new Stepper();
     const tab = open(serverOf(numbered(500), { filtering: { records: 100, step } }));
-    const settings = { view: await viewOf(tab), format: 'jsonl', path: '/tmp/a.jsonl' } as const;
+    const settings = { view: await viewOf(tab), format: 'jsonl', path: '/a.jsonl' } as const;
     const stopped = expect(tab.ask('export', settings)).rejects.toMatchObject({ code: 'cancelled' });
     await tab.ask('cancel', { target: tab.lastId() });
     await stopped;

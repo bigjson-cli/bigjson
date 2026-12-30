@@ -7,11 +7,11 @@ import type { Editor } from './changes.ts';
 import { $ } from './dom.ts';
 import { h, openPopover, type Popover, say } from './doors.ts';
 import { type Held, isMoved, reasonOf } from './editing.ts';
-import type { LineRef, Place } from './files.ts';
+import type { FileTab, LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { tokensOf } from './jsontext.ts';
 import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
-import type { Change, RecordId, ValuePath } from './protocol/index.ts';
+import type { Change, RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
 import { findValue } from './rowactions.ts';
 import type { Session } from './session.ts';
 import { shownText } from './stagebar.ts';
@@ -30,6 +30,8 @@ export interface RecordEditor {
   element(): HTMLElement;
   /** Asks for the new name of a member, beside its line. */
   rename(line: LineRef, path: ValuePath): void;
+  /** Whether it is open in a list of this file, on a text that was changed and not applied. */
+  hasDraft(file: FileTab): boolean;
 }
 
 /** The text area is as high as its lines, at least and at most so many. */
@@ -97,7 +99,8 @@ function faultOf(text: string): string | null {
     JSON.parse(text);
     return null;
   } catch (error) {
-    return (error as Error).message.split('\n')[0] as string;
+    // A browser quotes a part of the text, with its line breaks.
+    return (error as Error).message.replace(/\s+/g, ' ');
   }
 }
 
@@ -419,13 +422,20 @@ export function mountRecordEditor(session: Session): RecordEditor {
     input.select();
     input.addEventListener('input', () => {
       note.hidden = true;
-      own.isWanted = false;
+      waits(false);
     });
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' || event.isComposing) return;
       event.preventDefault();
       if (!event.repeat) void send();
     });
+
+    /** The user sees that the name was taken and waits for the record. */
+    function waits(isWanted: boolean): void {
+      own.isWanted = isWanted;
+      confirm.disabled = isWanted;
+      input.setAttribute('aria-busy', String(isWanted));
+    }
 
     async function send(): Promise<void> {
       if (naming !== own || input.readOnly) return;
@@ -436,11 +446,12 @@ export function mountRecordEditor(session: Session): RecordEditor {
       }
       checkNaming();
       if (naming !== own) return;
-      own.isWanted = own.isTouched || own.isBack;
+      waits(own.isTouched || own.isBack);
       if (own.isWanted) return;
       own.isSending = true;
       input.readOnly = true;
       confirm.disabled = true;
+      const known = own.place.windows?.record(line.id) ?? null;
       const { made, said } = await make(() => changes.rename(line, path, to));
       own.isSending = false;
       input.readOnly = false;
@@ -453,8 +464,9 @@ export function mountRecordEditor(session: Session): RecordEditor {
         return;
       }
       done();
-      const renamed = path.length === 0 ? path : [...path.slice(0, -1), to];
-      session.view.select?.({ ...line, path: renamed, key: keyOf(renamed) });
+      // The line of a record has no name of its own.
+      if (path.length === 0) session.view.select?.(line);
+      else goToRenamed(own.place, line, [...path.slice(0, -1), to], known);
     }
 
     function done(): void {
@@ -462,6 +474,28 @@ export function mountRecordEditor(session: Session): RecordEditor {
       session.view.focus();
       session.view.sayCurrent?.();
     }
+  }
+
+  /**
+   * The line keeps being the current one under its new name. The record comes with it only after
+   * the answer, and until then no line has that name. `before`: the record with the old one.
+   */
+  function goToRenamed(place: Place, line: LineRef, to: ValuePath, before: ViewRecord | null): void {
+    const { windows } = place;
+    if (!windows) return;
+    const isThere = () => {
+      if (place.windows === windows && windows.record(line.id) === before) return false;
+      // Without a line of the old name the one around it is current. Who has gone elsewhere stays there.
+      const { current } = place;
+      const isAround =
+        !current || (current.id === line.id && current.path.every((step, at) => step === line.path[at]));
+      if (session.place === place && isAround) session.view.select?.({ ...line, path: to, key: keyOf(to) });
+      return true;
+    };
+    if (isThere()) return;
+    const stop = windows.onChange(() => {
+      if (isThere()) stop();
+    });
   }
 
   function loseNaming(own: Naming, reason: Text): void {
@@ -491,8 +525,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     const isUnseen = own.isTouched && (!record || record.cut);
     if (isUnseen || (record && record.text !== own.text)) {
       // Only a record that is here whole can tell that the member is not there any more.
-      const whole = record && !record.cut ? { ...own.line, kind: 'compact' as const, path: [] } : null;
-      const isGone = whole !== null && findValue(session, whole, own.path).value === null;
+      const isGone = record && !record.cut && findValue(session, own.line, own.path).value === null;
       loseNaming(own, isGone ? editing.valueGone : recordEditor.nameLost);
       return;
     }
@@ -534,5 +567,10 @@ export function mountRecordEditor(session: Session): RecordEditor {
       return root;
     },
     rename,
+    hasDraft: ({ places }) =>
+      places.some((place) => {
+        const { editor } = place;
+        return editor && editor.text !== (editor.isNew ? NEW_RECORD : originals.get(place));
+      }),
   };
 }

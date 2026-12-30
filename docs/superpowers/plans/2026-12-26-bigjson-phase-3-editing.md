@@ -5736,6 +5736,20 @@ Until 12 returns, every way out drops `Temporary`, which deletes the file. On Wi
 
 Not proven for any point: a screen reader (the owner, or phase 5); Safari and Firefox (`npm run e2e` on the owner's Mac).
 
+### Results
+
+On 2026-12-30, on the commit `f11eccb3`, which is `main` since pull request 209. Linux and Chromium only.
+
+| Point | Result |
+|---|---|
+| **1.** Every other byte stays | Passed: every test of the table |
+| **2.** The four rules, also in a second tab | Passed: every test of the table |
+| **3.** A bulk change on 1,000,000 records | Passed: every test of the table. Also by hand on 10 GB with 29.5 million records: the bulk change 0.2 s, its count 77.9 s, Save 15.5 s, at most 113 MiB. The page went to another place in 0.5 s meanwhile |
+| **4.** A failure before the rename changes nothing | Passed: every test of the table. Windows, macOS, network drives and a power failure: not run, and Save stays off on Windows |
+| **5.** `--read-only` | Passed: every test of the table |
+
+One fault is known and not mended: a wrong value in the saved file after five steps in one order. It stands under "Held faults" in the [hand-off](../../HANDOFF.md).
+
 ## Spec coverage
 
 | Spec | Sentence or row | Package |

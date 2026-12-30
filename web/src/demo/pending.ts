@@ -15,11 +15,13 @@ import type {
   RecordId,
   ValuePath,
 } from '../protocol/index.ts';
-import { type Text, told } from '../text.ts';
+import type { Text } from '../text.ts';
 import * as editing from '../texts/editing.ts';
 import * as files from '../texts/files.ts';
 import * as filters from '../texts/filters.ts';
+import * as quitting from '../texts/quitting.ts';
 import * as sessionTexts from '../texts/sessions.ts';
+import * as terminal from '../texts/terminal.ts';
 import { type DemoRecord, wholeText } from './containers.ts';
 import {
   act,
@@ -82,8 +84,6 @@ interface Listed {
 interface Made {
   added: readonly Listed[];
   removed: readonly Listed[];
-  /** All changes were discarded. */
-  isDiscard?: boolean;
 }
 
 /** The changes of one file. */
@@ -95,8 +95,8 @@ class FileChanges {
   redo: Made[] = [];
   /** Those for undo and redo included. */
   bytes = 0;
-  /** No number is used twice, also not after a save or a reload. */
-  lastSeq = 0;
+  /** No number is used twice, also not after a save or a reload: each change has raised `rev`. */
+  lastSeq: number;
   lastNew = 0;
   /** The `rev` with which this state of the file began. Its ids lead to the records of now since then. */
   readonly firstRev: number;
@@ -108,6 +108,7 @@ class FileChanges {
   constructor(file: DemoFile) {
     this.overlay = new Overlay(file.root);
     this.firstRev = file.rev;
+    this.lastSeq = file.rev;
   }
 }
 
@@ -120,8 +121,29 @@ const quiet = () => {};
 
 const refused = (text: Text) => new Refusal('change_refused', text);
 const isDeletedText = () => refused(editing.isDeleted);
+/** The id of a record of the file, or of a new one. */
+export const IS_ID = /^(?:\d+|(?:\d+|start)\+\d+)$/;
 const badId = (place: string) => new Refusal('bad_id', files.badId(place));
+// not a text: only a page with a fault asks for a bulk change without a filter
+const noFilter = () => new Refusal('bad_request', terminal.messageUnreadable('no filter'));
 const tooLarge = (bytes: number, limit: number) => new Refusal('too_large', files.tooLarge(bytes, limit));
+
+/** Without the white space around it. A value on one line stays as it was typed. */
+function trimmed(text: string): string {
+  const { from, to } = valueIn(text);
+  return text.slice(from, to);
+}
+
+/** The value to which a path leads is not there: the program names it by the last step. */
+const badPath = (path: ValuePath) => {
+  const last = path.at(-1);
+  return badId(last === undefined ? '[]' : cut(typeof last === 'string' ? wellFormed(last) : `${last}`));
+};
+
+/** Nothing can be changed in a record that is marked deleted. */
+function checkAround({ unit, index }: Place): void {
+  if (index === null ? unit.isDeleted : unit.now(index)?.isDeleted) throw isDeletedText();
+}
 
 /** What a change takes besides its texts. */
 const CHANGE_BYTES = 256;
@@ -145,11 +167,35 @@ function checkJson(text: string): void {
 
 /** What a tab was asked before the files were to be closed. */
 interface Asked {
+  /** `null`: a yes without a question before it. */
+  openNow: string | null;
   /** The `rev` of each file with changes. */
-  files: Map<FileId, number>;
-  saves: Set<FileId>;
+  files: ReadonlyMap<FileId, number>;
+  /** The same of those that are being saved. */
+  saves: ReadonlyMap<FileId, number>;
   /** It was asked about the export that runs, too. */
-  isExport?: boolean;
+  isExport: boolean;
+}
+
+/** The yes of a page that was asked nothing. */
+const YES: Asked = { openNow: null, files: new Map(), saves: new Map(), isExport: true };
+
+/** Why the user is asked before all files are closed. */
+interface Reason {
+  /** The question, when it is the only one. */
+  alone: Text;
+  /** Its part of the sentence about several. The first is never the export, which begins small. */
+  fact: Text;
+}
+
+/** One sentence that names all of them, as the program says it. */
+function questionAbout(reasons: readonly Reason[]): Text {
+  const [first, ...others] = reasons as [Reason, ...Reason[]];
+  const last = others.pop();
+  if (!last) return first.alone;
+  const before = others.reduce((all, { fact }) => quitting.listed(all, fact), first.fact);
+  const how = others.length === 0 ? sessionTexts.loseBoth : quitting.loseAll;
+  return quitting.asked(quitting.andLast(before, last.fact), how);
 }
 
 export class DemoPending {
@@ -267,7 +313,9 @@ export class DemoPending {
   }
 
   tellProfiles(file: DemoFile): void {
-    for (const container of this.#of(file).profiled.values()) {
+    // That of the file is always taken.
+    const profiled = new Map([...this.#of(file).profiled, ['[]', []]]);
+    for (const container of profiled.values()) {
       this.#server.sendToAll({ ev: 'profile.ready', file: file.info.id, container });
     }
   }
@@ -284,44 +332,54 @@ export class DemoPending {
   }
 
   /**
-   * Before all files are closed: one question with every reason, one in a line. `force` says yes
-   * to what this tab was asked, and to nothing else. Without a question before it, the yes of a
+   * Before all files are closed: one question that names every reason. `force` says yes to
+   * what this tab was asked, and to nothing else. Without a question before it, the yes of a
    * page can only be for the export.
    */
   mayLeave(tab: DemoTab, force: boolean, isExporting: boolean): void {
-    const asked = this.#asked.get(tab);
-    const known = force ? asked : undefined;
+    const { openNow } = this.#server.sessions;
+    const known = force ? (this.#asked.get(tab) ?? YES) : null;
+    const isAbout = known !== null && (known.openNow === null || known.openNow === openNow);
     const open = this.#server.files.map(({ id }) => this.#server.file(id));
     const saves = open.filter(({ saving }) => saving);
     const unsaved = open.filter((file) => !file.saving && this.count(file) > 0);
-    const lines: Text[] = [];
-    let isNew = false;
-    const [save] = saves;
+    const reasons: Reason[] = [];
+    const [save, ...otherSaves] = saves;
     if (save) {
-      lines.push(editing.stopSaveAndSwitch(save.info.name));
-      isNew = !saves.every(({ info }) => known?.saves.has(info.id));
+      const { name } = save.info;
+      const all = quitting.nameAndOthers(name, otherSaves.length);
+      const isOne = otherSaves.length === 0;
+      const fact = isOne ? quitting.isSaved(name) : quitting.areSaved(all);
+      const withChanges = isOne ? editing.stopSaveAndSwitch(name) : quitting.stopAllAndSwitch(all);
+      // A save as can be under way without any change.
+      const isChanged = saves.some((file) => this.count(file) > 0);
+      reasons.push({ alone: isChanged ? withChanges : quitting.asked(fact, quitting.stopAndSwitch), fact });
     }
     const [first, ...others] = unsaved;
     if (first) {
       const { name } = first.info;
-      lines.push(
-        others.length > 0 ? editing.discardAllAndSwitch(name, others.length) : editing.discardAndSwitch(name),
+      reasons.push(
+        others.length > 0
+          ? {
+              alone: editing.discardAllAndSwitch(name, others.length),
+              fact: quitting.haveChanges(quitting.nameAndOthers(name, others.length)),
+            }
+          : { alone: editing.discardAndSwitch(name), fact: quitting.hasChanges(name) },
       );
-      isNew ||= !unsaved.every(({ info, rev }) => known?.files.get(info.id) === rev);
     }
     if (isExporting) {
-      lines.push(sessionTexts.exportRunning);
-      isNew ||= !(force && (!asked || asked.isExport));
+      reasons.push({ alone: sessionTexts.exportRunning, fact: quitting.anExportRuns });
     }
-    if (isNew) {
-      this.#asked.set(tab, {
-        files: new Map(unsaved.map(({ info, rev }) => [info.id, rev])),
-        saves: new Set(saves.map(({ info }) => info.id)),
-        isExport: isExporting,
-      });
-      throw new Refusal('busy', told(lines.join('\n')));
+    if (reasons.length === 0) return;
+    // Who wants a save to be stopped knows that its changes are lost.
+    const isSaveKnown = ({ info, rev }: DemoFile) => known?.saves.get(info.id) === rev;
+    const isKnown = (file: DemoFile) => isSaveKnown(file) || known?.files.get(file.info.id) === file.rev;
+    if (isAbout && saves.every(isSaveKnown) && unsaved.every(isKnown) && (known.isExport || !isExporting)) {
+      return;
     }
-    this.#asked.delete(tab);
+    const revs = (all: DemoFile[]) => new Map(all.map(({ info, rev }) => [info.id, rev]));
+    this.#asked.set(tab, { openNow, files: revs(unsaved), saves: revs(saves), isExport: isExporting });
+    throw new Refusal('busy', questionAbout(reasons));
   }
 
   stopSaves(): void {
@@ -332,12 +390,10 @@ export class DemoPending {
   forget(id: FileId): void {
     const old = this.#files.get(id);
     this.#files.delete(id);
-    if (!old || !this.#server.has(id)) return;
+    if (!this.#server.has(id)) return;
     const file = this.#server.file(id);
     file.rev += 1;
-    const { lastSeq, lastNew } = old;
-    Object.assign(this.#of(file), { lastSeq, lastNew });
-    for (const [key, path] of old.profiled) this.#of(file).profiled.set(key, path);
+    for (const [key, path] of old?.profiled ?? []) this.#of(file).profiled.set(key, path);
   }
 
   // ------------------------------------------------------------------- steps
@@ -396,7 +452,7 @@ export class DemoPending {
       removed = changes.list.filter((one) => one === reverted || isAbout(one));
     }
     if (removed.length === 0) return quiet;
-    const made: Made = { added: [], removed, isDiscard: step === 'discard' };
+    const made: Made = { added: [], removed };
     changes.undo.push(made);
     for (const { added } of changes.redo) for (const { bytes } of added) changes.bytes -= bytes;
     changes.redo = [];
@@ -412,7 +468,7 @@ export class DemoPending {
       [...tab.views.values()].filter((view) => view.file === file),
     );
     // Each container that somebody looks at, and those in which the changes were made.
-    const paths = new Map<string, ContainerPath>();
+    const paths = new Map<string, ContainerPath>([['[]', []]]);
     for (const { path } of views) paths.set(JSON.stringify(path), path);
     for (const { entry } of moved) paths.set(JSON.stringify(entry.container), entry.container);
     let copy: Overlay | null = null;
@@ -428,7 +484,8 @@ export class DemoPending {
         const read = copy ?? overlay;
         kept.note(before, read.rowsOf(read.place(path)));
       }
-      return { place, look, here };
+      const news = [...before.news].filter((id) => overlay.rowsOf(place).newRow(id));
+      return { place, look, here, news: new Set(news), wasGone: overlay.rowsOf(place).isGone };
     });
 
     const wasPending = changes.list.length > 0;
@@ -446,18 +503,24 @@ export class DemoPending {
     if (!isInOrder) changes.list.sort((a, b) => a.entry.seq - b.entry.seq);
     changes.rows.clear();
     file.rev += 1;
+    // Nothing is pending any more, by "Discard all" or because the only change was reverted.
+    const isSettled = changes.list.length === 0 && changes.undo.length > 0 && changes.redo.length === 0;
 
     const ids = new Set<RecordId>();
     let areFew = true;
     const reports: (() => void)[] = [];
-    for (const { place, look, here } of looks) {
+    for (const { place, look, here, news, wasGone } of looks) {
       const rows = overlay.rowsOf(place);
       const touched = look.after(rows);
       areFew &&= touched.size <= TOUCHED_IDS;
-      if (areFew) for (const id of idsOf(touched, rows, overlay)) ids.add(id);
+      // All of a list that somebody looks at has gone, or has come back.
+      areFew &&= here.length === 0 || rows.isGone === wasGone;
+      // Of a list that nobody looks at no record is named, but of the file itself.
+      if (areFew && (here.length > 0 || rows === overlay.root))
+        for (const id of idsOf(touched, rows, news)) ids.add(id);
       for (const { kept, count } of here) {
-        if (step.isDiscard) kept?.settle();
-        if (count && touched.size > 0) reports.push(count.follow(touched));
+        if (isSettled) kept?.settle();
+        if (count) reports.push(count.follow(touched));
       }
     }
 
@@ -486,10 +549,11 @@ export class DemoPending {
     const { container } = change;
     if ('text' in change) checkText(change.text);
     if ('to' in change) checkText(change.to);
+    const named = change.kind === 'insert' ? change.after : change.id;
+    if (named !== null && !IS_ID.test(named)) throw badId(named);
     this.#server.checkReached(file, container);
     const place = overlay.place(container);
-    const around = place.index === null ? place.unit.isDeleted : place.unit.now(place.index)?.isDeleted;
-    if (around) throw isDeletedText();
+    checkAround(place);
     const rows = overlay.rowsOf(place);
     if (rows.isGone) throw gone();
     if (change.kind === 'insert' || change.kind === 'duplicate') {
@@ -518,11 +582,13 @@ export class DemoPending {
     if (list && position !== undefined) {
       const item = typeof position === 'number' ? list.keyAt(position) : null;
       const itemRow = item === null ? null : list.row(item);
-      if (!itemRow || (change.kind === 'rename' && inItem.length === 0)) throw badId(change.id);
+      if (!itemRow) throw badPath(path);
+      if (change.kind === 'rename' && inItem.length === 0) throw badPath([]);
       const at = { unit: list, index: null, inner: null };
-      const made = this.#edit(change, inItem, at, list, itemRow, seq);
+      const made = this.#edit(change, inItem, at, list, itemRow, seq, true);
       if (!made) return null;
-      return listed({ ...made.entry, ...facts, path } as ChangeEntry, [made.effect], made.bytes, itemRow.key);
+      const entry = { ...made.entry, ...facts, kind: change.kind, path } as ChangeEntry;
+      return listed(entry, [made.effect], made.bytes, itemRow.key);
     }
     const made = this.#edit(change, path, place, rows, row, seq);
     return made && listed({ ...made.entry, ...facts } as ChangeEntry, [made.effect], made.bytes);
@@ -534,65 +600,67 @@ export class DemoPending {
     path: ValuePath,
     place: Place,
     rows: DemoRows,
-    { key, record, id }: DemoRow,
+    { key, record }: DemoRow,
     seq: number,
+    /** The change names a long list and a value in it. The item with that value is a record here only. */
+    isInList = false,
   ) {
     const last = path.at(-1);
     if (change.kind === 'rename') {
       const to = wellFormed(change.to);
       const nth = change.nth ?? undefined;
       if (last === undefined) {
-        if (record.key === undefined) throw badId(id);
+        if (record.key === undefined) throw badPath([]);
         // The id says which one it is. A number of another one does not belong to it.
-        if (nth !== undefined && nth !== nthOf(rows, key as number, record.key)) throw badId(id);
+        if (nth !== undefined && nth !== nthOf(rows, key as number, record.key)) throw badPath([record.key]);
         if (record.key === to) return null;
-        if (hasMember(rows, to)) throw new Refusal('exists', editing.nameTaken);
+        if (rows.hasMember(to)) throw new Refusal('exists', editing.nameTaken);
         const entry = { seq, kind: 'rename', path, before: cut(record.key), after: cut(to) };
         return { entry, effect: effectOn(place, key, { do: 'key', to }, seq), bytes: utf8Length(to) };
       }
-      const owner = valueAt(record.text, path.slice(0, -1));
-      if (typeof last !== 'string' || !owner || !valueAt(record.text, path, undefined, nth)) throw badId(id);
+      if (!valueAt(record.text, path)) throw badPath(path);
+      if (typeof last !== 'string') throw badPath([]);
+      if (!valueAt(record.text, path, undefined, nth)) throw badPath(path);
       if (wellFormed(last) === to) return null;
       if (valueAt(record.text, [...path.slice(0, -1), to])) throw new Refusal('exists', editing.nameTaken);
       const entry = { seq, kind: 'rename', path, before: cut(last), after: cut(to) };
-      const target = targetOf(place, key, path, { ...(nth !== undefined && { nth }) });
+      const target = targetOf(place, key, path, nth);
       const isOne = nth !== undefined;
       const what: What = { do: 'act', path, act: { do: 'rename', to, ...(isOne && { isOne }) }, target };
       return { entry, effect: effectOn(place, key, what, seq), bytes: utf8Length(to) };
     }
 
-    checkJson(change.text);
-    const { kind } = change;
     if (last === undefined) {
+      checkJson(change.text);
       const isBroken = record.valid === false;
       // Of a list that is too large for a text only the start is compared, and shown.
       const before = wholeText(record) ?? record.text;
       if (!isBroken && isSameButForSpace(before, change.text)) return null;
-      const text = respaced(change.text, styleAt(place, key, record));
+      const style = isInList ? IN_LIST : styleAt(place, record, leadOf(place, key, rows));
+      const text =
+        isInList && !/[\r\n]/.test(change.text) ? trimmed(change.text) : respaced(change.text, style);
       const entry = {
-        seq,
-        kind,
-        ...(kind === 'set' && { path }),
-        before: cut(before.trim()),
+        ...{ seq, kind: 'replace' },
+        before: cut(before),
         after: cut(text),
       };
       return { entry, effect: effectOn(place, key, { do: 'replace', text }, seq), bytes: utf8Length(text) };
     }
     const value = valueAt(record.text, path);
-    const owner = valueAt(record.text, path.slice(0, -1));
-    // A name that its object does not have is added.
-    const isNew = !value && typeof last === 'string' && owner && record.text[owner.from] === '{';
-    if (!value && !isNew) throw badId(id);
-    const before = value ? record.text.slice(value.from, value.to) : '';
-    if (value && isSameButForSpace(before, change.text)) return null;
-    const { from, to } = valueIn(change.text);
-    const text = /[\r\n]/.test(change.text)
-      ? respaced(change.text, styleIn(place, key, record, value?.from ?? owner?.from ?? 0))
-      : change.text.slice(from, to);
-    const entry = { seq, kind, path, before: cut(before), after: cut(text) };
-    const target = value
-      ? targetOf(place, key, path)
-      : targetOf(place, key, path.slice(0, -1), { name: String(last) });
+    // Only a bulk change adds a member that is not there.
+    if (!value) throw badPath(path);
+    checkJson(change.text);
+    const before = record.text.slice(value.from, value.to);
+    const styleOfValue = () =>
+      styleBefore(
+        record.text,
+        value.from,
+        isInList ? IN_LIST : styleAt(place, record, leadOf(place, key, rows)),
+      );
+    if (isSameButForSpace(before, change.text)) return null;
+    const text = /[\r\n]/.test(change.text) ? respaced(change.text, styleOfValue()) : trimmed(change.text);
+    const entry = { seq, kind: 'set', path, before: cut(before), after: cut(text) };
+    const target = targetOf(place, key, path);
     const what: What = { do: 'act', path, act: { do: 'set', text }, target };
     return { entry, effect: effectOn(place, key, what, seq), bytes: utf8Length(text) };
   }
@@ -610,13 +678,13 @@ export class DemoPending {
     const cursor = after === null ? null : rows.find(after);
     const row = cursor && rows.rowAt(cursor);
     if (after !== null && !row) throw badId(after);
+    const anchor = cursor?.index ?? -1;
     let text: string;
     if (change.kind === 'insert') {
       checkJson(change.text);
-      const beside = row ?? rows.rowAt(rows.end(1));
-      const isUsable = beside && beside.record.valid !== false;
-      const style = isUsable ? styleAt(place, beside.key, beside.record) : { isWide: false };
-      text = respaced(change.text, style);
+      const beside = row ?? (rows.container.count > 0 ? rows.at(0) : null);
+      const lead = place.unit.container.form === 'lines' ? null : leadBehind(place, anchor);
+      text = respaced(change.text, beside ? styleAt(place, beside.record, lead) : { isWide: false });
     } else {
       if (row?.state === 'deleted') throw isDeletedText();
       if (row?.record.valid === false) throw refused(editing.isBroken);
@@ -624,12 +692,12 @@ export class DemoPending {
       const bytes = utf8Length(text);
       if (bytes > LIMITS.duplicate) throw tooLarge(bytes, LIMITS.duplicate);
     }
-    const anchor = cursor?.index ?? -1;
     const before = anchor < 0 ? 'start' : rows.container.record(anchor).id;
     const id = `${before}+${changes.lastNew + 1}`;
-    const insert: Insert = { do: 'insert', id, after: row?.key ?? null, anchor, text };
-    changes.overlay.origins.set(id, insert);
     const { container } = change;
+    const siblings = changes.overlay.placeNew(id, container, anchor, row?.key ?? null);
+    const insert: Insert = { do: 'insert', id, siblings, anchor, text };
+    changes.overlay.origins.set(id, insert);
     const number = anchor < 0 ? null : this.#numberOf(file, container, rows, anchor);
     const { unit, index, inner } = place;
     const effect: Effect =
@@ -656,18 +724,19 @@ export class DemoPending {
   #bulk(file: DemoFile, view: DemoView, action: BulkAction, seq: number): Listed | null {
     const { overlay, list } = this.#of(file);
     const { path: container, count, spec } = view;
-    // not a text: only a page with a fault asks for it
-    if (view.file !== file || !count || spec?.mode !== 'filter')
-      throw new Refusal('bad_request', 'no filter');
+    if (view.file !== file) throw new Refusal('not_open', files.listNotOpen);
+    if (!count || spec?.mode !== 'filter') throw noFilter();
     const fields = readAction(action);
     const set = count.freeze();
     if (!set) throw new Refusal('counting', editing.stillCounting);
     if (list.filter(({ entry }) => entry.kind === 'bulk').length >= BULK_CHANGES) {
       throw refused(editing.tooManyBulk);
     }
-    this.rowsThere(file, container);
-    if (set.size === 0) return null;
+    this.#server.checkReached(file, container);
     const place = overlay.place(container);
+    checkAround(place);
+    if (overlay.rowsOf(place).isGone) throw gone();
+    if (set.size === 0) return null;
     const { text, within } = spec;
     const where: BulkWhere = {
       mode: 'filter',
@@ -686,10 +755,10 @@ export class DemoPending {
   /** What a bulk change would do, as far as the records are counted. */
   preview(view: DemoView, action: BulkAction): BulkPreviewAnswer {
     const { count, file, path } = view;
-    // not a text: only a page with a fault asks for it
-    if (!count) throw new Refusal('bad_request', 'no filter');
+    if (!count) throw noFilter();
     const fields = readAction(action);
-    const rows = this.rowsThere(file, path);
+    this.#server.checkReached(file, path);
+    const rows = this.rowsOf(file, path);
     const set = count.counted();
     const first: Cursor[] = [];
     for (const index of set.positions()) {
@@ -706,7 +775,9 @@ export class DemoPending {
         const number = cursor.id === null ? this.#numberOf(file, path, rows, row.key) : null;
         return [{ id: row.id, number, ...sampleOf(row.record.text, action, fields) }];
       });
-    return { count: set.size, complete: count.freeze() !== null, samples };
+    const complete = count.freeze() !== null;
+    const isLimited = complete && action.op !== 'delete';
+    return { count: set.size, complete, ...(isLimited && { tooLarge: count.large }), samples };
   }
 }
 
@@ -766,14 +837,10 @@ function looksOf(rows: DemoRows): Map<Key, string> {
   return looks;
 }
 
-/** The ids of records. With a new one comes that beside which it stands, so that a page finds it. */
-function* idsOf(touched: KeySet, { container }: DemoRows, { origins }: Overlay): Generator<RecordId, void> {
-  for (const index of touched.positions()) yield container.record(index).id;
-  for (const id of touched.news) {
-    yield id;
-    const beside = Math.max(0, origins.get(id)?.anchor ?? 0);
-    if (beside < container.count) yield container.record(beside).id;
-  }
+/** The ids of records. Of the new ones those that were there before, or are there now. */
+function* idsOf(touched: KeySet, rows: DemoRows, before: ReadonlySet<RecordId>): Generator<RecordId, void> {
+  for (const index of touched.positions()) yield rows.container.record(index).id;
+  for (const id of touched.news) if (before.has(id) || rows.newRow(id)) yield id;
 }
 
 // ----------------------------------------------------------------------- effects
@@ -784,19 +851,13 @@ function effectOn({ unit, index, inner }: Place, key: Key, what: What, seq: numb
 }
 
 /**
- * The value to which a path leads now, or its new member `name`, so that a change stays with it.
- * `nth`: which of the members with the last name of the path.
+ * The value to which a path leads now, so that a change stays with it. `nth`: which of the members
+ * with the last name of the path.
  */
-function targetOf(
-  { unit, index, inner }: Place,
-  key: Key,
-  path: ValuePath,
-  { name, nth }: { name?: string; nth?: number } = {},
-): Target {
-  const of = { isOwner: name !== undefined, ...(nth !== undefined && { nth }) };
-  const origin = unit.originOf(path, index ?? key, inner, key, of);
+function targetOf({ unit, index, inner }: Place, key: Key, path: ValuePath, nth?: number): Target {
+  const origin = unit.originOf(path, index ?? key, inner, key, nth);
   if (!origin) throw gone();
-  return { origin, ...(name !== undefined && { name }) };
+  return { origin };
 }
 
 /** The list of a change is gone, or the record around it. */
@@ -868,10 +929,8 @@ function bulkEffects(
   return effects;
 }
 
-function respacedForAll(text: string): string {
-  const { from, to } = valueIn(text);
-  return /[\r\n]/.test(text) ? respaced(text, { isWide: false }) : text.slice(from, to);
-}
+const respacedForAll = (text: string): string =>
+  /[\r\n]/.test(text) ? respaced(text, { isWide: false }) : trimmed(text);
 
 /** The value that a bulk action is about, before and after it. */
 function sampleOf(
@@ -887,7 +946,9 @@ function sampleOf(
     const value = fieldAt(record, steps);
     return value === null ? null : cut(value);
   };
-  return { before: shown(text), after: shown(applied(text, act(text, path, actOf(action)))) };
+  const own = actOf(action);
+  if (own.do === 'set') own.text = respacedForAll(own.text);
+  return { before: shown(text), after: shown(applied(text, act(text, path, own))) };
 }
 
 function fieldAt(text: string, steps: readonly Step[]): string | null {
@@ -909,14 +970,6 @@ function fieldAt(text: string, steps: readonly Step[]): string | null {
 
 // ------------------------------------------------------------------------ texts
 
-function hasMember(rows: DemoRows, name: string): boolean {
-  for (let index = 0; index < rows.container.count; index++) {
-    const { state, record } = rows.at(index);
-    if (state !== 'deleted' && record.key === name) return true;
-  }
-  return false;
-}
-
 /** Which of the records with a name one is, from 1. */
 function nthOf(rows: DemoRows, at: number, name: string): number {
   let nth = 0;
@@ -927,37 +980,54 @@ function nthOf(rows: DemoRows, at: number, name: string): number {
   return nth;
 }
 
-/** What stands before a record on its line. `null`: it is a line itself. */
-function lineStartOf({ unit, index, inner }: Place, key: Key): string | null {
-  const { form } = unit.container;
-  if (form === 'lines') return null;
-  const start = form === 'array' ? '    ' : '  ';
-  if (index === null || !inner) return start;
-  const now = unit.now(index);
-  const text = now?.text ?? unit.container.record(index).text;
-  const at = now ? now.inside(inner, key)?.from : inner.children[key as number]?.valueStart;
-  const before = text.slice(0, at ?? 0);
+/** What the line begins with, in the file, on which something in a record starts. */
+function leadInFile({ unit, inner }: Place, at: number): string {
+  const start = unit.container.form === 'array' ? '    ' : '  ';
+  const before = inner?.text.slice(0, at) ?? '';
   const line = before.lastIndexOf('\n');
-  return line < 0 ? start + before : before.slice(line + 1);
+  return indentOf(line < 0 ? start + before : before.slice(line + 1));
 }
 
-/** The spacing of a text in the place of a record. */
-function styleAt(place: Place, key: Key, record: DemoRecord): Style {
-  const lineStart = lineStartOf(place, key);
-  const own = styleOf(record.text, lineStart);
-  const { unit, index, inner } = place;
-  if ('indent' in own || lineStart === null || index === null || !inner) return own;
-  // A single value tells nothing of the document around it.
-  if (/^\s*[[{]\s*[^\s\]}]/.test(record.text)) return own;
-  const text = unit.now(index)?.text ?? unit.container.record(index).text;
-  const around = styleOf(text, lineStartOf({ unit, index: null, inner: null }, index));
-  return 'indent' in around ? { ...around, base: indentOf(lineStart) } : around;
+/** The same for a new record behind that at `anchor`, -1 for the start of the list. */
+function leadBehind(place: Place, anchor: number): string {
+  const { inner } = place;
+  const separator = inner?.separatorAt(anchor) ?? '';
+  const line = separator.lastIndexOf('\n');
+  if (line >= 0) return indentOf(separator.slice(line + 1));
+  return leadInFile(place, (anchor < 0 ? inner?.from : inner?.children[anchor]?.start) ?? 0);
 }
 
-/** The spacing of a new value at a place in a record. */
-function styleIn(place: Place, key: Key, record: DemoRecord, at: number): Style {
-  const style = styleAt(place, key, record);
+/** What the line of a record begins with. `null`: it is in a file of lines. */
+function leadOf(place: Place, key: Key, rows: DemoRows): string | null {
+  if (place.unit.container.form === 'lines') return null;
+  if (typeof key === 'string') return leadBehind(place, rows.find(key)?.index ?? -1);
+  return leadInFile(place, place.inner?.children[key]?.start ?? 0);
+}
+
+/** A text without a `:` and a `,` of its own. */
+const tellsNothing = (text: string): boolean => !/[:,]/.test(text.replace(/"(?:[^"\\]|\\.)*"/gs, ''));
+
+/** The spacing of a record. One that tells nothing has that of the list around it. */
+function styleAt(place: Place, record: DemoRecord, lead: string | null): Style {
+  const own = styleOf(record.text, lead);
+  const { inner } = place;
+  const isKnown = 'indent' in own || own.isWide || record.valid === false || !tellsNothing(record.text);
+  if (isKnown || (lead === null && !inner)) return own;
+  // The members of a sample and the items of a long list stand on lines of their own.
+  const around: Style = inner
+    ? styleOf(inner.text.slice(inner.from, inner.to), lead === null ? null : leadInFile(place, inner.from))
+    : { indent: '  ', base: '', lineEnd: '\n' };
+  if (!('indent' in around)) return around;
+  // Each record on a line of its own, and nothing more.
+  return around.indent === '' ? { isWide: false } : { ...around, base: lead ?? '' };
+}
+
+/** The spacing of a value in a long list, each item of which begins a line. */
+const IN_LIST: Style = { indent: '  ', base: '    ', lineEnd: '\n' };
+
+/** The spacing of a new value at a place in a record: its lines begin like the one on which it stands. */
+function styleBefore(text: string, at: number, style: Style): Style {
   if (!('indent' in style)) return style;
-  const line = record.text.lastIndexOf('\n', at - 1);
-  return line < 0 ? style : { ...style, base: indentOf(record.text.slice(line + 1)) };
+  const line = text.lastIndexOf('\n', at - 1);
+  return line < 0 ? style : { ...style, base: indentOf(text.slice(line + 1)) };
 }

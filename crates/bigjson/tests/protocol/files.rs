@@ -11,13 +11,13 @@ use crate::{answer, refusal, request};
 #[test]
 fn hello() {
     answer::<Hello>(
-        r#"{"re": 1, "version": "0.1.0", "run": "b7c1", "readOnly": false, "editing": false, "roots": [],
+        r#"{"re": 1, "version": "0.1.0", "run": "b7c1", "readOnly": false, "roots": [],
             "limits": {"windowRecords": 1, "openWhole": 2, "copy": 3, "rawEdit": 4,
                        "duplicate": 5, "keepIds": 6, "hash": 7, "message": 8},
             "files": []}"#,
     );
     let hello = answer::<Hello>(
-        r#"{"re": 1, "version": "0.1.0", "run": "b7c1", "readOnly": true, "editing": true, "roots": ["/data"],
+        r#"{"re": 1, "version": "0.1.0", "run": "b7c1", "readOnly": true, "roots": ["/data"],
             "limits": {"windowRecords": 1, "openWhole": 2, "copy": 3, "rawEdit": 4,
                        "duplicate": 5, "keepIds": 6, "hash": 7, "message": 8},
             "files": [{"id": 1, "path": "/data/a.jsonl", "name": "a.jsonl", "kind": "jsonl",

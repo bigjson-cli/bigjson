@@ -14,10 +14,12 @@ use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
 use bigjson_core::kind::FileKind;
 use bigjson_core::limits::{
-    BULK_CHANGES_MAX, CHANGE_TEXT_MAX_BYTES, CURRENT_SPLICES_MAX, PENDING_MAX_BYTES,
-    TESTED_RECORD_MAX_BYTES,
+    BULK_CHANGES_MAX, CHANGE_TEXT_MAX_BYTES, CHANGE_TEXT_MAX_CHARS, CURRENT_SPLICES_MAX,
+    PENDING_MAX_BYTES, TESTED_RECORD_MAX_BYTES,
 };
-use bigjson_core::overlay::changes::{Action, Changes, NewChange, Place, Refused, Step, What};
+use bigjson_core::overlay::changes::{
+    Action, Changes, NewChange, Place, Refused, Step, Trial, Tried, What,
+};
 use bigjson_core::overlay::{Frozen, Look, Mark};
 use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::record::RecordId;
@@ -561,6 +563,20 @@ fn a_text_is_put_in_as_it_was_typed() {
         set_all("a", "{\n  \"x\": 1.0,\r\n  \"y\": \"\\n \"\n}"),
     );
     let expected = "[\n  {\"a\": { \"x\" : 1.0 }},\n  {\"a\": {\"x\":1.0,\"y\":\"\\n \"}}\n]\n";
+    assert_eq!(open.saved(), expected);
+}
+
+/// At the start as behind a record: that of the record beside it, as it looks now.
+#[test]
+fn a_new_record_takes_the_spacing_of_a_bulk_change() {
+    let mut open = document("[{\"a\": 1},{\"a\": 2}]");
+    let root = open.root();
+    let new = "{\"b\" : [1 ,2]}";
+    open.bulk(&root, &[0], set_all(".", "{\"c\":1}"));
+    for after in [None, Some(RecordId::File(1))] {
+        open.new_record(&root, after, insert(new));
+    }
+    let expected = "[{\"b\":[1,2]},{\"c\":1},{\"b\":[1,2]},{\"a\": 2}]";
     assert_eq!(open.saved(), expected);
 }
 
@@ -2406,4 +2422,153 @@ fn what_cannot_be_read_does_not_rest() {
     cancel.cancel();
     let stopped = open.changes.resting(&[first], &cancel);
     assert!(matches!(stopped, Err(Error::Cancelled)));
+}
+
+// ------------------------------------------------------------------ what it would do
+
+fn tried(action: Action, record: &str) -> (Option<String>, Option<String>) {
+    let trial = Trial::new(action).expect("a right action");
+    let bytes = record.as_bytes().to_vec();
+    let Tried { before, after } = trial.on(&bytes, &Cancel::new()).expect("it reads");
+    (before, after)
+}
+
+#[test]
+fn a_change_can_be_tried() {
+    let cut = format!("\"{}…", "é".repeat(CHANGE_TEXT_MAX_CHARS - 1));
+    let long = format!("\"{}\"", "é".repeat(CHANGE_TEXT_MAX_CHARS));
+    let broken = "{\"a\":1,";
+    for (action, record, before, after) in [
+        (set_all("a", "7"), "{\"a\":1}", Some("1"), Some("7")),
+        (set_all("a", " 0\n"), "{\"a\": 0 }", Some("0"), Some("0")),
+        (
+            set_all("a", "[1,\n2]"),
+            "{\"a\":1}",
+            Some("1"),
+            Some("[1,2]"),
+        ),
+        (set_all("a", &long), "{}", None, Some(&*cut)),
+        (set_all("a.b", "7"), "{\"a\":{}}", None, Some("7")),
+        (set_all("a.b", "7"), "{\"a\":1}", None, None),
+        (set_all("a.b", "7"), "{}", None, None),
+        // The last one with a name counts, and a rename takes the name from all.
+        (set_all("a", "7"), "{\"a\":1,\"a\":2}", Some("2"), Some("7")),
+        (rename_all("a", "b"), "{\"a\":1,\"a\":2}", Some("2"), None),
+        (rename_all("a", "a"), "{\"a\":1}", Some("1"), Some("1")),
+        (remove_all("a"), "{\"a\":1}", Some("1"), None),
+        (remove_all("a"), "{\"b\":1}", None, None),
+        // An item is not taken out by its position.
+        (remove_all("a[0]"), "{\"a\":[5]}", Some("5"), Some("5")),
+        (set_all("a[-1]", "7"), "{\"a\":[5,6]}", Some("6"), Some("7")),
+        (set_all("a[2]", "7"), "{\"a\":[5,6]}", None, None),
+        // With `[]` the outermost array.
+        (
+            set_all("a[].b[]", "7"),
+            "{\"a\":[{\"b\":[1,2]},3]}",
+            Some("[{\"b\":[1,2]},3]"),
+            Some("[{\"b\":[7,7]},3]"),
+        ),
+        (
+            remove_all("a[].b"),
+            "{\"a\":[{\"b\":1}]}",
+            Some("[{\"b\":1}]"),
+            Some("[{}]"),
+        ),
+        (set_all("[]", "7"), " [1,2] ", Some("[1,2]"), Some("[7,7]")),
+        // The record itself.
+        (
+            set_all(".", "7"),
+            " {\"a\":1} ",
+            Some("{\"a\":1}"),
+            Some("7"),
+        ),
+        (
+            remove_all("."),
+            "{\"a\":1}",
+            Some("{\"a\":1}"),
+            Some("{\"a\":1}"),
+        ),
+        (Action::Delete, " {\"a\":1} ", Some("{\"a\":1}"), None),
+        // A broken record stays as it is, and there is no value in it. It can be deleted.
+        (set_all("a", "7"), broken, None, None),
+        (Action::Delete, broken, Some(broken), None),
+    ] {
+        let what = format!("{action:?} of {record}");
+        let (was, is) = tried(action, record);
+        assert_eq!((was.as_deref(), is.as_deref()), (before, after), "{what}");
+    }
+    let many = "x".repeat(CHANGE_TEXT_MAX_BYTES as usize);
+    let refused = [
+        set_all("a", "x"),
+        set_all("a", ""),
+        rename_all("a", &format!("{many}x")),
+    ];
+    for action in refused {
+        assert!(Trial::new(action).is_err());
+    }
+    assert!(Trial::new(rename_all("a", &many)).is_ok());
+}
+
+/// One byte more than can be changed: it stays as it is. Its value is found all the same.
+#[test]
+fn a_large_record_can_be_tried() {
+    let most = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits in memory");
+    let record = |size: usize| {
+        let rest = "{\"a\":[1,[2,3]],\"b\":\"\"}".len();
+        format!("{{\"a\":[1,[2,3]],\"b\":\"{}\"}}", "x".repeat(size - rest))
+    };
+    // In an object of this size the first one counts, as on the screen.
+    let twice = format!("{{\"n\":1,\"x\":\"{}\",\"n\":2}}", "x".repeat(most));
+    let one = Some("1".to_owned());
+    assert_eq!(tried(set_all("n", "7"), &twice), (one.clone(), one));
+    for (size, is_large) in [(most, false), (most + 1, true)] {
+        let text = record(size);
+        for (path, value) in [
+            ("a[-1][-2]", Some("2")),
+            ("a[0]", Some("1")),
+            ("a[-3]", None),
+            ("a[0][-1]", None),
+            ("a[1][0].c", None),
+            ("c", None),
+        ] {
+            // The rules of a record that fits are tried above. Here only that it does.
+            if !is_large && path != "a[-1][-2]" {
+                continue;
+            }
+            let after = if is_large || value.is_none() {
+                value
+            } else {
+                Some("7")
+            };
+            let (was, is) = tried(set_all(path, "7"), &text);
+            assert_eq!(
+                (was.as_deref(), is.as_deref()),
+                (value, after),
+                "{path}, {size}"
+            );
+        }
+    }
+}
+
+/// The list has the beginning of a text, and all of it is there, too.
+#[test]
+fn an_entry_has_its_whole_text() {
+    let long = "x".repeat(2 * CHANGE_TEXT_MAX_CHARS);
+    let text = format!("{{\"b\": \"{long}\"}}");
+    let mut file = lines("{\"a\":1}\n2\n");
+    let at = file.root();
+    file.change(&at, 0, set(&[key("a")], &text));
+    file.change(&at, 0, rename(&[key("a")], &long));
+    file.new_record(&at, Some(RecordId::File(0)), insert(&text));
+    file.change(&at, 0, replace(&text));
+    file.change(&at, 0, NewChange::Delete);
+    file.bulk(&at, &[1], set_all("a", "1"));
+    let spaced = text.replace(": ", ":");
+    let texts: Vec<&str> = file
+        .changes
+        .list()
+        .map(|entry| str::from_utf8(entry.text).expect("UTF-8"))
+        .collect();
+    // A new value on one line stays as typed.
+    assert_eq!(texts, [&text, &long, &spaced, &spaced, "", ""]);
 }

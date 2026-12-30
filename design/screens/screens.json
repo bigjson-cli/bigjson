@@ -1,0 +1,108 @@
+[
+  {
+    "section": "Read",
+    "screens": [
+      { "name": "Main", "title": "Records of a file" },
+      { "name": "Unfolded", "title": "A record unfolded, with the actions of a line" },
+      { "name": "Wrap", "title": "Long lines wrapped, matches marked" },
+      { "name": "RowMenu", "title": "The menu of a line" },
+      { "name": "FieldCard", "title": "What a field holds" },
+      { "name": "GoTo", "title": "Go to a record" },
+      { "name": "Document", "title": "A JSON document" },
+      { "name": "InsideList", "title": "Inside a list of a document" },
+      { "name": "Indexing", "title": "A file while it is indexed" }
+    ]
+  },
+  {
+    "section": "Find",
+    "screens": [
+      { "name": "Completion", "title": "Completion while typing" },
+      { "name": "Filtered", "title": "A filter with its count" },
+      { "name": "QueryError", "title": "A filter with an error" },
+      { "name": "History", "title": "Earlier filters" },
+      { "name": "CheatSheet", "title": "Help for the filter language" },
+      { "name": "Stages", "title": "A second stage on the matches" },
+      { "name": "NoMatch", "title": "No record matches" }
+    ]
+  },
+  {
+    "section": "Edit",
+    "screens": [
+      { "name": "EditValue", "title": "A value edited in place" },
+      { "name": "EditWrong", "title": "A value that is not JSON" },
+      { "name": "EditRecord", "title": "A record edited as JSON" },
+      { "name": "InsertRecord", "title": "A new record" },
+      { "name": "Pending", "title": "Changes that are not saved yet" },
+      { "name": "Changes", "title": "The list of changes" },
+      { "name": "Discard", "title": "The question before changes are lost" },
+      { "name": "BulkMenu", "title": "Change all matching records" },
+      { "name": "BulkEdit", "title": "Set a field in all matches" },
+      { "name": "RenameKey", "title": "A key renamed" }
+    ]
+  },
+  {
+    "section": "Save and export",
+    "screens": [
+      { "name": "SaveAs", "title": "Save as" },
+      { "name": "Saving", "title": "While a file is saved" },
+      { "name": "Export", "title": "Export the matches" },
+      { "name": "ChangedOnDisk", "title": "The file changed on disk" }
+    ]
+  },
+  {
+    "section": "Files and sessions",
+    "screens": [
+      { "name": "Empty", "title": "No file is open" },
+      { "name": "OpenFiles", "title": "Open files" },
+      { "name": "CloseFile", "title": "The question before a file is closed" },
+      { "name": "Drop", "title": "Files dragged over the page" },
+      { "name": "FileMenu", "title": "The menu of a file" },
+      { "name": "SessionMenu", "title": "The menu of the session" },
+      { "name": "NewSession", "title": "A name for a session" },
+      { "name": "Missing", "title": "A file that is not there any more" },
+      { "name": "Sessions", "title": "All sessions" },
+      { "name": "Storage", "title": "Storage" },
+      { "name": "Indexes", "title": "Indexes of a file" }
+    ]
+  },
+  {
+    "section": "Help and narrow windows",
+    "screens": [
+      { "name": "Shortcuts", "title": "Keyboard shortcuts", "width": 1280, "height": 880 },
+      { "name": "Stopped", "title": "bigjson has stopped" },
+      { "name": "Narrow", "title": "A narrow window", "width": 820, "height": 800 },
+      { "name": "Phone", "title": "The width of a phone", "width": 390, "height": 800 },
+      { "name": "PhoneFiles", "title": "The files at the width of a phone", "width": 390, "height": 800 }
+    ]
+  },
+  {
+    "section": "Not built yet: simple view",
+    "screens": [
+      { "name": "SimpleView", "title": "Simple view: the records first" },
+      { "name": "SimpleSearch", "title": "Simple view: a search, with a filter" },
+      { "name": "SimpleSchema", "title": "Simple view: the schema check, with its schema" },
+      { "name": "SimpleMenu", "title": "Simple view: the menu, with the bulk edits" },
+      { "name": "SimpleFiles", "title": "Simple view: some files in view, with a filter" },
+      { "name": "SimpleNone", "title": "Simple view: no match in the file in view" },
+      { "name": "FilterTree", "title": "Filter popup: the filter as a tree" },
+      { "name": "FilterCode", "title": "Filter popup: the filter as code" },
+      { "name": "FilterHelp", "title": "Filter popup: help, with the usage of an operator" }
+    ]
+  },
+  {
+    "section": "Not built yet: generate records",
+    "screens": [
+      { "name": "GenerateMenu", "title": "Generate records: from the menu of a file" },
+      { "name": "Generate", "title": "Generate records: all fields" },
+      { "name": "GenerateSome", "title": "Generate records: some fields, and what a field holds" }
+    ]
+  },
+  {
+    "section": "Not built yet: schema check",
+    "screens": [
+      { "name": "SchemaRows", "title": "Schema check: what does not fit" },
+      { "name": "SchemaEdit", "title": "Schema check: the schema" },
+      { "name": "SchemaReasons", "title": "Schema check: the reasons" }
+    ]
+  }
+]

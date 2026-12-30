@@ -558,6 +558,7 @@ impl Job {
                 };
                 Said::Match {
                     is_broken: !is_valid,
+                    is_large: candidate.bytes > TESTED_RECORD_MAX_BYTES,
                 }
             }
             (Truth::Unknown, None) => Said::TooLarge,

@@ -57,7 +57,7 @@ export const DEMO_SESSIONS: readonly DemoSession[] = [
   { name: 'old audit', files: ['/data/audit.json'], state: 'elsewhere', age: 21 * DAY, copies: 4 * MB },
 ];
 
-const FOLDER = '/Users/you/.local/share/bigjson/sessions';
+export const FOLDER = '/Users/you/.local/share/bigjson/sessions';
 /** What the state of a session takes. */
 const STATE_BYTES = 2_048;
 /** The index of the records takes a byte for so many of the file. */
@@ -92,7 +92,10 @@ const NO_VIEW: SessionView = { active: null, places: [] };
 /** Says which list of which file it is. */
 const listOf = ({ file, container }: SessionPlace): string => JSON.stringify([file, container]);
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
-const isSameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
+/** Over the capital letters, one by one, as the program does it: two small ones can have the same. */
+const folded = (name: string) =>
+  [...name].flatMap((letter) => [...letter.toUpperCase()].map((one) => one.toLowerCase())).join('');
+const isSameName = (one: string, other: string) => folded(one) === folded(other);
 const storedFile = (path: string): StoredFile => ({
   ...{ path, missing: null, isHeld: false, indexed: [] },
   isChanged: false,
@@ -117,6 +120,7 @@ export class DemoSessions {
   #all: Stored[] = [];
   #current: Stored | null = null;
   #made = 0;
+  #switches = 0;
   #lastUse = 0;
 
   constructor(server: DemoServer, sessions: readonly DemoSession[], isExporting: boolean) {
@@ -167,6 +171,11 @@ export class DemoSessions {
     const missing = files.flatMap((file) => (file.missing ? [file.missing] : []));
     const changed = files.filter((file) => file.isChanged && !file.missing).map(({ path }) => path);
     return { id, name, view, missing, ...(changed.length > 0 && { changed }) };
+  }
+
+  /** Another one after each switch: what is asked before one is about what was open then. */
+  get openNow(): string {
+    return `${this.#switches} ${this.#current?.id}`;
   }
 
   /** What the open session keeps about a file. */
@@ -306,6 +315,7 @@ export class DemoSessions {
 
   #switchTo(next: Stored | null): void {
     if (this.#current) this.#current.usedAt = this.#now();
+    this.#switches += 1;
     // Without a session, so that closing a file takes it out of none.
     this.#current = null;
     for (const { id } of this.#server.files) this.#server.closeFile(id);
@@ -339,7 +349,7 @@ export class DemoSessions {
   mend(paths: readonly string[], how: MendHow, to: string | undefined): void {
     const session = this.#current;
     if (!session) throw new Refusal('no_session', texts.noneOpen);
-    if (how === 'move' && (to === undefined || paths.length !== 1)) {
+    if ((to !== undefined) !== (how === 'move') || (how === 'move' && paths.length !== 1)) {
       throw new Refusal('bad_request', terminal.messageUnreadable(texts.pathOnlyWithMove));
     }
     const files = paths.map((path) => {
@@ -388,14 +398,16 @@ export class DemoSessions {
 
   /** Says whether it is the open one. */
   rename(id: SessionId, given: string): boolean {
+    const name = this.#freeName(given, this.#find(id));
     const session = this.#usable(id);
-    session.name = this.#freeName(given, session);
+    session.name = name;
     return session === this.#current;
   }
 
   duplicate(id: SessionId, given: string): SessionId {
-    const session = this.#usable(id);
+    this.#find(id);
     const name = this.#freeName(given);
+    const session = this.#usable(id);
     const { view, history, queries, copies } = session;
     const made: Stored = {
       ...{ id: this.#newId(name), name, state: 'free', view, copies, leftover: 0 },

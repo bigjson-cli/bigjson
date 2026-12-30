@@ -51,6 +51,16 @@ text = "Writing a new copy… {share:percent0}"
 kind = "notification"
 text = "Saved"
 
+[saved_without_draft]
+kind = "notification"
+where = "a save, or Save as, while the JSON editor has a text that was not applied"
+text = "Saved, but not the record that you are editing. Apply it and save again."
+
+[draft_not_saved]
+kind = "notification"
+where = "the same, when nothing else is pending"
+text = "Nothing was saved. First apply the record that you are editing."
+
 [saved_as]
 kind = "notification"
 text = "Saved as {file:apart}"
@@ -188,6 +198,12 @@ where = "below a question about one file"
 one = "It has {count:change}. It will be lost."
 other = "It has {count:change}. They will be lost."
 
+[lost_but_not_the_file]
+kind = "warning"
+where = "below the question whether to close one file"
+one = "It has {count:change}. It will be lost. The file on disk stays as it is."
+other = "It has {count:change}. They will be lost. The file on disk stays as it is."
+
 [lost_in_files]
 kind = "warning"
 where = "below a question about several files; the names stand below"
@@ -197,10 +213,6 @@ text = "{count:change} in {files:file} will be lost"
 kind = "part"
 where = "below the names of the first three files"
 text = "and {count:number} more"
-
-[file_stays]
-kind = "hint"
-text = "The file on disk stays as it is"
 
 [files_stay]
 kind = "hint"
@@ -264,6 +276,16 @@ kind = "label"
 where = "the field in Save as"
 text = "Path"
 
+[ends_reading]
+kind = "warning"
+where = "in Save as, for piped data that still arrives"
+text = "What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data."
+
+[deletes_copy]
+kind = "warning"
+where = "in Save as, for piped data that has ended"
+text = "After the save, bigjson deletes its copy of the piped data"
+
 [path_missing]
 kind = "error"
 text = "Type a path"
@@ -285,6 +307,21 @@ text = "Export pending changes"
 kind = "warning"
 where = "above the records, when another program has changed the file"
 text = "This file changed on disk. Its pending changes cannot be applied to it."
+
+[dialog_closed]
+kind = "notification"
+where = "the dialog of a bulk change or an export was open while another tab saved the file"
+text = "The file was saved or read again. Open the dialog again."
+
+[dialog_outdated]
+kind = "notification"
+where = "the same, when the records were opened again for another reason, such as a lost connection"
+text = "The records were opened again. Open the dialog again."
+
+[export_stopped]
+kind = "notification"
+where = "an export that ran when its file was closed or read again, or when the connection was lost"
+text = "The export was stopped. Start it again."
 
 [late_changes]
 kind = "warning"

@@ -38,7 +38,6 @@ import type {
   ViewRecord,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
-import * as sessions from '../src/texts/sessions.ts';
 import * as terminal from '../src/texts/terminal.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
@@ -331,7 +330,8 @@ describe('each request of changes', () => {
       ['meta', 'edited'],
       ['orders', 'edited'],
     ]);
-    expect(records[2]?.changed).toEqual([[1], [2, 'n'], [2, 'tag']]);
+    // The new item is a part of the list, with its comma.
+    expect(records[2]?.changed).toEqual([[2, 'n'], [2, 'tag'], []]);
     const { text } = (await tab.ask('record.get', { file: 1, container: [], record: meta })) as {
       text: string;
     };
@@ -353,6 +353,84 @@ describe('each request of changes', () => {
     await tab.ask('change.undo', { file: 1 });
     const { changes } = await tab.ask('change.list', { file: 1 });
     expect(changes[4]).toMatchObject({ kind: 'set', container: [], id: orders, number: 3, path: [2, 'n'] });
+  });
+
+  it.each([
+    ['{"l": [ 1 , 2 ]}', '{"l": [ 5 ]}'],
+    ['{"l": [\n  1\n]}', '{"l": [\n  5\n]}'],
+    ['{"l": [1,2]}', '{"l": [5]}'],
+    ['{"l": [ ]}', '{"l": [ 5 ]}'],
+  ])('a list that has lost all keeps the space beside its brackets: %j', async (text, expected) => {
+    const { tab } = start([
+      { ...lines(), name: 'a.json', kind: 'json', content: [{ key: 'k', value: text }] },
+    ]);
+    const record = await idIn(tab, [], 0);
+    const container = [record, 'l'];
+    for (const { id } of await read(tab, container)) await add(tab, { kind: 'delete', container, id });
+    await add(tab, { kind: 'insert', container, after: null, text: '5' });
+    expect(await tab.ask('record.get', { file: 1, container: [], record })).toMatchObject({ text: expected });
+  });
+
+  it('a name that a bulk change has brought is taken', async () => {
+    const { tab } = start([lines(['{"n":1,"o":2}'])]);
+    const container = [await idIn(tab, [], 0)];
+    const id = await idIn(tab, container, 1);
+    const view = await openAndCount(tab, [], 'n == 1');
+    await bulk(tab, view, { op: 'set', path: 'a', text: '3' });
+    for (const [at, path] of [
+      [{ container, id }, []],
+      [{ container: [], id: container[0] as string }, ['o']],
+    ] as const) {
+      await expect(
+        add(tab, { kind: 'rename', ...at, container: [...at.container], path: [...path], to: 'a' }),
+      ).rejects.toEqual(refusal('exists', expect.any(String)));
+    }
+  });
+
+  it('a member that a bulk change has brought keeps its comma', async () => {
+    const { tab } = start([lines(['{"n":1,"o":2, "p":3}'])]);
+    const record = await idIn(tab, [], 0);
+    const members = (await read(tab, [record])).map(({ id }) => id);
+    const view = await openAndCount(tab, [], 'n == 1');
+    for (const order of [
+      [1, 2],
+      [2, 1],
+    ]) {
+      await bulk(tab, view, { op: 'set', path: 'a', text: '4' });
+      for (const at of order) {
+        await add(tab, { kind: 'delete', container: [record], id: members[at] as string });
+      }
+      const got = await tab.ask('record.get', { file: 1, container: [], record });
+      expect(got).toMatchObject({ text: '{"n":1, "a":4} ' });
+      await tab.ask('change.discard', { file: 1 });
+    }
+  });
+
+  it('a count hears of what has changed in a list while it was gone', async () => {
+    const { tab, other } = start([documentOf({ rows: LINES })]);
+    const rows = await idIn(tab, [], 0);
+    const view = await openAndCount(other, [rows], 'n >= 0');
+    const [first = ''] = (await read(tab, [rows])).map(({ id }) => id);
+    await add(tab, { kind: 'delete', container: [rows], id: first });
+    await add(tab, { kind: 'delete', container: [], id: rows });
+    const steps = ['change.discard', 'change.undo', 'change.undo'] as const;
+    for (const op of steps) await tab.ask(op, { file: 1 });
+    await settle();
+    await expectAsNew(other, view, [rows], 'n >= 0');
+  });
+
+  it('a name that comes back is a change all the same', async () => {
+    const { tab } = start([
+      { ...lines(), name: 'a.json', kind: 'json', content: [{ key: 'k', value: '{"a":1,"b":2}' }] },
+    ]);
+    const record = await idIn(tab, [], 0);
+    for (const container of [[], [record]]) {
+      const id = await idIn(tab, container, 0);
+      const [name = ''] = (await read(tab, container)).map(({ key }) => key);
+      for (const to of ['x', name]) await add(tab, { kind: 'rename', container, id, path: [], to });
+      expect((await read(tab, container))[0]).toMatchObject({ key: name, state: 'edited' });
+      await tab.ask('change.discard', { file: 1 });
+    }
   });
 
   it('changes nothing for the spacing alone', async () => {
@@ -479,11 +557,8 @@ it('an edit shows from both sides', async () => {
   await add(tab, { kind: 'set', container: [], id: first, path: ['items', 2, 'p'], text: '30' });
   const [record] = await read(tab);
   expect(record?.text.trimEnd()).toBe('{"n":0,"tag":"a","items":[{"p":20},{"p":26},{"p":30}]}');
-  // The places of now: the list from which one has gone, two values, and the new item.
-  expect(record?.changed).toHaveLength(4);
-  expect(record?.changed).toEqual(
-    expect.arrayContaining([['items'], ['items', 0, 'p'], ['items', 1], ['items', 2, 'p']]),
-  );
+  // The places of now: two values, and the list from which one has gone and into which one has come.
+  expect(record?.changed).toEqual([['items', 0, 'p'], ['items', 2, 'p'], ['items']]);
   const items = await read(tab, container);
   expect(items.map(({ id, state, text, changed, number }) => [id, state, text, changed, number])).toEqual([
     [one, 'deleted', '{"p":1}', undefined, 1],
@@ -558,16 +633,6 @@ it.each<[string, string, Pointed[], number, string]>([
     '{"c":1}',
   ],
   [
-    'a member that was added',
-    '{"a":1}',
-    [
-      ['set', ['c'], '1'],
-      ['set', ['c'], '2'],
-    ],
-    1,
-    '{"a":1}',
-  ],
-  [
     'a value that came with it',
     '{"a":{"z":0}}',
     [
@@ -608,16 +673,6 @@ it.each<[string, string, Pointed[], number, string]>([
     ],
     2,
     '{"a":{"b":1,"c":7}}',
-  ],
-  [
-    'a member of an object that came with it',
-    '{"a":{}}',
-    [
-      ['set', ['a'], '{"b":1}'],
-      ['set', ['a', 'c'], '5'],
-    ],
-    1,
-    '{"a":{}}',
   ],
 ])('a change stays with its value when another is taken back: %s', async (_, record, steps, seq, after) => {
   const { tab } = start([lines([record])]);
@@ -808,7 +863,6 @@ it('a list inside a value that is replaced is gone', async () => {
   const container = [first, 'items'];
   const view = await openView(other, container, 'p > 1');
   await counted(other, view);
-  const count = countOf(other, view);
   const window = () => listed(other, view);
   const GONE = refusal('container_gone', 'This list is no longer there');
   const undo = () => tab.ask('change.undo', { file: 1 });
@@ -823,8 +877,8 @@ it('a list inside a value that is replaced is gone', async () => {
     await settle();
     const reason = change.kind === 'delete' ? refusal('change_refused') : GONE;
     await expect(insertIn(tab, container)).rejects.toEqual(reason);
-    // Nobody counts what is not there.
-    expect(countOf(other, view)).toMatchObject({ matched: count?.matched, total: count?.total });
+    // Nothing is there to count.
+    expect(countOf(other, view)).toMatchObject({ matched: 0, total: 0, done: true });
     await expect(openView(tab, container)).rejects.toEqual(GONE);
     await expect(tab.ask('profile.get', { file: 1, container })).rejects.toEqual(GONE);
     await undo();
@@ -924,15 +978,14 @@ it('counts after a change', async () => {
     after: ids[5] as string,
     text: '{"n":60}',
   });
-  // A new record is listed where it was made, also when it does not match.
-  expect(await check()).toEqual([49, 51, 100, 2]);
+  // A new record that never matched is not kept.
+  expect(await check()).toEqual([49, 51, 100, 1]);
   await add(tab, { kind: 'set', container: [], id, path: ['n'], text: '1' });
   expect(await check()).toEqual([50, 50, 100, 1]);
   await add(tab, { kind: 'delete', container: [], id: ids[3] as string });
   const { old } = await expectAsNew(tab, view, [], 'n < 50');
-  // It stays where it is, and that it is deleted says enough.
-  expect(old[3]).toMatchObject({ id: ids[3], state: 'deleted' });
-  expect(old[3]).not.toHaveProperty('kept');
+  // It did not match any more, and a deleted record is never kept.
+  expect(old.map((record) => record.id)).not.toContain(ids[3]);
   await tab.ask('change.undo', { file: 1 });
   expect((await listed(tab, view))[3]).toMatchObject({ id: ids[3], kept: true });
   await set(3, '2');
@@ -1146,7 +1199,9 @@ it('a preview shows the first three', async () => {
   const view = await openAndCount(tab, [], '$bytes > 0');
   const preview = async (action: BulkAction) => {
     const { samples, ...facts } = await tab.ask('bulk.preview', { view: view.id, action });
+    const tooLarge = action.op === 'delete' ? undefined : 0;
     expect(facts).toMatchObject({ count: 6, complete: true });
+    expect(facts.tooLarge).toBe(tooLarge);
     expect(samples.map(({ id, number }) => [id, number])).toEqual([
       [ids[1], 2],
       [id, null],
@@ -1265,12 +1320,12 @@ describe('undo and redo walk the states', () => {
 
   it('a change without its target rests', async () => {
     const { tab, ids, state, undo, set } = await steps();
-    await set(ids.second, ['o'], '{}');
+    await set(ids.second, ['o'], '{"b":0}');
     await set(ids.second, ['o', 'b'], '1');
     const text = async () => (await state()).records[1]?.text.trimEnd();
     expect(await text()).toBe('{"n":1,"tag":"b","o":{"b":1}}');
     await tab.ask('change.revert', { file: 1, seq: 1 });
-    // The object that got the member is not there.
+    // The object with the member is not there.
     expect(await text()).toBe('{"n":1,"tag":"b","o":{"x":1}}');
     expect((await state()).seqs).toEqual([2]);
     await undo();
@@ -1368,25 +1423,24 @@ it('a bulk change is refused for a view that does not fit it', async () => {
     spec: { mode: 'filter', text: 'n >= 0' },
   });
   await counted(tab, other.view);
-  await expect(bulk(tab, other.view, action)).rejects.toEqual(refusal('bad_request'));
+  await expect(bulk(tab, other.view, action)).rejects.toEqual(refusal('not_open'));
   // Its list has gone since.
   const id = await idIn(tab, [], 0);
   const inside = await openAndCount(tab, [id, 'l'], '. >= 0');
   await add(tab, { kind: 'set', container: [], id, path: ['l'], text: '[3]' });
   await counted(tab, inside);
   await expect(bulk(tab, inside, { op: 'delete' })).rejects.toEqual(refusal('container_gone'));
-  await expect(tab.ask('bulk.preview', { view: inside.id, action })).rejects.toEqual(
-    refusal('container_gone'),
-  );
+  const nothing = { count: 0, complete: true, samples: [] };
+  expect(await tab.ask('bulk.preview', { view: inside.id, action })).toMatchObject(nothing);
 });
 
-it('an edit in the first of two members with one name is shown in their object', async () => {
+it('an edit in the first of two members with one name is told by the name', async () => {
   const { tab } = start([lines(['{"o":{"a":1,"a":[2],"b":3}}'])]);
   const id = await idIn(tab, [], 0);
   const container = [id, 'o'];
   const changed = async () => (await read(tab))[0]?.changed;
   await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: [], text: '5' });
-  expect(await changed()).toEqual([['o']]);
+  expect(await changed()).toEqual([['o', 'a']]);
   await tab.ask('change.undo', { file: 1 });
   await add(tab, { kind: 'set', container, id: await idIn(tab, container, 1), path: [0], text: '5' });
   expect(await changed()).toEqual([['o', 'a', 0]]);
@@ -1394,7 +1448,7 @@ it('an edit in the first of two members with one name is shown in their object',
   // A name that two have after it.
   await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: [], text: '{"x":1}' });
   await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: ['x'], text: '2' });
-  expect(await changed()).toEqual([['o']]);
+  expect(await changed()).toEqual([['o', 'a']]);
 });
 
 describe('limits are those of the program', () => {
@@ -1452,6 +1506,10 @@ describe('limits are those of the program', () => {
     ];
     const { tab } = start([{ ...file, content } as SampleFile]);
     const view = await openAndCount(tab, [], '$key == "fits" or $key == "above"');
+    const preview = (action: BulkAction) => tab.ask('bulk.preview', { view: view.id, action });
+    expect(await preview({ op: 'set', path: '.', text: '[]' })).toMatchObject({ count: 2, tooLarge: 1 });
+    expect(await preview({ op: 'delete' })).not.toHaveProperty('tooLarge');
+    expect(countOf(tab, view)).toMatchObject({ matched: 2, checked: 2, skipped: 0 });
     await bulk(tab, view, { op: 'set', path: '.', text: '[]' });
     expect((await read(tab)).map(({ state }) => state)).toEqual(['edited', undefined]);
   }, 30_000);
@@ -1480,10 +1538,10 @@ describe('limits are those of the program', () => {
     };
     expect(await touched(`exists(n) and $line <= ${most + 2}`)).toBe(most);
     expect(await touched(`exists(n) and $line <= ${above + 2}`)).toBeUndefined();
-    // With a new record comes the one beside it, so that a page finds the place.
+    // The one beside a new record is not named.
     for (const [count, told] of [
-      [most / 2, most],
-      [most / 2 + 1, undefined],
+      [most, most],
+      [above, undefined],
     ] as const) {
       const one = start([lines(texts)]).tab;
       for (const { id } of (await read(one)).slice(0, count)) {
@@ -1613,7 +1671,8 @@ describe('drop is asked for', () => {
     expect((await read(tab))[0]).not.toHaveProperty('state');
     // The number of the state never goes down, and no number of a change comes twice.
     expect(server.file(1).rev).toBeGreaterThan(rev + 1);
-    expect((await add(tab, { kind: 'delete', container: [], id })).seq).toBe(2);
+    const { seq } = await add(tab, { kind: 'delete', container: [], id });
+    expect(seq).toBeGreaterThan(rev + 1);
   });
 
   it('a session that is left', async () => {
@@ -1640,6 +1699,8 @@ describe('drop is asked for', () => {
     // Nothing is closed for a session of the files that are open.
     await tab.ask('session.create', { name: 'x', files: 'current' });
     expect((await tab.ask('hello', {})).files.map(({ pending }) => pending)).toEqual([2, 1]);
+    // The question was about the session before.
+    await expect(leave(tab, true)).rejects.toEqual(BOTH);
     expect((await leave(tab, true)).session).toBeNull();
     expect((await tab.ask('hello', {})).files).toEqual([]);
   });
@@ -1650,13 +1711,40 @@ describe('drop is asked for', () => {
     await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
     const BOTH = refusal(
       'busy',
-      `test.jsonl has pending changes. Discard them and switch?\n${sessions.exportRunning}`,
+      'test.jsonl has pending changes, and an export is running. Switch, and lose both?',
     );
     await expect(leave()).rejects.toEqual(BOTH);
     // A change since then is a new question.
     await add(tab, { kind: 'insert', container: [], after: null, text: '2' });
     await expect(leave(true)).rejects.toEqual(BOTH);
     expect((await tab.ask('hello', {})).files[0]?.pending).toBe(2);
+    expect((await leave(true)).session).toBeNull();
+  });
+
+  it('a question from before a switch says yes to nothing after it', async () => {
+    const { server, tab } = start([lines()], { sessions: [SESSION] });
+    const make = (name: string, force = false) => tab.ask('session.create', { name, files: 'none', force });
+    await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
+    await expect(make('a')).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
+    await make('a', true);
+    server.sessions.isExporting = true;
+    await expect(make('b', true)).rejects.toEqual(
+      refusal('busy', expect.stringContaining('export is running')),
+    );
+    await make('b', true);
+  });
+
+  it('a yes to stopping a save is a yes to losing its changes', async () => {
+    const step = new Stepper();
+    const { tab } = start([lines()], { sessions: [SESSION], saving: { steps: 2, step } });
+    const leave = (force = false) => tab.ask('session.open', { session: null, force });
+    await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
+    const saving = tab.ask('save', { file: 1 });
+    const target = tab.lastId();
+    const stopped = expect(saving).rejects.toEqual(refusal('cancelled'));
+    await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('is being saved')));
+    await tab.ask('cancel', { target });
+    await stopped;
     expect((await leave(true)).session).toBeNull();
   });
 
@@ -1667,7 +1755,7 @@ describe('drop is asked for', () => {
     await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
     server.sessions.isExporting = true;
     await expect(leave(true)).rejects.toEqual(
-      refusal('busy', expect.stringContaining(sessions.exportRunning)),
+      refusal('busy', expect.stringContaining('an export is running')),
     );
     expect((await leave(true)).session).toBeNull();
   });
@@ -1968,7 +2056,6 @@ describe.each([
             if (path.length > 0) all.push(path);
             if (node.is instanceof Map) {
               for (const [name, one] of node.is) visit(one, [...path, name]);
-              if (!node.is.has('new')) all.push([...path, 'new']);
             } else {
               for (const [at, one] of childrenIn(node).entries()) visit(one, [...path, at]);
             }
@@ -2173,9 +2260,13 @@ describe.each([
     const view = await openView(other, top);
     const keep = before.map(({ id }) => id);
     await other.ask('view.hint', { view: view.id, anchor: keep.at(-1) ?? null, keep });
-    const saved = other.next('save.progress');
+    other.events.length = 0;
     await tab.ask('save', { file: 1 });
-    const [anchor] = (await saved).anchors?.filter((one) => one.view === view.id) ?? [];
+    await settle();
+    const saved = other.events.flatMap((event) =>
+      event.ev === 'save.progress' ? (event.anchors ?? []) : [],
+    );
+    const anchor = saved.find((one) => one.view === view.id);
     const after = await read(tab, anchor?.container ?? ['gone']);
     expect(textsOf(after)).toEqual(textsOf(before));
     expect(after.some(({ state }) => state)).toBe(false);

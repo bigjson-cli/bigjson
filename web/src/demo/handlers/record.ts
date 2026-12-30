@@ -1,6 +1,6 @@
 import type { Outline, OutlinePart, ValuePath } from '../../protocol/index.ts';
 import * as files from '../../texts/files.ts';
-import type { Container, DemoRecord } from '../containers.ts';
+import { type Container, type DemoRecord, openingOf } from '../containers.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import { LIMITS } from '../limits.ts';
 import { childrenOf, cutToBytes, utf8Length } from '../text.ts';
@@ -92,7 +92,7 @@ function* piecesOf(value: DemoRecord, inside: Container): Generator<Piece, strin
   for (let index = 0; index < inside.count; index++) {
     const child = inside.record(index);
     const blanks = ' '.repeat(Math.max(0, child.at - end - 6));
-    yield { before: index === 0 ? '[\n    ' : `,${blanks}\n    `, child };
+    yield { before: index === 0 ? openingOf(inside) : `,${blanks}\n    `, child };
     end = child.at + child.bytes;
   }
   if (inside.count === 0) return `[${' '.repeat(inside.end - end - 2)}]`; // all items were deleted

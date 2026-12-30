@@ -104,12 +104,8 @@ function tellRefusal(session: Session, error: RequestError, name: string): void 
   else if (error.code !== 'bad_request') session.tell(error.message);
 }
 
-/**
- * Whether the open session cannot be written, so that leaving it loses something. A server from
- * before the code `unsaved` says `busy`, and only its sentence tells.
- */
-const isUnsaved = ({ code, message }: RequestError): boolean =>
-  code === 'unsaved' || (code === 'busy' && message.includes(' cannot be saved: ')); // not a text: a part of the sentence of an older server
+/** Whether the open session cannot be written, so that leaving it loses something. */
+const isUnsaved = ({ code }: RequestError): boolean => code === 'unsaved';
 
 /** Whether the server wants to know that the user has been asked: then `force` says yes. */
 const isQuestion = ({ code }: RequestError): boolean => code === 'busy' || code === 'unsaved';
@@ -130,7 +126,7 @@ async function hasPendingChanges({ client, files, canEdit }: Session): Promise<b
 
 /**
  * The question before something is lost or cut off: the server has said `busy`. It names every
- * reason, one in a line, and the page adds none of its own. Its files only choose the title and
+ * reason in one sentence, and the page adds none of its own. Its files only choose the title and
  * the button when changes are pending.
  */
 async function askBusy(
@@ -150,7 +146,7 @@ async function askBusy(
       : [isUnsaved(error) ? texts.notSavable : pending.switchAnywayTitle, pending.switchAnyway];
   openDialog({
     title,
-    body: h('div.form', {}, ...error.message.split('\n').map((line) => h('p', {}, sentence(line)))),
+    body: h('div.form', {}, h('p', {}, sentence(error.message))),
     actions: [{ label: common.cancel }, { label, primary: true, run: go }],
   });
 }

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// A page on which editing is not offered shows nothing of it. Every message of editing is
+// With `--read-only` the page shows nothing of editing. Every message of editing is
 // marked, the whole page is walked, and the screen is looked at for marks after each step. The
-// same walk with editing on finds them, so it looks where they are.
+// same walk without the option finds them, so it looks where they are.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mountDataView } from '../src/dataview.ts';
 import { DemoServer } from '../src/demo/server.ts';
@@ -75,7 +75,7 @@ function onScreen(): string {
   return said.join('\n');
 }
 
-async function show(editing: boolean) {
+async function show(readOnly: boolean) {
   giveSizes();
   document.body.replaceChildren();
   const backend = new TestBackend(new DemoServer({ samples: [fileOf(TEXTS)], sessions: [] }));
@@ -85,7 +85,7 @@ async function show(editing: boolean) {
     const { onMessage } = transport;
     transport.onMessage = (listener) =>
       onMessage.call(transport, (message) =>
-        listener('limits' in message ? { ...message, editing } : message),
+        listener('limits' in message ? { ...message, readOnly } : message),
       );
     return transport;
   };
@@ -126,8 +126,8 @@ async function show(editing: boolean) {
 
 const items = () => [...document.querySelectorAll<HTMLButtonElement>('.popover button')];
 
-async function walk(editing: boolean) {
-  const page = await show(editing);
+async function walk(readOnly: boolean) {
+  const page = await show(readOnly);
   const { click, key, leave, rows, viewport } = page;
   await page.look();
 
@@ -196,9 +196,9 @@ async function walk(editing: boolean) {
   return { ...page, menu, help, isBulkShown, asked, said: page.seen.join('\n') };
 }
 
-describe('a page without editing', () => {
+describe('with `--read-only`', () => {
   it('shows no word of it, in no menu, dialog, key or list of keys', async () => {
-    const page = await walk(false);
+    const page = await walk(true);
     expect(page.said.match(/⟦[^⟧]*⟧/g)).toBeNull();
     expect(page.said).not.toContain('--read-only');
     expect(page.isBulkShown).toBe(false);
@@ -207,14 +207,14 @@ describe('a page without editing', () => {
   });
 
   it('takes `Ctrl S` from the browser all the same', async () => {
-    const page = await show(false);
+    const page = await show(true);
     const event = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true });
     page.viewport.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
   });
 
   it('has no bar, no dot and no `Restore` for what another tab has changed', async () => {
-    const page = await show(false);
+    const page = await show(true);
     const other = connect(page.backend.server);
     const file = page.session.active?.info.id ?? 0;
     const id = page.session.view.lineAt(page.rows()[0] as Element)?.id ?? '';
@@ -234,8 +234,8 @@ describe('a page without editing', () => {
     other.transport.close();
   });
 
-  it('with editing the same walk finds it', async () => {
-    const page = await walk(true);
+  it('without it the same walk finds them', async () => {
+    const page = await walk(false);
     const found = new Set(page.said.match(/⟦[^⟧]*⟧/g));
     for (const name of [
       'editing.edit',

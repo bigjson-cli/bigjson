@@ -208,7 +208,7 @@ fn highlight(highlight: &cond::Highlight) -> Highlight {
 
 /// The filter of an open view.
 pub(crate) struct Filter {
-    /// These two name its pass, with the `rev`: see [`again`](Self::again).
+    /// These two name its pass, with the `rev`: see [`again_at`](Self::again_at).
     name: String,
     test: Arc<ByCondition>,
     scope: BulkWhere,
@@ -270,7 +270,6 @@ pub(crate) struct Again {
     pub held: Held<Filtered>,
     pub test: Arc<dyn RecordTest>,
     /// What to draw the records with.
-    #[allow(dead_code, reason = "package p exports with it")]
     pub moment: Moment,
 }
 
@@ -379,23 +378,12 @@ impl Filter {
         }
     }
 
-    /// Its pass once more, and the test, for somebody who goes on when the view has
-    /// ended. He needs no count, so the pass tests for him only what he asks for. One
-    /// that has failed begins anew. The caller then starts the index of the container.
+    /// Its pass once more, the test, and the moment that both are about, for somebody who goes
+    /// on when the view has ended. He needs no count, so the pass tests for him only what he
+    /// asks for. One that has failed begins anew. The caller then starts the index of the
+    /// container.
     ///
-    /// # Errors
-    ///
-    /// Those of [`again_at`](Self::again_at).
-    pub(crate) fn again(
-        &self,
-        files: &Files,
-        track: &Arc<Track>,
-    ) -> Result<(Held<Filtered>, Arc<dyn RecordTest>), Failure> {
-        let Again { held, test, .. } = self.again_at(files, track)?;
-        Ok((held, test))
-    }
-
-    /// The same with the moment that it is about: the newest one. No later step reaches it.
+    /// The moment is the newest one. No later step reaches it.
     /// Nothing that is only kept in the view is listed there.
     ///
     /// # Errors
@@ -884,7 +872,12 @@ pub(super) fn bulk_step(
     })
 }
 
-fn action_of(action: &BulkAction) -> Result<Action, Failure> {
+/// The action as the core takes it.
+///
+/// # Errors
+///
+/// `change_refused` for a path that cannot be read; `too_large`.
+pub(super) fn action_of(action: &BulkAction) -> Result<Action, Failure> {
     let path = |text: &str| {
         let bytes = text.len() as u64;
         if bytes > CHANGE_TEXT_MAX_BYTES {

@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bigjson::server::testing::{COLLECT_TIME, Gate, Hooks};
+use bigjson_core::cancel::Cancel;
 use bigjson_core::profile::{Profile, profile};
+use bigjson_core::save::{SaveStep, SaveWatch};
 use serde_json::{Value, json};
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
 use support::tab::{Tab, each};
@@ -452,4 +454,60 @@ fn a_link_that_takes_the_place_of_a_file_is_not_followed() {
         let reload = json!({ "file": file["id"] });
         assert_eq!(tab.refused("file.reload", reload), "outside_root");
     }
+}
+
+/// Holds a save before the step behind the rename.
+struct HeldBehindTheRename(Gate);
+
+impl SaveWatch for HeldBehindTheRename {
+    fn before(&self, step: SaveStep) -> std::io::Result<()> {
+        if step == SaveStep::SyncFolder {
+            self.0.wait(&Cancel::new());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn the_watcher_knows_our_own_save() {
+    let gate = Gate::new();
+    let _open = OpenAtEnd(gate.clone());
+    gate.open();
+    let (server, mut tab, file, _view) = ten_lines(Hooks {
+        save_watch: Some(Arc::new(HeldBehindTheRename(gate.clone()))),
+        ..Hooks::default()
+    });
+    let set = |text: String| {
+        json!({ "file": file["id"], "change": { "kind": "set", "container": [], "id": "0",
+            "path": ["n"], "text": text } })
+    };
+    let of_file = json!({ "file": file["id"] });
+    for n in 0..3 {
+        tab.ask("change.add", set((100 * n).to_string()));
+        tab.ask("save", of_file.clone());
+        tab.view(&file);
+    }
+    // The new file has the name, and nobody here has it yet. Somebody looks all the same: the
+    // system tells of it, and the page has got the focus.
+    tab.ask("change.add", set("7".to_owned()));
+    gate.close();
+    let save = tab.send("save", of_file);
+    wait_until("the rename", || gate.waiting() == 1);
+    let view = tab.view(&file);
+    let hint = json!({ "view": view["id"], "anchor": null, "focus": true });
+    tab.ask("view.hint", hint);
+    tab.listen(QUIET);
+    gate.open();
+    assert_eq!(tab.answer(save).get("ev"), None);
+    tab.listen(QUIET);
+    let is_news = |message: &Value| is(message, "file.changed") || is(message, "save.late");
+    let news: Vec<&Value> = tab.waiting.iter().filter(|one| is_news(one)).collect();
+    assert_eq!(news, [&Value::Null; 0]);
+    // The new file is watched.
+    append(&server.path("a.jsonl"), "11\n");
+    let changed = tab.event("file.changed");
+    assert_eq!(
+        (&changed["what"], &changed["added"]),
+        (&json!("grown"), &json!(1))
+    );
 }

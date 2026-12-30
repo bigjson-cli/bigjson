@@ -286,6 +286,13 @@ pub struct BulkPreviewAnswer {
     pub count: u64,
     /// The count is complete, so the change can be added.
     pub complete: bool,
+    /// How many of them stay as they are because each is above 64 MiB as it looks now. One
+    /// that only the change itself would make so large stays as it is, too, and is not among
+    /// these. Not there while the count is not complete, and for `delete`, which has no such
+    /// limit.
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "tooLarge")]
+    #[ts(optional)]
+    pub too_large: Option<u64>,
     /// The first records that the change would apply to.
     pub samples: Vec<BulkSample>,
 }

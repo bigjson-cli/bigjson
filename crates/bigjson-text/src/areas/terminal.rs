@@ -11,8 +11,8 @@ use crate::{Text, format};
 /// part: a link
 pub static A_LINK: Text = Text::fixed("a link");
 
-/// help: View, filter and export very large JSON and JSONL files in the browser
-pub static ABOUT: Text = Text::fixed("View, filter and export very large JSON and JSONL files in the browser");
+/// help: View, filter, edit and export very large JSON and JSONL files in the browser
+pub static ABOUT: Text = Text::fixed("View, filter, edit and export very large JSON and JSONL files in the browser");
 
 /// error: The address cannot be used: {error:system}. Choose another with --host or --port.
 pub fn address_unusable(error: impl Display) -> Text { Text::made(format!("The address cannot be used: {error}. Choose another with --host or --port.")) }

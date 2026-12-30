@@ -5,8 +5,6 @@
 //! with what the tabs are told. The order of the locks: `steps`, then the hub, then `now`.
 //! A reader takes only `now`, so no step holds it up, however long it takes.
 
-#![allow(dead_code, reason = "package g fills it in")]
-
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
@@ -67,6 +65,9 @@ pub(crate) struct PendingNow {
     pub count: u64,
     pub is_undoable: bool,
     pub is_redoable: bool,
+    /// The `rev` of the last step with which a bulk change came or went. A profile of an older
+    /// state is out of date: see [`Files::profile_again`].
+    pub bulk_rev: u64,
     /// A save runs. This stops it.
     pub saving: Option<Cancel>,
 }
@@ -89,6 +90,7 @@ impl FilePending {
                 count: 0,
                 is_undoable: false,
                 is_redoable: false,
+                bulk_rev: 0,
                 saving: None,
             }),
         }
@@ -117,7 +119,6 @@ impl Drop for Preparing<'_> {
 }
 
 /// A save runs until this is dropped, in whatever way it ends.
-#[allow(dead_code, reason = "package g1 holds it")]
 pub(super) struct Saving<'a>(&'a File);
 
 impl Drop for Saving<'_> {
@@ -192,7 +193,6 @@ impl File {
     /// # Errors
     ///
     /// `saving`: another one runs.
-    #[allow(dead_code, reason = "package g1 calls it")]
     pub(super) fn begin_save(&self, stop: &Cancel) -> Result<(PendingNow, Saving<'_>), Failure> {
         let _steps = lock(&self.pending.steps);
         let mut now = lock(&self.pending.now);
@@ -205,7 +205,6 @@ impl File {
     }
 
     /// For the last moment of a save, which refuses all steps itself.
-    #[allow(dead_code, reason = "package g1 calls it")]
     pub(super) fn steps_of_save(&self) -> NoStep<'_> {
         NoStep(lock(&self.pending.steps))
     }
@@ -220,6 +219,7 @@ impl File {
     }
 
     /// The changes over a container of this file, and the `rev` that they belong to.
+    #[allow(dead_code, reason = "a seam: package p can call it")]
     pub(crate) fn laid(&self, track: &Arc<Track>) -> (Arc<dyn Laid>, u64) {
         let PendingNow { overlay, rev, .. } = self.pending_now();
         (overlay.over(&Self::place(track)), rev)
@@ -417,13 +417,15 @@ impl Files {
         });
         let (before, now) = {
             let mut now = lock(&file.pending.now);
+            let rev = now.rev + 1;
             let next = PendingNow {
                 overlay: steps.overlay(),
-                rev: now.rev + 1,
+                rev,
                 first_rev: now.first_rev,
                 count: steps.count() as u64,
                 is_undoable: steps.can_undo(),
                 is_redoable: steps.can_redo(),
+                bulk_rev: if applied.is_bulk { rev } else { now.bulk_rev },
                 saving: None,
             };
             (std::mem::replace(&mut *now, next.clone()), next)
@@ -463,11 +465,6 @@ impl Files {
                 return Ok(read(&steps, &file.pending_now()));
             }
         }
-    }
-
-    /// The files that have pending changes, by name, for a question to the user.
-    pub(crate) fn unsaved_names(&self) -> Vec<String> {
-        unsaved_in(&self.hub())
     }
 }
 
@@ -533,6 +530,12 @@ pub(crate) fn refused(refused: Refused) -> Failure {
 pub(crate) fn pretend(file: &File, count: u64, rev: u64) {
     let mut now = lock(&file.pending.now);
     (now.count, now.rev) = (count, rev);
+}
+
+/// Stands in for a bulk change, with this `rev`.
+#[cfg(test)]
+pub(super) fn pretend_bulk(file: &File, rev: u64) {
+    lock(&file.pending.now).bulk_rev = rev;
 }
 
 /// As a save that runs until the result is dropped.
@@ -725,7 +728,6 @@ mod tests {
         let (laid, rev) = file.laid(&file.root);
         assert!(laid.is_empty());
         assert_eq!(rev, 0);
-        assert!(place.files.unsaved_names().is_empty());
     }
 
     /// The old state goes on while the file is read again.
@@ -784,8 +786,6 @@ mod tests {
             let asked = question_for(&place.files.hub());
             assert_eq!(asked.as_ref().map(Text::as_str), Some(question));
         }
-        let names = place.files.unsaved_names();
-        assert_eq!(names, ["b.jsonl", "c.jsonl", "d.jsonl"]);
     }
 
     #[test]
@@ -969,12 +969,12 @@ mod tests {
             assert_eq!(code(&ended), refused, "{end:?}");
         }
         drop(file.steps_of_save());
-        assert_eq!(place.files.saving_names(), ["a.jsonl"]);
+        assert!(file.is_saving());
         assert!(!stop.is_cancelled());
         place.files.stop_saves();
         assert!(stop.is_cancelled());
         drop(saving);
-        assert!(place.files.saving_names().is_empty());
+        assert!(!file.is_saving());
         drop(file.begin_save(&Cancel::new()).expect("none runs"));
         let ended = soon(&place.end(&file, End::Close, Some(3)), "the end");
         assert_eq!(code(&ended), None);

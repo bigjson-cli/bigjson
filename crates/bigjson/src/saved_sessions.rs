@@ -865,6 +865,15 @@ fn is_session(folder: &Path) -> bool {
     is_real_folder(folder) && is_file(&folder.join(STATE_FILE))
 }
 
+/// Whether a canonical path lies in the folder of a session, wherever that is: it can also be
+/// in a project, or of a session that is not open.
+pub(crate) fn is_in_session_folder(path: &Path) -> bool {
+    path.ancestors().skip(1).any(|folder| {
+        let name = folder.file_name().and_then(|name| name.to_str());
+        name.is_some_and(is_folder_name) && is_session(folder)
+    })
+}
+
 /// Whether there is a file at the path itself, and not a link to one.
 fn is_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|facts| facts.is_file())

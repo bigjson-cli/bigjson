@@ -12,6 +12,7 @@ import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filters from '../src/texts/filters.ts';
+import * as pending from '../src/texts/pending.ts';
 import { failure, until } from './backend.ts';
 import { putOnStage } from './chains.ts';
 import { connect, settle } from './connect.ts';
@@ -136,6 +137,7 @@ it('the menu', async () => {
     bulkEdit.deleteMatches,
     bulkEdit.exportMatches,
   ]);
+  expect(document.querySelector('.popover')?.getAttribute('aria-label')).toBe(bulkEdit.bulkEdit);
   expect(filtered.items()[3]?.classList.contains('bad')).toBe(true);
   expect(filtered.menu().getAttribute('aria-expanded')).toBe('true');
   press('Escape');
@@ -639,6 +641,53 @@ it('records that stay as they are', async () => {
   }
 });
 
+it('records that are too large stay as they are', async () => {
+  const of = await page();
+  const answer = (tooLarge?: number) => {
+    of.backend.reply = ({ op }) =>
+      op === 'bulk.preview'
+        ? { count: 12, complete: true, samples: [], ...(tooLarge !== undefined && { tooLarge }) }
+        : undefined;
+  };
+  answer(2);
+  await of.open(bulkEdit.removeField);
+  of.type('path', 'n');
+  await ready(of);
+  expect(of.one('.large-stay').textContent).toBe('2 records above 64 MiB stay as they are');
+  answer(1);
+  of.type('path', 'user');
+  await until(() => of.one('.large-stay').textContent === '1 record above 64 MiB stays as it is', 'the line');
+  of.count({ matched: 12, cancelled: true });
+  expect(of.one('.large-stay').hidden).toBe(true);
+  of.count({ matched: 12, done: true });
+  expect(of.one('.large-stay').hidden).toBe(false);
+  answer();
+  of.type('path', 'tags');
+  await until(() => of.one<HTMLElement>('.large-stay').hidden === true, 'no line');
+});
+
+it('what a reader says of each dialog', async () => {
+  const of = await page();
+  const said = () =>
+    (of.dialog().getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent);
+  const where = `${exportTexts.whereFilter}n >= 0`;
+  for (const [kind, sentences] of [
+    ['set', [where]],
+    ['remove', [where]],
+    ['rename', [where]],
+    ['delete', [where, '12 records affected']],
+  ] as const) {
+    await of.open(TITLES[kind]);
+    expect([kind, said().filter((text) => text !== '')]).toEqual([kind, sentences]);
+    // A name that a record has already goes away with a rename, and with nothing else.
+    const sentence = 'Where a record has both fields, the one that had the new name before is removed';
+    expect(of.dialog().textContent?.includes(sentence)).toBe(kind === 'rename');
+    button(common.cancel, of.dialog()).click();
+  }
+});
+
 it('one broken record stays as it is', async () => {
   const of = await page({ isCounting: true });
   await of.open(bulkEdit.setField);
@@ -651,15 +700,17 @@ it('one broken record stays as it is', async () => {
 it('the where line', async () => {
   const long = `n >= 0 or user.plan == "${'x'.repeat(300)}\u202e"`;
   const of = await page({ filter: long });
+  // Each dialog names the sentences that describe it.
+  const htmlOf = (line: Element) => line.outerHTML.replace(/ id="[^"]*"/, '');
   const lineOfExport = async () => {
     $('bulk-edit').click();
-    const lines = [...of.dialog().querySelectorAll('.where-line')].map((line) => line.outerHTML);
+    const lines = [...of.dialog().querySelectorAll('.where-line')].map(htmlOf);
     button('Cancel', of.dialog()).click();
     return lines;
   };
   const lineOfBulk = async () => {
     await of.open(bulkEdit.deleteMatches);
-    const lines = [...of.dialog().querySelectorAll('.where-line')].map((line) => line.outerHTML);
+    const lines = [...of.dialog().querySelectorAll('.where-line')].map(htmlOf);
     button('Cancel', of.dialog()).click();
     return lines;
   };
@@ -778,6 +829,7 @@ it('a view that is gone closes the dialog', async () => {
   void of.session.reload(place?.file as never);
   await pass(1_000);
   expect(of.dialog()).toBeNull();
+  expect(of.toast()).toBe(pending.dialogClosed);
   of.backend.sent.length = 0;
   await pass(10_000);
   expect(of.previews()).toEqual([]);
@@ -788,6 +840,7 @@ it('a change of the filter closes the dialog', async () => {
   await of.open(bulkEdit.deleteMatches);
   await of.session.setFilter('n > 3');
   await until(() => of.dialog() === null, 'the dialog has closed');
+  expect(of.session.notice).toBe(pending.dialogOutdated);
 });
 
 it('a count that moves asks for the preview again, not too often', async () => {
@@ -939,6 +992,7 @@ it('another file closes the dialog', async () => {
   await of.open(bulkEdit.deleteMatches);
   await of.session.openFiles(['/data/logs/other.jsonl']);
   await until(() => of.dialog() === null, 'the dialog has closed');
+  expect(of.session.notice).toBeNull();
 });
 
 it('a quoted name with a dot or brackets is one name', async () => {

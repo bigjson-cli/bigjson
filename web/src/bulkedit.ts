@@ -1,5 +1,5 @@
 // The menu `Bulk edit` and its four dialogs. The export dialog is in `bulk.ts`.
-import { PREVIEW_AGAIN, PREVIEW_PAUSE, viewLines } from './bulk.ts';
+import { PREVIEW_AGAIN, PREVIEW_PAUSE, viewLines, whyClosed } from './bulk.ts';
 import { RequestError } from './client.ts';
 import { $ } from './dom.ts';
 import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
@@ -118,6 +118,7 @@ function sampleOf(kind: Kind, action: BulkAction, sample: BulkSample): HTMLEleme
 
 function openBulk(session: Session, place: Place, kind: Kind): void {
   const { windows } = place;
+  const why = whyClosed(session, place);
   let isClosed = false;
   let isAdding = false;
   /** The server has refused the change itself. */
@@ -139,6 +140,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   const problem = h('p.dialog-error', { id: 'bulk-problem', role: 'alert', hidden: true });
   const amount = h('p.affected.count-line');
   const broken = h('p.form-note.broken-stay', { hidden: true });
+  const large = h('p.form-note.large-stay', { hidden: true });
+  const replaced = kind === 'rename' ? h('p.form-note', {}, texts.sameNameGoes) : null;
   const heading = h('h3', { hidden: true });
   const samples = h('div.bulk-samples');
   const preview = h('div.bulk-preview', {}, heading, samples);
@@ -177,6 +180,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   let answered = '';
   /** The state of the file for which what is shown was asked. */
   let shownRev = -1;
+  /** So many are too large to be changed. Known once the count is complete. */
+  let tooLarge = 0;
   let failure: { key: string; message: Text; isOfPath: boolean } | null = null;
 
   const state = () => ({
@@ -215,6 +220,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     failure = null;
     answered = key;
     shownRev = rev;
+    tooLarge = answer.tooLarge ?? 0;
     const { length } = answer.samples;
     heading.hidden = length === 0;
     say(heading, length === 1 ? texts.oneSample : texts.firstSamples(length));
@@ -262,6 +268,9 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     const stays = kind !== 'delete' && !stopped ? (count?.broken ?? 0) : 0;
     broken.hidden = stays === 0;
     if (stays > 0) say(broken, texts.brokenStay(stays));
+    // The preview of a delete, which is shown until the fields are filled, does not tell them.
+    large.hidden = stopped || tooLarge === 0;
+    if (tooLarge > 0) say(large, texts.tooLargeStay(tooLarge));
     const refusal = action && failure?.key === keyOf(action) ? failure : null;
     const refused = refusal?.message ?? null;
     const wrong = at ?? (refusal?.isOfPath ? path : null);
@@ -335,7 +344,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     label(texts.field, path),
     label(texts.valueAsJson, value),
     label(texts.newName, to),
-    ...[names, problem, amount, broken, preview],
+    // The list of names last: nobody sees it, and the sentences describe the dialog of a delete.
+    ...[replaced, problem, amount, broken, large, preview, names],
   );
   const dialog = openDialog({
     title: TITLES[kind],
@@ -375,8 +385,13 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     session.on('profile', fieldNames),
     // What the dialog speaks of is not on screen any more.
     session.on('filter place files', () => {
-      if (session.place !== place || place.windows !== windows) dialog.close();
-      else render(); // a count that fails tells only this
+      if (session.place === place && place.windows === windows) {
+        render(); // a count that fails tells only this
+        return;
+      }
+      dialog.close();
+      const reason = why();
+      if (reason) session.tell(reason);
     }),
   ];
   fieldNames();

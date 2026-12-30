@@ -485,7 +485,7 @@ it('an export tells what it wrote', async () => {
   const go = setInterval(() => step.next());
   try {
     const { id } = view;
-    const path = '/tmp/matches.jsonl';
+    const path = '/matches.jsonl';
     expect(await tab.ask('export', { view: id, format: 'jsonl' })).toMatchObject({
       ...{ records: 20, skipped: 0, failed: 0, download: 'demo' },
     });
@@ -518,12 +518,13 @@ const LONGEST = CONDITION_PATTERN_MAX_BYTES;
 /** PLAIN_PATTERN_MAX_BYTES. */
 const LONGEST_PLAIN = 256 * 1024;
 
-/** Which of these expressions are given to the browser from here on. */
+/** Which of these expressions are given to the browser from here on, or without any, how often it is. */
 function watched(...sources: string[]): string[] {
   const seen: string[] = [];
   const counting = new Proxy(RegExp, {
     construct(target, args) {
-      if (sources.includes(args[0])) seen.push(args[0]);
+      // All that a user writes is read with the flag `v`.
+      if (sources.length === 0 ? args[1]?.includes('v') : sources.includes(args[0])) seen.push(args[0]);
       return Reflect.construct(target, args);
     },
   });
@@ -533,7 +534,7 @@ function watched(...sources: string[]): string[] {
 
 /** The message, and whether the expression was read. */
 function read(source: string, flags = ''): [string | null, boolean] {
-  const seen = watched(source);
+  const seen = watched();
   const token = tokenize(`/${source}/${flags}`)[0];
   vi.unstubAllGlobals();
   return [token?.problem ?? null, seen.length > 0];
@@ -557,13 +558,9 @@ function words(count: number): string[] {
 it('a long pattern is refused before it is read', () => {
   const short = String.raw`\W1`.repeat(Math.floor(LONGEST / 3));
   expect(short).toHaveLength(8_190);
-  // The crate refuses this one itself, for the size of what it compiles. The browser has no
-  // such limit, and takes it.
-  expect(read(short)).toEqual(taken);
-  expect(read(`${short}11`)).toEqual(taken);
-  expect(read(`${short}111`)).toEqual(refusedUnread);
+  // For the size of what it becomes, as the crate does it.
+  expect(read(short)).toEqual(refusedUnread);
   // Bytes count, not characters.
-  expect(read(`${short}é`)).toEqual(taken);
   const across = `${short}1é`;
   expect([utf8Length(across), [...across].length]).toEqual([8_193, 8_192]);
   expect(read(across)).toEqual(refusedUnread);
@@ -572,11 +569,10 @@ it('a long pattern is refused before it is read', () => {
   expect(read(across, 'ii')).toEqual(refusedUnread);
   expect(read(across, 'q')).toEqual(refusedUnread);
   // One that compiles, at the same border.
-  expect(read('.'.repeat(LONGEST))).toEqual(taken);
-  expect(read('.'.repeat(LONGEST + 1))).toEqual(refusedUnread);
-  // A short one is not refused for its length. The program names the flag "g"; the demo
-  // takes it, as before.
-  expect(read(short, 'g')).toEqual(taken);
+  expect(read('b?'.repeat(LONGEST / 2))).toEqual(taken);
+  expect(read(`${'b?'.repeat(LONGEST / 2)}b`)).toEqual(refusedUnread);
+  // A short one is not refused for its length.
+  expect(read(short, 'g')).toEqual([filters.flagNotSupported('g'), false]);
 });
 
 it('a long list of words is taken', () => {
@@ -617,9 +613,7 @@ it('what is plain', () => {
   // with `x`, too.
   const long = (piece: string) => piece.repeat(Math.floor(LONGEST / piece.length) + 1);
   expect(read(long(String.raw`\.b|`))).toEqual(taken);
-  // The browser has no flag `x`, so the demo refuses it as not valid, after the length.
-  const [problem, isRead] = read(long('a |b'), 'x');
-  expect([problem === TOO_LARGE, isRead]).toEqual([false, true]);
+  expect(read(long('a |b'), 'x')).toEqual(taken);
   expect(read(long(String.raw`\<b|`))).toEqual(refusedUnread);
 });
 
@@ -708,7 +702,7 @@ it('a kept filter with a long pattern is refused and says why', async () => {
   }
 });
 
-it('a flag that neither server knows is named', () => {
+it('a flag that is not known is named', () => {
   const start = 'n matches '.length;
   const wrong = (pattern: string) => {
     const error = thrown(() => compile(`n matches ${pattern}`)) as QueryError;
@@ -716,9 +710,9 @@ it('a flag that neither server knows is named', () => {
     return error.message;
   };
   // Before the browser reads the pattern, which is none here.
-  expect(['/a/q', '/a/iG', '/(/q'].map(wrong)).toEqual(
-    ['q', 'G', 'q'].map((flag) => filters.flagNotSupported(flag)),
+  expect(['/a/q', '/a/iG', '/(/q', '/a/g'].map(wrong)).toEqual(
+    ['q', 'G', 'q', 'g'].map((flag) => filters.flagNotSupported(flag)),
   );
-  // The program knows `x`, so its sentence would be wrong here.
-  expect(['/a/x', '/a/ii', '/(/i'].map(wrong)).toEqual(Array(3).fill(filters.patternNotValid));
+  expect(['/a/ii', '/(/i'].map(wrong)).toEqual(Array(2).fill(filters.patternNotValid));
+  expect(['/a(?=b)/', '/(a)\\1/'].map(wrong)).toEqual([filters.lookAround, filters.backReferences]);
 });

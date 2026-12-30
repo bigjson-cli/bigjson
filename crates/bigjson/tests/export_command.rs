@@ -18,7 +18,7 @@ use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
 use bigjson_text::copies;
 #[cfg(target_os = "linux")]
 use bigjson_text::terminal;
-use bigjson_text::{export_dialog, exporting, files, filters, json, paths};
+use bigjson_text::{export_dialog, exporting, files, filters, json, paths, saving};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
@@ -613,6 +613,21 @@ fn an_existing_file_is_kept() {
     let message = exporting::out_is_input("a.jsonl");
     assert_eq!(ended.refused(), (Some(1), message.as_str()));
     assert_eq!(read(&place, "in/a.jsonl"), content);
+}
+
+/// Without its secret no session of bigjson opens any more.
+#[test]
+fn a_file_of_bigjson_is_never_the_target() {
+    let place = Place::new();
+    place.write("a.jsonl", "1\n");
+    fs::create_dir_all(place.data()).expect("a folder");
+    let key = place.data().join("key");
+    fs::write(&key, "a secret").expect("it is written");
+    let out = key.to_str().expect("a path");
+    let ended = export(&place, &["a.jsonl", "--overwrite", "-o", out]);
+    let text = saving::TARGET_IN_OWN_FOLDER.as_str();
+    assert_eq!(ended.refused(), (Some(1), text));
+    assert_eq!(fs::read(&key).expect("a secret"), b"a secret");
 }
 
 #[test]
@@ -1575,4 +1590,31 @@ fn progress_on_a_terminal() {
         ended.out(),
         "{\"n\":1}\r\n{\"n\":2}\r\nWrote 2 records.\r\n"
     );
+}
+
+/// A running bigjson has changes of the file. They are pending there, and the command reads the
+/// file.
+#[test]
+fn the_command_knows_no_changes() {
+    let content = numbered_lines(3);
+    let server = Place::new().start(&[]);
+    let path = server.write("a.jsonl", &content);
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    tab.view(&file);
+    for change in [
+        json!({ "kind": "set", "container": [], "id": "0", "path": ["n"], "text": "70" }),
+        json!({ "kind": "delete", "container": [], "id": "8" }),
+        json!({ "kind": "insert", "container": [], "after": null, "text": "0" }),
+    ] {
+        tab.ask(
+            "change.add",
+            json!({ "file": file["id"], "change": change }),
+        );
+    }
+    let wrote = |count: u64| exporting::wrote(count).as_str().to_owned();
+    let all = export(&server.place, &["a.jsonl"]);
+    assert_eq!(all.done(&wrote(3)), content);
+    let some = export(&server.place, &["--filter", "n < 3", "a.jsonl"]);
+    assert_eq!(some.done(&wrote(2)), numbered_lines(2));
 }

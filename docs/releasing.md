@@ -1,6 +1,6 @@
 # How bigjson is released
 
-The first release is `0.2.0`: the viewer, the filter, sessions, field indexes, stages, and exports with queries. It offers no editing.
+The first release is `0.2.0`: the viewer, the filter, editing and saving, sessions, field indexes, stages, and exports with queries. The schema check comes later. On Windows, Save is off: nobody has run its tests there yet.
 
 A version consists of six npm packages: `@bigjson/cli`, which holds a small launcher and gives the command `bigjson`, and one with the program for each platform, `@bigjson/darwin-arm64`, `@bigjson/darwin-x64`, `@bigjson/linux-x64`, `@bigjson/linux-arm64` and `@bigjson/win32-x64`.
 
@@ -59,7 +59,7 @@ On GitHub, in the repository:
 The coordinator first does [its part](#for-the-coordinator) and gives you the full hash of the commit. Then:
 
 1. If the repository is private: your picture → **Settings → Billing and licensing**: a budget for Actions of at least $20, or the run may stop in the middle.
-2. **Actions → Release → Run workflow** → branch `main` → **Run workflow**. It publishes nothing.
+2. **Actions → Release → Run workflow** → the branch `claude/release-0.2.0` → **Run workflow**. It publishes nothing. That branch stays on the commit of the release, so that work on `main` can go on.
 3. It is good when every box but `publish` is green. `publish` is grey: skipped.
 4. If a box is red, stop here and give the coordinator the address of the run. bigjson has never run on Windows, and its Rust tests never on macOS, so the first run may well find something. Nothing is lost but the price.
 
@@ -149,7 +149,6 @@ From then on a version is: the coordinator raises it, you push the tag, GitHub b
 
 | What | Who | Where the proof is |
 |---|---|---|
-| The page offers no editing | the package that hides it | its pull request |
 | All checks of the rules for sessions pass on the commit | a session on Linux | its report |
 | No fault is open that the release must not have | coordinator | `docs/HANDOFF.md`, "Held faults" |
 | The tests pass on macOS and Windows | GitHub | step 6 |

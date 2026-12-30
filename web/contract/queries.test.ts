@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type Exported, generate, runExport } from '../e2e/program.ts';
 import type { SampleFile } from '../src/demo/data.ts';
@@ -307,7 +307,8 @@ describe('four that must agree', () => {
         const answers = [];
         for (const text of ['', filters[name]]) {
           const view = text ? await tab.filtered(file, container, text) : await tab.view(file, container);
-          const path = join(folder, 'numbers');
+          // In the folder in which each server was started.
+          const path = 'numbers';
           for (const format of ['json', ...(isTable ? ['csv' as const] : [])] as const) {
             const settings = { view: view.id, path, overwrite: true, format, query };
             const { records, skipped, failed } = await tab.ask('export', settings);
@@ -740,16 +741,17 @@ describe('the editor and the preview', () => {
         const answer = await same(async (tab) => {
           const file = await tab.open('orders');
           const view = filter ? await tab.filtered(file, [], filter) : await tab.view(file, []);
-          const path = join(folder, 'top');
+          const path = 'top';
           const asked = { view: view.id, ...one };
           const preview = await tab.ask('export.preview', asked);
           const exported = await tab.ask('export', { ...asked, path, overwrite: true });
-          return { filter, one, preview: { ...preview, re: 0 }, exported: { ...exported, re: 0 } };
+          const at = 'path' in exported && basename(exported.path);
+          return { filter, one, preview: { ...preview, re: 0 }, exported: { ...exported, re: 0, path: at } };
         });
         told.push(answer.exported);
       }
     }
-    expect(told).toContainEqual({ re: 0, records: 10, skipped: 0, failed: 0, path: join(folder, 'top') });
+    expect(told).toContainEqual({ re: 0, records: 10, skipped: 0, failed: 0, path: 'top' });
     for (const text of ['', '$.map(r => r.', '$.map(r => r["', '$.map(r => ', '$.filter(source == ']) {
       const { labels } = await same(async (tab) => {
         const file = await tab.open('orders');
@@ -797,7 +799,7 @@ describe('the editor and the preview', () => {
             for (const format of ['jsonl', 'json'] as const) {
               const asked = { view: view.id, format, ...(query && { query }) };
               const preview = await tab.ask('export.preview', asked);
-              const written = { ...asked, path: join(folder, 'out'), overwrite: true };
+              const written = { ...asked, path: 'out', overwrite: true };
               const { records, skipped, failed, firstFailed } = await tab.ask('export', written);
               told.push({ preview: { ...preview, re: 0 }, records, skipped, failed, firstFailed });
             }

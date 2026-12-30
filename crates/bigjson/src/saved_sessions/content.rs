@@ -25,6 +25,7 @@ use super::{
 };
 use crate::browse::shown_path;
 use crate::failure::Failure;
+use crate::prefs::check_query_length;
 use crate::protocol::{
     ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionPlace, SessionStage,
     SessionView, StageId,
@@ -752,10 +753,12 @@ fn view_of(
         let file: FileName = place.need("file")?;
         let container = place.need("container")?;
         let name = place_name(&file);
+        // No export takes one that is too long, and a page would send it back for ever.
+        let query: Option<String> = place.take("query")?;
         places.push(SessionPlace {
             file: context.file_of(file)?,
             filter: place.take("filter")?,
-            query: place.take("query")?,
+            query: query.filter(|query| check_query_length(query).is_ok()),
             anchor: place.take("anchor")?,
             fraction: place.need("fraction")?,
             stages: place.take("stages")?.unwrap_or_default(),

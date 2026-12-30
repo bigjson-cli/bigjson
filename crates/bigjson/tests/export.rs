@@ -23,7 +23,7 @@ use support::server::{
     LINES_PER_CHUNK, OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, is_empty,
     numbered_lines, wait_until,
 };
-use support::tab::{Tab, with_filter};
+use support::tab::{Tab, window, with_filter};
 
 /// Found by [`FILTER`]: the broken lines and one in ten of the others.
 const FILTER: &str = "n % 10 == 0 or not $valid";
@@ -250,6 +250,36 @@ fn an_open_file_is_never_the_target() {
     let now = fs::read_to_string(server.path("in/a.jsonl"));
     assert_eq!(now.expect("the file"), content);
     assert_eq!(names(&server.path("in")), ["a.jsonl"]);
+}
+
+/// Whatever the user says to replacing: without the secret no session opens any more.
+#[test]
+fn a_file_of_bigjson_is_never_the_target() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
+    let view = tab.filter(&file, "n > 5");
+    let folders = server.place.folders();
+    for folder in [&folders.data, &folders.copies, &folders.config] {
+        fs::create_dir_all(folder).expect("a folder");
+    }
+    let key = folders.data.join("key");
+    fs::write(&key, "a secret").expect("it is written");
+    let mut targets = vec![
+        key.clone(),
+        folders.copies.join("b.jsonl"),
+        folders.config.join("prefs.json"),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&key, server.path("link")).expect("a link");
+        targets.push(server.path("link"));
+    }
+    for target in targets {
+        let fields = over(&view, "jsonl", target.to_str().expect("a path"));
+        let (code, message) = failure(&mut tab, fields);
+        assert_eq!(code, "write_failed", "{target:?}");
+        assert_eq!(message, saving::TARGET_IN_OWN_FOLDER.as_str(), "{target:?}");
+    }
+    assert_eq!(fs::read(&key).expect("a secret"), b"a secret");
 }
 
 /// No byte would come out of the pipe, and the link would be gone: `/dev/stdout` is one.
@@ -1616,4 +1646,365 @@ fn a_member_that_cannot_be_tested_has_failed() {
     let answer = tab.ask("export", with(over(&view, "jsonl", "out/a"), "$"));
     assert_eq!(numbers(&answer), [&json!(2), &json!(0), &json!(1)]);
     assert_eq!(answer["firstFailed"], 3);
+}
+
+// --------------------------------------------------------- with pending changes
+
+fn add(tab: &mut Tab, file: &Value, change: Value) -> Value {
+    tab.ask(
+        "change.add",
+        json!({ "file": file["id"], "change": change }),
+    )
+}
+
+fn step(tab: &mut Tab, file: &Value, op: &str) {
+    tab.ask(op, json!({ "file": file["id"] }));
+}
+
+fn set(id: &str, path: Value, text: &str) -> Value {
+    json!({ "kind": "set", "container": [], "id": id, "path": path, "text": text })
+}
+
+fn delete(id: &str) -> Value {
+    json!({ "kind": "delete", "container": [], "id": id })
+}
+
+fn insert(after: Option<&str>, text: &str) -> Value {
+    json!({ "kind": "insert", "container": [], "after": after, "text": text })
+}
+
+fn bulk(view: &Value, action: Value) -> Value {
+    json!({ "kind": "bulk", "view": view["id"], "action": action })
+}
+
+/// The records of a view that count, with their numbers, as the screen shows them.
+fn shown(tab: &mut Tab, view: &Value) -> Vec<(Value, Value)> {
+    let mut fields = window(view, json!({ "fraction": 0 }), 1, 200);
+    fields["whole"] = true.into();
+    let id = tab.send("view.window", fields);
+    let (rows, _) = tab.whole_window(id);
+    rows.iter()
+        .filter(|row| row["state"] != "deleted" && row["kept"] != true)
+        .map(|row| {
+            let text = row["text"].as_str().expect("a text");
+            let value = serde_json::from_str(text).expect("valid JSON");
+            (value, row["number"].clone())
+        })
+        .collect()
+}
+
+/// The filter finds a record by its new value, so the new value is written.
+#[test]
+fn a_filter_and_the_text_are_of_one_state() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(3), hooks());
+    let view = tab.filter(&file, "n >= 3");
+    tab.counted(&view);
+    // The second line starts at 8.
+    add(&mut tab, &file, set("8", json!(["n"]), "50"));
+    add(&mut tab, &file, set("16", json!(["n"]), "0"));
+    for (query, expected) in [("$", "{\"n\":50}\n"), ("$.map(r => r.n)", "50\n")] {
+        let fields = json!({ "format": "jsonl", "query": query });
+        let (answer, text) = downloaded(&server, &mut tab, &view, fields);
+        assert_eq!((&*text, &answer["records"]), (expected, &json!(1)));
+    }
+}
+
+/// Each step brings records into the filter or takes some out of it. An export right behind the
+/// step has the records that the view shows, with the texts that it shows.
+#[test]
+fn an_export_chooses_and_writes_what_the_view_shows() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
+    let (view, low) = (tab.filter(&file, "n > 5"), tab.filter(&file, "n in [2, 3]"));
+    tab.counted(&view);
+    tab.counted(&low);
+    let high = tab.filter(&file, "n in [6, 7]");
+    tab.counted(&high);
+    // Each line has 8 bytes.
+    let set_all =
+        |view: &Value, n: &str| bulk(view, json!({ "op": "set", "path": "n", "text": n }));
+    for (change, expected) in [
+        (set("0", json!(["n"]), "60"), &[60, 6, 7, 8, 9][..]),
+        (set_all(&low, "20"), &[60, 20, 20, 6, 7, 8, 9]),
+        (set_all(&high, "0"), &[60, 20, 20, 8, 9]),
+        (insert(Some("24"), "{\"n\":44}"), &[60, 20, 20, 44, 8, 9]),
+        (insert(None, "{\"n\":4}"), &[60, 20, 20, 44, 8, 9]),
+        (delete("56"), &[60, 20, 20, 44, 9]),
+    ] {
+        add(&mut tab, &file, change.clone());
+        let written: String = expected
+            .iter()
+            .map(|n| format!("{{\"n\":{n}}}\n"))
+            .collect();
+        for (query, text) in [("$", written.clone()), ("$.map(r => ({n: r.n}))", written)] {
+            let fields = json!({ "format": "jsonl", "query": query });
+            let (answer, found) = downloaded(&server, &mut tab, &view, fields);
+            assert_eq!(found, text, "{change}, {query}");
+            assert_eq!(answer["records"], expected.len());
+        }
+        let rows = shown(&mut tab, &view);
+        let numbers: Vec<Value> = rows.iter().map(|(value, _)| value["n"].clone()).collect();
+        assert_eq!(json!(numbers), json!(expected), "{change}");
+        // The next bulk change needs a count.
+        for one in [&low, &high] {
+            tab.count_that(one, "the count of now", |count| count["done"] == true);
+        }
+    }
+}
+
+/// Every kind of change, in all formats, with and without a filter and a query, to a path and
+/// as a download.
+#[test]
+fn an_export_has_the_changes() {
+    let content: String = (1..=9)
+        .map(|n| format!("{{\"n\":{n},\"s\":\"x\"}}\n"))
+        .collect();
+    let (server, mut tab, file) = opened("a.jsonl", content, hooks());
+    let (all, some) = (tab.view(&file), tab.filter(&file, "n > 3"));
+    tab.counted(&some);
+    // Each line has 16 bytes.
+    let id = |line: u32| (16 * (line - 1)).to_string();
+    let changes = [
+        set(&id(1), json!(["n"]), "70"),
+        json!({ "kind": "rename", "container": [], "id": id(2), "path": ["s"], "to": "t" }),
+        json!({ "kind": "replace", "container": [], "id": id(3), "text": "{\"n\": 30}" }),
+        insert(None, "{\"n\":0}"),
+        insert(Some(&id(5)), "{\"n\":55}"),
+        json!({ "kind": "duplicate", "container": [], "id": id(6) }),
+        delete(&id(7)),
+        // It stays in the list of the view, and does not match.
+        set(&id(8), json!(["n"]), "1"),
+    ];
+    for change in changes {
+        add(&mut tab, &file, change);
+    }
+    tab.count_that(&some, "the count of now", |count| {
+        count["done"] == true && count["matched"] == 8
+    });
+    add(
+        &mut tab,
+        &file,
+        bulk(&some, json!({ "op": "set", "path": "b", "text": "[1]" })),
+    );
+    for view in [&all, &some] {
+        let rows = shown(&mut tab, view);
+        assert_eq!(rows.len(), if *view == all { 11 } else { 8 });
+        let values: Vec<&Value> = rows.iter().map(|(value, _)| value).collect();
+        let lines: String = values.iter().map(|value| format!("{value}\n")).collect();
+        let made = "$.map(r => ({l: $line, n: r.n, t: r.t, b: r.b}))";
+        let cell = |value: &Value| match value {
+            Value::Null => String::new(),
+            other => other.to_string(),
+        };
+        let table = |between: &str, end: &str| -> String {
+            let head = ["l", "n", "t", "b"].join(between) + end;
+            let rows = rows.iter().map(|(value, number)| {
+                let text = value["t"].as_str().unwrap_or_default().to_owned();
+                let cells = [cell(number), cell(&value["n"]), text, cell(&value["b"])];
+                cells.join(between) + end
+            });
+            head + &rows.collect::<String>()
+        };
+        let objects: Vec<Value> = rows
+            .iter()
+            .map(|(value, number)| {
+                let mut one = json!({ "n": value["n"], "t": value["t"], "b": value["b"] });
+                one["l"] = number.clone();
+                let object = one.as_object_mut().expect("an object");
+                object.retain(|_, value| !value.is_null());
+                one
+            })
+            .collect();
+        for (format, query, expected) in [
+            ("jsonl", "$", lines),
+            ("csv", made, table(",", "\r\n")),
+            ("tsv", made, table("\t", "\n")),
+        ] {
+            let fields = json!({ "format": format, "query": query });
+            let (answer, text) = downloaded(&server, &mut tab, view, fields);
+            if format == "jsonl" {
+                let parsed = |text: &str| -> Vec<Value> {
+                    let lines = text.lines();
+                    lines
+                        .map(|line| serde_json::from_str(line).expect("valid JSON"))
+                        .collect()
+                };
+                assert_eq!(parsed(&text), parsed(&expected));
+            } else {
+                assert_eq!(text, expected);
+            }
+            assert_eq!(numbers(&answer), [&json!(rows.len()), &json!(0), &json!(0)]);
+        }
+        let path = server.path("out/b.json");
+        for (query, expected) in [("$", json!(values)), (made, json!(objects))] {
+            let answer = tab.ask("export", with(over(view, "json", "out/b.json"), query));
+            assert_eq!(answer["records"], rows.len());
+            let text = fs::read_to_string(&path).expect("a file");
+            let written: Value = serde_json::from_str(&text).expect("valid JSON");
+            assert_eq!(written, expected);
+        }
+    }
+    // What was not touched is as it was, byte for byte.
+    let (_, text) = downloaded(&server, &mut tab, &all, json!({ "format": "jsonl" }));
+    assert_eq!(text.lines().nth(4), Some("{\"n\":4,\"s\":\"x\",\"b\":[1]}"));
+    step(&mut tab, &file, "change.undo");
+    let (_, text) = downloaded(&server, &mut tab, &all, json!({ "format": "jsonl" }));
+    assert_eq!(text.lines().nth(4), Some("{\"n\":4,\"s\":\"x\"}"));
+    assert_eq!(text.lines().next(), Some("{\"n\":0}"));
+}
+
+/// A record that is broken in the file is left out as long as it is broken.
+#[test]
+fn a_mended_record_is_exported() {
+    let (server, mut tab, file) = opened("a.jsonl", "{\"n\":1}\n{\"n\":\n3\n", hooks());
+    let view = tab.view(&file);
+    let left_out = |tab: &mut Tab| {
+        let fields = json!({ "format": "json" });
+        let (answer, _) = downloaded(&server, tab, &view, fields);
+        (answer["records"].clone(), answer["skipped"].clone())
+    };
+    assert_eq!(left_out(&mut tab), (json!(2), json!(1)));
+    add(
+        &mut tab,
+        &file,
+        json!({ "kind": "replace", "container": [], "id": "8", "text": "2" }),
+    );
+    assert_eq!(left_out(&mut tab), (json!(3), json!(0)));
+}
+
+/// The steps that come behind an export do not reach it, also while it waits for its turn: its
+/// choice, its texts and its deleted records are those of its start.
+#[test]
+fn an_export_keeps_the_state_it_began_with() {
+    let flush = Gate::new();
+    let hooks = Hooks {
+        flush_gate: Some(flush.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenAtEnd(flush.clone());
+    let one = server.write("in/one.jsonl", "1\n");
+    let one = tab.open(&one);
+    let small = tab.view(&one);
+    let (all, some) = (tab.view(&file), tab.filter(&file, "n > 0"));
+    tab.counted(&some);
+    let set_all = |value: &str| json!({ "op": "set", "path": "m", "text": value });
+    for (view, query) in [
+        (&some, "$"),
+        (&some, "$.map(r => r)"),
+        (&all, "$.map(r => r)"),
+    ] {
+        add(&mut tab, &file, bulk(&some, set_all("1")));
+        add(&mut tab, &file, delete("8"));
+        add(&mut tab, &file, insert(Some("0"), "{\"n\":100,\"m\":1}"));
+        tab.count_that(&some, "the count of now", |count| {
+            count["done"] == true && count["total"] == 9
+        });
+        // No other export has a turn as long as these two are at their ends.
+        flush.close();
+        let others = ["a", "b"].map(|name| {
+            let path = format!("out/{name}.jsonl");
+            tab.send("export", over(&small, "jsonl", &path))
+        });
+        wait_until("both exports", || flush.waiting() == 2);
+        let passes = load(server.running()).passes;
+        let id = tab.send("export", with(over(view, "jsonl", "out/c.jsonl"), query));
+        wait_until("its state", || {
+            load(server.running()).passes > passes || planned_exports(server.running()) == 1
+        });
+        for _ in 0..3 {
+            step(&mut tab, &file, "change.undo");
+        }
+        add(&mut tab, &file, set("0", json!(["n"]), "1000"));
+        tab.count_that(&some, "the count of now", |count| {
+            count["done"] == true && count["total"] == 9 && count["matched"] == 9
+        });
+        add(&mut tab, &file, bulk(&some, set_all("2")));
+        flush.open();
+        for id in others {
+            assert_eq!(tab.answer(id)["records"], 1);
+        }
+        let answer = tab.answer(id);
+        assert_eq!(answer["records"], 9, "{answer}");
+        let text = fs::read_to_string(server.path("out/c.jsonl")).expect("a file");
+        let expected = [1, 100].into_iter().chain(3..=9);
+        let expected: String = expected
+            .map(|n| format!("{{\"n\":{n},\"m\":1}}\n"))
+            .collect();
+        assert_eq!(text, expected);
+        step(&mut tab, &file, "change.discard");
+    }
+}
+
+/// The bytes that lie between the changes are read from a file that is another one now.
+#[test]
+fn a_file_that_changes_under_an_export_with_changes() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        flush_gate: Some(gate.clone()),
+        no_watcher: true,
+        ..hooks()
+    };
+    let content = numbered_lines(9);
+    let (server, mut tab, file) = opened("a.jsonl", &content, hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let view = tab.view(&file);
+    add(&mut tab, &file, set("0", json!(["n"]), "7"));
+    let id = tab.send("export", to(&view, "jsonl", "out/a.jsonl"));
+    wait_until("the export", || gate.waiting() == 1);
+    fs::write(server.path("in/a.jsonl"), content.replace('9', "8")).expect("it is written");
+    gate.open();
+    assert_eq!(tab.answer(id)["code"], "changed");
+    assert!(is_empty(&server.path("out")));
+}
+
+/// The records that the filter could not test are those of now: one marked deleted is none of
+/// them, and one that has a short text now was tested.
+#[test]
+fn what_cannot_be_tested_is_counted_as_it_looks() {
+    let large = format!("\"{}\"", "x".repeat(65 << 20));
+    let lines = format!("1\n{large}\n3\n{large}\n");
+    let members = format!("{{\"a\":1,\"b\":{large},\"c\":3,\"d\":{large}}}");
+    let ids = |second: usize, fourth: usize| [second.to_string(), fourth.to_string()];
+    let size = large.len();
+    for (name, content, [second, fourth]) in [
+        ("a.jsonl", lines, ids(2, size + 5)),
+        ("a.json", members, ids(7, 7 + size + 5 + 6)),
+    ] {
+        let (server, mut tab, file) = opened(name, content, hooks());
+        let view = tab.filter(&file, "$raw in [\"3\", \"[4,4]\"]");
+        tab.counted(&view);
+        let failed = |tab: &mut Tab| {
+            let fields = json!({ "format": "jsonl" });
+            let (answer, text) = downloaded(&server, tab, &view, fields);
+            (
+                text,
+                answer["failed"].clone(),
+                answer["firstFailed"].clone(),
+            )
+        };
+        let of = |text: &str, count: u32, first: Value| (text.to_owned(), json!(count), first);
+        assert_eq!(failed(&mut tab), of("3\n", 2, json!(2)), "{name}");
+        add(&mut tab, &file, delete(&second));
+        assert_eq!(failed(&mut tab), of("3\n", 1, json!(4)), "{name}");
+        let short = json!({ "kind": "replace", "container": [], "id": fourth, "text": "[4,4]" });
+        add(&mut tab, &file, short);
+        assert_eq!(failed(&mut tab), of("3\n[4,4]\n", 0, Value::Null), "{name}");
+    }
+}
+
+/// Also when it has changes, which only Save may write into it.
+#[test]
+fn an_export_never_writes_over_an_open_file() {
+    let content = numbered_lines(3);
+    let (server, mut tab, file) = opened("a.jsonl", &content, hooks());
+    let view = tab.filter(&file, "n > 0");
+    add(&mut tab, &file, set("0", json!(["n"]), "7"));
+    for query in ["$", "$.map(r => r)"] {
+        let (code, message) = failure(&mut tab, with(over(&view, "jsonl", "in/a.jsonl"), query));
+        assert_eq!(code, "write_failed");
+        assert_eq!(message, saving::target_is_open("a.jsonl").as_str());
+    }
+    let kept = fs::read_to_string(server.path("in/a.jsonl")).expect("a file");
+    assert_eq!(kept, content);
+    assert_eq!(names(&server.path("in")), ["a.jsonl"]);
 }

@@ -668,6 +668,39 @@ fn a_new_record_above_the_limit_is_too_large() {
     }
 }
 
+/// The matches that are too large to be read are counted as they look now.
+#[test]
+fn matches_above_the_limit_are_counted() {
+    let (cut, _) = file(4, |_| false);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(ByCondition(
+        bigjson_core::cond::compile("$bytes > 20").expect("it compiles"),
+    ));
+    let mut view = open_over(&passes, &world, &test);
+    let text = |bytes: u64| format!("\"{}\"", "n".repeat(bytes as usize - 2)).into_bytes();
+    let (fits, above) = (TESTED_RECORD_MAX_BYTES, TESTED_RECORD_MAX_BYTES + 1);
+    for (acts, expected) in [
+        (vec![Act::Set(1, text(fits))], (1, 0)),
+        (vec![Act::Set(2, text(above))], (2, 1)),
+        (vec![Act::Set(1, text(above))], (2, 2)),
+        (vec![Act::Set(2, text(30))], (2, 1)),
+        (vec![Act::Delete(1)], (1, 0)),
+        (vec![Act::Restore(1)], (2, 1)),
+        (vec![Act::Insert(None, text(above))], (3, 2)),
+        (vec![Act::SetNew(0, text(fits)), Act::Revert(1)], (2, 0)),
+    ] {
+        view = follow(&view, &world.act(acts));
+        let count = wait_until_done(&view);
+        assert_eq!((count.matched, count.large), expected);
+        let new = Passes::new();
+        let _more = workers(&new, 1);
+        let count = wait_until_done(&open_over(&new, &world, &test));
+        assert_eq!((count.matched, count.large), expected, "a new pass");
+    }
+}
+
 /// Pending changes with one fault.
 struct Faulty {
     inner: Arc<dyn Laid>,

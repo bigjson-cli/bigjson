@@ -84,6 +84,13 @@ count: number,
  */
 complete: boolean, 
 /**
+ * How many of them stay as they are because each is above 64 MiB as it looks now. One
+ * that only the change itself would make so large stays as it is, too, and is not among
+ * these. Not there while the count is not complete, and for `delete`, which has no such
+ * limit.
+ */
+tooLarge?: number, 
+/**
  * The first records that the change would apply to.
  */
 samples: Array<BulkSample>, };
@@ -410,7 +417,8 @@ export type Empty = Record<symbol, never>;
  * - `session_busy`: another bigjson has the session open.
  * - `session_damaged`: the state of the session cannot be read.
  * - `no_session`: the request needs an open session.
- * - `busy`: something runs that the request would stop, or the session is open.
+ * - `busy`: something runs that the request would stop, or the session is open; for a
+ *   download, too many of them wait already.
  * - `bad_name`: a session cannot have this name.
  * - `index_refused`: an index cannot be made or kept.
  * - `change_refused`: a change cannot be made: the new text is not JSON, the record is
@@ -846,10 +854,6 @@ run: string,
  * Started with `--read-only`.
  */
 readOnly: boolean, 
-/**
- * Whether the page offers editing. With `--read-only` there is none either way.
- */
-editing: boolean, 
 /**
  * The folders given with `--root`. Empty when there is no such limit.
  */

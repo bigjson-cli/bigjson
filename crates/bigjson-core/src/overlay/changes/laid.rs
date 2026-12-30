@@ -24,6 +24,7 @@ use crate::overlay::changes::settle::{Of, Outcome, Settling};
 use crate::overlay::changes::single::list_of;
 use crate::overlay::changes::{Overlay, Place, steps};
 use crate::overlay::{Current, Differs, Inserted, Laid, Look, Mark, Marks, Now, Splice};
+use crate::path::{ContainerPath, PathStep};
 use crate::record::RecordId;
 use crate::scan::decode_string;
 use crate::span::Span;
@@ -83,7 +84,7 @@ fn span_of(record: &Record) -> Option<Span> {
 static ROOM: LazyLock<(Mutex<()>, LongRecords)> = LazyLock::new(Default::default);
 
 /// How a chunk is walked with them.
-fn in_room(cancel: &Cancel) -> Walk<'_> {
+pub(super) fn in_room(cancel: &Cancel) -> Walk<'_> {
     let (alone, long) = &*ROOM;
     Walk {
         cancel,
@@ -99,6 +100,8 @@ type EachOf<'e> = dyn FnMut(&Of, u64, Option<&[u8]>) -> Result<(), Error> + 'e;
 struct Holders {
     container: Arc<dyn Container>,
     list: List,
+    /// The last step to the container, as in the file. `None`: it is a record, or the file.
+    last: Option<PathStep>,
     /// The last answer about a place behind a chunk. Many chunks before it ask the same.
     behind: Mutex<Option<(Touch, Option<u64>)>>,
 }
@@ -108,6 +111,10 @@ impl Holders {
         Self {
             container: Arc::clone(&place.container),
             list: list_of(place),
+            last: match &place.path {
+                ContainerPath::File => None,
+                ContainerPath::Inside { steps, .. } => steps.last().cloned(),
+            },
             behind: Mutex::default(),
         }
     }
@@ -369,6 +376,18 @@ impl Over {
         })
     }
 
+    /// Whether the record around the container is in the set of a bulk change.
+    fn is_in_set_of(&self, bulk: &Bulk, cancel: &Cancel) -> Result<bool, Error> {
+        let Some(start) = self.holders.list else {
+            return Ok(false);
+        };
+        let place = Span::new(start, start);
+        match record_around(&*bulk.at.container, place, cancel)? {
+            Some(record) => bulk.holds(record.start, Stands::Number(record.number.exact()), cancel),
+            None => Ok(false),
+        }
+    }
+
     /// `None`: no bulk change has a record around the container in its set.
     fn unit(&self, cancel: &Cancel) -> Result<Option<&Unit>, Error> {
         if let Some(unit) = self.unit.get() {
@@ -581,9 +600,9 @@ impl Over {
         }
     }
 
-    /// The places that start in the chunk, and the first one behind it.
-    fn touches(&self, state: &State, chunk: &Chunk) -> Vec<Touch> {
-        let Span { start, end } = chunk.span;
+    /// The places that start in a part of the container, and the first one behind it.
+    fn touches(&self, state: &State, part: Span) -> Vec<Touch> {
+        let Span { start, end } = part;
         let list = self.holders.list;
         let puts = state.puts.from((start, start)).map(|put| Touch {
             span: put.span,
@@ -641,6 +660,10 @@ impl Over {
 }
 
 impl Laid for Over {
+    fn is_gone(&self, cancel: &Cancel) -> Result<bool, Error> {
+        Ok(self.seen(cancel)?.0)
+    }
+
     fn is_empty(&self) -> bool {
         if self.is_gone {
             return false;
@@ -678,7 +701,7 @@ impl Laid for Over {
                 })
             }));
         }
-        let touches = self.touches(state, chunk);
+        let touches = self.touches(state, chunk.span);
         let touched = self.holders.bits(chunk, &touches, cancel)?;
         let deleted: Vec<Touch> = state
             .gone
@@ -851,6 +874,50 @@ impl Laid for Over {
             deleted += u64::from(!is_counted);
         }
         *self.deleted.get_or_init(|| deleted)
+    }
+
+    fn changed_alone(&self, most: usize, cancel: &Cancel) -> Result<Vec<Record>, Error> {
+        let (is_gone, state, _) = self.seen(cancel)?;
+        let mut records: Vec<Record> = Vec::new();
+        if is_gone {
+            return Ok(records);
+        }
+        let extent = self.holders.container.extent().span;
+        let mut last: Option<Span> = None;
+        for touch in self.touches(state, extent) {
+            if records.len() == most {
+                break;
+            }
+            let is_known = last.is_some_and(|last| touch.is_in(last));
+            if is_known || touch.what == What::Record {
+                continue;
+            }
+            if let Some(record) = self.holders.holder(touch, cancel)? {
+                last = span_of(&record);
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
+
+    fn made_by_bulks(&self, cancel: &Cancel) -> Result<Vec<Vec<u8>>, Error> {
+        let mut made = Vec::new();
+        if self.is_gone {
+            return Ok(made);
+        }
+        let bulks = &self.state.bulks;
+        for (at, bulk) in bulks.iter().enumerate() {
+            let is_here = if bulk.list == self.holders.list {
+                bulk.is_of_records()
+            } else {
+                let renamed = |name: &str| bulks.iter().any(|other| other.renames_to(name));
+                bulk.leads_into(self.holders.last.as_ref(), renamed)
+                    && self.is_in_set_of(bulk, cancel)?
+            };
+            let is_gone = |name: &str| bulks[at + 1..].iter().any(|later| later.takes(name, bulk));
+            made.extend(is_here.then(|| bulk.made(is_gone)).flatten());
+        }
+        Ok(made)
     }
 
     fn is_known(&self) -> bool {

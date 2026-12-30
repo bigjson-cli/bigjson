@@ -379,13 +379,7 @@ describe.each([
     expect(backend.requests('session.open').at(-1)).toMatchObject({ force: true });
   });
 
-  const UNSAVED_LINE = sessionTexts.unsavedSwitch('session a cannot be saved: No space');
-  const [PIPED, EXPORT, READING] = [
-    sessionTexts.pipedInNoSession,
-    sessionTexts.exportRunning,
-    sessionTexts.inputOpen,
-  ];
-  const CHANGES = editing.discardAndSwitch('a.jsonl');
+  const [PIPED, READING] = [sessionTexts.pipedInNoSession, sessionTexts.inputOpen];
   const both = (first: string) =>
     sessionTexts.andUnsaved(first, sessionTexts.loseBoth, 'session a cannot be saved: No space');
   const [ANYWAY, NOT_SAVABLE] = [
@@ -396,20 +390,45 @@ describe.each([
 
   // The server alone knows the reasons. What the page sees of its files says nothing about them.
   it.each([
-    ['piped data', [PIPED], ANYWAY, false],
-    ['a reading', [READING], ANYWAY, false],
-    ['an export and piped data', [PIPED, EXPORT], ANYWAY, false],
-    ['an export and a reading', [EXPORT, READING], ANYWAY, false],
-    ['piped data and a reading', [PIPED, READING], ANYWAY, false],
-    ['changes and piped data', [CHANGES, PIPED], DISCARD_AS, true],
+    ['piped data', PIPED, ANYWAY, false],
+    ['a reading', READING, ANYWAY, false],
+    [
+      'an export and piped data',
+      'An export is running, and the piped data is in no session. Switch, and lose both?',
+      ANYWAY,
+      false,
+    ],
+    [
+      'an export and a reading',
+      'An export is running, and piped data is still coming. Switch, and lose both?',
+      ANYWAY,
+      false,
+    ],
+    [
+      'piped data and a reading',
+      'Standard input is still open, and the piped data is in no session. Switch, and lose both?',
+      ANYWAY,
+      false,
+    ],
+    [
+      'changes and piped data',
+      'stdin has pending changes, and the piped data is in no session. Switch, and lose both?',
+      DISCARD_AS,
+      true,
+    ],
     [
       'a session that cannot be written and piped data',
-      [both('What was piped in is in no session')],
+      both('What was piped in is in no session'),
       NOT_SAVABLE,
       false,
     ],
-    ['a session that cannot be written and two more', [PIPED, UNSAVED_LINE, EXPORT], NOT_SAVABLE, false],
-  ] as const)('shows each line of the question: %s', async (_case, lines, [heading, label], changed) => {
+    [
+      'a session that cannot be written and two more',
+      'An export is running, the piped data is in no session, and the session a cannot be saved: No space. Switch, and lose all of it?',
+      NOT_SAVABLE,
+      false,
+    ],
+  ] as const)('shows the question of the server: %s', async (_case, question, [heading, label], changed) => {
     for (const input of ['arriving', 'ended'] as const) {
       closePages();
       const page = await open(three());
@@ -427,13 +446,15 @@ describe.each([
         files: page.session.files.map(({ info }, n) => (n === 0 ? { ...info, name: 'stdin', input } : info)),
       });
       page.backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
-        op === 'session.open' && !force ? failure('busy', lines.join('\n')) : undefined;
+        op === 'session.open' && !force
+          ? failure(heading === NOT_SAVABLE[0] ? 'unsaved' : 'busy', question)
+          : undefined;
       await pick('march import');
       await until(() => dialog() !== undefined, 'the question');
       expect(title()).toBe(heading?.());
-      expect([...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent)).toEqual(
-        lines,
-      );
+      expect([...(dialog()?.querySelectorAll('.dialog-body p') ?? [])].map((p) => p.textContent)).toEqual([
+        question,
+      ]);
       expect(primary().textContent).toBe(label?.());
       button(common.cancel, dialog() as HTMLElement).click();
       await settle();
@@ -449,7 +470,7 @@ describe.each([
   it('a session that cannot be saved is left only after a question', async () => {
     const sentence = 'The session api errors cannot be saved: No space. Switch and lose what changed?';
     const refuse = ({ op, force }: { op: string; force?: boolean }) =>
-      (op === 'session.open' || op === 'session.create') && !force ? failure('busy', sentence) : undefined;
+      (op === 'session.open' || op === 'session.create') && !force ? failure('unsaved', sentence) : undefined;
     const create = (label: string, choice: number) => async () => {
       await pick(label);
       dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[choice]?.click();
@@ -501,7 +522,7 @@ describe.each([
     const both = 'An export is running, and the session a cannot be saved: No space. Switch, and lose both?';
     const page = await open({ ...three(), exporting: true });
     page.backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
-      op === 'session.open' && !force ? failure('busy', both) : undefined;
+      op === 'session.open' && !force ? failure('unsaved', both) : undefined;
     void switchTo(page.session, null);
     await until(() => title() === texts.notSavable, 'the question');
     expect(dialog()?.querySelector('.dialog-body p')?.textContent).toBe(both);
@@ -548,10 +569,10 @@ describe.each([
       ],
     ];
 
-    it('where no editing is offered, no question is about changes', async () => {
+    it('with `--read-only`, no question is about changes', async () => {
       const { backend, session } = await open(three());
       await changeIn(backend);
-      Object.assign(session.client.hello as object, { editing: false });
+      Object.assign(session.client.hello as object, { readOnly: true });
       const listed = backend.count('change.list');
       await pick(texts.leave);
       await until(() => dialog() !== undefined, 'a question');
@@ -589,10 +610,11 @@ describe.each([
       const { backend, session } = await open({ ...three(), exporting: true });
       await changeIn(backend);
       const count = () => session.files[0]?.pending.count;
-      const lines = [editing.discardAndSwitch(session.files[0]?.info.name ?? ''), sessionTexts.exportRunning];
+      const { name } = session.files[0]?.info ?? {};
+      const question = `${name} has pending changes, and an export is running. Switch, and lose both?`;
       await pick('march import');
       await until(() => title() === pending.switchWithChanges, 'the question');
-      expect(asked()).toEqual([pending.switchWithChanges, lines, DISCARD]);
+      expect(asked()).toEqual([pending.switchWithChanges, [question], DISCARD]);
       button(common.cancel, dialog() as HTMLElement).click();
       await settle();
       expect([shownName(), count(), backend.server.sessions.isExporting]).toEqual(['api errors', 1, true]);
@@ -687,10 +709,10 @@ describe.each([
       const { backend } = await open(three());
       await changeIn(backend);
       backend.reply = ({ op }) =>
-        op === 'session.open' ? failure('busy', '<img src=x>\u202e has pending changes') : undefined;
+        op === 'session.open' ? failure('busy', '<img src=x>\u202e\nb has pending changes') : undefined;
       await pick('march import');
       await until(() => title() === pending.switchWithChanges, 'the question');
-      expect(said()).toEqual(['<img src=x>\ufffd has pending changes']);
+      expect(said()).toEqual(['<img src=x>\ufffd b has pending changes']);
       expect(dialog()?.querySelector('img')).toBeNull();
     });
   });

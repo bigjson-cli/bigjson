@@ -403,6 +403,8 @@ impl<'a> Target<'a> {
         give_name: impl FnOnce(&Path, &Path) -> io::Result<()>,
     ) -> io::Result<()> {
         if !own.is_at(temporary, Some(size)) {
+            // With its folder it can be gone from there. That the system tells.
+            fs::symlink_metadata(temporary)?;
             return Err(taken());
         }
         give_name(temporary, self.path)?;
@@ -986,6 +988,22 @@ mod tests {
                 .mode()
         };
         assert_eq!(mode(&link), mode(&plain));
+    }
+
+    /// Its folder was moved away. Nobody has put another file there.
+    #[test]
+    fn a_new_file_that_is_gone() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a");
+        let target = Target::in_place(&path, System::default());
+        let (_file, temporary) = target.begin().expect("it begins");
+        fs::remove_file(temporary.path()).expect("it goes");
+        let result = target.finish(temporary, 0);
+        assert!(
+            matches!(&result, Err(Error::Write { reason, .. })
+                if reason.kind() == io::ErrorKind::NotFound),
+            "{result:?}"
+        );
     }
 
     #[test]

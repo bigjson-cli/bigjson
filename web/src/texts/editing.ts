@@ -55,6 +55,9 @@ export const insertAbove: Text = /* @__PURE__ */ made(`Insert record above`);
 /** action: Insert record below */
 export const insertBelow: Text = /* @__PURE__ */ made(`Insert record below`);
 
+/** action: Insert record */
+export const insertRecord: Text = /* @__PURE__ */ made(`Insert record`);
+
 /** error: This record is not valid JSON. Edit it as a whole. */
 export const isBroken: Text = /* @__PURE__ */ made(`This record is not valid JSON. Edit it as a whole.`);
 
@@ -66,6 +69,9 @@ export const isObject: Text = /* @__PURE__ */ made(`A new value in an object nee
 
 /** error: This file holds one single value, so there is no place for another one */
 export const isOneValue: Text = /* @__PURE__ */ made(`This file holds one single value, so there is no place for another one`);
+
+/** notification: This menu is out of date. Open it again. */
+export const menuOutdated: Text = /* @__PURE__ */ made(`This menu is out of date. Open it again.`);
 
 /** error: This object has this key already */
 export const nameTaken: Text = /* @__PURE__ */ made(`This object has this key already`);
