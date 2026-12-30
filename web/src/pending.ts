@@ -12,6 +12,7 @@ import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import { restOf } from './texts/filter_bar.ts';
 import * as pending from './texts/pending.ts';
+import { wasSearched } from './texts/view_bar.ts';
 
 /** So many characters of a value, a path or a filter are shown. The server cuts them there, too. */
 const SHOWN = 400;
@@ -59,11 +60,14 @@ function titleOf(entry: ChangeEntry): Text {
   return pending.whatChanged(record, path === null ? pending.recordRenamed : pending.keyRenamed(path));
 }
 
-/** The filters of a bulk change, from the top stage on. */
+/** The search and the filters of a bulk change, from the top stage on. */
 function filtersOf(entry: ChangeEntry): Text[] {
   if (entry.kind !== 'bulk') return [];
   const { where } = entry;
-  const within = (where.within ?? []).map(({ text, rest }) => (rest ? restOf(shown(text)) : shown(text)));
+  const within = (where.within ?? []).map(({ text, rest, search }) => {
+    if (search) return wasSearched(shown(text));
+    return rest ? restOf(shown(text)) : shown(text);
+  });
   return where.mode === 'filter' && where.text !== '' ? [...within, shown(where.text)] : within;
 }
 

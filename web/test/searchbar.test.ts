@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { Place } from '../src/files.ts';
+import { resetLayers } from '../src/layers.ts';
 import type { ViewCount } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
@@ -22,6 +23,7 @@ afterEach(() => {
 });
 
 const search = () => $('search') as HTMLInputElement;
+const toasts = () => [...document.querySelectorAll('.toast')].map((toast) => toast.textContent);
 const isOff = (id: string) => ($(id) as HTMLButtonElement).disabled;
 const isShown = (id: string) => $(id).closest('[hidden]') === null;
 const draftOf = (session: Session) => session.draftOf(session.place as Place);
@@ -358,6 +360,31 @@ it('blanks alone are no search', async () => {
   expect(text('search-count')).toBe('3 match · 0.3%');
 });
 
+it('a refusal that no popup shows is a toast, and the filter stays', async () => {
+  const { session, popup } = await openBar({ samples: [thousand()] });
+  await filterBy(session, 'n < 3');
+  expect(await session.useCondition('n ==', true)).toBe(false);
+  expect(toasts()).toHaveLength(1);
+  // Nothing on the screen is old: the records are those of the filter in the line.
+  expect(session.place).toMatchObject({ refused: null, filter: { text: 'n < 3' }, isDraft: false });
+  // Its text is the draft, where it can be mended.
+  expect(session.place?.filterDraft?.text).toBe('n < 3 and n ==');
+  await until(() => isShown('filter-differs'), 'the changes');
+  // Another one does not take the place of that.
+  resetLayers();
+  expect(await session.useCondition('n !=', false)).toBe(false);
+  expect(toasts()).toHaveLength(1);
+  expect(session.place?.filterDraft?.text).toBe('n < 3 and n ==');
+  // The popup says why itself, and nobody says it again when it closes.
+  resetLayers();
+  popup.open();
+  expect(await session.setFilter('n >')).toBe(false);
+  expect(session.place?.refused).not.toBeNull();
+  popup.close();
+  expect(session.place?.refused).toBeNull();
+  expect(toasts()).toEqual([]);
+});
+
 it('the buttons say what is on', async () => {
   const { session, popup } = await openBar({ samples: [thousand()] });
   const filter = $('filter-button');
@@ -374,9 +401,9 @@ it('the buttons say what is on', async () => {
   expect(filter.classList.contains('on')).toBe(false);
 });
 
-it('an object container has no search and no filter, but the menu of its lists', async () => {
+it('an object container has no search, but a filter and the menu of its lists', async () => {
   const { session } = await openBar({ samples: [orders] });
-  expect(['search', 'filter-button', 'schema-button'].map(isOff)).toEqual([true, true, true]);
+  expect(['search', 'filter-button', 'schema-button'].map(isOff)).toEqual([true, false, true]);
   // Also at the root, where the file is the object.
   expect(isShown('place-line')).toBe(true);
   expect(text('crumbs')).toBe('orders.json');
@@ -400,15 +427,12 @@ it('an object container has no search and no filter, but the menu of its lists',
   expect(isShown('zoom-into')).toBe(false);
 });
 
-it('a filter that a session brings into an object can be removed', async () => {
+it('an object can be filtered by its names', async () => {
   const { session } = await openBar({ samples: [orders] });
   await filterBy(session, '$key == "orders"');
   expect(isShown('filter-line')).toBe(true);
-  expect(isOff('filter-applied')).toBe(true);
-  $('filter-remove').focus();
-  $('filter-remove').click();
-  await until(() => session.place?.filter === null && !isShown('filter-line'), 'the filter to go');
-  expect(document.activeElement).toBe($('viewport'));
+  expect(isOff('filter-applied')).toBe(false);
+  expect(text('search-count')).toBe('1 match · 33.3%');
 });
 
 it('the breadcrumb leads back, and has the focus while it is there', async () => {

@@ -169,33 +169,6 @@ kbd {
   background: var(--bg-active);
   color: var(--text);
 }
-.toggle {
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 5px;
-  color: var(--text-muted);
-}
-.toggle:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.toggle::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  vertical-align: 1px;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-}
-.toggle[aria-pressed="true"] {
-  color: var(--text);
-}
-.toggle[aria-pressed="true"]::before {
-  border-color: var(--accent);
-  background: var(--accent);
-}
 .badge {
   flex: none;
   padding: 0 5px;
@@ -376,43 +349,13 @@ kbd {
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 
-/* ------------------------------------------------------------ view toolbar */
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-  height: 32px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-}
-.toolbar .icon-btn,
-.toolbar .toggle {
-  height: 24px;
-}
-/* Only the breadcrumb gives way: a button that shrinks breaks its label or lies over another. */
-.toolbar > :not(.crumbs, .grow) {
-  flex: none;
-}
-.toolbar .toggle {
-  white-space: nowrap;
-}
+/* ------------------------------------------------------------- breadcrumb */
 .crumbs {
   display: flex;
   align-items: center;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-}
-/* Its buttons are 24 by 24 pixels: the borders are the other two, and no padding takes away. */
-.stepper {
-  height: 26px;
-  padding: 0;
-}
-.stepper button {
-  min-width: 24px;
-  padding: 0 5px;
 }
 
 /* ----------------------------------------------------------- data viewport */
@@ -474,7 +417,7 @@ kbd {
   text-overflow: ellipsis;
 }
 
-.no-file :is(.top-file, .toolbar, .viewport, .st-group, .fields, .fields-head, .field-search) {
+.no-file :is(.top-file, .viewport, .st-group, .fields, .fields-head, .field-search) {
   display: none !important;
 }
 
@@ -503,21 +446,6 @@ kbd {
   }
 }
 @media (max-width: 480px) {
-  .toolbar {
-    gap: 3px;
-  }
-  .toolbar .vr {
-    display: none;
-  }
-  .toolbar .toggle {
-    padding: 0 4px;
-  }
-  .toolbar .toggle::before {
-    margin-right: 4px;
-  }
-  .stepper button {
-    padding: 0 4px;
-  }
   /* What stays is all that can be pressed, and a part of the name. */
   .topbar :is(.vr, .btn kbd) {
     display: none;

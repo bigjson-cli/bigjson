@@ -3,14 +3,14 @@
 import { RequestError } from './client.ts';
 import { cut, replaceText } from './completion.ts';
 import { $, icon } from './dom.ts';
-import { h, openMenu, say } from './doors.ts';
-import type { Place } from './files.ts';
+import { h, openMenu, say, toast } from './doors.ts';
+import type { Place, Refused } from './files.ts';
 import type { FilterPopup } from './filterpopup.ts';
 import { onOneLine, wordsOf } from './filtertext.ts';
 import { togglePopover } from './layers.ts';
 import type { Member, Token } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import { data, type Text } from './text.ts';
+import { data, type Text, told } from './text.ts';
 import * as layout from './texts/layout.ts';
 import * as suggestions from './texts/suggestions.ts';
 import * as viewBar from './texts/view_bar.ts';
@@ -21,6 +21,8 @@ const SHOWN_FILTER = 2_000;
 const COLOURED_LENGTH = 20_000;
 /** So much of a name is shown in the menu of the lists. */
 const SHOWN_NAME = 200;
+/** So much of a message of the server is shown. */
+const SHOWN_MESSAGE = 300;
 /** A question that a newer one has replaced is asked again after this time. In milliseconds. */
 const ASK_AGAIN = 200;
 
@@ -219,26 +221,43 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     const draft = place?.filterDraft ?? null;
     // Not known yet, for one of the two: nothing is said before it is certain.
     const isOther = tokens !== null && draft !== null && draft.isApplied(wordsOf(text, tokens)) === false;
-    const isOff = isObject(place);
 
-    filter.disabled = isOff;
     filter.classList.toggle('on', text !== '');
     filter.setAttribute('aria-expanded', String(popup.isOpen));
 
     const hadFocus = filterLine.contains(document.activeElement);
     applied.hidden = text === '';
-    applied.disabled = isOff;
     if (tokens) applied.replaceChildren(...painted(text, tokens));
     else say(applied, data(cut(text, SHOWN_FILTER)));
     // Without its words nobody knows which white space may go: the browser draws it as one line.
     applied.classList.toggle('plain', tokens === null);
-    differs.hidden = !isOther || popup.isOpen || isOff;
+    differs.hidden = !isOther || popup.isOpen;
     filterLine.hidden = applied.hidden && differs.hidden;
     // What had the focus is gone.
-    if (hadFocus && document.activeElement?.closest('[hidden]')) {
-      if (isOff) session.view.focus();
-      else filter.focus();
-    }
+    if (hadFocus && document.activeElement?.closest('[hidden]')) filter.focus();
+  }
+
+  /** The newest refusal that somebody was told of. */
+  let toldOf: Refused | null = null;
+
+  /**
+   * A filter that was refused while no popup says why, such as one of `Filter by this`, or one that
+   * a session brings. The records stay those of the filter that is applied, so nothing else is left
+   * of it than its text, for who has no other draft.
+   */
+  function showRefusal(): void {
+    const { place } = session;
+    const refused = place?.refused ?? null;
+    if (!place || !refused) return;
+    const isTold = refused === toldOf || popup.isOpen;
+    toldOf = refused;
+    if (popup.isOpen) return;
+    const { draft: text, filterDraft: draft } = place;
+    const applied = place.filter?.text ?? '';
+    session.draftFilter(applied);
+    if (isTold) return;
+    if (!draft || draft.text.trim() === applied) void session.draftOf(place).setText(text);
+    toast(told(cut(refused.message, SHOWN_MESSAGE)));
   }
 
   const open = () => popup.open();
@@ -308,6 +327,7 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
 
   session.on('filter count place files', showSearch);
   session.on('filter place files', showFilter);
+  session.on('filter place', showRefusal);
   session.on('place files', showPlace);
   session.on('profile', showLists);
   showSearch();

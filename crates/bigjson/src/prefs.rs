@@ -22,6 +22,9 @@ use crate::protocol::{ErrorCode, HistoryEntry, Prefs, PrefsSet};
 
 const FILE_NAME: &str = "bigjson.json";
 
+/// A setting of the suggestion strip, which is gone. The next write leaves it out.
+const GONE: &str = "stripFolded";
+
 /// The key of the recent files. The other keys are those of [`Prefs`].
 const RECENT: &str = "recent";
 
@@ -103,7 +106,6 @@ impl Store {
             wrap: value(content, "wrap").unwrap_or(false),
             colours: value(content, "colours").unwrap_or(true),
             depth: value(content, "depth").unwrap_or(Some(2)),
-            strip_folded: value(content, "stripFolded").unwrap_or(false),
             filter_view: value(content, "filterView").unwrap_or_default(),
             history: List::Filters.of(content),
             queries: List::Queries.of(content),
@@ -246,7 +248,9 @@ impl Store {
     }
 
     fn write(&self, content: &Content) -> io::Result<()> {
-        let text = serde_json::to_vec_pretty(content)?;
+        let mut content = content.clone();
+        content.remove(GONE);
+        let text = serde_json::to_vec_pretty(&content)?;
         create_private_folder(&self.folder)?;
         let new = self
             .folder

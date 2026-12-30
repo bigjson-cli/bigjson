@@ -76,8 +76,6 @@ pub struct Prefs {
     pub colours: bool,
     /// The depth that records open to. `null` means "All".
     pub depth: Option<u32>,
-    /// The suggestion strip is folded.
-    pub strip_folded: bool,
     /// How the popup shows the filter.
     pub filter_view: FilterView,
     /// The filters used, newest first.
@@ -105,7 +103,6 @@ pub enum PrefsSet {
     Wrap(bool),
     Colours(bool),
     Depth(Option<u32>),
-    StripFolded(bool),
     FilterView(FilterView),
     HistoryUse(String),
     HistoryStar(HistoryEntry),

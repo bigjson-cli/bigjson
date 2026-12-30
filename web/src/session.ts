@@ -241,7 +241,6 @@ export class Session {
   #view = NO_VIEW;
   #going: { number: number } | null = null;
   #notice: string | null = null;
-  #isStripFolded = false;
   #filterView: FilterView = 'tree';
   /** Views that the server did not know while a save was running. */
   readonly #refused = new WeakSet<Windows>();
@@ -523,9 +522,6 @@ export class Session {
   get canEdit(): boolean {
     return this.client.hello !== null && !this.readOnly;
   }
-  get isStripFolded(): boolean {
-    return this.#isStripFolded;
-  }
   /** The view of the filter popup that was used last. */
   get filterView(): FilterView {
     return this.#filterView;
@@ -584,7 +580,6 @@ export class Session {
       if (prefs) {
         this.look.wrap = prefs.wrap;
         this.look.colours = prefs.colours;
-        this.#isStripFolded = prefs.stripFolded;
         this.#filterView = prefs.filterView;
         this.#takeHistories(prefs);
         this.#depth = prefs.depth ?? Number.POSITIVE_INFINITY;
@@ -2309,12 +2304,6 @@ export class Session {
     document.documentElement.dataset.theme = theme;
     this.emit('look');
     this.#store({ key: 'theme', value: theme });
-  }
-
-  foldStrip(isFolded: boolean): void {
-    this.#isStripFolded = isFolded;
-    this.emit('look');
-    this.#store({ key: 'stripFolded', value: isFolded });
   }
 
   setFilterView(view: FilterView): void {

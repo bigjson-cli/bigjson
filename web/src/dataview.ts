@@ -18,8 +18,8 @@ import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as files from './texts/files.ts';
 import * as filterBar from './texts/filter_bar.ts';
-import * as layout from './texts/layout.ts';
 import * as records from './texts/records.ts';
+import * as viewBar from './texts/view_bar.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** Stands for a record in a container that has none, only an error row. */
@@ -479,10 +479,14 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       tellInstead(files.fault, common.tryAgain, () => session.tryAgain());
     } else if (place === session.place && scroller.nothing === 'stopped') {
       tellInstead(stoppedSaid, records.searchOn, resume);
-    } else if (place === session.place && hasNoMatch()) {
-      // With an empty bar it is the stage that has nothing, not a filter.
-      if (place?.stage === null || place?.filter?.text !== '') {
-        tellInstead(records.noMatch, layout.clearFilter, () => session.setFilter(''));
+    } else if (place && place === session.place && hasNoMatch()) {
+      // Without a search and a filter it is the stage that has nothing, not a filter.
+      const { text, search } = place.filter ?? {};
+      if (place.stage === null || text || search) {
+        tellInstead(viewBar.noMatchIn(place.file.info.name), viewBar.showAll, () => {
+          void session.setSearch('', { isNow: true });
+          void session.setFilter('');
+        });
       } else if (rows?.windows === place.windows && rows?.isCountedEmpty) {
         tellEmptyStage(place);
       } else {

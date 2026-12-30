@@ -15,15 +15,15 @@ const shortcuts = (canEdit: boolean): Group[] => [
   [
     helpDialog.groupFilter,
     [
-      [data('/'), helpDialog.focusFilter], // not a text: the name of a key
-      [data('Enter'), helpDialog.applyFilter], // not a text: the name of a key
+      [data('/'), helpDialog.goToSearch], // not a text: the name of a key
+      [data('Enter'), helpDialog.searchToRecords], // not a text: the name of a key
+      [data('F'), helpDialog.openFilter], // not a text: the name of a key
+      [data(keyLabel('Enter')), helpDialog.applyFilter], // not a text: the name of a key
       [data('Tab'), helpDialog.acceptCompletion], // not a text: the name of a key
       [data('↓'), helpDialog.openCompletion], // not a text: the name of a key
       [data('Ctrl Space'), helpDialog.openCompletion], // not a text: the name of a key
       [data('↑ ↓ Enter'), helpDialog.moveInCompletions], // not a text: the names of keys
-      [data('Esc'), helpDialog.backToApplied], // not a text: the name of a key
       [data('N'), helpDialog.makeStage], // not a text: the name of a key
-      [data(keyLabel('Enter')), helpDialog.applyAndStage], // not a text: the name of a key
     ],
   ],
   [
@@ -116,10 +116,11 @@ export interface Actions {
 }
 
 /**
- * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S`, `I`, `N`, `T` and
+ * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `F`, `Shift S`, `I`, `N`, `T` and
  * `⌘S`. Undo and redo are asked of the session.
  */
 export interface HelpActions {
+  openFilter(): void;
   openSessions(): void;
   openIndexes(): void;
   nextStage(): void;
@@ -130,8 +131,8 @@ export interface HelpActions {
   editing: Editing;
 }
 
-function focusFilter(): void {
-  const input = $('query') as HTMLInputElement;
+function focusSearch(): void {
+  const input = $('search') as HTMLInputElement;
   input.focus();
   input.select();
 }
@@ -164,7 +165,8 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     // With Caps Lock, `Shift S` gives a small letter.
     if (event.key.toLowerCase() === 's' && event.shiftKey) return actions.openSessions;
     if (event.key === 'i' || event.key === 'I') return session.active ? actions.openIndexes : null;
-    if (event.key === '/') return session.active ? focusFilter : null;
+    if (event.key === '/') return session.active ? focusSearch : null;
+    if (event.key === 'f' || event.key === 'F') return session.active ? actions.openFilter : null;
     if (event.key === 'g' || event.key === 'G') return session.active ? actions.goTo : null;
     if (event.key === 'n' || event.key === 'N') return session.active ? actions.nextStage : null;
     if (event.key === 't' || event.key === 'T') {

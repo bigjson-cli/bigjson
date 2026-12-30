@@ -1281,10 +1281,6 @@ theme: Theme | null, wrap: boolean, colours: boolean,
  */
 depth: number | null, 
 /**
- * The suggestion strip is folded.
- */
-stripFolded: boolean, 
-/**
  * How the popup shows the filter.
  */
 filterView: FilterView, 
@@ -1316,7 +1312,7 @@ export type PrefsGet = Record<symbol, never>;
  * - `historyClear`: drops every filter without a star.
  * - `queryUse`, `queryStar`, `queryClear`: the same for the queries.
  */
-export type PrefsSet = { "key": "theme", "value": Theme } | { "key": "wrap", "value": boolean } | { "key": "colours", "value": boolean } | { "key": "depth", "value": number | null } | { "key": "stripFolded", "value": boolean } | { "key": "filterView", "value": FilterView } | { "key": "historyUse", "value": string } | { "key": "historyStar", "value": HistoryEntry } | { "key": "historyClear", "value": Empty } | { "key": "queryUse", "value": string } | { "key": "queryStar", "value": HistoryEntry } | { "key": "queryClear", "value": Empty };
+export type PrefsSet = { "key": "theme", "value": Theme } | { "key": "wrap", "value": boolean } | { "key": "colours", "value": boolean } | { "key": "depth", "value": number | null } | { "key": "filterView", "value": FilterView } | { "key": "historyUse", "value": string } | { "key": "historyStar", "value": HistoryEntry } | { "key": "historyClear", "value": Empty } | { "key": "queryUse", "value": string } | { "key": "queryStar", "value": HistoryEntry } | { "key": "queryClear", "value": Empty };
 
 /**
  * Why a preview ends: `all` records of the view were looked at, a `limit` was

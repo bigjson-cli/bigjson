@@ -1110,7 +1110,6 @@ describe('settings are stored', () => {
       wrap: true,
       colours: false,
       depth: null,
-      stripFolded: false,
       filterView: 'code',
       history: [],
       queries: [],
@@ -1425,7 +1424,7 @@ describe('exports with queries', () => {
   it('the queries are asked for each time', async () => {
     const { session, answers, used, notices } = await page();
     const queries: HistoryEntry[] = [{ text: QUERY, starred: true }];
-    const prefs = { theme: null, wrap: false, colours: true, depth: 2, stripFolded: false };
+    const prefs = { theme: null, wrap: false, colours: true, depth: 2 };
     answers['prefs.get'] = { ...prefs, history: [{ text: 'n > 1', starred: false }], queries };
     expect(await session.queries()).toEqual(queries);
     answers['prefs.get'] = failure('internal');
