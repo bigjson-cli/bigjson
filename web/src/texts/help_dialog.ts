@@ -63,6 +63,9 @@ export const focusFilter: Text = /* @__PURE__ */ made(`Focus the filter`);
 /** help: Go to a record or percentage */
 export const goTo: Text = /* @__PURE__ */ made(`Go to a record or percentage`);
 
+/** help: Go to the search */
+export const goToSearch: Text = /* @__PURE__ */ made(`Go to the search`);
+
 /** title: Filter */
 export const groupFilter: Text = /* @__PURE__ */ made(`Filter`);
 
@@ -105,6 +108,9 @@ export const openCompletion: Text = /* @__PURE__ */ made(`Open completion`);
 /** help: Open files */
 export const openFiles: Text = /* @__PURE__ */ made(`Open files`);
 
+/** help: Open the filter */
+export const openFilter: Text = /* @__PURE__ */ made(`Open the filter`);
+
 /** label: ⌥ click */
 export const optionClick: Text = /* @__PURE__ */ made(`⌥ click`);
 
@@ -128,6 +134,9 @@ export const queryFunctions: Text = /* @__PURE__ */ made(`Write exists(x), not "
 
 /** help: In a method the item is ".": write r.tags.some(. == "beta"), not "t == 'beta'" */
 export const queryItemItself: Text = /* @__PURE__ */ made(`In a method the item is ".": write r.tags.some(. == "beta"), not "t == 'beta'"`);
+
+/** help: Go to the records */
+export const searchToRecords: Text = /* @__PURE__ */ made(`Go to the records`);
 
 /** label: Shift click */
 export const shiftClick: Text = /* @__PURE__ */ made(`Shift click`);
