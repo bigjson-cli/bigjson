@@ -291,6 +291,7 @@ describe('small targets are 24 pixels large', () => {
 
 /** What may be below 1, and why: nothing of it is text that is there to be read. */
 const FADED: Record<string, string> = {
+  'filelist.css .listed .row-button': 'hidden until hovered or focused',
   'data.css .viewport .flow.waiting': 'placeholder: rows that the next frame replaces',
   'editing.css .value-input.away': 'its row is off the screen, and it keeps the focus',
   'editing.css .edit-note.away': 'the same',

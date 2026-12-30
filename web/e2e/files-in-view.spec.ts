@@ -1,0 +1,76 @@
+// The files in view (design of the simple view, section 7) with the real program: the choice, the
+// matches of every file, and what a session keeps of both.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import * as inView from '../src/texts/files_in_view.ts';
+import { applied, applyFilter, expect, record, savedSessions, test } from './page.ts';
+
+const write = (folder: string, name: string, from: number, count: number): string => {
+  const path = join(folder, name);
+  const line = (n: number) => `${JSON.stringify({ n, of: name })}\n`;
+  writeFileSync(path, Array.from({ length: count }, (_, at) => line(from + at)).join(''));
+  return path;
+};
+
+test('chooses files, says the matches of each, and comes back', async ({ page, run }, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  const files = [
+    write(folder, 'a.jsonl', 0, 1_000),
+    write(folder, 'b.jsonl', 900, 200),
+    write(folder, 'c.jsonl', 0, 10),
+  ];
+  const one = join(folder, 'one.json');
+  writeFileSync(one, '{"n": 950}');
+  const args = ['--session', 'work'];
+  const program = await run({ args, files: [...files, one] });
+  await page.goto(program.url);
+  const row = (name: string) => page.locator('#files .file').filter({ hasText: name });
+  const box = (name: string) => page.getByRole('checkbox', { name: inView.inViewName(name) });
+  const matches = (name: string) => row(name).locator('.matches');
+  const all = page.locator('.all-files');
+
+  await row('a.jsonl').locator('.open').click();
+  await expect(record(page, '1')).toBeVisible();
+  await applyFilter(page, 'n >= 900');
+  // Every one of them is counted, whatever is in view.
+  await expect(matches('a.jsonl')).toHaveText(/^100 match · /);
+  await expect(matches('b.jsonl')).toHaveText(/^200 match · /);
+  await expect(matches('c.jsonl')).toHaveText('0 match');
+  await expect(matches('one.json')).toHaveCount(0);
+  await expect(all.locator('.matches')).toHaveText(/^300 match · /);
+
+  await box('b.jsonl').click();
+  await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
+  await expect(box('one.json')).toHaveAttribute('aria-disabled', 'true');
+  await all.locator('.open').click();
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
+  // By keys: Space is the box, and all of them are chosen at once.
+  await page.keyboard.press('ArrowDown');
+  await expect(row('a.jsonl').locator('.open')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(box('a.jsonl')).not.toBeChecked();
+  await expect(record(page, '1')).toContainText('"n":900');
+  await page.keyboard.press('ControlOrMeta+a');
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
+  await box('c.jsonl').click();
+  await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
+
+  // The page tells the session some seconds later.
+  await expect
+    .poll(() => savedSessions(program).get('work')?.view)
+    .toMatchObject({
+      chosen: files.slice(0, 2),
+      wanted: { filter: 'n >= 900' },
+    });
+  await program.stop();
+  const next = await run({ args });
+  await page.goto(next.url);
+  await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
+  await expect(applied(page)).toHaveText('n >= 900');
+  await expect(box('a.jsonl')).toBeChecked();
+  await expect(box('b.jsonl')).toBeChecked();
+  await expect(box('c.jsonl')).not.toBeChecked();
+  await expect(all.locator('.matches')).toHaveText(/^300 match · /);
+});

@@ -174,11 +174,11 @@
   border: 3px solid var(--modified);
   border-radius: 50%;
 }
-/* Cut away, not gone: the Tab key reaches them. */
+/* Invisible, not gone: the Tab key reaches them, and the pointer. */
 .listed .row-button {
   position: absolute;
   top: 8px;
-  clip-path: inset(50%);
+  opacity: 0;
 }
 .listed .more {
   right: 32px;
@@ -187,14 +187,14 @@
   right: 6px;
 }
 .listed.missing .row-button {
-  clip-path: none;
+  opacity: 1;
 }
 .listed.missing .more {
   right: 6px;
 }
 .listed:hover .row-button,
 .listed:focus-within .row-button {
-  clip-path: none;
+  opacity: 1;
 }
 .file-list li.listed:hover .pick,
 .file-list li.listed:focus-within .pick {
@@ -215,7 +215,7 @@
     padding-right: 0;
   }
   .listed .row-button {
-    clip-path: none;
+    opacity: 1;
   }
   .file-list li.listed .pick {
     padding-right: 58px;

@@ -666,8 +666,13 @@ export class Session {
     const told = new Set<string>(this.#topics);
     this.#topics.clear();
     if (told.size === 0) return;
+    // What these have to tell comes with the rest, and not before it.
+    this.#actions += 1;
     if (SCREEN_TOPICS.some((topic) => told.has(topic))) this.#noteScreen();
     if (COUNTED_TOPICS.some((topic) => told.has(topic))) this.#countFiles();
+    this.#actions -= 1;
+    for (const topic of this.#topics) told.add(topic);
+    this.#topics.clear();
     for (const { topics, run } of [...this.#listeners]) {
       if (topics.some((topic) => told.has(topic))) run();
     }

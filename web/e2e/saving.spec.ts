@@ -941,7 +941,7 @@ for (const way of ['save', 'save as'] as const) {
     const args = ['--session', 'work'];
     const program = await run({ args, files: [path] });
     await openPage(page, program);
-    await expect(page.locator('#files .file .info').first()).toHaveText(/^JSONL · [\d,]+ records/);
+    await expect(page.locator('#files .file .info').first()).toHaveText(/^[\d,]+ records/);
     await page.locator('#viewport').focus();
     await page.keyboard.press('i');
     await page.getByRole('combobox', { name: 'Field to index' }).fill('level');

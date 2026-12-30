@@ -25,7 +25,7 @@ function indexFiles(program: Program): string[] {
 
 /** The records of the file on the screen are all found. */
 const indexed = (page: Page) =>
-  expect(page.locator('#files .file .info').first()).toHaveText(/^JSONL · [\d,]+ records/);
+  expect(page.locator('#files .file .info').first()).toHaveText(/^[\d,]+ records/);
 
 /** Indexes a field by keyboard, and waits until it is ready. */
 async function indexField(page: Page, field: string): Promise<void> {

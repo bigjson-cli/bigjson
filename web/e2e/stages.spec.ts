@@ -752,7 +752,7 @@ test('exports the stage', async ({ page, run }, testInfo) => {
 
 test('an index answers a stage', async ({ page, run }) => {
   await openPage(page, await run({ args: IN_SESSION, files: [large()] }));
-  await expect(page.locator('#files .file .info').first()).toHaveText(/^JSONL · [\d,]+ records/);
+  await expect(page.locator('#files .file .info').first()).toHaveText(/^[\d,]+ records/);
   const errors = await narrow(page, 'level == "error"');
   expect(errors).toBeGreaterThan(10_000);
   const ofApi = await narrow(page, 'service == "api"');
