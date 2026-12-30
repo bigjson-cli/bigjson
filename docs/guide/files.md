@@ -1,6 +1,6 @@
 # Open files
 
-bigjson opens JSON and JSONL files of any size in your browser, on your own computer. A JSONL file has one record on each line. A JSON file is read as one JSON document, and each item of its list, or each key of its object, is a record.
+bigjson opens JSON and JSONL files of any size in your browser, on your own computer. **Nothing leaves your computer** (see [what is sent where](remote.md#what-is-sent-where)). A JSONL file has one record on each line. A JSON file is read as one JSON document, and each item of its list, or each key of its object, is a record.
 
 The rest of the guide: [edit and save](edit.md) · [filters](filter.md) · [export](export.md) · [sessions and indexes](sessions.md) · [a file on a server](remote.md) · [limits](limits.md) · [speed and memory](performance.md)
 

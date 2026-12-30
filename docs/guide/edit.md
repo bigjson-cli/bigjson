@@ -49,7 +49,7 @@ A bulk change does one thing to every record that the filter lets through:
 
 A path such as `items[].price` changes the price in every item. The dialog shows how many records the change applies to, and the first three before and after. You can add it only when all of them are counted. Broken records stay as they are for set, remove and rename, and records above 64 MiB stay as well; the dialog says how many.
 
-A bulk change takes the records that matched when you added it. It is one step to undo.
+A bulk change takes the records that matched when you added it. It is one step to undo. A broken record matches no filter on a field, so **Delete matching records** leaves it: filter on `$valid == false` to find it.
 
 ## Undo, redo, discard
 
@@ -98,8 +98,8 @@ A dropped file that was copied, and piped data, are copies of bigjson: **Save** 
 | What happens | What you see, and what to do |
 |---|---|
 | Not enough free space | The message says how much is needed and how much is free. Free some space, or use **Save as…** to another disk |
-| Another program changed the file | Save refuses. You can **Reload**, which discards your changes, or **Export pending changes** first |
-| Another program still writes to the file | bigjson asks. What that program adds after the save is lost if it keeps the file open. A message above the records says so when it happens |
+| Another program changed the file | A message stands above the records, and Save refuses. Both offer **Export pending changes**, a list of your changes, and **Reload**, which discards them |
+| Lines were added to the end of a JSONL file, and the program still writes | **Save anyway** is asked. What that program adds after the save is lost if it keeps the file open. A message above the records says so when it happens |
 | The write fails | `… was not saved`, with the reason. Your file is unchanged and your changes are pending |
 
-**Export pending changes** downloads a JSON file with the changes, so that they are not lost when you have to reload. They cannot be applied to a file that has changed.
+**Export pending changes** downloads a JSON file with the changes, so that they are not lost when you have to reload. They cannot be applied to a file that has changed. When the file was changed in place, **Save as…** is not offered, because the old content is gone.

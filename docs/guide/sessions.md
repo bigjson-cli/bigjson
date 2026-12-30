@@ -22,14 +22,14 @@ It does not remember pending changes, text in a filter that you did not apply, w
 
 ## Make and open a session
 
-On the command line, `--session` opens the session of that name, or makes it. Files that you give too are added to it.
+On the command line, `--session` opens the session of that name, or makes it. Files that you give too are added to it, also those of `--from-file`, `--from-dir` and `--from-pipe`.
 
 ```sh
 bigjson --session api-errors events.jsonl
 bigjson --session api-errors
 ```
 
-`--sessions` lists the sessions: name, files, size and last use.
+`--sessions` lists the sessions: name, files, the space that the session takes on the disk (not the size of your files) and last use. A session is deleted in the page; there is no option for it.
 
 ```sh
 bigjson --sessions
@@ -79,9 +79,9 @@ bigjson --no-cache events.jsonl
 bigjson --clear-cache
 ```
 
-**An index on a field** makes filters on that field fast in a large file. It needs a session. It can be made for a list of 256 MiB or more, at most 16 fields of one list. Make it from the card of the field in the sidebar (**Index this field**), or from the drawer **Indexes** (the key `I`, or **Indexes…** in the menu of a file). The drawer also has **Stop**, **Continue**, **Delete** and **Rebuild all…**.
+**An index on a field** makes filters on that field fast in a large file. It needs a session. It can be made for a list of 256 MiB or more, at most 16 fields of one list. Make it from the card that opens beside a field in the sidebar (**Index this field**), or in the drawer **Indexes** (the key `I`, or **Indexes…** in the menu of a file): type the field in **Field to index** and choose **Add**. The drawer also has **Stop**, **Continue**, **Delete** and **Rebuild all…**.
 
-When you do not have one and a filter on one field takes long, the status bar offers **Index …**. An index does not help a text search over the whole record, and values of more than 1 KiB are not in it. All indexes on fields of one folder of sessions take at most 50 GB. An index that would take more than half as much space as its file is not kept.
+An export on the command line has no session, so it does not use these indexes. When you do not have one and a filter on one field takes long, the status bar offers **Index …**. An index does not help a text search over the whole record, and values of more than 1 KiB are not in it. All indexes on fields of one folder of sessions take at most 50 GB. An index that would take more than half as much space as its file is not kept.
 
 **Rebuild all…** reads the file again. Use it when a file was changed in a way that bigjson did not notice and records or counts look wrong: the same size and time can hide a change in the middle.
 
@@ -96,3 +96,5 @@ When you do not have one and a filter on one field takes long, the status bar of
 | **Indexes not used for 30 days** | Indexes of old sessions, and of files that left their session. The sessions stay |
 
 Files of yours are never deleted.
+
+The index cache and the copies outside of sessions are in the cache folder of your user: `~/.cache/bigjson` (Linux, or under `$XDG_CACHE_HOME`), `~/Library/Caches/bigjson` (macOS) or `%LOCALAPPDATA%\bigjson\cache` (Windows). bigjson also saves its settings, such as the recent files, in a configuration folder, also with `--read-only`.

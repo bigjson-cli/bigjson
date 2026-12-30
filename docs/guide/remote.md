@@ -17,10 +17,10 @@ With `--host`, you let other computers on a network reach it. See below.
 Run bigjson on the server with `--no-open`, forward its port with SSH, and open the printed link on your own computer.
 
 ```sh not run: needs a server
-ssh -L 4191:127.0.0.1:4191 user@example.com 'bigjson --no-open --port 4191 /var/log/app.jsonl'
+ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --read-only --no-open --port 4191 /var/log/app.jsonl'
 ```
 
-The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
+With `-t`, bigjson on the server ends when the connection does. Leave out `--read-only` when you want to edit. The server needs bigjson: see [how to build it](files.md#start). The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
 
 ```sh
 bigjson --no-open --port 4191 events.jsonl
@@ -50,7 +50,7 @@ Over such a link, a dropped file is matched by name, size and time only, and you
 bigjson --root . events.jsonl
 ```
 
-`--read-only` means that bigjson writes to none of your files, and an export can only be downloaded.
+`--read-only` means that bigjson writes to none of your files, and an export can only be downloaded. bigjson still writes its own: settings with the recent files, and for large files the index cache (`--no-cache` turns that off).
 
 ```sh
 bigjson --read-only --root . events.jsonl

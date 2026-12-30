@@ -19,7 +19,7 @@ The dialog **Export records**, or **Export matching records** with a filter, has
 |---|---|
 | The query field | An optional query, described [below](#queries) |
 | **Format** | **JSONL, one record per line**, **JSON array**, **CSV, a table with commas** or **TSV, a table with tabs** |
-| **Values that are not there** | **Leave them out**, **Write null**, or **Write this value** |
+| **Values that are not there** | **Leave them out** (in a table, an empty cell), **Write null**, or **Write this value** |
 | **Write texts as they are** | Turns off the `'` that is put before texts that a spreadsheet would run as formulas |
 | **For Excel** | Begins a table with the mark that Excel needs to read UTF-8 |
 | **Preview** | The first outputs, before the export |
@@ -78,13 +78,15 @@ bigjson export events.jsonl --query '$.map(r => ({time: r.ts, user: r.user.id, m
 | `--filter <TEXT>` | Only the records that match this [filter](filter.md). One that begins with `-` is written `--filter=TEXT` |
 | `--query <TEXT>`, `--query-file <PATH>` | A [query](#queries), or a file that holds one |
 | `--format <jsonl\|json\|csv\|tsv>` | The format. Without it, the ending of `--out` decides, else `jsonl` |
-| `--missing <omit\|JSON>` | What stands for a value that is not there. `omit`, the default, leaves it out |
+| `--missing <omit\|JSON>` | What stands for a value that is not there. `omit`, the default, leaves it out; in a table the cell is empty |
 | `--no-guard` | Do not put a `'` before texts that begin with `=`, `+`, `-` or `@` |
 | `--excel` | Begin a table with the mark that Excel needs to read UTF-8 |
 | `--in <PATH>` | Export this list inside a JSON document, not its top, such as `data.orders` |
 | `--out <PATH>`, `--overwrite` | Write to this file; replace it when it exists |
 | `--as <json\|jsonl>` | Read the file as this format |
 | `--no-cache` | Do not read or write the index cache |
+
+With a query, broken records are left out, in every format, and the last sentence says how many. To get them, export with `--filter '$valid == false'` and no query. To count matching records, export them and read the last sentence.
 
 A list inside a JSON document:
 
@@ -162,7 +164,7 @@ Inside `map` and `flatMap`, the expression looks much like JavaScript: `r.user.i
 
 It is not all of JavaScript. There are no statements, no loops and no `function`, so a query always ends. A query that can be read runs on every record: what cannot be answered is *not there*, never an error. Nothing is converted on its own: `"1" == 1` is false. There is no sorting, grouping or total over all records.
 
-A table (CSV or TSV) needs a last step that gives `{…}` with fixed names. Without a query it takes the fields of the records, from a sample, so a field that only few records have can be missing. An object inside becomes columns such as `user.id`.
+A table (CSV or TSV) needs a last step that gives `{…}` with fixed names, or for `flatMap` a list of such. Without a query it takes the fields of the records, from a sample, so a field that only few records have can be missing. An object inside becomes columns such as `user.id`.
 
 Work on one record is limited. A record that takes too much is left out, and the export says how many and which is the first.
 
