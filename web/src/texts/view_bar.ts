@@ -40,6 +40,12 @@ export const filterLine: Text = /* @__PURE__ */ made(`Filter`);
 /** reader: Found at {path:data}: {value:data} */
 export const foundAt = (path: string, value: string): Text => made(`Found at ${path}: ${value}`);
 
+/** reader: Found at {path:data} */
+export const foundName = (path: string): Text => made(`Found at ${path}`);
+
+/** reader: Found: {value:data} */
+export const foundNear = (value: string): Text => made(`Found: ${value}`);
+
 /** action: Look in all files, {count:number} match */
 export const lookInAll = (count: number): Text => made(`Look in all files, ${formatCount(count)} match`);
 
