@@ -369,7 +369,6 @@ impl Context {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             run: app.run.clone(),
             read_only: app.read_only,
-            editing: app.editing,
             roots: roots.iter().map(|root| shown_path(root)).collect(),
             limits: limits(),
             files: hub.list(),

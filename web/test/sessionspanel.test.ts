@@ -567,10 +567,10 @@ describe.each([
       ],
     ];
 
-    it('where no editing is offered, no question is about changes', async () => {
+    it('with `--read-only`, no question is about changes', async () => {
       const { backend, session } = await open(three());
       await changeIn(backend);
-      Object.assign(session.client.hello as object, { editing: false });
+      Object.assign(session.client.hello as object, { readOnly: true });
       const listed = backend.count('change.list');
       await pick(texts.leave);
       await until(() => dialog() !== undefined, 'a question');

@@ -1,12 +1,13 @@
 # bigjson
 
 bigjson opens JSON and JSONL files of any size in a web UI on your own computer.
-Records can be viewed, filtered and exported. It is one Rust program.
+Records can be viewed, filtered, edited one at a time or in bulk, and exported. It
+is one Rust program.
 
 ## State
 
-In development. Built: the viewer, the filter, export, also with a query, sessions,
-field indexes and stages. Editing and the schema check are being built.
+In development. Built: the viewer, the filter, editing, export, also with a query,
+sessions, field indexes and stages. The schema check is being built.
 
 Nothing is published yet: there is nothing to install from npm. To run it, build it
 as under "For contributors".
@@ -465,8 +466,6 @@ cargo xtask gen --dataset events --size 1GiB
 
 It prints where it wrote the file and what is in it. `cargo xtask gen --help`
 lists the options.
-
-`BIGJSON_EDITING=yes bigjson …` shows the editing in the page, which is not finished: it cannot save yet.
 
 ## Documents
 
