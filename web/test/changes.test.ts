@@ -1873,6 +1873,25 @@ describe('a file that another tab has read again', () => {
     expect(sent()).toEqual([]);
     expect(notices).toEqual([editing.recordsNotOpen]);
   });
+  it('a question that comes while a change waits is waited for, too', async () => {
+    const { changes, one, sent, notices } = await show();
+    const answers: ((isSame: boolean) => void)[] = [];
+    const ask = () => changes.trust(one, new Promise((resolve) => answers.push(resolve)));
+    ask();
+    const added = changes.add(set('0'));
+    const undone = changes.undo();
+    await settle();
+    // The user has the file read again, before the answer to the first question.
+    ask();
+    answers[0]?.(true);
+    await settle();
+    expect(sent()).toEqual([]);
+    answers[1]?.(false);
+    expect(await added).toBeNull();
+    await undone;
+    expect(sent()).toEqual([]);
+    expect(notices).toEqual([editing.recordsNotOpen, editing.recordsNotOpen]);
+  });
   it('restore does not take an entry of the new file', async () => {
     const page = await show();
     const { changes, session, one, two, backend, sent, notices } = page;

@@ -312,8 +312,10 @@ export class Changes {
   }
 
   async #untilSure(file: TabFile): Promise<void> {
-    const trust = this.#trusts.get(file);
-    if (trust && !(await trust)) throw new RequestError('not_open', editing.recordsNotOpen);
+    // Another question can come meanwhile: the user has the file read again while a change waits.
+    for (let trust = this.#trusts.get(file); trust; trust = this.#trusts.get(file)) {
+      if (!(await trust)) throw new RequestError('not_open', editing.recordsNotOpen);
+    }
   }
 
   #setSaving(file: TabFile, saving: number | null): void {
