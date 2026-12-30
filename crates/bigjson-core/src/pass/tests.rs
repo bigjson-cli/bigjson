@@ -571,6 +571,61 @@ fn kept_results_stay_within_their_limit() {
     assert!(passes.kept_bytes() <= LIMIT);
 }
 
+/// The sum of the bytes is right whatever happens to the passes: [`Passes::kept_bytes`] and
+/// each look at the limit compare it with the passes. And of what nobody uses the newest stays.
+#[test]
+fn the_sum_of_the_bytes_is_always_right() {
+    const LIMIT: u64 = 6_000;
+    let mut seed = 1_u64;
+    let mut chance = |of: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(11);
+        usize::try_from(seed >> 33).expect("it is small") % of
+    };
+    let passes = Passes::with_limit(LIMIT);
+    let _workers = workers(&passes, 2);
+    let new_file = |chunks: usize| lines(numbered(chunks as u64, |n| n % 3 == 0));
+    let mut files: Vec<_> = (0..8).map(|at| new_file(1 + at % 4)).collect();
+    let mut texts: Vec<Vec<u8>> = (0..8)
+        .map(|at| numbered(1 + at % 4, |n| n % 3 == 0))
+        .collect();
+    let mut held: Vec<Filtered> = Vec::new();
+    for _ in 0..1_500 {
+        let at = chance(files.len());
+        match chance(9) {
+            0..=2 => {
+                let name = ["a", "b", "c", "d"][chance(4)];
+                held.push(open(&passes, &files[at], name, starts_with_x()));
+            }
+            3..=5 if !held.is_empty() => drop(held.swap_remove(chance(held.len()))),
+            6 if !held.is_empty() => {
+                let one = &held[chance(held.len())];
+                wait_for("a pass", || one.count().done || one.failure().is_some());
+            }
+            7 => {
+                texts[at].extend(numbered(1, |n| n % 2 == 0));
+                grow(&files[at], texts[at].clone());
+                passes.grown(&dynamic(&files[at]));
+            }
+            8 if chance(4) == 0 => {
+                passes.forget(&dynamic(&files[at]));
+                texts[at] = numbered(2, |n| n % 3 == 0);
+                files[at] = new_file(2);
+            }
+            _ => {}
+        }
+        let state = passes.state();
+        state.bytes();
+        assert!(state.is_in_order());
+    }
+    held.clear();
+    assert!(passes.kept_bytes() <= LIMIT);
+    drop(files);
+    wait_for("the last chunks", || passes.kept_bytes() == 0);
+    assert!(passes.state().passes.is_empty());
+}
+
 #[test]
 fn kinds_take_part_in_the_limit_of_memory() {
     const CHUNKS: u64 = 20;
@@ -2627,6 +2682,77 @@ fn a_whole_chunk_counts_like_its_records() {
         assert!((all - 1.0).abs() < 1e-9, "{all}");
         passes.forget(&files[file]);
     }
+}
+
+/// What a condition finds in a file with chunks and reads of so many bytes.
+fn bytes_found(text: &str, condition: &str, is_document: bool, chunk_bytes: u64) -> (u64, u64) {
+    let read_bytes = 4;
+    let source = Arc::new(text.as_bytes().to_vec());
+    let file: Arc<dyn Container> = if is_document {
+        let sizes = Sizes {
+            chunk_bytes,
+            read_bytes,
+        };
+        let root = Containers::with_sizes(sizes).document(source, 0);
+        root.expect("it opens")
+    } else {
+        Arc::new(crate::jsonl::Lines::with_chunks(
+            source,
+            0,
+            chunk_bytes,
+            read_bytes,
+        ))
+    };
+    file.index(&Cancel::new()).expect("it reads");
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = ByCondition::of(condition);
+    let count = wait_until_done(&passes.open(&file, "x", test, 0, 0, no_news()));
+    (count.matched, count.matched_bytes)
+}
+
+#[test]
+fn the_bytes_of_the_matches() {
+    let lines = |text: &str, chunk| bytes_found(text, ". == 1", false, chunk);
+    // With the line end, however it is written, but for the last one of the chunk.
+    assert_eq!(lines("1\n2\n1\n2\n", 100), (2, 4));
+    assert_eq!(lines("1\r\n2\r\n1\r\n2\r\n", 100), (2, 6));
+    assert_eq!(lines("1\n2\n1\n", 100), (2, 3));
+    assert_eq!(lines("1\n2\n1\r\n", 100), (2, 3));
+    assert_eq!(lines("1\n2\n1", 100), (2, 3));
+    // The blanks of a line are its text.
+    assert_eq!(lines("2\n 1 \n", 100), (1, 3));
+    assert_eq!(lines("2\n2\n", 100), (0, 0));
+    assert_eq!(lines("", 100), (0, 0));
+
+    let array = |text: &str| bytes_found(text, ". == 1", true, 100);
+    // An item to the start of the next one, with the comma and the blanks between them.
+    assert_eq!(array("[ 1 , 2 ,\n1  ]"), (2, 5));
+    assert_eq!(array("[1,1]"), (2, 3));
+    // A member begins with its name.
+    assert_eq!(array("{\"a\": 1, \"b\": 2, \"c\": 1}"), (2, 14));
+
+    // One that goes on over several chunks belongs to the first of them.
+    let long = format!("[{}]", "7,".repeat(50));
+    let text = format!("{long}\n2\n{long}\n2\n");
+    let found = bytes_found(&text, "$bytes > 50", false, 10);
+    assert_eq!(found, (2, 2 * long.len() as u64));
+    // The same in chunks that hold both of its neighbours.
+    let found = bytes_found(&text, "$bytes > 50", false, 1_000);
+    assert_eq!(found, (2, 2 * (long.len() as u64 + 1)));
+}
+
+#[test]
+fn every_record_is_the_whole_file() {
+    let line = |number: u64| format!("{{\"a\":{number}}}\r\n");
+    let text: String = (0..3_000).map(line).collect();
+    // One chunk: no record goes over a border, and the last line end belongs to no record.
+    let (matched, bytes) = bytes_found(&text, "a >= 0", false, 1 << 20);
+    assert_eq!((matched, bytes), (3_000, text.len() as u64 - 2));
+    let items: Vec<String> = (0..3_000).map(|number| number.to_string()).collect();
+    let text = format!("[{} ]", items.join(" ,\n"));
+    let (matched, bytes) = bytes_found(&text, ". >= 0", true, 1 << 20);
+    assert_eq!((matched, bytes), (3_000, text.len() as u64 - 3));
 }
 
 /// The offset and the length of each read.
