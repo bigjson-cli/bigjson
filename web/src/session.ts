@@ -252,6 +252,8 @@ export class Session {
   readonly #refused = new WeakSet<Windows>();
   /** The change state of the file when a view was opened. */
   readonly #openedAt = new WeakMap<Windows, number>();
+  /** `TabFile.rewrites` when a view was asked for. */
+  readonly #askedAt = new WeakMap<Windows, number>();
   /** The lines that keep their places when the records of a new change state are there. */
   readonly #pins = new WeakMap<Windows, LineRef>();
   /** As the server told them last. */
@@ -1228,6 +1230,7 @@ export class Session {
     if (!file) return;
     this.#act(() => {
       file.disk = event;
+      if (event.what !== 'grown') file.rewrites += 1;
       if (event.what === 'changed') this.#forgetChange(file);
       this.emit('disk');
     });
@@ -1571,6 +1574,7 @@ export class Session {
     const isFiltered = spec !== null;
     place.waiting = null; // or it would take the place of this one
     const wasIndexed = place.file.indexed === 1;
+    const { rewrites } = place.file;
     const opened = await this.#openView({ file: info.id, container: place.path, spec }).catch((error) => {
       if (!isWanted()) return null;
       const failure = asError(error);
@@ -1599,6 +1603,7 @@ export class Session {
     place.opening = null;
     place.takeView(windows, stopCount);
     this.#openedAt.set(windows, place.file.pending.rev);
+    this.#askedAt.set(windows, rewrites);
     // Of a change that came while it was being opened, it has not heard.
     windows.refresh(place.file.pending.rev, null);
     // Another tab can save before anybody looks here, or when the user has left the list.
@@ -1906,6 +1911,8 @@ export class Session {
   #isShown(place: TabPlace, wanted: Wanted): boolean {
     const { windows, filter, file } = place;
     if (!windows || place.isBroken || place.count?.cancelled) return false;
+    // What was counted before is about bytes that may be gone. The server knows.
+    if (filter !== null && file.rewrites !== this.#askedAt.get(windows)) return false;
     // Records that were changed since stay listed until the filter is applied again: now.
     const hasKept = filter !== null && file.pending.rev > (this.#openedAt.get(windows) ?? 0);
     return !hasKept && keyOfWanted(wanted) === keyOfWanted(place.applied);
