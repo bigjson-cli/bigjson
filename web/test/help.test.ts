@@ -12,14 +12,16 @@ import { closePages, openPage, press } from './panels-page.ts';
 const focusTree = vi.hoisted(() => vi.fn());
 vi.mock('../src/stagespanel.ts', () => ({ mountStagesPanel: () => ({ focus: focusTree }) }));
 
-/** What the panel of the pending changes does with the key is its own matter. */
-const save = vi.hoisted(() => vi.fn());
-vi.mock('../src/pending.ts', () => ({ mountPending: () => ({ save }) }));
+/** What the panel of the pending changes does with the keys is its own matter. */
+const { save, undo, redo } = vi.hoisted(() => ({ save: vi.fn(), undo: vi.fn(), redo: vi.fn() }));
+vi.mock('../src/pending.ts', () => ({ mountPending: () => ({ save, undo, redo }) }));
 
 const [, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
 afterEach(closePages);
-afterEach(() => save.mockClear());
+afterEach(() => {
+  for (const key of [save, undo, redo]) key.mockClear();
+});
 
 const help = () => document.querySelector(`dialog[aria-label="${helpDialog.title}"]`);
 /** The groups of the dialog, each with its keys and what they do. */
@@ -257,8 +259,6 @@ const [ctrl, shift] = [{ ctrlKey: true }, { ctrlKey: true, shiftKey: true }];
 /** A page with an open file, and what is called of its changes. */
 async function editing() {
   const { session } = await openPage({ samples: [orders] });
-  const undo = vi.spyOn(session.changes, 'undo').mockResolvedValue();
-  const redo = vi.spyOn(session.changes, 'redo').mockResolvedValue();
   const calls = () => [save, undo, redo].map(({ mock }) => mock.calls.length);
   return { session, calls };
 }

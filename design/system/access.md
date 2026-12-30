@@ -31,7 +31,8 @@ On a Mac `⌘` stands for `Ctrl`. A single letter does nothing while text is typ
 ## Screen readers
 
 - A button with only an icon has the same words as label and as tooltip.
-- What changes by itself is told through one quiet status line: the end of a count, not each step.
+- What changes by itself is told through one quiet status line: the end of a count, not each step. A save tells its begin and its end.
+- What a key has done is told too, also when what shows it goes away: `Undo is done, nothing is pending`.
 - Errors that stop an action are told at once.
 - The marks in the gutter have labels: `Changed`, `New record`, `Deleted`.
 
