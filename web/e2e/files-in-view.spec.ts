@@ -121,6 +121,8 @@ test('a file that is read as one object leaves the list of records, and comes ba
     await expect(title(tab)).toHaveText(inView.allTitle(3));
   }
 
+  // A page behind another one draws slowly.
+  await page.bringToFront();
   await reopen(sidebar.reopenJson);
   // Where it was asked for, it is shown alone; the other tab goes on with those that are left.
   await expect(title(page)).toHaveText('one.jsonl');
