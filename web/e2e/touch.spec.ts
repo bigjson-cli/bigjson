@@ -103,6 +103,28 @@ test('a tap opens a record, and a swipe from the same place does not', async ({ 
   await expect(record(page, '20')).toHaveText(/\{$/);
 });
 
+test('a tap after a flick to an end of the list is a tap', async ({ page, run }, testInfo) => {
+  const program = await run({ files: [write(testInfo.outputPath('.'), 'a.jsonl', 2_000)] });
+  await page.goto(program.url);
+  await expect(record(page, '1')).toBeVisible();
+  const hand = await handOn(page);
+  const tapOn = async (number: string) => {
+    const box = await record(page, number).locator('.num').boundingBox();
+    if (!box) throw new Error('no row');
+    await hand.down([box.x + box.width / 2, box.y + box.height / 2]);
+    await hand.lift();
+    await expect(record(page, number)).toHaveClass(/current/, { timeout: 2_000 });
+  };
+  await hand.swipe([200, 200], [200, 700], true);
+  expect(await depth(page)).toBe(0);
+  await tapOn('5');
+  await page.keyboard.press('End');
+  await expect(record(page, '2,000')).toBeVisible();
+  await hand.swipe([200, 700], [200, 200], true);
+  await screen(page);
+  await tapOn('1,995');
+});
+
 test('a finger that selects text moves nothing', async ({ page, run }, testInfo) => {
   const program = await run({ files: [write(testInfo.outputPath('.'), 'a.jsonl', 60)] });
   await page.goto(program.url);

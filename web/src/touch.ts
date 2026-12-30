@@ -16,10 +16,31 @@ const FADING = 325;
 /** Milliseconds within which the click of a finger comes after it has left. */
 const CLICK_TIME = 500;
 
+/** Pixels before its end at which the movement stops. It is so slow there that nobody sees it. */
+const REST = 3;
+/** Milliseconds for which rows that go on may stand still, because the next ones are not read yet. */
+const PATIENCE = 150;
+
+/** A row as it was drawn, and where. */
+interface Drawn {
+  id: string;
+  line: { key: string };
+  y: number;
+}
+
 export interface TouchEvents {
   moveBy(pixels: number): void;
   /** What the rows were moved by, and could not follow yet, is given up. */
   stop(): void;
+  /** The rows on the screen. */
+  rows(): readonly Drawn[];
+}
+
+/** Whether what is drawn now stands where it stood before. A sum of fractions is never quite the same. */
+function isStill(before: readonly Drawn[], now: readonly Drawn[]): boolean {
+  const row = now[now.length >> 1];
+  const same = before.find(({ id, line }) => id === row?.id && line.key === row.line.key);
+  return row === undefined || (same !== undefined && Math.abs(same.y - row.y) < 0.01);
 }
 
 /** The ends of a selection. `null`: no text is selected. */
@@ -48,7 +69,9 @@ export class Touch {
   #finger: Finger | null = null;
   /** The movement that goes on without a finger. Another one, or `null`, ends it. */
   #glide: object | null = null;
-  /** This finger has moved the rows, has stopped them or is one of two: it clicks on nothing. */
+  /** The rows really move with it. They do not at an end of the list, or where records are missing. */
+  #isMoving = false;
+  /** This finger has moved the rows, has stopped them, or is one of two: it clicks on nothing. */
   #isNoTap = false;
   /** When it has left. */
   #leftAt = 0;
@@ -62,7 +85,7 @@ export class Touch {
     document.addEventListener(
       'pointerdown',
       ({ pointerType, isPrimary }) => {
-        this.#isNoTap = pointerType === 'touch' && (this.#glide !== null || !isPrimary);
+        this.#isNoTap = pointerType === 'touch' && ((this.#glide !== null && this.#isMoving) || !isPrimary);
         this.#halt();
       },
       options,
@@ -141,16 +164,29 @@ export class Touch {
   #goOn(speed: number): void {
     const glide = {};
     this.#glide = glide;
+    this.#isMoving = true;
     const start = performance.now();
+    let movedAt = start;
+    let rows: readonly Drawn[] = [];
     const way = speed * FADING;
     let done = 0;
     const step = () => {
       if (this.#glide !== glide) return;
-      const left = Math.exp((start - performance.now()) / FADING);
+      const time = performance.now();
+      const before = rows;
+      rows = this.#on.rows();
+      this.#isMoving = !isStill(before, rows);
+      if (this.#isMoving) movedAt = time;
+      // An end, or records that cannot be read. What is left of the way must not come later.
+      if (time - movedAt > PATIENCE) {
+        this.#halt();
+        return;
+      }
+      const left = Math.exp((start - time) / FADING);
       const now = way * (1 - left);
       this.#on.moveBy(now - done);
       done = now;
-      if (Math.abs(way * left) < 0.5) this.#glide = null;
+      if (Math.abs(way * left) < REST) this.#glide = null;
       else requestAnimationFrame(step);
     };
     requestAnimationFrame(step);

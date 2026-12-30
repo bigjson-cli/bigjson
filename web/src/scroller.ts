@@ -308,6 +308,7 @@ export class Scroller {
       stop: () => {
         this.#wheel = 0;
       },
+      rows: () => this.#layout.rows,
     });
     // What was about to be said would come into the filter or a dialog.
     host.addEventListener('focusout', () => this.#hush());

@@ -3,7 +3,7 @@
 // test: a frame takes 16 milliseconds, and a move as many as the test says.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DemoOptions } from '../src/demo/server.ts';
-import { until } from './backend.ts';
+import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
 
@@ -62,7 +62,7 @@ interface Press extends PointerEventInit {
 
 /** A pointer on the records. `move` and `lift` say how many milliseconds went by before. */
 function finger(shown: Shown, press: Press = {}) {
-  const { on = shown.rows()[5] as Element, ...init } = press;
+  const { on = shown.rows()[5] ?? shown.host, ...init } = press;
   const captured = vi.fn();
   shown.host.setPointerCapture = captured;
   const send = (type: string, clientY: number, more: PointerEventInit = {}) => {
@@ -307,6 +307,77 @@ describe('what stops the rows', () => {
     await still();
     expect(shown.numbers()[0]).toBe('100');
     expect(shown.anchor().px).toBe(0);
+  });
+});
+
+describe('when the rows cannot go on', () => {
+  /** So many frames are drawn. */
+  async function draw(count: number): Promise<void> {
+    const end = clock + count * FRAME;
+    while (clock < end) {
+      if (frame.length === 0) clock += FRAME;
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+  }
+  /** A finger comes and leaves without a move. */
+  function tap(shown: Shown): boolean {
+    const touch = finger(shown);
+    touch.down(100);
+    touch.lift(50);
+    return click(shown, shown.rows()[3]);
+  }
+
+  it.each([
+    ['start', 100],
+    ['end', -100],
+  ])('at the %s of the list, a tap is a tap, and the movement ends', async (where, by) => {
+    const shown = await show();
+    if (where === 'end') shown.session.goTo('last');
+    await still();
+    const at = depth(shown);
+    fling(shown, by);
+    await draw(4);
+    expect(tap(shown)).toBe(true);
+    fling(shown, by);
+    await draw(20);
+    expect(frame).toEqual([]); // nothing runs on unseen
+    await still();
+    expect(depth(shown)).toBe(at);
+  });
+
+  it('after a flick has brought them there', async () => {
+    const shown = await show();
+    shown.session.goTo({ number: 20 });
+    await still();
+    fling(shown, 100);
+    await until(() => depth(shown) === 0, 'the start');
+    await draw(4);
+    expect(tap(shown)).toBe(true);
+  });
+
+  it('because a window fails', async () => {
+    const shown = await show({ samples: [records(100_000)] });
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? failure('read_failed') : undefined);
+    fling(shown, -4_000);
+    await draw(20);
+    const at = depth(shown);
+    expect(frame).toEqual([]);
+    expect(tap(shown)).toBe(true);
+    // Nothing is left over of the way: they go back at once.
+    shown.wheel(-10);
+    await still();
+    expect(depth(shown)).toBeCloseTo(at - 10, 5);
+  });
+
+  it('for a moment only, they go on', async () => {
+    const shown = await show({ samples: [records(100_000)] });
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    fling(shown, -1_000);
+    await draw(5);
+    const at = depth(shown);
+    shown.backend.release();
+    await still();
+    expect(depth(shown)).toBeGreaterThan(at + 10_000);
   });
 });
 
