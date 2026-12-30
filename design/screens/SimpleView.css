@@ -48,9 +48,9 @@ aside h2{margin:0;padding:10px 12px 6px;color:var(--muted);font-size:12px;font-w
 #files .tickbox{display:grid;place-items:center end;padding-right:6px}
 #files .name{min-height:42px;padding:4px 10px 4px 4px;overflow:hidden;text-align:left;text-overflow:ellipsis;white-space:nowrap}
 #files .name small{display:block;color:var(--quiet);font-size:12px}#files .name .hit{color:var(--text)}#files small{line-height:16px}
-#files li:not(.on) .name{color:var(--muted)}#files .allrow .name{color:var(--text)}
+#files li:not(.on) .name{color:var(--muted)}#files .allrow .name{color:var(--text);font-weight:600}#files small{font-weight:400}
 #files li .name:has(.nil){color:var(--muted)}#files li:not(.x) .name:has(.hit){color:var(--text)}
-#files .allrow{position:sticky;top:0;z-index:1;background:var(--raised)}#files .allrow:is(:hover,[data-hover]){background:var(--hover)}
+#files .allrow{position:sticky;top:0;z-index:1;background:var(--raised);border-bottom:1px solid var(--border)}#files .allrow button{padding-top:9px;padding-bottom:9px}#files .allrow:is(:hover,[data-hover]){background:var(--hover)}
 #files button:focus-visible{outline-offset:-2px}
 .box{display:grid;place-items:center;width:15px;height:15px;border:1px solid var(--edge);border-radius:4px;background:var(--input)}
 .tickbox:is(:hover,[data-hover]) .box{border-color:var(--text)}

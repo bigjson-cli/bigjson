@@ -83,7 +83,8 @@ Both stand side by side where there is room, else one below the other. The reaso
 - Its name, and below it the size of the file as today: `5,000 records · 1.4 MB`.
 - While something narrows the list, a line stands above that one, with the matches and their size: `84 match · 24 KB`. In a schema check it says `39 do not fit · 11 KB`.
 - Every file has these lines, also one that is not in view, and `All files` has the sums. A file without a match is quieter, and says `0 match`.
-- `All files` stays at the top when the list scrolls.
+- `All files` is the heading of the list: there is no other heading above it, and it stays at the top when the list scrolls.
+- **[filled in]** With one open file there is nothing to choose: the heading is `File`, without a box, and the row of the file has none either.
 
 **The records of several files**
 
