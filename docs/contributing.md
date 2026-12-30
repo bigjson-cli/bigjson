@@ -88,9 +88,15 @@ lists the options.
 
 ## The pictures of the README
 
-`docs/images/view-light.png` and `view-dark.png` are taken by hand; no script makes them. Take
-them again when the page changes: open `events.jsonl` of
-`cargo xtask gen --records 20000 --out events.jsonl` in Chromium, in a window of 1000 by 560 at
-twice the size (`deviceScaleFactor: 2`), once for each color scheme, with the filter
-`level == "error" and latency_ms > 500` applied. When you make the files smaller, compare the
-colors with those of the page.
+`docs/images/view-light.png` and `view-dark.png` show `events.jsonl` of
+`cargo xtask gen --records 20000 --out events.jsonl` with the filter
+`level == "error" and latency_ms > 500`. Take them again when the page changes. After
+`npm run build` in `web/` and `cargo build --release -p bigjson -p xtask`, in `web/`:
+
+```sh
+npm run pictures
+```
+
+Two runs on one computer write the same bytes: the time that the count took is shown as
+`0.0 s`, and the files keep to 256 colors of the page. `BIGJSON_CHROMIUM` names another
+browser, as above, and `BIGJSON_BIN` another program.
