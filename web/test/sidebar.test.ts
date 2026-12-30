@@ -426,6 +426,8 @@ it('the field list', async () => {
     ['two', filters.typeMix, ''],
     ['all', filters.typeBool, ''],
   ]);
+  const mixed = [...$('fields').querySelectorAll('.type')].map(({ classList }) => classList.contains('mix'));
+  expect(mixed).toEqual([false, true, false]);
   expect($('field-count').textContent).toBe('3');
   closePages();
   await withProfile(profile(fields, true));

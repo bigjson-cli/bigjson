@@ -174,6 +174,7 @@ it('the status bar counts', async () => {
   const isRunning = () => !$('st-cancel').hidden;
   expect(tell({ share: 0.4099, matched: 500, checked: 40_000 })).toBe(statusBar.counting(40));
   expect([$('st-filter').hidden, isRunning()]).toEqual([false, true]);
+  expect($('st-cancel').textContent).toBe('Stop');
   $('st-cancel').click();
   await until(() => session.place?.count?.cancelled === true, 'the stop');
   expect(backend.count('cancel')).toBe(1);

@@ -109,6 +109,10 @@ it('the banner names the file on the screen', async () => {
   expect(said()).toBe(banners.deleted(events.name));
   session.activate(session.files[1] as FileTab);
   await until(() => said() === banners.deleted(users.name), 'the other name');
+  // A file can get another name.
+  const files = session.files.map(({ info }, at) => (at === 1 ? { ...info, name: 'new.jsonl' } : info));
+  backend.push({ ev: 'files.updated', files });
+  await until(() => said() === banners.deleted('new.jsonl'), 'the new name');
 });
 
 it('the focus goes to the records when the banner goes', async () => {
