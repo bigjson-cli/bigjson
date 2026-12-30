@@ -80,12 +80,6 @@ pub static RECENT_STAGES: Text = Text::fixed("Stages of before");
 /// action: Remove the filter
 pub static REMOVE_FILTER: Text = Text::fixed("Remove the filter");
 
-/// action: Schema
-pub static SCHEMA_BUTTON: Text = Text::fixed("Schema");
-
-/// hint: Check the records against a schema
-pub static SCHEMA_HINT: Text = Text::fixed("Check the records against a schema");
-
 /// placeholder: Search the records
 pub static SEARCH: Text = Text::fixed("Search the records");
 

@@ -817,7 +817,8 @@ export class Session {
   openPart(place: Place): void {
     const own = this.#placeOfLine(place.file.info.id);
     if (!own || own !== place || own.windows || own.opening) return;
-    void this.#open(own, this.#nextOf(own));
+    // What is on its way elsewhere opens it once more when it is there.
+    void this.#open(own, own.applied);
   }
 
   /** Lets go of the view of a file in view. It is opened again when somebody comes near. */
@@ -985,14 +986,21 @@ export class Session {
           this.#arrived.add(file);
           return file;
         }
-        const { kind } = known.info;
+        const { kind, holds } = known.info;
+        const root = known.knownPlace([]);
+        // What narrows the lists does not narrow an object, and the other way round.
+        const isOther = info.holds !== holds && root !== null;
+        if (isOther) {
+          if (root.scope === this.#scope) this.#orphan = this.#newsOf(root) ?? this.#orphan;
+          this.#drop(root);
+        }
         if (known.take(info, this.#depth)) {
           isNew = true;
           this.changes.check(known);
           // The end of its index can be told here first.
           if (known.indexed === 1) this.#openReached(known, 0);
           this.emit('index');
-          if (info.kind !== kind && known === this.#active) this.#show();
+          if ((info.kind !== kind || isOther) && known === this.#active) this.#show();
         }
         return known;
       });
@@ -1001,7 +1009,7 @@ export class Session {
         if (this.#files.includes(file)) continue;
         this.#arrived.delete(file);
         const root = file.knownPlace([]);
-        if (root) this.#orphan = this.#newsOf(root) ?? this.#orphan;
+        if (root?.scope === this.#scope) this.#orphan = this.#newsOf(root) ?? this.#orphan;
         for (const place of file.places) this.#drop(place);
       }
       // The next file that is opened begins with all of its records.
@@ -1102,28 +1110,38 @@ export class Session {
 
   /**
    * What narrows the files in view, and which they are, by a session. `isAll`: it has brought all
-   * files, and not some that were missing.
+   * files, and not some that were missing. `fresh`: the files whose places are new, and in the end
+   * all that have to be shown again.
    */
-  #takeWanted(
-    saved: OpenSession | null,
-    isAll: boolean,
-    restored: ReadonlySet<TabFile>,
-    first: TabFile | null,
-  ): void {
-    const shown = saved?.view.active ?? first?.info.path ?? null;
+  #takeWanted(saved: OpenSession | null, isAll: boolean, fresh: Set<TabFile>, first: TabFile | null): void {
+    const { active = null, wanted } = saved?.view ?? {};
+    const isObject = (path: string) =>
+      this.#files.some(({ info }) => info.path === path && info.holds !== 'list');
+    // In a state of an older bigjson the filter and the stage are those of the file on the screen,
+    // and when that is missing, another one is there.
+    const isThere = wanted !== undefined || this.#files.some(({ info }) => info.path === active);
+    const shown = (isThere ? active : null) ?? first?.info.path ?? null;
     // Only the file on the screen goes on in the stage that a session has shown. For the others
     // their stages are in the tree, as before.
-    for (const file of restored) {
+    for (const file of fresh) {
       const root = file.knownPlace([]);
-      if (root && (file.info.path !== shown || !isAll)) root.joins = null;
+      if (root?.scope === this.#scope && (file.info.path !== shown || !isAll)) root.joins = null;
     }
-    if (saved && restored.size > 0) {
-      const { others } = wantedOf(saved.view, shown);
+    if (saved && (fresh.size > 0 || isAll)) {
+      const { others } = wantedOf(saved.view, shown, isObject);
       if (others.length > 0) void this.#keepFilters(others);
     }
     if (!isAll) return;
+    const before = this.#narrows;
     this.#orphan = null;
-    this.#scope.restore(saved ? wantedOf(saved.view, shown).wanted : {});
+    this.#scope.restore(saved ? wantedOf(saved.view, shown, isObject).wanted : {});
+    // Another tab hears of the files first, and has shown them with what was applied until then.
+    const now = keyOfWanted(this.#narrows);
+    for (const { file, windows, opening } of this.#roots) {
+      if ((!windows && !opening) || keyOfWanted(opening?.wanted ?? before) === now) continue;
+      this.#drop(file.placeAt([], this.#depth));
+      fresh.add(file);
+    }
     const chosen = new Set(saved?.view.chosen);
     const files = this.#files.filter(({ info }) => chosen.has(info.path)).map(({ info }) => info.id);
     const last = first?.info.id ?? null;
@@ -1143,7 +1161,14 @@ export class Session {
 
   /** Says whether the file has other places now. */
   #restore(file: TabFile, saved: OpenSession | null): boolean {
-    const places = saved ? placesFor(saved.view, file.info.path) : [];
+    const { active, wanted } = saved?.view ?? {};
+    // There the filter of the files in view stands once more, which is none of an object.
+    const isWitness = wanted !== undefined && active === file.info.path && file.info.holds !== 'list';
+    const places = (saved ? placesFor(saved.view, file.info.path) : []).map((place) => {
+      if (!isWitness || place.container.length > 0) return place;
+      const { filter: _, ...rest } = place;
+      return rest;
+    });
     const before = file.places;
     if (!file.restore(places, this.#depth)) return false;
     for (const place of before) this.#drop(place);
@@ -1553,10 +1578,11 @@ export class Session {
 
   /**
    * What the next view of a place shows, when nobody asks for something else: the search of now,
-   * with the filter that is on its way, or waits for the index, or is there.
+   * with the filter that is on its way, here or in another file, or waits for the index, or is there.
    */
   #nextOf(place: TabPlace): Wanted {
-    const asked = place.opening ?? place.waiting;
+    const others = place.scope === this.#scope ? this.#roots.map((other) => this.#newsOf(other)) : [];
+    const asked = place.opening ?? place.waiting ?? others.find(Boolean);
     return { ...(asked?.wanted ?? place.applied), search: place.nextSearch };
   }
 
@@ -1569,14 +1595,14 @@ export class Session {
     this.#recent = this.#recent.filter((other) => other !== place);
   }
 
-  /** The places of whole files: they share one search and one filter. */
+  /** The places of the files that are lists: they share one search and one filter. */
   get #roots(): TabPlace[] {
-    return this.#files.flatMap((file) => file.knownPlace([]) ?? []);
+    const roots = this.#files.flatMap((file) => file.knownPlace([]) ?? []);
+    return roots.filter(({ scope }) => scope === this.#scope);
   }
 
   /** One file shows another search or filter now. The views of the others are old. */
   #leaveOld(by: InScope, before: Scope['filter']): void {
-    const old = keyOfWanted({ ...NOTHING, search: before?.search ?? '', filter: before?.text ?? '' });
     for (const place of this.#roots) {
       const { windows, opening, editor } = place;
       if (place === by) continue;
@@ -1585,8 +1611,7 @@ export class Session {
       if (!windows && !opening) continue;
       // Only a view is told where the record of the editor is after a save.
       if (place !== this.#place && !(editor && windows)) this.#drop(place);
-      // A newer filter can be on its way here.
-      else if (!opening || keyOfWanted(opening.wanted) === old) void this.#open(place);
+      else void this.#open(place);
     }
     if (by !== this.#place && this.#place?.scope === this.#scope) this.emit('filter');
   }
@@ -1609,6 +1634,19 @@ export class Session {
     return isNews ? opening : null;
   }
 
+  /** A newer search or filter ends what is on its way in the other files. `next`: its view. */
+  #endNews(by: TabPlace, next: Promise<boolean>): void {
+    if (by.scope !== this.#scope) return;
+    for (const place of this.#roots) {
+      const news = place === by ? null : this.#newsOf(place);
+      if (!news) continue;
+      news.next = next;
+      place.opening = null;
+      // Its rows are of what was there before the applied one.
+      if (this.#hasOldView(place)) this.#drop(place);
+    }
+  }
+
   /**
    * Another file is shown while a search or a filter was on its way: it goes along. `false`: none
    * was, or the view here has it already.
@@ -1616,11 +1654,16 @@ export class Session {
   #takeOver(place: TabPlace): boolean {
     if (place.scope !== this.#scope) return false;
     const others = this.#roots.filter((other) => other !== place);
-    const { pause } = place;
-    // After a key in the search the view that is on its way here is old, too.
-    const own = pause && this.#newsOf(place);
+    const { pause, windows, opening } = place;
+    // The search can have ended without a view while no list was on the screen.
+    const isOld = opening
+      ? !opening.held && opening.wanted.search !== place.nextSearch
+      : windows !== null && !isSearchApplied(place);
+    const isBehind = pause !== null || isOld;
+    // Then the view that is on its way here is old, too.
+    const own = isBehind && this.#newsOf(place);
     const before = own || others.map((other) => this.#newsOf(other)).find(Boolean) || this.#orphan;
-    if (!before && !pause) return false;
+    if (!before && !isBehind) return false;
     if (before?.held) {
       // "Show in context" ends both. Its record is not in this file.
       place.search = '';
@@ -1660,11 +1703,14 @@ export class Session {
       return Promise.resolve(false);
     }
     if (place.scope === this.#scope) this.#orphan = null;
-    // It has the search of now, or ends it: nothing is left to wait for.
-    const { pause } = place;
-    clearTimeout(pause?.timer);
-    place.pause = null;
     const { held } = to;
+    // With the search of now, or without any, nothing is left to wait for. The view of another file
+    // in the list has only what is applied.
+    const pause = held || wanted.search === place.nextSearch ? place.pause : null;
+    if (pause) {
+      clearTimeout(pause.timer);
+      place.pause = null;
+    }
     const request: Opening = {
       ...{ wanted, isOpen: Promise.resolve(false), next: null },
       ...(held && { held }),
@@ -1967,7 +2013,7 @@ export class Session {
         }
         // The search that came with it is not refused.
         const isSearchLost = place.filter?.text !== text && !isSearchApplied(place);
-        if (!place.windows || isSearchLost) void this.#open(place);
+        if (!place.windows || isSearchLost || this.#hasOldView(place)) void this.#open(place);
       } else if (!place.windows) {
         place.failed = error;
         if (isOnScreen) {
@@ -2088,13 +2134,13 @@ export class Session {
     const wish = Symbol('filter');
     this.#wishes.set(place.scope, wish);
     const { joins } = place;
-    if (this.#isShown(place, wanted)) {
-      place.opening = null; // a view that is on its way is not wanted any more
-    } else if (
-      !(await this.#open(place, wanted)) ||
-      // Below the stage of a session it is only a part of what is applied.
-      (joins === null && place.applied.filter !== wanted.filter)
-    ) {
+    const isShown = this.#isShown(place, wanted);
+    if (isShown) place.opening = null; // a view that is on its way is not wanted any more
+    const isOpen = isShown ? Promise.resolve(true) : this.#open(place, wanted);
+    this.#endNews(place, isOpen);
+    // Below the stage of a session it is only a part of what is applied.
+    const isLost = async () => !(await isOpen) || (joins === null && place.applied.filter !== wanted.filter);
+    if (!isShown && (await isLost())) {
       if (this.#wishes.get(place.scope) === wish) this.#tellLost(place, wanted.filter);
       return false;
     }
@@ -2165,6 +2211,7 @@ export class Session {
     if (isSeen && !isShown) {
       const isOpen = this.#open(place, wanted, before ?? {});
       if (before) before.next = isOpen;
+      this.#endNews(place, isOpen);
       if (place.pause !== pause) return;
       if (place === this.#place) this.emit('filter');
     } else if (before) {
@@ -2173,6 +2220,7 @@ export class Session {
       place.opening = null;
       if (place === this.#place) this.emit('filter');
     }
+    if (isShown) this.#endNews(place, Promise.resolve(true));
     clearTimeout(pause?.timer);
     place.pause = null;
     pause?.end(isSearchApplied(place));
@@ -2211,7 +2259,8 @@ export class Session {
     this.#wishes.delete(place.scope);
     place.opening = null;
     // Before the first view there is nothing to stay with, so it is asked for again.
-    if (place.windows && (place.pause || isSearchApplied(place))) this.emit('filter');
+    const isRight = place.windows && !this.#hasOldView(place);
+    if (isRight && (place.pause || isSearchApplied(place))) this.emit('filter');
     else void this.#open(place);
   }
 
@@ -2232,7 +2281,9 @@ export class Session {
     const place = this.#place;
     if (!place?.filter) return;
     this.#wishes.delete(place.scope);
-    await this.#open(place, NOTHING, { held: line });
+    const isOpen = this.#open(place, NOTHING, { held: line });
+    this.#endNews(place, isOpen);
+    await isOpen;
   }
 
   /** Stops the count of the view, and with it what still searches for its records. */

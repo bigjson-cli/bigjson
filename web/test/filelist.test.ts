@@ -384,6 +384,18 @@ describe('the menu of a file', () => {
     expect(host.chosen.files).toEqual([1]);
   });
 
+  it('its name for a reader has that of the file', () => {
+    mount({ missing: [{ path: '/data/gone.json', name: 'gone.json', reason: texts.files }] });
+    const named = shown('.more').map((button) =>
+      (button.getAttribute('aria-labelledby') ?? '')
+        .split(' ')
+        .map((id) => document.getElementById(id))
+        .map((one) => one && (labelOf(one) ?? one.textContent)),
+    );
+    const files = ['file-1.json', 'file-2.json', 'file-3.json', 'gone.json'];
+    expect(named).toEqual(files.map((one) => [common.more, one]));
+  });
+
   it('and the button that closes it', () => {
     mount();
     const closing = shown<HTMLButtonElement>('.close');
@@ -520,6 +532,14 @@ describe('files come and go', () => {
   it('the focus of All files goes to the one file that is left', () => {
     mount();
     name(0).focus();
+    host.files = [file(1)];
+    host.show();
+    expect(document.activeElement).toBe(names()[0]);
+  });
+
+  it('the focus of a box that goes is that of the name beside it', () => {
+    mount();
+    box(1).focus();
     host.files = [file(1)];
     host.show();
     expect(document.activeElement).toBe(names()[0]);
