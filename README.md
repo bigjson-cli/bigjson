@@ -7,7 +7,7 @@ Rust program.
 ## State
 
 In development. Built: the viewer, the filter, editing, export, also with a query,
-sessions, stages, and indexes on fields. The schema check is being built.
+sessions, and indexes on fields. The schema check is being built.
 
 Nothing is published yet: there is nothing to install from npm. To run it, build it
 as under "For contributors".
@@ -51,8 +51,10 @@ kubectl logs -f my-pod | bigjson --from-pipe    # what another program writes
 
 ## Filter and export
 
-Press `/`, type a filter and press `Enter`. While the list of completions is
-open, `Enter` takes the chosen one, and a second `Enter` applies the filter.
+The field above the records searches the text of every record, in any letter case
+(`/` goes there). `Filter`, or `F`, opens the filter in a popup, as `Code` or as `Tree`,
+one line for each test, with suggested filters, the ones you used before and the syntax. Press
+`Ctrl Enter` (`⌘ Enter` on a Mac) to apply it. A search and a filter work together.
 
 ```text
 level == "error" and latency_ms > 500
@@ -63,13 +65,12 @@ missing(trace_id)
 
 The status bar shows the matches as they are counted; `Cancel` there stops the
 count and the search. `Continue`, or more scrolling, starts the search again from
-the same place. The two buttons beside the input show your recent filters and the
-syntax, and the suggested filters below can be clicked (Shift click adds one
-with `and`).
+the same place. The [guide](docs/guide/filter.md) has more, and
+[all keys](docs/guide/keyboard.md).
 
 ### The filter language
 
-There is one language for filters. It is the same in the filter bar, in a stage,
+There is one language for filters. It is the same in the filter popup,
 after `--filter`, and in the `filter`, `some`, `every` and `find` of a
 [query](#export-with-a-query).
 
@@ -117,7 +118,7 @@ describes the whole language.
   not the item.
 
 **Three habits from JavaScript** mean something else, without any message, in the filter
-bar and in a step `$.filter(…)`:
+popup and in a step `$.filter(…)`:
 
 | Not | But |
 |---|---|
@@ -130,7 +131,7 @@ In a method the item itself is `.`: write `r.tags.some(. == "beta")`, not
 
 **What a filter cannot say:** cut or join texts (`slice`, `split`, `replaceAll`,
 `trim`, one text made of two fields), round a number, look up a key whose name stands
-in another value, and `? :`. In the filter bar `matches` and ranges cover most of
+in another value, and `? :`. In the page `matches` and ranges cover most of
 it: `ts >= 2026-12-15 and ts < 2026-12-16`. In a [query](#export-with-a-query), a
 `map` before the filter makes the value, and a `map` behind it gives the record back
 again:
@@ -144,10 +145,11 @@ $.map(r => ({record: r, max: r.plan == "pro" ? 1000 : 100})).filter(record.used 
 
 ### Export
 
-`Export…` writes the records of the list on the screen, or those that match the filter,
-to a path, or downloads them: as JSONL, a JSON array, CSV or TSV. JSONL without a
+`Export…`, in the menu `⋮` above the records, writes the records of the list, or those that
+match the search and the filter, to a path, or downloads them: as JSONL, a JSON array, CSV
+or TSV. JSONL without a
 [query](#export-with-a-query) keeps broken records as they are; everything else leaves
-them out and says how many. With `--read-only` there is only the download.
+them out and says how many.
 
 ## Export with a query
 
@@ -199,7 +201,7 @@ kubectl logs my-pod | bigjson export - --as jsonl --filter 'status >= 500' > fai
 
 ### The language
 
-`$` stands for the records of the list after the filter. Behind it come steps, as many
+`$` stands for the records of the list after the search and the filter. Behind it come steps, as many
 as you like. Each works on one record:
 
 | | |
@@ -270,7 +272,8 @@ was the first.
 
 Double-click a value to change it, or press `Enter` on it. The menu `More` of a record has
 the rest: edit it as JSON, rename a key, insert, duplicate and delete. `Bulk edit` sets,
-removes or renames a field in all records that match the filter, or deletes them.
+removes or renames a field in all records that match the search and the filter, or deletes
+them. It is in the menu `⋮` too.
 `--read-only` turns all of this off.
 
 **Changes are pending until you save.** They are kept in memory, all tabs show them, and
@@ -318,51 +321,10 @@ the disk and knows of no pending changes.
 Windows until somebody has run its tests there: use Save as, which has not been run there
 either.
 
-## Stages
-
-A stage is a filter on what the filter before it has left. So you can narrow a file
-step by step, go back to any step, and start another way from there:
-
-```text
-All records                      2,000
-└─ level == "error"                 62
-   ├─ service == "api"              29
-   └─ the rest                      33
-```
-
-Apply a filter and press `N`, or `Next stage` beside the filter. The filter becomes a
-stage, the input is empty again, and the next filter searches only the records of that
-stage. `Ctrl Enter` (`⌘ Enter` on a Mac) applies and makes the stage in one step. The
-line above the filter shows the way from `All records` to where you are: click a part
-to go back to it. The panel `Stages` in the sidebar shows all of them, each below the one it
-comes from; `T` goes there. In its menu you can rename a stage, edit its filter, which changes
-everything below it, too, and delete it. The export writes the records of the stage on
-the screen.
-
-**The rest** of a stage, in the same menu, has the records that its filter did not
-match. So you can put one kind of record after the other aside until nothing is left.
-It is not the same as `not (…)`: a broken record has no `level`, so neither
-`level == "error"` nor `not (level == "error")` finds it, and a filter cannot look into
-a record above 64 MiB at all. The rest has both, so a stage and its rest are always all
-records of the stage above.
-
-`Copy as one filter` gives a stage, with all stages above it, as one filter that you
-can use anywhere.
-
-- Each file, and each list inside a JSON document, has stages of its own, at most
-  500 of them, 20 below each other. A count that is not known yet shows `…` until you
-  look at the stage.
-- **Stages are kept in a [session](#sessions)**, with their names and the place in each,
-  also after a crash. Without a session they are there until you close the file or
-  bigjson ends.
-- A session has room for the stages of 20 lists in each file, and for 64 MB in all. For
-  stages that have no room bigjson shows a message, and they are gone when you close the
-  file, leave the session or end bigjson.
-
 ## Sessions
 
-A session is a named piece of work. It remembers the open files, their filters and
-stages, the places you were at, the filter history and the indexes, so you can continue where you
+A session is a named piece of work. It remembers the open files, the search and the
+filter, the places you were at, the filter history and the indexes, so you can continue where you
 stopped, also after a crash. Without one, bigjson remembers only recent files, recent
 filters and the look of the page.
 
