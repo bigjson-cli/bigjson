@@ -354,6 +354,22 @@ describe('each request of changes', () => {
     expect(changes[4]).toMatchObject({ kind: 'set', container: [], id: orders, number: 3, path: [2, 'n'] });
   });
 
+  it.each([
+    ['{"l": [ 1 , 2 ]}', '{"l": [ 5 ]}'],
+    ['{"l": [\n  1\n]}', '{"l": [\n  5\n]}'],
+    ['{"l": [1,2]}', '{"l": [5]}'],
+    ['{"l": [ ]}', '{"l": [ 5 ]}'],
+  ])('a list that has lost all keeps the space beside its brackets: %j', async (text, expected) => {
+    const { tab } = start([
+      { ...lines(), name: 'a.json', kind: 'json', content: [{ key: 'k', value: text }] },
+    ]);
+    const record = await idIn(tab, [], 0);
+    const container = [record, 'l'];
+    for (const { id } of await read(tab, container)) await add(tab, { kind: 'delete', container, id });
+    await add(tab, { kind: 'insert', container, after: null, text: '5' });
+    expect(await tab.ask('record.get', { file: 1, container: [], record })).toMatchObject({ text: expected });
+  });
+
   it('changes nothing for the spacing alone', async () => {
     const { tab } = start([lines()]);
     const [, id = ''] = (await read(tab)).map((record) => record.id);
@@ -1591,7 +1607,8 @@ describe('drop is asked for', () => {
     expect((await read(tab))[0]).not.toHaveProperty('state');
     // The number of the state never goes down, and no number of a change comes twice.
     expect(server.file(1).rev).toBeGreaterThan(rev + 1);
-    expect((await add(tab, { kind: 'delete', container: [], id })).seq).toBe(2);
+    const { seq } = await add(tab, { kind: 'delete', container: [], id });
+    expect(seq).toBeGreaterThan(rev + 1);
   });
 
   it('a session that is left', async () => {

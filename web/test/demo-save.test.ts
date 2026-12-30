@@ -141,12 +141,13 @@ describe('a save moves the ids', () => {
     expect(file).toMatchObject({ id: 1, pending: 0, records: 4, size: identity.size });
     expect(await openFile(tab)).toEqual(file);
     expect(identity.head).toMatch(/^[0-9a-f]{64}$/);
+    // The newest view comes first.
     expect(anchors).toEqual([
+      { view: views.filtered.id, container: [], anchor: null, ids: {} },
       {
         ...{ view: views.all.id, container: [], anchor: fourth },
         ids: { [zero]: second, [added]: first, [three]: fourth },
       },
-      { view: views.filtered.id, container: [], anchor: null, ids: {} },
     ]);
     const done = { ev: 'save.progress', file: 1, written: file.size, total: file.size, done: true };
     const begun = { ...done, written: 0, done: false };
@@ -157,12 +158,12 @@ describe('a save moves the ids', () => {
       {
         ...done,
         anchors: [
+          // The item was another value.
+          { view: views.gone.id, container: null, anchor: null, ids: {} },
           {
             ...{ view: views.inside.id, container: [second, 'things'], anchor: things[0] },
             ids: { [items[1] as string]: things[0], [items[2] as string]: things[2] },
           },
-          // The item was another value.
-          { view: views.gone.id, container: null, anchor: null, ids: {} },
         ],
       },
     ]);
@@ -175,7 +176,7 @@ describe('a save moves the ids', () => {
     expect(list).toMatchObject({ changes: [], undoable: false, redoable: false });
     expect(rev).toBe(7);
     // No number is used twice.
-    expect(await insert(tab, null, '1')).toMatchObject({ seq: 7, id: 'start+3' });
+    expect(await insert(tab, null, '1')).toMatchObject({ seq: 8, id: 'start+1' });
   });
 
   it('of a document', async () => {
@@ -202,8 +203,8 @@ describe('a save moves the ids', () => {
     const [, newRows = '', newMeta = ''] = await idsOf(tab);
     const progress = eventsOf(other, 'save.progress').at(-1);
     expect(progress?.anchors?.map(({ container }) => container)).toEqual([
-      [newRows, 1, 'items'],
       [newMeta, 'tags'],
+      [newRows, 1, 'items'],
     ]);
     for (const { id, container } of [
       { id: inRows.id, container: [newRows, 1, 'items'] },
@@ -849,7 +850,8 @@ it('a place of a session that is no longer there does not stop a save', async ()
 });
 
 it.each([
-  ['lines', lines([]), [], '5\n'],
+  // A file without a line end at its end stays that way.
+  ['lines', lines([]), [], '5'],
   [
     'a list in a document',
     { ...DOCUMENT, content: [{ key: 'rows', value: EMPTY }] },
@@ -864,6 +866,22 @@ it.each([
   expect(textsOf(await read(tab, container))).toEqual(['5']);
   expect((await save(tab)).file.size).toBe(bytes.length);
   expect(await bytesOf(tab)).toBe(bytes);
+});
+
+it('an empty file with new records has a start and an end', async () => {
+  const { tab } = start({}, [lines([])]);
+  const ids = [await insert(tab, null, '1'), await insert(tab, null, '2')].map(({ id }) => id);
+  const { id: view } = await openView(tab);
+  for (const [fraction, dir, expected] of [
+    [0, 1, [ids[1], ids[0]]],
+    [0, -1, [ids[1]]],
+    [1, -1, [ids[1], ids[0]]],
+    [0.5, 1, [ids[0]]],
+  ] as const) {
+    const window = { view, from: { fraction }, dir, count: 9, inclusive: true };
+    const { records } = await tab.ask('view.window', window);
+    expect(records.map(({ id }) => id)).toEqual(expected);
+  }
 });
 
 it('a list that was saved often looks no more often into what it was at first', async () => {

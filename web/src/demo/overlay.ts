@@ -363,6 +363,16 @@ export class Inner {
     return this.children.length === 0 ? this.text.slice(this.from + 1, this.to - 1) : '';
   }
 
+  /** What stands beside the brackets in the file. It comes back with the first record of a list that has lost all. */
+  get beside(): { lead: string; tail: string } {
+    const [first, last] = [this.children[0], this.children.at(-1)];
+    if (!first || !last) return { lead: this.space, tail: '' };
+    return {
+      lead: this.text.slice(this.from + 1, first.start),
+      tail: this.text.slice(last.end, this.to - 1),
+    };
+  }
+
   /**
    * What stands between a new record and the one beside it: in the file, behind the record that it
    * follows, or else before that one. `anchor` -1: at the start.
@@ -692,9 +702,10 @@ export class RecordNow {
     const separator = place.separatorAt(anchor);
     const left = children[previous];
     const start = around.from + (left?.end ?? first?.start ?? 1);
-    const put = left ? separator + text : first ? text + separator : place.space + text;
+    const { lead, tail } = place.beside;
+    const put = left ? separator + text : first ? text + separator : lead + text + tail;
     this.#edit([{ from: start, to: start, text: put }], { seq, key: id, value: text });
-    const from = start + (left ? separator.length : first ? 0 : place.space.length);
+    const from = start + (left ? separator.length : first ? 0 : lead.length);
     const news = this.newInside(place, anchor);
     const follower = news[at];
     const index =

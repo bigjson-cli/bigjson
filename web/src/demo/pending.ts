@@ -95,8 +95,8 @@ class FileChanges {
   redo: Made[] = [];
   /** Those for undo and redo included. */
   bytes = 0;
-  /** No number is used twice, also not after a save or a reload. */
-  lastSeq = 0;
+  /** No number is used twice, also not after a save or a reload: each change has raised `rev`. */
+  lastSeq: number;
   lastNew = 0;
   /** The `rev` with which this state of the file began. Its ids lead to the records of now since then. */
   readonly firstRev: number;
@@ -108,6 +108,7 @@ class FileChanges {
   constructor(file: DemoFile) {
     this.overlay = new Overlay(file.root);
     this.firstRev = file.rev;
+    this.lastSeq = file.rev;
   }
 }
 
@@ -121,7 +122,7 @@ const quiet = () => {};
 const refused = (text: Text) => new Refusal('change_refused', text);
 const isDeletedText = () => refused(editing.isDeleted);
 /** The id of a record of the file, or of a new one. */
-const IS_ID = /^(?:\d+|(?:\d+|start)\+\d+)$/;
+export const IS_ID = /^(?:\d+|(?:\d+|start)\+\d+)$/;
 const badId = (place: string) => new Refusal('bad_id', files.badId(place));
 // not a text: only a page with a fault asks for a bulk change without a filter
 const noFilter = () => new Refusal('bad_request', terminal.messageUnreadable('no filter'));
@@ -389,12 +390,10 @@ export class DemoPending {
   forget(id: FileId): void {
     const old = this.#files.get(id);
     this.#files.delete(id);
-    if (!old || !this.#server.has(id)) return;
+    if (!this.#server.has(id)) return;
     const file = this.#server.file(id);
     file.rev += 1;
-    const { lastSeq, lastNew } = old;
-    Object.assign(this.#of(file), { lastSeq, lastNew });
-    for (const [key, path] of old.profiled) this.#of(file).profiled.set(key, path);
+    for (const [key, path] of old?.profiled ?? []) this.#of(file).profiled.set(key, path);
   }
 
   // ------------------------------------------------------------------- steps

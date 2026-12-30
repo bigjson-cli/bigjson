@@ -304,7 +304,8 @@ function placeOf(rows: DemoRows, from: WindowFrom): Cursor {
   if ('number' in from) return { index: Math.min(last, Math.max(0, from.number - 1)), id: null };
   const offset = offsetOf(container, from.fraction);
   // New records at either end belong to it.
-  if (offset <= container.start) return rows.end(1);
+  const isEmpty = container.start === container.end;
+  if (isEmpty ? from.fraction <= 0 : offset <= container.start) return rows.end(1);
   const index = container.indexFrom(offset);
   return index >= container.count ? rows.end(-1) : { index, id: null };
 }

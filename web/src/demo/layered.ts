@@ -145,7 +145,7 @@ export class Layered implements Container {
 export function* layered(rows: Unit, start: number): Generator<void, Layered> {
   const { container } = rows;
   const { count, form = 'lines' } = container;
-  const { first, gap, tail } = FORMS[form];
+  const { first, gap } = FORMS[form];
   // With all records goes all that stands between the brackets, unless there are new ones.
   const isAllGone = form !== 'lines' && rows.deleted === count && (count === 0 || rows.added === 0);
   const parts = new Parts();
@@ -201,6 +201,8 @@ export function* layered(rows: Unit, start: number): Generator<void, Layered> {
   }
   stayUpTo(count);
   const isNothing = form === 'lines' && position === 0;
+  // A file without a line end at its end stays that way, and an empty one has none.
+  const { tail } = form === 'lines' ? { tail: 0 } : FORMS[form];
   const behind = isAllGone ? 1 : count > 0 ? container.end - endOf(container.record(count - 1)) : tail;
   return new Layered(rows, form, parts, { start, end: isNothing ? start : end + behind, count: position });
 }

@@ -12,6 +12,7 @@ import { follow } from './handlers/view.ts';
 import { type IndexingOptions, nextStep } from './indexing.ts';
 import { type Layered, layered } from './layered.ts';
 import { type DemoRows, type Key, type Overlay, type Place, pathTo, rangeNow } from './overlay.ts';
+import { IS_ID } from './pending.ts';
 import type { DemoFile, DemoServer, DemoTab, DemoView } from './server.ts';
 import { FOLDER } from './sessions.ts';
 
@@ -192,7 +193,11 @@ function anchorsIn(server: DemoServer, file: DemoFile, anchorOf: (view: DemoView
   return new Map<DemoTab, Anchor[]>(
     [...server.tabs].map((tab) => [
       tab,
-      [...tab.views.values()].filter((view) => view.file === file).map(anchorOf),
+      [...tab.views.values()]
+        .filter((view) => view.file === file)
+        .map(anchorOf)
+        // The newest first, as the program tells them.
+        .toSorted((one, other) => other.view - one.view),
     ]),
   );
 }
@@ -228,7 +233,9 @@ function factsOf(server: DemoServer, file: DemoFile): Omit<SaveAnswer, 'anchors'
 
 /** Of a save that had nothing to do. */
 function sameAnchor({ id, path, hint: { anchor, keep } }: DemoView): Anchor {
-  return { view: id, container: path, anchor, ids: Object.fromEntries(keep.map((one) => [one, one])) };
+  // What no record can have is left out.
+  const ids = Object.fromEntries(keep.filter((one) => IS_ID.test(one)).map((one) => [one, one]));
+  return { view: id, container: path, anchor: anchor && IS_ID.test(anchor) ? anchor : null, ids };
 }
 
 /** Where everything is after a save. */
