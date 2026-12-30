@@ -13,6 +13,7 @@ import { queryFromFields } from '../queries/analysis.ts';
 import { QueryError } from '../queries/lexer.ts';
 import { isAll } from '../queries/parser.ts';
 import { type ExportSettings, type Outcome, openExport } from '../queries/run.ts';
+import { refuseOwnFolder } from '../saving.ts';
 import type { DemoServer, DemoView } from '../server.ts';
 import { cutToBytes, utf8Length } from '../text.ts';
 import { newFile, noteExport } from './fs.ts';
@@ -195,6 +196,7 @@ class Shown {
 /** The whole path of the file to be written. */
 function targetOf(server: DemoServer, given: string, overwrite: boolean): string {
   const { path, hasFolder, isFolder, exists } = newFile(server, given);
+  refuseOwnFolder(path);
   if (!hasFolder) {
     throw new Refusal('not_found', paths.notAFolder(given.slice(0, given.lastIndexOf('/')) || '/'));
   }

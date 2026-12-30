@@ -796,10 +796,19 @@ describe('the demo server and the program', () => {
         }
       }
       await same('save.as', () => ({ file: 99, path: '/x', overwrite: true }));
-      // Where bigjson keeps its own files nothing is saved.
+      // Where bigjson keeps its own files nothing is saved, and nothing exported.
       await compare(sides, (side) =>
         side.ask('save.as', { file: first, path: `${folderOf(side)}/x.jsonl`, overwrite: true }),
       );
+      await compare(sides, (side) => {
+        const view = views[side.isDemo ? 0 : 1] as number;
+        return side.ask('export', {
+          view,
+          format: 'jsonl',
+          path: `${folderOf(side)}/x.jsonl`,
+          overwrite: true,
+        });
+      });
       // Nothing of all this has changed anything.
       await same('change.list', () => ({ file: first }));
 

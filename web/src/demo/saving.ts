@@ -19,6 +19,11 @@ import { FOLDER } from './sessions.ts';
 /** Where bigjson keeps what is its own. */
 const OWN_FOLDER = FOLDER.slice(0, FOLDER.lastIndexOf('/') + 1);
 
+/** Refuses a new file where bigjson keeps what is its own. */
+export function refuseOwnFolder(path: string): void {
+  if (`${path}/`.startsWith(OWN_FOLDER)) throw new Refusal('write_failed', saving.targetInOwnFolder);
+}
+
 /** A save tells how far it is in this many steps, `every` milliseconds apart, or when the test calls `step`. */
 export type SavingOptions = IndexingOptions;
 
@@ -86,7 +91,7 @@ function mayTake(server: DemoServer, { info, onDisk }: DemoFile, path: string): 
 /** The whole path of a target. */
 function pathOfTarget(server: DemoServer, given: string): string {
   const { path, hasFolder } = newFile(server, given);
-  if (`${path}/`.startsWith(OWN_FOLDER)) throw new Refusal('write_failed', saving.targetInOwnFolder);
+  refuseOwnFolder(path);
   if (hasFolder) return path;
   // not a text: the words of a system
   const noFolder = 'No such file or directory (os error 2)';
