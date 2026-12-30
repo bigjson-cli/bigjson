@@ -360,7 +360,7 @@ Operator details: `equals`, `is not`, `greater than`, `at least`, `less than`, `
 
 ### History and stars
 
-Held in memory, one list for all files, newest first, no duplicates, no size limit, not persisted. A filter enters when applied without error. The popover lists starred entries first. Each row: the text (click applies, Shift click adds with `and`) and a star button (label `Add star`, tooltip `Keep at the top`; with a star `Remove star`). Empty: `Filters you use appear here`
+Held in memory, one list for all files, newest first, no duplicates, no size limit, not persisted. A filter enters when applied without error. The popover lists starred entries first. Each row: the text (click applies, Shift click adds with `and`) and a star button (label `Add star`, tooltip `Keep at the top`; with a star `Remove star`). Empty: `Filters you use appear here`.
 
 ### Cheat sheet
 
@@ -970,7 +970,7 @@ In the top bar, after the wordmark and before the divider.
 | Dialog | Content | Buttons |
 |---|---|---|
 | `New session` | `Name`; when files are open, two choices: `Keep the N open files` (chosen) and `Start empty` | `Cancel`, `Create` |
-| `Save as session` | `Name`, with the name of the active file without its extension, selected; `Remembers the open files, their filters and places` While copies are being copied: `Copying N files…`. While piped data still arrives: `Piped data is still arriving. Save without it?` with `Save without it` | `Cancel`, `Save` |
+| `Save as session` | `Name`, with the name of the active file without its extension, selected; `Remembers the open files, their filters and places`. While copies are being copied: `Copying N files…`. While piped data still arrives: `Piped data is still arriving. Save without it?` with `Save without it` | `Cancel`, `Save` |
 | `Rename session` | `Name`, selected | `Cancel`, `Rename` |
 | `Duplicate session` | `Name`, with `NAME copy`; `Indexes are built again when it is opened` | `Cancel`, `Duplicate` |
 | `Delete NAME?` | `This deletes the session, its filters, indexes and copies (SIZE). Your files stay as they are.` When it has copies of piped data: `It also deletes N copies of piped data. There is no other copy.` | `Cancel`, `Delete` (destructive) |
@@ -1035,7 +1035,7 @@ For piped data, the question of section 8 comes instead (`Close stdin?`, `Close 
 
 With a session, the command in the message of a lost connection has `--session=NAME` in place of the list of files, and `--session-dir=FOLDER` before it when the sessions lie in a folder that was given with `--session-dir`.
 
-The command is pasted into a shell, and somebody else may have chosen the name. The folder is quoted as the paths of files are. The name stands bare when it has only letters, digits and `_ . / : -`, and otherwise in double quotes, which every shell reads. It cannot be quoted safely when it has a control character, a curly quote or one of `` $ ` % ! " \ ``. When the name or the folder cannot be quoted safely, there is no command, and the message says `Start it again with this session`
+The command is pasted into a shell, and somebody else may have chosen the name. The folder is quoted as the paths of files are. The name stands bare when it has only letters, digits and `_ . / : -`, and otherwise in double quotes, which every shell reads. It cannot be quoted safely when it has a control character, a curly quote or one of `` $ ` % ! " \ ``. When the name or the folder cannot be quoted safely, there is no command, and the message says `Start it again with this session`.
 
 ---
 
@@ -1078,7 +1078,7 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 
 - `More` on a field: `Stop` (only while it builds), `Continue` (only when it is stopped or has failed), divider, `Delete` (danger, without a question: it can be built again).
 - `Rebuild all…`, only with a session, reads the file again and builds all its indexes anew. It asks first: title `Rebuild the indexes of FILE?`, text `bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.`, buttons `Cancel`, `Rebuild`. The place on the screen stays, as after a reload.
-- Adding: an input with the field names of the profile, those of the applied filter first. `Enter` or `Add`. For a field inside a list, a note below the input: `items is indexed: items[].price is a part of it` Several can be added one after the other.
+- Adding: an input with the field names of the profile, those of the applied filter first. `Enter` or `Add`. For a field inside a list, a note below the input: `items is indexed: items[].price is a part of it`. Several can be added one after the other.
 - After a delete the focus goes to the next row, or to the input.
 - Why nothing can be added, in the place of the input:
 
@@ -1199,7 +1199,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 - **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`. It starts with the draft of this container, else with the query of its last export. Colors, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
 - **`Start from the fields`** is enabled as soon as the profile of the container on the screen knows a field of the record itself. A click asks the server for the query: `query.analyze` with an empty text. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: nothing is put in then. When the answer has no such completion, the field says `These records have too many fields for this, or too long names. Write a query with those that you want.`
-- **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here`
+- **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here`.
 
 ### Format, name and settings
 
@@ -1267,7 +1267,7 @@ Filters on filters, as a tree. What a stage and its rest are: [design document](
 
 ```text
 | STAGES 5                  | All records 2,000 › level == "error" 62 › api 29                 |
-| v All records       2,000 | [ filter bar                    29 matches ] [Next stage] [Export…] |
+| v All records       2,000 | [ filter bar                  29 matches ] [Next stage] [Export…] |
 |   v level == "error"   62 |
 |     v api              29 |
 |         latency_ms > … … |
@@ -1337,7 +1337,7 @@ At 900px and less the tree lies over the records with the sidebar: `T` opens the
 
 ### A list that is not there yet
 
-When a session comes back to a list inside a document that the index has not reached, the page stays there and says `This part is shown as soon as the file has been read so far` The list is opened as it was left, with its stage and its filter, when the index has come to it. When the whole file is read and has no such list, it is gone, as in section 4. The page says the same when a list deep in a large one takes longer than a second to be found.
+When a session comes back to a list inside a document that the index has not reached, the page stays there and says `This part is shown as soon as the file has been read so far`. The list is opened as it was left, with its stage and its filter, when the index has come to it. When the whole file is read and has no such list, it is gone, as in section 4. The page says the same when a list deep in a large one takes longer than a second to be found.
 
 ### Another tab
 
