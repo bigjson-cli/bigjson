@@ -88,8 +88,14 @@ interface Row {
   rev: number | undefined;
 }
 
-/** `save`: the key, the button of the bar and that of the drawer. */
-export function mountPending(session: Session, actions: PendingActions): { save(): void } {
+/** What a key does as well as a button. */
+export interface PendingKeys {
+  save(): void;
+  undo(): void;
+  redo(): void;
+}
+
+export function mountPending(session: Session, actions: PendingActions): PendingKeys {
   const { drawers } = actions;
   const own = ownSaves(session);
   let question: Dialog | null = null;
@@ -152,6 +158,36 @@ export function mountPending(session: Session, actions: PendingActions): { save(
     if (session.active) session.changes.stopSaving(session.active);
   };
 
+  // -------------------------------------------------------------- undo and redo
+
+  /** What a step has done is said here: the bar goes with the last change, and its number with it. */
+  const voice = h('div.said', { role: 'status' });
+  /** The newest step, and the state of the changes to which it leads: each step makes one more. */
+  let newest: { file: FileTab; rev: number; kind: 'undo' | 'redo' } | null = null;
+
+  async function step(kind: 'undo' | 'redo'): Promise<void> {
+    const file = session.active;
+    say(voice, ''); // the same sentence twice would be silent the second time
+    const canStep = file && (kind === 'undo' ? file.pending.undoable : file.pending.redoable);
+    // Of steps that come fast only what the last one did is said.
+    const before = newest?.file === file ? newest?.rev : undefined;
+    const own = canStep ? { file, rev: (before ?? file.pending.rev) + 1, kind } : null;
+    newest = own;
+    if (!(await session.changes[kind]()) && newest === own) newest = null;
+  }
+
+  function sayStep(): void {
+    if (!newest || newest.file.pending.rev < newest.rev) return;
+    const { file, kind } = newest;
+    newest = null;
+    // After an undo there is something to redo. If not, this is another change, and nothing was undone.
+    if (file !== session.active || (kind === 'undo' && !file.pending.redoable)) return;
+    const text = kind === 'undo' ? pending.undoDone : pending.redoDone;
+    say(voice, file.pending.count === 0 ? pending.noneLeft(text) : text);
+    // Whoever is on a line hears what has become of it.
+    if (document.activeElement === $('viewport')) session.view.sayCurrent?.();
+  }
+
   // ------------------------------------------------------------------- the bar
 
   const bar = $('pending');
@@ -169,8 +205,9 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   say(saveButton.querySelector('kbd') as Element, data(keyLabel('S'))); // not a text: the name of a key
   review.setAttribute('aria-expanded', 'false');
   review.onclick = () => drawers.toggle(panel);
-  undo.onclick = () => void session.changes.undo();
-  redo.onclick = () => void session.changes.redo();
+  undo.onclick = () => void step('undo');
+  redo.onclick = () => void step('redo');
+  bar.after(voice);
   discardAll.onclick = discard;
   stopButton.onclick = stop;
   saveButton.onclick = () => void save();
@@ -407,10 +444,11 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   };
 
   const show = () => {
+    sayStep();
     showBar();
     showDrawer();
   };
   session.on('changes place files connection', show);
   show();
-  return { save: () => void save() };
+  return { save: () => void save(), undo: () => void step('undo'), redo: () => void step('redo') };
 }

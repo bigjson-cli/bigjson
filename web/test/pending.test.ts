@@ -226,6 +226,105 @@ describe('the bar', () => {
   });
 });
 
+describe('what an undo has done is said', () => {
+  const press = (key: string, shiftKey = false) =>
+    (document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent('keydown', { key, shiftKey, ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  const voice = () => $('pending').nextElementSibling as HTMLElement;
+
+  it('by a key and by a button, and that nothing is left', async () => {
+    const one = await page();
+    await change(one, set(one.id(0)), set(one.id(1)));
+    expect([voice().getAttribute('role'), voice().closest('[hidden]'), voice().textContent]).toEqual([
+      'status',
+      null,
+      '',
+    ]);
+    press('z');
+    await until(() => voice().textContent !== '', 'the sentence');
+    expect(voice().textContent).toBe('Undo is done');
+    $('pending-undo').click();
+    expect(voice().textContent).toBe('');
+    await until(() => voice().textContent !== '', 'the sentence');
+    expect([voice().textContent, isShown('pending')]).toEqual(['Undo is done, nothing is pending', false]);
+    press('Z', true);
+    await until(() => voice().textContent === 'Redo is done', 'the sentence');
+    $('pending-redo').click();
+    await until(() => voice().textContent === '', 'the start');
+    await until(() => voice().textContent === 'Redo is done', 'the sentence');
+    // No other change is taken for a step.
+    voice().textContent = '';
+    await change(one, set(one.id(2)));
+    expect(voice().textContent).toBe('');
+  });
+
+  it.each([false, true])('the last one of two that come at once, in turns: %s', async (inTurns) => {
+    const one = await page();
+    one.backend.inTurns = inTurns;
+    await change(one, set(one.id(0)), set(one.id(1)));
+    press('z');
+    press('z');
+    await until(() => voice().textContent !== '', 'the sentence');
+    expect(voice().textContent).toBe('Undo is done, nothing is pending');
+  });
+
+  it('nothing is said when nothing was done', async () => {
+    const one = await page();
+    const { backend, session } = one;
+    const thenChange = async (json: string) => {
+      await change(one, set(one.id(0), json));
+      expect(voice().textContent).toBe('');
+    };
+    press('z');
+    await until(() => backend.count('change.undo') === 1, 'the request');
+    await thenChange('10');
+    press('y');
+    await until(() => backend.count('change.redo') === 1, 'the request');
+    await thenChange('11');
+    // Refused, with something to bring back.
+    await session.changes.undo();
+    await settle();
+    backend.reply = ({ op }) => (op === 'change.redo' ? failure('internal', 'It broke') : undefined);
+    press('y');
+    await until(() => session.notice === 'It broke', 'the refusal');
+    backend.reply = () => undefined;
+    await thenChange('12');
+    // Of the second one the page does not know yet that there is nothing to take back.
+    backend.inTurns = true;
+    for (let left = 3; left > 0; left -= 1) press('z');
+    await until(() => !isShown('pending'), 'no change');
+    voice().textContent = '';
+    await change(one, set(one.id(2)));
+    expect(voice().textContent).toBe('');
+  });
+
+  it('nothing is said of a file that is not on the screen any more', async () => {
+    const one = await page({ samples: [lines(), lines('b.jsonl')] });
+    const { backend, session, file } = one;
+    await change(one, set(one.id(0)));
+    backend.reply = ({ op }) => (op === 'change.undo' ? 'hold' : undefined);
+    press('z');
+    session.activate(session.files[1] as FileTab);
+    backend.release();
+    await until(() => file.pending.count === 0, 'no change');
+    expect(voice().textContent).toBe('');
+  });
+
+  it('the line is said behind it, for whoever is on the records', async () => {
+    const sayCurrent = vi.fn();
+    const one = await page({}, undefined, { sayCurrent });
+    await change(one, set(one.id(0)), set(one.id(1)));
+    $('pending-undo').focus();
+    $('pending-undo').click();
+    await until(() => voice().textContent !== '', 'the sentence');
+    expect(sayCurrent).not.toHaveBeenCalled();
+    $('viewport').focus();
+    press('z');
+    await until(() => sayCurrent.mock.calls.length === 1, 'the line');
+  });
+});
+
 describe('the drawer', () => {
   const entry = (seq: number, more: object) => ({ seq, container: [], id: '9', number: 5, ...more });
   const filter = (where: string, within?: object[]) => ({

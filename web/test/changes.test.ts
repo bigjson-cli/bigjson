@@ -258,12 +258,17 @@ it('a refusal is told and changes nothing', async () => {
     ['change.revert', () => changes.revert(3)],
     ['changes.export', () => changes.exportChanges(one)],
   ];
+  const told: Partial<Record<Op, null | false>> = {
+    'change.add': null,
+    'change.undo': false,
+    'change.redo': false,
+  };
   for (const [op, call] of calls) {
     for (const code of op === 'change.add' ? CODES : CODES.slice(0, 3)) {
       notices.length = 0;
       const done = call();
       await refuse(op, code);
-      expect(await done).toBe(op === 'change.add' ? null : undefined);
+      expect(await done).toBe(told[op]);
       expect(notices, `${op}, ${code}`).toEqual([`The server says ${code}.`]);
     }
   }
@@ -290,7 +295,8 @@ it('a change while saving is not sent', async () => {
     () => changes.revert(1),
     () => changes.restore('0'),
   ];
-  for (const call of calls) expect((await call()) ?? null).toBeNull();
+  const done = await Promise.all(calls.map((call) => call()));
+  expect(done).toEqual([null, false, false, undefined, undefined, undefined]);
   expect(changes.mayEdit('0')).toBe(false);
   expect(notices).toEqual(new Array(calls.length + 1).fill(editing.waitForSave));
   await expect(changes.addBulk(one.place, { op: 'delete' })).rejects.toMatchObject({
