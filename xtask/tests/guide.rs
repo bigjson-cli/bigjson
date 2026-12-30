@@ -63,6 +63,11 @@ fn every_option_is_there() {
 }
 
 #[test]
+fn every_key_is_there() {
+    passes("keys");
+}
+
+#[test]
 fn every_link_leads_somewhere() {
     passes("links");
 }
@@ -354,4 +359,42 @@ fn a_child_that_holds_the_error_output_does_not_keep_the_check_waiting() {
         !passed && said.contains("still holds its error output"),
         "{said}"
     );
+}
+
+#[test]
+fn a_key_that_is_missing_or_too_many_is_found() {
+    let Some(program) = program() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let file = |path: &str, text: &str| {
+        let path = root.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    file(
+        "web/src/help.ts",
+        "const shortcuts = () => [[data('G'), helpDialog.goTo], [data(keyLabel('Z', true)), x],\n\
+         [helpDialog.shiftClick, y]];\nfunction openHelp() { data('not listed'); }\n",
+    );
+    file(
+        "crates/bigjson-text/texts/help_dialog.toml",
+        "[go_to]\nkind = \"help\"\ntext = \"Go\"\n\n[shift_click]\nkind = \"label\"\n\
+         text = \"Shift click\"\n",
+    );
+    file(
+        "docs/guide/keyboard.md",
+        "| Key | What |\n|---|---|\n| `G` | go |\n| `Q` | no |\n",
+    );
+    let at = root.path().to_str().unwrap();
+    let (passed, said) = guide(&program, &["--root", at, "--only", "keys"]);
+    assert!(!passed, "{said}");
+    assert!(
+        said.contains("the key `Ctrl Shift Z` of the page is missing"),
+        "{said}"
+    );
+    assert!(
+        said.contains("the key `Shift click` of the page is missing"),
+        "{said}"
+    );
+    assert!(said.contains("the page has no key `Q`"), "{said}");
+    assert_eq!(said.lines().count(), 3, "{said}");
 }
