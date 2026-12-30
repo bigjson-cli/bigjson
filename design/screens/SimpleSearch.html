@@ -26,8 +26,8 @@
 <button class="ib" id="aside" aria-label="Show or hide the files and fields" title="Show or hide the files and fields" aria-pressed="true">
 <svg><use href="#sidebar"></use></svg></button>
 <b><i>b</i>igjson</b>
-<strong>events-2026-12.jsonl</strong>
-<span class="badge">JSONL</span>
+<strong id="title" title="events-2026-12.jsonl">events-2026-12.jsonl</strong>
+<span class="badge" id="kind">JSONL</span>
 <span class="grow"></span>
 <button class="btn na">Open…</button>
 <button class="ib na" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">
@@ -37,8 +37,33 @@
 <div class="main">
 <aside>
 <h2>Files</h2>
-<div class="file">events-2026-12.jsonl<small id="info">5,000 records · 1.7 MB</small></div>
-<h2>Fields</h2>
+<ul id="files" aria-label="Files">
+<li class="allrow">
+<button class="tickbox" role="checkbox" data-t="all" aria-checked="false" aria-label="All files in view" title="View all files">
+<i class="box" aria-hidden="true"></i></button>
+<button class="name" data-o="all" title="View all files">All files<small class="hit">73 match · 21 KB</small><small>14,100 records · 3.6 MB</small></button></li>
+<li class="on">
+<button class="tickbox" role="checkbox" data-t="0" aria-checked="true" aria-label="events-2026-12.jsonl in view" title="One file always stays in view">
+<i class="box on" aria-hidden="true">
+<svg aria-hidden="true"><use href="#tick"></use></svg></i></button>
+<button class="name" data-o="0" aria-current="true" title="In view">events-2026-12.jsonl<small class="hit">34 match · 10 KB</small><small>5,000 records · 1.4 MB</small></button></li>
+<li class>
+<button class="tickbox" role="checkbox" data-t="1" aria-checked="false" aria-label="events-2026-11.jsonl in view" title="Add to the view">
+<i class="box" aria-hidden="true"></i></button>
+<button class="name" data-o="1" title="View only this file">events-2026-11.jsonl<small class="hit">14 match · 4 KB</small><small>3,000 records · 0.8 MB</small></button></li>
+<li class>
+<button class="tickbox" role="checkbox" data-t="2" aria-checked="false" aria-label="events-2026-10.jsonl in view" title="Add to the view">
+<i class="box" aria-hidden="true"></i></button>
+<button class="name" data-o="2" title="View only this file">events-2026-10.jsonl<small class="hit">25 match · 7 KB</small><small>4,000 records · 1.1 MB</small></button></li>
+<li class>
+<button class="tickbox" role="checkbox" data-t="3" aria-checked="false" aria-label="orders.json in view" title="Add to the view">
+<i class="box" aria-hidden="true"></i></button>
+<button class="name" data-o="3" title="View only this file">orders.json<small class="nil">0 match</small><small>1,200 records · 0.3 MB</small></button></li>
+<li class>
+<button class="tickbox" role="checkbox" data-t="4" aria-checked="false" aria-label="users.jsonl in view" title="Add to the view">
+<i class="box" aria-hidden="true"></i></button>
+<button class="name" data-o="4" title="View only this file">users.jsonl<small class="nil">0 match</small><small>900 records · 67 KB</small></button></li></ul>
+<h2 id="fieldsHead">Fields</h2>
 <ul id="fields">
 <li data-f="ts" title="Filter by this field">
 <span class="mono" style="color:var(--text)">ts</span>
@@ -87,6 +112,7 @@
 <span>str</span></li>
 <li data-f="trace_id" title="Filter by this field">
 <span class="mono" style="color:var(--text)">trace_id</span>
+<span class="part">83.2%</span>
 <span>str</span></li></ul></aside>
 <div class="content">
 <div class="bar" role="toolbar" aria-label="Find records">
@@ -152,7 +178,7 @@
 <section id="panel" aria-label="Schema" hidden></section>
 </div>
 <footer data-hover="1">
-<span id="count">5,000 records · 1.7 MB</span>
+<span id="count">5,000 records · 1.4 MB</span>
 <span class="grow"></span>
 <span id="say">Preview with made-up records</span></footer>
 <div id="drop" role="listbox" hidden></div>

@@ -53,14 +53,57 @@ Both stand side by side where there is room, else one below the other. The reaso
 |---|---|
 | `Export…`, or `Export N records…` | Opens the export dialog, with what is listed |
 | `Bulk edit`, or `Bulk edit N records` | Opens the four entries below it: `Set a field…`, `Remove a field…`, `Rename a field…`, `Delete these records…` |
-| `Open levels`: `1`, `2`, `3`, `All` | Opens every record to that depth |
-| `Close all records` | Closes every record to one line |
+| `Expand levels`: `1`, `2`, `3`, `All` | Opens every record to that depth |
+| `Collapse all` | Closes every record to one line. `Close` is said of files only (the owner) |
 | `Colours`, `Wrap long lines` | On or off |
 
 - `Bulk edit` is off without a search or a filter, and says so: `search or filter first`. In a schema check it is off as well: `not in a schema check`.
 - With nothing listed, `Export…` is off.
+- **[filled in]** The dictionary says "fold, unfold" and not "collapse, expand". It takes in these two entries when the menu is built.
 
-## 7. Where the rest goes
+## 7. The files in view
+
+**Wish of the owner:** see one, some or all files without a change to anything on the right side. A click never asks for a second step.
+
+**What a click does**
+
+| Click on | What happens |
+|---|---|
+| A file | Only this file is in view. On the file that is in view alone: back to the files before |
+| The box at its start | The file is added to the view, or taken out of it |
+| `All files`, its name or its box | All files are in view. Once more: back to the files before |
+| A file with `Shift` | Every file from the last clicked one to this one is added |
+| A file with `Ctrl` or `⌘` | The same as its box |
+
+- One file always stays in view. A click on its box says so in the status bar: `One file always stays in view`.
+- Search, filter, schema check, the chosen kind and an open filter popup with its draft stay as they are. What follows the files: the records, the counts, the list of fields, the suggested filters, and the inferred schema.
+
+**What a row says**
+
+- Its name, and below it the size of the file as today: `5,000 records · 1.4 MB`.
+- While something narrows the list, a line stands above that one, with the matches and their size: `84 match · 24 KB`. In a schema check it says `39 do not fit · 11 KB`.
+- Every file has these lines, also one that is not in view, and `All files` has the sums. A file without a match is quieter, and says `0 match`.
+- `All files` stays at the top when the list scrolls.
+
+**The records of several files**
+
+- They stand one file after the other, in the order of the list, with a thin line between two files and no line with a name.
+- The status bar names the file and the record under the mouse, else that of the first row: `orders.json · record 12`.
+- The title says `2 files` or `All 5 files`. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field.
+- When nothing matches in the files in view, the list says `No record matches in orders.json.` or `No record matches in these 2 files.` If other files have matches, a button offers them: `Look in all files, 44 match`.
+- In the schema panel a choice at the top names the file whose schema is shown.
+
+**What the program needs**
+
+- **[filled in]** One filter and one search for the whole view, where today each list of each file has its own. A list over several files.
+- **[filled in]** The files in view are counted first, the others after them, in the background and one by one. A count that is not known yet shows `…`, and it is kept until the filter or the file changes. A filter that an index answers is counted at once.
+- **[filled in]** A file that is one object has no records. It is viewed on its own, and its box is off with the reason.
+- **[filled in]** To zoom into a list of a record leaves only that file in view. `Backspace` brings the files back.
+- **[filled in]** Bulk edit and export take what is listed, from every file in view. A bulk edit is one step to undo. Whether an export makes one file or several is settled with the export to several files.
+- **[filled in]** The session keeps which files are in view.
+- The menu of a file stays at the end of its row.
+
+## 8. Where the rest goes
 
 - **The suggested filters** are in the filter popup.
 - **A click on a field** in the sidebar opens the popup with a new row for that field, and the focus in its value. **[filled in]** In an object it goes to that member, as today.
@@ -68,7 +111,7 @@ Both stand side by side where there is room, else one below the other. The reaso
 - **In an object container [filled in]** search, `Filter` and `Schema` are off. The line of the breadcrumb has a menu of the lists to zoom into.
 - The top bar, the sidebar, the status bar and the bar of the pending changes stay as they are.
 
-## 8. Keyboard
+## 9. Keyboard
 
 | Key | Where | Action |
 |---|---|---|
@@ -77,16 +120,20 @@ Both stand side by side where there is room, else one below the other. The reaso
 | `Enter` | search | Go to the records |
 | `Esc` | search | Empty it; when it is empty, go to the records |
 | `↑` `↓`, `Esc` | menu | Move, close |
+| `↑` `↓` | files | Move, on the names or on the boxes |
+| `Enter`, `Space` | the name of a file | View only this file; add it or take it out |
+| `Ctrl+A`, `⌘A` | files | View all files |
 
 `F` takes the place of `/` in section 9 of the filter popup.
 
-## 9. Narrow windows
+## 10. Narrow windows
 
 At 520px and less `Filter` and `Schema` show only their icons, and keep their names for screen readers. For a finger every button in the bar is 40px high.
 
-## 10. How it is proved
+## 11. How it is proved
 
 1. In a real browser: search, filter and schema check in every combination list the same records as one filter with `and` on the command line.
 2. With nothing on, the first record stands 45px below the top bar, and nothing but the bar is between them.
 3. Everything that the old bars did can still be done, with the mouse and with the keyboard. A list of the old controls names the new place of each.
-4. The checks for contrast, names and focus pass in both looks, at 1280px, 700px and 390px.
+4. One, some and all files: with each choice the list has the records that the command line gives for these files, and nothing that was typed is lost. The counts of the rows add up to that of `All files`.
+5. The checks for contrast, names and focus pass in both looks, at 1280px, 700px and 390px.

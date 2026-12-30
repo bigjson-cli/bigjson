@@ -171,12 +171,16 @@ class Demo {
     await this.wait(400);
   }
 
-  async filterPopup(view: 'code' | 'tree', tab = 'sug'): Promise<void> {
+  async simpleFilter(filter: string): Promise<void> {
     await this.simpleView();
     await this.click('#open');
     await this.click('#t-code');
-    await this.page.fill('#area', FILTER);
+    await this.page.fill('#area', filter);
     await this.click('#apply');
+  }
+
+  async filterPopup(view: 'code' | 'tree', tab = 'sug'): Promise<void> {
+    await this.simpleFilter(FILTER);
     await this.click('#open');
     await this.click(`[data-tab=${tab}]`);
     await this.click(`#t-${view}`);
@@ -522,6 +526,22 @@ const STEPS: Record<string, Steps> = {
       await demo.simpleSearch('deadlock');
       await demo.click('#dots');
       await demo.click('[data-m=bulk]');
+      await demo.leave();
+    },
+  ],
+  SimpleFiles: [
+    '',
+    async (demo) => {
+      await demo.simpleFilter('service == "api" or total > 200');
+      await demo.click('[data-t="3"]');
+      await demo.leave();
+    },
+  ],
+  SimpleNone: [
+    '',
+    async (demo) => {
+      await demo.simpleFilter('latency_ms is string');
+      await demo.click('[data-o="3"]');
       await demo.leave();
     },
   ],
