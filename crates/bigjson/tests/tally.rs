@@ -434,6 +434,49 @@ fn a_step_reads_no_chunk_again() {
     assert!(gate.read() <= 2 * CHUNKS, "{}", gate.read());
 }
 
+/// As in the page: a view of each file has the filter of the tally. It can have finished the
+/// next pass before the tally comes to it, and then nobody calls the tally.
+#[test]
+fn a_view_with_the_same_filter_takes_no_count_away() {
+    const TIME: Duration = Duration::from_secs(3);
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes(); 3]);
+    for file in page.files.clone() {
+        page.tab.view(&file);
+        page.tab.filter(&file, "n > 1");
+        page.tab.filter(&file, "n > 1");
+    }
+    let one = page.open("n > 1");
+    page.told(one);
+    let mut revs = [0; 3];
+    for step in 0..150_u64 {
+        let at = usize::try_from(step % 3).expect("it is small");
+        let shown = &page.files[at];
+        let change = json!({
+            "kind": "set", "container": [], "id": "0", "path": [],
+            "text": format!("{{\"n\":{}}}", 10 + step),
+        });
+        let fields = json!({ "file": shown["id"], "change": change });
+        let file = shown["id"].clone();
+        page.tab.ask("change.add", fields);
+        revs[at] += 1;
+        let is_it = |count: &Value| {
+            count["file"] == file && count["rev"] == revs[at] && count["done"] == true
+        };
+        let is_told = |message: &Value| {
+            let counts = message["counts"].as_array();
+            message["ev"] == "tally.counts" && counts.is_some_and(|all| all.iter().any(is_it))
+        };
+        // Nothing else happens meanwhile that would wake the tally.
+        let until = Instant::now() + TIME;
+        while !page.tab.waiting.iter().any(is_told) {
+            assert!(Instant::now() < until, "no count of step {step}");
+            page.tab.listen(Duration::from_millis(5));
+        }
+        page.tab.waiting.clear();
+    }
+}
+
 /// Steps come while a file is counted.
 #[test]
 fn a_step_in_the_middle_of_a_count() {

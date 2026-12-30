@@ -342,11 +342,6 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(box).toHaveCount(0);
 
     // ------------------------------------------------------- a document, narrow
-    // The filter is that of all files, and would hide what is in the document.
-    const unfilter = button(page, viewBar.removeFilter);
-    if (await unfilter.isVisible()) await unfilter.click();
-    const unsearch = button(page, viewBar.clearSearch);
-    if (await unsearch.isVisible()) await unsearch.click();
     await page.locator('#files .file .open').filter({ hasText: 'orders.json' }).click();
     await page.locator('#zoom-into').click();
     await look('an object, with the menu of its lists');

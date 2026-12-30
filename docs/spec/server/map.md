@@ -310,6 +310,7 @@ R-60 | while bigjson ends, a further Ctrl+C does nothing | fn server::program::s
 R-61 | each problem of the start is a line on standard error, before the links, and before "None of the files can be opened" one for each file | fn server::program::serve | at A-1
 R-62 | the first tab is told the first 3 problems of the start and how many more there are; files that are missing in the open session are told in the terminal and shown in the list of files | fn server::prepare; server::in_short; server::open_all | at A-1; A-4
 R-63 | when the preferences do not answer for 10 seconds, the address of the page answers status 500 and "The folder does not answer. Is its disk still connected?" | fn server::http::page; server::work::Work::run_in_time | at A-3
+R-64 | a tab counts the matches of up to 500 files with one request, 8 files at a time; a new count ends the one before, and a file that changes is counted again | fn session::tally::open; session::tally::run; session::tab::Tab::begin_tally | at A-5
 
 ## effects
 E-1 | --read-only | the page offers no editing, no bulk edit and no save, and Ctrl S, Ctrl Z and Ctrl Y do nothing (file-changes) | fn session#Session.canEdit; help#mountHelp | at A-7; A-8; A-9

@@ -10,7 +10,8 @@ export default defineConfig({
   testDir: 'design',
   outputDir: '../target/design-results',
   snapshotPathTemplate: '../design/screens/{arg}{ext}',
-  timeout: 60_000,
+  // The demo server counts the matches of every open file, in the time of the page.
+  timeout: 150_000,
   fullyParallel: true,
   workers: 3,
   updateSnapshots: 'none',
