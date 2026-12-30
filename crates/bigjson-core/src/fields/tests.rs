@@ -140,7 +140,8 @@ fn the_bytes_on_the_disk_stay_the_same() {
 
     let list = List {
         size: 636,
-        built: Some(SystemTime::UNIX_EPOCH + Duration::new(3, 4)),
+        // Windows counts in steps of 100 ns.
+        built: Some(SystemTime::UNIX_EPOCH + Duration::new(3, 400)),
         pieces: vec![piece],
     };
     let bytes = list.to_bytes(&seal);
@@ -149,7 +150,7 @@ fn the_bytes_on_the_disk_stay_the_same() {
         [hex(&head), hex(&bytes)],
         [
             "c200c284dd06e8374da09392b5ab9eb65bc9cde3a0b62c860c52ed9bc5c2a0a0".to_owned(),
-            "2a9d080bfdf4ea245a153e15d66a6f29bffde12f55d6127b736bc2f780809546".to_owned(),
+            "3edea95ee568ab907909ed5335afa0bc0760f80a8edc369105dea45068ffed9a".to_owned(),
         ]
     );
 
@@ -787,6 +788,75 @@ fn one_changed_byte_costs_one_chunk() {
             answered(&site.open(), &*container, "b contains \"1\"").len(),
             4
         );
+    }
+}
+
+/// Growth can bring as many chunks as damage takes, so their number tells no loss.
+#[test]
+fn a_lost_chunk_is_told_until_it_is_written_again() {
+    for field in [Some("b"), None] {
+        let container = lines(numbered(0..45), TEN);
+        let all = dynamic(&container);
+        let workers = workers(1);
+        let site = Site::new();
+        site.save_state(45 * 40);
+        let indexes = site.open();
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        let facts = || {
+            let index = index_of(&indexes, "b");
+            (index.chunks, index.lost)
+        };
+        let kept = facts().0;
+        assert_eq!(facts().1, 0);
+        let path = site.data_of(field);
+        let mut bytes = fs::read(&path).expect("it reads");
+        let at = usize::try_from(site.pieces_of(field)[1].at).expect("it is small");
+        bytes[at] ^= 0x10;
+        fs::write(&path, &bytes).expect("it writes");
+        same_as_the_pass(&workers, &all, "b contains \"1\"", &indexes);
+        assert_eq!(facts(), (kept - 1, 1), "{field:?}");
+        if field.is_some() {
+            grow(&container, numbered(0..55));
+            site.save_state(55 * 40);
+            let one_more = all.chunks().known - 2;
+            let test = indexes.build(&paths(&["b"])).expect("it is open");
+            do_chunk(&*test, &*all, one_more, &Cancel::new()).expect("it is done");
+            assert_eq!(facts(), (kept, 1), "growth hides nothing");
+        }
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        assert_eq!(facts().1, 0);
+        assert_eq!(facts().0, all.chunks().known - 1);
+    }
+}
+
+/// Another program can delete a file here while bigjson runs.
+#[test]
+fn a_data_file_that_is_deleted_is_made_again() {
+    for field in [Some("b"), None] {
+        let container = lines(numbered(0..45), TEN);
+        let all = dynamic(&container);
+        let workers = workers(1);
+        let mut site = Site::new();
+        site.save_state(45 * 40);
+        let indexes = site.open();
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        indexes.save().expect("it writes");
+        fs::remove_file(site.data_of(field)).expect("it is there");
+        // Whoever has it open can still read it.
+        assert_eq!(answered(&indexes, &*all, "b contains \"1\"").len(), 4);
+        grow(&container, numbered(0..75));
+        site.save_state(75 * 40);
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        assert!(index_of(&indexes, "b").lost > 0, "{field:?}");
+        same_as_the_pass(&workers, &all, "b contains \"1\"", &indexes);
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        let index = index_of(&indexes, "b");
+        assert_eq!((index.chunks, index.lost), (7, 0), "{field:?}");
+        indexes.save().expect("it writes");
+        assert_eq!(site.room.used(), site.on_disk());
+        drop(indexes);
+        site.start_again();
+        assert_eq!(index_of(&site.open(), "b").chunks, 7);
     }
 }
 
@@ -2206,4 +2276,34 @@ fn what_a_build_answers() {
     let last = do_chunk(&*test, &*lines, 4, &Cancel::new()).expect("it writes");
     assert!(last.is_open_ended);
     assert_eq!(lines.bytes().size(), 1_800);
+}
+
+/// As a virus scanner does, which allows nobody to replace the file meanwhile.
+#[test]
+#[cfg(windows)]
+fn a_list_that_another_program_reads_for_a_moment_is_replaced() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const READ_BESIDE: u32 = 1;
+
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    let test = indexes.build(&paths(&["a"])).expect("it is made");
+    do_chunk(&*test, &*container, 0, &Cancel::new()).expect("it writes");
+    indexes.save().expect("it writes");
+    let list = site.data_of(Some("a")).with_extension("list");
+    let before = fs::read(&list).expect("it is there");
+    do_chunk(&*test, &*container, 1, &Cancel::new()).expect("it writes");
+    let mut alone = fs::OpenOptions::new();
+    let held = alone.read(true).share_mode(READ_BESIDE).open(&list);
+    let held = held.expect("it is there");
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    indexes.save().expect("it waits, and writes");
+    reader.join().expect("it ends");
+    assert_ne!(fs::read(&list).expect("it is there"), before);
 }

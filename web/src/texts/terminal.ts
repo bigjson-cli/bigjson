@@ -85,8 +85,8 @@ export const helpMissing: Text = /* @__PURE__ */ made(`What stands for a value t
 /** help: Do not read or write the index cache */
 export const helpNoCache: Text = /* @__PURE__ */ made(`Do not read or write the index cache`);
 
-/** help: Do not put a ' before texts that begin with =, +, - or @. Spreadsheets run such cells of a table as formulas */
-export const helpNoGuard: Text = /* @__PURE__ */ made(`Do not put a ' before texts that begin with =, +, - or @. Spreadsheets run such cells of a table as formulas`);
+/** help: Do not put a ' before texts that begin with =, +, -, @ or a tab. Spreadsheets run such cells of a table as formulas */
+export const helpNoGuard: Text = /* @__PURE__ */ made(`Do not put a ' before texts that begin with =, +, -, @ or a tab. Spreadsheets run such cells of a table as formulas`);
 
 /** help: Do not open the browser */
 export const helpNoOpen: Text = /* @__PURE__ */ made(`Do not open the browser`);

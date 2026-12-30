@@ -19,6 +19,10 @@ use bigjson_text::terminal;
 /// For tests: everything of bigjson lies below the folder that it names.
 const DATA_DIR_VARIABLE: &str = "BIGJSON_DATA_DIR";
 
+/// How often a lock is tried that somebody can have for an instant, and what lies between.
+const HOLD_TRIES: usize = 5;
+const HOLD_PAUSE: Duration = Duration::from_millis(5);
+
 /// The name file of a copy has the name of the copy and this extension.
 pub(crate) const NAME_FILE_EXTENSION: &str = "name";
 
@@ -198,7 +202,7 @@ impl Folders {
     /// Empties `index`, `copies` and [`downloads`](Self::downloads). A folder
     /// that is not there is no error. One that is a link is left as it is: what
     /// lies behind it need not be bigjson's. A copy of standard input stays while
-    /// the bigjson that made it runs.
+    /// the bigjson that made it runs, and any other one while a bigjson has it open.
     ///
     /// # Errors
     ///
@@ -265,17 +269,31 @@ impl Folders {
         self.index.with_file_name("copies")
     }
 
+    /// Keeps other programs from deleting a copy that is open here, as long as the result is
+    /// held. Several can hold one. `None` for a file that is none of these copies, for that of
+    /// standard input, which has a lock already, and on a drive that knows no locks.
+    pub(crate) fn hold_copy(&self, path: &Path) -> Option<File> {
+        if path.parent() != Some(self.own_copies()?) || is_beside_a_copy(path) {
+            return None;
+        }
+        let path = lock_file(path);
+        let lock = create_private_file(&path);
+        let lock = lock.or_else(|_| OpenOptions::new().write(true).open(&path));
+        let pause = || thread::sleep(HOLD_PAUSE);
+        lock.ok().filter(|lock| lock_shared(lock, pause))
+    }
+
     /// Deletes copies that are [`UPLOADED_COPY_MAX_AGE`] old or older at `now`,
     /// each together with its name file. Returns how many copies; name files
     /// are not counted. A copy that cannot be deleted is skipped, and so is one
-    /// that another bigjson still writes. Nothing is deleted when the folder is a
+    /// that another bigjson still writes or has open. Nothing is deleted when the folder is a
     /// link.
     pub fn remove_old_copies(&self, now: SystemTime) -> usize {
         self.remove_old(now, |_| true)
     }
 
-    /// The same, but only for copies of standard input that a crash has left. Those of
-    /// dropped files have no lock file, and a server that runs can still need one.
+    /// The same, but only for copies that a bigjson had open and has left. One of a dropped
+    /// file that nobody has opened has no lock file, and somebody can be about to do so.
     pub(crate) fn remove_old_pipes(&self, now: SystemTime) -> usize {
         self.remove_old(now, |copy| {
             !is_beside_a_copy(copy) && lock_file(copy).symlink_metadata().is_ok()
@@ -319,8 +337,19 @@ pub(crate) fn name_file(copy: &Path) -> PathBuf {
     beside(copy, NAME_FILE_EXTENSION)
 }
 
-/// The file beside the copy of standard input that its bigjson keeps locked. The
-/// system gives the lock back when that program ends, in whatever way. The copy
+/// Whoever looks whether a copy is in use has its lock alone for an instant, so this tries it a
+/// few times. That of standard input is taken for good.
+fn lock_shared(lock: &File, pause: impl Fn()) -> bool {
+    (0..HOLD_TRIES).any(|time| {
+        if time > 0 {
+            pause();
+        }
+        lock.try_lock_shared().is_ok()
+    })
+}
+
+/// The file beside a copy that a bigjson keeps locked as long as it writes the copy or has it
+/// open. The system gives the lock back when that program ends, in whatever way. The copy
 /// itself is not locked: on Windows nobody could read it then.
 pub(crate) fn lock_file(copy: &Path) -> PathBuf {
     beside(copy, LOCK_FILE_EXTENSION)
@@ -340,7 +369,7 @@ fn is_beside_a_copy(path: &Path) -> bool {
         .any(|extension| path.extension() == Some(OsStr::new(extension)))
 }
 
-/// Whether a bigjson still writes this copy, or the one that this file lies
+/// Whether a bigjson still writes this copy or has it open, or the one that this file lies
 /// beside.
 fn is_in_use(path: &Path) -> bool {
     let copy = if is_beside_a_copy(path) {
@@ -548,7 +577,26 @@ fn empty(folder: &Path, stays: impl Fn(&Path) -> bool) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
     use super::*;
+
+    #[test]
+    fn a_lock_that_somebody_has_for_an_instant_is_tried_again() {
+        let place = tempfile::tempdir().expect("a temporary folder");
+        let path = place.path().join("a.lock");
+        let looker = File::create(&path).expect("a file");
+        let lock = File::open(&path).expect("it is there");
+        looker.try_lock().expect("nobody has it");
+        let looker = RefCell::new(Some(looker));
+        assert!(lock_shared(&lock, || drop(looker.borrow_mut().take())));
+        // One that is not given back is not waited for.
+        let (writer, pauses) = (File::open(&path).expect("it is there"), Cell::new(0));
+        lock.unlock().expect("it was held");
+        writer.try_lock().expect("nobody has it");
+        assert!(!lock_shared(&lock, || pauses.set(pauses.get() + 1)));
+        assert_eq!(pauses.get(), HOLD_TRIES - 1);
+    }
 
     /// On a file system that knows no second names.
     #[test]

@@ -21,10 +21,9 @@ use std::time::{Duration, Instant, SystemTime};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::field_path;
 use bigjson_core::container::Container;
-use bigjson_core::doc::Containers;
 use bigjson_core::error::Error;
 use bigjson_core::limits::QUERY_MAX_BYTES;
-use bigjson_core::path::{self, FieldPath, FieldStep};
+use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::Profile;
 use bigjson_core::query::line_and_column;
 use bigjson_core::save::{Counted, Left, To, delete_unfinished};
@@ -44,7 +43,6 @@ use crate::folders::Folders;
 use crate::pipe::{DeletedAtEnd, Place, copy_all};
 use crate::prefs::check_query_length;
 use crate::protocol::{ContainerPath, ErrorCode, ExportFormat, FileId, FileKind, MissingValue};
-use crate::protocol::{PathStep, RecordId};
 use crate::saved_sessions::Origin;
 use crate::server::testing::Hooks;
 use crate::server::work::{Work, internal};
@@ -140,6 +138,8 @@ struct Refused {
     code: u8,
     /// Empty when there is nothing to say.
     message: String,
+    /// Said in a line below it.
+    reason: Option<String>,
 }
 
 impl Refused {
@@ -148,6 +148,7 @@ impl Refused {
         Self {
             code: 2,
             message: message.into(),
+            reason: None,
         }
     }
 
@@ -156,6 +157,7 @@ impl Refused {
         Self {
             code: 1,
             message: message.into(),
+            reason: None,
         }
     }
 
@@ -273,7 +275,10 @@ async fn run(options: ExportOptions, hooks: Hooks, hears_hangup: bool) -> ExitCo
             let code = done.code();
             (sentences(done), code)
         }
-        (Some(Err(refused)), None) => (vec![refused.message], refused.code),
+        (Some(Err(refused)), None) => {
+            let lines = [refused.message].into_iter().chain(refused.reason);
+            (lines.collect(), refused.code)
+        }
         // Nobody knows how many records it has: the export has not said it.
         (None, Some(Left::Finished)) => (vec![exporting::STOPPED_COMPLETE.to_string()], 1),
         // The new file may have its name or not: the disk does not answer.
@@ -687,50 +692,36 @@ async fn track_at(
     if file.info().kind == FileKind::Jsonl {
         return Err(Refused::option(exporting::in_lines(file.name())));
     }
-    let (of_file, cancel) = (Arc::clone(&root), shared.cancel.clone());
-    let found = blocking(move || {
-        Containers::new()
-            .find(&*of_file, &names, &cancel)
-            .map(shown)
-    })
-    .await?;
-    let gone = || {
-        let given = cut(given.unwrap_or_default().to_owned());
-        let name = file.name();
-        Refused::option(exporting::in_nothing(given, name))
-    };
-    let path = match found {
-        Ok(path) => path,
-        Err(Error::ContainerGone) => return Err(gone()),
-        Err(error) => return Err(error.into()),
-    };
-    let mut waiter = Waiter::new(&root);
-    loop {
-        waiter.mark();
-        let is_all_known = root.progress().done;
-        let (of_file, path, cancel) = (Arc::clone(file), path.clone(), shared.cancel.clone());
-        match blocking(move || of_file.track(&path, &cancel)).await? {
-            // The index has not come so far.
-            Err(failure) if failure.code == ErrorCode::ContainerGone && !is_all_known => {
-                waiter.wait(files).await?;
-            }
-            Err(failure) if failure.code == ErrorCode::ContainerGone => return Err(gone()),
-            track => return Ok(track?),
-        }
+    let (of_file, cancel) = (Arc::clone(file), shared.cancel.clone());
+    match blocking(move || of_file.track_by_names(&names, &cancel)).await? {
+        Err(Error::ContainerGone) => Err(leads_to_nothing(files, file, &root, given).await),
+        track => Ok(track?),
     }
 }
 
-/// As the protocol writes it.
-fn shown(path: path::ContainerPath) -> ContainerPath {
-    let path::ContainerPath::Inside { record, steps } = path else {
-        return ContainerPath(Vec::new());
-    };
-    let first = PathStep::Key(RecordId(record.to_string()).0);
-    let steps = steps.into_iter().map(|step| match step {
-        path::PathStep::Key(key) => PathStep::Key(key),
-        path::PathStep::Position(position) => PathStep::Position(position),
-    });
-    ContainerPath([first].into_iter().chain(steps).collect())
+/// `--in` leads to no list. The option is wrong, unless the document breaks off: then the list
+/// can stand behind that place, and the file is what cannot be read.
+async fn leads_to_nothing(
+    files: &Files,
+    file: &OpenFile,
+    root: &Arc<Track>,
+    given: Option<&str>,
+) -> Refused {
+    if let Err(failure) = Waiter::new(root).wait_until_done(files).await {
+        return failure.into();
+    }
+    let given = cut(given.unwrap_or_default().to_owned());
+    let said = exporting::in_nothing(given, file.name());
+    match root.syntax_error() {
+        Some(broken) => {
+            let (offset, reason) = (broken.error.offset, broken.error.fault.text());
+            Refused {
+                reason: Some(exporting::document_broken(offset, &reason).into()),
+                ..Refused::file(said)
+            }
+        }
+        None => Refused::option(said),
+    }
 }
 
 /// Where the export goes. `None`: to standard output.

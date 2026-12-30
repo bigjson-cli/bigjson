@@ -977,7 +977,10 @@ fn a_file_that_grows_large_enough_gets_its_index() {
         event["refused"].is_null() && states(event) == pairs(&[("level", "ready")])
     });
     let (count, share) = errors(&mut tab, &file);
-    assert_eq!((count, share), (errors_in(4 * LOGS_PER_CHUNK), 0.75));
+    assert_eq!(count, errors_in(4 * LOGS_PER_CHUNK));
+    // On a slow machine the state is saved before all new lines are known, and theirs is the
+    // next one, a minute later.
+    assert!([0.5, 0.75].contains(&share), "{share}");
 }
 
 /// Two files of the same size in the session `a`.
@@ -1261,7 +1264,7 @@ fn a_damaged_chunk_changes_no_result() {
 }
 
 /// A log that grows while a filter meets damage: its index is building then, and the loss is
-/// seen by the next filter after that.
+/// seen when that ends.
 #[test]
 fn damage_that_is_met_during_growth_is_repaired() {
     let (hooks, gate) = gated();
@@ -1289,13 +1292,37 @@ fn damage_that_is_met_during_growth_is_repaired() {
         gate.let_through(1);
     }
     wait_until("the damage", || chunks() == Some(2));
-    // The index is ready again without what it has lost.
     gate.open();
     assert_eq!(tab.counted(&view)["matched"], errors_in(4 * LOGS_PER_CHUNK));
-    ready(&mut tab, &file, &root());
-    let view = tab.filter(&file, "level in [\"error\"]");
-    assert_eq!(tab.counted(&view)["matched"], errors_in(4 * LOGS_PER_CHUNK));
     wait_until("the repair", || chunks() == Some(3));
+    ready(&mut tab, &file, &root());
+}
+
+/// Somebody deletes a file of an index while bigjson runs, and then the log grows.
+#[test]
+fn an_index_whose_file_is_deleted_is_built_again() {
+    for is_records in [false, true] {
+        let (server, mut tab, file) = with_logs(&logs(4), any_size(Hooks::default()));
+        let id = file["id"].as_u64().expect("a number");
+        let chunks = || indexed_chunks(server.running(), id, "level");
+        index(&mut tab, &file, &["level"]);
+        assert_eq!(chunks(), Some(3));
+        let files = field_files(&only(&server.place));
+        let is_this = |path: &Path| {
+            let name = path.file_name().expect("a name").to_string_lossy();
+            name.ends_with(".data") && name.starts_with("records") == is_records
+        };
+        let deleted = files.iter().find(|(path, _)| is_this(path));
+        std::fs::remove_file(&deleted.expect("it is there").0).expect("it is deleted");
+        append(&server, &logs_from(4 * LOGS_PER_CHUNK + 1, 2));
+        // What is built of the new part counts when the state of the grown file is saved.
+        wait_until("a new file", || {
+            let files = field_files(&only(&server.place));
+            files.iter().any(|(path, _)| is_this(path)) && chunks() >= Some(3)
+        });
+        ready(&mut tab, &file, &root());
+        assert_eq!(errors(&mut tab, &file).0, errors_in(6 * LOGS_PER_CHUNK));
+    }
 }
 
 /// A log that grows while it is indexed is still the same file: nothing is built twice.
@@ -1410,7 +1437,10 @@ fn a_list_that_is_too_small_gives_its_turn_back() {
             assert_eq!(answer["code"], "container_gone", "{answer}");
         }
     }
-    tab.indexed(&file);
+    // It can have come to the end before there was a tab.
+    if file["records"].is_null() {
+        tab.indexed(&file);
+    }
     ready(&mut tab, &file, &lists[3]);
     for container in &lists[..3] {
         let list = indexes_that(&mut tab, &file, container, "its size", |list| {

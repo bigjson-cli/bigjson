@@ -55,8 +55,8 @@ export const formatLabel: Text = /* @__PURE__ */ made(`Format`);
 /** status: {count:record} goes into the query | {count:record} go into the query */
 export const goesIntoQuery = (count: number): Text => count === 1 ? made(`${plural(count, 'record', 'records')} goes into the query`) : made(`${plural(count, 'record', 'records')} go into the query`);
 
-/** warning: Texts that begin with = + - @ can run as formulas in a spreadsheet */
-export const guardNote: Text = /* @__PURE__ */ made(`Texts that begin with = + - @ can run as formulas in a spreadsheet`);
+/** warning: Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet */
+export const guardNote: Text = /* @__PURE__ */ made(`Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet`);
 
 /** label: In  */
 export const inStage: Text = /* @__PURE__ */ made(`In `);

@@ -3,7 +3,7 @@
 
 mod support;
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,7 +19,7 @@ use bigjson_text::{Text, files, paths, saving};
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
-use support::session::{all_in, hello_that, missing, names_in, place_in, state_in};
+use support::session::{all_in, hello_that, indexed, missing, names_in, place_in, state_in};
 use support::tab::{Tab, each};
 
 /// Another program that acts between the steps of a save, as the test wants it.
@@ -243,7 +243,9 @@ const UNTIL_RENAME: [SaveStep; 11] = [
 
 // ------------------------------------------------------------------ Save as
 
-/// The reason is that of the system: nobody has put another file there.
+/// The reason is that of the system: nobody has put another file there. On Windows a folder
+/// with an open file stays where it is.
+#[cfg(not(windows))]
 #[test]
 fn a_folder_that_goes_away_during_the_save() {
     let gate = Gate::new();
@@ -406,7 +408,12 @@ fn some_targets_are_refused() {
         (
             at("folder/."),
             true,
-            said("not_found", &paths::NO_FILE_NAME),
+            // Windows leaves the point out.
+            if cfg!(windows) {
+                said("write_failed", &folder)
+            } else {
+                said("not_found", &paths::NO_FILE_NAME)
+            },
         ),
         (String::new(), true, said("not_found", &paths::NO_FILE_NAME)),
     ];
@@ -885,7 +892,7 @@ fn odd_targets() {
 
     // A file that another program is at work with.
     let mut page = start("7");
-    let held = File::open(server.write("held.jsonl", "9\n")).expect("it opens");
+    let held = fs::File::open(server.write("held.jsonl", "9\n")).expect("it opens");
     held.lock().expect("a lock");
     let expected = said("locked", &saving::LOCKED);
     assert_eq!(page.not_saved_as("held.jsonl", true), expected);
@@ -1210,7 +1217,7 @@ fn a_second_save_as_keeps_its_path() {
     first.open();
     // The end of the first one.
     let until = std::time::Instant::now() + support::PATIENCE;
-    let b = shown(&server.path("b.jsonl"));
+    let b = json!(shown(&server.path("b.jsonl"))).to_string();
     while !other
         .tab
         .ask("fs.recent", json!({}))
@@ -1267,14 +1274,17 @@ fn piped_data_is_saved_elsewhere() {
         let (program, mut input, mut page) = piped(args, has_ended);
         let copy = PathBuf::from(page.file["path"].as_str().expect("a path"));
         page.change("3");
-        if session && has_ended {
+        // This is the program itself, which has Save switched off on Windows.
+        if session && has_ended && !cfg!(windows) {
             page.save();
             assert_eq!(read(&copy), "3\n2\n");
             let hello = page.tab.ask("hello", json!({}));
             assert_eq!(hello["files"][0]["input"], "ended");
             page.change("4");
         } else {
-            let text = if has_ended {
+            let text = if cfg!(windows) {
+                &saving::NEVER_TRIED
+            } else if has_ended {
                 &saving::COPY_PIPED
             } else {
                 &saving::COPY_ARRIVING
@@ -1301,8 +1311,13 @@ fn piped_data_is_saved_elsewhere() {
             let _ = input.write_all(b"5\n");
         }
         page.change("6");
-        page.save();
-        assert_eq!(read(&new), "6\n2\n", "{what}");
+        if cfg!(windows) {
+            let never = said("cannot_replace", &saving::NEVER_TRIED);
+            assert_eq!(page.not_saved(), never, "{what}");
+        } else {
+            page.save();
+            assert_eq!(read(&new), "6\n2\n", "{what}");
+        }
         drop(page);
         if session {
             let place = Arc::clone(&program.place);
@@ -1758,6 +1773,8 @@ fn a_session_follows_a_save() {
             assert_eq!(stages[0]["text"], text);
         }
     };
+    // A list in a document is there as soon as the index has reached it.
+    indexed(&server);
     let mut tab = server.tab();
     let hello = tab.ask("hello", json!({}));
     check(&mut tab, &hello);
@@ -1776,6 +1793,7 @@ fn a_session_follows_a_save() {
     assert_eq!(kept.len(), 2, "{kept:?}");
     let server = place.start_with(&["--session", "s"], any_size(quiet(Hooks::default())));
     let (mut tab, hello) = server.greeted_tab();
+    indexed(&server);
     check(&mut tab, &hello);
     assert!(read(&server.path("a.jsonl")).starts_with("{\"n\":1000}\n"));
     assert_eq!(read(&server.path("b.json")), content);

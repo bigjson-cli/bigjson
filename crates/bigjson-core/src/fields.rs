@@ -107,6 +107,9 @@ pub struct FieldIndex {
     pub bytes: u64,
     /// The chunks that it holds, of those that can be held.
     pub chunks: u64,
+    /// The chunks that it had and lost since it was opened, to damage or because somebody
+    /// deleted a file. The next build writes them again, and then they do not count here.
+    pub lost: u64,
     /// When it was complete the last time.
     pub built: Option<SystemTime>,
 }
@@ -156,6 +159,8 @@ impl FieldIndexes {
             let parts = lock(&self.parts);
             (parts.records.clone(), parts.fields.clone())
         };
+        let lost_records = records.as_ref().map(|records| records.lost());
+        let lost_records = lost_records.unwrap_or_default();
         let records = records.map(|records| records.believed_pieces(&self.place));
         let records = records.unwrap_or_default();
         let index = |part: Arc<Part>| {
@@ -173,6 +178,7 @@ impl FieldIndexes {
                 field: field.clone(),
                 bytes,
                 chunks: pieces.values().filter(is_whole).count() as u64,
+                lost: part.lost().union(&lost_records).count() as u64,
                 built,
             })
         };

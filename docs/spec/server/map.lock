@@ -29,7 +29,7 @@ client#ProtocolClient.#stop 871ebe5c73ac24ef
 client#ProtocolClient.#welcome 7c40d2bd3ed6303c
 export::command::refuse_words cc514286e4d14a28
 files::Files::add 73b0d67c8d10cc63
-files::Files::read_for a5d98de846cd405e
+files::Files::read_for c1b4ffcbbfd880a1
 files::Files::stop f4de635533736acb
 files::hub::Hub::add_tab 89fed5a6f303fc2c
 files::hub::Hub::listening e639034fbf22206b
@@ -44,7 +44,7 @@ files::save::Files::stop_saves 58b9f2e250fc3e23
 files::save_as::Files::path_of_target 09cda31cc0673ee8
 files::save_as::Files::save_file_as c2d4c2882fff8756
 files::switch::Files::changes_at_risk 8221cf394c08de93
-files::switch::Files::leave bde18e6d738b863c
+files::switch::Files::leave 29485bded14ddf36
 files::switch::loss::Loss::covers fd7ac354f3ca0b48
 files::switch::loss::Loss::of_changes 7f3e0e7a1786f158
 files::watch::Files::state_on_disk 8b4c1708e197d8e4
@@ -95,12 +95,12 @@ server::start_with 90cc05f4d02ded0b
 server::stop_files abc69b4224a3746c
 server::work::Work::run_in_time 05dc7e23cfffb459
 session#Session.canEdit 6ffc891893d14a6a
-session::export::answer 0b8802673467f9f2
+session::export::answer 671b311e44ddc218
 session::export::target d0f2f714102bfa1b
 session::message::changes_something 3e9dff78b04bd4c1
 session::message::read 3c811b3fed39f1aa
 session::message::refused_in_read_only 84dc93e2de3ed35f
-session::requests::Context::hello d8de11f4c7b50b95
+session::requests::Context::hello c9f1f076ae278d5e
 session::requests::Context::open a7ccb8f2f745399f
 session::requests::Context::open_view 8d0eeaab5f138a4e
 session::requests::Context::reload fa944ad672e8909c

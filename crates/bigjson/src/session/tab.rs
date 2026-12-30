@@ -481,7 +481,8 @@ impl Line {
 
 impl Outbox {
     /// Takes back the events in line that `event` replaces. So a tab that reads
-    /// nothing for hours has only the newest state in line.
+    /// nothing for hours has only the newest state in line, and of the changes of a file at
+    /// most one event more than answers.
     fn replace_with(&mut self, mut event: Event, load: &watch::Sender<Load>) -> Event {
         let mut freed = 0;
         let is_files = |line: &Line| matches!(line, Line::Event(old) if old.topic == Topic::Files);
@@ -492,6 +493,10 @@ impl Outbox {
         let last_session = self.messages.iter().rposition(is_session);
         // The last list belongs to the new session. Those before it are of no use.
         let last_files = self.messages.iter().rposition(is_files);
+        // An answer can tell the state of an event before it. That event stays there, or the page
+        // would hear of the state from the answer first.
+        let is_answer = |line: &Line| matches!(line, Line::Fixed(_));
+        let last_answer = self.messages.iter().rposition(is_answer);
         let mut at = 0;
         self.messages.retain(|line| {
             at += 1;
@@ -499,6 +504,7 @@ impl Outbox {
             let is_useless = match event.topic {
                 Topic::Files if is_files(line) => last_session.is_none_or(|last| at > last),
                 Topic::Session if is_files(line) => last_files.is_some_and(|last| at <= last),
+                Topic::Changes(_) if last_answer.is_some_and(|last| at <= last) => false,
                 _ => event.topic.replaces(&old.topic),
             };
             if !is_useless {
@@ -559,7 +565,8 @@ enum Topic {
     /// The open session. It follows the list of files that belongs to it.
     Session,
     Disk(FileChanged),
-    /// The pending changes of a file. A newer one names the records of both.
+    /// The pending changes of a file. A newer one names the records of both. One that is in
+    /// line before an answer stays.
     Changes(Arc<ChangesUpdated>),
     /// The same failure again says nothing new.
     Error(ErrorReport),
@@ -886,6 +893,42 @@ mod tests {
         assert_eq!(in_line(&tab), [other.clone(), any(4)]);
         tab.tell(&changed(1, 5, Some(&["0"])));
         assert_eq!(in_line(&tab), [other, any(5)]);
+        let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
+        assert_eq!(tab.load().unsent_bytes, bytes);
+    }
+
+    /// An answer tells the state that it was made of. The event of that state was in line before
+    /// it, and stays there when the next step comes: nobody hears of a state from an answer first.
+    #[test]
+    fn an_answer_stays_behind_the_event_of_its_state() {
+        let tab = Tab::new(1);
+        let call = tab.begin(7, Stops::AtOnce).expect("there is room");
+        let answer = |rev: u64| serde_json::json!({ "rev": rev });
+        tab.tell(&changed(1, 1, Some(&["0"])));
+        tab.tell(&changed(1, 2, Some(&["4"])));
+        assert!(tab.answer_in_part(&call, &answer(2)));
+        tab.tell(&changed(1, 3, Some(&["8"])));
+        tab.tell(&changed(1, 4, Some(&["12"])));
+        assert!(tab.answer(&call, &answer(4)));
+        tab.tell(&changed(1, 5, Some(&["16"])));
+        let lines = in_line(&tab);
+        let told: Vec<_> = lines
+            .iter()
+            .map(|line| (line["rev"].as_u64(), line["touched"].clone()))
+            .collect();
+        let event = |rev, ids: &[&str]| (Some(rev), serde_json::json!(ids));
+        let answer = |rev| (Some(rev), serde_json::Value::Null);
+        // Those between two answers are joined, so there are never many more than answers.
+        assert_eq!(
+            told,
+            [
+                event(2, &["0", "4"]),
+                answer(2),
+                event(4, &["8", "12"]),
+                answer(4),
+                event(5, &["16"]),
+            ]
+        );
         let bytes: usize = lock(&tab.outbox).messages.iter().map(Line::len).sum();
         assert_eq!(tab.load().unsent_bytes, bytes);
     }

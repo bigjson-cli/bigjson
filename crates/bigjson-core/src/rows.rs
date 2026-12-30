@@ -170,11 +170,12 @@ impl RowSearch {
     /// container the new records there are among it. A caller who wants the row that [`rows`]
     /// leads to, such as for a fraction, asks that for one row, and starts here at its id.
     ///
-    /// It can test the new records, on this thread and without a signal to stop it: see
-    /// [the module](self). So it is called once for each question.
+    /// It can test the new records, on this thread: see [the module](self). So it is called
+    /// once for each question.
     ///
     /// # Errors
     ///
+    /// [`Error::Cancelled`] when `cancel` is set while it does that.
     /// [`Error::BadId`] for a new record that is not there any more. [`Error::Fault`] for
     /// [`Place::Number`]: only [`rows`] knows numbers. With new records also why the pass has
     /// ended.
@@ -183,8 +184,9 @@ impl RowSearch {
         from: RowPlace,
         direction: Direction,
         inclusive: bool,
+        cancel: &Cancel,
     ) -> Result<Self, Error> {
-        InRows::new(filtered, from, direction, inclusive).map(Self)
+        InRows::new(filtered, from, direction, inclusive, cancel).map(Self)
     }
 
     /// The next rows, at most `most`, as [`Search::next`](crate::pass::Search::next): it does
