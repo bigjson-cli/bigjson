@@ -154,8 +154,16 @@ export function factsOf(source) {
   };
 }
 
+/** The features whose statuses stand in an enum of another name. */
+const OTHER_ENUMS = {
+  opening: { name: 'InputState', singular: 'input' },
+  'file-changes': { name: 'FileChange', singular: 'change' },
+};
+
 /** `sessions` has its statuses in `SessionState`, `indexes` in `IndexState`. */
 export function statusEnum(facts, feature) {
+  const other = OTHER_ENUMS[feature];
+  if (other && facts.variants.has(other.name)) return { ...other, codes: facts.variants.get(other.name).map((v) => v.wire) };
   const singulars = [feature.replace(/(?<=x|ch|ss)es$/, ''), feature.replace(/s$/, ''), feature];
   for (const singular of singulars) {
     for (const end of ['State', 'Status']) {

@@ -145,7 +145,7 @@ After a change of a map or a flow: `lock.mjs`, `page.mjs`, then `check.mjs`. Loc
 
 How the checker reads a line:
 
-- The status codes of a feature are the variants of the enum that is named after it, `SessionState` for `sessions`. A flow writes `session:<code>`.
+- The status codes of a feature are the variants of the enum that is named after it, `SessionState` for `sessions`. Two have another name: `opening` has `InputState` and `file-changes` has `FileChange` (`OTHER_ENUMS` in `lib/facts.mjs`). A flow writes `session:<code>`, `input:<code>`, `change:<code>`.
 - An option is every `--word` of a map or a flow. Every `"<label>"` and event message is a whole text of the catalogue; the word of a term stands inside of one.
 - A line of `codes` has the code of its text, or that of a guard with the same text. A guard line that cannot be read still counts its number.
 - A name of `collections` is a string constant of the code, or the whole text of a `.join("…")`, both outside of tests.
