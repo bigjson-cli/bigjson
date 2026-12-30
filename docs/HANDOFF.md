@@ -40,7 +40,7 @@ The owner's order (2026-12-30). **Release 1 comes first: "make it works first".*
 | | Import, read and filter | The simple view: v1 to v10 and v12, then n1 to n4. From phase 5: p1, p2, o, n, and z at the end |
 | **2** | Stages | How they come back beside the simple view, with the step `flatten`. v11, which takes them out of the program, does not run before that is designed |
 | | Mutate | 5-m, n5 |
-| | Export | n6; several files and a `.zip` (proposal shown, waits for the owner) |
+| | Export | n6; the filter of the export window built like the main filter, with the fields that are written (designed: section 14 of the [filter popup](superpowers/specs/2026-12-30-bigjson-filter-popup-design.md)); several files and a `.zip` (proposal shown, waits for the owner) |
 | **3** | Other | The rest of phase 4 (schema check), n7, n8; generating records; other data sources |
 
 - **Editing and export are built and stay as they are.** A fault in them that loses or changes data is mended in Release 1: 3-fix is one.

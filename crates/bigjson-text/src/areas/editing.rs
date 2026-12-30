@@ -104,6 +104,9 @@ pub static NOT_IN_THE_FILE: Text = Text::fixed("This list is not in the file yet
 /// error: Not valid JSON: {reason:text}
 pub fn not_json(reason: &Text) -> Text { Text::made(format!("Not valid JSON: {reason}")) }
 
+/// error: The file was saved or read again, so nothing was changed. Try again.
+pub static NOTHING_CHANGED: Text = Text::fixed("The file was saved or read again, so nothing was changed. Try again.");
+
 /// error: These records are not open
 pub static RECORDS_NOT_OPEN: Text = Text::fixed("These records are not open");
 

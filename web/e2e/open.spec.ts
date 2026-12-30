@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileS
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as pending from '../src/texts/pending.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import { expect, openPage, record, test } from './page.ts';
 import { generate } from './program.ts';
@@ -116,4 +117,66 @@ test('the default link opens', async ({ page, run }) => {
   // range, and some ports are refused by browsers.
   const program = await run({ files: [generate('events.jsonl', { records: 2_000 })], port: null });
   await openPage(page, program);
+});
+
+test('a click beside a dialog gives the focus back', async ({ page, run }) => {
+  const program = await run({ files: [generate('events.jsonl', { records: 2_000 })] });
+  await openPage(page, program);
+  const button = page.locator('#open-files');
+  const dialog = page.getByRole('dialog', { name: sidebar.openTitle });
+  await button.click();
+  await expect(dialog).toBeVisible();
+  // Beside it stand the records: the click is none on them.
+  await page.mouse.click(1270, 400);
+  await expect(dialog).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await expect(page.locator('#viewport .row.current')).toHaveCount(0);
+  // Text that is marked can end beside it.
+  await button.click();
+  const field = await dialog.getByRole('combobox', { name: pending.path }).boundingBox();
+  if (!field) throw new Error('no field');
+  await page.mouse.move(field.x + 20, field.y + field.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(1270, 400);
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+});
+
+test('a narrow window shows the names of the files, and the folder in which they are', async ({
+  page,
+  run,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const { cwd } = await folder(
+    testInfo.outputPath('files', 'a-folder-with-a-long-name', 'here'),
+    'chosen.jsonl',
+  );
+  const program = await run({ cwd });
+  await page.goto(program.url);
+  await page.locator('#empty-open').click();
+  const name = page.getByRole('option', { name: /chosen\.jsonl/ }).locator('.text');
+  await expect(name).toBeVisible();
+  // Not cut: its own text needs no more room than it has.
+  expect(await name.evaluate((el) => [el.clientWidth > 60, el.scrollWidth - el.clientWidth])).toEqual([
+    true,
+    0,
+  ]);
+  // A folder has neither size nor date, and stands in one line, too.
+  await page.locator('.browser-bar .crumbs button').nth(-2).click();
+  const row = page.getByRole('option', { name: 'here' });
+  const cells = await row.evaluate((el) =>
+    [...el.children]
+      .filter((one) => one.getClientRects().length > 0)
+      .map((one) => one.getBoundingClientRect().top),
+  );
+  expect(cells).toHaveLength(3);
+  expect(Math.max(...cells) - Math.min(...cells)).toBeLessThan(26);
+  await row.click();
+  const crumbs = page.locator('.browser-bar .crumbs');
+  const last = crumbs.getByRole('button').last();
+  await expect(last).toHaveText('here');
+  await expect(last).toBeInViewport({ ratio: 0.95 });
+  // The steps before it are still reached.
+  await crumbs.getByRole('button').first().focus();
+  await expect(crumbs.getByRole('button').first()).toBeInViewport({ ratio: 0.95 });
 });

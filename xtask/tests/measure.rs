@@ -19,7 +19,7 @@ use support::generate;
 const COMMAND_TIME_MAX: Duration = Duration::from_secs(300);
 
 /// The steps of `large`, in their order.
-const STEPS: [&str; 13] = [
+const STEPS: [&str; 17] = [
     "make the file",
     "open and jump",
     "wait for the index",
@@ -31,9 +31,16 @@ const STEPS: [&str; 13] = [
     "export with a query",
     "a session with field indexes",
     "50 stages, killed",
+    "change one value and save",
+    "save a bulk change",
+    "save it again, killed five times",
+    WITHOUT_ROOM,
     "a document",
     "long records",
 ];
+
+/// Only root can have the small disk that it needs.
+const WITHOUT_ROOM: &str = "save on a disk without room";
 
 struct Ended {
     status: ExitStatus,
@@ -196,7 +203,7 @@ fn every_look_of_the_large_job_can_fail() {
     };
     assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
     let table = table(folder.path());
-    let looks: [(&str, &[&str]); 12] = [
+    let looks: [(&str, &[&str]); 16] = [
         (
             "open and jump",
             &["the first window took", "half took", "the end took"],
@@ -263,6 +270,52 @@ fn every_look_of_the_large_job_can_fail() {
             ],
         ),
         (
+            "change one value and save",
+            &[
+                "the save took",
+                "records with the new value: ",
+                "records of the saved file: ",
+                "the file with one new value: ",
+                "unfinished files, at most 0 expected",
+            ],
+        ),
+        (
+            "save a bulk change",
+            &[
+                "the save took",
+                "records that match still after the change: ",
+                "records with the new level: ",
+                "records with the old level: ",
+                "the file with another level: ",
+                "lines with the new level: ",
+                "unfinished files, at most 0 expected",
+            ],
+        ),
+        (
+            "save it again, killed five times",
+            &[
+                "the save took",
+                "a save that was answered is not in the file",
+                "the file after kill 6: it is as it should be",
+                "the file after kill 6: 2", // the number of its records
+                "unfinished files, at most 1 expected",
+                "unfinished files, at most 0 expected",
+                "the file with another level: ",
+            ],
+        ),
+        (
+            WITHOUT_ROOM,
+            &[
+                "the save was not refused for the room: ",
+                "the file has changed without a save",
+                "something was left on the small disk: ",
+                "the save took",
+                "changes after the refusal: ",
+                "the file that was saved at last: ",
+                "records changed at last: ",
+            ],
+        ),
+        (
             "a document",
             &[
                 "orders: ",
@@ -281,6 +334,9 @@ fn every_look_of_the_large_job_can_fail() {
     ];
     for (step, faults) in looks {
         let line = line(&table, step);
+        if step == WITHOUT_ROOM && line.contains("left out") {
+            continue;
+        }
         for fault in faults {
             // As a whole look, and not as the end of another one.
             let is_there = [format!("**failed**: {fault}"), format!("; {fault}")]
@@ -304,10 +360,72 @@ fn a_passed_limit_of_memory_fails_the_job() {
     let table = table(folder.path());
     let all_that_ran = STEPS
         .into_iter()
-        .filter(|step| !["make the file", "a session with field indexes"].contains(step));
+        .filter(|step| *step != "make the file" && !line(&table, step).contains("left out"));
     assert_eq!(failed(&table), all_that_ran.collect::<Vec<_>>());
     let line = line(&table, "open and jump");
     assert!(line.contains("the limit is 1"), "{line}");
+}
+
+#[test]
+fn a_job_without_room_does_not_begin() {
+    let Some((folder, ended)) = large_of("1000000GB", &[]) else {
+        return;
+    };
+    if cfg!(windows) {
+        return; // it does not tell
+    }
+    assert_eq!(ended.code(), Some(1));
+    let words = "this needs 3500000.0 GB of free disk";
+    assert!(ended.problems.contains(words), "{}", ended.problems);
+    assert_eq!(ended.out, "", "nothing was begun");
+    assert!(!folder.path().join("out").exists());
+}
+
+#[test]
+fn a_file_without_an_error_is_no_work_for_a_bulk_change() {
+    let Some((folder, ended)) = large_of("2KB", &[]) else {
+        return;
+    };
+    assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
+    if !cfg!(windows) {
+        let table = table(folder.path());
+        let line = line(&table, "save a bulk change");
+        assert!(line.contains("there is no error to change"), "{line}");
+    }
+}
+
+/// A job that is killed cannot take its small disk away. The next one does.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_small_disk_of_a_killed_job_goes() {
+    let Some(program) = program() else {
+        return;
+    };
+    let folder = folder();
+    let disk = folder.path().join("bigjson-large/small-disk");
+    fs::create_dir_all(&disk).unwrap();
+    let mounted = Command::new("mount")
+        .args(["-t", "tmpfs", "-o", "size=1m", "none"])
+        .arg(&disk)
+        .stderr(Stdio::null())
+        .status();
+    if !mounted.is_ok_and(|status| status.success()) {
+        eprintln!("skipped: this user has no small disk");
+        return;
+    }
+    fs::write(disk.join("events.jsonl"), "{}\n").unwrap();
+    let mut args = vec!["large", "--program", &program, "--size", "5MB"];
+    args.extend(["--folder", ".", "--write", "out/table.md"]);
+    let ended = xtask(folder.path(), &args);
+    let table = fs::read_to_string(folder.path().join("out/table.md"));
+    let is_gone = !folder.path().join("bigjson-large").exists();
+    if !is_gone {
+        // So that the folder of the test can go.
+        let _ = Command::new("umount").arg(&disk).status();
+    }
+    assert!(is_gone, "{}{}", ended.out, ended.problems);
+    let table = table.expect("a table");
+    assert!(line(&table, WITHOUT_ROOM).contains("passed"), "{table}");
 }
 
 #[test]
@@ -366,7 +484,7 @@ fn every_look_of_the_rows_can_fail() {
         return;
     };
     const READS: &str = "the file was where it should be";
-    let looks: [(&str, &[&str]); 11] = [
+    let looks: [(&str, &[&str]); 14] = [
         ("open in memory", &[READS]),
         ("jump in memory", &[READS]),
         ("jump while counting", &[READS]),
@@ -408,6 +526,19 @@ fn every_look_of_the_rows_can_fail() {
                 "records of the export failed",
             ],
         ),
+        ("save one value", &[READS, "records with the saved value: "]),
+        (
+            "bulk change",
+            &[
+                READS,
+                "there is nothing to change",
+                "records of the filter: ",
+                "pending changes: ",
+                "a record is without the new value",
+                "a record is with the new value",
+            ],
+        ),
+        ("save all of it", &[READS, "records with the saved value: "]),
     ];
     let folder = folder();
     for (group, faults) in looks {
@@ -434,6 +565,123 @@ fn every_look_of_the_rows_can_fail() {
             assert!(is_made && !name.ends_with(".part"), "{group} left {name}");
         }
     }
+}
+
+/// Somebody ends the command, and it cannot do anything any more: `TERM` is what `kill` sends.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_command_that_is_killed_leaves_no_program() {
+    let Some(program) = program() else {
+        return;
+    };
+    // Those that run this very program, by their numbers.
+    let folder = folder();
+    let own = folder.path().join("bigjson");
+    fs::copy(&program, &own).unwrap();
+    let running = || -> Vec<u32> {
+        let entries = fs::read_dir("/proc").unwrap().flatten();
+        let ids = entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+        ids.filter(|id| fs::read_link(format!("/proc/{id}/exe")).is_ok_and(|exe| exe == own))
+            .collect()
+    };
+    let wait_until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let begun = std::time::Instant::now();
+        while !is_so() {
+            if begun.elapsed() > Duration::from_secs(60) {
+                for id in running() {
+                    let _ = Command::new("sh")
+                        .args(["-c", &format!("kill -s KILL {id}")])
+                        .status();
+                }
+                panic!("{what} within a minute");
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // Whether a process ignores what Ctrl+C sends: bit 2 of the mask.
+    let ignores_interrupts = |id: &str| {
+        let facts = fs::read_to_string(format!("/proc/{id}/status")).unwrap_or_default();
+        let mask = facts.lines().find_map(|line| line.strip_prefix("SigIgn:"));
+        let mask = mask.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
+        mask.is_some_and(|mask| mask & 2 != 0)
+    };
+    for signal in ["TERM", "KILL"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["measure", "--size", "20MB", "--runs", "100"])
+            .args(["--only", "filter: two", "--program"])
+            .arg(&own)
+            .current_dir(folder.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("xtask starts");
+        wait_until("no program was started", &|| !running().is_empty());
+        // The shell beside the program hears Ctrl+C, too, and must stay.
+        let children = format!("/proc/{0}/task/{0}/children", command.id());
+        let guards = || {
+            let children = fs::read_to_string(&children).unwrap_or_default();
+            let shells = children.split_whitespace().filter(|id| {
+                let name = fs::read_to_string(format!("/proc/{id}/comm"));
+                name.is_ok_and(|name| name == "sh\n") && ignores_interrupts(id)
+            });
+            shells.map(str::to_owned).collect::<Vec<_>>()
+        };
+        wait_until("no shell guards the program", &|| !guards().is_empty());
+        for id in guards() {
+            let _ = Command::new("sh")
+                .args(["-c", &format!("kill -s INT {id}")])
+                .status();
+        }
+        let status = Command::new("sh")
+            .args(["-c", &format!("kill -s {signal} {}", command.id())])
+            .status();
+        assert!(status.unwrap().success());
+        assert!(!command.wait().unwrap().success(), "{signal}: it was over");
+        wait_until("the program went on", &|| running().is_empty());
+    }
+}
+
+/// The memory for a change must not grow with the number of runs.
+#[test]
+fn one_bulk_change_is_pending_after_each_run() {
+    let Some(program) = program() else {
+        return;
+    };
+    let folder = folder();
+    let mut args = vec!["measure", "--program", &program, "--size", "20MB"];
+    args.extend(["--runs", "2", "--write", "out/table.md"]);
+    args.extend(["--only", "bulk change"]);
+    let ended = xtask(folder.path(), &args);
+    // The command looks at the list of changes itself.
+    assert_eq!(ended.code(), Some(0), "{}{}", ended.out, ended.problems);
+    let table = table(folder.path());
+    let row = table
+        .lines()
+        .find(|line| line.contains("each record of the change, one pending"));
+    if cfg!(target_os = "linux") {
+        assert!(row.expect("a row").contains("| 2 |"), "{table}");
+    }
+}
+
+/// Up to twice the size of the test file, which the next run needs itself.
+#[test]
+fn the_copies_of_a_killed_command_go() {
+    let folder = folder();
+    let files = folder.path().join("target/gen/measure");
+    fs::create_dir_all(&files).unwrap();
+    let old = [
+        ".edited.jsonl.bigjson-0123456789abcdef.tmp",
+        "copied.jsonl",
+        "edited.jsonl",
+    ];
+    for name in old.iter().chain(&["events-7.jsonl", "mine"]) {
+        fs::write(files.join(name), "x").unwrap();
+    }
+    let program = env!("CARGO_BIN_EXE_xtask"); // it prints no link
+    let args = ["measure", "--program", program, "--size", "2MB", "--only"];
+    xtask(folder.path(), &[&args[..], &["fields: level"]].concat());
+    assert_eq!(names(&files), ["events-7.jsonl", "mine"]);
 }
 
 #[test]
@@ -463,6 +711,32 @@ fn a_row_that_fails_fails_the_command() {
     // It is named all the same.
     let table = table(folder.path());
     assert!(table.contains("`open in memory` failed: "), "{table}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn saves_without_room_for_the_copies_are_left_out() {
+    let Some(program) = program() else {
+        return;
+    };
+    let folder = folder();
+    let mounted = Command::new("mount")
+        .args(["-t", "tmpfs", "-o", "size=30m", "none"])
+        .arg(folder.path())
+        .stderr(Stdio::null())
+        .status();
+    if !mounted.is_ok_and(|status| status.success()) {
+        eprintln!("skipped: this user has no small disk");
+        return;
+    }
+    let mut args = vec!["measure", "--program", &program, "--size", "20MB"];
+    args.extend(["--write", "out/table.md", "--only", "save one"]);
+    let ended = xtask(folder.path(), &args);
+    let table = fs::read_to_string(folder.path().join("out/table.md"));
+    let _ = Command::new("umount").arg(folder.path()).status();
+    let words = "`save one value` left out: the copies need 0.0 GB";
+    assert!(table.expect("a table").contains(words), "{}", ended.out);
+    assert_eq!(ended.code(), Some(0));
 }
 
 #[test]

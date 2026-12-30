@@ -444,7 +444,11 @@ export class Scroller {
     this.#dir = 1; // what is opened grows downwards
     if (pin && pinned && source.has(pin.id)) {
       this.#wheel = 0;
-      this.#place(pin.id, findLine(source.lines(pin.id), pin), pinned.y);
+      const lines = source.lines(pin.id);
+      const found = findLine(lines, pin);
+      // A key that has another name now stands where it stood, and not where its record begins.
+      const isRenamed = lines[found]?.key !== pin.key && pinned.index < lines.length;
+      this.#place(pin.id, isRenamed ? pinned.index : found, pinned.y);
     } else if (top) {
       const lines = source.lines(anchor.id);
       const line = findLine(lines, top);
