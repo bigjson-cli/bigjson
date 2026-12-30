@@ -403,7 +403,7 @@ fn it_can_be_stopped() {
     for (body, value) in [
         (
             "/(a|aa|b){30,60}c/.test(x.v)",
-            format!("\"{}\"", "ab".repeat(10 * MIB_)),
+            format!("\"{}\"", "ab".repeat(30 * MIB_)),
         ),
         (
             "x.v.map(a => x.v.filter(a == . + 1).length)",
@@ -425,7 +425,7 @@ fn it_can_be_stopped() {
                 let stopper = scope.spawn(move || {
                     start.recv_timeout(PATIENCE).expect("it starts");
                     // It must not be done by then: the result says so.
-                    thread::sleep(Duration::from_millis(30));
+                    thread::sleep(Duration::from_millis(10));
                     signal.cancel();
                     Instant::now()
                 });
