@@ -1,5 +1,5 @@
 # map: reading
-release bigjson=19837567724abeb06728ad28372b12db50b7b18d
+release bigjson=85f85c2219ef96cb4e327a1397e00b055abdd051
 
 ## about
 reading | how a user reads the records of one file, of several files together, or of a list inside a file
@@ -127,7 +127,7 @@ actor: person
 api: record.get
 perm: any
 who: any tab
-screen: behind the first 400 characters of a longer text, so in most windows only with `Wrap long lines` in sight; the key → on the line
+screen: behind the first 400 characters of a longer text: without `Wrap long lines` at the right edge of the page, with it behind the text; the key → on the line
 fn: dataview#mountDataView; session#Session.showInFull; folds#FoldState.showInFull; lines#Builder.addText; session::records::answer
 look: the whole text; of one above 1 MiB its first 4 KiB, its size and `Copy value`
 g1 * bad_id | the record has an id of this file | RecordGet.record | text files.bad_id | fn session::records::answer
@@ -143,7 +143,7 @@ perm: any
 who: any tab
 screen: `1`, `2`, `3` and `All` in the menu `More` of the bar
 fn: viewmenu#buildMenu; session#Session.foldAll; folds#FoldState.setAll
-look: all records of the list are expanded so deep
+look: all records in view are expanded so deep
 fx: the depth is stored for the user (storage A-8)
 
 ### A-7 none "Collapse all"
@@ -153,7 +153,7 @@ who: any tab
 screen: the menu `More` of the bar
 fn: viewmenu#buildMenu; session#Session.foldAll; folds#FoldState.setAll
 look: each record on one line
-g1 * page | a record of the list is expanded | - | text - | fn viewmenu#buildMenu; folds#FoldState.isAnyOpen
+g1 * page | a record in view is expanded | - | text - | fn viewmenu#buildMenu; folds#FoldState.isAnyOpen
 
 ### A-8 none "Go to record"
 actor: person
@@ -355,6 +355,21 @@ screen: the button in the top bar, or the key ?
 fn: help#mountHelp; help#openHelp; help#shortcuts
 look: the dialog with all keys
 
+### A-25 none
+actor: system
+when: the file was read again, here or in another tab, and is another one, and a list inside it was looked at in this tab
+api: container.named
+perm: any
+who: the tab
+screen: the records of that list
+fn: files#TabFile.take; files#TabFile.putBack; session#Session.#findAgain; session#Session.#find; session#Session.#found; session::changes::find_named; files::File::named
+look: the list with the same name; or the nearest list or object around it, with a message
+g1 * page | the name of the key of the document in which the list lies is known | - | text records.part_gone | fn session#Session.#find
+g2 * not_open | the file is open | ContainerNamed.file | text files.file_not_open | fn files::hub::Hub::file
+g3 * container_gone | the file is an object that has a key with this name, and its value is a list or an object | ContainerNamed.name | text files.list_gone page records.part_gone | fn files::File::named; core::doc::names::find
+g4 * changed | the file still has the bytes | - | text files.changed | fn core::source::SourceFile::read_at
+g5 * read_failed | the system reads them | - | text files.cannot_be_read | fn core::source::SourceFile::read_at
+
 ## rules
 R-1 | a closed record is one line without its white space: 700 characters of it, or 6000 with `Wrap long lines`; before `Expand levels` was used, and above 1 MiB, never more than its first 4 KiB; `…` stands at the end of a cut one, and without `Wrap long lines` its end fades out | fn lines#closedTokens; core::doc::show::draw_text | at A-1; A-2
 R-2 | the first line of a record has its number, from 1 in each list; `≈` stands before one that the index has not reached, and nothing when it is not known at all | fn render#numberText; render#gutter | at A-1; A-2
@@ -389,10 +404,10 @@ R-30 | in a JSON Lines file every place can be reached while it is still read; i
 R-31 | the index goes on first where the user looks | fn session::requests::Context::hint; session::windows::rows_from | at A-2
 R-32 | the thumb of the scrollbar stands for the place in the bytes, not for the number of the record; there is none when all records are on the screen | fn dataview#Rows.fraction; scroller#Scroller.#updateBar; scrollbar#Scrollbar.update | at A-2
 R-33 | dragging the thumb shows "Record {number} · {share}" beside it; a press above or below it moves one page | fn scrollbar#Scrollbar.#press; dataview#mountDataView | at A-2
-R-34 | the records are scrolled with a wheel or a touchpad, the scrollbar and the keys; a swipe with a finger on them does nothing | fn scroller#Scroller.constructor; scroller#Scroller.#wheeled | at A-2
+R-34 | the records are scrolled with a wheel or a touchpad, a finger, the scrollbar and the keys | fn scroller#Scroller.constructor; scroller#Scroller.#wheeled; touch#Touch.#move | at A-2
 R-35 | `Go to record` takes numbers with commas, spaces and `_`; 100% is the same as `last`; a number behind the last record leads to the last one, and 0 to the first | fn statusbar#parseTarget; windows#Windows.#searched | at A-8
 R-36 | a number and `first` also make the record the current line; a percentage and `last` leave the current line where it is | fn dataview#mountDataView; scroller#Scroller.jump | at A-8
-R-37 | below the field stands "A record number up to {count:number}, a percentage, first or last", with the number of the records that are read so far; for a list inside a file it is left out while none is known | fn statusbar#mountStatusBar | at A-8
+R-37 | with one list in view, below the field stands "A record number up to {count:number}, a percentage, first or last", with the number of the records that are read so far; for a list inside a file it is left out while none is known | fn statusbar#mountStatusBar | at A-8
 R-38 | a number that the index has not reached is waited for, with "Looking for record {number:number}…" in the status bar; going to another list or file, a lost connection, and scrolling end that | fn session#Session.goTo; statusbar#mountStatusBar; session#Session.stopGoing; scroller#Scroller.moveBy; dataview#mountDataView | at A-8; A-9
 R-39 | a click on a line makes it the current line; ↑ and ↓ go line by line, also into the next record; when the current line is not on the screen, they begin at the first line that is | fn dataview#mountDataView; scroller#Scroller.selectNeighbour | at A-2
 R-40 | Space and PgDn go one page down, Shift Space and PgUp one up, each less one line; Home goes to the first record, End to the last | fn dataview#mountDataView; scroller#Scroller.page | at A-2; A-8
@@ -404,10 +419,10 @@ R-45 | `Copy value` copies a text without its quotes, and with an escape such as
 R-46 | `Copy record as JSON` copies the record as it stands in the file, with its white space; of an object the value of the key, without the key | fn session#Session.copyValue; core::doc::show::read_text | at A-14
 R-47 | a copied path is written as in a filter: `user.email`, `items[0]`, `."user-agent"`; it begins at the record and not at the file, and in an object with the key | fn paths#pathText; rowactions#mountRowActions | at A-15
 R-48 | the menu `More` of a line has `Show in context` only while a search or a filter is applied (filter) | fn rowactions#mountRowActions
-R-49 | each list keeps its place, its current line and what is expanded in it as long as the file is open, also when it is read again as the same kind | fn files#TabFile.placeAt; files#TabFile.take; session#Session.#reloaded | at A-1; A-12; A-16
+R-49 | each list keeps its place, its current line and what is expanded in it as long as the file is open; also when the file is read again as the same kind, but a list inside a file that is another one then keeps only its filter, its search and its part of the bytes (R-93) | fn files#TabFile.placeAt; files#TabFile.take; session#Session.#reloaded | at A-1; A-12; A-16
 R-50 | a list that was not on the screen among the last four is opened anew when the user comes back to it, at the same place | fn session#Session.#show; session#Session.#drop | at A-1; A-12
 R-51 | `Expand levels` and `Collapse all` forget what was expanded or collapsed by hand; a list that is shown for the first time has all records collapsed | fn folds#FoldState.setAll; files#TabFile.placeAt | at A-6; A-7
-R-52 | with several files in view, `Expand levels` and `Collapse all` are about the records of the file of the first row only | fn session#Session.foldAll; viewmenu#buildMenu | at A-6; A-7
+R-52 | with several files in view, `Expand levels` and `Collapse all` are about the records of all of them; a level has its mark only when the records of all are expanded so deep | fn session#Session.foldAll; viewmenu#buildMenu | at A-6; A-7
 R-53 | the line at the top of the screen, or the one that was clicked, stays where it is when records are expanded or collapsed, or lines are wrapped | fn scroller#Scroller.update | at A-3; A-4; A-5; A-6; A-7
 R-54 | with `Wrap long lines` a line goes on below itself and can break anywhere; without it, it ends at the edge of the page | fn dataview#mountDataView; scroller#Scroller.setWrap
 R-55 | without `Colors` keys and values have one color | fn dataview#mountDataView
@@ -422,7 +437,7 @@ R-63 | a click with Shift adds files and takes none out; the start of the range 
 R-64 | a file that is one object is never in view with others: its box is off with the hint "one object, so it is viewed on its own", and `All files` and a range leave it out; a click on its name shows it alone, and a list whose box is ticked then takes its place | fn chosen#toggle; chosen#viewAll; chosen#viewRange; filelist#mountFileList | at A-16; A-17; A-19; A-20
 R-65 | one file always stays in view: the box of the last one keeps its tick, and the page says "One file always stays in view" | fn chosen#toggle; filelist#mountFileList | at A-18
 R-66 | with one open file there is no `All files` and no box, and the heading is `File` | fn filelist#mountFileList | at A-16
-R-67 | a row of the list of files has the name, and below it "{count:record} · {size:bytes}", or how far its index is; the row `All files` has the sums of the files that are lists | fn filelist#mountFileList; filelist#recordsAndSize; sidebar#mountFiles
+R-67 | a row of the list of files has the name, and below it "{count:record} · {size:bytes}", for a file that is one object "{count:key} · {size:bytes}", or how far its index is; the row `All files` has the sums of the files that are lists | fn filelist#mountFileList; filelist#recordsAndSize; sidebar#mountFiles
 R-68 | in the list of files ↑ and ↓ go from box to box or from name to name, and round at the ends; Space ticks or unticks the file of a name; Ctrl or Cmd with A puts all in view | fn filelist#mountFileList | at A-17; A-18; A-19
 R-69 | `Find a file` looks in the names, without regard to case, also of files that are missing in the session; `Close {count:file}` below the list closes those that are found (opening A-12) | fn filelist#mountFileList | at A-22
 R-70 | when files are closed, those left in view stay; when none is left, the file that follows in the list is shown alone, else the last one; after several were closed at once here, the first one of the list | fn chosen#listChanged; session#Session.closeAll; session#Session.#takeFiles; session#Session.#showAny
@@ -432,39 +447,47 @@ R-73 | with several files in view the status bar has "{file:data} · record {num
 R-74 | it has the sums of records and sizes, the kind only when all files have the same, and "indexed" only when all of them are | fn statusbar#mountStatusBar | at A-17; A-18; A-19; A-20
 R-75 | the top bar and the title of the tab have "{files:number} files", or "All {files:number} files" when all lists are in view; the hint in the top bar has the names; with one file they have its name, and the top bar its folder and kind, too | fn topbar#namesOf; topbar#mountTopbar | at A-16; A-17; A-18; A-19; A-20
 R-76 | the scrollbar of several files stands for the bytes of all of them, one file after the other | fn joined#Joined.#measure; joined#Joined.fraction | at A-2
-R-77 | with several files in view a number of `Go to record` is one of the file of the first row, which the line below the field names; percentages, `first` and `last` are about all of them | fn dataview#mountDataView; statusbar#mountStatusBar | at A-8
+R-77 | with several files in view a number of `Go to record` is one of the file of the first row, and percentages, `first` and `last` are about all of them; below the field stands "A record number up to {count:number} in {file:data}, or a percentage, first or last of these {files:number} files", without the number while it is not known | fn dataview#mountDataView; joined#Joined.countIn; statusbar#mountStatusBar | at A-8
 R-78 | when files are added to the view or taken out and several are in view then, the first row on the screen stays where it is; when its file is no longer in view, the list goes on at the first record of the next file behind it, else at the end | fn dataview#mountDataView; onelist#OneList.placeFor; rowkey#placeBehind | at A-17; A-18; A-19; A-20
 R-79 | of the files in view, only those near the screen are opened: up to 8 further ones the way the user goes, and 24 stay open | fn joined#Joined.#fetchAhead; onelist#OneList.#trim | at A-1
 R-80 | a file without records, or without a match, has no row in the list of several files | fn joined#Joined.#nextFile; onelist#ListPart.isEmpty | at A-2
 R-81 | a file of the list that cannot be opened has one row, "{file:data} cannot be shown: {reason:text}" with `Try again`; the records of the other files stand around it | fn onelist#ListPart.failed; joined#FailedRow.constructor; render#content | at A-1; A-21
-R-82 | where more records of a file of the list cannot be read, one row has the message and `Try again`, and the next file follows; scrolling back to it asks again, too | fn joined#Joined.#beyond; joined#Joined.#noteUnread; joined#Joined.moved | at A-2; A-21
+R-82 | where more records of a file of the list cannot be read, one row has "{file:data} cannot be shown: {reason:text}" and `Try again`, and the next file follows; scrolling back to it asks again, too; when the user goes to such a place, the reason is also told at the edge of the page | fn joined#Joined.#beyond; joined#Joined.#fail; dataview#Rows.failure; joined#Joined.#noteUnread; joined#Joined.moved | at A-2; A-21
 R-83 | when the rows of a file of the list are out of date and cannot be read again, the page says "{file:data} cannot be shown: {reason:text}" | fn session#Session.#windowFailed | at A-2
-R-84 | a screen reader hears the current line after a key, 200 ms after the last one: its record or key, "collapsed" or "expanded" with the number of its keys or items, or its value | fn scroller#Scroller.sayCurrent; scroller#plainText; scroller#foldText | at A-3; A-4
+R-84 | a screen reader hears the current line after a key, 200 ms after the last one: its record or key, "collapsed" or "expanded" with the number of its keys or items, or its value; with several files in view the name of the file comes first at the first record of a file, and when the line heard before was one of another file | fn scroller#Scroller.sayCurrent; dataview#mountDataView; scroller#plainText; scroller#foldText | at A-3; A-4
 R-85 | in a window at most 900 pixels wide the sidebar lies over the records and is closed at first; `Toggle sidebar` opens it, and it closes when a file is chosen by its name alone, but not after a box or `All files`; it opens by itself when the window gets wider than that | fn topbar#mountTopbar | at A-16; A-17; A-19
 R-86 | the size of the page decides alone what a narrow window leaves out: the folder in the top bar up to 1100 pixels, the kind, number, size and index in the status bar up to 600 while a search or filter is applied, the word of the button `Filter` up to 520, and the key beside `Open…` up to 480 | fn layout#buildLayout; statusbar#mountStatusBar
 R-87 | while the drawer at the right opens in a window at most 900 pixels wide, the sidebar closes | fn drawers#makeDrawers
-R-88 | where the pointer is a finger, the controls of the search bar, of the lines below it and of its menu are 36 to 40 pixels high, those of the top bar and of the status bar are as they are for a mouse, and the buttons of the rows in the list of files are always seen | fn layout#buildLayout
+R-88 | where the pointer is a finger, the controls of the search bar, of the lines below it and of its menu are 36 to 40 pixels high, the thumb of the scrollbar takes a finger over 24 pixels, those of the top bar and of the status bar are as they are for a mouse, and the buttons of the rows in the list of files are always seen | fn layout#buildLayout
 R-89 | without the connection a copy says "The connection to bigjson was lost", and nothing is copied | fn client#ProtocolClient.#send; session#Session.copyText | at A-13; A-14
 R-90 | `Try again` asks as A-1 for a file that was not opened, and as A-2 for records, with the guards of these | fn dataview#mountDataView; session#Session.tryAgain | at A-21
 R-91 | when bigjson is started without a session, the first file of the list is in view alone | fn session#Session.start; session#Session.#showAny | at A-1
-R-92 | without `Wrap long lines` what stands behind the edge of the page is hidden, `Show more`, `Copy value` and the size behind a long text too; `…` is there instead | fn render#remarks; render#content | at A-3; A-5
-R-93 | after a file was read again, a list inside it is opened at the byte where it was: when another list or object begins there now, that one is shown under the old name | fn session#Session.#reloaded; files#TabFile.take; files#TabFile.labelOf | at A-1
+R-92 | without `Wrap long lines` a line ends at the edge of the page; behind a text of which only the start is shown, what is missing or its size, and `Show more` or `Copy value`, stand at the right and are always seen, and the actions of the line stand beside them | fn render#renderLine; render#remarks; rowactions#mountRowActions | at A-3; A-5; A-13
+R-93 | when a file was read again and is another one, each list inside it is looked for by the name of its key in the document, as at the start of bigjson; of two keys with this name the last one counts; until it is found nothing is shown or asked at the place where it was | fn session#Session.#findAgain; session#Session.#found; session#Session.ofList; files#TabFile.take; files#TabFile.putBack | at A-25
 R-94 | with one list in view the status bar has "Record {number:number} · {share:percent}" for the first row on the screen, in an object "Key number {number:number} · {share:percent}", and only the percentage while the number is not known at all | fn statusbar#mountStatusBar | at A-2; A-8
 R-95 | when the record from which more are asked for is no longer there, the list goes on at the same part of its bytes, without a message | fn windows#Windows.#searchFailed; windows#Windows.#fetchFailed; windows#Windows.#askByFraction | at A-2
 R-96 | with a search or a filter the server checks these before the guards of A-1, and only the records that match are shown (filter) | fn session::requests::Context::open_view | at A-1; A-10; A-11
+R-97 | when no list or object has this name any more, the file itself is shown; a list below an item of a list gives way to the last one before that item, as another item can stand at its position now; the page says "This part of the file is gone" when it was on the screen | fn files#TabFile.putBack; session#Session.#found; session#Session.#tellGone | at A-25
+R-98 | a list that a session has brought back and that was not looked at yet has no name in the page: after such a reload the page gives it up, and the session forgets it with the next place that it is told | fn session#Session.#loadName; session#Session.#find; savestate#viewOf | at A-25
+R-99 | when the file could not be read for this, the reason stands in place of the records; the list is looked for again when it is shown the next time | fn session#Session.#opened; session#Session.#openFailed | at A-25
+R-100 | the open menu of `Zoom into a list` closes when the file is read again or saved | fn searchbar#mountSearchBar | at A-11
+R-101 | a finger moves the rows from 8 pixels on; when it leaves fast they go on and get slower, but not when the system asks for less motion; the next finger, key or turn of the wheel stops them, and a finger that has moved or stopped them clicks on nothing | fn touch#Touch.#move; touch#Touch.#leave; touch#Touch.#goOn; touch#Touch.#click | at A-2
 
 ## effects
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20
 E-2 | another place, list or choice of files is on the screen | the open session remembers it (sessions A-5) | fn session#Session.#noteScreen; savestate#viewOf | at A-2; A-8; A-10; A-12; A-16; A-17; A-18; A-19; A-20
-E-3 | a session is opened | the files that were in view in it are in view again, each list at its place, when the file that is shown first is one of them; else that file is in view alone (sessions) | fn session#Session.#takeWanted; files#TabFile.restore | at A-1
-E-4 | several files are in view | no record can be changed: `Edit` says "Show one file to edit its records", and the entries of the menus that change records are off with "show one file first" (editing) | fn rowactions#mountRowActions; viewmenu#buildMenu; session#Session.canEditRows | at A-17; A-19; A-20
+E-3 | a session is opened | the files that were in view in it are in view again, each list at its place, when the file that is shown first is one of them; else that file is in view alone; one that was missing and is opened later comes into view beside them, as long as the user has not chosen other files (sessions) | fn session#Session.#takeWanted; session#Session.#joinView; files#TabFile.restore | at A-1
+E-4 | several files are in view | no record can be changed: `Edit` says "Show one file to edit its records", and the entries of the menus that change records and `Export…` are off with "show one file first" (editing) | fn rowactions#mountRowActions; viewmenu#buildMenu; session#Session.canEditRows | at A-17; A-19; A-20
 E-5 | a file is opened in this tab | it is in view alone; one that another tab opens is only listed (opening) | fn session#Session.openFiles; chosen#listChanged | at A-1
-E-6 | a file in view is read again and is one object then | it goes out of the view of several files (opening) | fn session#Session.#takeFiles; chosen#listChanged | at A-17; A-19
+E-6 | a file in view beside others is read again and is one object then, by `Reopen as JSON` or because it has changed | in the tab that asked it is shown alone, and a click on its name leads back to the others; in another tab the others stay in view without it; it can be ticked again when it is a list again (opening A-14) | fn session#Session.#reloaded; session#Session.#takeFiles; session#Session.#stayInView; chosen#viewOnly; chosen#listChanged | at A-17; A-19
 E-7 | `Indexes…` is chosen in the menu of a file | the file is in view alone, at its outermost list (indexes) | fn sidebar#mountFiles; session#Session.activate | at A-16
 E-8 | the connection is lost | the records that are here stay; all views are opened anew when it is back (server) | fn windows#Windows.#end; session#Session.#connectionChanged | at A-1; A-2
 
 ## fields
 OpenFile.holds | list or object | what the outermost value of the file is; a file of lines is always a list
+OpenFile.moved | number | how often the file was read again and was another one; absent: never
+ContainerNamed.file | number | the file
+ContainerNamed.name | string | the name of a key of the document
 SessionView.chosen | list of paths | the files in view
 ViewOpen.file | number | the file
 ViewOpen.container | list | the way from the file to the list: the id of a record, then keys and positions; empty for the file itself
