@@ -28,12 +28,6 @@ const MARK: &str = ".bigjson-";
 /// What a temporary name ends with.
 const ENDING: &str = ".tmp";
 
-/// How often a reader tries the lock of what a crash has left, and what lies between.
-#[cfg(unix)]
-const HOLD_TRIES: usize = 10;
-#[cfg(unix)]
-const HOLD_PAUSE: Duration = Duration::from_millis(5);
-
 /// The calls that a test lets fail.
 #[derive(Clone, Copy)]
 pub(super) struct System {
@@ -622,22 +616,8 @@ pub(crate) fn keep(file: &File, path: &Path) {
     if path.file_name().and_then(beginning_in).is_some() {
         // A file that is still written has the lock of its writer. Some network drives know
         // no locks, and nothing is cleared there.
-        lock_shared(file, || std::thread::sleep(HOLD_PAUSE));
+        let _ = file.try_lock_shared();
     }
-}
-
-/// A writer that is done can seem to have its lock for an instant longer: a program that this
-/// process starts right then has all of its files until its own code begins. So this tries it
-/// a few times.
-#[cfg(unix)]
-fn lock_shared(file: &File, pause: impl Fn()) -> bool {
-    for _ in 1..HOLD_TRIES {
-        match file.try_lock_shared() {
-            Err(NoLock::WouldBlock) => pause(),
-            other => return other.is_ok(),
-        }
-    }
-    file.try_lock_shared().is_ok()
 }
 
 /// On Windows [`clear`] leaves a file that is open, and a lock would stop its writer.
@@ -797,7 +777,12 @@ impl Own {
     /// Lets go of the file. From now on no path leads to it.
     fn close(&self) {
         #[cfg(unix)]
-        lock(&self.file).take();
+        if let Some(file) = lock(&self.file).take() {
+            // A program that this process starts right now has a copy of the open file until
+            // its own code begins, and closing leaves the lock to that copy. Whoever reads the
+            // finished file asks for a lock only once.
+            let _ = file.unlock();
+        }
     }
 
     /// Does something with the open file.
@@ -1174,26 +1159,21 @@ mod tests {
         assert!(!left.exists());
     }
 
-    /// A child that starts holds the files of this process, with their locks, for an instant.
+    /// A child that starts has a copy of each open file of this process for an instant.
     #[cfg(unix)]
     #[test]
-    fn a_reader_waits_for_a_lock_that_is_given_back() {
-        use std::cell::{Cell, RefCell};
-
+    fn a_finished_file_has_no_lock_while_a_copy_is_open() {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let path = folder.path().join(".a.bigjson-0123456789abcdef.tmp");
         let writer = File::create(&path).expect("a file");
         writer.try_lock().expect("nobody has it");
+        let copy = writer.try_clone().expect("a copy");
+        let own = Own::holding(writer);
         let reader = File::open(&path).expect("it is there");
-        let writer = RefCell::new(Some(writer));
-        assert!(lock_shared(&reader, || drop(writer.borrow_mut().take())));
-
-        // One that is not given back is not waited for.
-        let (writer, pauses) = (File::open(&path).expect("it is there"), Cell::new(0));
-        reader.unlock().expect("it was held");
-        writer.try_lock().expect("nobody has it");
-        assert!(!lock_shared(&reader, || pauses.set(pauses.get() + 1)));
-        assert_eq!(pauses.get(), HOLD_TRIES - 1);
+        assert!(reader.try_lock_shared().is_err(), "it is still written");
+        own.close();
+        assert!(reader.try_lock_shared().is_ok());
+        drop(copy);
     }
 
     /// The files of the system can lie elsewhere, too. There, only one that has lost its

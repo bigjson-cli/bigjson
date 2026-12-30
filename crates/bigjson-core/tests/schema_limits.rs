@@ -24,8 +24,8 @@ use bigjson_core::path::PathStep;
 use bigjson_core::schema::{Checked, KindTable, OTHER_KINDS, Schema, Violations};
 use serde_json::{Value, json};
 
-/// The allocator of the shipped program. The one of musl has one lock for all threads, and a
-/// list that grows in it is there twice.
+/// The allocator of the shipped program. With the one of musl, two tests here take longer than
+/// they may.
 #[cfg(target_env = "musl")]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -1180,9 +1180,8 @@ mod memory {
             let (said, most, kept) = measured(read(schema), record);
             assert_eq!(said, says, "{count}");
             assert!(most < 256 * MIB, "{count}: {most}");
-            // 24 bytes for each value, and for a moment half as much again. The allocator of the
-            // shipped program copies a list that grows, which takes 175 MiB; with a table it
-            // would be 210.
+            // 24 bytes for each value, and for a moment half as much again. With the allocator
+            // of the shipped program it was 175 MiB, and 210 with a table.
             let limit = if cfg!(target_env = "musl") { 192 } else { 160 };
             assert!(
                 says == Checked::Fits || most < limit * MIB,

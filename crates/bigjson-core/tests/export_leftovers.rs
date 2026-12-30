@@ -111,6 +111,23 @@ fn export_over(path: &Path) {
     assert!(fs::read(path).expect("a file") == content());
 }
 
+/// An export clears the leftover away, now that nobody reads it. A child that another test
+/// starts right now has a copy of each open file of this process, and so the lock, until its
+/// own program begins: then a later export does it.
+fn clears_it(path: &Path) {
+    let folder = path.parent().expect("a folder");
+    let begun = Instant::now();
+    loop {
+        export_over(path);
+        let names = names(folder);
+        if names == ["a.jsonl"] {
+            return;
+        }
+        assert!(begun.elapsed() < PATIENCE, "{names:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A folder, and the target in it, which is not there yet.
 fn some_folder() -> (TempDir, PathBuf) {
     let folder = tempfile::tempdir().expect("a folder");
@@ -482,16 +499,9 @@ fn a_leftover_that_is_read_stays() {
     export_over(&path);
     assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
 
-    // Nobody reads it any more. A child that another test starts right now has all files of
-    // this process, and with them the lock, until its own program begins.
+    // Nobody reads it any more.
     drop(source);
-    let begun = Instant::now();
-    export_over(&path);
-    while names(folder.path()) != ["a.jsonl"] {
-        assert!(begun.elapsed() < PATIENCE, "{:?}", names(folder.path()));
-        std::thread::sleep(Duration::from_millis(5));
-        export_over(&path);
-    }
+    clears_it(&path);
 }
 
 #[test]
@@ -507,8 +517,7 @@ fn a_leftover_that_another_process_has_open_stays() {
     export_over(&path);
     assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
     drop(source);
-    export_over(&path);
-    assert_eq!(names(folder.path()), ["a.jsonl"]);
+    clears_it(&path);
 }
 
 /// Somebody has opened what a crash has left, and saves it in its place. The new file is still
@@ -546,8 +555,7 @@ fn a_leftover_that_was_saved_in_place_stays() {
     assert_eq!(names(&root), [OURS, "a.jsonl"]);
     // Nobody reads it any more.
     drop(written);
-    export_over(&path);
-    assert_eq!(names(&root), ["a.jsonl"]);
+    clears_it(&path);
 }
 
 /// Another program can lock its own files as it likes.
