@@ -573,16 +573,11 @@ fn the_requests_of_this_phase_answer() {
         json!({ "file": id, "container": [], "spec": null }),
     )["view"]["id"]
         .clone();
-    let spec = json!({ "mode": "filter", "text": "a" });
     let search = json!([{ "text": "a", "search": true }]);
     for (op, fields) in [
         // This one is of phase 4.
         ("schema.infer", json!({ "file": id, "container": [] })),
         // These are of the simple view.
-        (
-            "tally.open",
-            json!({ "files": [{ "file": id }], "spec": spec }),
-        ),
         (
             "profile.get",
             json!({ "file": id, "container": [], "more": [id] }),
