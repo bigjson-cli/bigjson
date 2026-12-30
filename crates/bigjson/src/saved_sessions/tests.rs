@@ -159,6 +159,7 @@ fn with_files(files: impl IntoIterator<Item = SavedFile>) -> State {
 
 fn place_in(file: &Path) -> SessionPlace {
     SessionPlace {
+        search: None,
         file: shown_path(file),
         container: ContainerPath(Vec::new()),
         filter: None,

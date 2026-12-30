@@ -104,6 +104,7 @@ impl Store {
             colours: value(content, "colours").unwrap_or(true),
             depth: value(content, "depth").unwrap_or(Some(2)),
             strip_folded: value(content, "stripFolded").unwrap_or(false),
+            filter_view: value(content, "filterView").unwrap_or_default(),
             history: List::Filters.of(content),
             queries: List::Queries.of(content),
         }

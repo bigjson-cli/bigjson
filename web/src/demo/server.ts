@@ -155,7 +155,7 @@ export class DemoServer {
   readonly startedAt = Date.now();
   /** Those of the user. While a session is open, the histories are its own. */
   readonly prefs: Prefs = {
-    ...{ theme: null, wrap: false, colours: true, depth: 2, stripFolded: false },
+    ...{ theme: null, wrap: false, colours: true, depth: 2, stripFolded: false, filterView: 'tree' },
     history: [],
     queries: [],
   };
@@ -253,7 +253,7 @@ export class DemoServer {
     const { name, kind } = found;
     const records = this.indexing ? null : root.count;
     const file: DemoFile = {
-      info: { id: this.#lastFile, path, name, kind, size, pending: 0, records },
+      info: { id: this.#lastFile, path, name, kind, holds: root.kind, size, pending: 0, records },
       root,
       ...{ rev: 0, saving: null, onDisk: null, isAgain: false },
     };

@@ -11,7 +11,7 @@ use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::limits::MIB;
 
-use super::requests::Context;
+use super::requests::{Context, not_yet};
 use super::tab::{Call, Tab};
 use crate::failure::Failure;
 use crate::files::{Files, Track, convert};
@@ -78,6 +78,9 @@ async fn analysed(
     request: Analyze,
 ) -> Result<AnalyzeAnswer, Failure> {
     check_length(&request.text)?;
+    if !request.more.is_empty() || request.tree {
+        return Err(not_yet());
+    }
     let track = track(files, work, call, request.file, &request.container).await?;
     let files = files.clone();
     typed
@@ -124,6 +127,7 @@ fn converted(analysis: Analysis) -> AnalyzeAnswer {
             message: error.to_string(),
         }),
         completions: completions(analysis.completions),
+        tree: None,
     }
 }
 
@@ -255,6 +259,8 @@ mod tests {
                 container: ContainerPath(Vec::new()),
                 text,
                 cursor: 1,
+                tree: false,
+                more: Vec::new(),
             };
             let (files, work) = (self.files.clone(), self.work.clone());
             let tab = Arc::clone(&self.tab);

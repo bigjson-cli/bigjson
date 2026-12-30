@@ -1,8 +1,10 @@
 //! `profile.get`, `analyze` and `schema.infer`.
 
-use bigjson::protocol::{Analyze, ProfileGet, SchemaInfer};
+use bigjson::protocol::{
+    Analyze, FilterJoin, FilterNode, FilterPart, FilterValue, ProfileGet, SchemaInfer,
+};
 
-use crate::answer;
+use crate::{answer, round_trip};
 
 #[test]
 fn profiles() {
@@ -60,6 +62,35 @@ fn analysis() {
             "completions": [
              {"label": "9", "kind": "value", "detail": "p95", "insert": "9", "from": 4, "to": 4}]}"#,
     );
+}
+
+#[test]
+fn an_analysis_has_the_tree() {
+    let analysis = answer::<Analyze>(
+        r#"{"re": 2, "tokens": [], "error": null, "completions": [], "tree": {
+            "start": 0, "end": 60, "kind": "level", "join": "or", "nodes": [
+             {"start": 0, "end": 9, "kind": "row", "field": "a", "op": "exists", "right": []},
+             {"start": 10, "end": 50, "not": true, "kind": "level", "join": "and", "nodes": [
+              {"start": 11, "end": 20, "not": true, "kind": "row", "field": "b.c", "op": "in",
+               "right": [{"is": "text", "text": "\"x\"", "plain": "x"},
+                         {"is": "number", "text": "1"}]},
+              {"start": 21, "end": 30, "kind": "code", "text": "a + 1 > 2"}]}]}}"#,
+    );
+    let Some(FilterNode {
+        not: false, part, ..
+    }) = analysis.tree
+    else {
+        panic!("a tree that is not turned around");
+    };
+    let FilterPart::Level { join, nodes } = part else {
+        panic!("a level");
+    };
+    assert_eq!((join, nodes.len()), (FilterJoin::Or, 2));
+    for kind in [
+        "text", "number", "bool", "null", "date", "pattern", "kind", "field",
+    ] {
+        round_trip::<FilterValue>(&format!(r#"{{"is": "{kind}", "text": "a"}}"#));
+    }
 }
 
 #[test]
