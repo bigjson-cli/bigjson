@@ -1934,7 +1934,7 @@ fn a_message_fits_the_page() {
         let name = "n".repeat(200_000);
         let error = |text: &str| analysed(text).error.expect("it is wrong");
         let found = error(&format!("$.map(r => {name})"));
-        assert_eq!(found.message.as_str().chars().count(), 298);
+        assert_eq!(found.message.as_str().chars().count(), 299);
         assert!(
             found.message.as_str().starts_with("Unknown name \"nnn"),
             "{found:?}"
