@@ -60,6 +60,8 @@ export interface ChangeHost {
   readonly canEdit: boolean;
   readonly active: TabFile | null;
   readonly place: TabPlace | null;
+  /** Of a line: see `Session.placeOf`. */
+  placeOf(line: LineRef): Place | null;
   readonly files: readonly TabFile[];
   fileOf(id: FileId): TabFile | null;
   /**
@@ -397,7 +399,7 @@ export class Changes {
    * saved meanwhile, and then the same id is another record.
    */
   seen(line: LineRef): LineRef {
-    const rev = line.rev ?? this.#host.place?.windows?.seenRev(line.id);
+    const rev = line.rev ?? this.#host.placeOf(line)?.windows?.seenRev(line.id);
     return rev === undefined ? line : { ...line, rev };
   }
 

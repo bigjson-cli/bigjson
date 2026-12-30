@@ -442,13 +442,16 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     // there is another view, and the id can be that of another record.
     const isHere = session.place === place && place?.windows === windows && wanted === own;
     if (text === null || !isHere || document.activeElement !== before) return;
-    if (changes.mayEdit(line.id)) open(line, path, text);
+    if (mayEdit(line.id)) open(line, path, text);
   }
 
   // -------------------------------------------------------------- whole records
 
+  /** Not in a list of several files: see `Session.canEditRows`. */
+  const mayEdit = (id: RecordId): boolean => session.canEditRows && changes.mayEdit(id);
+
   function mayChange(): boolean {
-    if (!session.canEdit || !session.active) return false;
+    if (!session.canEditRows || !session.active) return false;
     if (session.active.pending.saving === null) return true;
     session.tell(editing.waitForSave);
     return false;
@@ -497,7 +500,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
 
   async function remove(line: LineRef): Promise<void> {
     const { active: file, place } = session;
-    if (!file || !place || !changes.mayEdit(line.id)) return;
+    if (!file || !place || !mayEdit(line.id)) return;
     if (place.windows?.record(line.id)?.state === 'inserted') {
       // It was never in the file, so it is taken back, with all that was changed in it.
       const seq = await insertOf(file, line.id);
@@ -516,7 +519,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
 
   async function duplicate(line: LineRef): Promise<void> {
     const { place } = session;
-    if (!place || !changes.mayEdit(line.id)) return;
+    if (!place || !mayEdit(line.id)) return;
     const id = await changes.add({ kind: 'duplicate', container: place.path, id: line.id }, line);
     if (id !== null) session.tell(editing.duplicated);
   }
@@ -549,12 +552,12 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       return field ? send(field) : (leaving ?? Promise.resolve(true));
     },
     edit(line, path) {
-      if (NOT_EDITED.has(line.kind) || !changes.mayEdit(line.id)) return;
+      if (NOT_EDITED.has(line.kind) || !mayEdit(line.id)) return;
       if (line.kind === 'lazy') session.tell(editing.zoomToEdit);
       else void editValue(changes.seen(line), path);
     },
     editRecord(line) {
-      if (!isOld(line) && changes.mayEdit(line.id)) editor.open(changes.seen(line));
+      if (!isOld(line) && mayEdit(line.id)) editor.open(changes.seen(line));
     },
     insertBelow(line) {
       if (mayChange() && !isOld(line)) editor.insert(changes.seen(line), false);
@@ -563,7 +566,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (mayChange() && !(line && isOld(line))) editor.insert(line && changes.seen(line), true);
     },
     rename(line, path) {
-      if (!isOld(line) && changes.mayEdit(line.id)) rename(changes.seen(line), path);
+      if (!isOld(line) && mayEdit(line.id)) rename(changes.seen(line), path);
     },
     duplicate(line) {
       if (!isOld(line)) void duplicate(changes.seen(line));
@@ -572,7 +575,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (!isOld(line)) void remove(changes.seen(line));
     },
     restore(line) {
-      if (!isOld(line)) void restore(changes.seen(line));
+      if (session.canEditRows && !isOld(line)) void restore(changes.seen(line));
     },
   };
 }
