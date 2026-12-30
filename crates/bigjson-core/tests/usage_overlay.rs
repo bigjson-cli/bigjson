@@ -983,6 +983,13 @@ fn a_new_value_on_one_line_stays_as_typed() {
     open.change(&root, place, set(&[item(0), key("a")], typed));
     let shown = format!("[\n    {{\n      \"a\": {after}\n    }}\n  ]");
     assert_eq!(open.seen(&root)[0], edited(&shown));
+    // A lone carriage return is a line end, too: in a file of lines the value is on one line then.
+    for typed in ["{\"x\" :\r[1 ,2]}", "{\"x\" :\r\n[1 ,2]}", "{\"x\" :\n[1 ,2]}"] {
+        let mut open = lines("{\"a\":1}\n");
+        let root = open.root();
+        open.change(&root, 0, set(&[key("a")], typed));
+        assert_eq!(open.seen(&root)[0], edited("{\"a\":{\"x\":[1,2]}}"), "{typed:?}");
+    }
     // No JSON is refused as before, and only another spacing is no change.
     let refused = open.add(
         &root,

@@ -19,9 +19,9 @@ The fourth fault is of the same kind, but has another cause: a value keeps 32 na
 
 ## Tasks
 
-- [ ] 1. The five steps as a test that fails; the cause
-- [ ] 2. The mend, in the core and in the model
-- [ ] 3. The fourth held fault
+- [x] 1. The five steps as a test that fails; the cause
+- [x] 2. The mend, in the core and in the model
+- [x] 3. The fourth held fault
 - [ ] 4. 20,000 runs of 200 steps in the core; 2,000 seeds of `web/contract/changes.test.ts`; the demo server
 - [ ] 5. The three tests
 - [ ] 6. The bench `overlay` before and after
