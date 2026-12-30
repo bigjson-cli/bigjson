@@ -30,9 +30,12 @@ use support::tab::Tab;
 /// real program has a real clock.
 const PAUSE: Duration = Duration::from_millis(520);
 
-/// No end takes so long. The program waits for the server, for a disk that is busy and for the
-/// rest, each with a limit: 2.4 seconds together.
-const SOON: Duration = Duration::from_secs(4);
+/// No end takes so long: it is a few hundredths of a second. The limit lies between two times
+/// of the program itself, which are the same on every machine. An end that forgets to stop the
+/// builds of the indexes waits 2 seconds for them, so it must be shorter than that. On a slow
+/// machine the server and the last requests can use up their 0.7 seconds each, so it is longer
+/// than both.
+const SOON: Duration = Duration::from_millis(1_500);
 
 fn set_first(tab: &mut Tab, file: &Value, text: &str) {
     let change = json!({ "kind": "set", "container": [], "id": "0", "path": [], "text": text });
