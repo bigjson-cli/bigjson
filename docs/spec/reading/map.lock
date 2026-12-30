@@ -109,10 +109,10 @@ session#Session.#open 81534ddfe2bace07
 session#Session.#openFailed 68a432b174ac4953
 session#Session.#openReached deb12fbfe5d1b7a1
 session#Session.#opened b70d7cb1152ac5a1
-session#Session.#reloaded e77660f43b8c9269
+session#Session.#reloaded d4dca5bb703c982f
 session#Session.#show a8c7e1987014e50d
 session#Session.#showAny aa9f7f3dda11ed2a
-session#Session.#takeFiles f4247035be9d8560
+session#Session.#takeFiles fdf8e9997af8d0e0
 session#Session.#takeWanted 58275653020114bd
 session#Session.#tellGone 69da37351609b430
 session#Session.#viewGone c2a929a0e404e1de
@@ -150,7 +150,7 @@ session::windows::or_changed 9ffb657e4d9fd00c
 session::windows::place f93d3a9276c0c37c
 session::windows::rows_from 48267beb276689e7
 session::windows::rows_or_ahead 83973634598c3c8a
-sidebar#mountFields 6fe56a3e16c67961
+sidebar#mountFields 62c5257ee944d12f
 sidebar#mountFiles 9c9c143bb2562200
 statusbar#mountStatusBar ec8cdd29c6c7e383
 statusbar#parseTarget f4081b8f85dd8004

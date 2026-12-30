@@ -1,5 +1,5 @@
 # map: reading
-release bigjson=9fee06544c78c90610571e607f063f3484edaf22
+release bigjson=19837567724abeb06728ad28372b12db50b7b18d
 
 ## about
 reading | how a user reads the records of one file, of several files together, or of a list inside a file
@@ -127,7 +127,7 @@ actor: person
 api: record.get
 perm: any
 who: any tab
-screen: behind a text that is cut, after its first 400 characters; the key → on its line
+screen: behind the first 400 characters of a longer text, so in most windows only with `Wrap long lines` in sight; the key → on the line
 fn: dataview#mountDataView; session#Session.showInFull; folds#FoldState.showInFull; lines#Builder.addText; session::records::answer
 look: the whole text; of one above 1 MiB its first 4 KiB, its size and `Copy value`
 g1 * bad_id | the record has an id of this file | RecordGet.record | text files.bad_id | fn session::records::answer
@@ -447,9 +447,11 @@ R-88 | where the pointer is a finger, the controls of the search bar, of the lin
 R-89 | without the connection a copy says "The connection to bigjson was lost", and nothing is copied | fn client#ProtocolClient.#send; session#Session.copyText | at A-13; A-14
 R-90 | `Try again` asks as A-1 for a file that was not opened, and as A-2 for records, with the guards of these | fn dataview#mountDataView; session#Session.tryAgain | at A-21
 R-91 | when bigjson is started without a session, the first file of the list is in view alone | fn session#Session.start; session#Session.#showAny | at A-1
-R-92 | with one list in view the status bar has "Record {number:number} · {share:percent}" for the first row on the screen, in an object "Key number {number:number} · {share:percent}", and only the percentage while the number is not known at all | fn statusbar#mountStatusBar | at A-2; A-8
-R-93 | when the record from which more are asked for is no longer there, the list goes on at the same part of its bytes, without a message | fn windows#Windows.#searchFailed; windows#Windows.#fetchFailed; windows#Windows.#askByFraction | at A-2
-R-94 | with a search or a filter the server checks these before the guards of A-1, and only the records that match are shown (filter) | fn session::requests::Context::open_view | at A-1; A-10; A-11
+R-92 | without `Wrap long lines` what stands behind the edge of the page is hidden, `Show more`, `Copy value` and the size behind a long text too; `…` is there instead | fn render#remarks; render#content | at A-3; A-5
+R-93 | after a file was read again, a list inside it is opened at the byte where it was: when another list or object begins there now, that one is shown under the old name | fn session#Session.#reloaded; files#TabFile.take; files#TabFile.labelOf | at A-1
+R-94 | with one list in view the status bar has "Record {number:number} · {share:percent}" for the first row on the screen, in an object "Key number {number:number} · {share:percent}", and only the percentage while the number is not known at all | fn statusbar#mountStatusBar | at A-2; A-8
+R-95 | when the record from which more are asked for is no longer there, the list goes on at the same part of its bytes, without a message | fn windows#Windows.#searchFailed; windows#Windows.#fetchFailed; windows#Windows.#askByFraction | at A-2
+R-96 | with a search or a filter the server checks these before the guards of A-1, and only the records that match are shown (filter) | fn session::requests::Context::open_view | at A-1; A-10; A-11
 
 ## effects
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20
