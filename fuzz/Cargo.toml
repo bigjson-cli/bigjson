@@ -15,6 +15,7 @@ cargo-fuzz = true
 
 [dependencies]
 bigjson-core = { path = "../crates/bigjson-core" }
+bigjson-text = { path = "../crates/bigjson-text" }
 libfuzzer-sys = "0.4.13"
 serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
 
