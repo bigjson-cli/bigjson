@@ -155,6 +155,32 @@ A format that makes bigjson too large can be an extension: its program is then, 
 - **The way back** is the export, which writes CSV and TSV already.
 - **In a session** the file is named with its import. If it changed, the page offers to import it again.
 
+### Simple steps while importing
+
+**Wish of the owner (2026-12-30):** simple operations on the way in, first of all **flatten**. And it could work in stages: import, choose one file, flatten it, then the next stage, with other files added.
+
+So an import is a short list of stages. Each stage takes files, or the result of the stage before it, does one thing, and shows the first records of its result. `{"user": {"id": 7}}` becomes `{"user.id": 7}` in a flatten stage.
+
+| Stage | What it does | |
+|---|---|---|
+| Flatten | A field inside an object becomes a field of the record: `user.id` | asked for |
+| Add files | Puts the records of other files behind those of the stage before | asked for |
+| Filter | Keeps the records that match. The stage that exists today | proposal |
+| Build objects | The way back: `user.id` becomes an object again | proposal |
+| One record for each item | A list of 3 items gives 3 records, each with the other fields | proposal |
+| Fields | Keep, leave out, rename | proposal |
+| Type | Text to number and the like. What does not fit stays, and is counted | proposal |
+
+What to take care of:
+
+- **It is not the stage of today.** A stage today only filters, keeps no copy, and shows records of the file itself. These stages make new records, so the end of the list is written as one JSONL copy, like every import. The files themselves are never changed.
+- **The stages are kept** with the copy and in the session. If a file changed, the page offers to run them again. A stage can be changed later; everything after it is made anew.
+- **For JSON and JSONL too,** not only for CSV.
+- **Two fields with one name.** `{"user.id": 1, "user": {"id": 2}}` flattens to the same name twice. The page counts such records and asks once which value stays. Nothing is lost without a word.
+- **Lists stay lists** when a record is flattened. `One record for each item` is a stage of its own, because it changes the number of records.
+- **A name with a dot is filtered in quotes:** `."user.id" == 7`. That works today, but nobody guesses it. A click on the field writes it, and `user.id` alone, which means `id` inside `user`, should offer it.
+- **Its place on the page.** The simple view does not show stages. The stages of an import belong into the dialog of the import, not into the bar above the records.
+
 ### Rules for CSV and TSV
 
 A dialog shows the first 20 lines as records, and follows each change of the settings.
@@ -177,7 +203,7 @@ A dialog shows the first 20 lines as records, and follows each change of the set
 
 Both items wait until the owner asks. If they are built, this order has the fewest detours:
 
-1. **Import, step 1:** `.gz`, `.zst`, CSV, TSV.
+1. **Import, step 1:** `.gz`, `.zst`, CSV, TSV, with the stages Flatten and Add files.
 2. **Extensions:** the description file, the form, and four sources: MongoDB, a file on S3, CloudWatch Logs, DynamoDB. And "Any command", for everything else in section 3.
 3. **Import, step 2:** Excel, SQLite, YAML, log lines.
 4. **The rest** by wish: Parquet, Avro, BSON, XML, and more sources. Each source is one more description file.
@@ -189,6 +215,8 @@ Both items wait until the owner asks. If they are built, this order has the fewe
 | Description files only, or also code of others? | Description files only |
 | Which sources first? | The four of section 7 and "Any command" |
 | Values such as `{"$oid": …}` and `{"S": …}`: as they are, or plain? | As they are, with a switch "Plain values" |
+| "Next stage + other files": put their records behind, or also join two files by a field? | Behind first; joining is much more work |
+| Which other stages, beside Flatten and Add files? | Fields, then One record for each item |
 | Write changes back to the source? | No |
 | May a project folder bring its own sources? | Yes, after a question that shows the command |
 

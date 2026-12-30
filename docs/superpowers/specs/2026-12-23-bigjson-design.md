@@ -1819,7 +1819,7 @@ Acceptance:
 
 Not in version 1:
 
-- **extensions** that open data from other places, such as AWS or MongoDB, and **import** of CSV and other structured files as JSON: next on the roadmap, built only when the owner asks ([research](2026-12-30-bigjson-sources-research.md))
+- **extensions** that open data from other places, such as AWS or MongoDB, and **import** of CSV and other structured files as JSON, in stages such as flatten: next on the roadmap, built only when the owner asks ([research](2026-12-30-bigjson-sources-research.md))
 - a jq mode; a table view; compressed files
 - for stages: kept results, so that a stage tests only its parent's records; a chain used on another file
 - in queries: sorting, grouping and totals over all records; helpers for dates; a `filter` step that uses field indexes; an export written from field indexes alone
