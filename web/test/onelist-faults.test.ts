@@ -193,3 +193,84 @@ it('a syntax error stands behind the records of its file, and the next file foll
     });
   }
 });
+
+it('Try again opens the view of a replaced file anew, also after a finished count', async () => {
+  const shown = await show();
+  await chooseAll(shown);
+  await shown.session.setFilter('n < 2');
+  await settle();
+  const second = file(shown, 1).info.id;
+  const before = opened(shown).length;
+  shown.session.tryAgain();
+  await settle();
+  expect(opened(shown).slice(before)).toEqual([]);
+  shown.backend.push({ ev: 'file.changed', file: second, what: 'changed', canSaveAs: true });
+  shown.session.tryAgain();
+  await settle();
+  expect(opened(shown).slice(before)).toEqual([second]);
+});
+
+/** 4,000 records in the second file, of which only the first ones are here. Nothing more can be read of it. */
+async function partly(): Promise<Shown> {
+  const shown = await show(4_000);
+  await chooseAll(shown);
+  shown.session.choose({ files: [file(shown, 1).info.id, file(shown, 2).info.id], before: null, last: null });
+  await settle();
+  const view = file(shown, 1).place.windows?.view.id;
+  shown.backend.reply = (ask) =>
+    ask.op === 'view.window' && ask.view === view ? failure('read_failed', 'The disk is broken') : undefined;
+  return shown;
+}
+const WHY = 'b.jsonl cannot be shown: The disk is broken';
+const rowOfReason = (shown: Shown) => rowsOf(shown).findIndex((text) => text.startsWith(WHY));
+
+it('what is missing in a file has a row with its name and no message, and Try again brings it at once', async () => {
+  const shown = await partly();
+  const tell = vi.spyOn(shown.session, 'tell');
+  for (let screens = 0; rowOfReason(shown) < 0 && screens < 300; screens++) {
+    shown.key('PageDown');
+    await settle();
+  }
+  const at = rowOfReason(shown);
+  expect(at).toBeGreaterThan(0);
+  const last = Number(/\d+/.exec(rowsOf(shown)[at - 1] as string)?.[0]);
+  // The rows that are here are not old: the row says it all.
+  expect(tell).not.toHaveBeenCalled();
+  shown.backend.reply = () => undefined;
+  againIn(shown, at);
+  await settle();
+  expect(rowsOf(shown)).toContain(`b${last + 1}`);
+});
+
+it('from below the last records are missing, and the first ones are not taken for them', async () => {
+  const shown = await partly();
+  shown.key('End');
+  await settle();
+  shown.session.view.goTo('first');
+  await settle();
+  // The end of the second file is asked for by whoever comes from the third one.
+  shown.session.standAt(file(shown, 2));
+  shown.session.view.goTo({ number: 1 });
+  await settle();
+  shown.key('PageUp');
+  await settle();
+  const rows = rowsOf(shown);
+  const at = rowOfReason(shown);
+  expect(at).toBeGreaterThanOrEqual(0);
+  if (at > 0) expect(rows[at - 1]).toMatch(/^b\d+$/);
+  const below = rows.slice(at + 1);
+  expect(below).toEqual(below.map((_, n) => `c${n}`));
+});
+
+it('another filter opens the views of the other files only once', async () => {
+  const shown = await show();
+  await chooseAll(shown);
+  await shown.session.setFilter('n < 2');
+  await settle();
+  // One was replaced: the same filter would open it again, and another one does so anyway.
+  shown.backend.push({ ev: 'file.changed', file: file(shown, 1).info.id, what: 'changed', canSaveAs: true });
+  const before = opened(shown).length;
+  await shown.session.setFilter('n < 1');
+  await settle();
+  expect(opened(shown).slice(before).sort()).toEqual(shown.session.files.map(({ info }) => info.id).sort());
+});

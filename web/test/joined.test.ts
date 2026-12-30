@@ -1087,6 +1087,44 @@ describe('a file that can be read only in part', () => {
     expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
   });
 
+  it('when the far end cannot be read, the records of the near one stay, and a row stands behind them', () => {
+    for (const dir of [1, -1] as const) {
+      const list = listOf([2, 20, 2]);
+      // The records at one end of the file are here. Then it is replaced, and nothing more is read of it.
+      const [near, first, far, back] = dir === 1 ? [TOP, 'f0/0', END, 'f2/1'] : [END, 'f2/1', TOP, 'f0/0'];
+      list.find(near as typeof TOP, dir);
+      const seen: string[] = [first as string];
+      while (!seen.at(-1)?.startsWith('f1')) {
+        const next = list.joined.next(seen.at(-1) as string, dir);
+        if (next === 'pending') list.world.run();
+        else seen.push(next);
+      }
+      list.world.run();
+      file(list, 1).isUnreadable = true;
+      expect(list.find(far as typeof TOP, dir === 1 ? -1 : 1)).toBe(back);
+      const up = list.walk(back as string, dir === 1 ? -1 : 1);
+      const row = dir === 1 ? 'f1/below' : 'f1/above';
+      expect(up).toContain(row);
+      expect(up.filter((key) => key.startsWith('f1')).length).toBeGreaterThan(3);
+      expect(up.at(-1)).toBe(first);
+      // The way back is the same one.
+      expect(list.walk(first as string, dir)).toEqual(up.toReversed());
+      expect(list.joined.lines(row)[0]).toMatchObject({ reason: BROKEN });
+      // It can be read again: all of it is there, from both sides.
+      file(list, 1).isUnreadable = false;
+      list.joined.moved();
+      list.world.run();
+      list.joined.look(first as string, first as string, dir);
+      const all = keysOf(list.files);
+      const isDown = dir === -1;
+      list.walk(back as string, isDown ? 1 : -1);
+      list.joined.look(back as string, back as string, isDown ? 1 : -1);
+      list.joined.changed();
+      expect(list.walk('f0/0', 1)).toEqual(all);
+      expect(list.walk('f2/1', -1)).toEqual(all.toReversed());
+    }
+  });
+
   it('a search into the part that fails ends at the row that says why', () => {
     const list = partly([4, 9, 4], 6, 1);
     list.find(TOP);

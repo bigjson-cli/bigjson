@@ -178,11 +178,15 @@ function buildMenu(
     changes.hidden = !areChangesShown;
     if (hadFocus && changes.hidden) bulk.focus();
 
+    const folds = session.placesInView.map((one) => one.folds);
     for (const { depth, level } of levels) {
-      const isPressed = Boolean(place?.folds.expanded && place.folds.depth === depth);
+      const isPressed = folds.length > 0 && folds.every((one) => one.expanded && one.depth === depth);
       level.setAttribute('aria-checked', String(isPressed));
     }
-    turn(collapse, Boolean(place?.folds.isAnyOpen));
+    turn(
+      collapse,
+      folds.some((one) => one.isAnyOpen),
+    );
     for (const { name, it } of looks) it.setAttribute('aria-checked', String(look[name]));
   }
 
