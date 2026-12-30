@@ -1192,6 +1192,17 @@ describe('what happens in between', () => {
     expect(ids(session)).toEqual([1, 2, 3]);
   });
 
+  it('another tab reads one again that is another file now: the fields of all are asked for again', async () => {
+    const { session, backend } = await show();
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    const common = () => backend.requests('profile.get').filter(({ more }) => more?.length).length;
+    await until(() => common() > 0, 'the fields');
+    await settle();
+    const before = common();
+    backend.push(told(session, (info) => [info.id === 2 ? { ...info, moved: 1 } : info]));
+    await until(() => common() > before, 'the fields of now');
+  });
+
   it('a file that is closed while a list is on the screen does not come back into view', async () => {
     const { session, file } = await show();
     session.choose({ files: [1, 2, 3], before: null, last: 1 });
