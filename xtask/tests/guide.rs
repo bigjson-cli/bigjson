@@ -398,3 +398,56 @@ fn a_key_that_is_missing_or_too_many_is_found() {
     assert!(said.contains("the page has no key `Q`"), "{said}");
     assert_eq!(said.lines().count(), 3, "{said}");
 }
+
+/// Makes `check` on a planted README beside a guide of one empty page. It must fail.
+fn faulty_readme(check: &str, readme: &str) -> Option<String> {
+    let program = program()?;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("docs/guide");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("a.md"), "# A\n").unwrap();
+    fs::write(root.path().join("README.md"), readme).unwrap();
+    let root = root.path().to_str().unwrap();
+    let (passed, said) = guide(&program, &["--root", root, "--only", check]);
+    assert!(!passed, "no fault found in:\n{readme}\nIt said: {said}");
+    Some(said)
+}
+
+#[test]
+fn an_option_of_the_readme_that_does_not_exist_is_found() {
+    let text = "Start with `--read-only`, not `--port`.\n\n```bash\nbigjson --frob a.jsonl\n\
+                ssh user@example.com 'bigjson --grob a.jsonl'\n```\n";
+    let Some(said) = faulty_readme("options", text) else {
+        return;
+    };
+    assert!(
+        said.contains("README.md:1: there is no option --read-only"),
+        "{said}"
+    );
+    assert!(
+        said.contains("README.md:4: there is no option --frob"),
+        "{said}"
+    );
+    assert!(
+        said.contains("README.md:5: there is no option --grob"),
+        "{said}"
+    );
+    // What the README alone names is not in the guide for that.
+    assert!(
+        said.contains("--port is in --help and not in the guide"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_picture_that_is_not_there_is_found() {
+    let text = "<picture>\n  <source srcset=\"dark.png 2x, wide.png\">\n\
+                \x20 <img alt=\"a\" src=\"light.png\">\n</picture>\n";
+    let Some(said) = faulty_readme("links", text) else {
+        return;
+    };
+    for (line, file) in [(2, "dark.png"), (2, "wide.png"), (3, "light.png")] {
+        let found = format!("README.md:{line}: there is no file {file}");
+        assert!(said.contains(&found), "{said}");
+    }
+}

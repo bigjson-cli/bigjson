@@ -4,10 +4,11 @@
 //!   says; a command that starts a server is asked for its page.
 //! - **languages**: every `filter` and `query` block is read by the program, and every row
 //!   of a marked table gives a record.
-//! - **options**: the long options of `--help` and those of the guide are the same.
+//! - **options**: the long options of `--help` and those of the guide are the same, and the
+//!   README names no other one.
 //! - **keys**: `keyboard.md` has the keys of the shortcuts dialog of the page.
-//! - **links**: every link to a file or a heading of the repository leads somewhere. Links
-//!   to the web are listed and not opened.
+//! - **links**: every link to a file or a heading of the repository, and every picture of
+//!   an `img` or a `source`, leads somewhere. Links to the web are listed and not opened.
 //!
 //! How a block is marked is written at the top of `parse`.
 
@@ -954,7 +955,10 @@ fn options(
         }
     }
     let mut named = BTreeSet::new();
-    for file in files {
+    // The README has to name no option, but none that there is not.
+    let readme = Some(root.join("README.md")).filter(|readme| readme.is_file());
+    for file in files.iter().chain(&readme) {
+        let is_guide = readme.as_ref() != Some(file);
         for (at, line) in read(file)?.lines().enumerate() {
             for part in line.split('|') {
                 let command = part.trim_start().trim_start_matches('`');
@@ -970,7 +974,9 @@ fn options(
                         let name = shown(root, file);
                         found.push(format!("{name}:{}: there is no option {option}", at + 1));
                     }
-                    named.insert(option);
+                    if is_guide {
+                        named.insert(option);
+                    }
                 }
             }
         }
@@ -1124,7 +1130,7 @@ fn links(root: &Path, files: &[PathBuf], found: &mut Vec<String>) -> Result<(), 
     Ok(())
 }
 
-/// The targets of the links of a text, outside of code.
+/// The targets of the links of a text and of its pictures in HTML, outside of code.
 fn targets(text: &str) -> Vec<(usize, String)> {
     let mut targets = Vec::new();
     for (at, line) in prose(text) {
@@ -1134,6 +1140,18 @@ fn targets(text: &str) -> Vec<(usize, String)> {
             let rest = &outside[from + 2..];
             if let Some(end) = rest.find(')') {
                 targets.push((at, rest[..end].to_owned()));
+            }
+        }
+        // `src` of an `img`, and `srcset` of a `source`, which can name several.
+        for attribute in ["src=\"", "srcset=\""] {
+            for (from, _) in outside.match_indices(attribute) {
+                let rest = &outside[from + attribute.len()..];
+                let value = &rest[..rest.find('"').unwrap_or(rest.len())];
+                for picture in value.split(',') {
+                    if let Some(path) = picture.split_whitespace().next() {
+                        targets.push((at, path.to_owned()));
+                    }
+                }
             }
         }
     }
