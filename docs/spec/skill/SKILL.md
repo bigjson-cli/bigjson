@@ -22,7 +22,9 @@ node docs/spec/skill/lookup.mjs find-all "<text>" [--full]
 
 1. Find the step. With a message: `code <feature> "<message>"`, with the real names and
    numbers as the user saw them; paste all lines of a dialog as one, and go on from the
-   sentences that are found. Else by what the user did: `steps`, then `step`.
+   sentences that are found. Else by what the user did: `steps`, then `step`. With a command
+   that the user typed: a step of the command line counts only when its option (`api:`) stands
+   in that command. When it does not, say so first, and answer for the command as it is.
 2. Read the whole step: `step <feature> <id>`, and the rules and effects below it before
    you answer: they can change the answer.
 3. Look at what the guards look at. `look:` says where a person sees it, `read:` which
@@ -42,7 +44,9 @@ node docs/spec/skill/lookup.mjs find-all "<text>" [--full]
 - In plain words, and short: what is not met, what the data says now, what to do.
 - No names from the code (functions, fields, error codes, request names) unless a
   developer asks for them.
-- What is not in the map is "not documented". Never guess, and never fill a gap from
+- What is not in the map is "not documented". Before you write that of a part of the answer,
+  look for it with `find-all` and two or three words of its own: a rule without `at` does not
+  stand below its step. Never guess, and never fill a gap from
   memory.
 - Never put a password, a token or personal data into an answer, also when the user showed
   it: no file contents, no full paths with the name of a person.
