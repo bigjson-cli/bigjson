@@ -1353,7 +1353,7 @@ fn a_dropped_copy_is_saved_elsewhere() {
     page.change("3");
     let expected = said("cannot_replace", &saving::copy_dropped(7));
     assert_eq!(page.not_saved(), expected);
-    assert!(page.not_saved().1.contains("after 7 days"));
+    assert!(page.not_saved().1.contains("After 7 days"));
     assert_eq!(read(&copy), "1\n2\n");
     page.save_as("b.jsonl", false);
     page.change("4");

@@ -4,22 +4,28 @@ Section "Packages l6a, l6d and l6b" of the language plan, and the brief. Test-fi
 
 ## 1. Sizes
 
-- [ ] `values.json` with the rows of the plan; `format::bytes` and `formatBytes` write `3 MB`, and never `1000 KB`.
-- [ ] `size` in `server.rs`, `in_short` in `room.rs` and `size` in `indexpanel.ts` go. Test `a_session_has_one_size`.
-- [ ] Limits that say MiB: `paths.list_too_large`, `sessions.state_too_large`, `sessions.room_in_bytes`, `bulk_edit.too_large_stay`.
-- [ ] Two sizes in one sentence that read the same are written exactly: `files.too_large`, `record_editor.too_large_to_edit`, `sessions.message_too_large`.
-- [ ] Counts have their separators: `{count:plain}` of a thing that is counted becomes `{count:<unit>}` or `{count:number}`.
+- [x] `values.json` with the rows of the plan; `format::bytes` and `formatBytes` write `3 MB`, and never `1000 KB`.
+- [x] `size` in `server.rs`, `in_short` in `room.rs` and `size` in `indexpanel.ts` go. Test `a_session_has_one_size`.
+- [x] Limits that say MiB: `paths.list_too_large`, `sessions.state_too_large`, `sessions.room_in_bytes`, `bulk_edit.too_large_stay`.
+- [x] Two sizes in one sentence that read the same are written exactly: `files.too_large`, `record_editor.too_large_to_edit`, `sessions.message_too_large`.
+- [x] Counts have their separators: `{count:plain}` of a thing that is counted becomes `{count:<unit>}` or `{count:number}`.
 
 ## 2. Code that reads a sentence
 
-- [ ] `with_unsaved`, `unsaved`: the name of the session and the reason are two values.
-- [ ] `Reason::of` in `switch/loss.rs` cuts a question at `. `: each reason has its fact as a message.
-- [ ] `showStates`, `analysis.ts`, `Start from the fields`, `stdin`, and what the new test finds beside them.
-- [ ] Test `no_code_reads_a_sentence`.
+- [x] `with_unsaved`, `unsaved`: the name of the session and the reason are two values.
+- [x] `Reason::of` in `switch/loss.rs` cuts a question at `. `: each reason has its fact as a message.
+- [x] `showStates`, `analysis.ts`, `Start from the fields`, `stdin`, and what the new test finds beside them.
+- [x] Test `no_code_reads_a_sentence`.
 
 ## 3. Messages of l6a that need code
 
-- [ ] `files.bad_id`, `banners.changed`, `banners.deleted`, `export_dialog.replace_title`, `Stop` beside a count, `sidebar.records_and_size`, `files.fault`, `quitting.piped_in_no_session` behind the reading, the two log lines.
+- [x] `files.bad_id`, `banners.changed`, `banners.deleted`, `export_dialog.replace_title`, `Stop` beside a count, `sidebar.records_and_size`, `files.fault`, `quitting.piped_in_no_session` behind the reading, the two log lines.
+
+## 4. Messages that said something untrue
+
+Asked for by the coordinator while the package ran, from the reports of the feature documentation.
+
+- [x] `terminal.input_not_open_yet`, `terminal.help_clear_cache`, `terminal.read_only`, `saving.copy_dropped`, `storage.delete_copies_warning`, and the answer to `index.rebuild` for a file beside the open session.
 
 ## Decisions left to the package
 

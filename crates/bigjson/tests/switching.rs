@@ -13,7 +13,7 @@ use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::save::{SaveStep, SaveWatch};
-use bigjson_text::{Text, copies, editing, quitting, sessions};
+use bigjson_text::{Text, copies, editing, indexes, quitting, sessions};
 use serde_json::{Value, json};
 use support::indexes::{
     LOGS_PER_CHUNK, errors_in, field_files, fields, gated, index, listed as listed_indexes, logs,
@@ -2643,6 +2643,23 @@ fn a_reading_does_not_hide_that_no_session_has_the_data() {
     let _input = saved_without(input, &mut tab, false);
     let other = duplicate(&mut tab, "mine");
     all_ways_ask(&mut tab, &other, "busy", |message| message == expected);
+}
+
+/// A session is open, so nobody is told that none is.
+#[test]
+fn a_file_beside_the_session_has_no_indexes_to_rebuild() {
+    let (server, input, gate) = piping(&[]);
+    let _open = OpenPassesAtEnd(gate);
+    let mut tab = server.tab();
+    let file = piped_file(&mut tab, "arriving");
+    let _input = saved_without(input, &mut tab, true);
+    assert_eq!(
+        told(&mut tab, "index.rebuild", json!({ "file": file["id"] })),
+        (
+            "index_refused".to_owned(),
+            indexes::FILE_NOT_IN_SESSION.to_string()
+        )
+    );
 }
 
 #[test]

@@ -22,8 +22,8 @@ export const copiesOutside: Text = /* @__PURE__ */ made(`Copies outside of sessi
 /** question: Delete the copies ({size:bytes})? */
 export const deleteCopiesTitle = (size: number): Text => made(`Delete the copies (${formatBytes(size)})?`);
 
-/** warning: Copies of dropped files are deleted. Your own files stay as they are. */
-export const deleteCopiesWarning: Text = /* @__PURE__ */ made(`Copies of dropped files are deleted. Your own files stay as they are.`);
+/** warning: Copies of dropped files and of piped data are deleted. Your own files stay as they are. For piped data there is no other copy. */
+export const deleteCopiesWarning: Text = /* @__PURE__ */ made(`Copies of dropped files and of piped data are deleted. Your own files stay as they are. For piped data there is no other copy.`);
 
 /** action: Delete… */
 export const deleteSession: Text = /* @__PURE__ */ made(`Delete…`);

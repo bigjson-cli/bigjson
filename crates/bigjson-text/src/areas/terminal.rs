@@ -35,8 +35,8 @@ pub fn fault_at(place: &Text) -> Text { Text::made(format!("Something went wrong
 /// reason: {path} is not a folder but a link or a file, so it is left as it is
 pub fn folder_left_as_is(path: impl Display) -> Text { Text::made(format!("{path} is not a folder but a link or a file, so it is left as it is")) }
 
-/// help: Clear the index cache first, and delete the copies of dropped files
-pub static HELP_CLEAR_CACHE: Text = Text::fixed("Clear the index cache first, and delete the copies of dropped files");
+/// help: Clear the index cache first, and delete the copies of dropped files and piped data, and old downloads
+pub static HELP_CLEAR_CACHE: Text = Text::fixed("Clear the index cache first, and delete the copies of dropped files and piped data, and old downloads");
 
 /// help: Begin a table with the mark that Excel needs to read UTF-8
 pub static HELP_EXCEL: Text = Text::fixed("Begin a table with the mark that Excel needs to read UTF-8");
@@ -131,8 +131,8 @@ pub static HELP_VERBOSE: Text = Text::fixed("Log to the terminal what bigjson do
 /// help: Open more than 100 files from --from-file, --from-dir and --from-pipe
 pub static HELP_YES: Text = Text::fixed("Open more than 100 files from --from-file, --from-dir and --from-pipe");
 
-/// status: Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.
-pub static INPUT_NOT_OPEN_YET: Text = Text::fixed("Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.");
+/// status: Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.
+pub static INPUT_NOT_OPEN_YET: Text = Text::fixed("Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.");
 
 /// error: Something went wrong inside bigjson. Try again.
 pub static INSIDE_FAULT: Text = Text::fixed("Something went wrong inside bigjson. Try again.");
@@ -230,8 +230,8 @@ pub fn port_in_use(port: u64) -> Text { Text::made(format!("Port {port} is in us
 /// hint: Press Ctrl+C to stop bigjson
 pub static PRESS_TO_STOP: Text = Text::fixed("Press Ctrl+C to stop bigjson");
 
-/// error: bigjson was started with --read-only, so nothing can be changed
-pub static READ_ONLY: Text = Text::fixed("bigjson was started with --read-only, so nothing can be changed");
+/// error: bigjson was started with --read-only, so your files cannot be changed
+pub static READ_ONLY: Text = Text::fixed("bigjson was started with --read-only, so your files cannot be changed");
 
 /// reason: it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else
 pub static SECRET_DAMAGED: Text = Text::fixed("it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else");

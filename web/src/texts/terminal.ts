@@ -31,8 +31,8 @@ export const faultAt = (place: Text): Text => made(`Something went wrong inside 
 /** reason: {path} is not a folder but a link or a file, so it is left as it is */
 export const folderLeftAsIs = (path: string): Text => made(`${path} is not a folder but a link or a file, so it is left as it is`);
 
-/** help: Clear the index cache first, and delete the copies of dropped files */
-export const helpClearCache: Text = /* @__PURE__ */ made(`Clear the index cache first, and delete the copies of dropped files`);
+/** help: Clear the index cache first, and delete the copies of dropped files and piped data, and old downloads */
+export const helpClearCache: Text = /* @__PURE__ */ made(`Clear the index cache first, and delete the copies of dropped files and piped data, and old downloads`);
 
 /** help: Begin a table with the mark that Excel needs to read UTF-8 */
 export const helpExcel: Text = /* @__PURE__ */ made(`Begin a table with the mark that Excel needs to read UTF-8`);
@@ -127,8 +127,8 @@ export const helpVerbose: Text = /* @__PURE__ */ made(`Log to the terminal what 
 /** help: Open more than 100 files from --from-file, --from-dir and --from-pipe */
 export const helpYes: Text = /* @__PURE__ */ made(`Open more than 100 files from --from-file, --from-dir and --from-pipe`);
 
-/** status: Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here. */
-export const inputNotOpenYet: Text = /* @__PURE__ */ made(`Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.`);
+/** status: Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here. */
+export const inputNotOpenYet: Text = /* @__PURE__ */ made(`Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.`);
 
 /** error: Something went wrong inside bigjson. Try again. */
 export const insideFault: Text = /* @__PURE__ */ made(`Something went wrong inside bigjson. Try again.`);
@@ -226,8 +226,8 @@ export const portInUse = (port: number): Text => made(`Port ${port} is in use. C
 /** hint: Press Ctrl+C to stop bigjson */
 export const pressToStop: Text = /* @__PURE__ */ made(`Press Ctrl+C to stop bigjson`);
 
-/** error: bigjson was started with --read-only, so nothing can be changed */
-export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so nothing can be changed`);
+/** error: bigjson was started with --read-only, so your files cannot be changed */
+export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so your files cannot be changed`);
 
 /** reason: it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else */
 export const secretDamaged: Text = /* @__PURE__ */ made(`it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else`);
