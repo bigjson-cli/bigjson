@@ -872,6 +872,42 @@ describe('what happens in between', () => {
     expect(backend.requests('tally.open').slice(before)).toMatchObject([{ files: [{ file: 3 }] }]);
   });
 
+  it('a file that is read again is counted again', async () => {
+    const { session, file } = await show();
+    const says = () => session.tallies.of(2);
+    const counted = () => until(() => says()?.is === 'known', 'the count');
+    await session.setFilter('n >= 5');
+    await counted();
+    for (const kind of [undefined, 'jsonl'] as const) {
+      const told: unknown[] = [];
+      const stop = session.on('counts', () => told.push(says()?.is));
+      await session.reload(file(1), kind);
+      await until(() => told.includes('known'), `the count as ${kind}`);
+      stop();
+    }
+    expect(says()).toMatchObject({ matched: 15 });
+  });
+
+  it('a page that is loaded again has the counts, and so has a second one', async () => {
+    const first = await show({
+      sessions: [{ name: 'work', state: 'open', files: ['/a.jsonl', '/b.jsonl'] }],
+    });
+    window.dispatchEvent(new Event('keydown'));
+    await first.session.setFilter('n >= 5');
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    state.mockRestore();
+    await settle();
+    for (const closesFirst of [false, true]) {
+      if (closesFirst) first.client.close();
+      const session = new Session(testClient(new TestBackend(first.backend.server)));
+      await session.start();
+      await until(() => session.tallies.all?.is === 'known', 'the counts');
+      expect(session.tallies.all).toMatchObject({ matched: 40 });
+      session.client.close();
+    }
+  });
+
   it('`Show in context` goes on behind a look into a list', async () => {
     const { session, backend } = await show();
     await session.setSearch('n', { isNow: true });

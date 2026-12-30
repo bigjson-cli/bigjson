@@ -343,8 +343,8 @@ for (const theme of ['dark', 'light'] as const) {
 
     // ------------------------------------------------------- a document, narrow
     await page.locator('#files .file .open').filter({ hasText: 'orders.json' }).click();
-    // The filter narrows this file too, and none of its members has a level.
-    await expect(button(page, viewBar.showAll)).toBeVisible();
+    // The filter is for the lists, and this file is one object: all of it is shown.
+    await expect(button(page, viewBar.showAll)).toBeHidden();
     await page.locator('#zoom-into').click();
     await look('an object, with the menu of its lists');
     await close(page.getByRole('menu'));
