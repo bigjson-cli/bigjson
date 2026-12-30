@@ -23,3 +23,4 @@
 - **`profile.ready` of several files** names the file of the request, once the index of the last one is there. A bulk change in any of them names that file, as today.
 - **What does not fit** (`more` beside a container, an object among them, a view named twice, more than 500) is `bad_request`: no page of ours asks for it.
 - **The number of the first record that failed** in an export is that in its own file: the answer has no place for the name of the file.
+- **`analyze` with `more`** offers the fields and values of the common profile, which is kept until a file, its changes or its known records are others.

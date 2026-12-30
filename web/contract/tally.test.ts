@@ -8,7 +8,12 @@ import { demo, type Name, program, RECORDS, Refused, type Server, type Tab } fro
  * What the program does not answer yet. When it does, `the program does not know these yet` fails:
  * take the name out here, and the tests of it run.
  */
-const NOT_YET: readonly ('tally' | 'profile' | 'export')[] = ['tally', 'profile', 'export'];
+const NOT_YET: readonly ('tally' | 'profile' | 'analyze' | 'export')[] = [
+  'tally',
+  'profile',
+  'analyze',
+  'export',
+];
 const on = (what: (typeof NOT_YET)[number]) => it.skipIf(NOT_YET.includes(what));
 
 let servers: Server[] = [];
@@ -67,6 +72,7 @@ describe('many files', () => {
     const messages: Record<(typeof NOT_YET)[number], () => Promise<unknown>> = {
       tally: () => tab.ask('tally.open', { files: [{ file: events }], spec: filter('level == "error"') }),
       profile: () => tab.ask('profile.get', { file: events, container: [], more: [users] }),
+      analyze: () => tab.ask('analyze', { file: events, container: [], more: [users], text: '', cursor: 0 }),
       export: () => tab.ask('export', { view: view.id, more: [second.id], format: 'jsonl' }),
     };
     for (const name of NOT_YET) {
@@ -117,6 +123,20 @@ describe('many files', () => {
     });
     expect(fields).toContain('level');
     expect(fields).toContain('email');
+  });
+
+  on('analyze')('the fields that are offered for several files are equal', async () => {
+    const offered = await same(async (tab) => {
+      const [events = 0, , users = 0] = await openAll(tab);
+      const fields = { file: events, container: [], more: [users] };
+      const labels: string[] = [];
+      for (const text of ['lev', 'ema', 'level == "er']) {
+        const { completions } = await tab.ask('analyze', { ...fields, text, cursor: text.length });
+        labels.push(...completions.slice(0, 1).map(({ label }) => label));
+      }
+      return labels;
+    });
+    expect(offered).toEqual(['level', 'email', '"error"']);
   });
 
   on('export')('an export of several views is equal', async () => {

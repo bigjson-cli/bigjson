@@ -2,6 +2,7 @@ import type { ContainerPath, FileId, ProfileGetAnswer } from '../../protocol/ind
 import * as terminal from '../../texts/terminal.ts';
 import { type Call, type Handlers, Refusal } from '../handler.ts';
 import { LISTED_MEMBERS_MAX, profileList, profileLists, profileObject } from '../profile.ts';
+import type { DemoFile, DemoServer } from '../server.ts';
 
 export default {
   'profile.get': async ({ file: id, container: path, more = [] }, call) => {
@@ -32,17 +33,23 @@ export default {
   },
 } satisfies Handlers;
 
+/** The files of a request about several. Throws a `Refusal` unless all of them are lists. */
+export function listsOf(server: DemoServer, ids: readonly FileId[], path: ContainerPath): DemoFile[] {
+  const files = ids.map((id) => server.file(id));
+  if (path.length > 0 || files.some(({ root }) => root.kind !== 'list')) {
+    // not a text: no page of ours asks for it
+    throw new Refusal('bad_request', terminal.messageUnreadable('several files, and one is no list'));
+  }
+  return files;
+}
+
 /** The fields of the records of several files together. One that is closed meanwhile is left out. */
 async function profileOfFiles(
   ids: readonly FileId[],
   path: ContainerPath,
   { server, tab, signal, afterAnswer }: Call,
 ): Promise<ProfileGetAnswer> {
-  const files = ids.map((id) => server.file(id));
-  if (path.length > 0 || files.some(({ root }) => root.kind !== 'list')) {
-    // not a text: no page of ours asks for it
-    throw new Refusal('bad_request', terminal.messageUnreadable('several files, and one is no list'));
-  }
+  const files = listsOf(server, ids, path);
   const lists = () =>
     files
       .filter((file) => server.isOpen(file))

@@ -552,6 +552,30 @@ it('a profile of several files', async () => {
   await expect(inside).rejects.toMatchObject({ code: 'bad_request' });
 });
 
+it('the fields of several files are offered', async () => {
+  const samples = [
+    numbers('a.jsonl', 20),
+    named('b.jsonl', fileOf(['{"color":"red"}', '{"color":"blue"}', '{"color":"red"}'])),
+    anObject,
+  ];
+  const tab = open(new DemoServer({ samples }));
+  const offers = async (text: string, more?: FileId[], container: string[] = []) => {
+    const fields = { file: 1, container, text, cursor: text.length, ...(more && { more }) };
+    return (await tab.ask('analyze', fields)).completions.map(({ label }) => label);
+  };
+  expect(await offers('')).not.toContain('color');
+  expect(await offers('', [2])).toEqual(expect.arrayContaining(['n', 'color']));
+  expect(await offers('color == ')).not.toContain('"red"');
+  expect(await offers('color == ', [2])).toEqual(expect.arrayContaining(['"red"', '"blue"']));
+  expect(await offers('', [1])).toEqual(await offers(''));
+  // Not from what was known before a change.
+  const change: Change = { kind: 'replace', container: [], id: '0', text: '{"shape":"round"}' };
+  await tab.ask('change.add', { file: 2, change });
+  expect(await offers('', [2])).toContain('shape');
+  await expect(offers('', [3])).rejects.toMatchObject({ code: 'bad_request' });
+  await expect(offers('', [9])).rejects.toMatchObject({ code: 'not_open' });
+});
+
 it('each file has its share of a sample', async () => {
   const samples = [
     numbers('large.jsonl', 10_000, 0, { large: 1 }),
