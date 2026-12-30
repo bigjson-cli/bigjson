@@ -2593,7 +2593,7 @@ code.after {
   border-left: 1px solid var(--border);
   background: var(--bg-raised);
 }
-.code {
+.popup-edit > .code {
   display: grid;
   min-height: 100%;
 }
@@ -2988,7 +2988,8 @@ code.after {
     top: 14px;
   }
   .ft-switch {
-    height: 32px;
+    top: 0;
+    height: 40px;
   }
   .ft-head .seg,
   .ft-head .seg button,
