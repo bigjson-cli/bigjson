@@ -4,7 +4,7 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#faf9f5,#141413);--raised:light-dark(#f3f1ea,#1c1b19);--float:light-dark(#fff,#22201d);--hover:light-dark(#efede4,#282622);--active:light-dark(#e8e6dc,#2d2b27);--input:light-dark(#fff,#0f0f0e);
 --border:light-dark(#e8e6dc,#302e2a);--strong:light-dark(#cbc8bb,#4a4842);--edge:light-dark(#85837a,#74726a);
---text:light-dark(#141413,#e9e5da);--muted:light-dark(#5a5850,#b0aea5);--faint:light-dark(#605e56,#9c9a90);
+--text:light-dark(#141413,#e9e5da);--muted:light-dark(#5a5850,#b0aea5);--faint:light-dark(#605e56,#9c9a90);--quiet:light-dark(#6e6c63,#8a887f);
 --accent:light-dark(#a84a2c,#d97757);--accent2:light-dark(#903e24,#e08b6e);--accent-fg:light-dark(#fff,#141413);--soft:light-dark(rgba(217,119,87,.16),rgba(217,119,87,.14));
 --key:light-dark(#2b5f93,#cb9783);--str:light-dark(#506437,#cfc1a5);--num:light-dark(#7d5600,#d0a865);--bool:light-dark(#82458c,#bd99c3);--danger:light-dark(#b3123f,#e4777e);--warn:light-dark(#805800,#d0a850);
 --shadow:0 8px 28px light-dark(rgba(20,20,19,.14),rgba(0,0,0,.55));
@@ -106,11 +106,11 @@ footer{display:flex;gap:12px;align-items:center;min-height:26px;padding:3px 10px
 .oper:is(:hover,[data-hover]),.oper.on{background:var(--active)}
 .oper:focus-visible{outline-offset:-2px}
 .oper code{color:var(--text);white-space:pre}.oper.wide{grid-template-columns:auto minmax(0,1fr)}
-.oper span{color:var(--muted);font-size:12px}
+.oper span{color:var(--quiet);font-size:12px}.oper:is(:is(:hover,[data-hover]),:focus-visible,.on) span{color:var(--muted)}
 .empty{padding:16px 6px;color:var(--muted);font-size:12px}
 #usage{position:fixed;z-index:9;width:360px;max-width:calc(100vw - 16px);padding:10px 12px;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow);font-size:12px}
 #usage .use{display:block;margin:0 0 8px;font-size:13px;line-height:20px;overflow-wrap:anywhere}
-#usage p{margin:0 0 8px;color:var(--muted)}
+#usage p{margin:0 0 8px;color:var(--faint)}
 #usage p code{color:var(--text)}
 #usage dl{display:grid;gap:2px;margin:0}
 #usage dt{margin-top:4px;color:var(--muted)}#usage dt:first-child{margin-top:0}
@@ -134,7 +134,7 @@ footer{display:flex;gap:12px;align-items:center;min-height:26px;padding:3px 10px
 .group>.top{display:flex;align-items:center;gap:8px;min-height:30px}
 .group .seg{height:26px}.group .seg button{padding:0 9px;font:12px var(--mono)}
 .group .seg [aria-pressed=true]{background:var(--soft);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-.group>.top small{color:var(--muted);font-size:12px}
+.group>.top small{margin-left:2px;color:var(--quiet);font-size:11px}
 .not{height:26px;padding:0 8px;border:1px solid transparent;border-radius:5px;color:var(--faint);font:12px var(--mono)}
 .not:is(:hover,[data-hover]){border-color:var(--border);color:var(--text)}
 .not[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}

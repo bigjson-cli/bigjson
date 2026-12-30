@@ -129,7 +129,7 @@ It takes the place of today's cheat sheet. The owner asked for better groups, a 
 |---|---|
 | Search | Keeps the operators that have every typed word in their text, their explanation, their usage, their group, or a list of other words such as `regex` for `matches`. `×` or `Esc` clears it. Without a result: `Nothing found for “…”.` |
 | Groups | `Compare`, `Text`, `Dates`, `Missing and types`, `Lists`, `Combine`, `Calculate`, `The record`. A button for each scrolls to it. The group at the top of the list is marked. A group without a result is off |
-| List | One line for each operator, function and special name of the language, with a short explanation. It scrolls by itself, and the name of the group stays at its top |
+| List | One line for each operator, function and special name of the language, with a short explanation, which stands behind the operator: dimmer, and brighter only on the line under the pointer or with the focus. It scrolls by itself, and the name of the group stays at its top |
 | Usage | A card beside the line, shown while the pointer is on the line or on the card, or the line has the focus: a filter that uses the operator, a note where one is needed, a record that matches and one that does not. `is` and `is not` list every type and format. `$line` and `$bytes` have no records |
 | Click, `Enter` | Adds the filter of the usage to the draft |
 | Tap | Shows the card, which then has the button `Add to the filter` |
