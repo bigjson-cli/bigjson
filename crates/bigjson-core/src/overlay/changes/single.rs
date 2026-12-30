@@ -14,8 +14,9 @@ use crate::limits::{
 };
 use crate::overlay::changes::bulk::{Bulk, Stands};
 use crate::overlay::changes::join::{
-    Difference, Fate, Fresh, Gap, GapKey, Gone, Joined, List, Mapped, Names, New, Part, Piece,
-    Side, Slot, SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in, which_at,
+    Difference, Fate, Fresh, Gap, GapKey, Gone, Joined, List, Mapped, NAMES_MAX, Names, New, Part,
+    Piece, Side, Slot, SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in,
+    which_at,
 };
 use crate::overlay::changes::read::{
     Level, Search, end_of, find, indent_of, line_lead, name_before, names, next_byte, nth_member,
@@ -336,14 +337,30 @@ impl Text {
     /// Where a value starts in the text as it looks now, by the newest of its names that is
     /// still there. `None`: it is not there.
     fn place(&self, names: &Names) -> Option<u64> {
-        names.iter().find_map(|which| self.place_of(*which))
+        let found = |index| Some((index, self.place_of(names, index)?));
+        let (index, place) = (0..names.len()).find_map(found)?;
+        // Of so many names some are lost. When only the first one is left, a text that was there
+        // can be somewhere else now, and nobody knows it.
+        let is_lost = index + 1 == NAMES_MAX
+            && matches!(names[index - 1], Which::Text { seq, .. } if self.has_new_member(seq));
+        (!is_lost).then_some(place)
+    }
+
+    /// Whether a member is there that a bulk change with a number below this one has added.
+    fn has_new_member(&self, below: u64) -> bool {
+        let of_pieces = self.pieces.iter().flat_map(|piece| {
+            let news = piece.news.iter().map(|new| &new.new.parts);
+            piece.put.iter().map(|put| &put.parts).chain(news)
+        });
+        let mut all = self.own.iter().map(|own| &own.parts).chain(of_pieces);
+        all.any(|parts| parts.iter().any(|part| part.is_new_member(below)))
     }
 
     /// Whether a value is there. Most often it is where it was, so the pieces at that place are
     /// looked at first, and not all: very many changes can lie in one record.
     fn has(&self, names: &Names) -> bool {
-        let is_at_its_place = |which: &Which| {
-            let Which::File(at) = *which else {
+        let is_at_its_place = |index: usize| {
+            let Which::File(at) = names[index] else {
                 return false;
             };
             if at < self.base.start || at >= self.base.end {
@@ -356,17 +373,19 @@ impl Text {
             let put = || piece.put.as_ref();
             piece.splice.span.end <= at
                 || put().is_some_and(|put| {
-                    place_of(&put.parts, put.text.len() as u64, *which).is_some()
+                    place_of(&put.parts, put.text.len() as u64, names, index).is_some()
                 })
         };
-        names.iter().any(is_at_its_place) || self.place(names).is_some()
+        let has_all = names.len() < NAMES_MAX;
+        has_all && (0..names.len()).any(is_at_its_place) || self.place(names).is_some()
     }
 
-    fn place_of(&self, which: Which) -> Option<u64> {
+    /// The same by one of its names.
+    fn place_of(&self, names: &Names, index: usize) -> Option<u64> {
         if let Some(own) = &self.own {
-            return place_of(&own.parts, own.text.len() as u64, which);
+            return place_of(&own.parts, own.text.len() as u64, names, index);
         }
-        let of_file = match which {
+        let of_file = match names[index] {
             Which::File(at) if at >= self.base.start && at < self.base.end => Some(at),
             _ => None,
         };
@@ -374,11 +393,11 @@ impl Text {
         for (piece, text) in shown_in(self.base, &self.pieces) {
             let found = match &piece.put {
                 Some(put) => {
-                    let found = place_of(&put.parts, put.text.len() as u64, which);
+                    let found = place_of(&put.parts, put.text.len() as u64, names, index);
                     found.and_then(|at| at.checked_sub(piece.lead as u64))
                 }
                 None => piece.news.iter().find_map(|new| {
-                    let inside = place_of(&new.new.parts, new.span.len(), which)?;
+                    let inside = place_of(&new.new.parts, new.span.len(), names, index)?;
                     Some(new.span.start + inside)
                 }),
             };
@@ -788,7 +807,7 @@ impl<'a> Maker<'a> {
                 edited.map(|edited| {
                     let does = Does::Set {
                         path: path.as_slice().into(),
-                        which: Arc::clone(&edited.which),
+                        which: edited.which.clone(),
                         text: Arc::clone(&edited.text),
                     };
                     let after = cut_bytes(&edited.text);
@@ -963,7 +982,7 @@ impl<'a> Maker<'a> {
                 self.cancel,
             )?),
         };
-        let brought = Part::whole(self.seq, Some(Arc::clone(&which)));
+        let brought = Part::whole(self.seq, Some(which.clone()));
         let (difference, seen) = self.join(list_of(at), target, text, (&edits, brought))?;
         Ok(Some(Edited {
             difference,

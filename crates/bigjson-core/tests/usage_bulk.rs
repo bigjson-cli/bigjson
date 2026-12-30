@@ -1139,6 +1139,127 @@ fn an_edit_stays_inside_when_the_old_object_is_back() {
     assert_eq!(saved, "{\"b\":{\"w\":1},\"a\":{\"v\":{\"x\":5}}}");
 }
 
+/// Two members of one object had the same name, one after the other, and a bulk change has set each
+/// of them when it was its turn. An edit belongs to the one that was edited, and never goes to the
+/// other one.
+#[test]
+fn an_edit_never_goes_to_another_member() {
+    let edited = |bulks: &[Action], edit: NewChange| {
+        let text = "{\"n\":1,\"o\":{}}\n";
+        let mut open = lines(text);
+        let (root, object) = (open.root(), open.inside(0, &[]));
+        let gone = open.change(&object, find(text, "\"n\""), NewChange::Delete);
+        open.change(&object, find(text, "\"o\""), rename(&[], "n"));
+        for bulk in bulks {
+            open.bulk(&root, &[0], bulk.clone());
+        }
+        let edit = open.change(&root, 0, edit);
+        open.revert(gone);
+        let rests = resting(&open).contains(&edit);
+        let saved = open.saved();
+        assert!(open.undo() && open.redo());
+        assert_eq!(open.saved(), saved);
+        (saved.trim_end().to_owned(), rests)
+    };
+    let null = || set_all("n", "null");
+    let object = || set_all("n", "{\"x\":1}");
+    let is = |saved: &str, rests| (saved.to_owned(), rests);
+    // The member is there, by its name of before.
+    let nine = || set_one("n", "9");
+    assert_eq!(edited(&[null()], nine()), is("{\"n\":null,\"o\":9}", false));
+    let two = [set_all("n", "2"), null()];
+    assert_eq!(edited(&two, nine()), is("{\"n\":null,\"o\":9}", false));
+    let renamed = rename(&[key("n")], "p");
+    assert_eq!(
+        edited(&[null()], renamed),
+        is("{\"n\":null,\"p\":{}}", false)
+    );
+    // What was edited in the new text is in it no more, however deep it was.
+    let inside = |path: &[&str]| {
+        let path: Vec<PathStep> = path.iter().map(|name| key(name)).collect();
+        set(&path, "9")
+    };
+    let saved = is("{\"n\":{\"x\":1},\"o\":{}}", true);
+    assert_eq!(edited(&[object()], inside(&["n", "x"])), saved);
+    let added = [object(), set_all("n.y", "{\"z\":2}")];
+    let saved = is("{\"n\":{\"x\":1,\"y\":{\"z\":2}},\"o\":{}}", true);
+    assert_eq!(edited(&added, inside(&["n", "y", "z"])), saved);
+    assert_eq!(edited(&added, inside(&["n", "y"])), saved);
+    let replaced = [object(), set_all("n.x", "{\"z\":2}")];
+    let saved = is("{\"n\":{\"x\":{\"z\":2}},\"o\":{}}", true);
+    assert_eq!(edited(&replaced, inside(&["n", "x", "z"])), saved);
+    assert_eq!(edited(&replaced, inside(&["n", "x"])), saved);
+}
+
+/// The other member can also be one that an earlier bulk change has added.
+#[test]
+fn an_edit_never_goes_to_a_member_that_was_added() {
+    for (new, path, expected, is_there) in [
+        ("null", &["n"][..], "{\"o\":9,\"n\":null}", true),
+        (
+            "{\"x\":1}",
+            &["n", "x"],
+            "{\"o\":{},\"n\":{\"x\":1}}",
+            false,
+        ),
+    ] {
+        let text = "{\"o\":{}}\n";
+        let mut open = lines(text);
+        let (root, object) = (open.root(), open.inside(0, &[]));
+        open.bulk(&root, &[0], set_all("n", "0"));
+        let gone = open.bulk(&root, &[0], remove_all("n"));
+        open.change(&object, find(text, "\"o\""), rename(&[], "n"));
+        open.bulk(&root, &[0], set_all("n", new));
+        let path: Vec<PathStep> = path.iter().map(|name| key(name)).collect();
+        let edit = open.change(&root, 0, set(&path, "9"));
+        open.revert(gone);
+        assert_eq!(open.saved().trim_end(), expected);
+        assert_eq!(resting(&open).contains(&edit), !is_there);
+    }
+}
+
+/// A value keeps not all of its names. When the text that was edited stands somewhere else, and its
+/// name is among those that are lost, the edit rests, and does not go to the first value.
+#[test]
+fn an_edit_of_a_value_with_many_texts_never_goes_to_another_one() {
+    for is_single in [false, true] {
+        let mut open = lines("{\"cost\":1}\n");
+        let root = open.root();
+        let mut earlier = vec![open.change(&root, 0, rename(&[key("cost")], "price"))];
+        let first = open.bulk(&root, &[0], set_all("price", "0"));
+        for text in 100..132 {
+            let text = text.to_string();
+            earlier.push(if is_single {
+                open.change(&root, 0, set_one("price", &text))
+            } else {
+                open.bulk(&root, &[0], set_all("price", &text))
+            });
+        }
+        let edit = open.change(&root, 0, set_one("price", "5"));
+        let (last, others) = earlier.split_last().expect("some");
+        let (last_one, others) = others.split_last().expect("some");
+        for seq in others {
+            open.revert(*seq);
+            assert_eq!(open.saved(), "{\"cost\":1,\"price\":5}\n");
+            assert_eq!(resting(&open), []);
+        }
+        // The last text stands on that of the first bulk change alone, whose name it does not
+        // know. A single change rests then, too, and a bulk change is made in any case.
+        open.revert(*last_one);
+        let price = if is_single { "0" } else { "131" };
+        let rests = [*last, edit];
+        assert_eq!(open.saved(), format!("{{\"cost\":1,\"price\":{price}}}\n"));
+        assert_eq!(resting(&open), rests[usize::from(!is_single)..]);
+        open.revert(*last);
+        assert_eq!(open.saved(), "{\"cost\":1,\"price\":0}\n");
+        assert_eq!(resting(&open), [edit]);
+        // Without that text the first value is the only one that is left.
+        open.revert(first);
+        assert_eq!(open.saved(), "{\"cost\":5}\n");
+        assert_eq!(resting(&open), []);
+    }
+}
+
 /// A single change on top of a bulk change makes that what the bulk change has made is there for
 /// good. What this takes the place of was seen before: when another program has changed those
 /// bytes meanwhile, it is said, and not hidden behind the new ones.
