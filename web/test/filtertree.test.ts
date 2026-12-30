@@ -72,7 +72,7 @@ async function popup(text = '', options: { field?: string; records?: readonly st
     await gate.hold;
     return own === newest && !gate.isLost ? answer : null;
   };
-  const around = { session: { place: { profile }, complete }, draft, apply, showCode };
+  const around = { session: { fields: { profile }, complete }, draft, apply, showCode };
   part = filterTree(around, given);
   open.push(part);
   document.body.append(part.host);

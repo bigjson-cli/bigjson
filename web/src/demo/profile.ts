@@ -133,11 +133,13 @@ export const profileList = (rows: DemoRows, count: number): ProfileGetAnswer =>
 export function profileLists(lists: readonly KnownList[]): ProfileGetAnswer {
   const sizeOf = ({ rows: { container } }: KnownList) => container.end - container.start;
   const bytes = lists.reduce((sum, list) => sum + sizeOf(list), 0);
+  // As one list: when all of them fit, all are read.
+  const fits = lists.reduce((sum, { count }) => sum + count, 0) <= SAMPLE_RECORDS;
   let isWhole = true;
   const sample = lists.flatMap((list) => {
     const { rows, count } = list;
     const share = Math.floor((SAMPLE_RECORDS * sizeOf(list)) / Math.max(1, bytes));
-    const indexes = positions(count, Math.max(LEAST_RECORDS, share));
+    const indexes = positions(count, fits ? SAMPLE_RECORDS : Math.max(LEAST_RECORDS, share));
     isWhole &&= indexes.length === rows.container.count;
     return rowsAt(rows, indexes).map(({ record }) => record);
   });

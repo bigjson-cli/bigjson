@@ -5,8 +5,8 @@
 - [x] 1. The core: `profile_of_lists`, a sample with a number of records, `tests/usage_profile_lists.rs`
 - [x] 2. The program: common profiles in `files/profiles.rs`, with tests
 - [x] 3. `profile.get` and `analyze` with `more`, when the messages are there
-- [ ] 4. The page and the demo, after a word of the coordinator
-- [ ] 5. `claude/simple` merged, all checks
+- [x] 4. The page and the demo: `commonfields.ts`, the session, `Suggested`, the field boxes, Code, the sidebar, `contract/common.test.ts`
+- [x] 5. `claude/simple` merged, all checks
 
 ## Decisions
 
@@ -18,3 +18,12 @@
 - **It gets old as the profile of each of its files does:** after a bulk change, after growth, and when it was provisional and all indexes are there. The page hears of that through `profile.ready` of the file, as today; there is no new event. When an answer is old in the moment in which it is sent, the tab hears `profile.ready` behind it.
 - **A file that is closed or cannot be read is left out.** Only when none is left, the request fails.
 - **`analyze` takes the common profile that is there**, also an old one. Without one it offers the fields of `file`.
+
+## Decisions about the page
+
+- **The page asks once for a choice of files that has rested for 200 ms**, and the request before is stopped. News of one of the files ask again, and do not put each other off.
+- **After another choice the fields of the one before stay**, with their number in the heading, until the new ones are there. Only the first choice says `Reading a sample…`.
+- **`analyze` names the files in the order of the list**, also when another one than the first is on the screen: the common profile is kept by its files in their order.
+- **A list inside of a file has its own fields.**
+- **An index on a field is one of one file**, so the card of a field says nothing of it with several files in view.
+- **The demo offers the fields as they are now** once a page has asked for the profile of the same files, as it does for one file. The program offers those of the last profile.
