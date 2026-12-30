@@ -108,9 +108,6 @@ function filterOf(spec: ViewSpec | null): Condition | null {
   return conditionOf(spec.text, spec.within ?? []);
 }
 
-/** The program reads no message in which a field has a wrong value. */
-const unreadable = (field: string) => new Refusal('bad_request', terminal.messageUnreadable(`\`${field}\``));
-
 /** One `view.window`, with the records that come later. */
 class Search {
   readonly index: Index;
@@ -131,24 +128,13 @@ class Search {
   readonly #server: DemoServer;
 
   constructor(server: DemoServer, view: DemoView, fields: Fields<'view.window'>) {
-    const { from, dir, count } = fields;
-    if (dir !== 1 && dir !== -1) throw unreadable('dir');
-    if (!Number.isInteger(count) || count < 0) {
-      throw unreadable('count');
-    }
-    if ('fraction' in from && typeof from.fraction !== 'number') {
-      throw unreadable('fraction');
-    }
-    if ('number' in from && !Number.isInteger(from.number)) {
-      throw unreadable('number');
-    }
     this.#server = server;
     this.#view = view;
     this.index = server.index(view.file, view.path, view.container);
     this.#pace = server.pace;
     this.#fields = fields;
     this.#isDocument = view.file.info.kind === 'json' || view.path.length > 0;
-    this.#wanted = Math.min(count, LIMITS.windowRecords);
+    this.#wanted = Math.min(fields.count, LIMITS.windowRecords);
   }
 
   /** The records that can be sent now. */
@@ -172,8 +158,11 @@ class Search {
         this.waitsForIndex = true;
         return answer([], 'pending');
       }
-      this.#at = placeOf(rows, from);
-      if (!inclusive) this.#at = rows.beside(this.#at, dir);
+      this.#at = 'id' in from ? placeOfGone(rows, from.id, dir) : null;
+      if (!this.#at) {
+        this.#at = placeOf(rows, from);
+        if (!inclusive) this.#at = rows.beside(this.#at, dir);
+      }
     }
     const records: ViewRecord[] = [];
     let end: WindowEnd | null = null;
@@ -205,10 +194,10 @@ class Search {
         this.#checked += 1;
       }
       const isMatch = !filter || matches(filter, row);
-      if (!isMatch && !kept?.has(row.key)) continue;
+      // One that was marked deleted is never kept: it is listed when it matches.
+      if (!isMatch && (row.state === 'deleted' || !kept?.has(row.key))) continue;
       const sent = this.#toSend(row, whole);
-      // One that is marked deleted is listed where it was, and that says enough.
-      if (!isMatch && row.state !== 'deleted') sent.kept = true;
+      if (!isMatch) sent.kept = true;
       textBytes += utf8Length(sent.text);
       if (textBytes > WINDOW_TEXT_BYTES && records.length > 0) break;
       records.push(sent);
@@ -286,6 +275,21 @@ export function indexOfStep(container: Container, step: string | number): number
     if (container.record(index).key === step) return index;
   }
   return null;
+}
+
+/**
+ * Where a window starts that names a new record which is not there any more: beside the record that
+ * the id names, or at the start of the container. `null`: it names another one.
+ */
+function placeOfGone(rows: DemoRows, id: string, dir: 1 | -1): Cursor | null {
+  const [, before] = /^(\d+|start)\+\d+$/.exec(id) ?? [];
+  if (before === undefined || rows.find(id)) return null;
+  const { container } = rows;
+  // Nothing stands before the start but what is new, too.
+  if (before === 'start') return dir > 0 ? rows.end(1) : { index: -1, id: null };
+  const index = indexOfId(container, before);
+  if (index === null) throw new Refusal('bad_id', files.badId(before));
+  return dir > 0 ? { index: index + 1, id: null } : { index, id: null };
 }
 
 /** The place of the record that `from` names. */

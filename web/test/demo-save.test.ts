@@ -121,7 +121,7 @@ describe('a save moves the ids', () => {
     tab.transport.onMessage((message) => order.push('ev' in message ? message.ev : 'answer'));
     const { file, identity, anchors } = await save(tab);
     await settle();
-    expect(order).toEqual(['answer', 'save.progress', 'files.updated']);
+    expect(order).toEqual(['answer', 'save.progress', 'files.updated', 'profile.ready']);
 
     const texts = ['{"new":"é"}', '{"n":0,"things":[{"p":2},9,7]}', '{"n":1}', '{"n":3}'];
     const records = await read(tab);

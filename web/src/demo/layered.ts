@@ -132,9 +132,11 @@ export function* layered(rows: Unit, start: number): Generator<void, Layered> {
   const { container } = rows;
   const { count, form = 'lines' } = container;
   const { first, gap, tail } = FORMS[form];
+  // With all records goes all that stands between the brackets, unless there are new ones.
+  const isAllGone = form !== 'lines' && count > 0 && rows.deleted === count && rows.added === 0;
   const parts = new Parts();
   let position = 0;
-  let at = start + first;
+  let at = start + (isAllGone ? 1 : first);
   /** Behind the last record so far. */
   let end = at;
   const nameBytes = (key: string | undefined) => (form === 'object' ? utf8Length(memberName(key)) : 0);
@@ -185,7 +187,7 @@ export function* layered(rows: Unit, start: number): Generator<void, Layered> {
   }
   stayUpTo(count);
   const isNothing = form === 'lines' && position === 0;
-  const behind = count > 0 ? container.end - endOf(container.record(count - 1)) : tail;
+  const behind = isAllGone ? 1 : count > 0 ? container.end - endOf(container.record(count - 1)) : tail;
   return new Layered(rows, form, parts, { start, end: isNothing ? start : end + behind, count: position });
 }
 

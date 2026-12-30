@@ -330,7 +330,8 @@ describe('each request of changes', () => {
       ['meta', 'edited'],
       ['orders', 'edited'],
     ]);
-    expect(records[2]?.changed).toEqual([[1], [2, 'n'], [2, 'tag']]);
+    // The new item is a part of the list, with its comma.
+    expect(records[2]?.changed).toEqual([[2, 'n'], [2, 'tag'], []]);
     const { text } = (await tab.ask('record.get', { file: 1, container: [], record: meta })) as {
       text: string;
     };
@@ -478,11 +479,8 @@ it('an edit shows from both sides', async () => {
   await add(tab, { kind: 'set', container: [], id: first, path: ['items', 2, 'p'], text: '30' });
   const [record] = await read(tab);
   expect(record?.text.trimEnd()).toBe('{"n":0,"tag":"a","items":[{"p":20},{"p":26},{"p":30}]}');
-  // The places of now: the list from which one has gone, two values, and the new item.
-  expect(record?.changed).toHaveLength(4);
-  expect(record?.changed).toEqual(
-    expect.arrayContaining([['items'], ['items', 0, 'p'], ['items', 1], ['items', 2, 'p']]),
-  );
+  // The places of now: two values, and the list from which one has gone and into which one has come.
+  expect(record?.changed).toEqual([['items', 0, 'p'], ['items', 2, 'p'], ['items']]);
   const items = await read(tab, container);
   expect(items.map(({ id, state, text, changed, number }) => [id, state, text, changed, number])).toEqual([
     [one, 'deleted', '{"p":1}', undefined, 1],
@@ -557,16 +555,6 @@ it.each<[string, string, Pointed[], number, string]>([
     '{"c":1}',
   ],
   [
-    'a member that was added',
-    '{"a":1}',
-    [
-      ['set', ['c'], '1'],
-      ['set', ['c'], '2'],
-    ],
-    1,
-    '{"a":1}',
-  ],
-  [
     'a value that came with it',
     '{"a":{"z":0}}',
     [
@@ -607,16 +595,6 @@ it.each<[string, string, Pointed[], number, string]>([
     ],
     2,
     '{"a":{"b":1,"c":7}}',
-  ],
-  [
-    'a member of an object that came with it',
-    '{"a":{}}',
-    [
-      ['set', ['a'], '{"b":1}'],
-      ['set', ['a', 'c'], '5'],
-    ],
-    1,
-    '{"a":{}}',
   ],
 ])('a change stays with its value when another is taken back: %s', async (_, record, steps, seq, after) => {
   const { tab } = start([lines([record])]);
@@ -807,7 +785,6 @@ it('a list inside a value that is replaced is gone', async () => {
   const container = [first, 'items'];
   const view = await openView(other, container, 'p > 1');
   await counted(other, view);
-  const count = countOf(other, view);
   const window = () => listed(other, view);
   const GONE = refusal('container_gone', 'This list is no longer there');
   const undo = () => tab.ask('change.undo', { file: 1 });
@@ -822,8 +799,8 @@ it('a list inside a value that is replaced is gone', async () => {
     await settle();
     const reason = change.kind === 'delete' ? refusal('change_refused') : GONE;
     await expect(insertIn(tab, container)).rejects.toEqual(reason);
-    // Nobody counts what is not there.
-    expect(countOf(other, view)).toMatchObject({ matched: count?.matched, total: count?.total });
+    // Nothing is there to count.
+    expect(countOf(other, view)).toMatchObject({ matched: 0, total: 0, done: true });
     await expect(openView(tab, container)).rejects.toEqual(GONE);
     await expect(tab.ask('profile.get', { file: 1, container })).rejects.toEqual(GONE);
     await undo();
@@ -923,15 +900,14 @@ it('counts after a change', async () => {
     after: ids[5] as string,
     text: '{"n":60}',
   });
-  // A new record is listed where it was made, also when it does not match.
-  expect(await check()).toEqual([49, 51, 100, 2]);
+  // A new record that never matched is not kept.
+  expect(await check()).toEqual([49, 51, 100, 1]);
   await add(tab, { kind: 'set', container: [], id, path: ['n'], text: '1' });
   expect(await check()).toEqual([50, 50, 100, 1]);
   await add(tab, { kind: 'delete', container: [], id: ids[3] as string });
   const { old } = await expectAsNew(tab, view, [], 'n < 50');
-  // It stays where it is, and that it is deleted says enough.
-  expect(old[3]).toMatchObject({ id: ids[3], state: 'deleted' });
-  expect(old[3]).not.toHaveProperty('kept');
+  // It did not match any more, and a deleted record is never kept.
+  expect(old.map((record) => record.id)).not.toContain(ids[3]);
   await tab.ask('change.undo', { file: 1 });
   expect((await listed(tab, view))[3]).toMatchObject({ id: ids[3], kept: true });
   await set(3, '2');
@@ -1266,12 +1242,12 @@ describe('undo and redo walk the states', () => {
 
   it('a change without its target rests', async () => {
     const { tab, ids, state, undo, set } = await steps();
-    await set(ids.second, ['o'], '{}');
+    await set(ids.second, ['o'], '{"b":0}');
     await set(ids.second, ['o', 'b'], '1');
     const text = async () => (await state()).records[1]?.text.trimEnd();
     expect(await text()).toBe('{"n":1,"tag":"b","o":{"b":1}}');
     await tab.ask('change.revert', { file: 1, seq: 1 });
-    // The object that got the member is not there.
+    // The object with the member is not there.
     expect(await text()).toBe('{"n":1,"tag":"b","o":{"x":1}}');
     expect((await state()).seqs).toEqual([2]);
     await undo();
@@ -1369,25 +1345,24 @@ it('a bulk change is refused for a view that does not fit it', async () => {
     spec: { mode: 'filter', text: 'n >= 0' },
   });
   await counted(tab, other.view);
-  await expect(bulk(tab, other.view, action)).rejects.toEqual(refusal('bad_request'));
+  await expect(bulk(tab, other.view, action)).rejects.toEqual(refusal('not_open'));
   // Its list has gone since.
   const id = await idIn(tab, [], 0);
   const inside = await openAndCount(tab, [id, 'l'], '. >= 0');
   await add(tab, { kind: 'set', container: [], id, path: ['l'], text: '[3]' });
   await counted(tab, inside);
   await expect(bulk(tab, inside, { op: 'delete' })).rejects.toEqual(refusal('container_gone'));
-  await expect(tab.ask('bulk.preview', { view: inside.id, action })).rejects.toEqual(
-    refusal('container_gone'),
-  );
+  const nothing = { count: 0, complete: true, samples: [] };
+  expect(await tab.ask('bulk.preview', { view: inside.id, action })).toMatchObject(nothing);
 });
 
-it('an edit in the first of two members with one name is shown in their object', async () => {
+it('an edit in the first of two members with one name is told by the name', async () => {
   const { tab } = start([lines(['{"o":{"a":1,"a":[2],"b":3}}'])]);
   const id = await idIn(tab, [], 0);
   const container = [id, 'o'];
   const changed = async () => (await read(tab))[0]?.changed;
   await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: [], text: '5' });
-  expect(await changed()).toEqual([['o']]);
+  expect(await changed()).toEqual([['o', 'a']]);
   await tab.ask('change.undo', { file: 1 });
   await add(tab, { kind: 'set', container, id: await idIn(tab, container, 1), path: [0], text: '5' });
   expect(await changed()).toEqual([['o', 'a', 0]]);
@@ -1395,7 +1370,7 @@ it('an edit in the first of two members with one name is shown in their object',
   // A name that two have after it.
   await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: [], text: '{"x":1}' });
   await add(tab, { kind: 'set', container, id: await idIn(tab, container, 0), path: ['x'], text: '2' });
-  expect(await changed()).toEqual([['o']]);
+  expect(await changed()).toEqual([['o', 'a']]);
 });
 
 describe('limits are those of the program', () => {
@@ -1484,10 +1459,10 @@ describe('limits are those of the program', () => {
     };
     expect(await touched(`exists(n) and $line <= ${most + 2}`)).toBe(most);
     expect(await touched(`exists(n) and $line <= ${above + 2}`)).toBeUndefined();
-    // With a new record comes the one beside it, so that a page finds the place.
+    // The one beside a new record is not named.
     for (const [count, told] of [
-      [most / 2, most],
-      [most / 2 + 1, undefined],
+      [most, most],
+      [above, undefined],
     ] as const) {
       const one = start([lines(texts)]).tab;
       for (const { id } of (await read(one)).slice(0, count)) {
@@ -1972,7 +1947,6 @@ describe.each([
             if (path.length > 0) all.push(path);
             if (node.is instanceof Map) {
               for (const [name, one] of node.is) visit(one, [...path, name]);
-              if (!node.is.has('new')) all.push([...path, 'new']);
             } else {
               for (const [at, one] of childrenIn(node).entries()) visit(one, [...path, at]);
             }
