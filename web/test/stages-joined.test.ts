@@ -51,11 +51,11 @@ const placeOf = (more: Partial<SessionPlace> = {}): SessionPlace => ({
 
 /** A page on a session with this place on the screen, and what it has told from the start. */
 async function show(
-  place: SessionPlace,
+  place: SessionPlace | SessionPlace[],
   { active = FILE, prepare = () => {} }: { active?: string; prepare?: (backend: TestBackend) => void } = {},
 ) {
   const files = [FILE, '/other.jsonl'];
-  const view = { active, places: [place] };
+  const view = { active, places: [place].flat() };
   return page(
     await showView(
       { samples: [LINES, OTHER], sessions: [{ name: 'work', files, state: 'open', view }] },
@@ -74,7 +74,10 @@ async function page(shown: Shown) {
     tab: session.files.find(({ info }) => info.path === FILE)?.place as TabPlace,
     specs: () => backend.requests('view.open').map(({ spec }) => spec),
     ways: () => backend.requests('stages.text').map(({ within }) => within),
-    saved: () => backend.server.sessions.opened?.view.places.find(({ file }) => file === FILE),
+    saved: (container = 0) =>
+      backend.server.sessions.opened?.view.places.find(
+        (place) => place.file === FILE && place.container.length === container,
+      ),
     counted: () => until(() => session.place?.count?.done === true, 'the count'),
   };
 }
@@ -138,7 +141,7 @@ it('the note comes once', async () => {
   const { session, backend, saved } = await show(placeOf({ filter: 'n > 100' }));
   expect(session.notice).toBe(viewBar.stagesJoined);
   await save(() => session.setSearch('1', { isNow: true }));
-  expect(saved()?.search).toBe('1');
+  expect(backend.server.sessions.opened?.view.wanted?.search).toBe('1');
   expect(saved()).not.toHaveProperty('stage');
   expect(saved()?.filter).toBe(JOINED_WITH_BAR);
   const next = await again(backend);
@@ -155,19 +158,38 @@ it('without the name of a stage nothing is asked for', async () => {
   expect(session.notice).toBeNull();
 });
 
+/** The file is on the screen, and a list inside of it was left in a stage. */
+const inside = (more: Partial<SessionPlace>): SessionPlace[] => [
+  { file: FILE, container: [], fraction: 0 },
+  placeOf({ container: ['0'], ...more }),
+];
+
 it('a list that nobody has looked at keeps its stage, and tells the note when it is shown', async () => {
-  const { session, tab, ways, saved, backend } = await show(placeOf({ filter: 'n > 100' }), {
-    active: '/other.jsonl',
-  });
+  const { session, ways, saved, backend } = await show(inside({ filter: 'n > 100' }));
   expect(ways()).toEqual([]);
   await save(() => session.setFilter('n == 1'));
   expect(backend.count('session.save')).toBe(1);
-  expect(saved()).toEqual(placeOf({ filter: 'n > 100' }));
+  expect(saved(1)).toEqual(placeOf({ container: ['0'], filter: 'n > 100' }));
   expect(session.notice).toBeNull();
+  session.zoomTo(['0']);
+  await settle();
+  expect(session.place?.filter?.text).toBe(JOINED_WITH_BAR);
+  expect(session.notice).toBe(viewBar.stagesJoined);
+});
+
+it('another file has the filter of the view, and not its stage', async () => {
+  const { session, tab, ways, saved } = await show(placeOf({ filter: 'n > 100' }), {
+    active: '/other.jsonl',
+  });
+  expect((await session.history()).map(({ text }) => text)).toEqual(['n > 100']);
+  await save(() => session.setFilter('n == 1'));
+  // Its tree stays: `Recent` has it.
+  const { filter: _, stage: __, ...rest } = placeOf();
+  expect(saved()).toEqual(rest);
   session.activate(tab.file);
   await settle();
-  expect(tab.filter?.text).toBe(JOINED_WITH_BAR);
-  expect(session.notice).toBe(viewBar.stagesJoined);
+  expect(tab.filter?.text).toBe('n == 1');
+  expect([ways(), session.notice]).toEqual([[], null]);
 });
 
 it('the trees stay in the session', async () => {
@@ -231,21 +253,19 @@ it('a stage that is not in the tree is none', async () => {
 });
 
 it('the last stage is deleted by another tab before the list is shown', async () => {
-  const { session, tab, specs, backend } = await show(placeOf({ filter: 'n > 100' }), {
-    active: '/other.jsonl',
-  });
+  const { session, tab, specs, backend } = await show(inside({ filter: 'n > 100' }));
   const other = connect(backend.server);
   tabs.push(other);
   await other.ask('stages.change', {
-    ...{ file: tab.file.info.id, container: [] },
+    ...{ file: tab.file.info.id, container: ['0'] },
     change: { kind: 'delete', stage: 1 },
   });
   await settle();
-  session.activate(tab.file);
+  session.zoomTo(['0']);
   await settle();
   // It was a filter in the stage. Without that it would show other records.
   expect(specs().at(-1)).toBeNull();
-  expect(tab).toMatchObject({ filter: null, draft: 'n > 100', joins: null });
+  expect(session.place).toMatchObject({ filter: null, draft: 'n > 100', joins: null });
   expect(session.notice).toBe(stageTexts.shownGone);
 });
 

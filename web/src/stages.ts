@@ -764,8 +764,17 @@ interface Bar {
  * the place. `place.draft` has what stands in the bar at every moment, and nothing else.
  */
 function countWrites(place: TabPlace): Bar {
-  const { draft, stage } = place;
-  const bar: Bar = { draft, writes: 0, since: null, filled: null, stage };
+  const { scope, stage } = place;
+  const bar: Bar = {
+    // The bar is that of all files in view.
+    get draft() {
+      return scope.draft;
+    },
+    set draft(draft) {
+      scope.draft = draft;
+    },
+    ...{ writes: 0, since: null, filled: null, stage },
+  };
   Object.defineProperty(place, 'draft', {
     configurable: true,
     enumerable: true,

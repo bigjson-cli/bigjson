@@ -8,6 +8,8 @@
 //! Single changes do not count for that one. The columns of a table are of the moment of its
 //! rows, with every change: see [`Files::profile_at`].
 
+pub(super) mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -529,6 +531,19 @@ async fn run(files: Files, job: Arc<Job>) {
 }
 
 async fn take_all(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
+    wait_for_first(files, job, Instant::now() + FIRST_RECORDS_TIME_MAX).await?;
+    let first = take(files, job).await?;
+    if store(files, job, first).await {
+        Waiter::for_job(job).wait_until_done(files).await?;
+        let better = take(files, job).await?;
+        store(files, job, better).await;
+    }
+    Ok(())
+}
+
+/// Waits for the records of a first sample: in a small file for all, and in a large document
+/// not longer than `until`.
+async fn wait_for_first(files: &Files, job: &Arc<Job>, until: Instant) -> Result<(), Failure> {
     let mut waiter = Waiter::for_job(job);
     let (is_small, is_lines) = {
         let container = job.container();
@@ -542,7 +557,6 @@ async fn take_all(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
         // The profile would index it, but not in the right pool.
         waiter.wait_until_done(files).await?;
     } else if !is_lines {
-        let until = Instant::now() + FIRST_RECORDS_TIME_MAX;
         loop {
             waiter.mark();
             let progress = job.container().progress();
@@ -554,12 +568,6 @@ async fn take_all(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
                 Err(_) => break,
             }
         }
-    }
-    let first = take(files, job).await?;
-    if store(files, job, first).await {
-        waiter.wait_until_done(files).await?;
-        let better = take(files, job).await?;
-        store(files, job, better).await;
     }
     Ok(())
 }

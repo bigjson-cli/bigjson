@@ -984,6 +984,44 @@ fn a_walk_to_long_changes_asks_for_no_second_place() {
     }
 }
 
+/// A long line whose text has changed is looked at behind the others. Its size is its own all
+/// the same, also when it matches no more.
+#[test]
+fn a_long_change_has_its_own_size() {
+    let long = "a".repeat(LONG_RECORD_ABOVE_BYTES as usize / 4 * 3);
+    let few = "\"a\"\n".repeat(100);
+    let bytes = format!("{few}\"{long}\"\n{few}\"end\"");
+    let whole = bytes.len() as u64;
+    let container = lines(bytes);
+    container.index(&Cancel::new()).expect("it reads");
+    let mut world = World::new(&container);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Notes::default());
+    let mut view = open_over(&passes, &world, &test);
+    assert_eq!(wait_until_done(&view).matched_bytes, 0);
+    let others = whole - long.len() as u64 - 3;
+    let long_one = 100;
+    for (matches, bytes) in [
+        ((0..202).collect::<Vec<_>>(), whole),
+        (
+            (0..202).filter(|&number| number != long_one).collect(),
+            others,
+        ),
+        (vec![long_one], long.len() as u64 + 3),
+        (vec![], 0),
+    ] {
+        let acts = (0..202).map(|number| set(number, matches.contains(&number)));
+        view = follow(&view, &world.act(acts));
+        assert_eq!(wait_until_done(&view).matched_bytes, bytes);
+        // The same for a pass that has not seen the text before.
+        let fresh = Passes::new();
+        let _workers = workers(&fresh, 2);
+        let scratch = open_over(&fresh, &world, &test);
+        assert_eq!(wait_until_done(&scratch).matched_bytes, bytes);
+    }
+}
+
 // ---------------------------------------------------------- 2. after a change
 
 #[test]

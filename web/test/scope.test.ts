@@ -52,3 +52,53 @@ it('the same filter is the same object, so that nobody draws it again', () => {
   expect(orders.filter).toBe(orders.filter);
   expect(users.filter).toBe(users.filter);
 });
+
+it('a search beside the same filter is another filter', () => {
+  const view = new Scope();
+  const [orders, users] = [new InScope(view, []), new InScope(view, [])];
+  orders.filter = applied('a == 1', ['a']);
+  users.filter = { ...applied('a == 1', ['a']), search: 'Ann' };
+  expect(orders.filter).toEqual({ ...applied('a == 1'), search: 'Ann' });
+});
+
+it('who has applied something new is told, and nobody for the same again', () => {
+  const view = new Scope();
+  const [orders, users] = [new InScope(view, []), new InScope(view, [])];
+  const told: InScope[] = [];
+  view.onApplied = (by) => told.push(by);
+  orders.filter = applied('a == 1');
+  users.filter = applied('a == 1', ['a']);
+  expect(told).toEqual([orders]);
+  users.filter = null;
+  orders.filter = null;
+  expect(told).toEqual([orders, users]);
+});
+
+it('a stage without a filter in it narrows its own list alone', () => {
+  const view = new Scope();
+  const [orders, users] = [new InScope(view, []), new InScope(view, [])];
+  let told = 0;
+  view.onApplied = () => (told += 1);
+  orders.filter = applied('');
+  expect([orders.filter, users.filter, told]).toEqual([applied(''), null, 0]);
+  users.filter = applied('a == 1');
+  expect(orders.filter).toEqual(applied('a == 1'));
+});
+
+it('another session begins with nothing', () => {
+  const view = new Scope();
+  const orders = new InScope(view, []);
+  let ended = false;
+  const timer = setTimeout(() => {}, 1e6);
+  orders.pause = { timer, isOpen: Promise.resolve(false), end: () => (ended = true) };
+  orders.search = 'Ann';
+  orders.draft = 'a';
+  orders.filter = applied('a == 1');
+  orders.refused = { message: 'no' };
+  orders.known = { filter: 'a == 1', words: 'a == 1' };
+  view.clear();
+  const { search, draft, filter, refused, known, pause, filterDraft } = orders;
+  expect([search, draft, filter, refused, known, pause, filterDraft, ended]).toEqual([
+    ...['', '', null, null, null, null, null, true],
+  ]);
+});
