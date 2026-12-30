@@ -4,11 +4,10 @@ import type { Anchor, ContainerPath, OpenFile, RecordId, SaveAnswer } from '../p
 import type { Text } from '../text.ts';
 import * as editing from '../texts/editing.ts';
 import * as files from '../texts/files.ts';
-import * as paths from '../texts/paths.ts';
 import * as saving from '../texts/saving.ts';
 import type { Container } from './containers.ts';
 import { type Call, Refusal, TAB_CLOSED } from './handler.ts';
-import { absolute, diskOf } from './handlers/fs.ts';
+import { newFile } from './handlers/fs.ts';
 import { follow } from './handlers/view.ts';
 import { type IndexingOptions, nextStep } from './indexing.ts';
 import { type Layered, layered } from './layered.ts';
@@ -80,18 +79,16 @@ function mayTake(server: DemoServer, { info, onDisk }: DemoFile, path: string): 
   if (path === info.path && onDisk !== 'gone') throw new Refusal('cannot_replace', saving.ownName);
   const open = server.files.find((other) => other.path === path && other.id !== info.id);
   if (open) throw refuse(saving.targetIsOpen(open.name));
-  if (diskOf(server).folders.has(path)) throw refuse(files.cannotBeWritten(path, files.aFolder));
+  if (newFile(server, path).isFolder) throw refuse(files.cannotBeWritten(path, files.aFolder));
 }
 
-/** The full path of a target, as the program works it out. */
+/** The whole path of a target. */
 function pathOfTarget(server: DemoServer, given: string): string {
-  if (/(?:^|\/)\.{0,2}$/.test(given)) throw new Refusal('not_found', paths.noFileName);
-  const full = absolute(given);
-  const folder = full.slice(0, full.lastIndexOf('/')) || '/';
-  if (`${full}/`.startsWith(OWN_FOLDER)) throw new Refusal('write_failed', saving.targetInOwnFolder);
+  const { path, hasFolder } = newFile(server, given);
+  if (`${path}/`.startsWith(OWN_FOLDER)) throw new Refusal('write_failed', saving.targetInOwnFolder);
+  if (hasFolder) return path;
   // not a text: the words of a system
   const noFolder = 'No such file or directory (os error 2)';
-  if (diskOf(server).folders.has(folder)) return full;
   throw new Refusal('write_failed', files.cannotBeWritten(given, noFolder));
 }
 
@@ -148,7 +145,7 @@ export async function saveFile(
     // The other tabs say on this where they are.
     tell(0);
     for (const step of BEFORE_WRITING) reach(step);
-    const isThere = target && target.path !== file.info.path && diskOf(server).files.has(target.path);
+    const isThere = target && target.path !== file.info.path && newFile(server, target.path).exists;
     if (isThere && !target.overwrite) {
       throw new Refusal('exists', files.exists(nameOf(target.path)));
     }

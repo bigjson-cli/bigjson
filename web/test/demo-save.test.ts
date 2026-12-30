@@ -801,6 +801,33 @@ it('save as moves the file', async () => {
   expect((await saveAs('/data/d.jsonl')).file.path).toBe('/data/d.jsonl');
 });
 
+it('an export goes to the same places', async () => {
+  const { tab } = start({}, [lines(), lines(['1'], 'c.jsonl')]);
+  await tab.ask('file.close', { file: 2 });
+  const { id: view } = await openView(tab);
+  const exportTo = async (path: string, overwrite = false) =>
+    (await tab.ask('export', { view, format: 'jsonl', path, overwrite })).path;
+  for (const [path, overwrite, reason] of [
+    ['', true, refusal('not_found', 'The path does not end with the name of a file')],
+    ['/data/', true, refusal('not_found', 'The path does not end with the name of a file')],
+    ['/none/x.jsonl', true, refusal('not_found', '/none is not a folder')],
+    ['none/x.jsonl', true, refusal('not_found', 'none is not a folder')],
+    ['../../../test.jsonl', true, refusal('write_failed', 'test.jsonl is open here. Choose another name.')],
+    ['/data', false, refusal('exists', 'data exists')],
+    ['/data', true, refusal('write_failed', '/data cannot be written: it is a folder')],
+    ['/c.jsonl', false, refusal('exists', 'c.jsonl exists')],
+  ] as const) {
+    await expect(exportTo(path, overwrite), path).rejects.toEqual(reason);
+  }
+  expect(await exportTo('/c.jsonl', true)).toBe('/c.jsonl');
+  expect(await exportTo('./new.jsonl')).toBe('/var/log/shop/new.jsonl');
+  await expect(exportTo('/var/log/shop/new.jsonl')).rejects.toEqual(refusal('exists'));
+  // It is there for Save as, too.
+  await expect(tab.ask('save.as', { file: 1, path: 'new.jsonl', overwrite: false })).rejects.toEqual(
+    refusal('exists', 'new.jsonl exists'),
+  );
+});
+
 it('a name alone is a file in the folder of the program', async () => {
   const { tab } = start();
   const { file } = await tab.ask('save.as', { file: 1, path: './c.jsonl', overwrite: false });

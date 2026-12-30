@@ -103,6 +103,35 @@ export function absolute(path: string): string {
   return `/${steps.join('/')}`;
 }
 
+/** Where a file is to be written. */
+export interface NewFile {
+  path: string;
+  /** Its folder is there. */
+  hasFolder: boolean;
+  isFolder: boolean;
+  /** Something is there. */
+  exists: boolean;
+}
+
+/** The paths to which something was exported. Nobody can open them: nothing was written in truth. */
+const exported = new WeakMap<DemoServer, Set<string>>();
+
+/** Throws a `Refusal` when the path has no name of a file. */
+export function newFile(server: DemoServer, given: string): NewFile {
+  if (/(?:^|\/)\.{0,2}$/.test(given)) throw new Refusal('not_found', paths.noFileName);
+  const disk = diskOf(server);
+  const path = absolute(given);
+  const isFolder = disk.folders.has(path);
+  const exists = isFolder || disk.files.has(path) || Boolean(exported.get(server)?.has(path));
+  return { path, hasFolder: disk.folders.has(parentOf(path)), isFolder, exists };
+}
+
+/** An export has written this file. */
+export function noteExport(server: DemoServer, path: string): void {
+  const paths = exported.get(server) ?? new Set();
+  exported.set(server, paths.add(path));
+}
+
 export default {
   'fs.list': ({ path, all }, { server }): FsListAnswer => {
     const disk = diskOf(server);

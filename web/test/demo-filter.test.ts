@@ -485,7 +485,7 @@ it('an export tells what it wrote', async () => {
   const go = setInterval(() => step.next());
   try {
     const { id } = view;
-    const path = '/tmp/matches.jsonl';
+    const path = '/matches.jsonl';
     expect(await tab.ask('export', { view: id, format: 'jsonl' })).toMatchObject({
       ...{ records: 20, skipped: 0, failed: 0, download: 'demo' },
     });
