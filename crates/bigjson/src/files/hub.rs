@@ -12,7 +12,8 @@
 //! 4. what is held only for a look or a change of a few values: the pass and the count of a
 //!    view, the route of the views with one filter, the state of the changes
 //!    (`FilePending::now`), the disk of a file, and the passes. Of these nobody holds two of
-//!    one kind.
+//!    one kind. Whoever goes on from the count of another view takes the passes under the
+//!    route, so nobody takes a route under the passes.
 //!
 //! Under the first a thread can read a file and wait for a pass. **Under the others nobody
 //! reads a file, tests a record or waits**, and nothing large is dropped there. The threads of
