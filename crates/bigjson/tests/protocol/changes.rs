@@ -27,6 +27,8 @@ fn the_requests_are_those_of_the_spec() {
         "view.window",
         "view.hint",
         "view.close",
+        "tally.open",
+        "tally.close",
         "record.get",
         "profile.get",
         "analyze",
@@ -139,7 +141,7 @@ fn bulk_previews() {
 fn saving() {
     answer::<Save>(
         r#"{"re": 19,
-            "file": {"id": 1, "path": "/data/a.jsonl", "name": "a.jsonl", "kind": "jsonl",
+            "file": {"id": 1, "path": "/data/a.jsonl", "name": "a.jsonl", "kind": "jsonl", "holds": "list",
                      "size": 60, "pending": 0, "records": 5},
             "identity": {"size": 60, "mtime": 1766448000123, "head": "9f86d0", "tail": "60303a"},
             "anchors": [
@@ -149,7 +151,7 @@ fn saving() {
     );
     answer::<SaveAs>(
         r#"{"re": 20, "file": {"id": 2, "path": "/data/b.jsonl", "name": "b.jsonl",
-            "kind": "jsonl", "size": 60, "pending": 0, "records": null}}"#,
+            "kind": "jsonl", "holds": "list", "size": 60, "pending": 0, "records": null}}"#,
     );
 }
 

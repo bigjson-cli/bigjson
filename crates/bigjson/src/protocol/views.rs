@@ -28,8 +28,8 @@ pub struct ViewOpen {
 pub enum ViewSpec {
     Filter {
         text: String,
-        /// The chain of stages above `text`, from the top: only their records are
-        /// tested. `text` may be empty then. Absent: all records are.
+        /// The chain above `text`, from the top: the search and the stages. Only their
+        /// records are tested. `text` may be empty then. Absent: all records are.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<StageFilter>>", optional)]
         within: Vec<StageFilter>,
@@ -40,8 +40,8 @@ pub enum ViewSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         kind: Option<String>,
-        /// The chain of stages, as for a filter: only their records are checked. Absent:
-        /// all records are.
+        /// The chain, as for a filter: only its records are checked. Absent: all records
+        /// are.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<StageFilter>>", optional)]
         within: Vec<StageFilter>,

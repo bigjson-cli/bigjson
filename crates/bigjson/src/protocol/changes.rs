@@ -108,6 +108,10 @@ pub enum BulkAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ChangeUndo {
     pub file: FileId,
+    /// From the answer to `change.add`: refused unless the last step is this change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seq: Option<u64>,
 }
 
 /// `change.redo`: does the last undone step again. Phase 3.
@@ -395,6 +399,10 @@ pub struct SaveAs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Export {
     pub view: ViewId,
+    /// Views of other files, whose records come behind those of `view`, in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ViewId>>", optional)]
+    pub more: Vec<ViewId>,
     pub format: ExportFormat,
     /// Absent: the answer has a download.
     #[serde(default, skip_serializing_if = "Option::is_none")]

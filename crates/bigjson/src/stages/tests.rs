@@ -402,6 +402,7 @@ fn place_with(stages: Vec<Stage>, shown: Option<u32>) -> SessionPlace {
         rest: stage.rest,
     });
     SessionPlace {
+        search: None,
         file: "/data/a.json".to_owned(),
         container: list("a"),
         filter: Some("c".to_owned()),
@@ -676,6 +677,8 @@ fn a_place_gets_the_tree_from_here() {
         place("closed", "a", 1),
     ];
     let mut view = SessionView {
+        chosen: Vec::new(),
+        wanted: None,
         active: None,
         places: told.to_vec(),
     };

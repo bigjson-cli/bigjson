@@ -16,7 +16,7 @@ use bigjson_core::record;
 use serde::Serialize;
 
 use super::filter::bulk_step;
-use super::requests::Context;
+use super::requests::{Context, not_yet};
 use super::tab::{Call, Kind, Tab};
 use super::windows::{bad_id, is_ahead};
 use crate::failure::Failure;
@@ -82,6 +82,9 @@ pub(super) async fn add(context: &Context, request: ChangeAdd) -> Result<(), Fai
 
 /// `change.undo`.
 pub(super) async fn undo(context: &Context, request: ChangeUndo) -> Result<(), Failure> {
+    if request.seq.is_some() {
+        return Err(not_yet());
+    }
     plain_step(context, request.file, Step::Undo).await
 }
 
