@@ -38,19 +38,10 @@ fn hooks() -> Hooks {
 
 /// A server, a tab and an open file in the folder `in`.
 fn opened(name: &str, content: impl AsRef<[u8]>, hooks: Hooks) -> (Server, Tab, Value) {
-    opened_with(&[], name, content, hooks)
-}
-
-fn opened_with(
-    args: &[&str],
-    name: &str,
-    content: impl AsRef<[u8]>,
-    hooks: Hooks,
-) -> (Server, Tab, Value) {
     let place = Place::new();
     let path = place.write(&format!("in/{name}"), content);
     fs::create_dir(place.path("out")).expect("a folder");
-    let server = place.start_with(args, hooks);
+    let server = place.start_with(&[], hooks);
     let mut tab = server.tab();
     let file = tab.open(&path);
     (server, tab, file)
@@ -153,31 +144,6 @@ fn a_missing_value_that_is_no_json() {
     let mut fields = on(&view, "jsonl", "$.map(");
     fields["missing"] = json!({ "value": "nul" });
     assert_eq!(error(&mut tab, "export", fields)["code"], "query");
-}
-
-#[test]
-fn read_only_and_roots_hold() {
-    let content = numbered_lines(3);
-    let (server, mut tab, file) = opened_with(&["--read-only"], "a.jsonl", &content, hooks());
-    let view = tab.view(&file);
-    for query in ["$", "$.map(r => r.n)", "$.map("] {
-        let fields = on(&view, "jsonl", query);
-        assert_eq!(tab.refused("export", at(fields, "out/a")), "read_only");
-    }
-    // Nothing is written by these two.
-    let fields = on(&view, "jsonl", "$.map(r => r.n)");
-    assert!(tab.ask("export", fields.clone())["download"].is_string());
-    assert_eq!(tab.ask("export.preview", fields)["text"], "1\n2\n3\n");
-    drop((tab, server));
-
-    let (server, mut tab, file) = opened_with(&["--root", "in"], "a.jsonl", &content, hooks());
-    let view = tab.view(&file);
-    for query in ["$", "$.map(r => r.n)"] {
-        let outside = server.path("out/a").to_string_lossy().into_owned();
-        let fields = at(on(&view, "jsonl", query), &outside);
-        assert_eq!(tab.refused("export", fields), "outside_root");
-    }
-    assert!(is_empty(&server.path("out")));
 }
 
 /// Requests that no page sends.

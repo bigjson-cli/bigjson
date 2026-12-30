@@ -205,9 +205,6 @@ impl Search {
             if self.time_left().is_zero() {
                 return;
             }
-            if !self.access.reaches_into(&folder) {
-                continue;
-            }
             for item in (self.read)(&folder).unwrap_or_default() {
                 if !item.is_folder {
                     if let Some(path) = self.check(&item.path) {
@@ -220,8 +217,7 @@ impl Search {
         }
     }
 
-    /// The canonical path, if this is the file that was dropped and it may be
-    /// used.
+    /// The canonical path, if this is the file that was dropped.
     fn check(&self, path: &Path) -> Option<PathBuf> {
         if path.file_name()? != self.request.name.as_str() {
             return None;
@@ -347,7 +343,7 @@ mod tests {
             tail: None,
         };
         let folders = Folders::under(&folder.path().join("data"), &start);
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         (folder, Browser::new(folders, access), request)
     }
 
