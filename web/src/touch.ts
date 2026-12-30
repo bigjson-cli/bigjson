@@ -16,10 +16,12 @@ const FADING = 325;
 /** Milliseconds within which the click of a finger comes after it has left. */
 const CLICK_TIME = 500;
 
-/** Pixels before its end at which the movement stops. It is so slow there that nobody sees it. */
-const REST = 3;
+/** Pixels in a millisecond that nobody sees: half a pixel in a frame. */
+const UNSEEN = 0.03;
 /** Milliseconds for which rows that go on may stand still, because the next ones are not read yet. */
 const PATIENCE = 150;
+/** Milliseconds that count for one frame at most: after a pause of the page the rows take no leap. */
+const FRAME_MAX = 50;
 
 /** A row as it was drawn, and where. */
 interface Drawn {
@@ -36,11 +38,11 @@ export interface TouchEvents {
   rows(): readonly Drawn[];
 }
 
-/** Whether what is drawn now stands where it stood before. A sum of fractions is never quite the same. */
-function isStill(before: readonly Drawn[], now: readonly Drawn[]): boolean {
+/** Whether what is drawn now stands where it stood before, or less than `slack` pixels beside it. */
+function isStill(before: readonly Drawn[], now: readonly Drawn[], slack: number): boolean {
   const row = now[now.length >> 1];
   const same = before.find(({ id, line }) => id === row?.id && line.key === row.line.key);
-  return row === undefined || (same !== undefined && Math.abs(same.y - row.y) < 0.01);
+  return row === undefined || (same !== undefined && Math.abs(same.y - row.y) < slack);
 }
 
 /** The ends of a selection. `null`: no text is selected. */
@@ -124,17 +126,18 @@ export class Touch {
     // not a text: a selector of elements
     const isOurs = event.isPrimary && !target.closest('textarea, .popover, .track');
     const { pointerId: id, clientX: x, clientY: y, timeStamp: at } = event;
-    if (event.pointerType !== 'touch' || !isOurs) this.#drop();
-    else
-      this.#finger = {
-        id,
-        x,
-        y,
-        isSwipe: false,
-        isUpright: false,
-        selected: selected(),
-        recent: [{ y, at }],
-      };
+    this.#drop();
+    if (event.pointerType !== 'touch' || !isOurs) return;
+    this.#on.stop(); // the rows under a finger do not run away when others are read
+    this.#finger = {
+      id,
+      x,
+      y,
+      isSwipe: false,
+      isUpright: false,
+      selected: selected(),
+      recent: [{ y, at }],
+    };
   }
 
   #move({ pointerId, clientX: x, clientY: y, timeStamp: at }: PointerEvent): void {
@@ -183,29 +186,30 @@ export class Touch {
     const glide = {};
     this.#glide = glide;
     this.#isMoving = true;
-    const start = performance.now();
-    let movedAt = start;
+    let last = performance.now();
+    let [time, movedAt] = [0, 0];
     let rows: readonly Drawn[] = [];
     const way = speed * FADING;
     let done = 0;
     const step = () => {
       if (this.#glide !== glide) return;
-      const time = performance.now();
+      const now = performance.now();
+      const frame = Math.min(FRAME_MAX, now - last);
+      last = now;
+      time += frame;
       const before = rows;
       rows = this.#on.rows();
-      this.#isMoving = !isStill(before, rows);
+      this.#isMoving = !isStill(before, rows, UNSEEN * frame);
       if (this.#isMoving) movedAt = time;
-      // An end, or records that cannot be read. What is left of the way must not come later.
+      // It has run out, or has met an end or records that cannot be read. What is left of the way must not come later.
       if (time - movedAt > PATIENCE) {
         this.#halt();
         return;
       }
-      const left = Math.exp((start - time) / FADING);
-      const now = way * (1 - left);
-      this.#on.moveBy(now - done);
-      done = now;
-      if (Math.abs(way * left) < REST) this.#glide = null;
-      else requestAnimationFrame(step);
+      const reached = way * (1 - Math.exp(-time / FADING));
+      this.#on.moveBy(reached - done);
+      done = reached;
+      requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
   }

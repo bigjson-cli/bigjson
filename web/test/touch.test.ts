@@ -197,6 +197,20 @@ describe('when it leaves', () => {
     expect(moved[0]).toBeLessThan(41); // not faster than the finger was
   });
 
+  it('and take no leap after the page has slept', async () => {
+    const shown = await show();
+    fling(shown);
+    await until(() => depth(shown) > 260, 'they go on');
+    const before = depth(shown);
+    clock += 5_000;
+    const seen: number[] = [];
+    shown.session.on('frame', () => seen.push(depth(shown)));
+    await still();
+    expect(seen.length).toBeGreaterThan(10);
+    expect((seen[1] as number) - before).toBeLessThan(2.5 * 50 + 3 * 40);
+    expect(depth(shown)).toBeGreaterThan(before + 300);
+  });
+
   it('upwards as well', async () => {
     const shown = await show();
     shown.session.goTo({ number: 500 });
@@ -355,6 +369,42 @@ describe('when the rows cannot go on', () => {
     expect(tap(shown)).toBe(true);
   });
 
+  it('after they have come to rest', async () => {
+    const shown = await show();
+    fling(shown);
+    await still();
+    clock += 600;
+    expect(tap(shown)).toBe(true);
+  });
+
+  it('and while they creep so slowly that nobody sees it', async () => {
+    const shown = await show();
+    fling(shown);
+    let [before, by] = [depth(shown), Number.POSITIVE_INFINITY];
+    while (by > 0.4) {
+      await draw(1);
+      by = Math.abs(depth(shown) - before) || by;
+      before = depth(shown);
+    }
+    expect(frame).not.toEqual([]);
+    expect(tap(shown)).toBe(true);
+  });
+
+  it('a tap gives up what waits for records, also when nothing goes on', async () => {
+    const shown = await show({ samples: [records(100_000)] });
+    shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    const touch = finger(shown);
+    touch.down(10_000);
+    touch.move(0);
+    touch.lift(500);
+    await still();
+    const at = depth(shown);
+    expect(tap(shown)).toBe(true);
+    shown.backend.release();
+    await still();
+    expect(depth(shown)).toBe(at);
+  });
+
   it('because a window fails', async () => {
     const shown = await show({ samples: [records(100_000)] });
     shown.backend.reply = ({ op }) => (op === 'view.window' ? failure('read_failed') : undefined);
@@ -362,11 +412,13 @@ describe('when the rows cannot go on', () => {
     await draw(20);
     const at = depth(shown);
     expect(frame).toEqual([]);
-    expect(tap(shown)).toBe(true);
     // Nothing is left over of the way: they go back at once.
     shown.wheel(-10);
     await still();
     expect(depth(shown)).toBeCloseTo(at - 10, 5);
+    fling(shown, -4_000);
+    await draw(4);
+    expect(tap(shown)).toBe(true);
   });
 
   it('for a moment only, they go on', async () => {
@@ -408,6 +460,24 @@ describe('a tap', () => {
     await still();
     expect(depth(shown)).toBe(0);
     expect(shown.place().current ?? null).toBeNull();
+  });
+
+  it('a swipe that begins on a button does not press it', async () => {
+    const shown = await show();
+    const pressed = vi.fn();
+    const button = document.createElement('button');
+    button.addEventListener('click', pressed);
+    shown.host.append(button);
+    const touch = finger(shown, { on: button });
+    touch.down(300);
+    touch.move(291);
+    touch.lift(200);
+    click(shown, button);
+    expect(pressed).not.toHaveBeenCalled();
+    touch.down(300);
+    touch.lift();
+    click(shown, button);
+    expect(pressed).toHaveBeenCalledOnce();
   });
 
   it('what is no tap clicks after a swipe: a key, a screen reader', async () => {
