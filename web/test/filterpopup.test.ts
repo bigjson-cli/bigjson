@@ -1,20 +1,14 @@
 // @vitest-environment happy-dom
 // The popup of the filter: its views, its foot, its keys, and what `Apply` does. The tree and the
 // lists beside it are stand-ins here.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
-import { formOf } from '../src/demo/form.ts';
 import { $, h, keyLabel } from '../src/dom.ts';
-import { FilterDraft } from '../src/filterdraft.ts';
-import {
-  type FilterPopup,
-  mountFilterPopup,
-  type PopupHost,
-  type PopupPart,
-  type PopupSession as Session,
-} from '../src/filterpopup.ts';
+import type { FilterDraft } from '../src/filterdraft.ts';
+import { type FilterPopup, mountFilterPopup, type PopupHost, type PopupPart } from '../src/filterpopup.ts';
 import type { Level, Row } from '../src/filtertext.ts';
 import { openPopover } from '../src/layers.ts';
+import type { Session } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as filterPopup from '../src/texts/filter_popup.ts';
@@ -55,9 +49,7 @@ interface Opened {
 const LEFT = 'box-of-the-tree';
 
 async function page(samples: SampleFile[] = [few()], options = {}): Promise<Opened> {
-  const { backend, session: plain } = await openPage({ samples, ...options });
-  const session = plain as Session;
-  giveDraft(session);
+  const { backend, session } = await openPage({ samples, ...options });
   $('content').prepend(h('button', { type: 'button', id: 'filter-button' }, 'Filter'));
   const trees: Made[] = [];
   const lists: Made[] = [];
@@ -85,44 +77,6 @@ async function page(samples: SampleFile[] = [few()], options = {}): Promise<Open
     draft: () => session.draftOf(session.place as NonNullable<Session['place']>),
   };
 }
-
-/** Until v4c is there: what the session has of a draft. */
-function giveDraft(session: Session): void {
-  const drafts = new WeakMap<object, FilterDraft>();
-  let view = 'tree';
-  Object.defineProperty(session, 'filterView', { get: () => view });
-  Object.assign(session, {
-    setFilterView: (next: string) => {
-      view = next;
-    },
-    draftOf: (place: NonNullable<Session['place']>) => {
-      let draft = drafts.get(place);
-      if (!draft) {
-        draft = new FilterDraft({
-          analyze: (text, cursor) =>
-            session.client
-              .request('analyze', {
-                file: place.file.info.id,
-                container: place.path,
-                text,
-                cursor,
-                tree: true,
-              })
-              .then(
-                (answer) =>
-                  ({ ...answer, ...(answer.error || !text.trim() ? {} : { tree: formOf(text) }) }) as never,
-              )
-              .catch(() => null),
-          changed: () => session.emit('filter'),
-        });
-        drafts.set(place, draft);
-        void draft.start(place.filter?.text ?? '');
-      }
-      return draft;
-    },
-  });
-}
-beforeEach(() => {});
 
 const frame = () => document.querySelector<HTMLElement>('.filter-popup');
 const inPopup = <E extends HTMLElement>(selector: string) => frame()?.querySelector(selector) as E;
@@ -242,6 +196,17 @@ it('the state of the draft', async () => {
   await says(filterPopup.chooseField);
 });
 
+it('the words of the applied filter are asked for when nobody knows them', async () => {
+  const opened = await page();
+  const { session, draft } = opened;
+  await openCode(opened);
+  type('n >  5');
+  await says(filterPopup.notAppliedYet);
+  await session.setFilter('n > 5');
+  await says(filterPopup.applied);
+  expect(draft().text).toBe('n >  5');
+});
+
 it('the state is said when it changes, and not on each key', async () => {
   const opened = await page();
   await openCode(opened);
@@ -295,7 +260,9 @@ it('a slow answer is said after a while', async () => {
   opened.backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   type('n > 1');
-  await vi.advanceTimersByTimeAsync(799);
+  await vi.advanceTimersByTimeAsync(400);
+  opened.session.emit('filter'); // something else has changed: the wait does not begin again
+  await vi.advanceTimersByTimeAsync(399);
   expect(state()).toBe(filterPopup.noFilter);
   await vi.advanceTimersByTimeAsync(1);
   expect(state()).toBe(filterPopup.reading);
@@ -311,6 +278,8 @@ it('an answer that is lost is asked for once more', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   type('n > 1');
   const before = opened.backend.count('analyze');
+  opened.session.emit('filter');
+  opened.session.emit('filter');
   await vi.advanceTimersByTimeAsync(5_000);
   expect(opened.backend.count('analyze')).toBe(before + 1);
 });
@@ -327,13 +296,14 @@ it('apply closes the popup', async () => {
   await until(() => !popup.isOpen, 'the popup to close');
   expect(set).toHaveBeenCalledOnce();
   expect(document.activeElement?.id).toBe('filter-button');
-  expect(session.place?.filter?.text).toBe('level == "error" and n > 50');
+  expect(session.place?.filter?.text).toBe('level == "error"\nand n > 50');
   expect(backend.count('view.open')).toBe(views + 1);
-  expect((await session.history()).map(({ text }) => text)).toEqual(['level == "error" and n > 50']);
-  // Applied again as it is laid out: the same filter.
+  expect((await session.history()).map(({ text }) => text)).toEqual(['level == "error"\nand n > 50']);
+  // Applied again in another layout: the same filter.
   popup.open();
   await says(filterPopup.applied);
-  await until(() => area().value.includes('\n'), 'the layout');
+  type('level == "error"   and n > 50');
+  await says(filterPopup.applied);
   apply().click();
   await until(() => !popup.isOpen, 'the popup to close');
   expect(backend.count('view.open')).toBe(views + 1);
@@ -374,10 +344,9 @@ it('a refusal of the server stays', async () => {
   type('level == "error"\nand  n > 50');
   backend.reply = ({ op, id }) =>
     op === 'view.open'
-      ? { ev: 'error', re: id, code: 'filter', message: 'Too much', span: { start: 21, end: 22 } }
+      ? { ev: 'error', re: id, code: 'filter', message: 'Too much', span: { start: 22, end: 23 } }
       : undefined;
   key('Enter', { ctrlKey: true });
-  // The place is that of the text in the popup.
   await says(filterBar.atLineColumn(6, 2, 'Too much'));
   expect(popup.isOpen).toBe(true);
   expect(session.place?.windows).toBe(rows);
