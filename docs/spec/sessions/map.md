@@ -18,7 +18,7 @@ command line | --session, --session-dir, --sessions
 --yes | lets a manifest, folders and a list of paths name more than 100 files, at most 500
 --as | the kind of the files of the command line; the session keeps it
 --from-pipe | with a session, the copy of the data belongs to it and stays when bigjson ends; without one it is deleted then
---clear-cache | empties the index cache, and nothing in a session
+--clear-cache | empties the index cache, the copies outside of sessions and the downloads, and nothing in a session; without files, --session and --sessions it then ends the program
 
 ## objects
 file | a session names at most 500; each has a key in it, and an open one belongs to at most one session
@@ -623,9 +623,11 @@ screen: the row "Indexes not used for 30 days" of the dialog `Storage`
 fn: session::storage::clear; session::storage::clear_unused; session::storage::unused_of
 read: storage.get [unused]
 look: the size in this row
-g1 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
-w: indexes=<all of a free session not used for 30 days, else those of files that a session does not have any more; none of a session that is damaged or open elsewhere>
-fx: the page says "Freed {size:bytes}" (sessions); the indexes are built again when the session is opened (indexes)
+g1 * page | the size in the row is not zero and it is not being cleared | StorageGetAnswer.unused | text - | fn storagepanel#showStorage
+g2 * page | the page is connected to bigjson | - | text common.connection_lost | fn client#ProtocolClient.#send
+g3 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
+w: indexes=<deleted: all of a free session that was not used for 30 days, else those of files that the session does not have any more; none of a session that is damaged or open elsewhere>
+fx: the page says "Freed {size:bytes}" (sessions); the indexes are built again when they are needed (indexes)
 
 ### A-14 none
 actor: system
