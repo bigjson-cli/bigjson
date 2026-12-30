@@ -4,19 +4,19 @@ Written 2026-12-30 (UTC). Repository `nullseal/bigjson`.
 
 ## Where things stand
 
-**Phase 3 is complete: bigjson edits and saves files.** The first release, `0.2.0`, is made from this state, with editing (the owner, 2026-12-30: "let focus on phase 3, then we can make a release"). Nothing is published yet. How to release: `docs/releasing.md`.
+**Phase 3 is complete: bigjson edits and saves files.** Nothing is published yet. What the first release needs: "What comes next: three releases". How to release: `docs/releasing.md`.
 
 | Phase | State |
 |---|---|
 | 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes, 2y Queries, 2z Stages | complete |
 | One filter syntax, in the filter bar and in queries | complete |
 | 3 Editing | complete, 22 of 22. What is proven: "Acceptance" in its plan |
-| 4 Schema check | On `main`: s1. Built on branches: a1, b, a2. Then the rest of the map in plan 4 |
-| 5 Hardening | Part one, and the checks of the release (r). Part two comes after phase 4 |
-| Language | About 10 of 14. l3c, round 3, is built on a branch; then l6a with l6d, l6b, l7 |
+| 4 Schema check | On `main`: s1, a1, a2, b, s2. The rest belongs to Release 3 |
+| 5 Hardening | Part one, and the checks of the release (r). Of part two, p1, p2, o, n and m are built and on their way to `main`; then q and z |
+| Language | l0 to l5 and l3c are on `main`. l6a is built; then l6d, l6b, l7 |
 | The design in the source | complete: `design/`, held by `npm run design` in `web/` |
-| Simple view: one bar, the filter as a popup, the files in view | The design is approved (2026-12-30). To be built after the release: `2026-12-30-bigjson-simple-view-design.md` and `2026-12-30-bigjson-filter-popup-design.md` |
-| Feature documentation | A sample, the sessions, on `claude/feature-docs`. It waits for the owner's word |
+| Simple view: one bar, the filter as a popup, the files in view | The design is approved, and its plan is `2026-12-30-bigjson-simple-view.md`. v1 is at work |
+| Feature documentation | The sample is approved. Six features are being written on `claude/fd-<feature>`, from `claude/feature-docs` |
 | Generate records | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192. Do not ask again |
 | Other data sources; import of CSV and other files, in stages such as flatten | On the roadmap, looked into: `2026-12-30-bigjson-sources-research.md`. Only when the owner asks |
 
@@ -27,22 +27,28 @@ Plans, all in `docs/superpowers/plans/`:
 - `2026-12-26-bigjson-phase-4-schema.md`
 - `2026-12-26-bigjson-phase-5-hardening.md`
 - `2026-12-26-bigjson-language-packages.md`
+- `2026-12-30-bigjson-simple-view.md`
 
-## What comes next
+## What comes next: three releases
 
-1. **The release.** The run of `release.yml`, the publishing and the tag wait for the owner, each with a word of its own. The older state without editing stays on `claude/release-0.2.0`.
-2. **After it, the simple view** with the filter popup and the choice of files: a plan from the two approved designs, then its packages. It changes how the schema check and the stages meet the filter, so the plan comes before the page packages of phase 4.
-   At the same time: the first of the held faults below, and three small mends in tests (review of j-same, at the end of this list of faults).
-3. **What is built and waits on branches** comes to `main`, each with `main` merged into it and all checks run again:
+The owner's order (2026-12-30). **Release 1 comes first: "make it works first".** Nothing is published, tagged or released before a build of all five systems is green and the owner has said yes to it.
 
-| Branch | Package | State |
+| Release | What the owner named | Packages |
 |---|---|---|
-| `claude/p4-b-inference` | a1 and b: a schema is read, and made from the profile | reviewed, ready. One conflict, in `crates/bigjson/tests/requests.rs` |
-| `claude/p4-a2-checking` | a2: a record is checked | reviewed: one test is missing, and three small mends |
-| `claude/lang-l3c-program-3` | l3c, round 3 | read, ready |
+| **1** | Design and docs updated | The designs under `design/` with each package; 5-q (user guide); the feature documentation, once the owner approves the sample |
+| | Language and translation | l6a, then l6d, l6b, l7 |
+| | Import, read and filter | The simple view: v1 to v10 and v12, then n1 to n4. From phase 5: p1, p2, o, n, and z at the end |
+| **2** | Stages | How they come back beside the simple view, with the step `flatten`. v11, which takes them out of the program, does not run before that is designed |
+| | Mutate | 5-m, n5 |
+| | Export | n6; several files and a `.zip` (proposal shown, waits for the owner) |
+| **3** | Other | The rest of phase 4 (schema check), n7, n8; generating records; other data sources |
 
-4. **Then** the rest of phase 4, the rest of the language packages, and part two of phase 5 (m, n, o, p, q, z).
-5. **Wished by the owner on 2026-12-29, not planned yet:** an export into several files, and into a `.zip`. The proposal waits for their word.
+- **Editing and export are built and stay as they are.** A fault in them that loses or changes data is mended in Release 1: 3-fix is one.
+- **The stages bar goes in Release 1**, with v10, as the approved design says. The stages of a session become one filter, and `Recent` keeps each of them.
+- **Decided for Release 1 (the owner, 2026-12-30):** import means JSON files, folders and pipes as today, and CSV comes later; English only; nothing is published before the simple view is in; the new words of the simple view are accepted (question 1 of its plan); the feature documentation follows the sample. Reading and filter are documented after v12.
+- **No package of Release 2 or 3 starts before Release 1 is out.** One that was already at work is finished, reviewed and merged.
+- **n1 to n4 name packages of phase 4 under "Needs".** They are built without the part for the schema check. Each brief says what is left out.
+- **v12 names v11 under "Needs".** It runs after v10.
 
 - **What each package must be told** stands in `docs/superpowers/plans/2026-12-27-bigjson-notes-for-later-packages.md`. Read its lines before the brief is written.
 

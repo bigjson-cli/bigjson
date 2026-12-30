@@ -203,3 +203,19 @@ fn the_limits_of_changes() {
     assert_eq!(CHANGED_PATHS_MAX, 1_000);
     assert_eq!(CURRENT_SPLICES_MAX, 1_000_000);
 }
+
+/// Schema reference, sections 11 and 12, and the plan of phase 4.
+#[test]
+fn the_limits_of_a_schema_check() {
+    assert_eq!(VIOLATION_KIND_ASKED_MAX_BYTES, 512);
+    assert_eq!(EXPLAINED_MAX_BYTES, 33_554_432);
+    assert_eq!(EXPLAINED_MAX_STEPS, 100_000_000);
+    assert_eq!(INFERRED_TEXT_MAX_CHARS, 200);
+}
+
+#[test]
+fn every_kind_that_has_a_name_can_be_asked_for() {
+    // What stands behind the way to a value.
+    const LONGEST: usize = " · unevaluatedProperties".len();
+    const { assert!(VIOLATION_KIND_MAX_BYTES + LONGEST <= VIOLATION_KIND_ASKED_MAX_BYTES) }
+}
