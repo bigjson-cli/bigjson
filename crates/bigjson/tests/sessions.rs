@@ -2293,7 +2293,9 @@ fn the_choice_outlives_the_file_on_the_screen() {
 fn trees_are_kept_without_being_named() {
     let (place, [a, b, _]) = three_files();
     let server = place.start(&THREE);
-    let (mut tab, hello) = server.greeted_tab();
+    // Before its index has come there, a list that nobody has seen is not found.
+    let hello = indexed(&server);
+    let mut tab = server.tab();
     let lists = [
         (0, &a, json!([])),
         (0, &a, json!(["1"])),
