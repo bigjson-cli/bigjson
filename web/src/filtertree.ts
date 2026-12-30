@@ -791,7 +791,6 @@ class Tree implements FilterTree, Owner {
 
   async #offer(view: RowView, box: Box, isAll: boolean): Promise<void> {
     const part = box.dataset.part as Part;
-    const { node } = view;
     const text = box.value;
     const made =
       part === 'field'
@@ -800,7 +799,7 @@ class Tree implements FilterTree, Owner {
           ? await this.#comparisons(view)
           : await this.#valueEntries(view, isAll ? '' : text);
     // The box has gone on meanwhile, or a newer list was asked for.
-    if (!made || document.activeElement !== box || box.value !== text || view.node !== node) return;
+    if (!made || document.activeElement !== box || box.value !== text) return;
     const [only] = made.entries;
     const isThere = !isAll && made.entries.length === 1 && only?.label === text;
     this.#list.show(box, isThere ? { entries: [] } : made);
@@ -933,7 +932,7 @@ class Tree implements FilterTree, Owner {
     listen('focusout', () => {
       this.#list.close();
       // Who leaves a box is not waited for. Not at once: the box can be going away just now.
-      queueMicrotask(() => this.#mark(true));
+      queueMicrotask(() => this.#mark());
     });
     // Scrolling does not bubble. The list goes with its box.
     const follow = ({ target }: Event) => {
@@ -963,10 +962,10 @@ class Tree implements FilterTree, Owner {
   // --------------------------------------------------------- what is wrong
 
   /** Marks the box that is wrong. One that is still being typed gets some time. */
-  #mark(isImpatient = false): void {
+  #mark(): void {
     const { draft } = this.#popup;
     // The mark of before stays until the answer.
-    if (draft.state.is === 'asking' || (draft.tree && !draft.answer)) return;
+    if (draft.state.is === 'asking') return;
     clearTimeout(this.#timer);
     const { wrong } = draft;
     const view = wrong?.box && this.#viewOf(wrong.box.node);
@@ -982,7 +981,7 @@ class Tree implements FilterTree, Owner {
       place.view.mark(place.part, told(cut(escaped(wrong.message), SHOWN)));
     };
     const isTyped = document.activeElement === place.view.box(place.part);
-    if (isImpatient || this.#wrong || !isTyped) show();
+    if (this.#wrong || !isTyped) show();
     else this.#timer = setTimeout(show, PATIENCE);
   }
 

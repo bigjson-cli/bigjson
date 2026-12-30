@@ -63,7 +63,8 @@ async function popup(text = '', options: { field?: string; records?: readonly st
     await gate.hold;
     return own === newest ? answer : null;
   };
-  part = filterTree({ session: { place: { profile }, complete }, draft, apply, showCode }, given);
+  const around = { session: { place: { profile }, complete }, draft, apply, showCode };
+  part = filterTree(around, given);
   open.push(part);
   document.body.append(part.host);
   await settle();
@@ -113,7 +114,7 @@ async function popup(text = '', options: { field?: string; records?: readonly st
     await settle();
   };
   return {
-    ...{ host, draft, apply, showCode, all, box, type, key, offers, rows, click, choose, gate, part },
+    ...{ host, draft, apply, showCode, all, box, type, key, offers, rows, click, choose, gate, part, around },
   };
 }
 const said = (element: Element | null) => element?.textContent?.trim() ?? '';
@@ -307,8 +308,10 @@ describe('an edit', () => {
     const every = ['==', '!=', ...order, ...ofText, 'in', 'not in', ...always];
     await page.type('unknown', page.box('field', 0));
     expect(await offered(0)).toEqual(every);
-    await page.type('', page.box('field', 0));
-    expect(await offered(0)).toEqual(every);
+    for (const words of ['', 'len(', 'a b']) {
+      await page.type(words, page.box('field', 0));
+      expect(await offered(0)).toEqual(every);
+    }
   });
 
   it('keeps the value with another comparison', async () => {
@@ -329,6 +332,9 @@ describe('an edit', () => {
     await page.choose(page.box('value'), 'number');
     expect(await change('is not')).toBe('mixed is not number');
     expect(await change('==')).toBe('');
+    const list = await popup('mixed in [1, 2]');
+    await list.choose(list.box('op'), '==');
+    expect(list.draft.text).toBe('mixed == 1');
   });
 
   it('knows an empty list from an empty box', async () => {
@@ -338,6 +344,25 @@ describe('an edit', () => {
     await page.type('', page.box('value'));
     expect(page.draft.state).toMatchObject({ is: 'unfinished', wants: 'value' });
     expect(page.draft.text).toBe('');
+  });
+
+  it('reads a value by the types that the sample has seen', async () => {
+    const page = await popup('code == "a" and mixed == "a" and tags contains "a"');
+    for (const row of [0, 1, 2]) await page.type('5', page.box('value', row));
+    // `tags` has texts alone, and `contains` asks for its items.
+    expect(page.draft.text).toBe('code == "5"\nand mixed == 5\nand tags contains "5"');
+  });
+
+  it('is one step for a box', async () => {
+    const page = await popup('level == "a" and code == "b"');
+    await page.type('x', page.box('value'));
+    await page.type('xy', page.box('value'));
+    await page.type('z', page.box('value', 1));
+    await page.draft.undo();
+    expect(page.draft.text).toBe('level == "xy"\nand code == "b"');
+    await page.draft.undo();
+    expect(page.draft.text).toBe('level == "a" and code == "b"');
+    expect(page.rows()).toEqual(['level | == | a', 'code | == | b']);
   });
 
   it('turns the switch, and empties the box', async () => {
@@ -482,10 +507,28 @@ describe('an edit', () => {
     expect(negated.host.querySelectorAll('.ft-level')).toHaveLength(2);
     const empty = await popup('', { field: 'code' });
     expect(empty.rows()).toEqual(['code | == | ']);
+    // An empty row counts for nothing, and goes.
+    await empty.type('1', empty.box('value'));
+    await empty.click(texts.addFilter);
+    empty.part.close();
+    const again = filterTree(empty.around, { field: 'ok' });
+    open.push(again);
+    expect([...again.host.querySelectorAll('.ft-row')]).toHaveLength(2);
+    // The one that was closed draws no more.
+    expect(empty.rows()).toHaveLength(2);
+    expect(empty.rows()[1]).toBe(' | == | ');
   });
 });
 
 describe('a list', () => {
+  it('does not offer what stands there already', async () => {
+    const page = await popup('service == "a"');
+    await page.type('ap', page.box('value'));
+    expect(page.offers()).toEqual(['api']);
+    await page.type('api', page.box('value'));
+    expect(page.offers()).toEqual([]);
+  });
+
   it('drops an answer for another text of the box', async () => {
     const page = await popup('level == "a"');
     let letIn = () => {};
@@ -538,6 +581,17 @@ describe('a list', () => {
     await page.key('Enter');
     expect(page.apply).toHaveBeenCalledOnce();
     expect(page.box('field').value).toBe('le');
+  });
+});
+
+describe('Enter', () => {
+  it('is no key of the tree with Ctrl, nor while a letter is composed', async () => {
+    const page = await popup('level == "a"');
+    page.box('value').focus();
+    for (const more of [{ ctrlKey: true }, { metaKey: true }, { isComposing: true }]) {
+      active().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...more }));
+    }
+    expect(page.apply).not.toHaveBeenCalled();
   });
 });
 
