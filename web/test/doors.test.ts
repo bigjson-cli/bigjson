@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest';
-import { h, say, sayAs } from '../src/dom.ts';
+import { around, h, say, sayAs } from '../src/dom.ts';
 import { openDialog, toast } from '../src/layers.ts';
-import { data, told } from '../src/text.ts';
+import { data, type Text, told } from '../src/text.ts';
 import * as banners from '../src/texts/banners.ts';
+import * as dropping from '../src/texts/dropping.ts';
+import * as files from '../src/texts/files.ts';
 
 it('a text of the catalogue goes through the doors', () => {
   const name = 'a.json';
@@ -13,6 +15,14 @@ it('a text of the catalogue goes through the doors', () => {
   say(line, told('The server says so'));
   sayAs(line, 'aria-label', banners.recordsAdded(1_204));
   expect(line.getAttribute('aria-label')).toBe('1,204 records were added');
+});
+
+it('an element stands inside of a whole sentence', () => {
+  const show = (sentence: (value: string) => Text) =>
+    h('p', {}, ...around(sentence, h('code', {}, data('/a.json')))).innerHTML;
+  expect(show(dropping.found)).toBe('Found: <code>/a.json</code>');
+  expect(show(files.isFolder)).toBe('<code>/a.json</code> is a folder');
+  expect(show(files.notFound)).toBe(files.notFound('<code>/a.json</code>'));
 });
 
 it('other words do not compile', () => {
