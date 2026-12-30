@@ -89,7 +89,7 @@ function reasonOf({ code, message }: RequestError, isDownload: boolean): Text | 
   if (code === 'cancelled') return null;
   if (!isDownload) return message;
   if (code === 'no_space') return texts.noSpaceDownload;
-  const isAboutPath = ['exists', 'outside_root', 'not_found', 'no_permission', 'read_only'];
+  const isAboutPath = ['exists', 'not_found', 'no_permission'];
   return isAboutPath.includes(code) ? texts.notWritten : message;
 }
 
@@ -627,12 +627,11 @@ function openExport(session: Session, place: Place): void {
     ...[missingRow, switches, notes],
     h('div.export-preview', {}, h('p.form-note', {}, texts.preview), preview, below),
     ...[amount, broken],
-    session.readOnly ? null : field(texts.writeTo, path),
+    field(texts.writeTo, path),
     ...[state, problem],
   );
   const download = {
     label: common.download,
-    primary: session.readOnly,
     run: () => {
       void write(null);
       return false;
@@ -650,7 +649,7 @@ function openExport(session: Session, place: Place): void {
     title: isFiltered ? texts.titleMatching : texts.title,
     cls: 'wide',
     body,
-    actions: [{ label: common.cancel, run: cancel }, download, ...(session.readOnly ? [] : [toPath])],
+    actions: [{ label: common.cancel, run: cancel }, download, toPath],
     onClose: () => {
       isClosed = true;
       for (const stop of stops) stop();
@@ -755,7 +754,7 @@ function openExport(session: Session, place: Place): void {
       // A browser takes the focus from what is turned off, so it is given back.
       if (!dialog.el.contains(document.activeElement)) {
         if (refused.code === 'query') query.focus();
-        else (session.readOnly ? downloadButton : path)?.focus();
+        else path.focus();
       }
       if (refused.code === 'exists' && to !== null) askToReplace(to);
       else if (refused.code === 'query') refuse(refused.message, refused.span);
@@ -806,8 +805,7 @@ function openExport(session: Session, place: Place): void {
     // not a text: a selector of elements
     if ((event.target as Element).closest('.popover, .dialog') !== dialog.el) return;
     event.preventDefault();
-    const main = session.readOnly ? downloadButton : exportButton;
-    if (main && !main.disabled) main.click();
+    if (exportButton && !exportButton.disabled) exportButton.click();
   });
   const stops = [
     session.on('count index files', () => {
@@ -834,5 +832,5 @@ function openExport(session: Session, place: Place): void {
   showAmount();
   showState();
   refresh();
-  (session.readOnly ? downloadButton : path)?.focus();
+  path.focus();
 }

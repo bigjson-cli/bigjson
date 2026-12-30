@@ -118,11 +118,6 @@ kind = "status"
 where = "the same"
 text = "You are not allowed to read it"
 
-[outside_root]
-kind = "status"
-where = "the same"
-text = "Outside the folders of --root"
-
 [no_file]
 kind = "empty"
 text = "No matching file"

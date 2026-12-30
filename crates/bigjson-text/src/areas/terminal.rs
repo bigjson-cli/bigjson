@@ -107,14 +107,8 @@ pub static HELP_QUERY: Text = Text::fixed("Write what this query makes of the re
 /// help: Read the query from this file
 pub static HELP_QUERY_FILE: Text = Text::fixed("Read the query from this file");
 
-/// help: Never write to your files. An export can only be downloaded
-pub static HELP_READ_ONLY: Text = Text::fixed("Never write to your files. An export can only be downloaded");
-
 /// help: With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links
 pub static HELP_RECURSIVE: Text = Text::fixed("With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links");
-
-/// help: Limit file access to this folder. Can be given more than once
-pub static HELP_ROOT: Text = Text::fixed("Limit file access to this folder. Can be given more than once");
 
 /// help: Open this session, or make it. It remembers the files, their filters, places and indexes. Files that are given too are added to it
 pub static HELP_SESSION: Text = Text::fixed("Open this session, or make it. It remembers the files, their filters, places and indexes. Files that are given too are added to it");
@@ -229,9 +223,6 @@ pub fn port_in_use(port: u64) -> Text { Text::made(format!("Port {port} is in us
 
 /// hint: Press Ctrl+C to stop bigjson
 pub static PRESS_TO_STOP: Text = Text::fixed("Press Ctrl+C to stop bigjson");
-
-/// error: bigjson was started with --read-only, so your files cannot be changed
-pub static READ_ONLY: Text = Text::fixed("bigjson was started with --read-only, so your files cannot be changed");
 
 /// reason: it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else
 pub static SECRET_DAMAGED: Text = Text::fixed("it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else");

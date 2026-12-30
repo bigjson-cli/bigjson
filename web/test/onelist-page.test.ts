@@ -185,6 +185,29 @@ it('the banner names each file in view that was replaced on the disk', async () 
   expect(rows()).toHaveLength(6);
 });
 
+it('a record of each file opens, closes and opens to the end', async () => {
+  const texts = () =>
+    rows().map((row) => row.querySelector('.code')?.textContent?.replaceAll('\u00a0', ' ') ?? '');
+  const arrow = (row: number) => rows()[row]?.querySelector('.fold') as HTMLElement;
+  const click = async (row: number, isFull = false) => {
+    arrow(row).dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: isFull }));
+    await settle();
+  };
+  await show(0, 1);
+  const closed = texts();
+  // The second record of the second file, and then of the first one.
+  for (const row of [4, 1]) {
+    await click(row);
+    expect([rows().length, line(row).kind]).toEqual([9, 'open']);
+    await click(row);
+    expect(texts()).toEqual(closed);
+    await click(row, true);
+    expect([rows().length, line(row).kind]).toEqual([9, 'open']);
+    await click(row);
+    expect(texts()).toEqual(closed);
+  }
+});
+
 it('the banner names the file also when its pending changes are in the way', async () => {
   await show(1);
   session.editors?.editing.remove(line(1));

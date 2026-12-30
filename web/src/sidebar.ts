@@ -187,7 +187,6 @@ function reasonOf({ why, message }: MissingFile): Text {
   if (why === 'held') return texts.notOpened;
   if (why === 'not_found') return texts.notFound;
   if (why === 'no_permission') return texts.noPermission;
-  if (why === 'outside_root') return texts.outsideRoot;
   return told(message);
 }
 
@@ -250,7 +249,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
       isObject: info.holds === 'object',
       ...{ records: found, size: info.size, share },
       state: indexed < 1 ? statusBar.indexingPercent(share) : (building?.text ?? null),
-      hasChanges: session.canEdit && pending.count > 0,
+      hasChanges: pending.count > 0,
     };
   }
 
