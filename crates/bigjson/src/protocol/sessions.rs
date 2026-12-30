@@ -310,10 +310,9 @@ pub struct SessionAnchor {
 pub struct MissingFile {
     pub path: String,
     pub name: String,
-    /// `not_found`, `no_permission`, `outside_root`, `encoding`, `read_failed` and so
-    /// on. `held`: somebody else named this file. `link`: the session is the user's own, and a
-    /// link leads to a file out of its project now. For both, the user has not said yet that it
-    /// may be opened.
+    /// `not_found`, `no_permission`, `encoding`, `read_failed` and so on. `held`: somebody
+    /// else named this file. `link`: the session is the user's own, and a link leads to a file
+    /// out of its project now. For both, the user has not said yet that it may be opened.
     pub why: MissingWhy,
     pub message: String,
 }

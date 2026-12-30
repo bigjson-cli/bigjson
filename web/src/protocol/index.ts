@@ -421,8 +421,8 @@ export type Empty = Record<symbol, never>;
  * - `exists`: the target of an export or of Save as exists.
  * - `upload`: an upload failed.
  * - `internal`: something went wrong inside bigjson.
- * - `outside_root`: a file of a session is not opened, because somebody else made the
- *   session, or because a link leads out of the project.
+ * - `outside_root`: nothing sends it now. A file of a session that waits for a word of
+ *   the user has `held` or `link` in `missing`, and no code.
  * - `saving`: the file is being saved.
  * - `bad_request`: the message cannot be read, its `op` is not known, or a field
  *   is missing or has the wrong type. A fault of the page, not of the user. If
@@ -1140,10 +1140,9 @@ export type MendHow = "open" | "move" | "remove";
  */
 export type MissingFile = { path: string, name: string, 
 /**
- * `not_found`, `no_permission`, `outside_root`, `encoding`, `read_failed` and so
- * on. `held`: somebody else named this file. `link`: the session is the user's own, and a
- * link leads to a file out of its project now. For both, the user has not said yet that it
- * may be opened.
+ * `not_found`, `no_permission`, `encoding`, `read_failed` and so on. `held`: somebody
+ * else named this file. `link`: the session is the user's own, and a link leads to a file
+ * out of its project now. For both, the user has not said yet that it may be opened.
  */
 why: MissingWhy, message: string, };
 

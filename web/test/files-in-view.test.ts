@@ -770,6 +770,200 @@ describe('a place in a session', () => {
     expect((await second(shown.backend)).place?.filter?.text).toBe('n > 2');
   });
 
+  describe('a session whose files are opened later', () => {
+    const later = async (view: SessionView, held = ['a.jsonl', 'b.jsonl']) => {
+      const names = ['a.jsonl', 'b.jsonl', 'c.jsonl'].map((name) => `/${name}`);
+      const shown = await show({
+        samples: [...SAMPLES, lines('d.jsonl', 30)],
+        sessions: [{ name: 'work', state: 'open', files: names, held: held.map((name) => `/${name}`), view }],
+      });
+      const mend = async (...files: string[]) => {
+        await shown.session.mendFiles(
+          files.map((name) => `/${name}`),
+          'open',
+        );
+        await settle();
+      };
+      // Files that are opened later stand behind the others.
+      const inView = (session = shown.session) => session.inView.map(({ info }) => info.name).toSorted();
+      return { ...shown, mend, inView };
+    };
+    const ALL = ['a.jsonl', 'b.jsonl', 'c.jsonl'];
+    const wanted = { search: 'jsonl', filter: 'n >= 5' };
+    const NOW = {
+      ...{ active: '/b.jsonl', chosen: ['/a.jsonl', '/b.jsonl'], wanted },
+      places: [place('b.jsonl', { filter: 'n >= 5' })],
+    };
+
+    it('has them in view, with their search and filter, also in another page', async () => {
+      const { session, backend, mend, inView } = await later(NOW, ALL);
+      const other = await second(backend);
+      expect(session.files).toEqual([]);
+      await mend(...ALL);
+      for (const one of [session, other]) {
+        expect(inView(one)).toEqual(['a.jsonl', 'b.jsonl']);
+        expect(one.place).toMatchObject({ search: 'jsonl', filter: { text: 'n >= 5', search: 'jsonl' } });
+      }
+    });
+
+    it('of an older bigjson: the file on the screen has its filter', async () => {
+      const places = [place('a.jsonl', { filter: 'n > 2' }), place('b.jsonl', { filter: 'n > 7' })];
+      const { session, mend, history } = await later({ active: '/b.jsonl', places }, ALL);
+      await mend(...ALL);
+      expect(session.active?.info.name).toBe('b.jsonl');
+      expect(session.place?.filter?.text).toBe('n > 7');
+      expect(await history()).toContain('n > 2');
+    });
+
+    it('one after the other: each comes into view', async () => {
+      const { session, mend, inView } = await later({ ...NOW, chosen: ALL.map((name) => `/${name}`) }, ALL);
+      await mend('b.jsonl');
+      expect([inView(), session.place?.filter?.text]).toEqual([['b.jsonl'], 'n >= 5']);
+      await mend('c.jsonl');
+      expect(inView()).toEqual(['b.jsonl', 'c.jsonl']);
+      await mend('a.jsonl');
+      expect([inView(), session.place?.filter?.text]).toEqual([ALL, 'n >= 5']);
+    });
+
+    it('stays out of view when somebody has chosen another one meanwhile, or it was not in view', async () => {
+      const chosen = ['/a.jsonl', '/c.jsonl'];
+      const view = { ...NOW, active: '/c.jsonl', chosen, places: [place('c.jsonl', { filter: 'n >= 5' })] };
+      for (const isOther of [true, false]) {
+        const { session, mend, inView } = await later(view);
+        expect(inView()).toEqual(['c.jsonl']);
+        await mend('b.jsonl');
+        expect(inView()).toEqual(['c.jsonl']);
+        const b = session.files.find(({ info }) => info.name === 'b.jsonl') as FileTab;
+        if (isOther) session.activate(b);
+        await mend('a.jsonl');
+        expect(inView()).toEqual(isOther ? ['b.jsonl'] : ['a.jsonl', 'c.jsonl']);
+      }
+    });
+
+    it('stays out of view beside a file that is there alone, and beside a list inside of one', async () => {
+      const { session, mend, inView } = await later(NOW, ['a.jsonl', 'b.jsonl']);
+      // None of those that were in view is open.
+      expect(inView()).toEqual(['c.jsonl']);
+      await mend('a.jsonl');
+      expect(inView()).toEqual(['c.jsonl']);
+      const other = await later(NOW, ['a.jsonl']);
+      other.session.zoomTo(['0', 'list']);
+      await other.mend('a.jsonl');
+      expect([other.inView(), other.session.place?.path]).toEqual([['b.jsonl'], ['0', 'list']]);
+      expect(session.files).toHaveLength(2);
+    });
+
+    it('stays out of view when somebody has chosen one of the others alone', async () => {
+      const { session, mend, inView } = await later({ ...NOW, chosen: ALL.map((name) => `/${name}`) }, [
+        'a.jsonl',
+      ]);
+      expect(inView()).toEqual(['b.jsonl', 'c.jsonl']);
+      session.choose(viewOnly(session.chosen, session.files[0]?.info.id ?? 0));
+      const alone = inView();
+      await mend('a.jsonl');
+      expect([alone.length, inView()]).toEqual([1, alone]);
+    });
+
+    it('that is taken out of the session brings no filter to the next file', async () => {
+      const { session, inView } = await later({ ...NOW, chosen: ['/b.jsonl'] }, ['a.jsonl']);
+      expect(session.place?.filter?.text).toBe('n >= 5');
+      await session.closeAll(session.files);
+      await settle();
+      await session.mendFiles(['/a.jsonl'], 'remove');
+      await settle();
+      await session.openFiles(['/c.jsonl']);
+      await settle();
+      expect([inView(), session.place?.filter]).toEqual([['c.jsonl'], null]);
+    });
+
+    it('that is found at another place comes into view, too', async () => {
+      for (const held of [['a.jsonl'], ['a.jsonl', 'b.jsonl', 'c.jsonl']]) {
+        const { session, inView } = await later(NOW, held);
+        const isAll = held.length === 3;
+        await session.mendFiles(['/a.jsonl'], 'move', '/d.jsonl');
+        await settle();
+        expect(session.files.map(({ info }) => info.name)).toContain('d.jsonl');
+        if (isAll) await session.mendFiles(['/b.jsonl'], 'open');
+        await settle();
+        expect([inView(), session.place?.filter?.text]).toEqual([['b.jsonl', 'd.jsonl'], 'n >= 5']);
+      }
+    });
+
+    it.each([
+      ['another one', 'n >= 7'],
+      ['none', ''],
+    ])('brings no old filter back after all files were closed: there was %s', async (_, text) => {
+      const { session, backend, mend } = await later(NOW, ALL);
+      const other = await second(backend);
+      await mend('a.jsonl');
+      expect(session.place?.filter?.text).toBe('n >= 5');
+      await session.setFilter(text);
+      await session.setSearch('', { isNow: true });
+      await session.closeAll(session.files);
+      await settle();
+      await mend('b.jsonl');
+      for (const one of [session, other]) {
+        expect(one.files.map(({ info }) => info.name)).toEqual(['b.jsonl']);
+        expect([one.place?.filter, one.place?.search]).toEqual([null, '']);
+      }
+    });
+
+    it('has them in view also when another session was open before', async () => {
+      const files = ['/a.jsonl', '/b.jsonl'];
+      const { session } = await show({
+        sessions: [
+          { name: 'mine', state: 'open', files: ['/c.jsonl'] },
+          { name: 'theirs', files, held: files, view: NOW },
+        ],
+      });
+      expect(session.files).toHaveLength(1);
+      const { sessions } = await session.sessions();
+      await session.openSession(sessions.find(({ name }) => name === 'theirs')?.id ?? '');
+      await settle();
+      expect(session.files).toEqual([]);
+      await session.mendFiles(files, 'open');
+      await settle();
+      expect([session.inView.length, session.place?.filter?.text]).toEqual([2, 'n >= 5']);
+    });
+
+    it('belongs to no session that is made of open files', async () => {
+      const { session, backend, inView } = await later(NOW, ['a.jsonl']);
+      expect(inView()).toEqual(['b.jsonl']);
+      const info = session.files[0]?.info as OpenFile;
+      const files = [
+        ...session.files.map((one) => one.info),
+        { ...info, id: 9, path: '/a.jsonl', name: 'a.jsonl' },
+      ];
+      backend.push({ ev: 'files.updated', files });
+      const made = { id: 'made-1', name: 'made', view: { active: null, places: [] }, missing: [] };
+      backend.push({ ev: 'session.updated', session: made });
+      await settle();
+      expect([session.saved?.name, inView()]).toEqual(['made', ['b.jsonl']]);
+    });
+
+    it('an object comes beside no other file', async () => {
+      const names = ['/a.jsonl', '/one.json', '/b.jsonl'];
+      const { session } = await show({
+        samples: [...SAMPLES, ONE],
+        sessions: [
+          {
+            ...{ name: 'work', state: 'open', files: names, held: names.slice(1) },
+            view: {
+              ...NOW,
+              active: '/a.jsonl',
+              chosen: names,
+              places: [place('a.jsonl', { filter: 'n >= 5' })],
+            },
+          },
+        ],
+      });
+      await session.mendFiles(['/one.json'], 'open');
+      await settle();
+      const inView = () => session.inView.map(({ info }) => info.name);
+      expect(inView()).toEqual(['a.jsonl']);
+    });
+  });
+
   it('all are missing: their filters are in the history', async () => {
     const shown = await open({ active: '/gone.jsonl', places: OLD }, ['gone.jsonl', 'gone2.jsonl']);
     expect(shown.session.files).toEqual([]);

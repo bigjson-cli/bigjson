@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Handles, Hooks, lists_told, session_writes};
 use bigjson_core::limits::{SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
-use bigjson_text::{files, sessions};
+use bigjson_text::sessions;
 use serde_json::{Value, json};
 #[cfg(unix)]
 use support::program::Program;
@@ -997,7 +997,7 @@ fn a_link_that_came_later_leads_nowhere() {
     assert_eq!(missing(&session), [held("b.json")]);
     assert_eq!(
         session["missing"][0]["message"],
-        files::LINK_LEADS_OUT.as_str()
+        bigjson_text::files::LINK_LEADS_OUT.as_str()
     );
     // The next start does not look at it, and knows the reason all the same. That of a file
     // that somebody else named is another one.
@@ -1047,7 +1047,7 @@ fn a_link_that_came_later_leads_nowhere() {
     assert!(
         messages
             .iter()
-            .all(|row| row["message"] == files::MADE_BY_ANOTHER.as_str())
+            .all(|row| row["message"] == bigjson_text::files::MADE_BY_ANOTHER.as_str())
     );
     // Nor does it when the user's bigjson has written it, and both reasons are there then.
     let own = server.write("p/own.json", "[7]");
@@ -1385,6 +1385,42 @@ fn a_copy_that_is_opened_again_stays() {
     tab.ask("file.close", json!({ "file": file["id"] }));
     turn(&clock, SESSION_WRITE_DELAY);
     wait_gone(&copy);
+}
+
+/// bigjson makes no links there. The yes of the user is for a copy, and not for what
+/// somebody else has put in its place.
+#[cfg(unix)]
+#[test]
+fn a_copy_that_was_replaced_by_a_link_is_not_opened() {
+    let place = Place::new();
+    let secret = place.write("secret.json", "[1]");
+    let name = format!("{:032x}.json", 7);
+    let mut state = state_of("a", &["/x"]);
+    let file = &mut state["files"][0];
+    file.as_object_mut().expect("an object").remove("path");
+    file["copy"] = name.as_str().into();
+    file["origin"]["from"] = "dropped".into();
+    let sessions = place.folders().sessions;
+    let copies = sessions.join("a-12345678").join("copies");
+    fs::create_dir_all(&copies).expect("a folder");
+    let copy = copies.join(&name);
+    std::os::unix::fs::symlink(&secret, &copy).expect("a link");
+    forge(&sessions, "a-12345678", &state);
+
+    let server = place.start(&SESSION);
+    let (mut tab, hello) = server.greeted_tab();
+    let row = |why: &str| [(name.clone(), why.to_owned())];
+    assert_eq!(missing(&hello["session"]), row("held"));
+    tab.ask("session.mend", mend(&[&shown_path(&copy)], "open"));
+    let session = tab.event("session.updated")["session"].take();
+    assert_eq!(missing(&session), row("not_found"));
+    assert_eq!(tab.ask("hello", json!({}))["files"], json!([]));
+    // Without the link the same yes opens it.
+    fs::remove_file(&copy).expect("the link goes");
+    fs::write(&copy, "[1]").expect("a copy");
+    tab.ask("session.mend", mend(&[&shown_path(&copy)], "open"));
+    let hello = hello_that(&mut tab, "the copy", |hello| hello["files"] != json!([]));
+    assert_eq!(hello["files"][0]["path"], shown_path(&copy));
 }
 
 /// A missing file is opened by two tabs at once, in both ways.

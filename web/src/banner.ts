@@ -29,6 +29,13 @@ export function mountBanners(session: Session, saveAs: (reason?: string, file?: 
   mountNothing(session);
 }
 
+const isNews = ({ disk }: FileTab) => disk?.what === 'changed' || disk?.what === 'gone';
+
+/** That of the first row, unless this is so only for another one in view. */
+function fileInView({ active, inView, isOneOfSeveral }: Session, isSo: (file: FileTab) => boolean) {
+  return (isOneOfSeveral && active && !isSo(active) && inView.find(isSo)) || active;
+}
+
 /** The file on screen is not what is on disk any more. */
 function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: FileTab) => void): void {
   const banner = h('div.banner.disk', { role: 'alert', hidden: true });
@@ -37,16 +44,9 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
   /** What the banner says. While a save runs or changes come, it stays as it is, with its focus. */
   let said = '';
 
-  /** That of the first row, unless only another one in view has changed. */
-  function changedFile(): FileTab | null {
-    const { active, inView, isOneOfSeveral } = session;
-    const isNews = (file: FileTab) => file.disk?.what === 'changed' || file.disk?.what === 'gone';
-    return (isOneOfSeveral && active && !isNews(active) && inView.find(isNews)) || active;
-  }
-
   function show(): void {
     const { isOneOfSeveral } = session;
-    const active = changedFile();
+    const active = fileInView(session, isNews);
     const what = active?.disk?.what;
     const name = active ? shownName(active.info.name) : '';
     const hasChanges = (active?.pending.count ?? 0) > 0;
@@ -178,26 +178,35 @@ function mountSinceBanner(session: Session): void {
   const closed = new Set<string>();
   let of: string | null = null;
 
+  const isOld = (file: FileTab) => {
+    const { path } = file.info;
+    // What the disk banner says is newer, and asks for something.
+    return !isNews(file) && !closed.has(path) && (session.saved?.changed?.includes(path) ?? false);
+  };
+
   function hide(): void {
-    if (session.active) closed.add(session.active.info.path);
+    const file = fileInView(session, isOld);
+    if (file) closed.add(file.info.path);
     update();
     session.view.focus();
   }
 
   function update(): void {
-    const { active, saved } = session;
+    const { saved, isOneOfSeveral } = session;
     if ((saved?.id ?? null) !== of) {
       of = saved?.id ?? null;
       closed.clear();
     }
-    const path = active?.info.path;
-    // What the disk banner says is newer, and asks for something.
-    const isNews = active?.disk?.what === 'changed' || active?.disk?.what === 'gone';
-    banner.hidden =
-      path === undefined || isNews || closed.has(path) || !(saved?.changed?.includes(path) ?? false);
+    const file = fileInView(session, isOld);
+    banner.hidden = !file || !isOld(file);
+    if (!file || banner.hidden) return;
+    const { sinceSession } = banners;
+    const note = isOneOfSeveral ? pending.barOf(file.info.name, sinceSession) : sinceSession;
+    // It is read aloud when it changes.
+    if (text.textContent !== note) say(text, note);
   }
 
-  session.on('session files disk', update);
+  session.on('session files disk place', update);
 }
 
 /** Whether a file of the session was not even tried: it waits for a word of the user. */

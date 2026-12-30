@@ -4,6 +4,8 @@
 import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
+import * as inView from '../src/texts/files_in_view.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sessionTexts from '../src/texts/sessions.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
@@ -272,6 +274,86 @@ test('opens nothing of a stranger', async ({ page, run }, testInfo) => {
   await expect(record(page, '1')).toContainText('"private"');
   await expect(banner).toBeHidden();
   await expect(missing(page)).toHaveCount(0);
+});
+
+test('the files of a stranger come into view as they were', async ({ page, context, run }, testInfo) => {
+  const folder = testInfo.outputPath('files');
+  const files = ['a.jsonl', 'b.jsonl', 'c.jsonl'].map((name) => write(join(folder, name), name, 40));
+  const theirs = await run({ args: IN_SESSION, files, data: testInfo.outputPath('theirs') });
+  await openPage(page, theirs);
+  await file(page, 'a.jsonl').click();
+  await applyFilter(page, 'n >= 30');
+  await page.getByRole('checkbox', { name: inView.inViewName('b.jsonl') }).click();
+  await expect
+    .poll(() => savedSessions(theirs).get('work')?.view)
+    .toMatchObject({ chosen: files.slice(0, 2), wanted: { filter: 'n >= 30' } });
+  await theirs.stop();
+  const mine = testInfo.outputPath('mine');
+  cpSync(join(theirs.data, 'sessions'), join(mine, 'data', 'sessions'), { recursive: true });
+
+  const program = await run({ args: IN_SESSION, data: mine });
+  const other = await context.newPage();
+  for (const one of [page, other]) {
+    await one.goto(program.url);
+    await expect(one.locator('#empty')).toBeVisible();
+  }
+  await page.locator('.banner.held').getByRole('button', { name: 'Open them all' }).click();
+  for (const one of [page, other]) {
+    await expect(one.locator('#file-name')).toHaveText(inView.filesTitle(2));
+    await expect(applied(one)).toHaveText('n >= 30');
+  }
+  await program.stop();
+
+  // Who has put another filter in its place and closes the file does not get the old one back.
+  const again = testInfo.outputPath('again');
+  cpSync(join(theirs.data, 'sessions'), join(again, 'data', 'sessions'), { recursive: true });
+  await page.goto((await run({ args: IN_SESSION, data: again })).url);
+  const open = async (name: string) => {
+    await missing(page).filter({ hasText: name }).locator('.missing-open').click();
+    await page.getByRole('menuitem', { name: common.open }).click();
+    await expect(file(page, name)).toBeVisible();
+  };
+  await open('a.jsonl');
+  await expect(applied(page)).toHaveText('n >= 30');
+  await applyFilter(page, 'n >= 7');
+  await page.getByRole('button', { name: sidebar.closeNamed('a.jsonl') }).click();
+  await expect(file(page, 'a.jsonl')).toHaveCount(0);
+  await open('b.jsonl');
+  await expect(record(page, '1')).toContainText('"n":1}');
+  await expect(applied(page)).toBeHidden();
+});
+
+test('files that have moved come into view as they were', async ({ page, run }, testInfo) => {
+  const folder = testInfo.outputPath('files');
+  const files = ['a.jsonl', 'b.jsonl'].map((name) => write(join(folder, name), name, 40));
+  const first = await run({ args: IN_SESSION, files });
+  await openPage(page, first);
+  await file(page, 'a.jsonl').click();
+  await applyFilter(page, 'n >= 30');
+  await page.getByRole('checkbox', { name: inView.inViewName('b.jsonl') }).click();
+  await expect
+    .poll(() => savedSessions(first).get('work')?.view)
+    .toMatchObject({ chosen: files, wanted: { filter: 'n >= 30' } });
+  await first.stop();
+  for (const path of files) renameSync(path, path.replace('.jsonl', '-moved.jsonl'));
+
+  await page.goto((await run({ args: IN_SESSION })).url);
+  await expect(missing(page)).toHaveCount(2);
+  // All are missing at first, and come one by one.
+  for (const name of ['a', 'b']) {
+    await missing(page)
+      .filter({ hasText: `${name}.jsonl` })
+      .locator('.missing-open')
+      .click();
+    await page.getByRole('menuitem', { name: sidebar.findIt }).click();
+    await page.getByRole('combobox', { name: pending.path }).fill(join(folder, `${name}-moved.jsonl`));
+    const open = page.getByRole('button', { name: sidebar.openFile, exact: true });
+    await expect(open).toBeEnabled();
+    await open.click();
+    await expect(file(page, `${name}-moved.jsonl`)).toBeVisible();
+    await expect(applied(page)).toHaveText('n >= 30');
+  }
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(2));
 });
 
 /** Presses a key until the element with the focus says this. */

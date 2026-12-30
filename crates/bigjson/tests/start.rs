@@ -134,6 +134,15 @@ fn clear_cache_alone_ends() {
     assert!(!copy.exists());
 }
 
+/// Asked of the socket, and not of the links: they could name another address.
+#[test]
+fn without_a_host_only_this_computer_is_served() {
+    let bound = |args: &[&str]| Place::new().start(args).running().address().ip();
+    assert_eq!(bound(&[]), IpAddr::from([127, 0, 0, 1]));
+    // It is the address that is bound.
+    assert_eq!(bound(&["--host", "0.0.0.0"]), IpAddr::from([0, 0, 0, 0]));
+}
+
 #[test]
 fn an_open_host_prints_a_warning() {
     let mut addresses: Vec<IpAddr> = Vec::new();
@@ -169,7 +178,7 @@ fn an_open_host_prints_a_warning() {
     let (_, out, errors) = program.end();
     assert_eq!(out, "", "there is one link for each address");
     assert!(
-        errors.starts_with("Warning: anyone on the network"),
+        errors.starts_with(terminal::OPEN_TO_NETWORK.as_str()),
         "{errors}"
     );
 }

@@ -248,6 +248,13 @@ const NO_VIEW: DataView = {
   flash: nothing,
 };
 
+/** The files that a session had in view, by their paths, and which of them were shown for it. */
+interface Given {
+  readonly files: ReadonlySet<string>;
+  readonly shown: string;
+}
+const NOT_GIVEN: Given = { files: new Set(), shown: '' };
+
 export class Session {
   readonly client: Client;
   readonly changes: Changes;
@@ -263,6 +270,9 @@ export class Session {
   #orphan: Opening | null = null;
   /** Which files are in view. The active one is among them. */
   #choice: Chosen = NONE;
+  #given = NOT_GIVEN;
+  /** A file of the session that is open was open here. */
+  #hasBegun = false;
   /** What was in view before a list inside of a file was. */
   #zoomedFrom: Chosen | null = null;
   #editors: Editors | null = null;
@@ -1111,8 +1121,16 @@ export class Session {
       }
       const shown = this.#place;
       // A switch changes all files at once. A session that is made from open files does not.
-      const isSwitch = (isOther || isBack) && this.#files.every((file) => this.#arrived.has(file));
       const isMended = !isOther && missingOf(saved) !== missingOf(before);
+      if (isOther) {
+        this.#given = NOT_GIVEN;
+        this.#hasBegun = false;
+      }
+      // Of a session that somebody else has made no file is open at first, and then all come at once.
+      // When the user has closed all files, what the next one shows is no more that of the session.
+      const isFirst = isMended && !this.#hasBegun;
+      this.#hasBegun ||= this.#files.length > 0;
+      const isSwitch = (isOther || isBack || isFirst) && this.#files.every((file) => this.#arrived.has(file));
       const restored = new Set<TabFile>();
       for (const file of saved && (isSwitch || isMended) ? this.#arrived : []) {
         if (!file.isOwn && this.#restore(file, saved)) restored.add(file);
@@ -1122,7 +1140,9 @@ export class Session {
       const isFree = !active || (isSwitch && !active.isOwn && active !== this.#chosen);
       const wanted = isFree && this.#files.find(({ info }) => info.path === saved?.view.active);
       const first = wanted || active || this.#files[0] || null;
-      this.#takeWanted(saved, isSwitch && !active?.isOwn, restored, first);
+      const isAll = isSwitch && !active?.isOwn;
+      this.#takeWanted(saved, isAll, restored, first);
+      if (!isAll) this.#joinView(this.#arrived, saved);
       if (!this.#isReady) this.#first = first;
       else if (first && first !== active) this.#activate(first);
       else if (first && restored.has(first)) this.#show();
@@ -1180,6 +1200,23 @@ export class Session {
     const isIn = last !== null && files.includes(last);
     this.#zoomedFrom = null;
     this.#choice = listChanged({ ...NONE, files: isIn ? files : [], last }, this.listed, last);
+    this.#given = { files: chosen, shown: String(this.#choice.files) };
+  }
+
+  /** Files that were missing are open now: those that a session had in view come beside the others. */
+  #joinView(files: ReadonlySet<TabFile>, saved: OpenSession | null): void {
+    const { shown } = this.#given;
+    // One that was found at another place has its new path in the state.
+    const given = new Set([...this.#given.files, ...(saved?.view.chosen ?? [])]);
+    const isIn = (path: string | undefined) => path !== undefined && given.has(path);
+    const come = [...files].filter(({ info }) => isIn(info.path));
+    // Whoever has chosen other files stays with them.
+    const isLeft = String(this.#choice.files) !== shown || !isIn(this.#active?.info.path);
+    if (come.length === 0 || isLeft || this.#place?.scope !== this.#scope) return;
+    const ids = [...this.#choice.files, ...come.map(({ info }) => info.id)];
+    this.#choice = listChanged({ ...this.#choice, files: ids }, this.listed, null);
+    this.#given = { files: given, shown: String(this.#choice.files) };
+    this.emit('files');
   }
 
   /** Puts filters into the history that have no other place any more. */
