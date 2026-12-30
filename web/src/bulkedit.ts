@@ -4,6 +4,7 @@ import { RequestError } from './client.ts';
 import { h, openDialog, say, toast } from './doors.ts';
 import type { Place } from './files.ts';
 import { shownText } from './format.ts';
+import { TESTED_RECORD_MAX_BYTES } from './limits.ts';
 import type { BulkAction, BulkPreviewAnswer, BulkSample } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -247,7 +248,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     const stays = kind !== 'delete' && !stopped ? (count?.broken ?? 0) : 0;
     showLine(broken, stays > 0 ? texts.brokenStay(stays) : null);
     // The preview of a delete, which is shown until the fields are filled, does not tell them.
-    showLine(large, tooLarge > 0 && !stopped ? texts.tooLargeStay(tooLarge) : null);
+    showLine(large, tooLarge > 0 && !stopped ? texts.tooLargeStay(tooLarge, TESTED_RECORD_MAX_BYTES) : null);
     const refusal = action && failure?.key === keyOf(action) ? failure : null;
     const refused = refusal?.message ?? null;
     const wrong = at ?? (refusal?.isOfPath ? path : null);

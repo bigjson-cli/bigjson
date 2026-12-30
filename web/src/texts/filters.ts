@@ -1,6 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatCount } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** part: a value of each item, added */
@@ -195,11 +196,11 @@ export const textAsNumber: Text = /* @__PURE__ */ made(`a text as a number`);
 /** error: This filter is too long */
 export const tooLong: Text = /* @__PURE__ */ made(`This filter is too long`);
 
-/** error: This filter has more than {max:plain} regular expressions */
-export const tooManyPatterns = (max: number): Text => made(`This filter has more than ${max} regular expressions`);
+/** error: This filter has more than {max:number} regular expressions */
+export const tooManyPatterns = (max: number): Text => made(`This filter has more than ${formatCount(max)} regular expressions`);
 
-/** error: These stages have more than {max:plain} regular expressions */
-export const tooManyStagePatterns = (max: number): Text => made(`These stages have more than ${max} regular expressions`);
+/** error: These stages have more than {max:number} regular expressions */
+export const tooManyStagePatterns = (max: number): Text => made(`These stages have more than ${formatCount(max)} regular expressions`);
 
 /** part: arr */
 export const typeArr: Text = /* @__PURE__ */ made(`arr`);

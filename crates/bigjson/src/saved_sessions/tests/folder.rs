@@ -247,7 +247,7 @@ fn every_step_can_crash() {
         ("write", |sessions, id| {
             let locked = sessions.open(id)?;
             locked.change(|state| state.history.push(filter("new", false)));
-            locked.write()
+            Ok(locked.write()?)
         }),
         ("rename", |sessions, id| sessions.rename(id, "b")),
         ("duplicate", |sessions, id| {
@@ -871,6 +871,10 @@ fn the_list_is_quick() {
         state["usedAt"] = json!((number * 7) % 200);
         if number == 100 {
             let files = (0..500).map(|number| {
+                // One that the list does not name came through a pipe.
+                if number == 400 {
+                    return json!({"key": key(number).0, "copy": COPY, "origin": {"from": "pipe"}});
+                }
                 json!({"key": key(number).0, "path": format!("/data/{number}.jsonl"), "origin": {"from": "named"}})
             });
             state["files"] = files.collect::<Vec<_>>().into();
@@ -883,6 +887,10 @@ fn the_list_is_quick() {
                     .join(format!("{COPY}.name")),
                 "stdin",
             );
+        }
+        if number == 51 {
+            state["files"] =
+                json!([{"key": key(1).0, "path": "/data/stdin", "origin": {"from": "named"}}]);
         }
         let text = if number % 100 == 3 {
             r#"{"format":1,"usedAt":"#.to_owned()
@@ -920,7 +928,15 @@ fn the_list_is_quick() {
             &["0.jsonl", "1.jsonl", "2.jsonl"].map(str::to_owned)[..]
         )
     );
-    assert_eq!(named("session 50").first, ["stdin"]);
+    assert_eq!(large.piped, 1);
+    // A file of the user can have the name of piped data.
+    for (name, piped) in [("session 50", 1), ("session 51", 0)] {
+        let info = named(name);
+        assert_eq!(
+            (&*info.first, info.piped),
+            (&["stdin".to_owned()][..], piped)
+        );
+    }
     // Looking at them makes nothing.
     assert_eq!(names_in(&folder.join("a-00000001")), [STATE_FILE]);
     assert!(!place.root.join("data/key").exists());

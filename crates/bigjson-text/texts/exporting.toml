@@ -20,7 +20,7 @@ text = "bigjson has stopped"
 [too_many_downloads]
 kind = "error"
 code = "busy"
-text = "{max:plain} downloads are waiting already. Try again in a minute."
+text = "{max:number} downloads are waiting already. Try again in a minute."
 
 [download_not_offered]
 kind = "error"

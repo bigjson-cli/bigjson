@@ -88,7 +88,7 @@ text = 'Missing closing "/"'
 kind = "error"
 code = "query"
 where = "under the query field"
-text = "This query has more than {max:plain} regular expressions"
+text = "This query has more than {max:number} regular expressions"
 
 [pattern_too_large]
 kind = "error"

@@ -9,6 +9,7 @@ import type { FileTab, LineRef } from '../src/files.ts';
 import { buildLayout } from '../src/layout.ts';
 import { mountPanels } from '../src/panels.ts';
 import { Session } from '../src/session.ts';
+import * as banners from '../src/texts/banners.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { closePages } from './panels-page.ts';
@@ -158,28 +159,40 @@ it('the banner names each file in view that was replaced on the disk', async () 
     const banner = document.querySelector<HTMLElement>('.banner.disk');
     return banner?.hidden ? null : [...(banner?.children ?? [])].map(({ textContent }) => textContent);
   };
-  const TEXT = 'This file changed on the disk. Reload it to see the new content.';
+  const changed = (name: string) => [banners.changed(name), 'Reload'];
   const replaced = (at: number) =>
     backend.push({ ev: 'file.changed', file: file(at).info.id, what: 'changed', canSaveAs: true });
   expect(said()).toBeNull();
   replaced(1);
-  expect(said()).toEqual(['b.jsonl', TEXT, 'Reload']);
+  expect(said()).toEqual(changed('b.jsonl'));
   replaced(0);
   // First that of the first row, and then the other one.
-  expect(said()).toEqual(['a.jsonl', TEXT, 'Reload']);
+  expect(said()).toEqual(changed('a.jsonl'));
   // The user has scrolled to the second file, and back.
   session.standAt(file(1));
-  expect(said()).toEqual(['b.jsonl', TEXT, 'Reload']);
+  expect(said()).toEqual(changed('b.jsonl'));
   session.standAt(file(0));
-  expect(said()).toEqual(['a.jsonl', TEXT, 'Reload']);
+  expect(said()).toEqual(changed('a.jsonl'));
   const reload = async () => {
     document.querySelector<HTMLElement>('.banner.disk button')?.click();
     await settle();
   };
   await reload();
-  expect(said()).toEqual(['b.jsonl', TEXT, 'Reload']);
+  expect(said()).toEqual(changed('b.jsonl'));
   await reload();
   expect(said()).toBeNull();
   expect(backend.requests('file.reload').map((ask) => ask.file)).toEqual([file(0).info.id, file(1).info.id]);
   expect(rows()).toHaveLength(6);
+});
+
+it('the banner names the file also when its pending changes are in the way', async () => {
+  await show(1);
+  session.editors?.editing.remove(line(1));
+  await settle();
+  backend.push({ ev: 'file.changed', file: file(1).info.id, what: 'changed', canSaveAs: true });
+  const said = () => document.querySelector('.banner.disk span')?.textContent;
+  const TEXT = 'This file changed on the disk. Its pending changes cannot be applied to it.';
+  expect(said()).toBe(TEXT);
+  await show(0, 1);
+  expect(said()).toBe(`b.jsonl · ${TEXT}`);
 });

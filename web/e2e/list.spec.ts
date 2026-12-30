@@ -54,8 +54,7 @@ test('shows the records of all files as one list', async ({ page, run }, testInf
   writeFileSync(next, textOf('new', 5, 5_000));
   renameSync(next, files[1] as string);
   const banner = page.locator('.banner.disk');
-  await expect(banner).toContainText('b.jsonl');
-  await expect(banner).toContainText(banners.changed);
+  await expect(banner).toContainText(banners.changed('b.jsonl'));
   await banner.getByRole('button', { name: banners.reload }).click();
   await expect(rows).toHaveCount(19);
   await expect(borders.first()).toContainText('{"n":5000,"of":"new"}');

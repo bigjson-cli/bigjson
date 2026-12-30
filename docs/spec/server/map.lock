@@ -17,7 +17,7 @@ browse::list::Browser::found 06b0ca8334768abd
 browse::list::Browser::list 8ddc18ebc1e66f34
 browse::list::Browser::recent 83b1fee2fcd162e3
 browse::locate::Search::walk a8ba2cea05082ba8
-bulk#openExport 0592d331722b02ae
+bulk#openExport 8cff531511c0778d
 changes#Changes.constructor 8e24230a9825cbe9
 cli::Command::try_from_words 07de35f8a9800fce
 client#ProtocolClient.#checkVersion b32c318766502d0f

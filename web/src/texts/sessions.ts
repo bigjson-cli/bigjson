@@ -1,13 +1,14 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatBytes, formatCount, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** reason: an object */
 export const anObject: Text = /* @__PURE__ */ made(`an object`);
 
-/** warning: {first}, and the {unsaved}. {question:text} */
-export const andUnsaved = (first: string, question: Text, unsaved: string): Text => made(`${first}, and the ${unsaved}. ${question}`);
+/** warning: {first}, and the session {name} cannot be saved: {reason:system}. {question:text} */
+export const andUnsaved = (first: string, name: string, question: Text, reason: string): Text => made(`${first}, and the session ${name} cannot be saved: ${reason}. ${question}`);
 
 /** error: Another session was opened */
 export const anotherOpened: Text = /* @__PURE__ */ made(`Another session was opened`);
@@ -21,8 +22,8 @@ export const copiesIsNoFolder: Text = /* @__PURE__ */ made(`its folder for copie
 /** question: Piped data is still arriving. Save without it? */
 export const dataStillComing: Text = /* @__PURE__ */ made(`Piped data is still arriving. Save without it?`);
 
-/** part: {count:plain} day ago | {count:plain} days ago */
-export const daysAgo = (count: number): Text => count === 1 ? made(`${count} day ago`) : made(`${count} days ago`);
+/** part: {count:day} ago */
+export const daysAgo = (count: number): Text => made(`${plural(count, 'day', 'days')} ago`);
 
 /** warning: The disk does not answer, so bigjson ends without waiting for it. The last changes of the session may be missing. */
 export const endsWithoutDisk: Text = /* @__PURE__ */ made(`The disk does not answer, so bigjson ends without waiting for it. The last changes of the session may be missing.`);
@@ -39,8 +40,8 @@ export const fieldNotAsExpected = (error: string, name: string): Text => made(`$
 /** reason: a field is there twice */
 export const fieldTwice: Text = /* @__PURE__ */ made(`a field is there twice`);
 
-/** part: {count:plain} file | {count:plain} files */
-export const fileCount = (count: number): Text => count === 1 ? made(`${count} file`) : made(`${count} files`);
+/** part: {count:file} */
+export const fileCount = (count: number): Text => made(`${plural(count, 'file', 'files')}`);
 
 /** error: The folder of sessions, {path}, cannot be used: {reason:system} */
 export const folderOfSessionsUnusable = (path: string, reason: string): Text => made(`The folder of sessions, ${path}, cannot be used: ${reason}`);
@@ -57,8 +58,8 @@ export const foreignKey: Text = /* @__PURE__ */ made(`the key of a file is not o
 /** question: Continue without it, and lose what changed? */
 export const goOnAndLose: Text = /* @__PURE__ */ made(`Continue without it, and lose what changed?`);
 
-/** part: {count:plain} hour ago | {count:plain} hours ago */
-export const hoursAgo = (count: number): Text => count === 1 ? made(`${count} hour ago`) : made(`${count} hours ago`);
+/** part: {count:hour} ago */
+export const hoursAgo = (count: number): Text => made(`${plural(count, 'hour', 'hours')} ago`);
 
 /** question: Piped data is still arriving. Stop reading it and switch? */
 export const inputOpen: Text = /* @__PURE__ */ made(`Piped data is still arriving. Stop reading it and switch?`);
@@ -87,17 +88,17 @@ export const lockIsNoFile: Text = /* @__PURE__ */ made(`its lock is a link or a 
 /** question: Switch, and lose both? */
 export const loseBoth: Text = /* @__PURE__ */ made(`Switch, and lose both?`);
 
-/** error: This needs a message of {bytes:plain} bytes. The limit is {max:plain} bytes. */
-export const messageTooLarge = (bytes: number, max: number): Text => made(`This needs a message of ${bytes} bytes. The limit is ${max} bytes.`);
+/** error: This needs a message of {bytes:text}. The limit is {max:text}. */
+export const messageTooLarge = (bytes: Text, max: Text): Text => made(`This needs a message of ${bytes}. The limit is ${max}.`);
 
-/** part: {count:plain} minute ago | {count:plain} minutes ago */
-export const minutesAgo = (count: number): Text => count === 1 ? made(`${count} minute ago`) : made(`${count} minutes ago`);
+/** part: {count:minute} ago */
+export const minutesAgo = (count: number): Text => made(`${plural(count, 'minute', 'minutes')} ago`);
 
-/** reason: it has more than {max:plain} files */
-export const moreFilesThan = (max: number): Text => made(`it has more than ${max} files`);
+/** reason: it has more than {max:file} */
+export const moreFilesThan = (max: number): Text => made(`it has more than ${plural(max, 'file', 'files')}`);
 
-/** error: A name has 1 to {max:plain} characters, without / and \ */
-export const nameLength = (max: number): Text => made(`A name has 1 to ${max} characters, without / and \\`);
+/** error: A name has 1 to {max:character}, without / and \ */
+export const nameLength = (max: number): Text => made(`A name has 1 to ${plural(max, 'character', 'characters')}, without / and \\`);
 
 /** reason: its name is not allowed */
 export const nameNotAllowed: Text = /* @__PURE__ */ made(`its name is not allowed`);
@@ -129,8 +130,8 @@ export const noPathOrTwo: Text = /* @__PURE__ */ made(`a file has no path, or tw
 /** error: The session has no room for this name. Remove a file or a starred filter first. */
 export const noRoomForName: Text = /* @__PURE__ */ made(`The session has no room for this name. Remove a file or a starred filter first.`);
 
-/** error: The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson. | The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson. */
-export const noRoomForStages = (file: string, lists: number): Text => lists === 1 ? made(`The session has no room for the stages of ${lists} list in ${file}. They are gone when you close the file, leave the session or end bigjson.`) : made(`The session has no room for the stages of ${lists} lists in ${file}. They are gone when you close the file, leave the session or end bigjson.`);
+/** error: The session has no room for the stages of {lists:number} list in {file}. They are gone when you close the file, leave the session or end bigjson. | The session has no room for the stages of {lists:number} lists in {file}. They are gone when you close the file, leave the session or end bigjson. */
+export const noRoomForStages = (file: string, lists: number): Text => lists === 1 ? made(`The session has no room for the stages of ${formatCount(lists)} list in ${file}. They are gone when you close the file, leave the session or end bigjson.`) : made(`The session has no room for the stages of ${formatCount(lists)} lists in ${file}. They are gone when you close the file, leave the session or end bigjson.`);
 
 /** error: There is no such session */
 export const noSuchSession: Text = /* @__PURE__ */ made(`There is no such session`);
@@ -153,8 +154,8 @@ export const notLocked = (error: string, name: string): Text => made(`The sessio
 /** error: One of these files is not a missing file of this session */
 export const notMissing: Text = /* @__PURE__ */ made(`One of these files is not a missing file of this session`);
 
-/** warning: {count:plain} file was not opened. {who:text}. | {count:plain} files were not opened. {who:text}. */
-export const notOpened = (count: number, who: Text): Text => count === 1 ? made(`${count} file was not opened. ${who}.`) : made(`${count} files were not opened. ${who}.`);
+/** warning: {count:file} was not opened. {who:text}. | {count:file} were not opened. {who:text}. */
+export const notOpened = (count: number, who: Text): Text => count === 1 ? made(`${plural(count, 'file', 'files')} was not opened. ${who}.`) : made(`${plural(count, 'file', 'files')} were not opened. ${who}.`);
 
 /** reason: it is not a copy of bigjson */
 export const notOwnCopy: Text = /* @__PURE__ */ made(`it is not a copy of bigjson`);
@@ -192,44 +193,38 @@ export const pathOnlyWithMove: Text = /* @__PURE__ */ made(`"path" is there only
 /** question: The piped data is in no session. Delete it and switch? */
 export const pipedInNoSession: Text = /* @__PURE__ */ made(`The piped data is in no session. Delete it and switch?`);
 
-/** reason: a session has room for {max:plain} MiB */
-export const roomInMib = (max: number): Text => made(`a session has room for ${max} MiB`);
+/** reason: a session has room for {max:bytes} */
+export const roomInBytes = (max: number): Text => made(`a session has room for ${formatBytes(max)}`);
 
-/** reason: a session has room for {max:plain} values */
-export const roomInValues = (max: number): Text => made(`a session has room for ${max} values`);
+/** reason: a session has room for {max:number} values */
+export const roomInValues = (max: number): Text => made(`a session has room for ${formatCount(max)} values`);
 
 /** reason: two files have the same key */
 export const sameKey: Text = /* @__PURE__ */ made(`two files have the same key`);
 
-/** notification: {count:plain} sessions have the name {name}. The one that was used last is open. */
-export const sameName = (count: number, name: string): Text => made(`${count} sessions have the name ${name}. The one that was used last is open.`);
+/** notification: {count:number} sessions have the name {name}. The one that was used last is open. */
+export const sameName = (count: number, name: string): Text => made(`${formatCount(count)} sessions have the name ${name}. The one that was used last is open.`);
 
 /** reason: its filters and queries with a star take too much room */
 export const starsTooLarge: Text = /* @__PURE__ */ made(`its filters and queries with a star take too much room`);
 
-/** reason: its state has more than {max:plain} MiB */
-export const stateTooLarge = (max: number): Text => made(`its state has more than ${max} MiB`);
+/** reason: its state has more than {max:bytes} */
+export const stateTooLarge = (max: number): Text => made(`its state has more than ${formatBytes(max)}`);
 
 /** error: This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment. */
 export const stillHeld: Text = /* @__PURE__ */ made(`This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.`);
 
-/** label: The session */
-export const theSession: Text = /* @__PURE__ */ made(`The session`);
-
-/** part: session {name} */
-export const theSessionNamed = (name: string): Text => made(`session ${name}`);
-
-/** reason: a session has at most {max:plain} files */
-export const tooManyFiles = (max: number): Text => made(`a session has at most ${max} files`);
+/** reason: a session has at most {max:file} */
+export const tooManyFiles = (max: number): Text => made(`a session has at most ${plural(max, 'file', 'files')}`);
 
 /** error: Too many requests of this tab are waiting */
 export const tooManyRequests: Text = /* @__PURE__ */ made(`Too many requests of this tab are waiting`);
 
-/** reason: it has more than {max:plain} values */
-export const tooManyValues = (max: number): Text => made(`it has more than ${max} values`);
+/** reason: it has more than {max:number} values */
+export const tooManyValues = (max: number): Text => made(`it has more than ${formatCount(max)} values`);
 
-/** question: The {unsaved}. Switch and lose what changed? */
-export const unsavedSwitch = (unsaved: string): Text => made(`The ${unsaved}. Switch and lose what changed?`);
+/** question: The session {name} cannot be saved: {reason:system}. Switch and lose what changed? */
+export const unsavedSwitch = (name: string, reason: string): Text => made(`The session ${name} cannot be saved: ${reason}. Switch and lose what changed?`);
 
 /** part: now */
 export const usedNow: Text = /* @__PURE__ */ made(`now`);

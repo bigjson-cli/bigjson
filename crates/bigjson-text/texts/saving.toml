@@ -79,7 +79,7 @@ text = "This is a copy of piped data, and it is deleted when bigjson ends. Use S
 kind = "error"
 code = "cannot_replace"
 where = "Save on a dropped file without a session"
-text = "This is a copy of a dropped file, and it is deleted after {count:day}. Use Save as."
+text = "This is a copy of a dropped file. After {count:day}, the next start of bigjson deletes it. Use Save as."
 
 [copy_in_session]
 kind = "error"

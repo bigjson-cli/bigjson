@@ -17,7 +17,7 @@ use bigjson_core::limits::{
     FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX,
     SOURCE_FILES_UNASKED_MAX, START_FAILURES_TOLD,
 };
-use bigjson_text::{Text, files as files_texts, sessions as sessions_texts, terminal};
+use bigjson_text::{Text, files as files_texts, format, sessions as sessions_texts, terminal};
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -571,26 +571,8 @@ fn line_of(info: &SessionInfo, now: SystemTime) -> String {
     };
     let count = sessions_texts::file_count(*files);
     let used = ago(now, *used_at);
-    let bytes = size(*bytes);
+    let bytes = format::bytes(*bytes);
     format!("{name}  {count}{named}  {bytes}  {used}{word}")
-}
-
-/// A size as the page writes it: 1 KB has 1,024 bytes.
-fn size(bytes: u64) -> String {
-    let mut unit = "B";
-    let mut number = bytes as f64;
-    for next in ["KB", "MB", "GB", "TB"] {
-        if number < 1_024.0 {
-            break;
-        }
-        number /= 1_024.0;
-        unit = next;
-    }
-    if number < 10.0 && unit != "B" {
-        format!("{number:.1} {unit}")
-    } else {
-        format!("{number:.0} {unit}")
-    }
 }
 
 /// `used_at` is in milliseconds since 1970. A time that is still to come counts as now.

@@ -92,8 +92,8 @@ pub fn today_at(time: impl Display) -> Text { Text::made(format!("today, {time}"
 /// empty: Nothing is known about the indexes yet
 pub static UNKNOWN: Text = Text::fixed("Nothing is known about the indexes yet");
 
-/// status: {used} of {max} used
-pub fn used(max: impl Display, used: impl Display) -> Text { Text::made(format!("{used} of {max} used")) }
+/// status: {used:bytes} of {max:bytes} used
+pub fn used(max: u64, used: u64) -> Text { let max = format::bytes(max); let used = format::bytes(used); Text::made(format!("{used} of {max} used")) }
 
 /// part: yesterday, {time}
 pub fn yesterday_at(time: impl Display) -> Text { Text::made(format!("yesterday, {time}")) }

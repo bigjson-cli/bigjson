@@ -47,20 +47,21 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
     const { canEdit, isOneOfSeveral } = session;
     const active = changedFile();
     const what = active?.disk?.what;
+    const name = active ? shownName(active.info.name) : '';
     const hasChanges = canEdit && (active?.pending.count ?? 0) > 0;
     const canSaveAs = canEdit && (active?.disk?.canSaveAs ?? false);
-    const now = JSON.stringify([active?.info.id, what, hasChanges, canSaveAs, isOneOfSeveral]);
+    const now = JSON.stringify([active?.info.id, name, what, hasChanges, canSaveAs, isOneOfSeveral]);
     if (now === said) return;
     said = now;
     const hadFocus = banner.contains(document.activeElement);
     banner.hidden = what !== 'changed' && what !== 'gone';
-    const name = active && isOneOfSeveral ? [h('strong', {}, data(active.info.name))] : [];
     if (banner.hidden || !active) {
       banner.replaceChildren();
     } else if (what === 'changed') {
+      const { cannotBeApplied } = pending;
+      const why = isOneOfSeveral ? pending.barOf(active.info.name, cannotBeApplied) : cannotBeApplied;
       banner.replaceChildren(
-        ...name,
-        h('span', {}, hasChanges ? pending.cannotBeApplied : banners.changed),
+        h('span', {}, hasChanges ? why : banners.changed(name)),
         ...(hasChanges
           ? [action(pending.exportChanges, () => void session.changes.exportChanges(active))]
           : []),
@@ -68,8 +69,7 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
       );
     } else {
       banner.replaceChildren(
-        ...name,
-        h('span', {}, banners.deleted),
+        h('span', {}, banners.deleted(name)),
         ...(canSaveAs ? [action(pending.saveAs, () => saveAs(undefined, active))] : []),
       );
     }
