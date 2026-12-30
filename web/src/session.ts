@@ -255,9 +255,7 @@ export class Session {
   /** The user was told that these have no room, and they did not change since. */
   readonly #fullHistories = new Set<'filter' | 'query'>();
   /** The newest text that was sent for its colours, errors and completions. */
-  #analyzed: symbol | null = null;
-  /** The same for a list under a box. */
-  #completed: symbol | null = null;
+  readonly #analyzed = new Map<'input' | 'draft' | 'list', symbol>();
   #analyzedQuery: symbol | null = null;
   /** The newest preview of an export. */
   #preview: AbortController | null = null;
@@ -1730,19 +1728,16 @@ export class Session {
 
   /** Applies the search of a place, with the filter and the stage that are there or on their way. */
   #search(place: TabPlace): void {
-    const { pause, opening: before, file, path } = place;
+    const { pause, opening: before } = place;
     const wanted = { ...(before?.wanted ?? place.applied), search: place.search };
     const { stage } = before ?? place;
-    const isHere = this.#fileOf(file.info.id) === file && file.knownPlace(path) === place;
-    // One without a view is opened with its search when somebody looks at it.
+    // Of a list that is gone nothing is left, and one without a view is opened when somebody looks at it.
     const isSeen = before !== null || place.windows !== null || place === this.#place;
-    const isShown = this.#isShown(place, wanted, stage);
-    if (isHere && isSeen && !isShown) {
+    if (isSeen && !this.#isShown(place, wanted, stage)) {
       const isOpen = this.#open(place, wanted, before ?? {});
       if (before) before.next = isOpen;
       if (place.pause !== pause) return;
     } else if (before) {
-      before.next = Promise.resolve(isShown);
       place.opening = null;
       if (place === this.#place) this.emit('filter');
     }
@@ -1855,7 +1850,10 @@ export class Session {
     if (own.filterDraft) return own.filterDraft;
     const draft: FilterDraft = new FilterDraft({
       // Of a list that is not on the screen it asks when somebody looks at it again.
-      analyze: async (text, cursor) => (own === this.#place ? this.analyze(text, cursor) : null),
+      analyze: async (text, cursor) => {
+        if (own !== this.#place) return null;
+        return this.#analyze('draft', { text, cursor, tree: true });
+      },
       changed: () => {
         this.#noteWords(own);
         if (own === this.#place) this.emit('filter');
@@ -1894,27 +1892,27 @@ export class Session {
     if (draft?.text.trim() && (!draft.answer || draft.state.is === 'asking')) void draft.setText(draft.text);
   }
 
-  /** For the text in the input or the draft, with its tree. `null` when a newer call was made or it failed. */
-  async analyze(text: string, cursor: number): Promise<AnalyzeAnswer | null> {
-    const newest = Symbol('analyze');
-    this.#analyzed = newest;
-    const answer = await this.#analyze({ text, cursor, tree: true });
-    return this.#analyzed === newest ? answer : null;
+  /** For the text in the input. `null` when a newer call was made or it failed. */
+  analyze(text: string, cursor: number): Promise<AnalyzeAnswer | null> {
+    return this.#analyze('input', { text, cursor });
   }
 
   /** `analyze` for a list under a box: it replaces only others of its kind. The answer has no tree. */
-  async complete(text: string, cursor: number): Promise<AnalyzeAnswer | null> {
-    const newest = Symbol('complete');
-    this.#completed = newest;
-    const answer = await this.#analyze({ text, cursor });
-    return this.#completed === newest ? answer : null;
+  complete(text: string, cursor: number): Promise<AnalyzeAnswer | null> {
+    return this.#analyze('list', { text, cursor });
   }
 
-  async #analyze(asked: { text: string; cursor: number; tree?: true }): Promise<AnalyzeAnswer | null> {
+  async #analyze(
+    whose: 'input' | 'draft' | 'list',
+    asked: { text: string; cursor: number; tree?: true },
+  ): Promise<AnalyzeAnswer | null> {
     const { place } = this;
     if (!place) return null;
+    const newest = Symbol('analyze');
+    this.#analyzed.set(whose, newest);
     const fields = { file: place.file.info.id, container: place.path, ...asked };
-    return this.client.request('analyze', fields).catch(() => null);
+    const answer = await this.client.request('analyze', fields).catch(() => null);
+    return this.#analyzed.get(whose) === newest ? answer : null;
   }
 
   /** Of a query, for the container on screen. `null` when a newer call was made or it failed. */
