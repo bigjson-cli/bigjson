@@ -77,6 +77,43 @@ The values are in `web/src/styles/tokens.css`, which has both themes. A change o
 | `--shadow-float`, `--scroll-thumb*` | the shadow of floating boxes, and the thumb of the scrollbar |
 | `--font-*` | the fonts of the interface, of sentences to be read, and of data |
 
+**[product]** The colors in use, from `web/src/styles/tokens.css`. They differ from the preview's where those do not reach the contrast that section 13 asks for.
+
+| Token | What it is for | Dark | Light |
+|---|---|---|---|
+| `--bg` | the page and the records | `#141413` | `#faf9f5` |
+| `--bg-raised` | bars, the sidebar, dialogs | `#1c1b19` | `#f3f1ea` |
+| `--bg-float` | popovers and menus | `#22201d` | `#ffffff` |
+| `--bg-hover` | a row under the pointer, the current line | `#282622` | `#efede4` |
+| `--bg-active` | an active row, a pressed segment | `#2d2b27` | `#e8e6dc` |
+| `--bg-input` | inside of a field | `#0f0f0e` | `#ffffff` |
+| `--border` | lines between parts | `#302e2a` | `#e8e6dc` |
+| `--border-strong` | stronger lines | `#4a4842` | `#cbc8bb` |
+| `--border-field` | the edge of a field | `#74726a` | `#85837a` |
+| `--text` | words | `#e9e5da` | `#141413` |
+| `--text-muted` | muted words | `#b0aea5` | `#5a5850` |
+| `--text-faint` | faint words | `#9c9a90` | `#605e56` |
+| `--accent` | the accent | `#d97757` | `#a84a2c` |
+| `--accent-hover` | the accent under the pointer | `#e08b6e` | `#903e24` |
+| `--accent-fg` | words on the accent | `#141413` | `#ffffff` |
+| `--accent-soft` | the tint of a chosen row | `rgba(217, 119, 87, 0.14)` | `rgba(217, 119, 87, 0.16)` |
+| `--focus` | the focus outline | `#d97757` | `#a84a2c` |
+| `--syn-key` | keys | `#cb9783` | `#2b5f93` |
+| `--syn-string` | texts | `#cfc1a5` | `#506437` |
+| `--syn-number` | numbers | `#d0a865` | `#7d5600` |
+| `--syn-bool` | `true`, `false` | `#bd99c3` | `#82458c` |
+| `--syn-null` | `null` | `#9c9a90` | `#605e56` |
+| `--syn-punct` | brackets, commas | `#9c9a90` | `#605e56` |
+| `--added` | a new record | `#7ba65c` | `#4b6b2a` |
+| `--modified` | a changed value | `#d0a850` | `#805800` |
+| `--deleted` | a deleted record | `#e4777e` | `#b3123f` |
+| `--danger` | errors | `#e4777e` | `#b3123f` |
+| `--warn` | warnings | `#d0a850` | `#805800` |
+| `--mark-bg` | found text | `rgba(240, 200, 110, 0.22)` | `#fdeebb` |
+| `--mark-line` | the line of found text | `rgba(240, 200, 110, 0.5)` | `#dcb43c` |
+| `--scroll-thumb` | the thumb of the scrollbar | `rgba(176, 174, 165, 0.55)` | `rgba(90, 88, 80, 0.7)` |
+| `--scroll-thumb-hover` | the same under the pointer | `rgba(176, 174, 165, 0.75)` | `rgba(90, 88, 80, 0.85)` |
+
 `color-scheme` is set to match the theme.
 
 Other variables:
@@ -838,35 +875,85 @@ Interface timings that are behavior: stale dimming 150ms; error delay 800ms; sch
 
 ---
 
-## 13. Accessibility as built
+## 13. Accessibility as built **[product]**
+
+This section says what the product does, for the whole page. The schema check is not in it. Sections 18, 19, 21 and 23 have the roles of their parts; here stands what holds everywhere, and what they leave out.
+
+### Roles and names
 
 | Element | Roles and attributes |
 |---|---|
-| Page | `lang="en"`; icon sprite `aria-hidden` |
-| Sidebar | `aside`, label `Files and fields`; active file `aria-current` |
-| Icon buttons | `aria-label` (and `title`) |
-| Mode, show, depth, drawer switches | `role="group"` with a label (`Mode`, `Which records`, `Expand levels`, `Drawer view`); buttons use `aria-pressed` |
-| Toggles, stars, kind rows | `aria-pressed` |
-| Filter input | label `Filter`, `role="combobox"`, `aria-controls="completion"`, `aria-expanded`, `aria-activedescendant`, `aria-describedby="filter-error"`; colored copy `aria-hidden` |
-| Completion | `role="listbox"`; rows `role="option"` with `aria-selected` |
-| Filter error | `role="alert"` |
-| Breadcrumb | `nav`, label `Place in the file` |
-| Data view | `tabindex="0"`, `role="region"`, label `Records`; rows in `role="list"` as `listitem` |
-| Row actions | `role="group"`, label `Actions for this line` |
-| Inline edit | input label `New value as JSON`; note `role="alert"` |
-| JSON editor | text area label `Record as JSON` |
-| Pending text, toast, schema status | `role="status"` |
-| Popovers, field card | `role="dialog"` with a label; menus inside use `role="menu"` / `menuitem` |
-| Dialogs | native modal `dialog` with `aria-label`; the browser keeps the focus inside |
-| Drawer | `aside` labeled with its title; not modal |
-| File browser | list `role="listbox"`, `aria-multiselectable`, rows `option` with `aria-selected`; breadcrumb label `Folder` |
-| Bulk error line | `role="alert"` |
+| Page | `lang="en"`; a hidden `h1` `bigjson`; the icon sprite, the wordmark, the scrollbar with its marks, and the colored copies behind the code fields are `aria-hidden` |
+| Buttons with a sign alone | `aria-label`, and the same words as `title` |
+| Sidebar | `aside`, label `Files and fields`; its button `Toggle sidebar` has `aria-expanded` |
+| List of files | `ul`, label `Files`; the name of a file is a button, with `aria-current` when that file is in view alone |
+| Box of a file | `role="checkbox"`, `aria-checked`, label `NAME in view`; that of `All files` says `All files in view` and can be `mixed`. A file that is one object: `aria-disabled`, and the reason as `title` |
+| `More` of a file | `aria-haspopup="menu"`, named by itself and the file: `More NAME`. `×` is `Close NAME`. Unsaved changes are an image with a name |
+| Main part | `main`; without a file its label is `No open files` |
+| Bar above the records | `role="search"`; `Filter` has `aria-haspopup="dialog"`, `More` `aria-haspopup="menu"`, both with `aria-expanded` |
+| Breadcrumb | `nav`, label `Place in the file`; the last part has `aria-current` |
+| Records | `role="region"`, label `Records`, `tabindex="0"`; the rows are a `role="list"` of `listitem`, and the current line has `aria-current="true"` |
+| Buttons of a line | `role="group"`, label `Actions for this line`; `Filter by this`, `Copy value`, `Edit`, `More` |
+| Bar of a changed line | an image with the name `New record`, `Changed` or `Deleted` |
+| Popovers, field card | `role="dialog"` with a label, not modal |
+| Menus | `role="menu"`, with `menuitem`, `menuitemradio` or `menuitemcheckbox`. In `More` above the records an entry that is off has `aria-disabled`, stays in reach of the keys, and shows its reason. So does `Edit` beside a line while several files are in view |
+| Dialogs | a native modal `dialog`, `aria-label` its title, `aria-describedby` the sentences with which it begins |
+| Drawer | `aside`, labeled with its panel: `Changes`, `Indexes`; not modal |
+| Stars | `aria-pressed`, named `Add star` or `Remove star` |
+| Filter as a tree | each level is a `role="group"` named by what it asks for: `all must pass`, `one is enough`, `not all pass`, `none passes`. The boxes are `combobox` with the names `Field`, `Comparison`, `Value` |
+| Completion | `role="listbox"`, label `Completions`; rows `role="option"` with `aria-selected`; the field names the row in `aria-activedescendant` |
+| Files in the Open dialog | `role="listbox"`, `aria-multiselectable`, rows `option` with `aria-selected`; breadcrumb `Folder` |
 
-Focus handling: popovers return focus on `Esc`; drawers return it on close; the list `Does not fit` keeps the focused row while counting; finishing an inline edit or JSON editor focuses the data view; dialogs use the browser's own initial focus (bulk dialogs focus the first field, else the primary button; the Open dialog focuses the path). Toggling a star rebuilds the list and the focus is lost.
+### What is said without being asked
 
-Reachable by keyboard: everything in sections 3 and 10. Through the data view: line movement, collapse and expand, editing; `Tab` from the view reaches the row actions of the current line.
+| What | How |
+|---|---|
+| The line to which a key has moved; a value that `.` or `,` has picked | a hidden `role="status"` in the records. Of keys that come fast, only the last one is heard. A pointer says nothing |
+| The count of a search | `role="status"`, with `aria-busy` until it is complete |
+| Notes at the lower edge, `Undo is done`, `Redo is done`, the number of pending changes, the state of the filter popup, what a jump is waiting for, no match | `role="status"` |
+| A wrong value, a refused filter or query, what a dialog could not do | `role="alert"`; the field has `aria-invalid` where it is one value |
+| The file on the disk has changed, a program writes to the old file, the connection is lost | a banner with `role="alert"` |
+| The file has changed since the session was used, files that were not opened | a banner with `role="status"` |
 
-**Not** reachable by keyboard: the scrollbar itself, expand arrows and `[…]` `{…}` as focus stops (use `→` `←`), `Show more` (removed from tab order; `Enter` opens the full value in the editor instead), picking a value inside a collapsed record, `Expand a record fully`, drag and drop. The current line is shown visually only; no `aria-selected` or live announcement marks it. Reduced motion turns animations off.
+`Home` and `Go to record` say the record they lead to. `Page Up`, `Page Down`, `Space` and `End` make no line the current one, and say nothing.
+
+### The sentence of a line
+
+It begins with what the line is. Texts of the file are cut and stand on one line.
+
+| Line | Sentence |
+|---|---|
+| A collapsed record, list or object | `Record 5, collapsed, 3 keys`; `tags, collapsed, 2 items`; without the number while it is not known |
+| An expanded one, and its last line | `Record 5, expanded, 3 keys`; `Record 5, end` |
+| A value | `level: "error"` |
+| A long text that is not read yet | `NAME, a text of SIZE` |
+| A broken record | `Record 5, not valid JSON: REASON` |
+| A number that is an estimate, or none | `About record 5`; `Record` |
+| A record that is a key of an object | `Record 5, KEY, collapsed` |
+| With pending changes | `, new record`, `, deleted`, `, changed`; then `, no longer matches` |
+| With several files in view, on the first line of a file and on the first one after another file | `NAME, ` before the sentence |
+
+### Where the focus is
+
+- `Tab` goes through the page in the order in which it stands there. The records are one stop; the buttons of the current line come behind it.
+- A menu, a popover and the filter popup give the focus back on `Esc` to where it was; `Tab` closes a menu. The field card gives it back to its field, and a drawer to what had it before, else to the records.
+- A dialog keeps the focus inside. After it the focus is where it was; if that is gone, on the records, or on `Open files…` when no file is open.
+- After an edit, a rename, and most entries of the menu of a line the focus is on the records. A file, a star or a change that goes gives the focus to the next one.
+- The arrows, `[…]`, `{…}` and `Show more` in the records are no stops: `→` and `←` do their work, and `Enter` opens the full value.
+
+### Keys
+
+Everything can be done by keyboard: sections 10 and 23 list the keys. Two things have another way there: the scrollbar (`PgUp PgDn Home End`, and `G` with a percentage), and dropping a file (`Open…` with its path). Letters and signs do nothing while a field has the focus, and no global key does while a modal dialog is open.
+
+### Contrast, focus and movement
+
+- Every color of words, of data and of marks reaches 4.5 to 1 on every background of section 2, in both themes; muted words also on a chosen row. A button that is off may be fainter.
+- The edges of fields and the thumb of the scrollbar reach 3 to 1, and so does the outline of what has the focus: 2px, or 1px around a field and around the records.
+- No state is told by color alone: a changed line has its bar with a name, a broken record its reason, an error its sentence.
+- With reduced motion nothing is animated. Where the system sets the colors (`forced-colors`), old rows and an old preview are gray, and a choice keeps the arrow of the system.
+- The buttons of the bar and of the popup are large enough for WCAG 2.2, target size, at 1280, 700 and 390px.
+
+**Not tried:** a screen reader in use, Firefox and Safari with this version, and a finger on a real screen.
 
 ---
 
@@ -1494,7 +1581,6 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 | Section 5, the filter bar: the input, the order of `Esc`, the history and the cheat sheet | The filter popup, with `Recent` and `Syntax`. The language, the colors, the errors and the completion list are those of section 5 |
 | Section 5, the suggestions below the bar | `Suggested` in the popup |
 | Section 10, the keys of the filter input, and `N` and `Ctrl Enter` "apply, and make it a stage" | The keys below |
-| Section 13, the row "Filter input" | The roles below |
 | Section 19, the button `Export…` beside `Bulk edit` | The entries of `More` |
 | Section 20, stages | Gone. A session that has stages opens with their filters joined, and says so |
 | Section 21, the button `Bulk edit` | The entry of `More` |
