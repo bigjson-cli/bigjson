@@ -33,6 +33,7 @@
 - **The list of files is mounted by nobody yet,** and no page links its style sheet. Both come with `sidebar.ts`.
 - **What the rows of today have and the preview does not show stays:** the mark of pending changes, the bar of an index, the button that closes, files of the session that are missing, `Close 3 files` below a search. The kind of a file goes from the row, as in the design: the title has it.
 - **The path of a file** is the tooltip of its name; the rest of the row has the hint of the click.
+- **The `+` that opens files** stands at the right end of the heading row, beside `All files` or `File`, as a control of its own (coordinator).
 - **A box that is off** (one object) stays in reach of the keys, with its reason.
 
 ## What the third step does with these files

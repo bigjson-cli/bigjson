@@ -10,6 +10,7 @@ import type { Says } from '../src/tallies.ts';
 import { data, type Text } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as view from '../src/texts/files_in_view.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as texts from '../src/texts/sidebar.ts';
 
@@ -48,6 +49,9 @@ class Host implements FileListHost {
   }
   menuOfMissing(path: string) {
     return [{ label: data(`menu of ${path}`), run: () => this.picked.push(path) }];
+  }
+  openFiles(): void {
+    this.picked.push('open');
   }
   emptyList(): void {
     this.emptied += 1;
@@ -289,6 +293,16 @@ describe('the heading', () => {
     mount();
     expect(heading()).toEqual([]);
     expect(name(0).textContent).toContain(view.allFiles);
+  });
+
+  it.each([0, 1, 3])('with %i files has the button that opens files, as a control of its own', (count) => {
+    mount({ files: [file(1), file(2), file(3)].slice(0, count) });
+    const [add, ...others] = shown<HTMLButtonElement>('.add-files');
+    expect(others).toEqual([]);
+    expect([add?.title, add && labelOf(add)]).toEqual([layout.openFiles, layout.openFiles]);
+    expect(add?.closest('.listed')).toBeNull();
+    click(add);
+    expect([host.picked, host.chosen.files]).toEqual([['open'], [1]]);
   });
 
   it('comes and goes with the files', () => {

@@ -19,7 +19,7 @@ import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as texts from './texts/files_in_view.ts';
 import { countUnknown } from './texts/filter_bar.ts';
-import { findFile } from './texts/layout.ts';
+import { findFile, openFiles } from './texts/layout.ts';
 import { hasChanges } from './texts/pending.ts';
 import * as sidebar from './texts/sidebar.ts';
 
@@ -65,6 +65,8 @@ export interface FileListHost {
   /** Says it in the status bar. */
   tell(text: Text): void;
   close(files: readonly FileId[]): void;
+  /** The `+` at the end of the heading. */
+  openFiles(): void;
   /** `button` has opened the menu. */
   menuOf(id: FileId, button: HTMLElement): Items;
   menuOfMissing(path: string): Items;
@@ -191,7 +193,15 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
   const closeListed = h('button.btn.close-listed', { type: 'button', hidden: true });
   const noMatch = h('li.side-note', { hidden: true }, sidebar.noFile);
   root.classList.add('file-list');
-  root.append(h('div.file-head', {}, heading, allRow, search), list, closeListed);
+  const add = h(
+    'button.icon-btn.add-files',
+    { type: 'button', 'aria-label': openFiles, title: openFiles, onclick: () => host.openFiles() },
+    icon('plus'),
+  );
+  root.append(
+    h('div.file-head', {}, h('div.head-row', {}, h('div', {}, heading, allRow), add), search),
+    ...[list, closeListed],
+  );
 
   const rows = new Map<FileId, FileRow>();
   /** By their path. */

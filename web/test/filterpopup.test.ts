@@ -81,7 +81,7 @@ async function page(samples: SampleFile[] = [few()], options = {}): Promise<Open
 const frame = () => document.querySelector<HTMLElement>('.filter-popup');
 const inPopup = <E extends HTMLElement>(selector: string) => frame()?.querySelector(selector) as E;
 const area = () => inPopup<HTMLTextAreaElement>('textarea');
-const state = () => inPopup('[role="status"]').textContent;
+const state = () => inPopup('.popup-foot [role="status"]').textContent;
 const named = (name: string) =>
   [...(frame()?.querySelectorAll('button') ?? [])].find((one) => one.textContent?.startsWith(name));
 const apply = () => named(filterPopup.apply) as HTMLButtonElement;
@@ -213,7 +213,7 @@ it('the state is said when it changes, and not on each key', async () => {
   let said = 0;
   new MutationObserver((records) => {
     said += records.filter(({ addedNodes }) => addedNodes.length > 0).length;
-  }).observe(inPopup('[role="status"]'), { childList: true, characterData: true, subtree: true });
+  }).observe(inPopup('.popup-foot [role="status"]'), { childList: true, characterData: true, subtree: true });
   for (const text of ['l == 1', 'le == 1', 'lev == 1', 'level == 1']) {
     type(text);
     await settle();
@@ -426,12 +426,16 @@ it('the focus goes back to where it was', async () => {
   expect(document.activeElement?.id).toBe('filter-button');
 });
 
-it('the button says that it is open', async () => {
-  const { popup } = await page();
+it('the bar hears that it opens and closes', async () => {
+  const { session, popup } = await page();
+  const heard: boolean[] = [];
+  session.on('filter', () => heard.push(popup.isOpen));
   popup.open();
-  expect($('filter-button').getAttribute('aria-expanded')).toBe('true');
+  await settle();
+  expect(heard.at(-1)).toBe(true);
+  heard.length = 0;
   popup.close();
-  expect($('filter-button').getAttribute('aria-expanded')).toBe('false');
+  expect(heard).toEqual([false]);
 });
 
 it('clear applies nothing', async () => {
@@ -632,4 +636,65 @@ it('it stands below the button, at the right edge of the records', async () => {
   rects.content = { left: 0, right: 390, top: 40, bottom: 800, width: 390 };
   window.dispatchEvent(new Event('resize'));
   expect(place()).toEqual(['374px', '8px', '86px', '704px']);
+});
+
+it('the real tree, lists and code work on one draft', async () => {
+  const { session } = await openPage({ samples: [few()] });
+  await session.setFilter('level == "error" and (n > 5 or n < 2)');
+  const popup = mountFilterPopup(session);
+  popup.open();
+  await says(filterPopup.applied);
+  const boxes = () => [...(frame()?.querySelectorAll<HTMLInputElement>('.popup-edit input') ?? [])];
+  expect(boxes().map(({ value }) => value)).toEqual(['level', 'error', 'n', '5', 'n', '2']);
+  expect(document.activeElement).toBe(boxes()[0]);
+
+  // A suggestion goes into the draft, and a step back takes it out again.
+  await until(() => inPopup('.popup-side button.use') !== null, 'the suggestions');
+  inPopup<HTMLElement>('.popup-side button.use').click();
+  await until(() => boxes().length === 8, 'the new row');
+  await says(filterPopup.notAppliedYet);
+  key('z', { ctrlKey: true });
+  await until(() => boxes().length === 6, 'the step back');
+  await says(filterPopup.applied);
+
+  // The list of a box takes the first `Esc`, the popup the second.
+  boxes()[0]?.focus();
+  key('ArrowDown');
+  await until(() => boxes()[0]?.getAttribute('aria-expanded') === 'true', 'the list');
+  key('Escape');
+  expect(popup.isOpen).toBe(true);
+
+  named(filterPopup.code)?.click();
+  await until(() => area().value === 'level == "error"\nand (\n  n > 5\n  or n < 2\n)', 'the code');
+  type('n > 90');
+  named(filterPopup.tree)?.click();
+  await until(() => boxes().length === 2, 'the tree of the code');
+  key('Enter');
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(session.place?.filter?.text).toBe('n > 90');
+
+  // A field of the sidebar: a row for it, with the focus in its value.
+  popup.open({ field: 'level' });
+  await says(filterPopup.chooseValue('level'));
+  expect(boxes().map(({ value }) => value)).toEqual(['n', '90', 'level', '']);
+  expect(document.activeElement).toBe(boxes()[3]);
+});
+
+it('it works in an object, too', async () => {
+  const { session } = await openPage();
+  const file = session.files.find(({ info }) => info.name === 'orders.json');
+  session.activate(file as NonNullable<typeof file>);
+  await until(() => Boolean(session.place?.windows), 'the object');
+  expect(session.place?.windows?.view.kind).toBe('object');
+  const popup = mountFilterPopup(session);
+  popup.open();
+  await says(filterPopup.noFilter);
+  named(filterPopup.code)?.click();
+  type('$key startswith "o"');
+  await says(filterPopup.notAppliedYet);
+  named(filterPopup.tree)?.click();
+  await until(() => inPopup<HTMLInputElement>('.popup-edit input')?.value === '$key', 'the row');
+  apply().click();
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(session.place?.filter?.text).toBe('$key startswith "o"');
 });
