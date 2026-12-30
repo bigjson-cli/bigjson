@@ -35,6 +35,17 @@ export type Says =
   | { readonly is: 'known'; readonly matched: number; readonly bytes: number }
   | { readonly is: 'failed' };
 
+/** What some files say together. */
+export interface Sum {
+  readonly matched: number;
+  /** The records that were tested. */
+  readonly checked: number;
+  /** All of them are counted, but for those that cannot be. */
+  readonly isWhole: boolean;
+  /** More comes. */
+  readonly isCounting: boolean;
+}
+
 /** A count, and of which state of the file it is. */
 interface Kept {
   readonly count: FileCount;
@@ -232,5 +243,21 @@ export class Tallies {
       matched,
       bytes: counted.reduce((sum, one) => sum + ('bytes' in one ? one.bytes : 0), 0),
     };
+  }
+
+  /** Some files together. `null`: nothing narrows the list, or none of them can be counted. */
+  sum(files: readonly FileId[]): Sum | null {
+    let [matched, checked, isWhole, isCounting] = [0, 0, true, false];
+    const counted = files.flatMap((id) => {
+      const says = this.of(id);
+      return says && says.is !== 'failed' ? [{ id, says }] : [];
+    });
+    for (const { id, says } of counted) {
+      matched += says.matched;
+      checked += this.#count(id)?.checked ?? 0;
+      if (says.is !== 'known') isWhole = false;
+      if (says.is === 'counting') isCounting = true;
+    }
+    return counted.length > 0 ? { matched, checked, isWhole, isCounting } : null;
   }
 }

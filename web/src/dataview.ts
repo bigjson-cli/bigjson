@@ -381,7 +381,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         place.fraction = rows.fraction(id, 0);
       }
       const flow = host.querySelector<HTMLElement>('.flow');
-      if (flow) rows?.drawn(flow);
+      if (flow) drawn(flow);
       session.emit('frame');
     },
     current() {
@@ -420,6 +420,26 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   const placeOf = (line: Line): Place | null => (list ? (list.partOf(line.id)?.place ?? null) : place);
   const rowsOf = (line: Line): Rows | null => (list ? (list.partOf(line.id)?.rows ?? null) : rows);
 
+  /** Rows are on the screen: they get their marks, and the first row of each other file its line. */
+  function drawn(flow: HTMLElement): void {
+    if (!list) {
+      rows?.drawn(flow);
+      return;
+    }
+    const files = new Set<Rows>();
+    let above: string | null = null;
+    for (const row of flow.querySelectorAll<HTMLElement>('.row')) {
+      const line = scroller.lineAt(row);
+      if (!line) continue;
+      const { file } = splitKey(line.id);
+      row.classList.toggle('file-start', above !== null && above !== file);
+      above = file;
+      const own = rowsOf(line);
+      if (own) files.add(own);
+    }
+    for (const own of files) own.drawn(flow);
+  }
+
   /** `Session.place` is that of the first row. */
   function standAtTop(of: OneList<Rows>): void {
     const part = scroller.anchor && of.partOf(scroller.anchor.id);
@@ -436,14 +456,20 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const said = h('span');
   const remedy = h('button.btn', { type: 'button' });
-  const message = h('div.nothing', { role: 'status', hidden: true }, said, remedy);
+  /** Other files have matches. */
+  const elsewhere = h('button.btn', {
+    ...{ type: 'button', hidden: true },
+    onclick: () =>
+      session.choose({ files: session.files.map(({ info }) => info.id), before: null, last: null }),
+  });
+  const message = h('div.nothing', { role: 'status', hidden: true }, said, elsewhere, remedy);
 
   /** The container has records, but none of them matches. That it has none at all, `banner.ts` says. */
   const hasNoMatch = () =>
     scroller.nothing === 'empty' &&
     Boolean(place?.filter) &&
     // All of them can be new ones.
-    (rows?.windows.view.records !== 0 || Boolean(place?.count?.total));
+    (list !== null || rows?.windows.view.records !== 0 || Boolean(place?.count?.total));
 
   /** Below the records that were found, when the user has stopped the search. */
   const stoppedText = h('span');
@@ -528,10 +554,17 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     } else if (place === session.place && scroller.nothing === 'stopped') {
       tellInstead(stoppedSaid, records.searchOn, resume);
     } else if (place && place === session.place && hasNoMatch()) {
-      tellInstead(viewBar.noMatchIn(place.file.info.name), viewBar.showAll, () => {
+      const { inView } = session;
+      const text = list ? viewBar.noMatchInFiles(inView.length) : viewBar.noMatchIn(place.file.info.name);
+      tellInstead(text, viewBar.showAll, () => {
         void session.setSearch('', { isNow: true });
         void session.setFilter('');
       });
+      // Those of a list inside of a file are not in the count of the files.
+      const all = place.path.length === 0 ? session.tallies.all : null;
+      const matched = all && all.is !== 'failed' ? all.matched : 0;
+      elsewhere.hidden = matched === 0 || inView.length === session.files.length;
+      say(elsewhere, elsewhere.hidden ? '' : viewBar.lookInAll(matched));
     } else {
       hideMessage();
     }
@@ -548,6 +581,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     say(said, text);
     remedy.replaceChildren(...[action].flat());
     remedy.onclick = run;
+    elsewhere.hidden = true;
     message.hidden = false;
     if (!message.isConnected) host.append(message);
   }
@@ -668,7 +702,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       scroller.changed(); // the file grew, and now there is a match
     }
   });
-  session.on('frame filter count place', tellState);
+  session.on('frame filter count counts place', tellState);
   // Files can come into view, or go, while the place stays.
   session.on('files', () => {
     if (!place || place !== session.place || place.path.length > 0) return;

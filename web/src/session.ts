@@ -64,7 +64,7 @@ import type {
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
 import { type InScope, Scope } from './scope.ts';
 import { chainOf } from './stages.ts';
-import { Tallies } from './tallies.ts';
+import { type Sum, Tallies } from './tallies.ts';
 import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import { fileFailed } from './texts/files_in_view.ts';
@@ -580,6 +580,10 @@ export class Session {
   /** Several files are in view as one list, and `place` is that of the first row. */
   get isOneOfSeveral(): boolean {
     return this.#place !== null && this.#isPart(this.#place);
+  }
+  /** The matches of all files in view. `null`: nothing narrows them, or they cannot be counted. */
+  get countInView(): Sum | null {
+    return this.tallies.sum(this.#choice.files);
   }
   /** Without it the page says why, in place of changing a record. */
   get canEditRows(): boolean {
@@ -2231,10 +2235,11 @@ export class Session {
 
   /** Stops the count of the view, and with it what still searches for its records. */
   stopCount(): void {
-    const place = this.#place;
-    if (!place?.filter) return;
-    place.stopCount();
-    place.windows?.stopSearching();
+    for (const place of this.#shownPlaces) {
+      if (!place.filter) continue;
+      place.stopCount();
+      place.windows?.stopSearching();
+    }
   }
 
   /** Opens the view again, after a fault or a stopped count. */
