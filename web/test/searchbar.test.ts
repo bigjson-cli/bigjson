@@ -3,7 +3,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
-import type { Place } from '../src/files.ts';
+import type { LineRef, Place } from '../src/files.ts';
 import { resetLayers } from '../src/layers.ts';
 import type { ViewCount } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
@@ -397,6 +397,24 @@ it('who closes the popup calls a filter back that is on its way', async () => {
   backend.release();
   expect(await applied).toBe(false);
   expect(session.place?.filter?.text).toBe('n < 3');
+});
+
+it('a record shown in context stays where it is when the line above goes', async () => {
+  const { session } = await openBar({ samples: [thousand()] });
+  await filterBy(session, 'n < 3');
+  await draftOf(session).setText('n < 3');
+  const top = () => ({ top: isShown('filter-line') ? 134 : 100 });
+  vi.spyOn(session.view, 'elementOf').mockReturnValue({ getBoundingClientRect: top } as never);
+  const update = vi.spyOn(session.view, 'update');
+  let id = '';
+  session.place?.windows?.seek({ fraction: 0 }, 1, (record) => {
+    id = record?.id ?? '';
+  });
+  await until(() => id !== '', 'a record');
+  const line: LineRef = { id, key: '[]', path: [], kind: 'compact' };
+  await session.showInContext(line);
+  expect(isShown('filter-line')).toBe(false);
+  expect(update).toHaveBeenLastCalledWith(expect.any(Function), line, 34);
 });
 
 it('the buttons say what is on', async () => {

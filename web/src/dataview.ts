@@ -608,12 +608,16 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     scroller.select(line);
   }
 
-  function update(change: () => void, pin?: LineRef): void {
-    scroller.update(() => {
-      change();
-      rows?.forget();
-      applyLook();
-    }, pin);
+  function update(change: () => void, pin?: LineRef, lower?: number): void {
+    scroller.update(
+      () => {
+        change();
+        rows?.forget();
+        applyLook();
+      },
+      pin,
+      lower,
+    );
   }
 
   // ----------------------------------------------------------------- places

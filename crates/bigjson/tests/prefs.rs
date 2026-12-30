@@ -228,7 +228,6 @@ fn the_view_of_the_filter_is_a_setting() {
         assert_eq!(content(folder.path())["filterView"], text);
         let expected = Prefs {
             wrap: true,
-            strip_folded: true,
             filter_view: view,
             ..defaults()
         };

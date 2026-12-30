@@ -431,9 +431,10 @@ export class Scroller {
   /**
    * Runs `change`, which alters lines or their look, and keeps the place: the line
    * at the top stays there, or the nearest one around it if it was folded away.
-   * With `pin` that line keeps its place on screen instead.
+   * With `pin` that line keeps its place on screen instead, or stands so many pixels lower: what is
+   * above the records can have gone.
    */
-  update(change: () => void, pin?: LineRef): void {
+  update(change: () => void, pin?: LineRef, lower = 0): void {
     const top = this.#lineAtAnchor();
     const pinned = pin && this.#rowOf(pin);
     change();
@@ -448,7 +449,7 @@ export class Scroller {
       const found = findLine(lines, pin);
       // A key that has another name now stands where it stood, and not where its record begins.
       const isRenamed = lines[found]?.key !== pin.key && pinned.index < lines.length;
-      this.#place(pin.id, isRenamed ? pinned.index : found, pinned.y);
+      this.#place(pin.id, isRenamed ? pinned.index : found, pinned.y + lower);
     } else if (top) {
       const lines = source.lines(anchor.id);
       const line = findLine(lines, top);

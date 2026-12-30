@@ -325,9 +325,17 @@ test('every shortcut', async ({ page, run }) => {
 
   // It opens as code now: the view that was used last.
   await press('f');
-  for (const open of ['ArrowDown', 'Control+Space']) {
+  // In an empty field `↓` asks for nothing, as in every field of several lines.
+  for (const [open, text] of [
+    ['ArrowDown', 'stat'],
+    ['Control+Space', ''],
+  ] as const) {
     await test.step(`${open} opens completion`, async () => {
-      await input.fill('');
+      await input.fill(text);
+      // It opens while something is typed, and closes when the field is left.
+      if (text) await expect(list).toBeVisible();
+      await input.blur();
+      await input.focus();
       await expect(list).toBeHidden();
       await press(open);
       await expect(list).toBeVisible();

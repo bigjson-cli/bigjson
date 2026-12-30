@@ -129,7 +129,7 @@ export interface DataView {
    */
   show(place: Place): void;
   /** Runs a change of folds or look and keeps the top line, or `pin`, where it is on screen. */
-  update(change: () => void, pin?: LineRef): void;
+  update(change: () => void, pin?: LineRef, lower?: number): void;
   goTo(target: GoTarget): void;
   /** Gives the focus to the rows. */
   focus(): void;
@@ -1434,15 +1434,30 @@ export class Session {
       place.draft = '';
       place.refused = null;
     }
-    this.#act(() => {
+    const follow = () => {
       if (wanted.filter !== before) this.#followFilter(place, isDraftApplied);
+    };
+    // The line with the filter goes, and the records move up on the screen: the held one is to stay.
+    let lower = 0;
+    const isSeen = isHeld && place === this.#place;
+    if (isSeen) {
+      const top = () => this.#view.elementOf(held)?.getBoundingClientRect().top ?? 0;
+      const was = top();
+      this.#act(() => {
+        follow();
+        this.emit('filter');
+      });
+      lower = was - top();
+    }
+    this.#act(() => {
+      if (!isSeen) follow();
       if (place !== this.#place) return;
       if (isHeld) {
         const change = () => {
           place.anchor = { id: held.id, line: 0, px: 0 };
           this.#view.show(place);
         };
-        this.#view.update(change, held);
+        this.#view.update(change, held, lower);
         this.#view.flash(held.id);
       } else {
         this.#view.show(place);
