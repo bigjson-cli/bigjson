@@ -5,7 +5,7 @@
 //! is read. What has to arrive in a fixed order, such as an answer before the
 //! events that follow from it, is put in line under one hold of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
@@ -195,7 +195,7 @@ pub struct File {
     /// See [`File::is_unkept`].
     is_unkept: AtomicBool,
     /// The containers inside it that were opened since then: see [`File::hold_until_kept`].
-    held_until_kept: Mutex<Vec<Arc<Track>>>,
+    held_until_kept: Mutex<VecDeque<Arc<Track>>>,
     indexes: FileIndexes,
     pending: pending::FilePending,
     /// Of a dropped copy that is open without a session: see [`Folders::hold_copy`].

@@ -47,6 +47,11 @@ use crate::session::tab::Event;
 /// not found until then are left out: the user waits for the files.
 const FIND_TIME_MAX: Duration = Duration::from_secs(10);
 
+/// The containers of a file that are held until its state is on the disk. Each can still take a
+/// place among the indexes that run, although nobody shows it, so this is well below the number
+/// of those.
+const HELD_MAX: usize = 8;
+
 /// Files that are opened at the same time.
 const OPENERS: usize = 16;
 
@@ -787,6 +792,7 @@ impl Files {
         let state = current.locked().state();
         if !state.files.iter().any(|known| known.key == key) {
             *lock(&file.session) = None;
+            file.hold_no_longer();
         }
         Self::keep_later(current, file, &arrival.moved);
         current.is_due_in(SESSION_WRITE_DELAY);
@@ -861,6 +867,7 @@ impl Files {
         if let Some(seat) = &seat {
             // Nothing more is kept of it. It can also be on its way into the state just now.
             seat.has_left.store(true, Ordering::Release);
+            old.hold_no_longer();
         }
         let before = seat.map(|seat| seat.key.clone());
         let mut gone: Vec<FileKey> = Vec::new();
@@ -960,6 +967,7 @@ impl Files {
         if let (Some(current), Some(seat)) = (self.current(), file.seat()) {
             // First: it can still be on its way into the state.
             seat.has_left.store(true, Ordering::Release);
+            file.hold_no_longer();
             current.take_out(std::slice::from_ref(&seat.key));
         }
     }
@@ -1138,15 +1146,15 @@ impl File {
     /// since then, that one was cleared if another state is in it now, and takes nothing.
     pub(crate) fn keep_from_now(&self) {
         let session = lock(&self.session).clone();
+        let session = session.filter(|session| !session.seat.has_left());
         let Some(InSession {
-            seat,
-            folder,
+            folder: Some(folder),
             stand_in,
+            ..
         }) = session
         else {
-            return;
-        };
-        let Some(folder) = folder.filter(|_| !seat.has_left.load(Ordering::Acquire)) else {
+            // It can have had a place in the session of before.
+            self.hold_no_longer();
             return;
         };
         loop {
@@ -1189,16 +1197,38 @@ impl File {
     }
 
     /// A container that is opened before the state is on the disk can be closed before that,
-    /// too. Its index would go with it, and nobody could save it.
+    /// too. Its index would go with it, and nobody could save it. Of many, the newest ones are
+    /// held: an index that is not saved is only built again.
     pub(super) fn hold_until_kept(&self, track: &Arc<Track>) {
         let mut held = lock(&self.held_until_kept);
         // Asked under the lock: whoever changes the answer takes them all out after that.
-        if self.is_unkept() && !self.indexes_are_homeless() {
-            held.push(Arc::clone(track));
+        if !self.is_to_be_kept() {
+            return;
         }
+        held.push_back(Arc::clone(track));
+        let oldest = if held.len() > HELD_MAX {
+            held.pop_front()
+        } else {
+            None
+        };
+        // The last one to hold it does more than this lock is for.
+        drop(held);
+        drop(oldest);
     }
 
-    /// Nothing of the file is kept, so nobody waits for that.
+    /// Whether [`keep_from_now`](Self::keep_from_now) will save the indexes of its containers.
+    fn is_to_be_kept(&self) -> bool {
+        // Of a container inside a line nothing is saved.
+        if !self.is_unkept() || !self.has_names() || self.indexes_are_homeless() {
+            return false;
+        }
+        let session = lock(&self.session);
+        let session = session.as_ref();
+        session.is_some_and(|session| session.folder.is_some() && !session.seat.has_left())
+    }
+
+    /// Nothing of the file is kept, so nobody waits for that. To be called after each change
+    /// that makes it so.
     pub(super) fn hold_no_longer(&self) {
         let held = std::mem::take(&mut *lock(&self.held_until_kept));
         drop(held);
@@ -2001,43 +2031,152 @@ mod tests {
         files.stop();
     }
 
+    /// The list `name` of a document, opened and closed at once.
+    fn look_at(file: &File, name: &str) -> std::sync::Weak<Track> {
+        let text = fs::read_to_string(&file.path).expect("it is there");
+        let at = text.find(&format!("\"{name}\"")).expect("it has the list");
+        let list = ContainerPath(vec![PathStep::Key(at.to_string())]);
+        Arc::downgrade(&file.track(&list, &Cancel::new()).expect("a list"))
+    }
+
+    /// Its index can end a moment later than nobody holds the list any more.
+    fn is_let_go(what: &str, list: &std::sync::Weak<Track>) {
+        wait_until(what, || list.strong_count() == 0);
+    }
+
+    /// After the end of its index only the file is left.
+    fn is_held(what: &str, list: &std::sync::Weak<Track>) {
+        let has_ended = |list: Arc<Track>| !list.job().is_being_indexed();
+        wait_until(what, || {
+            list.upgrade().is_some_and(has_ended) && list.strong_count() == 1
+        });
+    }
+
+    /// A document with the lists `l0`, `l1` and so on, whose index is done.
+    fn with_lists(folder: &TempDir, files: &Files, count: usize) -> Arc<File> {
+        let path = folder.path().join("lists.json");
+        let lists: Vec<_> = (0..count).map(|n| format!("\"l{n}\":[1]")).collect();
+        fs::write(&path, format!("{{{}}}", lists.join(","))).expect("it is written");
+        let file = files.open(&path, None).expect("it opens");
+        wait_indexed(&file);
+        file
+    }
+
     /// A list that nobody shows any more is held as long as its index can still be saved, and
     /// no longer.
     #[test]
     fn a_list_is_held_until_its_file_is_kept() {
         let folder = tempfile::tempdir().expect("a temporary folder");
-        let path = folder.path().join("a.json");
-        fs::write(&path, r#"{"orders":[1]}"#).expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = with_lists(&folder, &files, 1);
+        is_let_go("a file that is kept", &look_at(&file, "l0"));
+        file.is_kept_later();
+        let list = look_at(&file, "l0");
+        is_held("the end of its index", &list);
+        file.keep_from_now();
+        is_let_go("kept", &list);
+        is_let_go("a file that is kept again", &look_at(&file, "l0"));
+        files.stop();
+    }
+
+    /// Each way in which a file loses what its lists were held for, and a list that is opened
+    /// after that.
+    #[test]
+    fn no_list_is_held_for_a_file_that_is_never_kept() {
+        type Change = fn(&Files, &Arc<File>);
+        let changes: [(&str, Change); 6] = [
+            ("no home", |_, file| file.has_no_home()),
+            // As in a new session that has no name for it, or no room.
+            ("no place in the next session", |_, file| {
+                *lock(&file.session) = None;
+                file.is_kept_later();
+                file.keep_from_now();
+            }),
+            // Old indexes that cannot be deleted.
+            ("no folder", |_, file| {
+                let mut session = lock(&file.session);
+                session.as_mut().expect("it has a place").folder = None;
+                drop(session);
+                file.keep_from_now();
+            }),
+            ("closed", |files, file| files.forget(file)),
+            ("another path", |files, file| {
+                let current = files.current().expect("a session");
+                let mut new = current.locked().state().files[0].clone();
+                new.key = FileKey::random().expect("a key");
+                Files::moves_to(&current, file, (&new, None), &Moved::nothing());
+            }),
+            ("no room", |files, file| {
+                let current = files.current().expect("a session");
+                current.locked().change(|state| {
+                    let known = state.files.remove(0);
+                    while state.files.len() < SESSION_FILES_MAX {
+                        state.files.push(SavedFile {
+                            key: FileKey::random().expect("a key"),
+                            place: FilePlace::Path(
+                                file.path.with_file_name(state.files.len().to_string()),
+                            ),
+                            ..known.clone()
+                        });
+                    }
+                });
+                files.remember(&current, file, None, Origin::Named, Moved::nothing());
+                assert!(file.seat().is_none());
+            }),
+        ];
+        for (what, change) in changes {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let runtime = runtime().expect("a runtime");
+            let _entered = runtime.enter();
+            let files = with_session(&folder);
+            let file = with_lists(&folder, &files, 2);
+            file.is_kept_later();
+            let list = look_at(&file, "l0");
+            is_held(what, &list);
+            change(&files, &file);
+            is_let_go(what, &list);
+            is_let_go(what, &look_at(&file, "l1"));
+            files.stop();
+        }
+    }
+
+    #[test]
+    fn a_list_inside_a_line_is_not_held() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        fs::write(&path, "[1]\n").expect("it is written");
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let files = with_session(&folder);
         let file = files.open(&path, None).expect("it opens");
         wait_indexed(&file);
-        let orders = ContainerPath(vec![PathStep::Key("1".to_owned())]);
-        // Opens it and closes it at once.
-        let look = || Arc::downgrade(&file.track(&orders, &Cancel::new()).expect("a list"));
-        // Its index can end a moment later than that.
-        let is_let_go = |what: &str, list: &std::sync::Weak<Track>| {
-            wait_until(what, || list.strong_count() == 0);
-        };
-        is_let_go("a file that is kept", &look());
         file.is_kept_later();
-        let list = look();
-        // The thread of its index lets go of it a moment after the end. Then only the file is left.
-        let has_ended = |list: Arc<Track>| !list.job().is_being_indexed();
-        wait_until("the end of its index", || {
-            list.upgrade().is_some_and(has_ended) && list.strong_count() == 1
-        });
-        file.keep_from_now();
-        is_let_go("kept", &list);
-        is_let_go("a file that is kept again", &look());
+        let list = ContainerPath(vec![PathStep::Key("0".to_owned())]);
+        let list = Arc::downgrade(&file.track(&list, &Cancel::new()).expect("a list"));
+        is_let_go("a list inside a line", &list);
+        files.stop();
+    }
 
+    #[test]
+    fn only_the_newest_lists_are_held() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = with_lists(&folder, &files, HELD_MAX + 2);
         file.is_kept_later();
-        let list = look();
-        assert!(list.upgrade().is_some());
-        file.has_no_home();
-        is_let_go("a file that has no home", &list);
-        is_let_go("a new list in it", &look());
+        let lists: Vec<_> = (0..HELD_MAX + 2)
+            .map(|n| look_at(&file, &format!("l{n}")))
+            .collect();
+        for (n, list) in lists.iter().enumerate() {
+            if n < 2 {
+                is_let_go("an old one", list);
+            } else {
+                is_held("a new one", list);
+            }
+        }
         files.stop();
     }
 

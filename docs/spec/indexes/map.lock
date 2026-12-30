@@ -71,12 +71,13 @@ files::indexes::refuse c8ec1a1245244dfe
 files::passes::Files::let_go_of_saved c9e2cfefd0a1a123
 files::pending::File::last_step_now 3fcdc5ce8f58ace9
 files::pending::File::may_be_dropped 5c8490d142c070f3
-files::restore::File::hold_until_kept 67e96cdb7e06a10e
+files::restore::File::hold_until_kept 1f8a1a35bb656e41
 files::restore::File::home 410b4d1fc73e71ce
-files::restore::File::keep_from_now 8efd5705c722c2eb
+files::restore::File::is_to_be_kept 32fd3e67619640fc
+files::restore::File::keep_from_now 9e2991ab4a01df40
 files::restore::File::save_growth 0a20b4dcad91399b
-files::restore::Files::forget c67c8a4e3ed460c0
-files::restore::Files::moves_to 172e3de46aa3961f
+files::restore::Files::forget 224c87738ef24747
+files::restore::Files::moves_to 73459379884cb5cd
 files::restore::Files::remember_again 519aaf3330960b46
 files::restore::Files::seat_for_new c342bbbc7f8f864a
 files::restore::can_be_rebuilt b8180d55d11a1350
