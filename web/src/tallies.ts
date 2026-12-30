@@ -48,6 +48,7 @@ interface Running {
   readonly begun: Set<FileId>;
   /** `null` until the answer is there. */
   tally: TallyId | null;
+  isRefused: boolean;
   /** What came before the answer. */
   readonly early: TallyCounts[];
 }
@@ -107,11 +108,16 @@ export class Tallies {
   }
 
   #ask(key: string, files: readonly FileId[]): void {
-    const running: Running = { key, files, begun: new Set(), tally: null, early: [] };
+    const running: Running = { key, files, begun: new Set(), tally: null, isRefused: false, early: [] };
     this.#running = running;
     const connection = this.#connection;
     void this.#host.open(files).then((tally) => {
-      if (tally === null || connection !== this.#connection) return;
+      if (connection !== this.#connection) return;
+      if (tally === null) {
+        running.isRefused = true; // nobody may wait for its counts
+        if (this.#running === running) this.#host.changed();
+        return;
+      }
       running.tally = tally;
       if (this.#running === running) for (const told of running.early.splice(0)) this.told(told);
       // A newer tally ends this one by itself.
@@ -183,6 +189,13 @@ export class Tallies {
     const { matched, bytes, failed, done } = count;
     if (failed) return { is: 'failed' };
     return done ? { is: 'known', matched, bytes } : { is: 'counting', matched };
+  }
+
+  /** Whether a count of it will come. It does not for files behind the first 500, or without a tally. */
+  isOnItsWay(id: FileId): boolean {
+    const running = this.#running;
+    if (!running || running.isRefused || running.key !== this.#key) return false;
+    return running.files.includes(id) && !this.#known(id);
   }
 
   /** What `All files` says: the sum over the lists that can be counted. */
