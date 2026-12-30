@@ -951,6 +951,57 @@ mod tests {
         assert_eq!(places[0]["container"], path_of(new), "{places}");
     }
 
+    /// A window and a preview test the new records when the pass has not. That can take long, and
+    /// ends when nobody waits for the answer any more: their threads are free again.
+    #[test]
+    fn a_test_of_new_records_ends_with_its_request() {
+        let place = Place::new(&[]);
+        let mut page = place.page();
+        let file = page.open(&place.write("a.jsonl"));
+        page.view(&file);
+        // Each expression reads all of each text, slowly: that is more than `PATIENCE` of work.
+        let text = format!("\"{}\"", "ab".repeat(500_000));
+        let insert = json!({ "kind": "insert", "container": [], "after": null, "text": text });
+        for _ in 0..64 {
+            page.ask("change.add", json!({ "file": file.id(), "change": insert }));
+        }
+        let one = |n| format!("$raw matches /([ab]a|[ab]b|a[ab]|b[ab]){{{n}}}[ab]{{0,300}}[cd]/");
+        let filter = (300..312).map(one).collect::<Vec<_>>().join(" or ");
+        let spec = json!({ "mode": "filter", "text": filter });
+        let open = json!({ "file": file.id(), "container": [], "spec": spec });
+        let view = page.ask("view.open", open)["view"]["id"].clone();
+        let app = Arc::clone(&page.reader.app);
+        let until = Instant::now() + PATIENCE;
+        let window = json!({
+            "view": view,
+            "from": { "fraction": 0 },
+            "dir": 1,
+            "count": 1,
+            "inclusive": true,
+        });
+        let preview = json!({ "view": view, "format": "jsonl", "query": "$.map(r => r)" });
+        for (op, fields, places) in [
+            ("view.window", window, &app.work.windows),
+            ("export.preview", preview, &app.work.looks),
+        ] {
+            let all = places.available_permits();
+            let id = page.send(op, fields);
+            // It has begun when it has a thread for a while.
+            let mut looks = 0;
+            while looks < 100 {
+                let is_at_work = places.available_permits() < all;
+                looks = if is_at_work { looks + 1 } else { 0 };
+                assert!(Instant::now() < until, "{op} does not begin");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            page.send("cancel", json!({ "target": id }));
+            while places.available_permits() < all {
+                assert!(Instant::now() < until, "{op} goes on");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
     /// The second reload begins when the hub has the first one and the state does not. It
     /// would look for the lists where they were before both.
     #[test]
