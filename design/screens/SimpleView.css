@@ -103,7 +103,7 @@ aside h2{margin:0;padding:10px 12px 6px;color:var(--muted);font-size:12px;font-w
 #menu>button:is(:hover,[data-hover]):not(:disabled),#menu .sub button:is(:hover,[data-hover]),#menu>button:focus-visible,#menu .sub button:focus-visible{background:var(--active)}
 #menu button:focus-visible{outline-offset:-2px}
 #menu button span{flex:1}#menu button svg{width:12px;height:12px}#menu [aria-expanded=true] svg{transform:rotate(90deg)}
-#menu small{color:var(--muted);font-size:12px}#menu button:disabled{opacity:1;color:var(--faint)}
+#menu small{color:var(--muted);font-size:12px}#menu button:disabled,#menu button[aria-disabled]{opacity:1;color:var(--faint)}#menu>button[aria-disabled]:is(:hover,[data-hover]){background:none}
 #menu .sub{padding-left:14px}
 #menu hr{height:1px;margin:5px 0;border:0;background:var(--border)}
 #menu .levels{display:flex;align-items:center;justify-content:space-between;min-height:32px;padding:0 4px 0 8px}#menu .levels .seg{height:26px}
