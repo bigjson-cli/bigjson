@@ -2,6 +2,7 @@
 // each container the place, the folds and the profile. No DOM, no requests.
 import { type Editor, NOTHING_PENDING, type Pending } from './changes.ts';
 import type { RequestError } from './client.ts';
+import type { FilterDraft } from './filterdraft.ts';
 import { FoldState, keyOf } from './folds.ts';
 import type {
   ContainerIndexes,
@@ -21,6 +22,7 @@ import type {
 } from './protocol/index.ts';
 import type { Left, Shown } from './stages.ts';
 import * as records from './texts/records.ts';
+import { NOTHING, type Wanted } from './wanted.ts';
 import type { Windows } from './windows.ts';
 
 export type LineKind =
@@ -67,10 +69,12 @@ export interface Crumb {
   path: ContainerPath;
 }
 
-/** The condition of the view on screen: the text of the bar, and the stage below which it is. */
+/** What narrows the view on screen: the filter, the search, and the stage below which it is. */
 export interface AppliedFilter {
-  /** What was applied in the bar, trimmed. Empty: only the stage counts. */
+  /** What was applied in the bar, trimmed. Empty: only the search and the stage count. */
   readonly text: string;
+  /** The search, as it was typed. Absent: none. */
+  readonly search?: string;
   readonly highlights: readonly Highlight[];
   /** Fields that it reads and that could be indexed, but are not. */
   readonly unindexed: readonly string[];
@@ -115,6 +119,10 @@ export interface Place {
   readonly stage: Shown;
   /** The stage whose filter stands in the bar. It is `stage` then. */
   readonly editing: StageId | null;
+  /** What stands in the search field. It is applied 300 ms after the last key. */
+  readonly search: string;
+  /** The draft of the filter popup. Made when it is opened for the first time. */
+  readonly filterDraft: FilterDraft | null;
   /** What stands in the input. It stays with the container, as the anchor does. */
   readonly draft: string;
   /** What stands in the query field of the export. It stays with the container. */
@@ -251,6 +259,32 @@ function followed(path: ContainerPath, ids: ReadonlyMap<RecordId, RecordId>): Co
   return id === undefined || inside.some((step) => typeof step === 'number') ? null : [id, ...inside];
 }
 
+/** A view that was asked for. */
+interface Asked {
+  readonly wanted: Wanted;
+  readonly stage: Shown;
+}
+
+/** A view that is on its way. */
+export interface Opening extends Asked {
+  /** The line that is to keep its place, for "Show in context". */
+  readonly held?: LineRef;
+  /** What stood in the bar when it was asked for, and how often that had been written. */
+  readonly bar: { readonly draft: string; readonly writes: number };
+  /** Whether it is there in the end. */
+  isOpen: Promise<boolean>;
+  /** A key in the search has made it old: the view that goes on with its filter. */
+  next: Promise<boolean> | null;
+}
+
+/** A key in the search: it waits for the next one. */
+export interface Pause {
+  timer: ReturnType<typeof setTimeout>;
+  /** Whether the view that ends the pause is there in the end. */
+  readonly isOpen: Promise<boolean>;
+  end(isOpen: Promise<boolean> | boolean): void;
+}
+
 /** `Place`, with what only the session needs. */
 export class TabPlace implements Place {
   readonly file: TabFile;
@@ -277,7 +311,7 @@ export class TabPlace implements Place {
   /** That its stage is gone, until somebody looks at the place. */
   untold: string | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
-  waiting: { readonly text: string; readonly stage: Shown } | null = null;
+  waiting: Asked | null = null;
   /** It was asked for again when the index had come to it. Only the end can bring news then. */
   wasReached = false;
   /** The server was asked for the tree. It ends with the view: from then on it can be another one. */
@@ -288,6 +322,12 @@ export class TabPlace implements Place {
   readonly left = new Map<Shown, Left>();
   /** The records of stages that were counted to the end. */
   readonly stageCounts = new Map<StageId, number>();
+  search = '';
+  /** `null`: the search in the field is applied, or on its way. */
+  pause: Pause | null = null;
+  filterDraft: FilterDraft | null = null;
+  /** The words of an applied filter, once the draft has them from the server: see `wordsOf`. */
+  known: { readonly filter: string; readonly words: string } | null = null;
   draft = '';
   queryDraft = '';
   query: string | null = null;
@@ -302,10 +342,10 @@ export class TabPlace implements Place {
   /** Stops the count of the view. */
   stopCount: () => void = () => {};
   /**
-   * The view that is being opened, the text of its filter, and its stage. An answer to an
-   * older request is dropped.
+   * The view that is being opened: what narrows it, and its stage. An answer to an older request
+   * is dropped.
    */
-  opening: { readonly text: string; readonly stage: Shown } | null = null;
+  opening: Opening | null = null;
   /** The last view that was let go: the server can still speak of it after a save. */
   #before: Told | null = null;
   /** The newest request for the profile. */
@@ -329,7 +369,17 @@ export class TabPlace implements Place {
   }
 
   get applying(): string | null {
-    return this.opening?.text ?? null;
+    return this.opening?.wanted.filter ?? null;
+  }
+
+  /** What narrows the records on the screen. Its stage is `stage`. */
+  get applied(): Wanted {
+    return { ...NOTHING, search: this.filter?.search ?? '', filter: this.filter?.text ?? '' };
+  }
+
+  /** The same with what stands in the search field: what the next view shows. */
+  get wanted(): Wanted {
+    return { ...this.applied, search: this.search };
   }
 
   get isDraft(): boolean {
@@ -631,7 +681,8 @@ export class TabFile implements FileTab {
     this.restored = restored;
     this.#startAgain(depth);
     // The newest one comes last, and the file shows it.
-    for (const { container, filter, query, anchor, fraction, stages = [], stage } of places.toReversed()) {
+    for (const one of places.toReversed()) {
+      const { container, filter, search, query, anchor, fraction, stages = [], stage } = one;
       const place = this.placeAt(container, depth);
       this.place = place;
       place.outline = stages.some(({ text }) => text === '') ? stages : null;
@@ -641,8 +692,11 @@ export class TabFile implements FileTab {
       for (const one of stages) {
         place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
       }
-      const isFiltered = Boolean(filter) || place.stage !== null;
-      place.filter = isFiltered ? { text: filter ?? '', highlights: [], unindexed: [] } : null;
+      const isFiltered = Boolean(filter) || Boolean(search?.trim()) || place.stage !== null;
+      place.filter = isFiltered
+        ? { text: filter ?? '', ...(search && { search }), highlights: [], unindexed: [] }
+        : null;
+      place.search = search ?? '';
       place.draft = filter ?? '';
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;

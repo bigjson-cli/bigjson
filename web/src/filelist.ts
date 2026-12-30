@@ -1,0 +1,450 @@
+// The list of the open files: which of them are in view, how many records of each match, and the
+// menu of each (design of the simple view, section 7). It knows no session: `FileListHost` gives
+// it what it shows, and gets what is clicked.
+import {
+  allInView,
+  type Chosen,
+  viewAll as chooseAll,
+  viewOnly as chooseOnly,
+  toggle,
+  touched,
+  viewRange,
+} from './chosen.ts';
+import { icon } from './dom.ts';
+import { h, openMenu, type StrictItem, say, sayAs } from './doors.ts';
+import { formatCount } from './format.ts';
+import type { FileId } from './protocol/index.ts';
+import type { Says } from './tallies.ts';
+import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
+import * as texts from './texts/files_in_view.ts';
+import { countUnknown } from './texts/filter_bar.ts';
+import { findFile, openFiles } from './texts/layout.ts';
+import { hasChanges } from './texts/pending.ts';
+import * as sidebar from './texts/sidebar.ts';
+
+/** With more open files than this, they can be found by name. */
+const FILES_WITHOUT_SEARCH = 20;
+
+/** An open file as its row shows it. */
+export interface ListedFile {
+  readonly id: FileId;
+  readonly name: string;
+  readonly path: string;
+  /** One that is an object is viewed on its own. */
+  readonly isList: boolean;
+  readonly records: number;
+  /** In bytes. */
+  readonly size: number;
+  /** In the place of records and size: how far an index is. */
+  readonly state: Text | null;
+  /** How far it is, from 0 to 100. */
+  readonly share: number;
+  readonly hasChanges: boolean;
+}
+
+/** A file of the session that is not open. */
+export interface MissingOne {
+  readonly path: string;
+  readonly name: string;
+  readonly reason: Text;
+}
+
+type Items = (StrictItem | '-')[];
+
+export interface FileListHost {
+  readonly files: readonly ListedFile[];
+  readonly missing: readonly MissingOne[];
+  readonly chosen: Chosen;
+  /** The matches of a file; `null`: nothing narrows the list. */
+  says(id: FileId): Says | null;
+  /** The same for all files together. */
+  readonly all: Says | null;
+  /** Another choice, or another last click. It calls the function that `mountFileList` gave. */
+  choose(next: Chosen): void;
+  /** Says it in the status bar. */
+  tell(text: Text): void;
+  close(files: readonly FileId[]): void;
+  /** The `+` at the end of the heading. */
+  openFiles(): void;
+  /** `button` has opened the menu. */
+  menuOf(id: FileId, button: HTMLElement): Items;
+  menuOfMissing(path: string): Items;
+  /** The row with the focus has gone, and there is no other one. */
+  emptyList(): void;
+}
+
+/** Billions are written short: the full number does not fit the sidebar. */
+const shortCount = (count: number): Text =>
+  count >= 1e9 ? sidebar.billion(+(count / 1e9).toFixed(1)) : data(formatCount(count));
+
+/** What the box and the name of a row show. */
+interface Shown {
+  readonly name: Text;
+  readonly path: Text | null;
+  /** With one open file there is no box. */
+  readonly hasBox: boolean;
+  readonly isIn: boolean | 'mixed';
+  readonly isAlone: boolean;
+  /** What a click on the box does, or why it does nothing. */
+  readonly boxHint: Text;
+  readonly isOff: boolean;
+  readonly nameHint: Text;
+  readonly says: Says | null;
+  readonly info: Text;
+  readonly share: number;
+  readonly hasChanges: boolean;
+}
+
+/** A row with a box and a name: a file, or all of them. */
+class Row {
+  readonly box: HTMLButtonElement;
+  readonly pick: HTMLButtonElement;
+  readonly #name = h('span.of-file');
+  readonly #changed = h('i.changed', {
+    ...{ role: 'img', 'aria-label': hasChanges, title: hasChanges, hidden: true },
+  });
+  readonly #matches = h('small.matches');
+  readonly #info = h('small.info');
+  readonly #bar = h('i.progress');
+  readonly item: HTMLElement;
+  /** What stands there now: a row that is the same is not written again. */
+  #now = '';
+
+  constructor(item: HTMLElement, onBox: (event: MouseEvent) => void, onName: (event: MouseEvent) => void) {
+    this.item = item;
+    this.box = h(
+      'button.tickbox',
+      { type: 'button', role: 'checkbox', onclick: onBox },
+      h('i.tick', {}, icon('check')),
+    );
+    this.pick = h(
+      'button.pick',
+      { type: 'button', onclick: onName },
+      h('span.name', {}, this.#name, this.#changed),
+      this.#info,
+    );
+    item.append(this.box, this.pick, this.#bar);
+  }
+
+  show(shown: Shown): void {
+    const now = JSON.stringify(shown);
+    if (now === this.#now) return;
+    this.#now = now;
+    const { box, pick, item } = this;
+    const { says, isIn, isAlone, isOff } = shown;
+    say(this.#name, shown.name);
+    if (shown.path) sayAs(this.#name, 'title', shown.path);
+    this.#changed.hidden = !shown.hasChanges;
+    this.#bar.style.width = shown.share > 0 ? `${shown.share}%` : '0px';
+    say(this.#info, shown.info);
+    box.hidden = !shown.hasBox;
+    box.setAttribute('aria-checked', String(isIn));
+    sayAs(box, 'title', shown.boxHint);
+    sayAs(box, 'aria-label', shown.path ? texts.inViewName(shown.name) : texts.allInView);
+    if (isOff) box.setAttribute('aria-disabled', 'true');
+    else box.removeAttribute('aria-disabled');
+    sayAs(pick, 'title', shown.nameHint);
+    if (isAlone) pick.setAttribute('aria-current', 'true');
+    else pick.removeAttribute('aria-current');
+    item.classList.toggle('on', isIn === true);
+    item.classList.toggle('nil', says?.is === 'known' && says.matched === 0);
+    if (says) {
+      say(this.#matches, wordsOf(says));
+      this.#info.before(this.#matches);
+    } else this.#matches.remove();
+  }
+}
+
+function wordsOf(says: Says): Text {
+  if (says.is === 'failed') return texts.notCounted;
+  if (says.is === 'counting') return countUnknown;
+  return says.matched === 0 ? texts.matched(0) : texts.matchesWithSize(says.matched, says.bytes);
+}
+
+const iconButton = (cls: 'more' | 'close', props: Parameters<typeof h>[1]) =>
+  h(`button.icon-btn.row-button.${cls}`, { type: 'button', ...props }, icon(cls));
+
+const moreButton = () => {
+  const { more } = common;
+  return iconButton('more', { 'aria-label': more, title: more, 'aria-haspopup': 'menu' });
+};
+
+interface FileRow {
+  readonly row: Row;
+  readonly close: HTMLElement;
+}
+interface MissingRow {
+  readonly item: HTMLElement;
+  readonly open: HTMLElement;
+  readonly name: HTMLElement;
+  readonly reason: HTMLElement;
+}
+
+/** Fills `root`. The answer is to be called whenever the host has something else to show. */
+export function mountFileList(root: HTMLElement, host: FileListHost): () => void {
+  const heading = h('h2');
+  const search = h('input.field-search', {
+    ...{ type: 'search', placeholder: findFile, 'aria-label': findFile },
+    ...{ autocomplete: 'off', spellcheck: false, hidden: true },
+  });
+  const allRow = h('div.listed.all');
+  const list = h('ul', { 'aria-label': sidebar.files });
+  const closeListed = h('button.btn.close-listed', { type: 'button', hidden: true });
+  const noMatch = h('li.side-note', { hidden: true }, sidebar.noFile);
+  root.classList.add('file-list');
+  const add = h(
+    'button.icon-btn.add-files',
+    { type: 'button', 'aria-label': openFiles, title: openFiles, onclick: () => host.openFiles() },
+    icon('plus'),
+  );
+  root.append(
+    h('div.file-head', {}, h('div.head-row', {}, h('div', {}, heading, allRow), add), search),
+    ...[list, closeListed],
+  );
+
+  const rows = new Map<FileId, FileRow>();
+  /** By their path. */
+  const gone = new Map<string, MissingRow>();
+  /** The file that was in view alone at last. */
+  let alone: FileId | null = null;
+
+  // -------------------------------------------------------------- the choice
+
+  function choose(next: Chosen): void {
+    if (next !== host.chosen) host.choose(next);
+  }
+
+  function toggleOne(id: FileId): void {
+    const { files, chosen } = host;
+    // One object says why in its box, and with one file there is nothing to choose.
+    if (files.length < 2 || !files.find((file) => file.id === id)?.isList) return;
+    const next = toggle(chosen, id, files);
+    if (!next) host.tell(texts.oneStays);
+    choose(next ?? touched(chosen, id));
+  }
+
+  function clicked(id: FileId, event: MouseEvent, isBox: boolean): void {
+    // The second click of two would lead back.
+    if (event.detail > 1 && !isBox) return;
+    if (event.shiftKey) choose(viewRange(host.chosen, id, host.files));
+    else if (isBox || event.ctrlKey || event.metaKey) toggleOne(id);
+    else choose(chooseOnly(host.chosen, id));
+  }
+
+  const clickedAll = (event: MouseEvent, isBox: boolean) => {
+    if (event.detail > 1 && !isBox) return;
+    choose(chooseAll(host.chosen, host.files));
+  };
+  const all = new Row(
+    allRow,
+    (event) => clickedAll(event, true),
+    (event) => clickedAll(event, false),
+  );
+
+  // ---------------------------------------------------------------- the rows
+
+  function makeRow(id: FileId): FileRow {
+    const row = new Row(
+      h('li.listed'),
+      (event) => clicked(id, event, true),
+      (event) => clicked(id, event, false),
+    );
+    const more = moreButton();
+    more.onclick = () => openMenu(more, host.menuOf(id, more), { align: 'right', label: common.more });
+    const close = iconButton('close', { title: common.close, onclick: () => host.close([id]) });
+    row.item.append(more, close);
+    return { row, close };
+  }
+
+  function makeMissing({ path, name: named }: MissingOne): MissingRow {
+    const [name, reason, more] = [h('span.name'), h('small.reason'), moreButton()];
+    const open = h('button.pick', { type: 'button', 'aria-haspopup': 'menu' }, name, reason);
+    for (const button of [open, more]) {
+      button.onclick = () => openMenu(button, host.menuOfMissing(path), { label: data(named) });
+    }
+    return { item: h('li.listed.missing', {}, open, more), open, name, reason };
+  }
+
+  function showAll(): void {
+    const { files, chosen } = host;
+    const lists = files.filter(({ isList }) => isList);
+    const sum = (of: 'records' | 'size') => lists.reduce((all, file) => all + file[of], 0);
+    const isIn = allInView(chosen, files);
+    const hint = isIn === true ? texts.back : texts.viewAll;
+    all.show({
+      ...{ name: texts.allFiles, path: null, hasBox: true, isIn, isAlone: false, isOff: false },
+      ...{ boxHint: hint, nameHint: hint, says: host.all, share: 0, hasChanges: false },
+      info: sidebar.recordsAndSize(shortCount(sum('records')), sum('size')),
+    });
+  }
+
+  function showFile(file: ListedFile, inView: ReadonlySet<FileId>): void {
+    const { id, isList, state, share } = file;
+    const { before } = host.chosen;
+    const { row, close } = rows.get(id) as FileRow;
+    const isIn = inView.has(id);
+    const isAlone = isIn && inView.size === 1;
+    const hintOfBox = isAlone ? texts.oneStays : isIn ? texts.removeFromView : texts.addToView;
+    const hintOfOne = before ? texts.backToFiles(before.length) : texts.isInView;
+    row.show({
+      ...{
+        name: data(file.name),
+        path: data(file.path),
+        hasBox: host.files.length > 1,
+        isIn,
+        isAlone,
+        isOff: !isList,
+        share,
+      },
+      boxHint: isList ? hintOfBox : texts.oneObject,
+      nameHint: isAlone ? hintOfOne : texts.viewOnly,
+      ...{ says: host.says(id), hasChanges: file.hasChanges },
+      info: state ?? sidebar.recordsAndSize(shortCount(file.records), file.size),
+    });
+    const label = sidebar.closeNamed(file.name);
+    if (close.getAttribute('aria-label') !== label) sayAs(close, 'aria-label', label);
+  }
+
+  const place = (item: HTMLElement, at: number) => {
+    if (list.children[at] !== item) list.insertBefore(item, list.children[at] ?? null);
+  };
+
+  function show(): void {
+    const { files, missing, chosen } = host;
+    const focus = document.activeElement;
+    const before = listedItems();
+    /** The place in the list of the row that had the focus and goes. */
+    let focused = -1;
+    /** The path of a missing file whose row had the focus and goes. */
+    let lost: string | null = null;
+    const paths = new Set(missing.map(({ path }) => path));
+    for (const [path, { item }] of gone) {
+      if (paths.has(path)) continue;
+      if (item.contains(focus)) [focused, lost] = [before.indexOf(item), path];
+      item.remove();
+      gone.delete(path);
+    }
+    const ids = new Set(files.map(({ id }) => id));
+    for (const [id, { row }] of rows) {
+      if (ids.has(id)) continue;
+      if (row.item.contains(focus)) focused = before.indexOf(row.item);
+      row.item.remove();
+      rows.delete(id);
+    }
+
+    const isOne = files.length < 2;
+    if (isOne && allRow.contains(focus)) focused = 0;
+    if (heading.hidden !== !isOne) heading.hidden = !isOne;
+    if (allRow.hidden !== isOne) allRow.hidden = isOne;
+    const title = files.length === 1 ? texts.fileHeading : sidebar.files;
+    if (heading.textContent !== title) say(heading, title);
+    if (root.classList.contains('one') !== isOne) root.classList.toggle('one', isOne);
+
+    if (!isOne) showAll();
+    const inView = new Set(chosen.files);
+    // A row is changed, never made again, so that the focus and a double click survive.
+    files.forEach((file, at) => {
+      if (!rows.has(file.id)) rows.set(file.id, makeRow(file.id));
+      showFile(file, inView);
+      place((rows.get(file.id) as FileRow).row.item, at);
+    });
+    missing.forEach((file, at) => {
+      const row = gone.get(file.path) ?? makeMissing(file);
+      gone.set(file.path, row);
+      if (row.name.textContent !== file.name) say(row.name, data(file.name));
+      if (row.reason.textContent !== file.reason) say(row.reason, file.reason);
+      if (row.open.title !== file.path) sayAs(row.open, 'title', data(file.path));
+      place(row.item, files.length + at);
+    });
+    place(noMatch, files.length + missing.length);
+    showListed();
+
+    const [only = null] = chosen.files.length === 1 ? chosen.files : [];
+    if (only !== alone && only !== null) rows.get(only)?.row.item.scrollIntoView?.({ block: 'nearest' });
+    alone = only;
+    if (focused >= 0) refocus(focused, lost);
+  }
+
+  /** The row with the focus has gone. */
+  function refocus(at: number, lost: string | null): void {
+    const listed = listedItems();
+    // What was missing and is open now has the focus; else the next one that is listed.
+    const opened = lost === null ? undefined : host.files.find(({ path }) => path === lost);
+    const own = opened && rows.get(opened.id)?.row.item;
+    const next = own && listed.includes(own) ? own : (listed[at] ?? listed.at(-1));
+    if (next) next.querySelector<HTMLElement>('.pick')?.focus();
+    else if (search.hidden) host.emptyList();
+    else search.focus();
+  }
+
+  const listedItems = () =>
+    [...list.querySelectorAll<HTMLElement>('.listed')].filter(({ hidden }) => !hidden);
+
+  // ------------------------------------------------------------- Find a file
+
+  const isWanted = ({ name }: { name: string }) =>
+    name.toLowerCase().includes(search.value.trim().toLowerCase());
+
+  function showListed(): void {
+    const { files, missing } = host;
+    const isShort = files.length <= FILES_WITHOUT_SEARCH;
+    if (search.hidden !== isShort) search.hidden = isShort;
+    if (isShort) search.value = '';
+    const [listed, found] = [files.filter(isWanted), missing.filter(isWanted)];
+    const [ids, paths] = [new Set(listed.map(({ id }) => id)), new Set(found.map(({ path }) => path))];
+    const items = [
+      ...[...rows].map(([id, { row }]) => [row.item, !ids.has(id)] as const),
+      ...[...gone].map(([path, { item }]) => [item, !paths.has(path)] as const),
+      [noMatch, search.value.trim() === '' || listed.length + found.length > 0] as const,
+    ];
+    for (const [item, isHidden] of items) if (item.hidden !== isHidden) item.hidden = isHidden;
+    const hadFocus = document.activeElement === closeListed;
+    const isOff = search.value.trim() === '' || listed.length === 0;
+    if (closeListed.hidden !== isOff) closeListed.hidden = isOff;
+    if (!isOff) say(closeListed, sidebar.closeFiles(listed.length));
+    if (!hadFocus || !isOff) return;
+    if (!search.hidden) search.focus();
+    else rows.get(host.chosen.files[0] ?? (files[0]?.id as FileId))?.row.pick.focus();
+  }
+
+  search.oninput = showListed;
+  closeListed.onclick = () => host.close(host.files.filter(isWanted).map(({ id }) => id));
+
+  // -------------------------------------------------------------------- keys
+
+  /** The file of a name. `null`: it is another element, or `All files`. */
+  const fileOf = (target: EventTarget | null) =>
+    [...rows].find(([, { row }]) => row.pick === target)?.[0] ?? null;
+
+  root.addEventListener('keydown', (event) => {
+    // not a text: a selector of elements
+    const button = (event.target as Element).closest<HTMLElement>('.tickbox, .pick');
+    if (!button) return;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step !== undefined) {
+      const kind = button.matches('.pick') ? '.pick' : '.tickbox';
+      const column = [...root.querySelectorAll<HTMLElement>(kind)].filter((one) => !one.closest('[hidden]'));
+      event.preventDefault();
+      column.at((column.indexOf(button) + step) % column.length)?.focus();
+    } else if (event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
+      event.preventDefault();
+      if (allInView(host.chosen, host.files) !== true) choose(chooseAll(host.chosen, host.files));
+    } else if (event.key === ' ') {
+      const id = fileOf(button);
+      if (id === null) return;
+      event.preventDefault();
+      if (!event.repeat) toggleOne(id);
+    }
+  });
+  root.addEventListener('keyup', (event) => {
+    // Firefox makes a click of it, also when the key that went down was used.
+    if (event.key === ' ' && fileOf(event.target) !== null) event.preventDefault();
+  });
+  // A click with Shift would select the words between two rows.
+  root.addEventListener('mousedown', (event) => {
+    if (event.shiftKey && !(event.target instanceof HTMLInputElement)) event.preventDefault();
+  });
+
+  return show;
+}

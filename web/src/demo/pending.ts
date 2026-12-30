@@ -198,7 +198,15 @@ function questionAbout(reasons: readonly Reason[]): Text {
   return quitting.asked(quitting.andLast(before, last.fact), how);
 }
 
+/**
+ * Is told of the records of a whole file that a step has touched, and gives what tells its tab.
+ * `null`: all of them are others now, or the file is closed.
+ */
+export type Follower = (file: FileId, touched: KeySet | null) => (() => void) | undefined;
+
 export class DemoPending {
+  /** Who looks after files without a view. */
+  readonly followers = new Set<Follower>();
   readonly #server: DemoServer;
   readonly #files = new Map<FileId, FileChanges>();
   readonly #asked = new WeakMap<DemoTab, Asked>();
@@ -390,10 +398,12 @@ export class DemoPending {
   forget(id: FileId): void {
     const old = this.#files.get(id);
     this.#files.delete(id);
-    if (!this.#server.has(id)) return;
-    const file = this.#server.file(id);
-    file.rev += 1;
-    for (const [key, path] of old?.profiled ?? []) this.#of(file).profiled.set(key, path);
+    if (this.#server.has(id)) {
+      const file = this.#server.file(id);
+      file.rev += 1;
+      for (const [key, path] of old?.profiled ?? []) this.#of(file).profiled.set(key, path);
+    }
+    for (const follow of this.followers) follow(id, null);
   }
 
   // ------------------------------------------------------------------- steps
@@ -429,8 +439,17 @@ export class DemoPending {
   }
 
   /** Gives what tells the tabs. */
-  step(file: DemoFile, step: 'undo' | 'redo' | 'discard' | { revert: number }): () => void {
+  step(
+    file: DemoFile,
+    step: 'undo' | 'redo' | 'discard' | { undo: number } | { revert: number },
+  ): () => void {
     const changes = this.#mayStep(file);
+    if (typeof step === 'object' && 'undo' in step) {
+      // Only the step that has made this change. One that has reverted changes has made none.
+      const [made] = changes.undo.at(-1)?.added ?? [];
+      if (made?.entry.seq !== step.undo) throw refused(editing.noSuchChange);
+      return this.step(file, 'undo');
+    }
     if (step === 'undo') {
       const last = changes.undo.pop();
       if (!last) return quiet;
@@ -521,6 +540,9 @@ export class DemoPending {
       for (const { kept, count } of here) {
         if (isSettled) kept?.settle();
         if (count) reports.push(count.follow(touched));
+      }
+      if (rows === overlay.root) {
+        for (const follow of this.followers) reports.push(follow(file.info.id, touched) ?? quiet);
       }
     }
 
@@ -737,7 +759,9 @@ export class DemoPending {
     checkAround(place);
     if (overlay.rowsOf(place).isGone) throw gone();
     if (set.size === 0) return null;
-    const { text, within } = spec;
+    const { text } = spec;
+    // Blanks alone are no search.
+    const within = spec.within?.filter((link) => !link.search || link.text.trim() !== '');
     const where: BulkWhere = {
       mode: 'filter',
       text: cut(text),

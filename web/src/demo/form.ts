@@ -1,17 +1,8 @@
 // The tree of a filter, as `analyze` gives it: levels of `and` and `or`, and rows. It is cut from
 // the tokens, as in the program (`cond/form.rs`).
+import type { FilterJoin, FilterNode, FilterValue, FilterValueKind } from '../protocol/index.ts';
 import { FORM_NODES } from './limits.ts';
 import { type Lexeme, parse, QueryError, tokenize } from './query.ts';
-
-// As the protocol has them. They go when it does.
-type FilterJoin = 'and' | 'or';
-type FilterValueKind = 'text' | 'number' | 'bool' | 'null' | 'date' | 'pattern' | 'kind' | 'field';
-type FilterValue = { is: FilterValueKind; text: string; plain?: string };
-export type FilterNode = { start: number; end: number; not?: boolean } & (
-  | { kind: 'level'; join: FilterJoin; nodes: FilterNode[] }
-  | { kind: 'row'; field: string; op: string; right: FilterValue[] }
-  | { kind: 'code'; text: string }
-);
 
 const LITERALS: Partial<Record<Lexeme['type'], FilterValueKind>> = {
   ...{ string: 'text', number: 'number', bool: 'bool', null: 'null' },
@@ -168,11 +159,11 @@ class Cut {
     const [first, ...rest] = this.#tokens.slice(from, to);
     if (!first || !['field', 'dot', 'meta'].includes(first.type)) return false;
     return rest.every(({ type, value }, i) => {
-      if (type === 'field' || type === 'dot' || type === 'string') return true;
+      // A number behind a path stands in brackets, or behind a sign that is refused here.
+      if (type === 'field' || type === 'dot' || type === 'string' || type === 'number') return true;
       if (type === 'punct') return value === '[' || value === ']' || value === '*';
-      // A sign or a number outside of brackets is a calculation.
+      // A sign outside of brackets is a calculation.
       const before = i === 0 ? first.value : rest[i - 1]?.value;
-      if (type === 'number') return before === '[' || before === '-';
       return type === 'op' && (value === '-' || value === '*') && before === '[';
     });
   }

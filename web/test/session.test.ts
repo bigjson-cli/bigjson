@@ -299,6 +299,18 @@ describe('a list that the index has not reached', () => {
     expect(new Set(asked).size).toBe(1);
   });
 
+  it('has the search that is typed meanwhile', async () => {
+    const { session, asked, step } = await restart();
+    const search = session.setSearch('total');
+    for (let at = 0; at < 4; at++) await step(true);
+    expect(await search).toBe(true);
+    expect(session.place).toMatchObject({ stage: 1, filter: { text: 'total > 2', search: 'total' } });
+    expect(JSON.parse(asked.at(-1) as string)[1].within).toEqual([
+      { text: 'total', search: true },
+      { text: 'total > 1' },
+    ]);
+  });
+
   it('keeps its stage also when a message had no room for the filters', async () => {
     const { session, step, list } = await restart(4, false);
     expect(session.place).toMatchObject({ path: [list], stage: 1, stages: [{ text: 'total > 1' }] });
@@ -496,6 +508,18 @@ describe('a list whose stages a message had no room for', () => {
     });
   }
 
+  it('a search stays when its stage is gone', async () => {
+    const { session, backend, place, answer, go, opened } = await besideList();
+    backend.reply = ({ op }) => (op === 'stages.get' ? 'hold' : undefined);
+    await go();
+    const search = session.setSearch('total', { isNow: true });
+    await settle();
+    answer([SECOND]);
+    expect(await search).toBe(true);
+    expect(opened()).toEqual([{ mode: 'filter', text: '', within: [{ text: 'total', search: true }] }]);
+    expect(place).toMatchObject({ stage: null, filter: { text: '', search: 'total' } });
+  });
+
   it('it is asked for the tree once, and tells of it', async () => {
     const { session, backend, place, push, go } = await besideList();
     backend.reply = ({ op }) => (op === 'stages.get' ? 'hold' : undefined);
@@ -533,7 +557,7 @@ describe('a list whose stages a message had no room for', () => {
     const [older, newer] = backend.requests('stages.get').filter(({ container }) => container.length > 0);
     backend.push({ ...failure('internal'), re: older?.id });
     await settle();
-    expect(place).toMatchObject({ failed: null, opening: { text: 'total > 5' } });
+    expect(place).toMatchObject({ failed: null, opening: { wanted: { filter: 'total > 5' } } });
     backend.push({ ...failure('internal'), re: newer?.id });
     expect(await entered).toBe(false);
     expect(place.failed).toMatchObject({ code: 'internal' });
@@ -1068,6 +1092,18 @@ describe('settings are stored', () => {
     expect(notices).toEqual([]);
   });
 
+  it('the view of the filter too', async () => {
+    const { session, backend } = await start();
+    const look = vi.fn();
+    session.on('look', look);
+    expect(session.filterView).toBe('tree');
+    session.setFilterView('tree');
+    session.setFilterView('code');
+    expect(session.filterView).toBe('code');
+    expect(look).toHaveBeenCalledTimes(1);
+    expect(backend.requests('prefs.set')).toMatchObject([{ key: 'filterView', value: 'code' }]);
+  });
+
   it('and read at the start', async () => {
     const prefs: Prefs = {
       theme: 'light',
@@ -1075,7 +1111,7 @@ describe('settings are stored', () => {
       colours: false,
       depth: null,
       stripFolded: false,
-      filterView: 'tree',
+      filterView: 'code',
       history: [],
       queries: [],
     };
@@ -1084,6 +1120,7 @@ describe('settings are stored', () => {
     });
     expect([session.look, session.theme]).toEqual([{ wrap: true, colours: false }, 'light']);
     expect(session.place?.folds.depth).toBe(Number.POSITIVE_INFINITY);
+    expect(session.filterView).toBe('code');
   });
 });
 

@@ -370,15 +370,21 @@ export class DemoServer {
 
 /** Of these only the newest one of a tab matters: it ends the older ones. */
 const REPLACED = ['analyze', 'query.analyze', 'export.preview', 'bulk.preview'] as const;
-const isReplaced = (op: string): op is (typeof REPLACED)[number] =>
-  (REPLACED as readonly string[]).includes(op);
+/**
+ * What a request replaces of its tab. The check of a filter, which asks for the tree, and the
+ * list below one of its boxes do not end each other. `null`: nothing.
+ */
+function laneOf(message: RequestMessage): string | null {
+  if (!(REPLACED as readonly string[]).includes(message.op)) return null;
+  return message.op === 'analyze' && message.tree ? 'analyze, tree' : message.op;
+}
 
 /** The server's side of one connection. */
 export class DemoTab {
   readonly views = new Map<ViewId, DemoView>();
   readonly #server: DemoServer;
   readonly #deliver: (text: string) => void;
-  readonly #running = new Map<number, { op: string; stop: AbortController }>();
+  readonly #running = new Map<number, { op: string; lane: string | null; stop: AbortController }>();
 
   /** @param deliver takes each message to the page, as JSON text */
   constructor(server: DemoServer, deliver: (text: string) => void) {
@@ -401,10 +407,10 @@ export class DemoTab {
       setTimeout(() => this.send({ ev: 'error', ...error }));
       return;
     }
-    const { op } = message;
-    if (isReplaced(op)) for (const id of [...this.#running.keys()]) this.stop(id, [op]);
+    const lane = laneOf(message);
+    if (lane) for (const other of this.#running.values()) if (other.lane === lane) other.stop.abort();
     const stop = new AbortController();
-    this.#running.set(message.id, { op: message.op, stop });
+    this.#running.set(message.id, { op: message.op, lane, stop });
     void this.#work(message, stop.signal).finally(() => this.#running.delete(message.id));
   }
 
