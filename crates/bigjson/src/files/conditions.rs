@@ -91,6 +91,24 @@ pub(crate) struct List {
     pub container: ContainerPath,
 }
 
+impl List {
+    /// What the tally of a tab has in the place of a list. No view has it, so a tally takes no
+    /// room of a view, and the next tally of the tab replaces it.
+    pub fn of_tally(tab: u64) -> Self {
+        Self {
+            tab: u64::MAX - tab,
+            file: FileId(0),
+            container: ContainerPath(Vec::new()),
+        }
+    }
+
+    /// Whether one of the two is the tally of the tab in which the other is a view. The page
+    /// gives both the next filter, one after the other.
+    fn goes_with(&self, other: &Self) -> bool {
+        *self == Self::of_tally(other.tab) || *other == Self::of_tally(self.tab)
+    }
+}
+
 impl Use {
     /// A window or an export can still have it when the view is closed.
     fn is_live(&self) -> bool {
@@ -314,11 +332,16 @@ impl Uses {
     }
 
     /// The name of the filter whose view will be closed when the next one of this
-    /// list is open: that of the newest one. `None` when another view has it, too.
+    /// list is open: that of the newest one. `None` when another view has it, too, but for the
+    /// tally of the tab, and for a tally the views of its tab.
     fn replaced(&self, list: &List, is_open: bool) -> Option<&str> {
         let rooms = self.by_name.iter().flat_map(|(name, one)| {
             let rooms = one.rooms.iter();
-            rooms.map(move |room| (room, name.as_str(), one.rooms.len() == 1))
+            rooms.map(move |room| {
+                let mut others = one.rooms.iter().filter(|other| other.number != room.number);
+                let is_only = others.all(|other| other.list.goes_with(&room.list));
+                (room, name.as_str(), is_only)
+            })
         });
         let own = rooms.filter(|(room, ..)| room.is_open == is_open && room.list == *list);
         let (_, name, is_only) = own.max_by_key(|(room, ..)| room.number)?;
