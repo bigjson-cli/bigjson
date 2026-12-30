@@ -238,18 +238,6 @@ it('a long text that was asked for in full is searched to its end', () => {
   expect(marksOf([renderLine(line as Line, record, false, marks)])).toEqual(['needle']);
 });
 
-it('at most 1,000 names in a row', () => {
-  const names = Array.from({ length: 1_100 }, () => '"x":1').join();
-  expect(marksOf(searchedRows(recordOf(`{${names.slice(0, 600)}}`), false, 'x'))).toHaveLength(100);
-  const [line] = buildLines({
-    ...{ record: recordOf(`{${names}}`), folds: new FoldState(), isMember: false, children: null },
-    ...{ openWhole: 1_000, opened: () => ({ state: 'text', text: '', bytes: 1, cut: false }) },
-  } as Parameters<typeof buildLines>[0]);
-  const marks = new Marks({ text: '', search: 'x', highlights: [], unindexed: [] });
-  const wrapped = renderLine(line as Line, recordOf(`{${names}}`), true, marks);
-  expect(marksOf([wrapped])).toHaveLength(1_000);
-});
-
 it('at most 1,000 places in a row', () => {
   const record = recordOf(`{"a":"${'x '.repeat(900)}","b":"${'x '.repeat(900)}"}`);
   const marks = new Marks({ text: '', search: 'x', highlights: [], unindexed: [] });

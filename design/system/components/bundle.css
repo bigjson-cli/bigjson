@@ -689,6 +689,29 @@ kbd {
   user-select: none;
   -webkit-user-select: none;
 }
+.why.found-at {
+  display: flex;
+  color: var(--text-muted);
+}
+.found-at > span {
+  flex: none;
+  white-space: pre;
+  unicode-bidi: isolate;
+}
+.found-at > .path,
+.found-at > .part {
+  flex: 0 1 auto;
+  min-width: 3ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.found-at > .part {
+  flex-shrink: 10000;
+  min-width: calc(var(--letters) * 1ch);
+}
+.found-at ~ .why {
+  max-width: 20%;
+}
 .link {
   margin-left: 1ch;
   color: var(--accent);

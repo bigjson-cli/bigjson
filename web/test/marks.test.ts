@@ -153,6 +153,14 @@ describe('the work of the marks', () => {
     expect(elements.map(({ textContent }) => textContent)).toEqual(texts);
   });
 
+  it('a name takes from the places of its line', () => {
+    const marks = new Marks({ text: '', search: 'x', highlights: [], unindexed: [] });
+    const element = document.createElement('span');
+    const line = { left: 3 };
+    marks.putName(element, 'x x x x x', line);
+    expect([element.querySelectorAll('mark').length, line.left]).toEqual([3, 0]);
+  });
+
   it('a search takes turns too', () => {
     const search = 'needle \u00e9';
     const text = `"${'x\\n'.repeat(400_000)}needle \\u00e9"`;
