@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 // "Export matching records": the button and its dialog, on the demo server.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { viewLines } from '../src/bulk.ts';
 import { RequestError } from '../src/client.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
+import type { Place } from '../src/files.ts';
 import type {
   ErrorCode,
   ExportAnswer,
@@ -632,6 +634,13 @@ it('every list can be exported', async () => {
     `${exportTexts.whereFilter}n >= 0`,
   ]);
   await some.click(common.cancel);
+  // A long one is cut.
+  const long = '1'.repeat(300);
+  await some.session.setSearch(long, { isNow: true });
+  expect(viewLines(some.session.place as Place).map((line) => line?.textContent)).toContain(
+    viewBar.wasSearched(`${'1'.repeat(200)}…`),
+  );
+  await some.session.setSearch('', { isNow: true });
   await some.session.setFilter('n > 999');
   await until(() => some.session.place?.count?.done === true, 'the count of none');
   expect(isOff()).toBe(true);
