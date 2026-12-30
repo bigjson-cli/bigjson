@@ -410,6 +410,7 @@ fn place_with(stages: Vec<Stage>, shown: Option<u32>) -> SessionPlace {
         fraction: 0.5,
         stages: stages.collect(),
         stage: shown.map(StageId),
+        check: None,
     }
 }
 

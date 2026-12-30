@@ -16,6 +16,7 @@ import type {
   OpenSession,
   RequestMessage,
   ServerEvent,
+  SessionCheck,
   SessionId,
   SessionStage,
   Stage,
@@ -254,6 +255,20 @@ export async function stages(): Promise<void> {
   await call('session.save', { view: { active: null, places: [place] } });
 
   void [facts, added, text];
+}
+
+export async function checks(): Promise<void> {
+  const { schema, partly = false } = await call('schema.infer', { file: 1, container: [] });
+  const within: StageFilter[] = [{ text: 'a = 1' }];
+  await call('view.open', { file: 1, container: [], spec: { mode: 'schema', schema, show: 'violations', within } });
+
+  const least: SessionCheck = { show: 'matches' };
+  const own: SessionCheck = { on: true, schema: '{}', show: 'violations', kind: 'a · type' };
+  const place = { file: '/data/a.jsonl', container: [], fraction: 0 };
+  const places = [least, own].map((check) => ({ ...place, check }));
+  await call('session.save', { view: { active: null, places } });
+
+  void [partly];
 }
 
 // ---- Events, and telling them from answers.
