@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // The popup of the filter: its views, its foot, its keys, and what `Apply` does. The tree and the
 // lists beside it are stand-ins here.
+import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { $, h, keyLabel } from '../src/dom.ts';
@@ -697,4 +698,16 @@ it('it works in an object, too', async () => {
   apply().click();
   await until(() => !popup.isOpen, 'the popup to close');
   expect(session.place?.filter?.text).toBe('$key startswith "o"');
+});
+
+it('its styles stay in the popup', () => {
+  const css = readFileSync('src/styles/popup.css', 'utf8').replace(/\/\*.*?\*\//gs, '');
+  const selectors = [...css.matchAll(/([^{};]+)\{/g)]
+    .flatMap(([, list = '']) => list.split(/,(?![^(]*\))/))
+    .map((selector) => selector.trim())
+    .filter((selector) => !selector.startsWith('@'));
+  expect(selectors.length).toBeGreaterThan(20);
+  // Names of this part alone. `.code` by itself is a row of the records.
+  const own = /^\.(popover\.filter-popup|popup-[a-z]+|code-(lines|area|copy)|is-wrong \.code-lines)(?![\w-])/;
+  expect(selectors.filter((selector) => !own.test(selector))).toEqual([]);
 });

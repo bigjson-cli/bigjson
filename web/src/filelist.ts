@@ -418,6 +418,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     [...rows].find(([, { row }]) => row.pick === target)?.[0] ?? null;
 
   root.addEventListener('keydown', (event) => {
+    // not a text: a selector of elements
     const button = (event.target as Element).closest<HTMLElement>('.tickbox, .pick');
     if (!button) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
