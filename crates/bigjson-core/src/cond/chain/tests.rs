@@ -421,7 +421,7 @@ fn a_long_chain_is_written_quickly() {
         |count| format!("{}{}{}", "(".repeat(190), of_tests(count), ")".repeat(190));
     let texts: [(usize, &dyn Fn(usize) -> String); 3] = [
         (60_000, &of_tests),
-        (20_000, &of_parentheses),
+        (40_000, &of_parentheses),
         (60_000, &in_parentheses),
     ];
     for (most, text) in texts {

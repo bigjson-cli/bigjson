@@ -329,7 +329,7 @@ mod tests {
         let position = |at: usize| PathStep::Position(at as u64);
         let steps: [&dyn Fn(usize) -> PathStep; 2] = [&name, &position];
         for step in steps {
-            crate::growth::assert_grows_with_its_size(100_000, |count| {
+            crate::growth::assert_grows_with_its_size(32_000, |count| {
                 let paths: Vec<_> = (0..count).map(|at| vec![step(at)]).collect();
                 let start = std::time::Instant::now();
                 let tree = Tree::new(&paths);

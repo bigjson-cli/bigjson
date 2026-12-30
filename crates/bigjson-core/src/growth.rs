@@ -3,28 +3,34 @@
 
 use std::time::Duration;
 
-/// How much larger the larger work is.
-const TIMES: usize = 8;
+/// So many small pieces of work are as much as the large one.
+const PIECES: usize = 16;
 
-/// So often as long it may take. With the square of the size it would be 64 times.
-const LONGER_MAX: u32 = 24;
+/// So often as long the large one may take. On a busy machine honest work took up to 3.4 times as
+/// long, because it does not fit into the caches that a small piece fits into. Work that grows
+/// with the square of its size took 14 times and more.
+const LONGER_MAX: u32 = 7;
 
 /// So many times both are measured before the time is called right, and before it is not.
 const ROUNDS_LEAST: usize = 3;
 const ROUNDS_MOST: usize = 12;
 
-/// Fails when work of the size `most` takes far longer than the eighth of it says. Other tests
-/// run beside this one, and that only makes a time longer: both are measured in turns, and the
-/// shortest time of each counts.
+/// Fails when work of the size `most` takes far longer than the same work in small pieces.
+///
+/// Other tests run beside this one, and that only makes a time longer: both are measured in
+/// turns, and the shortest time of each counts. All small pieces are taken together, and not one
+/// of them: a time of a few milliseconds can pass without a wait for the processor, on a machine
+/// where a longer one always has many.
 #[track_caller]
 pub(crate) fn assert_grows_with_its_size(most: usize, mut work: impl FnMut(usize) -> Duration) {
-    let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+    let (mut pieces, mut whole) = (Duration::MAX, Duration::MAX);
     for round in 1..=ROUNDS_MOST {
-        small = small.min(work(most / TIMES));
-        large = large.min(work(most));
-        if round >= ROUNDS_LEAST && large <= LONGER_MAX * small {
+        pieces = pieces.min((0..PIECES).map(|_| work(most / PIECES)).sum());
+        whole = whole.min(work(most));
+        if round >= ROUNDS_LEAST && whole <= LONGER_MAX * pieces {
+            println!("{whole:?} for {most}, and {pieces:?} in {PIECES} pieces, after {round}");
             return;
         }
     }
-    panic!("{large:?} for {most}, and {small:?} for {}", most / TIMES);
+    panic!("{whole:?} for {most}, and {pieces:?} in {PIECES} pieces");
 }
