@@ -63,37 +63,55 @@
 
 <div class="main" id="main">
   <aside class="sidebar" aria-label="Files and fields">
-    <div class="side-head">
-<h2>Files</h2>
-<span class="count" id="file-count">2</span>
-<span class="grow"></span>
-<button class="icon-btn" id="add-file" aria-label="Open files" title="Open files">
-<svg class="i"><use href="#i-plus"></use></svg></button></div>
-    <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value="">
-    <ul class="files" id="files">
-<li class="file active">
-<button class="open" type="button" aria-current="true" title="/var/log/shop/events-2026-12.jsonl">
+    <div id="files" class="file-list">
+<div class="file-head">
+<div class="head-row">
+<div>
+<h2 hidden></h2>
+<div class="listed all-files">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="View all files" aria-label="All files in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View all files">
 <span class="name">
-<span>events-2026-12.jsonl</span>
+<span class="of-file">All files</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSONL · 1,000,000 records · 560 MB</span></button>
+<small class="info">1,048,210 records · 579 MB</small></button>
+<i class="progress" style="width: 0px;"></i></div></div>
+<button class="icon-btn" id="add-file" type="button" aria-label="Open files" title="Open files">
+<svg class="i"><use href="#i-plus"></use></svg></button></div>
+<input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value=""></div>
+<ul aria-label="Files">
+<li class="listed file on">
+<button class="tickbox" type="button" role="checkbox" aria-checked="true" title="One file always stays in view" aria-label="events-2026-12.jsonl in view">
+<i class="tick">
+<svg class="i"><use href="#i-check"></use></svg></i></button>
+<button class="pick open" type="button" title="In view" aria-current="true">
+<span class="name">
+<span class="of-file" title="/var/log/shop/events-2026-12.jsonl">events-2026-12.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<small class="info">1,000,000 records · 560 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
 <button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close events-2026-12.jsonl">
 <svg class="i"><use href="#i-close"></use></svg></button></li>
-<li class="file">
-<button class="open" type="button" aria-current="false" title="/data/exports/users.jsonl">
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="users.jsonl in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
 <span class="name">
-<span>users.jsonl</span>
+<span class="of-file" title="/data/exports/users.jsonl">users.jsonl</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSONL · 48,210 records · 19.0 MB</span></button>
+<small class="info">48,210 records · 19.0 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
 <button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close users.jsonl">
-<svg class="i"><use href="#i-close"></use></svg></button></li></ul>
-    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="side-note" hidden></li></ul>
+<button class="btn close-listed" id="close-listed" type="button" hidden></button></div>
     <div class="drop-hint">Drop files anywhere to open</div>
     <section class="stages-panel" id="stages-panel" hidden></section>
     <div class="side-head fields-head">
@@ -440,7 +458,7 @@
 <div class="thumb" style="height: 28px; transform: translateY(0px);"></div>
 <div class="thumb-tip" hidden></div></div>
 <div class="said" role="status"></div></div>
-    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div>
+    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div><div class="said" role="status"></div>
   </main>
   <main class="empty" id="empty" aria-label="No open files" hidden></main>
   <aside class="drawer" id="drawer" aria-label="Indexes">

@@ -840,9 +840,9 @@ describe('stages in a named session', () => {
       const text = (length: number) => ({ text: 'a'.repeat(length), highlights: [], unindexed: [] });
       const total = (active: TabFile) => Buffer.byteLength(JSON.stringify(viewOf(tabs, active)));
       // To the byte: the last of the characters is one too many for the whole file.
-      const lists = big.places.length;
       // The file itself has no filter of its own: it is that of the files in view.
       const inside = big.places.filter(({ path }) => path.length > 0);
+      const lists = inside.length;
       const share = Math.floor(SESSION_VIEW_MAX_BYTES / inside.length);
       for (const place of inside) (place as TabPlace).filter = text(share - 1_000);
       const last = inside[0] as TabPlace;
