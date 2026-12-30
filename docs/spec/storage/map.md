@@ -349,6 +349,8 @@ R-44 | a list of filters or queries shows those with a star first, then the newe
 R-45 | when the recent files cannot be stored, the page says nothing | fn server::remember; server::open_all | at A-13
 R-46 | --clear-cache deletes what it can and tells only the first failure; a link or a file in the place of a folder gives "{path} is not a folder but a link or a file, so it is left as it is" | fn folders::Folders::clear_cache; folders::empty | at A-5
 R-47 | at a start the terminal says "{path} is {kind:text}, so {effect:text}" for each folder of the cache that is a link or a file | fn folders::Folders::left_alone | at A-3; A-4; A-5
+R-48 | without BIGJSON_DATA_DIR the system names these folders. Linux: configuration `$XDG_CONFIG_HOME/bigjson`, else `~/.config/bigjson`; cache `$XDG_CACHE_HOME/bigjson`, else `~/.cache/bigjson`; local data `$XDG_DATA_HOME/bigjson`, else `~/.local/share/bigjson`. macOS: configuration and local data `~/Library/Application Support/bigjson`; cache `~/Library/Caches/bigjson`. Windows: configuration `%APPDATA%\bigjson\config`; cache `%LOCALAPPDATA%\bigjson\cache`; local data `%LOCALAPPDATA%\bigjson\data` | fn folders::Folders::find_from | at A-1; A-5; A-10; A-12; A-13
+R-49 | nothing is moved when BIGJSON_DATA_DIR or --session-dir names another folder: bigjson uses what lies there, and preferences, histories, sessions and secret of before stay in the old folders | fn folders::Folders::find_from; folders::Folders::under; server::open_sessions | at A-1; A-10; A-13
 
 ## effects
 E-1 | a session is chosen with `Open` or `Delete…` in the dialog `Storage` | the dialog closes and the switch begins, or the question to delete the session is asked (sessions) | fn storagepanel#showStorage | at A-1
@@ -362,6 +364,7 @@ E-8 | the indexes on fields of all sessions reach 50 000 000 000 bytes | a furth
 E-9 | the copy of standard input cannot be made | "The piped data cannot be copied: {error:system}" (opening) | fn pipe::follow
 E-10 | piped data is open without a session | `Save` on it says "This is a copy of piped data, and it is deleted when bigjson ends. Use Save as." (saving) | fn files::save_as::Files::no_place_to_save | at A-19
 E-11 | somebody saves or exports into the index cache, the copies, the downloads, the folder of the preferences or that of the data | "bigjson keeps its own files in this folder and deletes some of them. Choose another folder." (saving, exports) | fn files::save_as::Files::is_for_the_user
+E-12 | BIGJSON_DATA_DIR is set | a dropped file is not looked for in Downloads, Desktop and Documents, nor with Spotlight (opening) | fn folders::Folders::under
 
 ## fields
 Prefs.theme | Theme or nothing | dark or light; nothing means that of the system
