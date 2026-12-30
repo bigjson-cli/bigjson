@@ -6,7 +6,7 @@
 
 - [x] 1. `chosen.ts`: the table of clicks of the design, with the preview as the second witness; files that come and go
 - [x] 2. `tallies.ts`: which files are counted, in which order; what a file and all files say; counts that are kept
-- [ ] 3. `scope.ts`: what one search and one filter narrow
+- [x] 3. `scope.ts`: what one search and one filter narrow
 
 **Second step**, after a word of the coordinator: session, files, state of the session, sidebar, title, keys.
 
@@ -24,3 +24,10 @@
 - **A tally starts anew** when a file has come into view that waits behind files out of view.
 - **The first 500 files** in the order of counting are asked for, and no others, also when those are done: decision 34.
 - **Counts of the last 20 filters are kept.** While somebody types a search, each pause makes another one.
+- **A place sees its scope through `InScope`,** so `place.filter`, `place.draft` and the others stay as they are for all who read them. The fields without an index are of each file: they are not in the scope.
+
+## What the second step does with these files
+
+- `TallyCounts`, `FileCount` of `tallies.ts` are those of the seam "Protocol"; they go when the messages are there. `TALLY_FILES_MAX` moves to `limits.ts`.
+- `Scope` gets `filterDraft` of v4a. `CheckView` comes with the schema check, in a later release.
+- `look` is called when the filter, the list of files, the choice, or `rev` or `reading` of a file is another one; `lost` when the connection goes.
