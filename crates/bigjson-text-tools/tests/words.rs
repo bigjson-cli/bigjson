@@ -305,6 +305,7 @@ fn each_rule_finds_its_word() {
         ("may-not", "You may not read this file"),
         ("store", "The setting is stored"),
         ("pipe", "Data comes through the pipe"),
+        ("stdin", "What came from stdin"),
         ("drive", "Is the drive connected"),
         ("upload", "The upload has ended"),
         ("violation", "Three violations"),
