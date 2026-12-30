@@ -1,16 +1,15 @@
 // The drawer `Indexes`, for the container on the screen (UI reference 16), and what
 // the field card and the file row say about indexes.
-import { RequestError } from './client.ts';
-import { $, icon } from './dom.ts';
-import { h, openDialog, openMenu, type StrictItem, say, sayAs } from './doors.ts';
+import { messageOf, RequestError } from './client.ts';
+import { $, h, icon, say, sayAs } from './dom.ts';
 import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab, Place } from './files.ts';
 import { formatBytes } from './format.ts';
-import { closePopover, type Dialog, type Popover } from './layers.ts';
+import { closePopover, type Dialog, type MenuItem, openDialog, openMenu, type Popover } from './layers.ts';
 import type { ContainerIndexes, FieldIndexInfo, IndexInfo, IndexRefused } from './protocol/index.ts';
 import { dropChanges } from './saveas.ts';
 import type { Session } from './session.ts';
-import { data, type Text, told } from './text.ts';
+import { data, joined, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
 import * as texts from './texts/index_panel.ts';
 import * as indexTexts from './texts/indexes.ts';
@@ -127,7 +126,11 @@ function when(time: number): Text {
 function stateLine({ state, bytes, builtAt, message }: IndexInfo, share: number): Text {
   const taken = bytes > 0 ? data(formatBytes(bytes)) : null;
   // The facts are whole texts; the dots only part them.
-  const facts = (...parts: (Text | null)[]) => data(parts.filter((part) => part !== null).join(' · '));
+  const facts = (...parts: (Text | null)[]) =>
+    joined(
+      parts.filter((part) => part !== null),
+      ' · ',
+    );
   if (state === 'building') return facts(texts.building(percent(share)), taken);
   if (state === 'ready') return facts(texts.ready, taken, builtAt === null ? null : when(builtAt));
   if (state === 'stopped') return texts.builtPartUsed(facts(texts.stoppedAt(percent(share)), taken));
@@ -331,7 +334,7 @@ export function mountIndexes(
 
   const tell = (error: unknown) => {
     if (error instanceof RequestError && error.code === 'bad_request') return;
-    session.tell(error instanceof Error ? error.message : String(error));
+    session.tell(messageOf(error));
   };
 
   /** The end of these is told, also when it is there before anything was seen of it. */
@@ -415,7 +418,7 @@ export function mountIndexes(
     const here = (run: () => void) => () => {
       if (at === key) run();
     };
-    const items: (StrictItem | '-')[] = [];
+    const items: (MenuItem | '-')[] = [];
     if (index.state === 'building') {
       items.push({ label: texts.stop, run: here(() => session.stopIndexes().catch(tell)) });
     }
@@ -577,7 +580,14 @@ export function mountIndexes(
         awaited.add(id);
       } else if (state === 'ready' && awaited.delete(id)) ended.push(path);
     }
-    if (ended.length > 0) say(status, data(ended.map((path) => texts.isIndexed(path)).join(', ')));
+    if (ended.length > 0)
+      say(
+        status,
+        joined(
+          ended.map((path) => texts.isIndexed(path)),
+          ', ',
+        ),
+      );
   }
 
   // ------------------------------------------------------- without a session

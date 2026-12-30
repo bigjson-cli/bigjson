@@ -6,8 +6,7 @@
 // A closed row that is cut before the first thing that the search has found in it shows that at
 // its right. Whether it is cut there is known at once when the letters are not drawn at all;
 // otherwise `showFound` measures it after the frame.
-import { icon } from './dom.ts';
-import { h, say } from './doors.ts';
+import { h, icon, say } from './dom.ts';
 import { keyOf } from './folds.ts';
 import { formatBytes, formatCount } from './format.ts';
 import { around, foundAt } from './found.ts';

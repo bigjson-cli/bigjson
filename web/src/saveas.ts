@@ -1,8 +1,9 @@
 // The dialog `Save as`, why a save has failed, and the questions before pending changes are lost.
 import { RequestError } from './client.ts';
-import { type Dialog, h, openDialog, type StrictAction, say } from './doors.ts';
+import { h, say } from './dom.ts';
 import type { FileTab } from './files.ts';
 import { shownText } from './format.ts';
+import { type Dialog, type DialogAction, openDialog } from './layers.ts';
 import type { OpenFile } from './protocol/index.ts';
 import type { Asked, Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -94,7 +95,7 @@ export function saveFailed(session: Session, file: FileTab, thrown: unknown, to:
     return;
   }
   const name = shownName(file.info.name);
-  const ask = (title: Text, texts: readonly Text[], actions: StrictAction[]) =>
+  const ask = (title: Text, texts: readonly Text[], actions: DialogAction[]) =>
     openDialog({ title, body: h('div.form', {}, ...texts.map((text) => h('p', {}, text))), actions });
   const { saveAnyway } = to;
   if (code === 'busy' && saveAnyway) {

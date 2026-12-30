@@ -1,7 +1,7 @@
 // The pending changes of the open files as this tab knows them, and what the user can do
 // with them. The server has them; all tabs share them.
 import { type Client, RequestError } from './client.ts';
-import { h } from './doors.ts';
+import { h } from './dom.ts';
 import type { FileTab, LineRef, Place, TabFile, TabPlace } from './files.ts';
 import type {
   Answers,
@@ -77,7 +77,7 @@ export interface ChangeHost {
   hint(file: TabFile): void;
   /** Topic `changes`: the pending changes, the editor, a save. */
   changed(file: TabFile): void;
-  tell(message: string): void;
+  tell(message: Text): void;
 }
 
 const asError = (error: unknown): RequestError =>

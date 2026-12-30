@@ -30,8 +30,7 @@ const DOORS: [(&str, &str); 3] = [
     (
         "web/src",
         r"(?x)
-        import\ \{[^}]*\b(?:h|toast|openMenu|openDialog|openPopover)\b[^}]*\}\ from\ '\.\.?/(?:dom|layers)\.ts'
-        | \.(?:textContent|innerText|innerHTML|outerHTML|title|placeholder|alt|aria[A-Z]\w+)\ \+?=\x20
+        \.(?:textContent|innerText|innerHTML|outerHTML|title|placeholder|alt|aria[A-Z]\w+)\ \+?=\x20
         | \bsetAttribute\(\s*'(?:title|placeholder|alt|aria-(?:label|description|valuetext|roledescription))'
         | \b(?:insertAdjacent(?:Text|HTML)|createTextNode|setCustomValidity|alert|confirm|prompt)\(
         | \b(?:data|told|tell|say)\(\s*['`]

@@ -1,13 +1,12 @@
 // The status bar, and "Go to".
-import { $ } from './dom.ts';
-import { h, openPopover, say, sayAs } from './doors.ts';
+import { $, h, say, sayAs } from './dom.ts';
 import { formatBytes, formatPercent } from './format.ts';
 import { FIELDS_MAX, mentions, notIndexed } from './indexpanel.ts';
-import { closePopover, togglePopover } from './layers.ts';
+import { closePopover, openPopover, togglePopover } from './layers.ts';
 import { isGivenUp } from './marks.ts';
 import type { ViewCount } from './protocol/index.ts';
 import type { GoTarget, Session } from './session.ts';
-import { data, type Text } from './text.ts';
+import { data, joined, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as statusBar from './texts/status_bar.ts';
 
@@ -48,7 +47,7 @@ function describe({ matched, checked, share, done, cancelled, elapsed, skipped }
   }
   if (skipped > 0) facts.push(statusBar.tooLarge(skipped));
   // The facts are whole texts and numbers; the dots only part them.
-  return data(facts.join(' · '));
+  return joined(facts, ' · ');
 }
 
 /** Without a session, `addIndexes` asks for one first. */

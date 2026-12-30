@@ -65,7 +65,7 @@ import { placesFor, viewOf, wantedOf } from './savestate.ts';
 import { type InScope, Scope } from './scope.ts';
 import { chainOf } from './stages.ts';
 import { Tallies } from './tallies.ts';
-import { data, type Text } from './text.ts';
+import { data, type Text, told } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as records from './texts/records.ts';
@@ -266,7 +266,7 @@ export class Session {
   #depth = 2;
   #view = NO_VIEW;
   #going: { number: number } | null = null;
-  #notice: string | null = null;
+  #notice: Text | null = null;
   #filterView: FilterView = 'tree';
   /** Views that the server did not know while a save was running. */
   readonly #refused = new WeakSet<Windows>();
@@ -593,7 +593,7 @@ export class Session {
     return this.#going;
   }
   /** The newest message for the user. */
-  get notice(): string | null {
+  get notice(): Text | null {
     return this.#notice;
   }
   /** The attached view. */
@@ -715,13 +715,13 @@ export class Session {
   }
 
   /** Shows a message: the topic `notice`. */
-  tell(message: string): void {
+  tell(message: Text): void {
     this.#notice = message;
     this.emit('notice');
   }
 
   /** Tells why a request failed. `bad_request` is a fault of the page: the client has logged it. */
-  #tellError({ code, message }: { code: RequestError['code']; message: string }): void {
+  #tellError({ code, message }: { code: RequestError['code']; message: Text }): void {
     if (code !== 'bad_request') this.tell(message);
   }
 
@@ -1692,7 +1692,7 @@ export class Session {
     const { joins } = place;
     /** The filter of the bar, which is one below the stage that a session has shown. */
     const below = wanted.filter;
-    let note: string | null = null;
+    let note: Text | null = null;
     if (joins !== null) {
       const joined = await this.#join(place, joins, wanted, isWanted);
       if (joined === null) {
@@ -1823,7 +1823,7 @@ export class Session {
     stage: StageId,
     wanted: Wanted,
     isWanted: () => boolean,
-  ): Promise<{ filter: string; note: string } | null> {
+  ): Promise<{ filter: string; note: Text } | null> {
     const own = wanted.filter ? [{ text: wanted.filter }] : [];
     const join = async (within: ReturnType<typeof chainOf>) =>
       (await this.client.request('stages.text', { within })).text;
@@ -2036,14 +2036,15 @@ export class Session {
 
   /** An error that answers no request. */
   #failed(error: ErrorReport): void {
+    const said = { code: error.code, message: told(error.message) };
     if (error.view === undefined) {
-      this.#tellError(error);
+      this.#tellError(said);
       return;
     }
     const place = this.#placeOf(error.view);
     if (!place) this.#keepEarly(error.view, { isBroken: true });
     else if (error.code === 'internal' && place.filter) this.#break(place);
-    else if (place === this.#place) this.#tellError(error);
+    else if (place === this.#place) this.#tellError(said);
   }
 
   /** The pass of a view has ended with a fault. The data view tells it. */

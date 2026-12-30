@@ -1,13 +1,14 @@
 // The four dialogs of `Bulk edit`. The export dialog is in `bulk.ts`.
 import { PREVIEW_AGAIN, PREVIEW_PAUSE, viewLines, whyClosed } from './bulk.ts';
 import { RequestError } from './client.ts';
-import { h, openDialog, say, toast } from './doors.ts';
+import { h, say } from './dom.ts';
 import type { Place } from './files.ts';
 import { shownText } from './format.ts';
+import { openDialog, toast } from './layers.ts';
 import { TESTED_RECORD_MAX_BYTES } from './limits.ts';
 import type { BulkAction, BulkPreviewAnswer, BulkSample } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as texts from './texts/bulk_edit.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
@@ -184,7 +185,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
         error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
       if (refused.code === 'cancelled' || refused.code === 'not_open') return;
       // The page has checked the other fields, so a change that cannot be made has a wrong path.
-      failure = { key, message: told(refused.message), isOfPath: refused.code === 'change_refused' };
+      failure = { key, message: refused.message, isOfPath: refused.code === 'change_refused' };
       answered = '';
       render();
       return;
@@ -301,7 +302,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
       await session.changes.addBulk(place, action);
     } catch (error) {
       isAdding = false;
-      const message = told(error instanceof RequestError ? error.message : String(error));
+      const message = error instanceof RequestError ? error.message : data(String(error));
       if (isClosed) session.tell(message);
       else {
         addFailure = message;

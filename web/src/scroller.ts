@@ -13,7 +13,7 @@
 //
 // Records come from the server, so a neighbour may be `pending`. The frame then
 // draws what it has, and `changed` tells when to go on.
-import { h, say } from './doors.ts';
+import { h, say } from './dom.ts';
 import type { Anchor, LineRef } from './files.ts';
 import { shownText } from './format.ts';
 import { ROOT, tokensOf } from './jsontext.ts';

@@ -16,7 +16,7 @@ import type {
   ViewWindowAnswer,
   WindowEnd,
 } from './protocol/index.ts';
-import { type Text, told } from './text.ts';
+import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
 import type { EventName, EventOf, Fields, Op, ServerMessage, Transport } from './transport.ts';
 
@@ -38,6 +38,12 @@ export class RequestError extends Error {
     if (link !== undefined) this.link = link;
   }
 }
+
+/** What to tell of a request that failed, or of a fault of the page. */
+export const messageOf = (error: unknown): Text =>
+  error instanceof RequestError
+    ? error.message
+    : data(error instanceof Error ? error.message : String(error));
 
 /** `stopped` is final: the server is gone, or it is another run. */
 export type ClientState = 'connecting' | 'open' | 'reconnecting' | 'stopped';

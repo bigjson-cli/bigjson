@@ -8,6 +8,7 @@ import type { Editing } from '../src/editing.ts';
 import type { FileTab, Place } from '../src/files.ts';
 import type { Change, ErrorCode } from '../src/protocol/index.ts';
 import type { DataView as RowsView } from '../src/session.ts';
+import { data } from '../src/text.ts';
 import { ofFile } from '../src/texts/banners.ts';
 import * as common from '../src/texts/common.ts';
 import { waitForSave } from '../src/texts/editing.ts';
@@ -572,7 +573,7 @@ describe('the drawer', () => {
     inserted?.click();
     await until(() => session.notice === pending.recordNotShown, 'the sentence');
     // Of two only the last one tells.
-    session.tell('before');
+    session.tell(data('before'));
     let answer = (_isThere: boolean): void => {};
     goTo.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
     goTo.mockResolvedValueOnce(true);
@@ -591,7 +592,7 @@ describe('the drawer', () => {
     // Nor when another list came instead: the session has told why.
     session.zoomTo([id(0), 'items']);
     await settle();
-    session.tell('before');
+    session.tell(data('before'));
     first?.click();
     await settle();
     expect(session.notice).toBe('before');
@@ -993,7 +994,7 @@ describe('Save', () => {
       ['disconnected', true],
       ['bad_request', false],
     ] as const) {
-      session.tell('before');
+      session.tell(data('before'));
       answer(code as ErrorCode, `It was ${code}`);
       const before = backend.count('save');
       save();
@@ -1003,7 +1004,7 @@ describe('Save', () => {
     }
     // Nobody here has stopped it. The program says the second when another session is opened.
     for (const code of ['cancelled', 'not_open'] as const) {
-      session.tell('before');
+      session.tell(data('before'));
       answer(code, `It was ${code}`);
       save();
       await until(() => session.notice !== 'before', code);

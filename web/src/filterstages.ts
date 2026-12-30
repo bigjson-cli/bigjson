@@ -1,7 +1,7 @@
 // `Stages of before`, under `Recent` in the filter popup: what a session has kept of a list. The
 // way to a stage goes into the draft as one filter. Nothing here changes a stage, or applies one.
 import type { RequestError } from './client.ts';
-import { h } from './doors.ts';
+import { h } from './dom.ts';
 import type { Place } from './files.ts';
 import { blocked, type Host, seen } from './filterhelp.ts';
 import type { Stage, StageId } from './protocol/index.ts';

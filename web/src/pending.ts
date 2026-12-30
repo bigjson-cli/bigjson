@@ -1,9 +1,9 @@
 // The pending bar below the records, and the drawer `Changes`.
-import { $, icon, keyLabel } from './dom.ts';
-import { type Dialog, h, openDialog, say } from './doors.ts';
+import { $, h, icon, keyLabel, say } from './dom.ts';
 import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab } from './files.ts';
 import { shownText } from './format.ts';
+import { type Dialog, openDialog } from './layers.ts';
 import { pathText } from './paths.ts';
 import type { ChangeEntry } from './protocol/index.ts';
 import { ownSaves, runSave, saveFailed, sayProgress, shownName, tellOf, writing } from './saveas.ts';

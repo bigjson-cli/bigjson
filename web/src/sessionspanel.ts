@@ -2,9 +2,9 @@
 // what other panels need of them: how a session is opened from anywhere, and how one is
 // deleted.
 import { RequestError } from './client.ts';
-import { $, icon } from './dom.ts';
-import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
+import { $, h, icon, say, sayAs } from './dom.ts';
 import { formatBytes } from './format.ts';
+import { type MenuItem, openDialog, openMenu, toast } from './layers.ts';
 import type { SessionId, SessionInfo, SessionState } from './protocol/index.ts';
 import { sentence } from './saveas.ts';
 import type { Session } from './session.ts';
@@ -596,7 +596,7 @@ function openList(session: Session, ended: () => void): void {
     const { info } = row;
     const at = () => visible().indexOf(row);
     const isOpen = info.id === session.saved?.id;
-    const remove: StrictItem = {
+    const remove: MenuItem = {
       label: storage.deleteSession,
       disabled: isOpen,
       ...(isOpen && { hint: texts.leaveFirst }),
@@ -612,7 +612,7 @@ function openList(session: Session, ended: () => void): void {
       focusNext = { id };
       void load();
     };
-    const items: (StrictItem | '-')[] =
+    const items: (MenuItem | '-')[] =
       info.state === 'damaged'
         ? [remove]
         : [
@@ -856,7 +856,7 @@ export function mountSessions(
     asked = null;
     if (document.querySelector('dialog[open]')) return;
     const { saved } = session;
-    const head: StrictItem[] = [];
+    const head: MenuItem[] = [];
     if (saved) {
       const open = { id: saved.id, name: saved.name };
       head.push(
@@ -867,7 +867,7 @@ export function mountSessions(
     } else if (session.files.length > 0) {
       head.push({ label: texts.saveAsSession, run: () => openSaveAs(session) });
     }
-    const others: StrictItem[] = sessions
+    const others: MenuItem[] = sessions
       .filter(({ id }) => id !== saved?.id)
       .slice(0, MENU_SESSIONS)
       .map((info) => {
@@ -880,14 +880,14 @@ export function mountSessions(
           run: () => void switchTo(session, info),
         };
       });
-    const tail: StrictItem[] = [
+    const tail: MenuItem[] = [
       { label: texts.newSession, run: () => openNewSession(session) },
       { label: topBar.allSessions, run: open },
       { label: texts.storage, run: to.openStorage },
     ];
     const items = [head, others, tail]
       .filter((part) => part.length > 0)
-      .flatMap((part, index): (StrictItem | '-')[] => (index === 0 ? part : ['-', ...part]));
+      .flatMap((part, index): (MenuItem | '-')[] => (index === 0 ? part : ['-', ...part]));
     button.setAttribute('aria-expanded', 'true');
     menu = openMenu(button, items, {
       label: texts.session,

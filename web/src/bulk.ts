@@ -4,11 +4,10 @@
 import { startDownload } from './changes.ts';
 import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
-import { icon } from './dom.ts';
-import { h, openDialog, openPopover, say, sayAs } from './doors.ts';
+import { h, icon, say, sayAs } from './dom.ts';
 import type { Place } from './files.ts';
 import { shownText } from './format.ts';
-import { arrowKeys, closePopover, type Dialog, togglePopover } from './layers.ts';
+import { arrowKeys, closePopover, type Dialog, openDialog, openPopover, togglePopover } from './layers.ts';
 import { suggestedName } from './paths.ts';
 import type {
   ExportAnswer,
@@ -21,7 +20,7 @@ import type {
 } from './protocol/index.ts';
 import { queryField } from './queryfield.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
-import { data, type Text } from './text.ts';
+import { data, joined, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as texts from './texts/export_dialog.ts';
 import * as filterBar from './texts/filter_bar.ts';
@@ -93,13 +92,14 @@ function reasonOf({ code, message }: RequestError, isDownload: boolean): Text | 
   return isAboutPath.includes(code) ? texts.notWritten : message;
 }
 
-function resultOf(answer: ExportAnswer): string {
-  const where = 'path' in answer ? texts.exportedTo(answer.path) : '';
-  const leftOut = answer.skipped > 0 ? texts.exportedBroken(answer.skipped) : '';
-  const { failed, firstFailed } = answer;
-  const first = firstFailed === undefined ? '' : texts.firstNotFinished(firstFailed);
-  const unfinished = failed > 0 ? `${texts.exportedNotFinished(failed)}${first}` : '';
-  return `${texts.exported(answer.records)}${where}${leftOut}${unfinished}`;
+function resultOf(answer: ExportAnswer): Text {
+  const { records, skipped, failed, firstFailed } = answer;
+  const parts = [texts.exported(records)];
+  if ('path' in answer) parts.push(texts.exportedTo(answer.path));
+  if (skipped > 0) parts.push(texts.exportedBroken(skipped));
+  if (failed > 0) parts.push(texts.exportedNotFinished(failed));
+  if (failed > 0 && firstFailed !== undefined) parts.push(texts.firstNotFinished(firstFailed));
+  return joined(parts, '');
 }
 
 /** The line below a preview, in its parts. */
@@ -729,7 +729,8 @@ function openExport(session: Session, place: Place): void {
         startDownload(answer.download);
       }
       // A message in a dialog would go with it.
-      session.tell(resultOf(answer) + (isStopped ? texts.beforeStopped : ''));
+      const result = resultOf(answer);
+      session.tell(isStopped ? joined([result, texts.beforeStopped], '') : result);
     } catch (error) {
       running = null;
       if (run.signal.aborted) {

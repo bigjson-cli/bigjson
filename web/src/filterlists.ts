@@ -1,8 +1,7 @@
 // The right side of the filter popup: its tabs, and the lists `Suggested` and `Recent`. The
 // third, `Syntax`, is the help of `filterhelp.ts`. Nothing here applies a filter: it goes into the
 // draft.
-import { icon } from './dom.ts';
-import { h, say, sayAs } from './doors.ts';
+import { h, icon, say, sayAs } from './dom.ts';
 import type { Place } from './files.ts';
 import { blocked, filterHelp, type Host, type Part, seen } from './filterhelp.ts';
 import { stagesBefore } from './filterstages.ts';

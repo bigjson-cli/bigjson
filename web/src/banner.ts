@@ -1,13 +1,13 @@
 // What the page says about its state: that a list is empty or cannot be opened,
 // that the file changed on disk, or that the server is gone.
-import type { ClientState } from './client.ts';
-import { $, icon } from './dom.ts';
-import { h, openDialog, say } from './doors.ts';
+import { type ClientState, messageOf } from './client.ts';
+import { $, h, icon, say } from './dom.ts';
 import type { FileTab } from './files.ts';
+import { openDialog } from './layers.ts';
 import type { FileId, MendHow } from './protocol/index.ts';
 import { reloadFile, shownName } from './saveas.ts';
 import type { Session } from './session.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as banners from './texts/banners.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
@@ -240,7 +240,7 @@ function mountHeldBanner(session: Session): void {
     try {
       await mendOnce(session, held(), 'open');
     } catch (error) {
-      session.tell((error as Error).message);
+      session.tell(messageOf(error));
     }
     openAll.disabled = false;
   }
@@ -366,7 +366,7 @@ function reasonText(session: Session, reason: 'empty' | 'failed'): Text | '' {
   if (!place) return '';
   if (reason === 'failed') {
     // A fault of the page is not told to the user.
-    return place.failed && place.failed.code !== 'bad_request' ? told(place.failed.message) : '';
+    return place.failed && place.failed.code !== 'bad_request' ? place.failed.message : '';
   }
   if (place.windows?.view.kind === 'object') return banners.objectEmpty;
   return place.path.length === 0 ? banners.fileEmpty : banners.listEmpty;

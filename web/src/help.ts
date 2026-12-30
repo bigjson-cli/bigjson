@@ -1,8 +1,8 @@
 // The keyboard shortcuts: the global ones are handled here, all are listed here.
 // The keys of the records are handled by the data view.
-import { $, isMac, keyLabel } from './dom.ts';
-import { h, openDialog } from './doors.ts';
+import { $, h, isMac, keyLabel } from './dom.ts';
 import type { Editing } from './editing.ts';
+import { openDialog } from './layers.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';

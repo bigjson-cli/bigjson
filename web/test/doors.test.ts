@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest';
-import { h, openDialog, say, sayAs, toast } from '../src/doors.ts';
+import { h, say, sayAs } from '../src/dom.ts';
+import { openDialog, toast } from '../src/layers.ts';
 import { data, told } from '../src/text.ts';
 import * as banners from '../src/texts/banners.ts';
 

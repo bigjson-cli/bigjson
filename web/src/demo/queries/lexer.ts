@@ -2,7 +2,7 @@
 // section 2). It is written from the reference, and not from the program: only then does a
 // case that both pass say something.
 import type { TextRange, Token, TokenKind } from '../../protocol/index.ts';
-import type { Text } from '../../text.ts';
+import { data, type Text } from '../../text.ts';
 import * as queries from '../../texts/queries.ts';
 import { QUERY_PATTERN_BYTES, QUERY_PATTERNS } from '../limits.ts';
 import { type Cut, cut } from '../query.ts';
@@ -11,11 +11,13 @@ import { readPattern, TOO_LARGE } from './pattern.ts';
 
 /** Why a text is no query, or gives no columns. The places count UTF-16 units. */
 export class QueryError extends Error {
+  /** One of the catalogue. */
+  declare readonly message: Text;
   readonly code = 'query';
   /** What to underline. Absent when the error is about no place. */
   readonly span: TextRange | undefined;
 
-  constructor(message: string, span?: TextRange) {
+  constructor(message: Text, span?: TextRange) {
     super(message);
     this.span = span;
   }
@@ -122,7 +124,7 @@ function endOfPattern(text: string, at: number): number {
 
 /** What cannot be read. */
 interface Problem extends TextRange {
-  message: string;
+  message: Text;
 }
 
 /** What is found in a text. */
@@ -172,12 +174,12 @@ class Lexer {
     this.#at = end;
   }
 
-  #fail(message: string, start: number, end: number): void {
+  #fail(message: Text, start: number, end: number): void {
     if (!this.#problem || start < this.#problem.start) this.#problem = { message, start, end };
   }
 
   /** What cannot be read, from here on. */
-  #bad(message: string, end: number): void {
+  #bad(message: Text, end: number): void {
     this.#fail(message, this.#at, end);
     this.#add('bad', end);
   }
@@ -267,7 +269,7 @@ class Lexer {
       this.#fail(message, start, end);
     }
     const bad = tokens.find(({ type }) => type === 'error');
-    if (bad) this.#fail(bad.problem ?? '', bad.start, bad.end);
+    if (bad) this.#fail(bad.problem ?? data(''), bad.start, bad.end); // not a text: nothing
     const end = found.close ?? this.#text.length;
     this.#add('condition', end, { cut: { ...found, tokens, problem: null } });
   }

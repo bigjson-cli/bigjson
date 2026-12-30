@@ -33,7 +33,7 @@ import type {
   ValueType,
   ViewKind,
 } from '../protocol/index.ts';
-import type { Text } from '../text.ts';
+import { data, type Text } from '../text.ts';
 import * as filterBar from '../texts/filter_bar.ts';
 import * as filters from '../texts/filters.ts';
 import { COMPLETED_FIELDS, CONDITION_DEPTH, CONDITION_PATTERN_MAX_BYTES } from './limits.ts';
@@ -103,11 +103,13 @@ export type Step = string | number | typeof EACH;
 
 /** Why a text is no condition. The places count UTF-16 units. */
 export class QueryError extends Error {
+  /** One of the catalogue. */
+  declare readonly message: Text;
   readonly code: 'filter' | 'regex';
   readonly start: number;
   readonly end: number;
 
-  constructor(message: string, start: number, end: number, code: 'filter' | 'regex' = 'filter') {
+  constructor(message: Text, start: number, end: number, code: 'filter' | 'regex' = 'filter') {
     super(message);
     this.code = code;
     this.start = start;
@@ -350,8 +352,9 @@ function lex(text: string, from: number, isLast: (token: Lexeme) => boolean): Le
 /** Cuts a text into tokens. It never throws: what is no token has the type `error`. */
 export const tokenize = (text: string): Lexeme[] => lex(text, 0, () => false);
 
+// not a text: nothing, where there is no problem
 const errorOf = ({ problem, start, end, isOfPattern }: Lexeme) =>
-  new QueryError(problem ?? '', start, end, isOfPattern ? 'regex' : 'filter');
+  new QueryError(problem ?? data(''), start, end, isOfPattern ? 'regex' : 'filter');
 
 // ------------------------------------------------------------ inside a query
 

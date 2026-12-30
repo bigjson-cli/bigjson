@@ -1,13 +1,13 @@
 // Files that are dropped on the page. A browser never tells where such a file
 // lives, so bigjson looks for it on the disk; what it does not find can be copied.
-import { RequestError } from './client.ts';
-import { $, icon } from './dom.ts';
-import { type Dialog, h, openDialog } from './doors.ts';
+import { messageOf, RequestError } from './client.ts';
+import { $, h, icon } from './dom.ts';
 import { formatBytes } from './format.ts';
+import { type Dialog, openDialog } from './layers.ts';
 import { IDENTITY_PART_BYTES } from './limits.ts';
 import type { FsLocateAnswer } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as dropping from './texts/dropping.ts';
 
@@ -98,7 +98,7 @@ function showDropped(session: Session, files: File[]): void {
   });
 
   /** Puts something in the place of what a row says. */
-  function say(row: Row, ...parts: (Node | string | null)[]): void {
+  function say(row: Row, ...parts: (Node | Text | null)[]): void {
     const hadFocus = row.hasFocus || row.state.contains(document.activeElement);
     row.state.className = 'drop-state';
     row.state.replaceChildren(...parts.filter((part) => part !== null));
@@ -120,7 +120,7 @@ function showDropped(session: Session, files: File[]): void {
       return;
     }
     if (failed) {
-      missing(row, failed.error.code === 'bad_request' ? null : told(failed.error.message));
+      missing(row, failed.error.code === 'bad_request' ? null : failed.error.message);
       return;
     }
     row.isOpen = true;
@@ -187,7 +187,7 @@ function showDropped(session: Session, files: File[]): void {
       if (code === 'bad_request') console.error(`bigjson: ${(error as Error).message}`);
       if (closed.signal.aborted) return;
       const isSilent = code === 'cancelled' || code === 'bad_request';
-      missing(row, isSilent ? null : told((error as Error).message));
+      missing(row, isSilent ? null : messageOf(error));
     }
   }
 
@@ -235,8 +235,7 @@ function showDropped(session: Session, files: File[]): void {
         await offer(row, answer);
       } catch (error) {
         if (closed.signal.aborted) return;
-        const reason =
-          error instanceof RequestError && error.code !== 'bad_request' ? told(error.message) : null;
+        const reason = error instanceof RequestError && error.code !== 'bad_request' ? error.message : null;
         missing(row, reason);
       }
     }

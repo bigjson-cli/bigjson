@@ -2,7 +2,7 @@
 // handles the keys and clicks of the rows.
 
 import type { Editor } from './changes.ts';
-import { h, say } from './doors.ts';
+import { h, say } from './dom.ts';
 import { inFile, type LineRef, type Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';

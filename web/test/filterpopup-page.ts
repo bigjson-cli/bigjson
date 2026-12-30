@@ -5,7 +5,7 @@ import { startApp } from '../src/app.ts';
 import { boot } from '../src/boot.ts';
 import { demoBackend } from '../src/demo/backend.ts';
 import { DemoServer } from '../src/demo/server.ts';
-import { h } from '../src/doors.ts';
+import { h } from '../src/dom.ts';
 import { mountFilterPopup } from '../src/filterpopup.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 

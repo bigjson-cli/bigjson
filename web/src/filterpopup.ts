@@ -2,13 +2,13 @@
 // What stands in the views and in the lists beside them is made by parts of their own.
 import { codeField } from './codefield.ts';
 import { cut } from './completion.ts';
-import { icon, keyLabel } from './dom.ts';
-import { h, openPopover, type Popover, say } from './doors.ts';
+import { h, icon, keyLabel, say } from './dom.ts';
 import type { TabPlace } from './files.ts';
 import type { DraftState, FilterDraft } from './filterdraft.ts';
 import { filterLists } from './filterlists.ts';
 import { wordsOf } from './filtertext.ts';
 import { filterTree } from './filtertree.ts';
+import { openPopover, type Popover } from './layers.ts';
 import { lineAndColumn } from './queryfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';

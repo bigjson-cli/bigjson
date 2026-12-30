@@ -1,8 +1,7 @@
 // The menu with the three dots, at the end of the bar: what can be done with the records that
 // are listed, how deep they are open, colours and wrap.
-import { $, icon } from './dom.ts';
-import { h, openPopover, type Popover, say } from './doors.ts';
-import { arrowKeys, togglePopover } from './layers.ts';
+import { $, h, icon, say } from './dom.ts';
+import { arrowKeys, openPopover, type Popover, togglePopover } from './layers.ts';
 import type { BulkAction } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
