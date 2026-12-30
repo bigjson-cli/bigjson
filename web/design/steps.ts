@@ -154,12 +154,13 @@ class Demo {
     await this.put('SchemaRows', '#viewport .rows:not(.measure)', 'inside');
   }
 
-  async filterPopup(view: 'code' | 'tree'): Promise<void> {
+  async filterPopup(view: 'code' | 'tree', tab = 'sug'): Promise<void> {
     await this.page.goto(new URL('FilterPopup.html', PARTS).href);
     await this.page.evaluate(() => {
       document.documentElement.dataset.theme = 'dark';
     });
     await this.wait(500);
+    await this.click(`[data-tab=${tab}]`);
     await this.click(`#t-${view}`);
     await this.leave();
   }
@@ -472,6 +473,7 @@ const STEPS: Record<string, Steps> = {
 
   FilterTree: ['', (demo) => demo.filterPopup('tree')],
   FilterCode: ['', (demo) => demo.filterPopup('code')],
+  FilterHelp: ['', (demo) => demo.filterPopup('tree', 'syn')],
   GenerateMenu: [
     '',
     async (demo) => {

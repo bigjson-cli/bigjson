@@ -126,7 +126,7 @@ export function screens(): string {
   ].join('\n');
 }
 
-/** `screens/FilterPopup.css`: the styles of the working preview, for the two screens that show it. */
+/** `screens/FilterPopup.css`: the styles of the working preview, for the screens that show it. */
 export function filterPopup(): string {
   const css = /<style>\n(.*?)<\/style>/s.exec(read('parts/FilterPopup.html'))?.[1] ?? '';
   const own = change(

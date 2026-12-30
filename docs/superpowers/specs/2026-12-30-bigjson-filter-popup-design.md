@@ -1,6 +1,6 @@
 # The filter as a popup: design
 
-Date: 2026-12-30. **Approved by the owner on that day**, from a working preview. **Not built.** It is built after the first release. The points marked **[filled in]** settle what the preview left open.
+Date: 2026-12-30. **Approved by the owner on that day**, from a working preview: `design/parts/FilterPopup.html`. **Not built.** It is built after the first release. The points marked **[filled in]** settle what the preview left open.
 
 When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjson-ui-reference.md): "Filter bar" and "Suggestion strip" in section 3, most of section 5, and the row `Ctrl Enter` in section 20. The language does not change: it stays that of the [Conditions reference](2026-12-23-bigjson-conditions-reference.md), called "Conditions" here.
 
@@ -35,7 +35,7 @@ It stands below the field, at its left edge. It is 920px wide at most, and leave
 |---|---|
 | Head | `Code` and `Tree`, then `Tidy up` (only in Code), then `×` |
 | Left | The editor of the chosen view |
-| Right, 288px | `Suggested`, `Recent`, `Syntax`: one of them at a time |
+| Right, 320px | `Suggested`, `Recent`, `Syntax`: one of them at a time |
 | Foot | The state of the draft, then `Clear`, then `Apply` with its key |
 
 - It opens in the view that was used last. This is a setting that is kept between runs. The first time it is Tree.
@@ -114,11 +114,29 @@ A test such as `count(tags) >= 2`, `price * qty > 100` or `any(items, price > 10
 |---|---|---|---|
 | Suggested | All suggested filters in their groups with their share, as `More…` shows them today | Adds it with `and` | the same |
 | Recent | The filters used last, starred ones first, each with its star | Replaces the draft | Adds it with `and` |
-| Syntax | The examples of the cheat sheet with their meaning | Adds it with `and` | the same |
+| Syntax | The help for the filter language, see below | Opens its example | the same |
 
 - Adding works on the draft, not on the applied filter. When the top level joins with `or`, or has a `not`, it becomes a level of its own first. An empty draft becomes the filter that was added.
-- While the draft has an error, only Recent works.
+- While the draft has an error, nothing can be added from Suggested and Syntax. Recent works, and the help can be read.
+- The three lists have the same height, up to 440px, so the popup keeps its size when the list changes.
 - Nothing here applies a filter. Outside of the popup, `Filter by this` and the field card go on applying at once, and Shift-click there adds to the applied filter.
+
+### The help in Syntax
+
+It takes the place of today's cheat sheet. The owner asked for better groups, a search, a list that scrolls, and examples, and approved this on 2026-12-30.
+
+| Part | What it does |
+|---|---|
+| Search | Keeps the entries that have every typed word in the text, the meaning, the group, or a list of other words such as `regex` for `matches`. `×` or `Esc` clears it. Without a result: `Nothing found for “…”.` |
+| Groups | `Compare`, `Dates`, `Text`, `Missing and types`, `Lists`, `Combine`, `Calculate`, `The record itself`. A button for each scrolls to it. The group at the top of the list is marked. A group without a result is off |
+| List | Scrolls by itself. The name of the group stays at its top |
+| Entry | The filter in colours, and its meaning. A click opens or closes its example, one at a time, and the entry stays where it is on the screen. The first entry is open at the start |
+| Example | A note where one is needed, other words that work the same way, then a record that matches and one that does not. `The record itself` has entries without records |
+| `+` | Adds the filter to the draft |
+
+- `↓` in the search goes to the first entry, `↑` and `↓` go from entry to entry, and `↑` on the first one goes back to the search.
+- The number of entries that were found is announced.
+- The 37 entries with their words and records stand in the preview, in `SYNTAX`. Their words go into the catalogue of texts.
 
 ## 7. Undo **[filled in]**
 
@@ -181,8 +199,9 @@ The step of today's `Esc` that brings the applied filter back into the input goe
 2. For the same filters: the layout of Code changes white space only.
 3. Each rule of section 5 for a value has a case in both directions, from the box to the text and back.
 4. In a real browser: open with the mouse and with `/`; build the filter of section 4 in Tree with the keyboard alone; change to Code, where it reads as printed there; apply it, and see the count that the same text gives on the command line.
-5. The checks for contrast, names and focus pass in both looks, at 1280px, 700px and 390px.
-6. The records on the screen do not move while the popup opens and closes.
+5. Every record in the help matches its filter, or does not, as the help says: in the program and in the demo.
+6. The checks for contrast, names and focus pass in both looks, at 1280px, 700px and 390px.
+7. The records on the screen do not move while the popup opens and closes.
 
 ## 14. Not in it
 

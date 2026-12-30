@@ -9,6 +9,7 @@
 <body>
 <div class="bj" style="width: 1280px; height: 800px">
 <svg style="display:none" aria-hidden="true">
+<symbol id="plus" viewBox="0 0 16 16"><path d="M8 3.500v9M3.500 8h9"></path></symbol>
 <symbol id="down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"></path></symbol>
 <symbol id="x" viewBox="0 0 16 16"><path d="M4.500 4.500l7 7M11.500 4.500l-7 7"></path></symbol>
 <symbol id="wrap" viewBox="0 0 16 16"><path d="M5 2.500H3v11h2M11 2.500h2v11h-2M6 8h4M8 6v4"></path></symbol>
@@ -255,12 +256,10 @@
 <li class="add">
 <button data-do="add">+ Filter</button>
 <button data-do="nest">+ and/or level</button></li></ul></div></div>
-<div class="side">
-<div class="tabs" role="tablist" aria-label="Add to the filter">
+<div class="side"><div class="tabs" role="tablist" aria-label="Add to the filter">
 <button role="tab" data-tab="sug" aria-selected="true">Suggested</button>
 <button role="tab" data-tab="rec" aria-selected="false">Recent</button>
-<button role="tab" data-tab="syn" aria-selected="false">Syntax</button></div>
-<div id="list">
+<button role="tab" data-tab="syn" aria-selected="false">Syntax</button></div><div id="list">
 <h3>Values</h3>
 <button data-c="level == &quot;error&quot;">
 <code><span class="k">level</span> <span class="p">==</span> <span class="s">"error"</span></code>
@@ -302,7 +301,8 @@
 <span>3%</span></button>
 <button data-c="len(tags) == 0">
 <code><span class="k">len</span><span class="p">(</span><span class="k">tags</span><span class="p">)</span> <span class="p">==</span> <span class="n">0</span></code>
-<span>5.4%</span></button></div></div></div>
+<span>5.4%</span></button></div>
+<div id="help" hidden></div></div></div>
 <div class="foot">
 <span id="state" role="status" class>Applied</span>
 <button class="btn" id="empty">Clear</button>
