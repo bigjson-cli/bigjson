@@ -377,7 +377,18 @@ pub struct ContainerFind {
     pub rev: Option<u64>,
 }
 
-/// The answer to `container.find`. A value that is not in the file: error `container_gone`.
+/// `container.named`: where the array or object with this name is, in the object that a document
+/// is. For a page that has a list open while the file is read again: see [`OpenFile::moved`]. When
+/// the name stands twice, the member counts that also a path with the name leads to.
+///
+/// [`OpenFile::moved`]: super::OpenFile::moved
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContainerNamed {
+    pub file: FileId,
+    pub name: String,
+}
+
+/// The answer to `container.find` and `container.named`. A value that is not in the file: error `container_gone`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ContainerFindAnswer {
     pub container: ContainerPath,

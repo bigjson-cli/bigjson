@@ -97,6 +97,9 @@ export const kindAndState = (kind: string, state: Text): Text => made(`${kind} �
 /** hint: {share} look like {kind} */
 export const lookLike = (kind: string, share: string): Text => made(`${share} look like ${kind}`);
 
+/** status: {count:key} · {size:bytes} */
+export const membersAndSize = (count: number, size: number): Text => made(`${plural(count, 'key', 'keys')} · ${formatBytes(size)}`);
+
 /** empty: No matching field */
 export const noField: Text = /* @__PURE__ */ made(`No matching field`);
 
@@ -129,9 +132,6 @@ export const otherStays: Text = /* @__PURE__ */ made(`The other file stays on th
 
 /** hint: The other files stay on the disk as they are */
 export const othersStay: Text = /* @__PURE__ */ made(`The other files stay on the disk as they are`);
-
-/** status: Outside the folders of --root */
-export const outsideRoot: Text = /* @__PURE__ */ made(`Outside the folders of --root`);
 
 /** hint: Only a part of the fields is listed */
 export const partly: Text = /* @__PURE__ */ made(`Only a part of the fields is listed`);

@@ -161,6 +161,22 @@ it('a file that this tab has read again brings new fields', async () => {
   await until(() => common(shown) === 3, 'the fields after the other reload');
 });
 
+it('open suggested filters say why there are none when the refusal comes', async () => {
+  const { session, backend } = await show();
+  const draft = { state: { is: 'empty' }, tree: null, add: async () => {}, replace: async () => {} };
+  const { host } = filterLists({ session, draft } as unknown as Parameters<typeof filterLists>[0]);
+  document.body.append(host);
+  host.querySelector<HTMLButtonElement>('[role="tab"]')?.click();
+  const said = () => host.querySelector('.list')?.textContent;
+  backend.reply = (message) => (message.op === 'profile.get' && message.more ? 'hold' : undefined);
+  session.choose(viewAll(session.chosen, session.listed));
+  expect(said()).toBe(suggestions.readingSample);
+  await until(() => common({ backend } as Shown) === 1, 'the request');
+  backend.push({ ...failure('changed'), re: backend.requests('profile.get').at(-1)?.id });
+  await until(() => session.fields.refused !== null, 'the refusal');
+  expect(said()).toBe('The server says changed.');
+});
+
 it('a file that can be read again brings the fields that were refused', async () => {
   const shown = await show();
   const { session, backend } = shown;

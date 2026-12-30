@@ -2,12 +2,11 @@
 
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bigjson::protocol::{ClientRequest, RequestMessage};
 use bigjson::server::testing::{Gate, Hooks, Load, load, opening, waiting_for_profiles};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{
@@ -20,7 +19,6 @@ use bigjson_core::profile::{Field, Profile, SeenType};
 use bigjson_core::save::{SaveStep, SaveWatch};
 use bigjson_text::{files, terminal};
 use serde_json::{Value, json};
-use support::examples;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
 use support::tab::{Tab, each, window};
 
@@ -53,10 +51,6 @@ fn hello_says_what_the_page_needs() {
     let server = place.start(&["a.jsonl"]);
     let (_tab, hello) = server.greeted_tab();
     assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(
-        (&hello["readOnly"], &hello["roots"]),
-        (&json!(false), &json!([]))
-    );
     assert_eq!(
         hello["limits"],
         json!({
@@ -313,6 +307,65 @@ fn reload_changes_the_kind() {
     // Without `as` the kind stays.
     let again = one.ask("file.reload", json!({ "file": file["id"] }));
     assert_eq!(again["file"]["kind"], "jsonl");
+}
+
+/// A page that shows a list of a document has only an id for it, which leads elsewhere after a
+/// reload. It hears that, and asks by the name.
+#[test]
+fn a_reload_tells_that_the_lists_moved() {
+    const BEFORE: &str = r#"{"a":1,"orders":[1,2],"users":[3]}"#;
+    const GROWN: &str = r#"{"users":[3],"n":{"orders":[0]},"orders":[1,2,4],"b":{}}"#;
+    const TWICE: &str = r#"{"orders":[1],"users":"no list","orders":[5,6]}"#;
+    let at = |text: &str, name: &str| {
+        let key = text.rfind(&format!("\"{name}\"")).expect("it is there");
+        json!([key.to_string()])
+    };
+    let server = Server::new();
+    let path = server.write("a.json", BEFORE);
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let file = tab.open(&path);
+    assert!(file.get("moved").is_none(), "{file}");
+    let named = |tab: &mut Tab, name: &str| {
+        let fields = json!({ "file": file["id"], "name": name });
+        let request = tab.send("container.named", fields);
+        let answer = tab.answer(request);
+        answer.get("container").unwrap_or(&answer["code"]).clone()
+    };
+    let again = |tab: &mut Tab| {
+        let answer = tab.ask("file.reload", json!({ "file": file["id"] }));
+        answer["file"].get("moved").cloned()
+    };
+    assert_eq!(named(&mut tab, "orders"), at(BEFORE, "orders"));
+    // Nothing is elsewhere in the same file.
+    assert_eq!(again(&mut tab), None);
+
+    server.write("a.json", GROWN);
+    assert_eq!(again(&mut tab), Some(json!(1)));
+    other.next_that("the other tab hears it", |message| {
+        message["ev"] == "files.updated" && message["files"][0]["moved"] == 1
+    });
+    assert_eq!(named(&mut tab, "orders"), at(GROWN, "orders"));
+    // An object can be looked into, too; a number cannot, and `a` is not there any more.
+    assert_eq!(named(&mut tab, "b"), at(GROWN, "b"));
+    assert_eq!(named(&mut tab, "a"), "container_gone");
+
+    server.write("a.json", TWICE);
+    assert_eq!(again(&mut tab), Some(json!(2)));
+    // `at` gives the last one.
+    assert_eq!(named(&mut tab, "orders"), at(TWICE, "orders"));
+    assert_eq!(named(&mut tab, "users"), "container_gone");
+
+    // No names lead into a list, or into lines.
+    server.write("a.json", "[{\"orders\":[1]}]");
+    assert_eq!(again(&mut tab), Some(json!(3)));
+    assert_eq!(named(&mut tab, "orders"), "container_gone");
+    let lines = tab.open(&server.write("b.jsonl", "{\"orders\":[1]}\n"));
+    let fields = json!({ "file": lines["id"], "name": "orders" });
+    assert_eq!(tab.refused("container.named", fields), "container_gone");
+    // More lines move nothing.
+    server.write("b.jsonl", "{\"orders\":[1]}\n{}\n");
+    let answer = tab.ask("file.reload", json!({ "file": lines["id"] }));
+    assert!(answer["file"].get("moved").is_none(), "{answer}");
 }
 
 #[test]
@@ -619,94 +672,6 @@ fn a_file_says_what_it_holds() {
     let files = told["files"].as_array().expect("a list");
     let holds: Vec<_> = files.iter().map(|file| &file["holds"]).collect();
     assert_eq!(holds[..4], ["list", "list", "list", "object"]);
-}
-
-/// Whether it changes something, so that `--read-only` refuses it. A new request does not
-/// compile until somebody has said it here.
-fn changes_something(request: &ClientRequest) -> bool {
-    match request {
-        ClientRequest::ChangeAdd(_)
-        | ClientRequest::ChangeUndo(_)
-        | ClientRequest::ChangeRedo(_)
-        | ClientRequest::ChangeDiscard(_)
-        | ClientRequest::ChangeRevert(_)
-        // It is refused by its name, like the others, and shows nothing that is not known:
-        // there are no changes.
-        | ClientRequest::ChangeList(_)
-        | ClientRequest::Save(_)
-        | ClientRequest::SaveAs(_) => true,
-        // With a path it writes a file, without one it becomes a download.
-        ClientRequest::Export(request) => request.path.is_some(),
-        ClientRequest::Hello(_)
-        | ClientRequest::PrefsGet(_)
-        | ClientRequest::PrefsSet(_)
-        | ClientRequest::FsList(_)
-        | ClientRequest::FsComplete(_)
-        | ClientRequest::FsRecent(_)
-        | ClientRequest::FsLocate(_)
-        | ClientRequest::FileOpen(_)
-        | ClientRequest::FileClose(_)
-        | ClientRequest::FileReload(_)
-        | ClientRequest::ViewOpen(_)
-        | ClientRequest::ViewWindow(_)
-        | ClientRequest::ViewHint(_)
-        | ClientRequest::ViewClose(_)
-        | ClientRequest::TallyOpen(_)
-        | ClientRequest::TallyClose(_)
-        | ClientRequest::RecordGet(_)
-        | ClientRequest::ProfileGet(_)
-        | ClientRequest::Analyze(_)
-        | ClientRequest::QueryAnalyze(_)
-        | ClientRequest::ExportPreview(_)
-        | ClientRequest::Cancel(_)
-        // They write into the folders of bigjson, and never into a file of the user.
-        | ClientRequest::SessionList(_)
-        | ClientRequest::SessionOpen(_)
-        | ClientRequest::SessionCreate(_)
-        | ClientRequest::SessionRename(_)
-        | ClientRequest::SessionDuplicate(_)
-        | ClientRequest::SessionDelete(_)
-        | ClientRequest::SessionSave(_)
-        | ClientRequest::SessionMend(_)
-        | ClientRequest::IndexList(_)
-        | ClientRequest::IndexCreate(_)
-        | ClientRequest::IndexRebuild(_)
-        | ClientRequest::IndexStop(_)
-        | ClientRequest::IndexDelete(_)
-        | ClientRequest::StorageGet(_)
-        | ClientRequest::StorageClear(_)
-        | ClientRequest::StagesGet(_)
-        | ClientRequest::StagesChange(_)
-        | ClientRequest::StagesText(_)
-        | ClientRequest::ChangesExport(_)
-        | ClientRequest::BulkPreview(_)
-        | ClientRequest::ContainerFind(_)
-        | ClientRequest::SchemaInfer(_) => false,
-    }
-}
-
-#[test]
-fn read_only_refuses_every_change() {
-    let server = Place::new().start(&["--read-only"]);
-    let mut tab = server.tab();
-    let mut refused = BTreeSet::new();
-    for text in examples::all() {
-        let message: RequestMessage = serde_json::from_str(text).expect("an example is right");
-        let fields: Value = serde_json::from_str(text).expect("JSON");
-        let op = fields["op"].as_str().expect("a name").to_owned();
-        let request = tab.send(&op, fields.clone());
-        let answer = tab.answer(request);
-        let is_refused = answer["code"] == "read_only";
-        assert_eq!(
-            is_refused,
-            changes_something(&message.request),
-            "{text}: {answer}"
-        );
-        if is_refused {
-            refused.insert(op);
-        }
-    }
-    assert_eq!(refused.len(), 9, "{refused:?}");
 }
 
 /// Holds the requests about changes, each at the gate of its name and before it begins, and a

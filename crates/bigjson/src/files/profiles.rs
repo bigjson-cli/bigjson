@@ -696,7 +696,7 @@ mod tests {
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, "1\n").expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let taken = AtomicUsize::new(0);
             let third = gate.clone();
             let hooks = Hooks {
@@ -752,7 +752,7 @@ mod tests {
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, "1\n").expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 index_gate: Some(gate.clone()),
@@ -782,7 +782,7 @@ mod tests {
         let bytes = usize::try_from(TESTED_ALONE_ABOVE_BYTES).expect("small");
         std::fs::write(&path, format!("\"{}\"\n", "x".repeat(bytes))).expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -851,7 +851,7 @@ mod tests {
         let path = folder.path().join("a.jsonl");
         std::fs::write(&path, "{\"a\":1}\n{\"b\":1}\n").expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -903,7 +903,7 @@ mod tests {
         let path = folder.path().join("a.jsonl");
         std::fs::write(&path, "{\"a\":1}\n{\"b\":1}\n").expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -977,7 +977,7 @@ mod tests {
         let line = format!("\"{}\"\n", "x".repeat((1 << 20) - 3));
         std::fs::write(&path, line.repeat(bytes / line.len())).expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let (index, sample) = (Gate::new(), Gate::new());
         let _opened = (OpenAtEnd(index.clone()), OpenAtEnd(sample.clone()));
         let (taken, held) = (AtomicUsize::new(0), sample.clone());
@@ -1037,7 +1037,7 @@ mod tests {
         let line = format!("\"{}\"\n", "x".repeat((1 << 20) - 3));
         std::fs::write(&path, line.repeat(bytes / line.len())).expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             index_gate: Some(gate.clone()),
@@ -1091,7 +1091,7 @@ mod tests {
         let path = folder.path().join("a.jsonl");
         std::fs::write(&path, "1\n").expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let (gate, taken) = (Gate::new(), Arc::new(AtomicUsize::new(0)));
         let (held, count) = (gate.clone(), Arc::clone(&taken));
         let _opened = OpenAtEnd(gate.clone());
@@ -1204,7 +1204,7 @@ mod tests {
         let content = format!("{{\"a\":\"{long}\"}}\n{{\"b\":1}}\n");
         std::fs::write(&path, &content).expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -1267,7 +1267,7 @@ mod tests {
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, "1\n").expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 index_failure: Some(std::io::ErrorKind::TimedOut),

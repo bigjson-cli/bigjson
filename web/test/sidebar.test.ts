@@ -374,7 +374,7 @@ it('who has gone to another file meanwhile stays there', async () => {
 });
 
 it('a file with changes has a dot', async () => {
-  const { backend, session } = await openPage({ samples: many(2) });
+  const { backend } = await openPage({ samples: many(2) });
   const dots = () =>
     [...$('files').querySelectorAll<HTMLElement>('.file .changed')].map(
       ({ hidden, title }) => !hidden && title,
@@ -383,10 +383,6 @@ it('a file with changes has a dot', async () => {
   pushed(backend, 2, 3);
   expect(dots()).toEqual([false, pending.hasChanges]);
   pushed(backend, 2, 0, 4);
-  expect(dots()).toEqual([false, false]);
-  pushed(backend, 2, 1, 5);
-  Object.assign(session.client.hello as object, { readOnly: true });
-  session.emit('files');
   expect(dots()).toEqual([false, false]);
 });
 
@@ -1067,6 +1063,26 @@ describe('the files in view', () => {
     await session.closeAll(session.files);
     expect(wasEmpty).toEqual([true]);
     expect(document.activeElement).toBe($('empty-open'));
+  });
+
+  it('`Indexes…` of a file in which a list is on the screen has that file alone in view', async () => {
+    const { session } = await openPage({ samples: three() });
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    session.zoomTo(['0', 'n']);
+    button(common.more, $('files').querySelectorAll('li.file')[0] as HTMLElement).click();
+    inMenu(sidebarTexts.indexes)?.click();
+    expect([session.chosen.files, session.place?.path, session.active?.info.id]).toEqual([[1], [], 1]);
+  });
+
+  it('`Indexes…` of another file leaves the list that it has shown', async () => {
+    const { session } = await openPage({ samples: three() });
+    session.activate(session.files[1] as FileTab);
+    session.zoomTo(['0', 'n']);
+    session.activate(session.files[0] as FileTab);
+    expect(session.files[1]?.place.path).toEqual(['0', 'n']);
+    button(common.more, $('files').querySelectorAll('li.file')[1] as HTMLElement).click();
+    inMenu(sidebarTexts.indexes)?.click();
+    expect([session.chosen.files, session.place?.path]).toEqual([[2], []]);
   });
 
   it('one file always stays: it is said', async () => {

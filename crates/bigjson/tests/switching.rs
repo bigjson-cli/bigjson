@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
-use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks};
+use bigjson::server::testing::{
+    Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks, lists_at_work, lists_in_use,
+};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::save::{SaveStep, SaveWatch};
 use bigjson_text::{Text, copies, editing, indexes, quitting, sessions};
@@ -968,6 +970,41 @@ fn a_list_that_is_closed_at_once_is_saved_too() {
     assert_eq!(view["records"], NUMBERS);
 }
 
+/// A list that is opened when the session is there already, and closed before its state is on
+/// the disk.
+#[test]
+fn a_list_that_is_opened_before_the_state_is_written_is_saved_too() {
+    let place = Place::new();
+    place.write("b.json", with_orders());
+    let gate = Gate::new();
+    let hooks = Hooks {
+        disk_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = place.start_with(&["b.json"], hooks);
+    // Dropped before the server, which waits for its threads.
+    let _open = OpenAtEnd(gate.clone());
+    let hello = indexed(&server);
+    let mut tab = server.tab();
+    tab.ask("session.create", from_open("mine"));
+    wait_until("the state", || gate.waiting() == 1);
+    let view = orders(&mut tab, &hello["files"][0]);
+    orders_indexed(&mut tab, &view);
+    // Else the thread of its index, or the end of the view, can hold the index long enough.
+    wait_until("the end of its index", || {
+        lists_at_work(server.running()) == 0
+    });
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    wait_until("the end of its use", || lists_in_use(server.running()) == 0);
+    gate.open();
+    drop(tab);
+    let (hooks, _, _open) = no_indexing();
+    let server = server.stop().start_with(&["--session", "mine"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    let view = orders(&mut tab, &hello["files"][0]);
+    assert_eq!(view["records"], NUMBERS);
+}
+
 #[test]
 fn an_index_that_runs_is_saved_too() {
     let place = Place::new();
@@ -1213,9 +1250,7 @@ fn a_pipe_that_has_ended_goes_into_the_session() {
 #[test]
 fn a_copy_of_an_earlier_session_stays_there() {
     let place = Place::new();
-    fs::create_dir(place.path("in")).expect("a folder");
-    let root = shown_path(&place.path("in"));
-    let server = place.start(&["--session", "one", "--root", &root]);
+    let server = place.start(&["--session", "one"]);
     let mut tab = server.tab();
     let file = drop_file(&server, &mut tab, "x.jsonl", &numbered_lines(100));
     let view = tab.view(&file);
@@ -1228,13 +1263,11 @@ fn a_copy_of_an_earlier_session_stays_there() {
     assert_eq!(window["records"][0]["text"], "{\"n\":5}");
     let old = PathBuf::from(file["path"].as_str().expect("a path"));
     assert!(old.starts_with(&folders[0]));
-    // Its folder is allowed as long as the file is open.
+    // It is still known there.
     assert_eq!(tab.open(&shown_path(&old))["id"], file["id"]);
     let read = tab.ask("file.reload", json!({ "file": file["id"] }))["file"].take();
     let new = PathBuf::from(read["path"].as_str().expect("a path"));
     assert!(new.starts_with(&folders[1]));
-    let again = json!({ "path": shown_path(&old) });
-    assert_eq!(tab.refused("file.open", again), "outside_root");
     // Closing takes it out of the open session only.
     tab.ask("file.close", json!({ "file": file["id"] }));
     wait_gone(&new);

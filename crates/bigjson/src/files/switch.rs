@@ -283,7 +283,7 @@ impl Files {
         }
     }
 
-    /// Of the copies of earlier sessions, only those that are open may be used. To be
+    /// Of the copies of earlier sessions, only those that are open stay known. To be
     /// called in the step that closes a file, before anybody hears of it.
     pub(super) fn forget_copies_of_others(&self, hub: &Hub) {
         let open = hub.files().iter().map(|file| &file.path);
@@ -650,6 +650,7 @@ impl Making {
                     origin => origin.clone(),
                 },
                 is_held: false,
+                is_link: false,
                 indexed: Vec::new(),
             };
             let path = file.path.clone();
@@ -786,7 +787,7 @@ mod tests {
             let runtime = runtime().expect("a runtime");
             let _entered = runtime.enter();
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let disk = Arc::new(SlowDisk::default());
             let hooks = Hooks {
                 no_watcher: true,
@@ -839,7 +840,7 @@ mod tests {
 
     fn files_in(folder: &Path) -> Files {
         let folders = Folders::under(&folder.join("data"), folder);
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -898,7 +899,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -955,7 +956,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
         let hooks = Hooks {
             no_watcher: true,

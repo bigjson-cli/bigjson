@@ -51,6 +51,12 @@ kind = "warning"
 one = "This session was made by somebody else. {count:file} was not opened."
 other = "This session was made by somebody else. {count:file} were not opened."
 
+[links_lead_out]
+kind = "warning"
+where = "the same place, in a session of the user's own"
+one = "{count:file} was not opened: a link leads out of the project now"
+other = "{count:file} were not opened: each has a link that leads out of the project now"
+
 [connecting]
 kind = "status"
 text = "Connecting again…"

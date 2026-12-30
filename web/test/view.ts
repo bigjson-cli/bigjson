@@ -111,7 +111,9 @@ export async function showView(
     ...{ backend, client, session, view, host, rows },
     place: () => session.place as Place,
     anchor: () => session.place?.anchor as Anchor,
-    texts: () => rows().map((row) => row.querySelector('.code')?.textContent ?? ''),
+    // With what stands behind a text that is cut at the edge of the view.
+    texts: () =>
+      rows().map((row) => [...row.querySelectorAll('.code, .behind')].map((one) => one.textContent).join('')),
     numbers: () => rows().map((row) => row.querySelector('.num')?.textContent ?? ''),
     line: (index) => view.lineAt(rows()[index] as HTMLElement) as LineRef,
     y: (line) => {

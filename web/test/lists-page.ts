@@ -8,6 +8,7 @@ import type { TestBackend } from './backend.ts';
 import { closePages, openPage } from './panels-page.ts';
 
 export interface FakeDraft {
+  text: string;
   state: FilterDraft['state'];
   add: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
   replace: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
@@ -18,6 +19,7 @@ export interface FakeDraft {
 export const WRONG: FilterDraft['state'] = { is: 'wrong', message: 'x', start: 0, end: 1, box: null };
 
 export const fakeDraft = (): FakeDraft => ({
+  text: '',
   state: { is: 'empty' },
   add: vi.fn(async () => {}),
   replace: vi.fn(async () => {}),

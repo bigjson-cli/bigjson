@@ -11,7 +11,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use bigjson_core::cancel::Cancel;
@@ -29,12 +29,13 @@ use bigjson_text::{files, indexes, sessions};
 
 use super::indexes::{Home, is_container, is_given_up};
 use super::pending::saving;
+use super::track::Track;
 use super::{File, Files, Given, Hub, ReadAgain, Reading, convert, lock};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::folders::{canonical, is_real_folder};
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileKind, OpenSession, PathStep, RecordId, ServerEvent,
+    ContainerPath, ErrorCode, FileKind, Held, OpenSession, PathStep, RecordId, ServerEvent,
     SessionUpdated,
 };
 use crate::saved_sessions::{FileKey, FilePlace, Locked, Origin, SavedFile, State};
@@ -45,6 +46,11 @@ use crate::session::tab::Event;
 /// How long the lists of changed documents are looked for, all together. Those that are
 /// not found until then are left out: the user waits for the files.
 const FIND_TIME_MAX: Duration = Duration::from_secs(10);
+
+/// The containers of a file that are held until its state is on the disk. Each can still take a
+/// place among the indexes that run, although nobody shows it, so this is well below the number
+/// of those.
+const HELD_MAX: usize = 8;
 
 /// Files that are opened at the same time.
 const OPENERS: usize = 16;
@@ -195,8 +201,8 @@ enum Outcome {
     Read(Arrival),
     /// It is open already, under this path.
     IsOpen(PathBuf),
-    /// Somebody else named it.
-    Held(Failure),
+    /// The user has to allow it first.
+    Held(Held),
     Failed(Failure),
     /// The session was let go meanwhile.
     Stopped,
@@ -273,7 +279,7 @@ impl Files {
             }
             current.locked().change(|state| {
                 for known in state.files.iter_mut().filter(|it| it.key == file.key) {
-                    known.is_held = false;
+                    (known.is_held, known.is_link) = (false, false);
                     known.kind = kind.or(known.kind);
                 }
             });
@@ -518,7 +524,7 @@ impl Files {
         let Wanted { file, to, is_asked } = wanted;
         // Not even looked at. A path alone can make Windows log in to another computer.
         if file.is_held && !is_asked {
-            return Outcome::Held(held());
+            return Outcome::Held(if file.is_link { Held::Link } else { Held::Held });
         }
         let place = current.path_of(&file.place);
         let path = to.as_ref().unwrap_or(&place);
@@ -541,10 +547,9 @@ impl Files {
             && let Some(project) = current.project()
             && leads_out(project, path)
         {
-            return Outcome::Held(Failure::said(
-                ErrorCode::OutsideRoot,
-                files::LINK_LEADS_OUT.clone(),
-            ));
+            // In a session of somebody else it is one more of the files that they named.
+            let is_own = current.locked().is_own();
+            return Outcome::Held(if is_own { Held::Link } else { Held::Held });
         }
         let real = match self.shared.access.resolve(path) {
             Ok(real) => real,
@@ -594,7 +599,7 @@ impl Files {
         // Two entries can lead to one file: through a link, or in a state that somebody
         // else wrote. The first one stays.
         let mut twice: Vec<(SavedFile, PathBuf)> = Vec::new();
-        let mut held: Vec<FileKey> = Vec::new();
+        let mut held: HashMap<FileKey, Held> = HashMap::new();
         let mut allowed: Vec<FileKey> = Vec::new();
         for (wanted, outcome) in outcomes {
             let Wanted { file, to, is_asked } = wanted;
@@ -616,15 +621,15 @@ impl Files {
                     }
                 }
                 Outcome::Held(why) => {
-                    held.push(file.key.clone());
-                    current.is_missing(&file, why, true);
+                    held.insert(file.key.clone(), why);
+                    current.is_held(&file, why);
                 }
                 Outcome::Failed(why) => {
                     // The user has allowed this file, and not another one.
                     if is_asked && to.is_none() {
                         allowed.push(file.key.clone());
                     }
-                    current.is_missing(&file, why, false);
+                    current.is_missing(&file, why);
                 }
                 Outcome::Stopped => {}
             }
@@ -653,8 +658,12 @@ impl Files {
                 hand_over(state, current, file, path);
             }
             for file in &mut state.files {
-                file.is_held |= held.contains(&file.key);
-                file.is_held &= !allowed.contains(&file.key);
+                if let Some(why) = held.get(&file.key) {
+                    (file.is_held, file.is_link) = (true, *why == Held::Link);
+                }
+                if allowed.contains(&file.key) {
+                    (file.is_held, file.is_link) = (false, false);
+                }
             }
             tidy_names(state, current);
         });
@@ -675,7 +684,7 @@ impl Files {
             if hub.is_taken(&file.path) {
                 // What was read is gone in a moment. The file that comes there takes its place
                 // in the session, too, unless that save fails.
-                current.is_missing(&saved, saving(), false);
+                current.is_missing(&saved, saving());
                 continue;
             }
             // Opened by another request meanwhile, mostly with the same key.
@@ -757,6 +766,7 @@ impl Files {
             kind: if is_piped { Some(file.kind) } else { kind },
             origin,
             is_held: false,
+            is_link: false,
             indexed: Vec::new(),
         };
         let has_left = || {
@@ -786,6 +796,7 @@ impl Files {
         let state = current.locked().state();
         if !state.files.iter().any(|known| known.key == key) {
             *lock(&file.session) = None;
+            file.hold_no_longer();
         }
         Self::keep_later(current, file, &arrival.moved);
         current.is_due_in(SESSION_WRITE_DELAY);
@@ -860,6 +871,7 @@ impl Files {
         if let Some(seat) = &seat {
             // Nothing more is kept of it. It can also be on its way into the state just now.
             seat.has_left.store(true, Ordering::Release);
+            old.hold_no_longer();
         }
         let before = seat.map(|seat| seat.key.clone());
         let mut gone: Vec<FileKey> = Vec::new();
@@ -960,6 +972,7 @@ impl Files {
         if let (Some(current), Some(seat)) = (self.current(), file.seat()) {
             // First: it can still be on its way into the state.
             seat.has_left.store(true, Ordering::Release);
+            file.hold_no_longer();
             current.take_out(std::slice::from_ref(&seat.key));
         }
     }
@@ -975,12 +988,8 @@ impl Files {
         why: Failure,
     ) -> Added {
         let full = self.shared.folders.start.join(path);
-        let path = match self.shared.access.resolve(path) {
-            Ok(real) => real,
-            // Its links would tell what is there.
-            Err(failure) if failure.code == ErrorCode::OutsideRoot => full,
-            Err(_) => canonical(&full),
-        };
+        let real = self.shared.access.resolve(path);
+        let path = real.unwrap_or_else(|_| canonical(&full));
         // It is open all the same, whatever has failed.
         if self.hub().file_at(&path).is_some() {
             return Added::Known;
@@ -988,7 +997,7 @@ impl Files {
         let place = current.place_of(&path);
         let known = current.locked().state().files;
         if let Some(file) = known.into_iter().find(|file| file.place == place) {
-            current.is_missing(&file, why, false);
+            current.is_missing(&file, why);
             return Added::Known;
         }
         let Ok(key) = FileKey::random() else {
@@ -1000,6 +1009,7 @@ impl Files {
             kind,
             origin,
             is_held: false,
+            is_link: false,
             indexed: Vec::new(),
         };
         current
@@ -1009,7 +1019,7 @@ impl Files {
         if !state.files.iter().any(|known| known.key == file.key) {
             return Added::NotRemembered;
         }
-        current.is_missing(&file, why, false);
+        current.is_missing(&file, why);
         Added::New
     }
 
@@ -1139,15 +1149,15 @@ impl File {
     /// since then, that one was cleared if another state is in it now, and takes nothing.
     pub(crate) fn keep_from_now(&self) {
         let session = lock(&self.session).clone();
+        let session = session.filter(|session| !session.seat.has_left());
         let Some(InSession {
-            seat,
-            folder,
+            folder: Some(folder),
             stand_in,
+            ..
         }) = session
         else {
-            return;
-        };
-        let Some(folder) = folder.filter(|_| !seat.has_left.load(Ordering::Acquire)) else {
+            // It can have had a place in the session of before.
+            self.hold_no_longer();
             return;
         };
         loop {
@@ -1174,7 +1184,12 @@ impl File {
                 break;
             }
         }
-        self.is_unkept.store(false, Ordering::Release);
+        // Dropped at the end: their indexes are saved, or it is up to whoever else holds them.
+        let _held = {
+            let mut held = lock(&self.held_until_kept);
+            self.is_unkept.store(false, Ordering::Release);
+            std::mem::take(&mut *held)
+        };
         self.wake_indexes();
         if let Some(shared) = self.files.upgrade() {
             let files = Files { shared };
@@ -1182,6 +1197,66 @@ impl File {
                 files.records_are_kept(track);
             }
         }
+    }
+
+    /// A container that is opened before the state is on the disk can be closed before that,
+    /// too. Its index would go with it, and nobody could save it. Of many, the newest ones are
+    /// held: an index that is not saved is only built again.
+    pub(super) fn hold_until_kept(&self, track: &Arc<Track>) {
+        let mut held = lock(&self.held_until_kept);
+        // Asked under the lock: whoever changes the answer takes them all out after that.
+        if !self.is_to_be_kept() {
+            return;
+        }
+        held.push_back(Arc::clone(track));
+        let oldest = if held.len() > HELD_MAX {
+            held.pop_front()
+        } else {
+            None
+        };
+        // The last one to hold it does more than this lock is for.
+        drop(held);
+        drop(oldest);
+    }
+
+    /// Whether [`keep_from_now`](Self::keep_from_now) will save the indexes of its containers.
+    fn is_to_be_kept(&self) -> bool {
+        // Of a container inside a line nothing is saved.
+        if !self.is_unkept() || !self.has_names() || self.indexes_are_homeless() {
+            return false;
+        }
+        let session = lock(&self.session);
+        let session = session.as_ref();
+        session.is_some_and(|session| session.folder.is_some() && !session.seat.has_left())
+    }
+
+    /// How many of its lists somebody holds beside the file itself.
+    pub(crate) fn lists_in_use(&self) -> usize {
+        let held = lock(&self.held_until_kept);
+        let by_file = |list: &Weak<Track>| {
+            let is_it = |held: &&Arc<Track>| std::ptr::eq(Arc::as_ptr(held), list.as_ptr());
+            held.iter().filter(is_it).count()
+        };
+        let inside = lock(&self.inside);
+        let in_use = |list: &&Weak<Track>| list.strong_count() > by_file(list);
+        inside.values().filter(in_use).count()
+    }
+
+    /// How many of its lists a thread still works on. Its job has the index, also when the list
+    /// itself is gone.
+    pub(crate) fn lists_at_work(&self) -> usize {
+        let inside = lock(&self.inside);
+        let inside = inside.values().filter_map(Weak::upgrade);
+        inside
+            .filter(|list| Arc::strong_count(list.job()) > 1)
+            .count()
+    }
+
+    /// Nothing of the file is kept, so nobody waits for that. To be called after each change
+    /// that makes it so.
+    pub(super) fn hold_no_longer(&self) {
+        let held = std::mem::take(&mut *lock(&self.held_until_kept));
+        drop(held);
     }
 
     /// Its folder takes another state soon: that of another session.
@@ -1372,7 +1447,7 @@ fn settle(state: &mut State, current: &Current, file: &SavedFile, arrival: &Arri
     };
     let old = current.shown(entry);
     entry.place = current.place_of(&arrival.file.path);
-    entry.is_held = false;
+    (entry.is_held, entry.is_link) = (false, false);
     let new = current.shown(entry);
     move_places(state, &old, &new, &file.key, &arrival.moved);
 }
@@ -1551,10 +1626,6 @@ pub(super) fn shown_container(path: path::ContainerPath) -> ContainerPath {
     ContainerPath([first].into_iter().chain(steps).collect())
 }
 
-fn held() -> Failure {
-    Failure::said(ErrorCode::OutsideRoot, files::MADE_BY_ANOTHER.clone())
-}
-
 pub(crate) fn no_handles() -> Failure {
     Failure::said(ErrorCode::ReadFailed, files::NO_HANDLES.clone())
 }
@@ -1587,7 +1658,7 @@ mod tests {
 
     fn with_hooks(folder: &TempDir, hooks: Hooks) -> Files {
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
         let locked = match sessions.find("a").expect("it can be read") {
             Some(id) => sessions.open(&id),
@@ -1599,6 +1670,76 @@ mod tests {
         let files = Files::new(folders, access, true, Work::new(), hooks);
         files.restore(&current);
         files
+    }
+
+    /// A link that comes while the session is being opened. In a session of somebody else it is
+    /// one more of the files that they named, whatever the link says.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_comes_meanwhile_is_told_as_the_session_is() {
+        for is_own in [true, false] {
+            let folder = tempfile::tempdir().expect("a folder");
+            let runtime = runtime().expect("a runtime");
+            let _entered = runtime.enter();
+            let root = fs::canonicalize(folder.path()).expect("a path");
+            let (inside, outside) = (root.join("p/a.json"), root.join("x.json"));
+            fs::create_dir(root.join("p")).expect("a folder");
+            for path in [&inside, &outside] {
+                fs::write(path, "[1]").expect("it is written");
+            }
+            let folders = Folders::under(&root.join("data"), &root);
+            let access = Access::new(&folders);
+            let given = root.join("p/sessions");
+            let sessions = SavedSessions::new(&folders, Some(&given)).expect("a folder");
+            let locked = sessions.create("a", State::default()).expect("a session");
+            let id = locked.id().clone();
+            locked.change(|state| {
+                state.files.push(SavedFile {
+                    key: FileKey::random().expect("a key"),
+                    place: FilePlace::Path(inside.clone()),
+                    kind: None,
+                    origin: Origin::Named,
+                    is_held: false,
+                    is_link: false,
+                    indexed: Vec::new(),
+                });
+            });
+            locked.write().expect("it is written");
+            drop(locked);
+            if !is_own {
+                let path = given.join(&id.0).join("session.jsonl");
+                let text = fs::read_to_string(&path).expect("a state");
+                let line = text.lines().next().expect("a line");
+                let seal = "0".repeat(64);
+                fs::write(&path, format!("{line}\n{{\"seal\":\"{seal}\"}}\n")).expect("written");
+            }
+            let locked = sessions.open(&id).expect("it opens");
+            assert_eq!(locked.is_own(), is_own);
+            assert!(!locked.state().files[0].is_held);
+            fs::remove_file(&inside).expect("it goes");
+            std::os::unix::fs::symlink(&outside, &inside).expect("a link");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let (notices, _) = tokio::sync::mpsc::unbounded_channel();
+            let project = sessions.project().map(Path::to_path_buf);
+            let current = Arc::new(Current::new(locked, None, project, &hooks, notices));
+            let files = Files::new(folders, access, true, Work::new(), hooks);
+            files.restore(&current);
+            assert!(files.hub().files().is_empty());
+            let rows = current.rows();
+            let (why, message) = if is_own {
+                (Held::Link, &files::LINK_LEADS_OUT)
+            } else {
+                (Held::Held, &files::MADE_BY_ANOTHER)
+            };
+            assert_eq!(rows[0].1.why, crate::protocol::MissingWhy::Held(why));
+            assert_eq!(rows[0].1.message, message.as_str());
+            let file = &current.locked().state().files[0];
+            assert_eq!((file.is_held, file.is_link), (true, is_own));
+            files.stop();
+        }
     }
 
     /// A session is full, and a file of it moves to another path: no other one goes for it.
@@ -1618,6 +1759,7 @@ mod tests {
             kind: None,
             origin: Origin::Named,
             is_held: false,
+            is_link: false,
             indexed: Vec::new(),
         };
         for count in [SESSION_FILES_MAX - 1, SESSION_FILES_MAX] {
@@ -1675,6 +1817,7 @@ mod tests {
             kind: None,
             origin: Origin::Named,
             is_held: false,
+            is_link: false,
             indexed: Vec::new(),
         };
         Files::moves_to(&current, &file, (&new, Some(&seat)), &Moved::nothing());
@@ -1753,7 +1896,7 @@ mod tests {
             let new = current.locked().state().files[0].clone();
             if is_missing {
                 let why = Error::NotFound { path };
-                current.is_missing(&new, why.into(), false);
+                current.is_missing(&new, why.into());
             }
             files.stop();
             files.forget_replaced(&current, &new);
@@ -2019,6 +2162,155 @@ mod tests {
         files.stop();
     }
 
+    /// The list `name` of a document, opened and closed at once.
+    fn look_at(file: &File, name: &str) -> std::sync::Weak<Track> {
+        let text = fs::read_to_string(&file.path).expect("it is there");
+        let at = text.find(&format!("\"{name}\"")).expect("it has the list");
+        let list = ContainerPath(vec![PathStep::Key(at.to_string())]);
+        Arc::downgrade(&file.track(&list, &Cancel::new()).expect("a list"))
+    }
+
+    /// Its index can end a moment later than nobody holds the list any more.
+    fn is_let_go(what: &str, list: &std::sync::Weak<Track>) {
+        wait_until(what, || list.strong_count() == 0);
+    }
+
+    /// After the end of its index only the file is left.
+    fn is_held(what: &str, list: &std::sync::Weak<Track>) {
+        let has_ended = |list: Arc<Track>| !list.job().is_being_indexed();
+        wait_until(what, || {
+            list.upgrade().is_some_and(has_ended) && list.strong_count() == 1
+        });
+    }
+
+    /// A document with the lists `l0`, `l1` and so on, whose index is done.
+    fn with_lists(folder: &TempDir, files: &Files, count: usize) -> Arc<File> {
+        let path = folder.path().join("lists.json");
+        let lists: Vec<_> = (0..count).map(|n| format!("\"l{n}\":[1]")).collect();
+        fs::write(&path, format!("{{{}}}", lists.join(","))).expect("it is written");
+        let file = files.open(&path, None).expect("it opens");
+        wait_indexed(&file);
+        file
+    }
+
+    /// A list that nobody shows any more is held as long as its index can still be saved, and
+    /// no longer.
+    #[test]
+    fn a_list_is_held_until_its_file_is_kept() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = with_lists(&folder, &files, 1);
+        is_let_go("a file that is kept", &look_at(&file, "l0"));
+        file.is_kept_later();
+        let list = look_at(&file, "l0");
+        is_held("the end of its index", &list);
+        file.keep_from_now();
+        is_let_go("kept", &list);
+        is_let_go("a file that is kept again", &look_at(&file, "l0"));
+        files.stop();
+    }
+
+    /// Each way in which a file loses what its lists were held for, and a list that is opened
+    /// after that.
+    #[test]
+    fn no_list_is_held_for_a_file_that_is_never_kept() {
+        type Change = fn(&Files, &Arc<File>);
+        let changes: [(&str, Change); 6] = [
+            ("no home", |_, file| file.has_no_home()),
+            // As in a new session that has no name for it, or no room.
+            ("no place in the next session", |_, file| {
+                *lock(&file.session) = None;
+                file.is_kept_later();
+                file.keep_from_now();
+            }),
+            // Old indexes that cannot be deleted.
+            ("no folder", |_, file| {
+                let mut session = lock(&file.session);
+                session.as_mut().expect("it has a place").folder = None;
+                drop(session);
+                file.keep_from_now();
+            }),
+            ("closed", |files, file| files.forget(file)),
+            ("another path", |files, file| {
+                let current = files.current().expect("a session");
+                let mut new = current.locked().state().files[0].clone();
+                new.key = FileKey::random().expect("a key");
+                Files::moves_to(&current, file, (&new, None), &Moved::nothing());
+            }),
+            ("no room", |files, file| {
+                let current = files.current().expect("a session");
+                current.locked().change(|state| {
+                    let known = state.files.remove(0);
+                    while state.files.len() < SESSION_FILES_MAX {
+                        state.files.push(SavedFile {
+                            key: FileKey::random().expect("a key"),
+                            place: FilePlace::Path(
+                                file.path.with_file_name(state.files.len().to_string()),
+                            ),
+                            ..known.clone()
+                        });
+                    }
+                });
+                files.remember(&current, file, None, Origin::Named, Moved::nothing());
+                assert!(file.seat().is_none());
+            }),
+        ];
+        for (what, change) in changes {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let runtime = runtime().expect("a runtime");
+            let _entered = runtime.enter();
+            let files = with_session(&folder);
+            let file = with_lists(&folder, &files, 2);
+            file.is_kept_later();
+            let list = look_at(&file, "l0");
+            is_held(what, &list);
+            change(&files, &file);
+            is_let_go(what, &list);
+            is_let_go(what, &look_at(&file, "l1"));
+            files.stop();
+        }
+    }
+
+    #[test]
+    fn a_list_inside_a_line_is_not_held() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        fs::write(&path, "[1]\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = files.open(&path, None).expect("it opens");
+        wait_indexed(&file);
+        file.is_kept_later();
+        let list = ContainerPath(vec![PathStep::Key("0".to_owned())]);
+        let list = Arc::downgrade(&file.track(&list, &Cancel::new()).expect("a list"));
+        is_let_go("a list inside a line", &list);
+        files.stop();
+    }
+
+    #[test]
+    fn only_the_newest_lists_are_held() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = with_lists(&folder, &files, HELD_MAX + 2);
+        file.is_kept_later();
+        let lists: Vec<_> = (0..HELD_MAX + 2)
+            .map(|n| look_at(&file, &format!("l{n}")))
+            .collect();
+        for (n, list) in lists.iter().enumerate() {
+            if n < 2 {
+                is_let_go("an old one", list);
+            } else {
+                is_held("a new one", list);
+            }
+        }
+        files.stop();
+    }
+
     fn second_session(folder: &TempDir, hooks: &Hooks) -> Arc<Current> {
         let folders = Folders::under(&folder.path().join("data"), folder.path());
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
@@ -2235,7 +2527,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()

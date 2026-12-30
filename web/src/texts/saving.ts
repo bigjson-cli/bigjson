@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatBytes, plural } from '../format.ts';
+import { plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** error: The folder of this file takes no new file. Use Save as. */
@@ -55,5 +55,5 @@ export const targetInOwnFolder: Text = /* @__PURE__ */ made(`bigjson keeps its o
 /** error: {file} is open here. Choose another name. */
 export const targetIsOpen = (file: string): Text => made(`${file} is open here. Choose another name.`);
 
-/** error: Saving needs about {needed:bytes}, and {free:bytes} are free */
-export const tooLittleSpace = (free: number, needed: number): Text => made(`Saving needs about ${formatBytes(needed)}, and ${formatBytes(free)} are free`);
+/** error: Saving needs about {needed:text}, and {free:text} are free */
+export const tooLittleSpace = (free: Text, needed: Text): Text => made(`Saving needs about ${needed}, and ${free} are free`);

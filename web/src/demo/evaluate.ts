@@ -262,8 +262,12 @@ const through = (value: unknown, change: (one: unknown) => unknown): unknown =>
   map(value, (one) => (one === NO_NUMBER ? one : change(one)));
 
 type Members = Record<string, unknown>;
+/** Of the record: a date and a pattern of the filter are none. */
 const isObject = (value: unknown): value is Members =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+  value !== null &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  !(value instanceof Moment || value instanceof RegExp);
 
 function walk(start: unknown, steps: readonly Step[]): unknown {
   let value = start;
@@ -293,12 +297,14 @@ function isEqual(a: unknown, b: unknown): boolean {
 
 function isDeepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const names = Object.keys(a);
+  if (![a, b].every((one) => Array.isArray(one) || isObject(one))) return false;
+  const names = Object.keys(a as Members);
   return (
-    names.length === Object.keys(b).length &&
-    names.every((name) => Object.hasOwn(b, name) && isDeepEqual((a as Members)[name], (b as Members)[name]))
+    names.length === Object.keys(b as Members).length &&
+    names.every(
+      (name) => Object.hasOwn(b as Members, name) && isDeepEqual((a as Members)[name], (b as Members)[name]),
+    )
   );
 }
 
@@ -406,7 +412,9 @@ export const FORMATS: Record<string, (text: string) => boolean> = {
 function typeName(value: unknown): string {
   if (value === undefined) return 'missing';
   if (value === null) return 'null';
-  return Array.isArray(value) ? 'array' : typeof value;
+  if (Array.isArray(value)) return 'array';
+  // What is no value of the record has no type.
+  return typeof value === 'object' && !isObject(value) ? 'missing' : typeof value;
 }
 
 function lengthOf(value: unknown): number | undefined {

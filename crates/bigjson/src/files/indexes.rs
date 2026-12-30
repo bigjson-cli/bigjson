@@ -746,6 +746,7 @@ impl File {
     /// Whether its state can come into its folder later.
     pub(super) fn has_no_home(&self) {
         self.indexes.is_homeless.store(true, Ordering::Release);
+        self.hold_no_longer();
         self.wake_indexes();
     }
 
@@ -2213,7 +2214,7 @@ mod tests {
         let path = folder.path().join("a.jsonl");
         std::fs::write(&path, content).expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
         let locked = sessions.create("a", SessionState::default());
         let (notices, _) = tokio::sync::mpsc::unbounded_channel();

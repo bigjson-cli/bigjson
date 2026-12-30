@@ -8,7 +8,7 @@ use bigjson_text::{Text, files, format, saving, terminal};
 /// The code of an error in the protocol (design spec, sections 12 and 17).
 ///
 /// These are the codes that the core gives. The program has more, for example
-/// for paths outside `--root`. Later phases add codes together with the modules
+/// for files of a session that somebody else made. Later phases add codes together with the modules
 /// that give them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
@@ -219,7 +219,10 @@ impl Error {
             Self::Exists { path } => files::exists(path.display()),
             Self::NoSpace { path } => files::no_space(path.display()),
             Self::Write { path, reason } => files::cannot_be_written(path.display(), reason),
-            Self::TooLittleSpace { needed, free } => saving::too_little_space(*free, *needed),
+            Self::TooLittleSpace { needed, free } => {
+                let (needed, free) = format::bytes_apart(*needed, *free);
+                saving::too_little_space(&free, &needed)
+            }
             Self::CannotReplace { reason } => reason.clone(),
             Self::Locked => saving::LOCKED.clone(),
             Self::IndexRefused { reason } => reason.clone(),

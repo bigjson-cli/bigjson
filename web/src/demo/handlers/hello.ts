@@ -7,8 +7,6 @@ export default {
   hello: (_, { server }) => ({
     version,
     run: server.run,
-    readOnly: false,
-    roots: [],
     limits: LIMITS,
     files: server.files,
     ...(server.sessions.opened && { session: server.sessions.opened }),

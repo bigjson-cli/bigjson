@@ -192,3 +192,15 @@ it('is "url" takes a moment on a long text', () => {
     expect([text, isUrl(text)]).toEqual([text, pattern.test(text)]);
   }
 });
+
+it('a date and a pattern in a filter are no objects', () => {
+  const answers = (condition: string) => compile(condition).test(recordOf('{"a":{}}'));
+  for (const condition of [
+    ...['2026-12-15 is object', '/x/ is object', '/x/ is empty', '/x/ == /y/', '/x/ == a', 'a == /x/'],
+  ]) {
+    expect([condition, answers(condition)]).toEqual([condition, false]);
+  }
+  expect(answers('type(2026-12-15) == "missing" and type(/x/) == "missing"')).toBe(true);
+  expect(answers('a is object')).toBe(true);
+  expect(answers('a is empty')).toBe(true);
+});
