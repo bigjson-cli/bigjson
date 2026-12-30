@@ -1,6 +1,6 @@
 [package]
 name = "bigjson"
-description = "View, filter, edit and export very large JSON and JSONL files in the browser."
+description = "Open, filter, edit and export very large JSON and JSONL files in the browser."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
