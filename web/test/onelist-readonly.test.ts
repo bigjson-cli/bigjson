@@ -1,0 +1,152 @@
+// @vitest-environment happy-dom
+// With several files in view nothing is edited yet, and the page says why wherever one would edit.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mountDataView } from '../src/dataview.ts';
+import { DemoServer } from '../src/demo/server.ts';
+import { $ } from '../src/dom.ts';
+import type { FileTab, LineRef } from '../src/files.ts';
+import { buildLayout } from '../src/layout.ts';
+import { mountPanels } from '../src/panels.ts';
+import { Session } from '../src/session.ts';
+import { TestBackend, testClient, until } from './backend.ts';
+import { settle } from './connect.ts';
+import { closePages } from './panels-page.ts';
+import { fileOf, giveSizes } from './view.ts';
+
+let session: Session;
+let backend: TestBackend;
+beforeEach(async () => {
+  giveSizes();
+  document.body.replaceChildren();
+  const samples = ['a', 'b'].map((name) => ({
+    ...fileOf([0, 1, 2].map((n) => `{"f":"${name}","n":${n}}`)),
+    name: `${name}.jsonl`,
+  }));
+  backend = new TestBackend(new DemoServer({ samples, sessions: [] }));
+  buildLayout(document.body);
+  session = new Session(testClient(backend));
+  session.attach(mountDataView($('viewport'), session));
+  mountPanels(session);
+  await session.start();
+  await settle();
+});
+afterEach(() => {
+  closePages();
+  session.client.close();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const WHY = 'Show one file to edit its records';
+const rows = () => [...$('viewport').querySelectorAll<HTMLElement>('.flow .row')];
+const line = (row: number) => session.view.lineAt(rows()[row] as Element) as LineRef;
+const file = (at: number) => session.files[at] as FileTab;
+async function show(...at: number[]): Promise<void> {
+  session.choose({ files: at.map((one) => file(one).info.id), before: null, last: null });
+  await until(() => rows().length === 3 * at.length, 'the rows of the files');
+  await settle();
+}
+async function select(row: number): Promise<void> {
+  session.view.select?.(line(row));
+  session.view.focus();
+  await settle();
+}
+const button = (name: string) =>
+  $('viewport').querySelector(`.row-actions [aria-label="${name}"]`) as HTMLButtonElement;
+const itemsOf = (menu: Element | null) =>
+  [...(menu?.querySelectorAll<HTMLButtonElement>('button.item') ?? [])].map((it) => ({
+    text: it.querySelector('.text')?.textContent,
+    hint: it.querySelector('.hint')?.textContent ?? '',
+    isOff: it.disabled || it.getAttribute('aria-disabled') === 'true',
+  }));
+const EDITS = [
+  'Edit record as JSON',
+  'Rename key…',
+  'Insert record below',
+  'Duplicate record',
+  'Delete record',
+];
+
+it('the button of a row is off, and a press says why', async () => {
+  await show(0, 1);
+  await select(4);
+  const edit = button('Edit');
+  expect(edit.hidden).toBe(false);
+  expect([edit.getAttribute('aria-disabled'), edit.title]).toEqual(['true', WHY]);
+  edit.click();
+  await settle();
+  expect(session.notice).toBe(WHY);
+  expect($('viewport').querySelector('.value-input')).toBeNull();
+  // One file again: all is as before.
+  await show(1);
+  await select(1);
+  expect([edit.getAttribute('aria-disabled'), edit.title]).toEqual(['false', 'Edit']);
+});
+
+it('the menu of a row has its entries, off, with one reason', async () => {
+  await show(0, 1);
+  await select(4);
+  button('More').click();
+  const items = itemsOf(document.querySelector('.popover .menu')).filter(({ text }) =>
+    EDITS.includes(text ?? ''),
+  );
+  expect(items.map(({ text }) => text)).toEqual(EDITS);
+  expect(items.every(({ isOff }) => isOff)).toBe(true);
+  expect(items.map(({ hint }) => hint)).toEqual(['show one file first', '', '', '', '']);
+});
+
+it('no other way leads to a change either', async () => {
+  await show(0, 1);
+  const editing = session.editors?.editing;
+  const of = line(4);
+  const ways: [string, () => void][] = [
+    ['a value', () => editing?.edit(of, ['n'])],
+    ['a record', () => editing?.editRecord(of)],
+    ['a key', () => editing?.rename(of, ['n'])],
+    ['a new one below', () => editing?.insertBelow(of)],
+    ['a new one above', () => editing?.insertAbove(of)],
+    ['a new one in an empty list', () => editing?.insertAbove(null)],
+    ['a copy', () => editing?.duplicate(of)],
+    ['delete', () => editing?.remove(of)],
+    ['restore', () => editing?.restore(of)],
+  ];
+  const tell = vi.spyOn(session, 'tell');
+  for (const [name, run] of ways) {
+    tell.mockClear();
+    run();
+    await settle();
+    expect(tell.mock.calls, name).toEqual([[WHY]]);
+  }
+  expect(backend.requests('change.add')).toEqual([]);
+  expect(session.changes.edited).toBeNull();
+});
+
+it('the menu of the bar says why all matches cannot be changed', async () => {
+  await show(0, 1);
+  await session.setFilter('n = 1');
+  await settle();
+  $('view-menu').click();
+  const bulk = () =>
+    itemsOf(document.querySelector('.view-menu')).find(({ text }) => text?.startsWith('Bulk'));
+  expect(bulk()).toEqual({ text: 'Bulk edit', hint: 'show one file first', isOff: true });
+  session.choose({ files: [file(1).info.id], before: null, last: null });
+  await settle();
+  expect(bulk()).toMatchObject({ hint: '', isOff: false });
+});
+
+it('the bar and the drawer name the file they speak of', async () => {
+  await show(0);
+  session.editors?.editing.remove(line(1));
+  await settle();
+  const said = () => ($('pending').hidden ? null : $('pending-text').textContent);
+  expect(said()).toBe('1 pending change');
+  await show(0, 1);
+  expect(said()).toBe('a.jsonl · 1 pending change');
+  $('pending-review').click();
+  await settle();
+  expect($('drawer').querySelector('footer')?.textContent).toContain('a.jsonl · 1 pending change');
+  $('pending-undo').click();
+  await settle();
+  expect([file(0).pending.count, file(1).pending.count]).toEqual([0, 0]);
+  expect(said()).toBeNull();
+});

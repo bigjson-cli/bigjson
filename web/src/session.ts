@@ -18,7 +18,7 @@ import {
 import { FilterDraft } from './filterdraft.ts';
 import { wordsOf } from './filtertext.ts';
 import { keyOf } from './folds.ts';
-import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
+import { EDITS_SEVERAL_FILES, SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
 import { pathInside } from './paths.ts';
 import type {
   AnalyzeAnswer,
@@ -573,7 +573,15 @@ export class Session {
   }
   /** Whether all matches can be changed at once. Not in several files: that is still to come. */
   get canEditBulk(): boolean {
-    return this.canEdit && !(this.#place && this.#isPart(this.#place));
+    return this.canEdit && !this.isOneOfSeveral;
+  }
+  /** Several files are in view as one list, and `place` is that of the first row. */
+  get isOneOfSeveral(): boolean {
+    return this.#place !== null && this.#isPart(this.#place);
+  }
+  /** Without it the page says why, in place of changing a record. */
+  get canEditRows(): boolean {
+    return this.canEdit && (EDITS_SEVERAL_FILES || !this.isOneOfSeveral);
   }
   /** The view of the filter popup that was used last. */
   get filterView(): FilterView {

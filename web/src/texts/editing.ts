@@ -103,6 +103,12 @@ export const notJson = (reason: Text): Text => made(`Not valid JSON: ${reason}`)
 /** error: The file was saved or read again, so nothing was changed. Try again. */
 export const nothingChanged: Text = /* @__PURE__ */ made(`The file was saved or read again, so nothing was changed. Try again.`);
 
+/** part: show one file first */
+export const oneFileFirst: Text = /* @__PURE__ */ made(`show one file first`);
+
+/** error: Show one file to edit its records */
+export const oneFileToEdit: Text = /* @__PURE__ */ made(`Show one file to edit its records`);
+
 /** error: These records are not open */
 export const recordsNotOpen: Text = /* @__PURE__ */ made(`These records are not open`);
 

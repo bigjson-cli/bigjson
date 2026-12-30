@@ -34,6 +34,11 @@ export const CHANGE_LIST_MAX = 1_000;
 export const UI_FILES_AHEAD = 8;
 /** Views that the page keeps for files in view. Each has up to `UI_WINDOW_CACHE_RECORDS`. */
 export const UI_VIEWS_KEPT = 24;
+/**
+ * Whether records can be changed while several files are in view. The rows can do it. Undo, Save, the
+ * bar and the drawer still speak of one file: part n5 turns this on when they know several.
+ */
+export const EDITS_SEVERAL_FILES: boolean = false;
 /** Steps that the draft of the filter popup can take back. */
 export const UI_FILTER_STEPS = 200;
 /** Files that one tally counts. */

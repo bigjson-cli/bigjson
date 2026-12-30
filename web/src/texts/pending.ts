@@ -10,6 +10,9 @@ export const bar: Text = /* @__PURE__ */ made(`Pending changes`);
 /** status: {count:change} */
 export const barCount = (count: number): Text => made(`${plural(count, 'pending change', 'pending changes')}`);
 
+/** status: {file:data} · {state:text} */
+export const barOf = (file: string, state: Text): Text => made(`${file} · ${state}`);
+
 /** label: Delete {count:record} where */
 export const bulkDelete = (count: number): Text => made(`Delete ${plural(count, 'record', 'records')} where`);
 
