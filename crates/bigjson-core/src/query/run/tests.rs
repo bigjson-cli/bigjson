@@ -1939,7 +1939,9 @@ fn every_operation_ends_and_can_be_stopped() {
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// One that costs ten times what its steps say is found, whatever runs beside this test.
+/// One that costs ten times what its steps say is found, whatever runs beside this test. Where
+/// [`worked`] knows nothing, nothing is found.
+#[cfg(unix)]
 #[test]
 fn an_operation_with_too_few_steps_is_found() {
     let rounds = Rounds::new();

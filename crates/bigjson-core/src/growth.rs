@@ -13,11 +13,12 @@ pub(crate) fn worked() -> Duration {
     Duration::try_from(time).expect("it is not negative")
 }
 
-/// Only the time that has passed is known here without `unsafe` code.
+/// Always the same here, so that no comparison finds anything: without `unsafe` code only the
+/// time that passes is known, and other programs alone can make that any number of times longer.
+/// What the comparisons look for is the same on every system, and the others find it.
 #[cfg(not(unix))]
 pub(crate) fn worked() -> Duration {
-    static BEGUN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    BEGUN.get_or_init(std::time::Instant::now).elapsed()
+    Duration::ZERO
 }
 
 /// So many small pieces of work are as much as the large one.
