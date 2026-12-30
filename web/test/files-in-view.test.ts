@@ -864,6 +864,30 @@ describe('a place in a session', () => {
       expect([alone.length, inView()]).toEqual([1, alone]);
     });
 
+    it('stays out of view also when somebody has come back to the same files', async () => {
+      const { session, mend, inView } = await later({ ...NOW, chosen: ALL.map((name) => `/${name}`) }, [
+        'a.jsonl',
+      ]);
+      const [first] = session.files as [FileTab];
+      session.choose(viewOnly(session.chosen, first.info.id));
+      session.choose(viewOnly(session.chosen, first.info.id));
+      expect(inView()).toEqual(['b.jsonl', 'c.jsonl']);
+      await mend('a.jsonl');
+      expect(inView()).toEqual(['b.jsonl', 'c.jsonl']);
+    });
+
+    it('comes into view beside a file that was clicked again, and the page hears of it', async () => {
+      const { session, mend, inView } = await later(NOW, ['a.jsonl']);
+      session.activate(session.files[0] as FileTab);
+      // The same files, and only the last click is another one.
+      session.choose({ ...session.chosen, last: null });
+      expect(inView()).toEqual(['b.jsonl']);
+      const seen: string[][] = [];
+      session.on('files', () => seen.push(inView()));
+      await mend('a.jsonl');
+      expect(seen.at(-1)).toEqual(['a.jsonl', 'b.jsonl']);
+    });
+
     it('that is taken out of the session brings no filter to the next file', async () => {
       const { session, inView } = await later({ ...NOW, chosen: ['/b.jsonl'] }, ['a.jsonl']);
       expect(session.place?.filter?.text).toBe('n >= 5');
@@ -1093,6 +1117,90 @@ describe('what happens in between', () => {
     backend.push(told(session, (info) => [info.id === 1 ? { ...info, holds: 'object' } : info]));
     await settle();
     expect([ids(session), session.active?.info.id]).toEqual([[2], 2]);
+  });
+
+  it.each([
+    ['the one on the screen', 1, [2, 3]],
+    ['one beside it', 2, [1, 3]],
+  ] as const)('a file that this tab reads again as an object is shown alone: %s', async (_, id, others) => {
+    const { session, backend, file, counted } = await show();
+    session.choose({ files: [1, 2, 3], before: null, last: 1 });
+    await session.setFilter('n >= 5');
+    await session.setSearch('jsonl', { isNow: true });
+    await settle();
+    const heard: string[] = [];
+    session.on('files', () => heard.push(ids(session).join()));
+    const reopen = async (holds: 'object' | 'list') => {
+      const kind = holds === 'list' ? 'jsonl' : 'json';
+      const info = { ...file(id - 1).info, holds, kind } as const;
+      backend.reply = ({ op }) => (op === 'file.reload' ? { file: info } : undefined);
+      await session.reload(file(id - 1), kind);
+      backend.reply = () => undefined;
+      // Before the list of the files comes, which has nothing new to say then.
+      expect([ids(session), session.active?.info.id, heard.at(-1)]).toEqual([[id], id, `${id}`]);
+      backend.push(told(session, (known) => [known.id === id ? info : known]));
+      await settle();
+      expect([ids(session), session.active?.info.id]).toEqual([[id], id]);
+    };
+    const sent = backend.sent.length;
+    await reopen('object');
+    // What narrows the lists does not narrow it, and nobody asks for the fields of all of them.
+    expect(session.place?.filter).toBeNull();
+    const asked = backend.sent.slice(sent).filter(({ op }) => op === 'profile.get');
+    expect(asked.some((message) => 'more' in message)).toBe(false);
+    // The others are one click away, as they were.
+    session.choose(viewOnly(session.chosen, id));
+    await counted();
+    expect(ids(session)).toEqual(others);
+    expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+    session.activate(file(id - 1));
+    await reopen('list');
+    session.choose(viewAll(session.chosen, session.listed));
+    await settle();
+    expect(ids(session)).toEqual([1, 2, 3]);
+    expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+  });
+
+  it('a document that is a list stays among the others', async () => {
+    const { session, backend, file } = await show();
+    session.choose({ files: [1, 2, 3], before: null, last: 1 });
+    await settle();
+    const info = { ...file(1).info, kind: 'json' } as const;
+    backend.reply = ({ op }) => (op === 'file.reload' ? { file: info } : undefined);
+    await session.reload(file(1), 'json');
+    backend.push(told(session, (known) => [known.id === 2 ? info : known]));
+    await settle();
+    expect([ids(session), session.active?.info.id]).toEqual([[1, 2, 3], 1]);
+  });
+
+  it('another tab reads one again as an object: here the others stay, with what narrows them', async () => {
+    const { session, backend, counted } = await show();
+    session.choose({ files: [1, 2, 3], before: null, last: 1 });
+    await session.setFilter('n >= 5');
+    const as = (holds: 'object' | 'list') =>
+      told(session, (info) => [
+        info.id === 1 ? { ...info, holds, kind: holds === 'list' ? 'jsonl' : 'json' } : info,
+      ]);
+    backend.push(as('object'));
+    await counted();
+    expect([ids(session), session.active?.info.id]).toEqual([[2, 3], 2]);
+    expect(session.place?.filter?.text).toBe('n >= 5');
+    backend.push(as('list'));
+    await settle();
+    expect(ids(session)).toEqual([2, 3]);
+    session.choose(viewAll(session.chosen, session.listed));
+    expect(ids(session)).toEqual([1, 2, 3]);
+  });
+
+  it('another tab reads one again that is another file now: the fields of all are asked for again', async () => {
+    const { session, backend } = await show();
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    const common = () => backend.requests('profile.get').filter(({ more }) => more?.length).length;
+    await until(() => common() > 0, 'the fields');
+    await settle();
+    const before = common();
+    backend.push(told(session, (info) => [info.id === 2 ? { ...info, moved: 1 } : info]));
+    await until(() => common() > before, 'the fields of now');
   });
 
   it('a file that is closed while a list is on the screen does not come back into view', async () => {

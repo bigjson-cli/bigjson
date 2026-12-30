@@ -117,7 +117,11 @@ export function renderLine(
   if (record?.state === 'deleted' && line.kind !== 'syntax-error') row.classList.add('deleted');
   const closed = isFirst && record ? closedOf(line, record, marks) : null;
   const ink = new Ink(marks, closed);
-  row.append(gutter(line, record, isFirst), code(line, wrap, ink));
+  // Without Wrap the text is cut at the edge of the view. What can be done about it, and how much is
+  // missing, has a place of its own behind it, or nobody would see it.
+  const isApart = !wrap && (line.action === 'more' || line.action === 'copy' || line.rest > 0);
+  row.append(gutter(line, record, isFirst), code(line, wrap, ink, isApart));
+  if (isApart) row.append(h('div.behind', {}, ...remarks(line)));
   if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, line.reason));
   if (isFirst && record?.kept) {
     row.append(h('span.stray', { title: editing.staysListed }, editing.noLongerMatches));
@@ -278,7 +282,8 @@ function arrow(line: Line): HTMLElement {
   return element;
 }
 
-function code(line: Line, wrap: boolean, ink: Ink): HTMLElement {
+/** @param isApart  what stands after the value is not in it: it has a place of its own in the row */
+function code(line: Line, wrap: boolean, ink: Ink, isApart: boolean): HTMLElement {
   const element = h('div.code');
   element.style.setProperty('--d', String(line.depth));
   for (let level = 0; level < Math.min(line.depth, MOST_GUIDES); level++) {
@@ -294,7 +299,7 @@ function code(line: Line, wrap: boolean, ink: Ink): HTMLElement {
   }
   element.append(...content(line, wrap, ink));
   if (line.comma && line.kind !== 'open') element.append(h('span.p', {}, COMMA));
-  element.append(...remarks(line));
+  if (!isApart) element.append(...remarks(line));
   return element;
 }
 

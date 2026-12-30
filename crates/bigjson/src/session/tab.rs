@@ -1136,6 +1136,7 @@ mod tests {
             records: None,
             input: None,
             indexes: None,
+            moved: None,
         };
         Event::new(ServerEvent::FilesUpdated(FilesUpdated {
             files: vec![file],

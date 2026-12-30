@@ -9,6 +9,7 @@ import { filterLists } from './filterlists.ts';
 import { wordsOf } from './filtertext.ts';
 import { filterTree } from './filtertree.ts';
 import { openPopover, type Popover, toast } from './layers.ts';
+import type { ContainerPath } from './protocol/index.ts';
 import { lineAndColumn } from './queryfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -286,9 +287,10 @@ function openFrame(
   async function askWords(filter: string): Promise<void> {
     if (isAsking) return;
     isAsking = true;
-    const { file, path } = session.place ?? place;
-    const fields = { file: file.info.id, container: path, text: filter, cursor: 0 };
-    const answer = await session.client.request('analyze', fields).catch(() => null);
+    const list = session.place ?? place;
+    const fields = { file: list.file.info.id, text: filter, cursor: 0 };
+    const ask = (container: ContainerPath) => session.client.request('analyze', { ...fields, container });
+    const answer = await session.ofList(list, ask).catch(() => null);
     isAsking = false;
     if (!answer || isClosed) return;
     asked = { filter, words: wordsOf(filter, answer.tokens) };

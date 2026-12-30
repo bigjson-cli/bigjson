@@ -27,8 +27,8 @@ use crate::files::{File, Files, NotOpen, Track, Waiter, not_open};
 use crate::protocol::{
     BulkAction, BulkWhere, Change, ChangeAdd, ChangeAddAnswer, ChangeDiscard, ChangeEntry,
     ChangeList, ChangeListAnswer, ChangeRedo, ChangeRevert, ChangeSummary, ChangeUndo,
-    ClientRequest, ContainerFind, ContainerFindAnswer, ContainerPath, Empty, FileId, PathStep,
-    RecordId, ValuePath,
+    ClientRequest, ContainerFind, ContainerFindAnswer, ContainerNamed, ContainerPath, Empty,
+    FileId, PathStep, RecordId, ValuePath,
 };
 
 /// What the entries of a list may take of a message. The texts in them are cut, but not the
@@ -561,6 +561,21 @@ pub(super) async fn find(context: &Context, request: ContainerFind) -> Result<()
     context.answer(&ContainerFindAnswer {
         container: shown_container(&found),
     });
+    Ok(())
+}
+
+/// `container.named`.
+pub(super) async fn find_named(context: &Context, request: ContainerNamed) -> Result<(), Failure> {
+    let ContainerNamed { file, name } = request;
+    let Context { app, tab, call, .. } = context;
+    let file = app.files.get(file)?;
+    let _turn = tab.turn(Kind::Record).await;
+    let work = &app.work;
+    let (of, cancel) = (Arc::clone(&file), call.cancel.clone());
+    let found = work.run(&work.records, move || of.named(name, &cancel));
+    let found = found.await?;
+    context.note_change(&file, &found);
+    context.answer(&ContainerFindAnswer { container: found? });
     Ok(())
 }
 

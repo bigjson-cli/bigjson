@@ -38,6 +38,8 @@ function rowsOf(
 const rowOf = (line: Line, record: ViewRecord | null = null) => renderLine(line, record, false);
 
 const codeOf = (row: Element | undefined) => row?.querySelector('.code')?.textContent;
+/** What stands behind a text that is cut at the edge of the view. */
+const behindOf = (row: Element | undefined) => row?.querySelector('.behind')?.textContent;
 const numberOf = (row: Element | undefined) => row?.querySelector('.num')?.textContent;
 const actionsOf = (row: Element | undefined) =>
   [...(row?.querySelectorAll<HTMLElement>('[data-act]') ?? [])].map(({ dataset }) => dataset.act);
@@ -122,7 +124,7 @@ it('each action has its mark', () => {
   const open = rowsOf(recordOf(`{"a":[1],"b":${long}}`), true, undefined, folds);
   expect(open.map(actionsOf)).toEqual([['fold'], ['fold', 'fold'], ['more'], []]);
   expect(codeOf(open[1])).toBe('"a": […],1 item');
-  expect(codeOf(open[2])).toBe(`"b": "${'x'.repeat(400)}… +100 BShow more`);
+  expect([codeOf(open[2]), behindOf(open[2])]).toEqual([`"b": "${'x'.repeat(400)}`, '… +100 BShow more']);
 
   const lazy = rowsOf(recordOf('[1,2', { key: 'k', bytes: 5_000, cut: true }), false);
   expect(lazy.map(actionsOf)).toEqual([['zoom', 'zoom']]);
@@ -155,7 +157,14 @@ it('each action has its mark', () => {
     cut,
   );
   expect(broken.map(actionsOf)).toEqual([['fold', 'copy']]);
-  expect(codeOf(broken[0])).toBe('{"a…2 MBCopy value');
+  expect([codeOf(broken[0]), behindOf(broken[0])]).toEqual(['{"a…', '2 MBCopy value']);
+  // The button, then the reason: a long one is cut itself.
+  expect([...(broken[0]?.children ?? [])].map(({ className }) => className)).toEqual([
+    'gut',
+    'code',
+    'behind',
+    'why',
+  ]);
   expect(broken[0]?.querySelector('.why')?.textContent).toBe('the value is not complete');
 
   const error = { offset: 1_234, reason: 'unexpected character', context: '}}' };
@@ -336,4 +345,24 @@ it('states are text', () => {
       expect(row.querySelector('.bar')?.getAttribute('aria-label') ?? '').not.toContain('img');
     }
   }
+});
+
+it('what can be done about a long text is not cut away with it', () => {
+  const long = recordOf(`{"b":${JSON.stringify('x'.repeat(500))},"c":1}`);
+  const folds = new FoldState();
+  folds.expanded = true;
+  const lines = buildLines({
+    ...{ record: long, folds, isMember: false, children: null, openWhole: 1_000 },
+    opened: () => ({ state: 'text', text: long.text, bytes: 1, cut: false }),
+  });
+  const draw = (wrap: boolean) => lines.map((line) => renderLine(line, long, wrap));
+  const [, cut, short] = draw(false);
+  // `.code` ends at the edge of the view, and so would what stands in it.
+  expect([...(cut?.children ?? [])].map(({ className }) => className)).toEqual(['gut', 'code', 'behind']);
+  expect([codeOf(cut), behindOf(cut)]).toEqual([`"b": "${'x'.repeat(400)},`, '… +100 BShow more']);
+  expect(short?.querySelector('.behind')).toBeNull();
+  // A wrapped line shows all of it, so that it stands there as a part of the text.
+  const [, wrapped] = draw(true);
+  expect(wrapped?.querySelector('.behind')).toBeNull();
+  expect(codeOf(wrapped)).toBe(`"b": "${'x'.repeat(400)},… +100 BShow more`);
 });

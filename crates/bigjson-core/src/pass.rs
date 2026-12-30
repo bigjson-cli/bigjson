@@ -430,6 +430,28 @@ impl Passes {
         question: Question<'_>,
         news: News,
     ) -> Filtered {
+        let opened = self.open_if(container, question, news, false);
+        opened.expect("a new one is made")
+    }
+
+    /// The same, but only a pass that is there and has counted something. Else `None`, and
+    /// nothing is begun.
+    pub fn go_on_over(
+        self: &Arc<Self>,
+        container: &Arc<dyn Container>,
+        question: Question<'_>,
+        news: News,
+    ) -> Option<Filtered> {
+        self.open_if(container, question, news, true)
+    }
+
+    fn open_if(
+        self: &Arc<Self>,
+        container: &Arc<dyn Container>,
+        question: Question<'_>,
+        news: News,
+        only_known: bool,
+    ) -> Option<Filtered> {
         let Question {
             name,
             test,
@@ -448,19 +470,26 @@ impl Passes {
             is_untouched,
         };
         let mut state = self.state();
+        if only_known && !state.has_counted(container, name, rev) {
+            return None;
+        }
         let (pass, hold, spare) = state.open(container, name, test, rev, focus, news);
-        let gone = state.clean(address_of(container), self.max_bytes);
-        let gone = (gone, state.take_shed());
+        // Whoever goes on can hold a lock, under which nothing large is dropped. The next call
+        // that brings a pass clears up.
+        let gone = (!only_known).then(|| {
+            let gone = state.clean(address_of(container), self.max_bytes);
+            (gone, state.take_shed())
+        });
         drop(state);
         self.work.notify_all();
         drop((spare, gone));
-        Filtered {
+        Some(Filtered {
             passes: Arc::clone(self),
             container: Arc::clone(container),
             laid,
             pass,
             hold,
-        }
+        })
     }
 
     /// After [`Lines::grow`](crate::jsonl::Lines::grow): tests the chunks again

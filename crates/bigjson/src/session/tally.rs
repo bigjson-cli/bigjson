@@ -404,8 +404,9 @@ impl One {
         }
     }
 
-    /// The filter of a file. After a step it goes on from what was counted before, when that is
-    /// still known, so that only what differs is tested.
+    /// The filter of a file. It goes on from what a view with the same filter has counted, at
+    /// whatever state that is, or from what this tally has counted before, when that is still
+    /// known. So only what differs is tested.
     async fn open(
         &self,
         file: &Arc<File>,
@@ -413,13 +414,10 @@ impl One {
         before: Option<Known>,
     ) -> Result<Filter, Failure> {
         let files = &self.files;
-        if let Some(before) = before.filter(|before| before.is_of(file)) {
-            let moment = files.moment_at(track, &before.pending);
-            let filter = Filter::open_at(files, track, self.filter.again(), moment)?;
-            if filter.count(ViewId(0))?.count.checked > 0 {
-                return Ok(filter);
-            }
-            // A view with the same filter may have gone on, and then its result is there.
+        let before = before.filter(|before| before.is_of(file));
+        let before = before.map(|before| files.moment_at(track, &before.pending));
+        if let Some(filter) = Filter::go_on(files, track, self.filter.again(), before)? {
+            return Ok(filter);
         }
         // So that the pass has them from its first chunk on.
         let (of, path) = (Arc::clone(file), track.job().path().clone());

@@ -1245,7 +1245,7 @@ Rules: a file that m, n or o has is not touched; such a point goes to that packa
 | `docs/guide/export.md` | exports, the query language in one page, tables, `bigjson export` in scripts, exit codes |
 | `docs/guide/sessions.md` | sessions, projects, indexes and when they help, storage |
 | `docs/guide/keyboard.md` | every key; what screen readers are told; what was tested with which browser |
-| `docs/guide/remote.md` | a file on a server, `--host`, `--root`, `--read-only`, what is sent where: nothing |
+| `docs/guide/remote.md` | a file on a server, `--host`, what is sent where: nothing |
 | `docs/guide/limits.md` | spec 20 in the words of a user: what the limit is and what to do |
 | `docs/guide/performance.md` | the measured numbers from `docs/measurements/`, with the machine |
 

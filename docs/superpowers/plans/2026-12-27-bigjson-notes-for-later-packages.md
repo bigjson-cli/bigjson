@@ -181,3 +181,50 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 - l6b: `files.too_large` says "This is too large: 1.0 MB. The limit is 1.0 MB." just above a limit: show exact bytes when both sizes look the same.
 - l6b: `quitting.piped_in_no_session` behind `sessions.input_open` gives "Piped data is still arriving, and the piped data is in no session": "…, and it is in no session" needs a part of its own.
 - l7: `filters.pattern_too_large` and `queries.pattern_too_large` are an allowed pair; `indexes.not_in_a_session` is never reached; `no_words_stand_outside_of_the_catalogue` misses a single short word.
+
+## After Release 1
+
+Found by the reviews of Release 1 and left as they are: small, rare, or part of Release 2 and 3. Nobody starts with one of them before Release 1 is out.
+
+### Before editing with several files in view is switched on (Release 2)
+- `placeNow` in `web/src/rowactions.ts` has no test that it asks the file of the row.
+- `EDITS_SEVERAL_FILES` in `web/src/onelist.ts` and `canExport` in `session.ts` are the two switches. No map tells of saving and editing yet.
+- After a bulk change of all records of a file whose count is done, its row can say nothing until the file is counted again.
+- Going back to a step with hundreds of rows sends hundreds of small requests when one of them is wrong.
+
+### Files, sessions and the list
+- Which file is shown first differs: without a session the first one, with `--session` and from the dialog the last one. Files that are opened later stand behind the others.
+- A held session: some seconds after its only open file is closed, the program can write the old filter to the state when the page has not saved the new one. Only a page that is loaded anew shows it (`bring_together`).
+- A file that `Find it…` brings back after a view was saved stays out of view. A missing file that was in view is gone from `chosen` when it comes back.
+- Notes that name a file say the same for two files with one name in two folders.
+- `Indexes…` of another file leaves the list of the file that you were in.
+- The page says "somebody else made this session" for a link that leads out in one place, also when an older bigjson has sealed the path.
+- With two tabs the one that saves last wins.
+- An object's own filter is lost at the next start while the lists have a search or a filter: section 7 of the simple view's design.
+- The banner of a file in view without rows stays when it is read again elsewhere with the same size.
+- Closing 500 files on a dead disk takes 25 seconds; more than 512 late looks there can fill the pool of threads.
+
+### Search, filter and counts
+- `cond::analyze` hears no signal while it builds regular expressions: after about 100 heavy ones the next text waits for 8 seconds.
+- `suggestions.not_listed` can never show, because both limits are 1,000.
+- With several files `Stop` in the status bar does not end the counts of the files.
+- In 1 of 24,000 random orders of faults a row with a reason stays one pass too long.
+- A jump can lose its target when the list ends just below it and an unread row stands at the top: 2 of 450 random runs.
+- 5,000 fields in one file block the page for 0.3 to 4.7 seconds. The list of 500 files with 1,000 fields each takes 12 seconds and 2.2 GB.
+- The limit of 50 fields does not hold after `$record.`. `$index`, `$name` and `$key` are not in the help.
+- The demo suggests `is number` where the program says `is integer`, takes `\` before a real tab, and has no `Did you mean` for some words above U+FFFF.
+- Memory with 24 open views of large records is not measured.
+
+### The page
+- A key that is typed in the last 300 ms before a reload is lost.
+- U+202E in a value can push the mark of a match partly out of a window of 390 px.
+- `dropping.found` and `filter_bar.editing` are sentences in pieces, and some messages have no singular.
+- Nobody has tried a real screen reader, an iPhone or an Android phone. `touch-action: pan-x pinch-zoom` in Safari is not proven.
+
+### Programs around it
+- `hardening.yml` looks for 25 GB of free disk while the `large` job wants 35.
+- `cargo xtask guide` compares the names of keys, not what they do.
+- The locks of the feature maps do not watch style sheets.
+- No test holds `isNews` in the note about a session, `#zoomedFrom = null` in `#takeWanted`, the call of `with_one_patience` in `leave` (`files/switch.rs`), that `add_missing` takes the real path, and the guard of `is_late` for a pass that failed.
+- An export counts as running only when its own task has taken the view, unlike a step.
+- `outside_root` in the protocol is sent by nobody since `--root` is gone.

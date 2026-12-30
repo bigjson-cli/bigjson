@@ -4,7 +4,7 @@ import type { RequestError } from './client.ts';
 import { h } from './dom.ts';
 import type { Place } from './files.ts';
 import { blocked, type Host, seen } from './filterhelp.ts';
-import type { Stage, StageId } from './protocol/index.ts';
+import type { ContainerPath, Stage, StageId } from './protocol/index.ts';
 import { chainOf, rowsOf, shownLabel } from './stages.ts';
 import * as viewBar from './texts/view_bar.ts';
 
@@ -30,9 +30,10 @@ export function stagesBefore(popup: Host, changed: () => void, refused: () => vo
   let clicked: symbol | null = null;
 
   async function ask(place: Place): Promise<void> {
-    const fields = { file: place.file.info.id, container: place.path };
+    const file = place.file.info.id;
+    const ofStages = (container: ContainerPath) => session.client.request('stages.get', { file, container });
     // Without an answer there is no group. What is wrong with the list, its view tells.
-    const answer = await session.client.request('stages.get', fields).catch(() => null);
+    const answer = await session.ofList(place, ofStages).catch(() => null);
     if (of !== place || !answer?.stages.length) return;
     ({ stages } = answer);
     changed();
