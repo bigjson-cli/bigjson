@@ -275,7 +275,9 @@ describe('a count is on its way only when somebody counts', () => {
     await begin('a', THREE, [1]);
     tell(1, count(1, 1));
     tallies.look('b', THREE, [1]);
+    const { changes } = host;
     await host.answer(2, null);
+    expect(host.changes).toBe(changes + 1);
     // The program goes on with the old one.
     tell(1, count(2, 9), count(3, 9));
     expect(tallies.of(2)).toEqual({ is: 'failed' });

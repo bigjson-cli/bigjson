@@ -141,7 +141,7 @@ export class Tallies {
   /** The event `tally.counts`. */
   told(told: TallyCounts): void {
     const running = this.#running;
-    if (!running || running.state === 'refused') return;
+    if (!running) return;
     if (running.tally === null) {
       running.early.push(told);
       return;
@@ -195,7 +195,7 @@ export class Tallies {
   /** Whether the tally that runs has still something to tell of a file. */
   #isComing(id: FileId): boolean {
     const running = this.#running;
-    if (running?.key !== this.#key || !running.files.includes(id)) return false;
+    if (!running?.files.includes(id)) return false;
     // It follows the files that it has counted to their ends.
     return (
       running.state === 'counting' || (running.state === 'ended' && this.#keptOf(id)?.count.done === true)
@@ -211,7 +211,7 @@ export class Tallies {
   of(id: FileId): Says | null {
     if (this.#key === null || !this.#files.get(id)?.isList) return null;
     const { matched = 0, bytes = 0, failed = false, done = false } = this.#count(id) ?? {};
-    const isRefused = this.#running?.key === this.#key && this.#running.state === 'refused';
+    const isRefused = this.#running?.state === 'refused';
     if (failed || (isRefused && !done)) return { is: 'failed' };
     if (done) return { is: 'known', matched, bytes };
     return { is: this.#isComing(id) ? 'counting' : 'unknown', matched };
