@@ -1019,11 +1019,13 @@ impl Play {
             // The last byte of the last line, and with a line end behind it a part of that.
             return Ok(());
         }
-        let mark = b"\xef\xbb\xbf";
-        let is_mark = |slot: &&&crate::model::Slot| slot.value.text().starts_with(mark);
-        if is_lines && !old.starts_with(mark) && there.first().is_some_and(|slot| is_mark(&slot)) {
-            // A broken line that begins with the bytes of a byte-order mark is now the first one,
-            // and whoever reads the file takes them for that mark.
+        let is_first = |id: Id| slots.first().is_some_and(|slot| slot.id == id);
+        if is_lines
+            && there.first().is_some_and(|slot| !is_first(slot.id))
+            && !matches!(first_record_offset(&new.to_vec()), Ok(first) if first == self.first)
+        {
+            // A broken line that begins like a byte-order mark, or like UTF-16, is now the first
+            // one, and whoever opens the file takes its bytes for that.
             return Ok(());
         }
         if !self.can_be_read_again() {
