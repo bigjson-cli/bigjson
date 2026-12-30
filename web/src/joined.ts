@@ -39,6 +39,11 @@ export interface JoinedHost {
    * its place on the screen, when it is there. Without one it is the first row that does.
    */
   changed(hold?: RowKey): void;
+  /**
+   * What the user has gone to cannot be read, and the place is at the row that says so. That row can
+   * go at once, when the records beside it are read.
+   */
+  failed?(why: Text): void;
   /** Draws the row of a file that has failed: a line without a record, with a reason. */
   draw(line: Line): HTMLElement;
 }
@@ -632,6 +637,8 @@ export class Joined implements Source {
       // The place hangs on it from now on, and not only from the next frame.
       this.#top = rowKey(this.#parts[at] as Part, way ? GAPS[way] : UNREAD);
       wish.found(this.#top);
+      const why = unread?.why ?? asked.failure(dir) ?? asked.failure(opposite(dir));
+      if (why) this.#host.failed?.(why);
       return;
     }
     wish.hasFailed = true;

@@ -274,3 +274,11 @@ it('another filter opens the views of the other files only once', async () => {
   await settle();
   expect(opened(shown).slice(before).sort()).toEqual(shown.session.files.map(({ info }) => info.id).sort());
 });
+
+it('a jump to what cannot be read is told, with the name of the file', async () => {
+  const shown = await partly();
+  const tell = vi.spyOn(shown.session, 'tell');
+  shown.session.goTo({ number: 3_000 });
+  await settle();
+  expect(tell.mock.calls).toEqual([[WHY]]);
+});
