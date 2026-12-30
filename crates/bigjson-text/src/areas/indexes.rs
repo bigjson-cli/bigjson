@@ -26,8 +26,8 @@ pub static FOLDER_TAKEN: Text = Text::fixed("a link or a file is in the place of
 /// error: A list inside a record cannot be indexed. Go back to the file.
 pub static LIST_IN_RECORD: Text = Text::fixed("A list inside a record cannot be indexed. Go back to the file.");
 
-/// error: All indexes on fields together take {used} of the {max} that they may take. Delete some of them to make room.
-pub fn no_room(max: impl Display, used: impl Display) -> Text { Text::made(format!("All indexes on fields together take {used} of the {max} that they may take. Delete some of them to make room.")) }
+/// error: All indexes on fields together take {used:bytes} of the {max:bytes} that they may take. Delete some of them to make room.
+pub fn no_room(max: u64, used: u64) -> Text { let max = format::bytes(max); let used = format::bytes(used); Text::made(format!("All indexes on fields together take {used} of the {max} that they may take. Delete some of them to make room.")) }
 
 /// error: There is not enough space for the index
 pub static NO_SPACE: Text = Text::fixed("There is not enough space for the index");
@@ -56,5 +56,5 @@ pub static STATE_NOT_SAVED: Text = Text::fixed("the state of the indexed file wa
 /// error: An index on {field} would take more than half as much space as the file
 pub fn too_large_for_file(field: impl Display) -> Text { Text::made(format!("An index on {field} would take more than half as much space as the file")) }
 
-/// error: {max:plain} fields are indexed. Delete one to add another.
-pub fn too_many(max: u64) -> Text { Text::made(format!("{max} fields are indexed. Delete one to add another.")) }
+/// error: {max:number} fields are indexed. Delete one to add another.
+pub fn too_many(max: u64) -> Text { let max = format::number(max); Text::made(format!("{max} fields are indexed. Delete one to add another.")) }

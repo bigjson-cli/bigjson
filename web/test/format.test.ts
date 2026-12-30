@@ -25,7 +25,8 @@ it('the other texts are those of the preview', () => {
   }
   for (const value of [0, 1, 999, 1000, 99_950, 1_234_567, 412e9, 5e16]) {
     expect(ours.formatCount(value)).toBe(preview.formatCount(value));
-    expect(ours.formatBytes(value)).toBe(preview.formatBytes(value));
+    // Without a decimal that is 0: package l6b.
+    expect(ours.formatBytes(value)).toBe(preview.formatBytes(value).replace('.0 ', ' '));
     expect(ours.formatSeconds(value)).toBe(preview.formatSeconds(value));
     expect(ours.plural(value, 'key')).toBe(preview.plural(value, 'key'));
   }

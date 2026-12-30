@@ -12,7 +12,6 @@ import {
 } from './chosen.ts';
 import { icon } from './dom.ts';
 import { h, openMenu, type StrictItem, say, sayAs } from './doors.ts';
-import { formatCount } from './format.ts';
 import type { FileId } from './protocol/index.ts';
 import type { Says } from './tallies.ts';
 import { data, type Text } from './text.ts';
@@ -75,8 +74,10 @@ export interface FileListHost {
 }
 
 /** Billions are written short: the full number does not fit the sidebar. */
-const shortCount = (count: number): Text =>
-  count >= 1e9 ? sidebar.billion(+(count / 1e9).toFixed(1)) : data(formatCount(count));
+const recordsAndSize = (count: number, size: number): Text =>
+  count >= 1e9
+    ? sidebar.billionsAndSize(+(count / 1e9).toFixed(1), size)
+    : sidebar.recordsAndSize(count, size);
 
 /** What the box and the name of a row show. */
 interface Shown {
@@ -291,7 +292,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     all.show({
       ...{ name: texts.allFiles, path: null, hasBox: true, isIn, isAlone: false, isOff: false },
       ...{ boxHint: hint, nameHint: hint, says: host.all, share: 0, hasChanges: false },
-      info: sidebar.recordsAndSize(shortCount(sum('records')), sum('size')),
+      info: recordsAndSize(sum('records'), sum('size')),
     });
   }
 
@@ -316,7 +317,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       boxHint: isList ? hintOfBox : texts.oneObject,
       nameHint: isAlone ? hintOfOne : texts.viewOnly,
       ...{ says: host.says(id), hasChanges: file.hasChanges },
-      info: state ?? sidebar.recordsAndSize(shortCount(file.records), file.size),
+      info: state ?? recordsAndSize(file.records, file.size),
     });
     const label = sidebar.closeNamed(file.name);
     if (close.getAttribute('aria-label') !== label) sayAs(close, 'aria-label', label);

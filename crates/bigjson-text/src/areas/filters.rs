@@ -200,11 +200,11 @@ pub static TEXT_AS_NUMBER: Text = Text::fixed("a text as a number");
 /// error: This filter is too long
 pub static TOO_LONG: Text = Text::fixed("This filter is too long");
 
-/// error: This filter has more than {max:plain} regular expressions
-pub fn too_many_patterns(max: u64) -> Text { Text::made(format!("This filter has more than {max} regular expressions")) }
+/// error: This filter has more than {max:number} regular expressions
+pub fn too_many_patterns(max: u64) -> Text { let max = format::number(max); Text::made(format!("This filter has more than {max} regular expressions")) }
 
-/// error: These stages have more than {max:plain} regular expressions
-pub fn too_many_stage_patterns(max: u64) -> Text { Text::made(format!("These stages have more than {max} regular expressions")) }
+/// error: These stages have more than {max:number} regular expressions
+pub fn too_many_stage_patterns(max: u64) -> Text { let max = format::number(max); Text::made(format!("These stages have more than {max} regular expressions")) }
 
 /// part: arr
 pub static TYPE_ARR: Text = Text::fixed("arr");

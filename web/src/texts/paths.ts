@@ -1,13 +1,14 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatBytes } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** reason: item {number:plain} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl" */
 export const badEntry = (number: number): Text => made(`item ${number} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl"`);
 
-/** reason: it is larger than {limit:plain} MiB */
-export const listTooLarge = (limit: number): Text => made(`it is larger than ${limit} MiB`);
+/** reason: it is larger than {limit:bytes} */
+export const listTooLarge = (limit: number): Text => made(`it is larger than ${formatBytes(limit)}`);
 
 /** reason: it names no files */
 export const namesNoFiles: Text = /* @__PURE__ */ made(`it names no files`);

@@ -23,7 +23,7 @@ text = "This file is {found}. bigjson reads UTF-8 only."
 [bad_id]
 kind = "error"
 code = "bad_id"
-text = "There is no record or value at {place}"
+text = "This record is no longer there"
 
 [list_gone]
 kind = "error"
@@ -33,7 +33,8 @@ text = "This list is no longer there"
 [too_large]
 kind = "error"
 code = "too_large"
-text = "This is too large: {bytes:bytes}. The limit is {limit:bytes}."
+where = "sizes that would read the same are written to the byte"
+text = "This is too large: {bytes:text}. The limit is {limit:text}."
 
 [changed]
 kind = "error"
@@ -132,8 +133,8 @@ text = "The system lets bigjson open no more files"
 kind = "error"
 code = "read_failed"
 where = "the start, and the terminal"
-one = 'The system lets bigjson open no more files, so {count:plain} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.'
-other = 'The system lets bigjson open no more files, so {count:plain} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.'
+one = 'The system lets bigjson open no more files, so {count:number} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.'
+other = 'The system lets bigjson open no more files, so {count:number} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.'
 
 [folder_silent]
 kind = "error"

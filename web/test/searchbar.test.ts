@@ -49,8 +49,9 @@ it('nothing is on at the start', async () => {
   expect($('filter-button').classList.contains('on')).toBe(false);
   expect($('filter-button').title).toBe('Filter (F)');
   // The check comes with a later release.
-  expect(isOff('schema-button')).toBe(true);
-  expect($('schema-button').title).toBe('Check the records against a schema');
+  // The schema check comes with Release 3, and its button with it.
+  const names = [...$('search-bar').querySelectorAll('button')].map((it) => it.title);
+  expect(names).toEqual([viewBar.clearSearch, viewBar.filterHint('F'), viewBar.more]);
 });
 
 it('the count in the field', async () => {
@@ -454,7 +455,7 @@ it('the buttons say what is on', async () => {
 
 it('an object container has no search, but a filter and the menu of its lists', async () => {
   const { session } = await openBar({ samples: [orders] });
-  expect(['search', 'filter-button', 'schema-button'].map(isOff)).toEqual([true, false, true]);
+  expect(['search', 'filter-button'].map(isOff)).toEqual([true, false]);
   expect([search().title, search().placeholder]).toEqual([
     viewBar.noSearchInObject,
     viewBar.noSearchInObject,
@@ -591,12 +592,7 @@ it('a list at the root has no line for the place', async () => {
 it('every control has a name', async () => {
   await openBar({ samples: [orders] });
   expect(search().getAttribute('aria-label')).toBe(viewBar.searchName);
-  for (const name of [
-    viewBar.clearSearch,
-    viewBar.filterButton,
-    viewBar.schemaButton,
-    viewBar.removeFilter,
-  ]) {
+  for (const name of [viewBar.clearSearch, viewBar.filterButton, viewBar.removeFilter]) {
     expect(button(name)).toBeTruthy();
   }
 });

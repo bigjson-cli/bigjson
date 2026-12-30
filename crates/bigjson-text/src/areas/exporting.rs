@@ -116,8 +116,8 @@ pub fn too_long_query(option: impl Display) -> Text { Text::made(format!("{optio
 /// error: A record has changes at more than {limit:number} places, so it cannot be exported. Save the changes, then export.
 pub fn too_many_changes(limit: u64) -> Text { let limit = format::number(limit); Text::made(format!("A record has changes at more than {limit} places, so it cannot be exported. Save the changes, then export.")) }
 
-/// error: {max:plain} downloads are waiting already. Try again in a minute.
-pub fn too_many_downloads(max: u64) -> Text { Text::made(format!("{max} downloads are waiting already. Try again in a minute.")) }
+/// error: {max:number} downloads are waiting already. Try again in a minute.
+pub fn too_many_downloads(max: u64) -> Text { let max = format::number(max); Text::made(format!("{max} downloads are waiting already. Try again in a minute.")) }
 
 /// error: {option}: {name} cannot be read: {error:system}
 pub fn unreadable_file(error: impl Display, name: impl Display, option: impl Display) -> Text { Text::made(format!("{option}: {name} cannot be read: {error}")) }

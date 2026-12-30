@@ -28,6 +28,8 @@ export const QUERY_MAX_BYTES = 256 * 1024;
 export const CHANGE_TEXT_MAX_BYTES = 1024 * 1024;
 /** Largest record that can be duplicated, in bytes: `duplicate` of `hello`. */
 export const DUPLICATE_MAX_BYTES = 16 * 1024 * 1024;
+/** Largest record that filters, queries and bulk changes read, in bytes. */
+export const TESTED_RECORD_MAX_BYTES = 64 * 1024 * 1024;
 /** Most changes in an answer to `change.list`, the newest ones. */
 export const CHANGE_LIST_MAX = 1_000;
 /** Files in view with something in them that are opened before they are on the screen. */

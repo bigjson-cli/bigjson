@@ -272,14 +272,22 @@ export function queryFromFields({ fields }: Profile): string {
 
 // ----------------------------------------------------- the text before the cursor
 
-const NAMES_OF_STEP = [queries.nameRecord];
-const NAMES_OF_EACH = [queries.nameItem, queries.namePosition];
-const NAMES_OF_REDUCE = [queries.nameResult, queries.nameItem, queries.namePosition];
+/** What a name of a function is. */
+type Role = 'record' | 'item' | 'position' | 'result';
+const ROLES: Record<Role, Text> = {
+  record: queries.nameRecord,
+  item: queries.nameItem,
+  position: queries.namePosition,
+  result: queries.nameResult,
+};
+const NAMES_OF_STEP = ['record'] as const;
+const NAMES_OF_EACH = ['item', 'position'] as const;
+const NAMES_OF_REDUCE = ['result', 'item', 'position'] as const;
 /** The methods that take a function, and what the names of it are. */
-const FUNCTION_TAKERS: ReadonlyMap<string, readonly Text[]> = new Map([
-  ['map', NAMES_OF_EACH] as const,
-  ['flatMap', NAMES_OF_EACH] as const,
-  ['reduce', NAMES_OF_REDUCE] as const,
+const FUNCTION_TAKERS: ReadonlyMap<string, readonly Role[]> = new Map<string, readonly Role[]>([
+  ['map', NAMES_OF_EACH],
+  ['flatMap', NAMES_OF_EACH],
+  ['reduce', NAMES_OF_REDUCE],
 ]);
 
 /** A name that holds at a place. */
@@ -593,13 +601,12 @@ class Reader {
       return;
     }
     const { type, name: called, receiver } = frame.callee as Callee;
-    const details = type === 'step' ? NAMES_OF_STEP : (FUNCTION_TAKERS.get(called) ?? []);
+    const roles = type === 'step' ? NAMES_OF_STEP : (FUNCTION_TAKERS.get(called) ?? []);
     for (const [at, text] of frame.names.entries()) {
-      const detail = details[at];
-      if (detail === undefined) break;
-      const item =
-        detail === queries.nameRecord ? this.record : detail === queries.nameItem ? receiver?.item : null;
-      this.names.push({ text, detail, known: item ?? null });
+      const role = roles[at];
+      if (role === undefined) break;
+      const item = role === 'record' ? this.record : role === 'item' ? receiver?.item : null;
+      this.names.push({ text, detail: ROLES[role], known: item ?? null });
     }
     frame.hasArrow = true;
     this.#begin(true);

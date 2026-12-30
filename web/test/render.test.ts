@@ -155,7 +155,7 @@ it('each action has its mark', () => {
     cut,
   );
   expect(broken.map(actionsOf)).toEqual([['fold', 'copy']]);
-  expect(codeOf(broken[0])).toBe('{"a…2.0 MBCopy value');
+  expect(codeOf(broken[0])).toBe('{"a…2 MBCopy value');
   expect(broken[0]?.querySelector('.why')?.textContent).toBe('the value is not complete');
 
   const error = { offset: 1_234, reason: 'unexpected character', context: '}}' };

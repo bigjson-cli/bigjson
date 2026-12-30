@@ -135,7 +135,7 @@ text = "{count:plain} of {max:plain}"
 [used]
 kind = "status"
 where = "what the indexes on fields take"
-text = "{used} of {max} used"
+text = "{used:bytes} of {max:bytes} used"
 
 [is_indexed]
 kind = "notification"

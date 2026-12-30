@@ -380,8 +380,7 @@ describe.each([
   });
 
   const [PIPED, READING] = [sessionTexts.pipedInNoSession, sessionTexts.inputOpen];
-  const both = (first: string) =>
-    sessionTexts.andUnsaved(first, sessionTexts.loseBoth, 'session a cannot be saved: No space');
+  const both = (first: string) => sessionTexts.andUnsaved(first, 'a', sessionTexts.loseBoth, 'No space');
   const [ANYWAY, NOT_SAVABLE] = [
     [() => pending.switchAnywayTitle, () => pending.switchAnyway],
     [() => texts.notSavable, () => pending.switchAnyway],
@@ -406,7 +405,7 @@ describe.each([
     ],
     [
       'piped data and a reading',
-      'Piped data is still arriving, and the piped data is in no session. Switch, and lose both?',
+      'Piped data is still arriving, and it is in no session. Switch, and lose both?',
       ANYWAY,
       false,
     ],
@@ -807,6 +806,7 @@ describe.each([
         state: 'open',
         files: 3,
         first: ['events.jsonl', 'users.jsonl', 'x.jsonl'],
+        piped: 0,
         bytes: 1.2e9,
         usedAt: Date.now(),
       },
@@ -816,6 +816,7 @@ describe.each([
         state: 'free',
         files: 212,
         first: ['part-0001.jsonl', 'part-0002.jsonl', 'part-0003.jsonl'],
+        piped: 0,
         bytes: 96e6,
         usedAt: Date.now() - 2 * 86_400_000,
       },
@@ -825,6 +826,7 @@ describe.each([
         state: 'elsewhere',
         files: 1,
         first: ['audit.json'],
+        piped: 0,
         bytes: 4e6,
         usedAt: Date.now() - 21 * 86_400_000,
       },
@@ -834,6 +836,7 @@ describe.each([
         state: 'damaged',
         files: 0,
         first: [],
+        piped: 0,
         bytes: 100,
         usedAt: Date.now(),
       },
@@ -858,7 +861,7 @@ describe.each([
       '',
       topBar.sessionFiles(212),
       texts.namesAndMore('part-0001.jsonl, part-0002.jsonl, part-0003.jsonl'),
-      '96.0 MB',
+      '96 MB',
       texts.daysAgo(2),
     ]);
     expect(parts(2)).toEqual([
@@ -866,7 +869,7 @@ describe.each([
       texts.stateElsewhere,
       topBar.sessionFiles(1),
       'audit.json',
-      '4.0 MB',
+      '4 MB',
       texts.weeksAgo(3),
     ]);
     expect(parts(3)).toEqual(['broken-one-11aa22bb', texts.stateDamaged, '', '', '', '']);
@@ -999,35 +1002,15 @@ describe.each([
       state: 'free',
       files: 2,
       first: ['a.jsonl', 'stdin'],
+      piped: 1,
       bytes: 5e6,
       usedAt: 0,
     };
-    const plain: SessionInfo = { ...gone, id: 'p', name: 'plain', first: ['a.jsonl', 'b.jsonl'] };
-    const long: SessionInfo = { ...gone, id: 'l', name: 'long', files: 9, first: ['a', 'b', 'c'] };
+    const plain: SessionInfo = { ...gone, id: 'p', name: 'plain', first: ['a.jsonl', 'stdin'], piped: 0 };
+    const long: SessionInfo = { ...gone, id: 'l', name: 'long', files: 9, first: ['a', 'b', 'c'], piped: 2 };
     const { backend } = await open({}, (b) => {
       b.reply = ({ op }) => {
         if (op === 'session.list') return { folder: '/f', sessions: [gone, plain, long] };
-        if (op === 'storage.get') {
-          return {
-            folder: '/f',
-            cache: 0,
-            copies: 0,
-            unused: 0,
-            fieldIndexes: 0,
-            fieldIndexesMax: 1,
-            sessions: [
-              {
-                id: 'l',
-                name: 'long',
-                state: 'free',
-                usedAt: 0,
-                recordIndexes: 0,
-                fieldIndexes: 0,
-                copies: 4,
-              },
-            ],
-          };
-        }
         return op === 'session.delete' ? {} : undefined;
       };
     });
@@ -1044,14 +1027,13 @@ describe.each([
     expect(text()).toEqual([what(), texts.copiesOfPipe(1)]);
     expect(primary().className).toBe('btn destructive'); // the colours of `primary` would hide its text
     dialog()?.close();
+    // A file of the user can have that name.
     askAbout('plain');
-    await settle();
     expect(text()).toEqual([what()]);
     dialog()?.close();
-    // More than three files: a pipe can be among those that are not named.
+    // Neither of them is among the three that are named.
     askAbout('long');
-    await until(() => text().length === 2, 'the storage');
-    expect(text()[1]).toBe(texts.copiesMaybeOfPipe);
+    expect(text()).toEqual([what(), texts.copiesOfPipe(2)]);
     enter();
     await until(() => toasts() === texts.deleted('long'), 'the toast');
     expect(backend.requests('session.delete')).toMatchObject([{ session: 'l' }]);

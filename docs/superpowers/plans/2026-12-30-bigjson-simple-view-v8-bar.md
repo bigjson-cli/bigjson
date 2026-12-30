@@ -102,6 +102,4 @@ The package has two halves. The first has files of its own and changes nothing t
 - **A search above 50,000 characters is not sent** (coordinator). It stays in the field, the one before stays applied, and a toast says so. The same when the server refuses a shorter one: it is remembered and not asked for again.
 - **Code does not isolate its words.** The field below the coloured copy cannot, so with two values in Arabic the caret would stand beside its letter. A sign that turns the text around does so in the field and in the copy alike.
 
-## Open
-
-- **`Suggested` with nothing to suggest is an empty box.** The catalogue has no sentence for it.
+- **The bar has no button `Schema` in Release 1** (the owner, 2026-12-30). It is taken out with its icon and its two texts, and not only hidden: a text needs a user. The package of the schema check puts it between `Filter` and the menu again; how it looked is in the last commit before this line, and `design/screens/SimpleSchema.html` shows it.

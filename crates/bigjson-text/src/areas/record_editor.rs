@@ -29,8 +29,8 @@ pub static RECORD_AS_JSON: Text = Text::fixed("Record as JSON");
 /// title: Rename key
 pub static RENAME_KEY: Text = Text::fixed("Rename key");
 
-/// error: This record has {bytes:bytes}, and the limit is {limit:bytes}. Edit single values.
-pub fn too_large_to_edit(bytes: u64, limit: u64) -> Text { let bytes = format::bytes(bytes); let limit = format::bytes(limit); Text::made(format!("This record has {bytes}, and the limit is {limit}. Edit single values.")) }
+/// error: This record has {bytes:text}, and the limit is {limit:text}. Edit single values.
+pub fn too_large_to_edit(bytes: &Text, limit: &Text) -> Text { Text::made(format!("This record has {bytes}, and the limit is {limit}. Edit single values.")) }
 
 /// status: Valid JSON
 pub static VALID_JSON: Text = Text::fixed("Valid JSON");

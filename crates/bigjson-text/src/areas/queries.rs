@@ -155,8 +155,8 @@ pub static TOO_MANY_COLUMNS: Text = Text::fixed("A table can have at most 10,000
 /// error: These records have more than 1,000 fields. Write a query with those that you want.
 pub static TOO_MANY_FIELDS: Text = Text::fixed("These records have more than 1,000 fields. Write a query with those that you want.");
 
-/// error: This query has more than {max:plain} regular expressions
-pub fn too_many_patterns(max: u64) -> Text { Text::made(format!("This query has more than {max} regular expressions")) }
+/// error: This query has more than {max:number} regular expressions
+pub fn too_many_patterns(max: u64) -> Text { let max = format::number(max); Text::made(format!("This query has more than {max} regular expressions")) }
 
 /// error: Two columns have the name "{name}"
 pub fn two_columns(name: impl Display) -> Text { Text::made(format!("Two columns have the name \"{name}\"")) }
