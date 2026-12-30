@@ -1301,13 +1301,24 @@ export class Session {
       // It goes on when the user comes back, unless a newer filter is on its way.
       if (place.count?.cancelled && !place.opening) void this.#open(place);
     } else if (!place.opening) {
-      void this.#open(place);
+      const { wanted, stage } = this.#nextOf(place);
+      void this.#open(place, wanted, { stage });
     }
     this.emit('indexes');
     void this.changes.load(place.file);
     this.#loadProfile(place);
     this.#loadName(place);
     this.#loadIndexes(place);
+  }
+
+  /**
+   * What the next view of a place shows, when nobody asks for something else: the search of now,
+   * with the filter and the stage that are on their way, or wait for the index, or are there.
+   */
+  #nextOf(place: TabPlace): { wanted: Wanted; stage: Shown } {
+    const asked = place.opening ?? place.waiting;
+    const wanted = { ...(asked?.wanted ?? place.applied), search: place.search };
+    return { wanted, stage: (asked ?? place).stage };
   }
 
   #drop(place: TabPlace): void {
@@ -1804,18 +1815,18 @@ export class Session {
   /** Applies the search of a place, with the filter and the stage that are there or on their way. */
   #search(place: TabPlace): void {
     const { pause, opening: before } = place;
-    // A list that waits for the index has its filter there.
-    const asked = before ?? place.waiting;
-    const wanted = { ...(asked?.wanted ?? place.applied), search: place.search };
-    const { stage } = asked ?? place;
+    const { wanted, stage } = this.#nextOf(place);
     // Of a list that is gone nothing is left, and one without a view is opened when somebody looks at it.
     const isSeen = before !== null || place.windows !== null || place === this.#place;
-    if (isSeen && !this.#isShown(place, wanted, stage)) {
+    const isShown = this.#isShown(place, wanted, stage);
+    if (isSeen && !isShown) {
       const isOpen = this.#open(place, wanted, before ?? { stage });
       if (before) before.next = isOpen;
       if (place.pause !== pause) return;
       if (place === this.#place) this.emit('filter');
     } else if (before) {
+      // Whoever asked for the old one has what they wanted when it is on the screen already.
+      before.next = Promise.resolve(isShown);
       place.opening = null;
       if (place === this.#place) this.emit('filter');
     }
@@ -1930,7 +1941,13 @@ export class Session {
       // Of a list that is not on the screen it asks when somebody looks at it again.
       analyze: async (text, cursor) => {
         if (own !== this.#place) return null;
-        return this.#analyze('draft', { text, cursor, tree: true });
+        const answer = await this.#analyze('draft', { text, cursor, tree: true }, ({ code, message }) => {
+          if (code === 'disconnected' || code === 'not_open' || code === 'cancelled') return;
+          own.unread = { text: draft.text, message };
+          if (own === this.#place) this.emit('filter');
+        });
+        if (answer) own.unread = null;
+        return answer;
       },
       changed: () => {
         this.#noteWords(own);
@@ -1983,13 +2000,17 @@ export class Session {
   async #analyze(
     whose: 'input' | 'draft' | 'list',
     asked: { text: string; cursor: number; tree?: true },
+    refused: (error: RequestError) => void = () => {},
   ): Promise<AnalyzeAnswer | null> {
     const { place } = this;
     if (!place) return null;
     const newest = Symbol('analyze');
     this.#analyzed.set(whose, newest);
     const fields = { file: place.file.info.id, container: place.path, ...asked };
-    const answer = await this.client.request('analyze', fields).catch(() => null);
+    const answer = await this.client.request('analyze', fields).catch((error) => {
+      if (this.#analyzed.get(whose) === newest) refused(asError(error));
+      return null;
+    });
     return this.#analyzed.get(whose) === newest ? answer : null;
   }
 

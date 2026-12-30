@@ -2,10 +2,10 @@
 
 **Package:** "Package v7: Suggested, Recent, Syntax" in [the plan](2026-12-30-bigjson-simple-view.md). Branch `claude/v7-lists`.
 
-- [ ] 1. The data of the help: `filterhelp.ts` as `SYNTAX` of `design/parts/SimpleView.html`; `every line of the help is right`
-- [ ] 2. `filterlists.ts`: the tabs, `suggested adds with and`, `recent replaces`, `an error stops adding`, `a thousand suggestions`
-- [ ] 3. The help: `the search of the help`, `the groups`, `the card`
-- [ ] 4. `lists.css`: `the lists have one height`
+- [x] 1. The data of the help: `filterhelp.ts` as `SYNTAX` of `design/parts/SimpleView.html`; `every line of the help is right`
+- [x] 2. `filterlists.ts`: the tabs, `suggested adds with and`, `recent replaces`, `an error stops adding`, `a thousand suggestions`
+- [x] 3. The help: `the search of the help`, `the groups`, `the card`
+- [x] 4. `lists.css`: `the lists have one height`
 - [ ] 5. Merge, all checks, report
 
 ## Decisions

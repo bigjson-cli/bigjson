@@ -1,0 +1,192 @@
+// @vitest-environment happy-dom
+// The real lists in the real popup: what a click in them does to the draft, to undo and to the focus.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SampleFile } from '../src/demo/data.ts';
+import { $, h } from '../src/dom.ts';
+import { mountFilterPopup } from '../src/filterpopup.ts';
+import * as popupTexts from '../src/texts/filter_popup.ts';
+import { until } from './backend.ts';
+import { settle } from './connect.ts';
+import { closePages, openPage } from './panels-page.ts';
+import { fileOf } from './view.ts';
+
+// The bar of today asks about its own draft, and each question ends the one before. v8 takes it away.
+vi.mock('../src/filterbar.ts', async (original) => ({
+  ...(await original<object>()),
+  mountFilterBar: () => {},
+}));
+
+afterEach(closePages);
+
+const few = (): SampleFile => ({
+  ...fileOf(Array.from({ length: 100 }, (_, n) => JSON.stringify({ level: n % 2 ? 'error' : 'info', n }))),
+  name: 'few.jsonl',
+});
+
+async function popup(applied: string[] = []) {
+  const { backend, session } = await openPage({ samples: [few()] });
+  $('content').prepend(h('button', { type: 'button', id: 'filter-button' }, 'Filter'));
+  for (const text of applied) await session.setFilter(text);
+  // A change that waits for a save: an undo that leaves the popup would take it back.
+  const { view } = await session.client.request('view.open', { file: 1, container: [], spec: null });
+  const { records } = await session.client.request('view.window', {
+    ...{ view: view.id, from: { fraction: 0 }, dir: 1, count: 1, inclusive: true },
+  });
+  const id = records[0]?.id ?? '';
+  await session.client.request('change.add', { file: 1, change: { kind: 'delete', container: [], id } });
+  await settle();
+  const undo = vi.spyOn(session.changes, 'undo');
+  const pending = () => backend.server.pending.count(backend.server.file(1));
+  session.setFilterView('code');
+  const opened = mountFilterPopup(session);
+  opened.open();
+  const frame = () => document.querySelector<HTMLElement>('.filter-popup') as HTMLElement;
+  const area = () => frame().querySelector<HTMLTextAreaElement>('textarea') as HTMLTextAreaElement;
+  const draft = () => session.draftOf(session.place as NonNullable<typeof session.place>);
+  const all = <E extends HTMLElement = HTMLButtonElement>(selector: string) => [
+    ...frame().querySelectorAll<E>(selector),
+  ];
+  const named = (name: string) => all('button').find((b) => b.textContent === name) as HTMLButtonElement;
+  const press = (element: HTMLElement, more: MouseEventInit = {}) => {
+    element.focus();
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...more }));
+  };
+  const key = (name: string, more: KeyboardEventInit = {}) =>
+    (document.activeElement ?? document.body).dispatchEvent(
+      new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more }),
+    );
+  const undoKey = () => key('z', { ctrlKey: true });
+  const type = (value: string) => {
+    const field = area();
+    field.focus();
+    field.value = value;
+    field.setSelectionRange(value.length, value.length);
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  };
+  const inLists = () => Boolean(document.activeElement?.closest('.lists'));
+  const uses = () => all('.list button.use');
+  const recent = async (count: number) => {
+    press(named(popupTexts.recent));
+    await until(() => uses().length === count, 'the history');
+  };
+  await until(() => Boolean(session.place?.profile), 'the profile');
+  await settle();
+  return {
+    ...{ backend, session, frame, area, draft, all, named, press, key, undoKey, type },
+    ...{ inLists, uses, recent, undo, pending },
+  };
+}
+
+const one = (all: HTMLButtonElement[], text: string) => {
+  const found = all.find((b) => b.textContent === text);
+  if (!found) throw new Error(`No ${text}`);
+  return found;
+};
+
+describe('a filter from Recent is a step of its own', () => {
+  it('undo gives the typed text back', async () => {
+    const p = await popup(['n == 1', 'n == 2']);
+    p.type('n == 77');
+    await p.recent(2);
+    p.press(one(p.uses(), 'n == 1'));
+    await settle();
+    expect(p.draft().text).toBe('n == 1');
+    p.undoKey();
+    await settle();
+    expect(p.draft().text).toBe('n == 77');
+  });
+
+  it('of two clicks undo takes back the second', async () => {
+    const p = await popup(['n == 1', 'n == 2', 'n == 3']);
+    await p.recent(3);
+    p.press(one(p.uses(), 'n == 1'));
+    await settle();
+    p.press(one(p.uses(), 'n == 2'));
+    await settle();
+    p.undoKey();
+    await settle();
+    expect(p.draft().text).toBe('n == 1');
+  });
+
+  it('typing after a click is another step', async () => {
+    const p = await popup(['n == 1', 'n == 2']);
+    await p.recent(2);
+    p.press(one(p.uses(), 'n == 1'));
+    await settle();
+    p.type('n == 15');
+    await settle();
+    p.undoKey();
+    await settle();
+    expect(p.draft().text).toBe('n == 1');
+  });
+
+  it.each(['Suggested', 'Syntax'])('so is one from %s', async (list) => {
+    const p = await popup();
+    p.type('n == 77');
+    await settle();
+    if (list === 'Suggested') p.press(p.uses()[0] as HTMLButtonElement);
+    else {
+      p.press(p.named(popupTexts.syntax));
+      p.press(p.all('.oper')[1] as HTMLButtonElement);
+    }
+    await until(() => p.draft().text !== 'n == 77', 'the added filter');
+    await settle();
+    p.undoKey();
+    await settle();
+    expect(p.draft().text).toBe('n == 77');
+  });
+});
+
+describe('the focus never falls out of the popup', () => {
+  const stays = async (p: Awaited<ReturnType<typeof popup>>) => {
+    await settle();
+    expect(p.inLists()).toBe(true);
+    for (let i = 0; i < 4; i++) {
+      p.undoKey();
+      await settle();
+    }
+    expect(p.undo).not.toHaveBeenCalled();
+    expect(p.pending()).toBe(1);
+  };
+
+  it('a suggestion that is switched off keeps it', async () => {
+    const p = await popup();
+    p.type('n == ');
+    await until(() => p.draft().state.is === 'wrong', 'the error');
+    const suggestion = p.uses()[0] as HTMLButtonElement;
+    suggestion.focus();
+    await settle();
+    expect(document.activeElement).toBe(suggestion);
+    expect(suggestion.disabled).toBe(false);
+    expect(suggestion.getAttribute('aria-disabled')).toBe('true');
+    p.press(suggestion);
+    await settle();
+    expect(p.draft().text).toBe('n == ');
+    await stays(p);
+  });
+
+  it('Clear history by keyboard leaves it on the tab', async () => {
+    const p = await popup(['n == 1', '']);
+    await p.recent(1);
+    const clear = p.all('.list button.clear')[0] as HTMLButtonElement;
+    p.press(clear);
+    await until(() => p.all('.list button.clear').length === 0, 'the cleared history');
+    expect(document.activeElement).toBe(p.named(popupTexts.recent));
+    await stays(p);
+  });
+
+  it('the button of the card gives it back to the line', async () => {
+    const p = await popup();
+    p.press(p.named(popupTexts.syntax));
+    const line = p.all('.oper')[0] as HTMLButtonElement;
+    line.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+    line.focus();
+    line.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, pointerType: 'touch' }));
+    const add = p.all('.usage .btn')[0] as HTMLButtonElement;
+    p.press(add);
+    await settle();
+    expect(document.activeElement).toBe(line);
+    expect(p.frame().querySelector<HTMLElement>('.usage')?.hidden).toBe(true);
+    await stays(p);
+  });
+});

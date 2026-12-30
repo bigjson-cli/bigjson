@@ -2605,7 +2605,7 @@ code.after {
   min-height: 0;
 }
 .popup-edit {
-  min-height: 250px;
+  min-height: min(250px, 100%);
   padding: 10px;
   overflow: auto;
 }
@@ -3109,13 +3109,13 @@ code.after {
   padding-inline: 12px;
   color: var(--danger);
 }
-.lists .list h3,
-.lists .items h3 {
+.lists .list h2,
+.lists .items h2 {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
 }
-.lists .list h3 {
+.lists .list h2 {
   margin: 8px 6px 2px;
 }
 .lists button.use,
@@ -3131,11 +3131,11 @@ code.after {
   border-radius: 5px;
   text-align: left;
 }
-.lists button.use:is(:hover, [data-hover]):not(:disabled),
+.lists button.use:is(:hover, [data-hover]):not([aria-disabled="true"]),
 .lists button.clear:is(:hover, [data-hover]) {
   background: var(--bg-active);
 }
-.lists button.use:disabled {
+.lists button.use[aria-disabled="true"] {
   color: var(--text-muted);
 }
 .lists button.use code {
@@ -3224,7 +3224,7 @@ code.after {
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
-.lists .items h3 {
+.lists .items h2 {
   position: sticky;
   top: 0;
   z-index: 1;

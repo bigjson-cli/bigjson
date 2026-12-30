@@ -2367,7 +2367,8 @@ fn a_new_session_gets_a_copy_of_what_lies_in_the_cache() {
     let place = place.stop();
     let one = folder_of(&place, "one");
     let state = fs::read_to_string(one.join("session.jsonl")).expect("a state");
-    let text = |path: &str| json!(path).to_string();
+    // Without the quotes: on Windows the whole path has something in front.
+    let text = |path: &str| json!(path).to_string().trim_matches('"').to_owned();
     let sent = shown_path(&sent);
     assert!(state.contains(&text(&given)), "{state}");
     let state = state.replace(&text(&given), &text(&sent));
@@ -2417,6 +2418,12 @@ fn open_below(folder: &std::path::Path) -> Vec<PathBuf> {
     files.filter(|path| path.starts_with(folder)).collect()
 }
 
+/// Whether nobody holds the lock of a session any more.
+fn is_given_back(session: &std::path::Path) -> bool {
+    let lock = fs::File::open(session.join("lock")).expect("the lock");
+    lock.try_lock().is_ok()
+}
+
 #[test]
 fn a_switch_ends_the_builds() {
     const CHUNKS: usize = 10;
@@ -2439,8 +2446,8 @@ fn a_switch_ends_the_builds() {
         // The lock goes last, a moment after the answer.
         let left = open_below(&session);
         assert!(left.iter().all(|path| path.ends_with("lock")), "{left:?}");
-        wait_until("the lock", || open_below(&session).is_empty());
     }
+    wait_until("the lock", || is_given_back(&session));
     let kept = field_files(&session);
     assert!(!kept.is_empty());
     assert_eq!(
@@ -2491,12 +2498,10 @@ fn a_session_from_a_session_builds_its_fields() {
     assert_eq!(told["id"], file["id"]);
     assert_eq!(told.get("indexes"), None, "those of the other session");
     // The lock of the old one is given back after its builds have ended.
+    wait_until("the lock", || is_given_back(&old));
     #[cfg(target_os = "linux")]
     {
         let old = fs::canonicalize(&old).expect("the folder");
-        wait_until("the lock", || {
-            !open_below(&old).iter().any(|path| path.ends_with("lock"))
-        });
         assert_eq!(open_below(&old), Vec::<PathBuf>::new());
     }
     // It can be used again.
