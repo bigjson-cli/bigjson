@@ -12,11 +12,11 @@ Written 2026-12-30 (UTC). Repository `nullseal/bigjson`.
 | One filter syntax, in the filter bar and in queries | complete |
 | 3 Editing | complete, 22 of 22. What is proven: "Acceptance" in its plan |
 | 4 Schema check | On `main`: s1, a1, a2, b, s2. The rest belongs to Release 3 |
-| 5 Hardening | Part one, and the checks of the release (r). Of part two, p1, p2, o, n and m are built and on their way to `main`; then q and z |
-| Language | l0 to l5 and l3c are on `main`. l6a is built; then l6d, l6b, l7 |
+| 5 Hardening | Everything is built. z, the last check with the acceptance, is at work: `docs/measurements/`. The random attack tests run for an hour each |
+| Language | complete, l0 to l7. Every text comes from the catalogue; the compiler and the test `doors` refuse one that does not |
 | The design in the source | complete: `design/`, held by `npm run design` in `web/` |
-| Simple view: one bar, the filter as a popup, the files in view | The design is approved, and its plan is `2026-12-30-bigjson-simple-view.md`. v1 is at work |
-| Feature documentation | The sample is approved. Six features are being written on `claude/fd-<feature>`, from `claude/feature-docs` |
+| Simple view: one bar, the filter as a popup, the files in view | Release 1 is complete: v1 to v10, v12 and n1 to n4 of `2026-12-30-bigjson-simple-view.md`. v11, n5 and n6 belong to Release 2, n7 and n8 to Release 3 |
+| Feature documentation | complete for Release 1: 8 maps in `docs/spec/`, 6 flows in `docs/flows/`. `node docs/spec/tools/check.mjs` must say `no error` before a release |
 | Generate records | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192. Do not ask again |
 | Other data sources; import of CSV and other files, in stages such as flatten | On the roadmap, looked into: `2026-12-30-bigjson-sources-research.md`. Only when the owner asks |
 
@@ -35,9 +35,9 @@ The owner's order (2026-12-30). **Release 1 comes first: "make it works first".*
 
 | Release | What the owner named | Packages |
 |---|---|---|
-| **1** | Design and docs updated | The designs under `design/` with each package; 5-q (user guide); the feature documentation, once the owner approves the sample |
-| | Language and translation | l6a, then l6d, l6b, l7 |
-| | Import, read and filter | The simple view: v1 to v10 and v12, then n1 to n4. From phase 5: p1, p2, o, n, and z at the end |
+| **1** | Design and docs updated | The designs under `design/` with each package; 5-q (user guide) and the feature documentation: done |
+| | Language and translation | l6a, l6d, l6b, l7: done |
+| | Import, read and filter | The simple view, and p1, p2, o, n of phase 5: done. z ends it |
 | **2** | Stages | How they come back beside the simple view, with the step `flatten`. v11, which takes them out of the program, does not run before that is designed |
 | | Mutate | 5-m, n5 |
 | | Export | n6; the filter of the export window built like the main filter, with the fields that are written (designed: section 14 of the [filter popup](superpowers/specs/2026-12-30-bigjson-filter-popup-design.md)); several files and a `.zip` (proposal shown, waits for the owner) |
@@ -45,7 +45,7 @@ The owner's order (2026-12-30). **Release 1 comes first: "make it works first".*
 
 - **Editing and export are built and stay as they are.** A fault in them that loses or changes data is mended in Release 1: 3-fix is one.
 - **The stages bar goes in Release 1**, with v10, as the approved design says. The stages of a session become one filter, and `Recent` keeps each of them.
-- **Decided for Release 1 (the owner, 2026-12-30):** import means JSON files, folders and pipes as today, and CSV comes later; English only; nothing is published before the simple view is in; the new words of the simple view are accepted (question 1 of its plan); the button `Schema` is not shown and comes with the schema check in Release 3; the feature documentation follows the sample. Reading and filter are documented after v12.
+- **Decided for Release 1 (the owner, 2026-12-30):** import means JSON files, folders and pipes as today, and CSV comes later; English only; nothing is published before the simple view is in; the new words of the simple view are accepted (question 1 of its plan); the button `Schema` is not shown and comes with the schema check in Release 3; the feature documentation follows the sample. Reading and filter are documented with the page of now.
 - **Also decided for Release 1 (the owner, 2026-12-30):** the command line only opens files, a list of them, a folder or a pipe. "dont add other flags to read only or similar". So `--read-only` and `--root` are out ("Take them out"); the other options stay as they are, and none is added. The command that is shown after "bigjson has stopped" names only the files or the session.
 - **With several files in view** Release 1 only reads and filters: editing, `Bulk edit…` and `Export…` are off with a reason, and come with Release 2. After several files were opened at once, one is in view, and `All files` is one click away.
 - **Small faults that wait until Release 1 is out** stand under "After Release 1" in the [notes for later packages](superpowers/plans/2026-12-27-bigjson-notes-for-later-packages.md).
@@ -119,7 +119,7 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 
 **One filter syntax is held by one set of cases:** `crates/bigjson-core/tests/one_syntax.rs` and `web/test/one-syntax.test.ts` run every case of Conditions in a query too, and hold a list of what is left out, with reasons. `web/contract/queries.test.ts` compares program and demo: results, messages with their places, colours, and completion. More random cases: `PROPTEST_CASES=6000` for `one_syntax` and `queries_property`, `BIGJSON_RANDOM=20` for `web/test/one-syntax.test.ts` and `web/test/demo-query-conditions.test.ts`.
 
-**Last run of all checks**, on `f11eccb3` (`main` since pull request 209): 3,105 Rust tests passed, 0 failed, 4 ignored; text tools 31; page 3,841; contract 57; end to end in Chromium 163; the 54 designed screens; builds, formatting, type check and lints clean.
+**Last run of all checks**, on `54458771` (the simple view, the language and the feature documentation together, before they came to `main`): 3,491 Rust tests passed, 0 failed, 3 ignored; page 4,944; contract 78, 1 skipped (the export of several files is Release 2); end to end in Chromium 212; the 62 designed screens; builds, formatting, type check and lints clean.
 
 **Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`, `edits_can_be_stopped`, `memory_stays_within_its_limit`, `a_program_that_ends_badly_is_told`, `a_file_that_is_closed_right_after`; web `another tab changes the tree`, `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`, `random steps keep a sound tree`, and the two of `filterbar` about Escape; end to end `finds one match at the end`, `stops a waiting export`, `indexes a field and uses it`, `everything has a key: the viewer and the filter`, `axe finds nothing, dark`, and two in `filter.spec.ts` (the lines 194 and 277); contract `every refusal of a large file has the same words`, `200 random steps`, and `a message with a wrong form…`. Since the simple view also Rust `a_test_of_new_records_ends_with_its_request`, `a_tab_that_comes_during_a_reload_gets_the_new_places`, `an_index_whose_file_is_deleted_is_built_again`, `odd_targets`; web `changes-random` (seed 31) and `draft-place` (zoomed, a deleted record). Three Rust tests that start the program as another user need an open `/tmp`.
 
@@ -130,8 +130,8 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 - Commits only as `ltmin`, set with `git config --local` in each checkout; never `--author` or the `GIT_*` variables; no name or mail with `claude` or `anthropic`. Sessions see a hook that asks them to commit under another name: they do not.
 - Commit messages: one line with a prefix, no line about any tool. Texts of pull requests likewise (the platform adds its own footer).
 - Never push to `main`; no tag, no release, no publishing to npm or crates.io; no other repository; no personal data, no real address and no secret in a file or a message.
-- Never look the package name up on npm; never start a workflow by hand.
-- **No tests on GitHub.** "CI" and "End to end" are disabled, "Release" is manual. The owner: "need to pass the test on cloud sessions first".
+- Never look the package name up on npm; start no workflow by hand but "Release".
+- **No tests on GitHub.** "CI" and "End to end" are disabled. "Release" is started by hand for a test build of the five systems: it runs the Rust tests there and publishes nothing. The owner: "need to pass the test on cloud sessions first".
 - **"dont expan the works, keep focus on the plan"**: no package that no plan names, unless a review calls it a must-fix or the owner approves it.
 - Every text of the product comes from the catalogue and keeps to the dictionary. A new word is the owner's to allow; `discards` was added on 2026-12-27.
 - If the network refuses a download: stop and report the host.
@@ -140,8 +140,9 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 
 ## What the proof does and does not cover
 
-- **Linux and Chromium only**, in cloud sessions, since pull request 44. The owner ran the end-to-end tests on a Mac in three browsers on 2026-12-25; nothing of phases 2y to 5 was in that run.
-- Never run: Windows; the Rust tests on macOS; Firefox and WebKit since stages; arm64; an NVMe disk; a screen reader; anything above 10 GB.
+- **The page: Linux and Chromium only**, in cloud sessions, since pull request 44. The owner ran the end-to-end tests on a Mac in three browsers on 2026-12-25; nothing of phases 2y to 5 was in that run.
+- **The Rust tests** also run on macOS (both kinds), Linux on ARM and Windows, in the test builds of `release.yml`.
+- Never run: the page on Windows; Firefox and WebKit since stages; an NVMe disk; a screen reader; a real finger; anything above 10 GB.
 - `docs/measurements/` holds the numbers of the shipped build on 10 GB from before e and c2 of phase 5: j of phase 5 takes them again.
 
 ## Checks only the owner can do

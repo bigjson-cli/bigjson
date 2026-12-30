@@ -201,12 +201,21 @@ Found by the reviews of Release 1 and left as they are: small, rare, or part of 
 - With two tabs the one that saves last wins.
 - An object's own filter is lost at the next start while the lists have a search or a filter: section 7 of the simple view's design.
 - The banner of a file in view without rows stays when it is read again elsewhere with the same size.
+- A reload can lose a filter without a word: that of a list that nobody looked at in this run, and that of a list that was opened anew before it was found.
+- When `container.named` fails, the popup gives no reason. `files.bad_id` could say "This record or value is no longer there": the owner's to decide.
+- A document above 64 MiB that has the same key twice: a reload shows the other list without a message (`locate::Search::member_and_start`).
+- One list alone that cannot be opened has no `Try again`.
+- With several files no row names its file, only the status bar does.
+- A file that comes back keeps its banner. A failed save of a deleted file says that the file changed. The drawer offers `Save as session…` though a session is open.
 - Closing 500 files on a dead disk takes 25 seconds; more than 512 late looks there can fill the pool of threads.
 
 ### Search, filter and counts
 - `cond::analyze` hears no signal while it builds regular expressions: after about 100 heavy ones the next text waits for 8 seconds.
 - `suggestions.not_listed` can never show, because both limits are 1,000.
 - With several files `Stop` in the status bar does not end the counts of the files.
+- Of two passes that are taken back, the one with little counted can stay: sort by what is counted first, then by `rev`.
+- `status_bar.go_hint_in_files_unread` is never seen: the hint says "up to 0" at first (`total()` in `web/src/statusbar.ts`).
+- A search for `"a": 1` finds the record and marks nothing in its row, because the page gets rows without blanks.
 - In 1 of 24,000 random orders of faults a row with a reason stays one pass too long.
 - A jump can lose its target when the list ends just below it and an unread row stands at the top: 2 of 450 random runs.
 - 5,000 fields in one file block the page for 0.3 to 4.7 seconds. The list of 500 files with 1,000 fields each takes 12 seconds and 2.2 GB.
@@ -216,11 +225,14 @@ Found by the reviews of Release 1 and left as they are: small, rare, or part of 
 
 ### The page
 - A key that is typed in the last 300 ms before a reload is lost.
+- `Zoom into a list` names an object with 2 keys "2 items" (`itemsZoomIn` in `web/src/searchbar.ts`).
+- The page says "The limit is 16.8 MB" where the guides say 16 MiB.
 - U+202E in a value can push the mark of a match partly out of a window of 390 px.
 - `dropping.found` and `filter_bar.editing` are sentences in pieces, and some messages have no singular.
 - Nobody has tried a real screen reader, an iPhone or an Android phone. `touch-action: pan-x pinch-zoom` in Safari is not proven.
 
 ### Programs around it
+- `input-saveas.png` belongs to no watched step in the lock of the pictures; the name of a node's text could be watched.
 - `hardening.yml` looks for 25 GB of free disk while the `large` job wants 35.
 - `cargo xtask guide` compares the names of keys, not what they do.
 - The locks of the feature maps do not watch style sheets.
