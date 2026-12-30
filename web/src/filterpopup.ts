@@ -427,7 +427,7 @@ function openFrame(
     // The same words in another layout are the same filter: no other view, and no second entry in Recent.
     const wanted = isApplied() ? place.applied.filter : text;
     refusal = null;
-    let notice: string | null = null;
+    let notice: Text | null = null;
     const stop = session.on('notice', () => {
       if (!isClosed) notice = session.notice;
     });
