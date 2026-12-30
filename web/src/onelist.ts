@@ -11,6 +11,12 @@ import type { Session } from './session.ts';
 import type { Text } from './text.ts';
 import type { Windows } from './windows.ts';
 
+/**
+ * Whether records can be changed while several files are in view. The rows can do it. Undo, Save, the
+ * bar and the drawer still speak of one file: part n5 turns this on when they know several.
+ */
+export const EDITS_SEVERAL_FILES: boolean = false;
+
 /** The records of one file, as the list has them. */
 export interface PartRows extends Source {
   readonly windows: Windows;
