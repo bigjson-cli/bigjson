@@ -497,6 +497,12 @@ impl Field {
         self.message = Some(message.to_owned());
     }
 
+    /// It has lost chunks.
+    fn is_built_again(&mut self) {
+        tracing::warn!("The index on {} is damaged, and is built again", self.path);
+        (self.state, self.share) = (IndexState::Building, 0.0);
+    }
+
     fn info(&self) -> FieldIndexInfo {
         FieldIndexInfo {
             path: self.path.to_string(),
@@ -539,6 +545,21 @@ impl State {
         let is_idle = self.run.is_none() || self.is_stale;
         let can_run = !self.is_over && !self.is_paused && !self.is_small;
         is_idle && can_run && (self.is_building() || (is_root && self.has(IndexState::Ready)))
+    }
+
+    /// What is ready and has got a new part counts as built just now. The file has grown then,
+    /// and the pass was through the new part before anybody looked: a small part takes less
+    /// time than there is between two looks.
+    fn take_up_new_parts(&mut self, list: &[FieldIndex]) {
+        for field in &mut self.fields {
+            let is_other = |index: &&FieldIndex| {
+                index.field == field.path
+                    && (index.bytes, index.built) != (field.bytes, field.built)
+            };
+            if field.state == IndexState::Ready && list.iter().any(|index| is_other(&index)) {
+                field.state = IndexState::Building;
+            }
+        }
     }
 
     /// Takes in what lies on the disk. `known` are the chunks of the container, when all
@@ -1586,9 +1607,16 @@ impl Files {
         if !self.are_proven(file, indexed) {
             return Next::Wait;
         }
+        if Self::has_lost_chunks(indexed, opened) {
+            return Next::Again;
+        }
         let now = Instant::now();
         let has_ended = {
-            let state = lock(&indexed.state);
+            let list = opened.indexes.list();
+            let mut state = lock(&indexed.state);
+            if state.epoch == opened.epoch {
+                state.take_up_new_parts(&list);
+            }
             state.is_building()
         };
         if !has_ended {
@@ -1727,6 +1755,33 @@ impl Files {
         Next::Again
     }
 
+    /// Whether the indexes have lost chunks that the pass was done with already: a filter has
+    /// met damage while the file grew, or somebody has deleted one of their files. Then they
+    /// are built again, once.
+    fn has_lost_chunks(indexed: &Indexed, opened: &Opened) -> bool {
+        if lock(&indexed.state).has_repaired {
+            return false;
+        }
+        let list = opened.indexes.list();
+        let mut state = lock(&indexed.state);
+        if state.epoch != opened.epoch {
+            return false;
+        }
+        let mut is_damaged = false;
+        for field in &mut state.fields {
+            let is_wanted = matches!(field.state, IndexState::Building | IndexState::Ready);
+            let has_lost = |index: &FieldIndex| index.field == field.path && index.lost > 0;
+            if is_wanted && list.iter().any(has_lost) {
+                field.is_built_again();
+                is_damaged = true;
+            }
+        }
+        if is_damaged {
+            (state.is_stale, state.has_repaired) = (true, true);
+        }
+        is_damaged
+    }
+
     /// Whether a filter has met damage: then there are fewer chunks than before. They are
     /// built again, once.
     fn look_for_lost_chunks(&self, indexed: &Indexed) {
@@ -1746,8 +1801,7 @@ impl Files {
             let now = list.iter().find(|index| index.field == field.path);
             let now = now.map_or(0, |index| index.chunks);
             if field.state == IndexState::Ready && now < field.chunks {
-                tracing::warn!("The index on {} is damaged, and is built again", field.path);
-                (field.state, field.share) = (IndexState::Building, 0.0);
+                field.is_built_again();
                 is_damaged = true;
             } else if field.state == IndexState::Ready {
                 // What was built after the file had grown counts later.
@@ -2233,6 +2287,61 @@ mod tests {
         }
     }
 
+    /// The pass is through the new part of a file before anybody looks how far it is.
+    #[test]
+    fn a_new_part_that_is_indexed_between_two_looks_is_seen() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        // The last chunk is never kept, so one of these is.
+        let lines = "{\"a\":1}\n".repeat(6 << 17);
+        let (_folder, files, file) = in_session(any_size(), &lines);
+        create(&files, &file, &["a"]);
+        let before = wait_for(&file, &[("a", IndexState::Ready)]).remove(0).index;
+        let indexed = file.indexed(&ContainerPath(Vec::new())).expect("a file");
+        let opened = lock(&indexed.state).opened.clone().expect("it is open");
+        let bytes = || opened.indexes.list()[0].bytes;
+        assert_eq!(bytes(), before.bytes);
+        let until = std::time::Instant::now() + PATIENCE;
+        let wait = |what: &str| {
+            assert!(std::time::Instant::now() < until, "{what}: not in time");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+
+        // Nobody can look now.
+        let all = u32::try_from(LOOKS_MAX).expect("a few");
+        let looks = Arc::clone(&files.fields().looks);
+        let held = loop {
+            match Arc::clone(&looks).try_acquire_many_owned(all) {
+                Ok(held) => break held,
+                Err(_) => wait("the last look"),
+            }
+        };
+        let mut to = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file.path)
+            .expect("the file");
+        std::io::Write::write_all(&mut to, lines.as_bytes()).expect("it is written");
+        files.check(&file);
+        let is_through = || {
+            let state = lock(&indexed.state);
+            let run = state.run.as_ref();
+            run.is_some_and(|run| run.filtered.count().done)
+        };
+        while bytes() <= before.bytes || !is_through() {
+            wait("the new part");
+        }
+        assert_eq!(indexed.fields()[0].index.bytes, before.bytes);
+        drop(held);
+
+        while indexed.fields()[0].index.bytes <= before.bytes {
+            wait("a larger index");
+        }
+        let now = wait_for(&file, &[("a", IndexState::Ready)]).remove(0).index;
+        assert_eq!(now.bytes, bytes());
+        assert!(now.built_at > before.built_at, "{now:?} {before:?}");
+        assert!((now.share - 1.0).abs() < f64::EPSILON, "{now:?}");
+    }
+
     /// The pass ends for all fields, and says only why.
     #[test]
     fn an_index_that_is_too_large_is_given_up() {
@@ -2412,6 +2521,39 @@ mod tests {
         gate.open();
         wait_until("the repair", || chunks("a") == Some(2));
         wait_for(&file, &[("a", IndexState::Ready), ("b", IndexState::Ready)]);
+        drop(opened);
+        files.stop();
+    }
+
+    /// Whatever keeps damaging an index, it is built again only once in a run.
+    #[test]
+    fn a_second_loss_in_one_run_is_not_repaired() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let line = format!("{{\"a\":1,\"pad\":\"{}\"}}\n", "-".repeat(1000));
+        let chunk = usize::try_from(CHUNK_BYTES).expect("it is small");
+        let (_folder, files, file) = in_session(any_size(), &line.repeat(2 * chunk / line.len()));
+        create(&files, &file, &["a"]);
+        wait_for(&file, &[("a", IndexState::Ready)]);
+        let indexed = file.indexed(&ContainerPath(Vec::new())).expect("a file");
+        let opened = lock(&indexed.state).opened.clone().expect("it is open");
+        let condition = bigjson_core::cond::compile("a == 1").expect("it compiles");
+        let container = file.root.job().container();
+        let first = container.chunk(0).expect("a chunk");
+        for is_repaired in [true, false] {
+            damage_values(&opened.folder);
+            // No look at the damage is asked for, so nobody else repairs it.
+            let reader = opened.indexes.reader(&condition).expect("an index");
+            let answer = reader.answer(&condition, container, &first, &Cancel::new());
+            assert!(answer.expect("no error").is_none(), "no damage");
+            assert_eq!(Files::has_lost_chunks(&indexed, &opened), is_repaired);
+            if is_repaired {
+                indexed.wake();
+                let chunks = || indexed_chunks(&files, file.id(), "a");
+                wait_until("the repair", || chunks() == Some(1));
+            }
+            wait_for(&file, &[("a", IndexState::Ready)]);
+        }
         drop(opened);
         files.stop();
     }

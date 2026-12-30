@@ -314,7 +314,7 @@ fn listed(filtered: &Filtered, direction: Direction, most: usize) -> Vec<(u64, b
         Direction::Backward => u64::MAX,
     };
     let from = RowPlace::File(Place::Offset(from));
-    let search = RowSearch::new(filtered, from, direction, true);
+    let search = RowSearch::new(filtered, from, direction, true, &Cancel::new());
     let mut search = search.expect("a place in the file");
     in_steps(direction, || {
         let found = search.next(most, &Cancel::new()).expect("it reads");

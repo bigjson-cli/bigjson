@@ -52,7 +52,7 @@ files::save_as::Files::remember_new 7ff180dfffecd80f
 files::switch::Files::alone 784b78fe6bda6de6
 files::switch::Files::has_piped_in_no_session 4cac0f0503fc6b1f
 files::switch::Files::is_arriving 9fed992f0954e48b
-files::switch::Files::leave bde18e6d738b863c
+files::switch::Files::leave 29485bded14ddf36
 files::switch::Files::make_from_open 215d2f4e5b360e99
 files::switch::Files::may_leave 5f138d19bf9b53d2
 files::switch::Files::may_lose 6b65c50e3af7bbaa

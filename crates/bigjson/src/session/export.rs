@@ -55,7 +55,7 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
     // From here on nothing depends on the view: the user may close it.
     let name = download_name(&view, format);
     let (file, track) = (Arc::clone(&view.file), Arc::clone(&view.track));
-    let taken = taken_of(app, view).await?;
+    let taken = taken_of(app, view, &context.call.cancel).await?;
     // After the pass was opened, as for a view: an index that fails ends it.
     app.files.start_track(&track);
 
@@ -111,18 +111,27 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
     Ok(())
 }
 
-/// The records of a view as they look now, for somebody who goes on without it.
-pub(super) async fn taken_of(app: &App, view: Arc<View>) -> Result<Taken, Failure> {
-    let files = app.files.clone();
+/// The records of a view as they look now, for somebody who goes on without it. A list that a
+/// change has taken away has none to write, and `container_gone` says so.
+pub(super) async fn taken_of(
+    app: &App,
+    view: Arc<View>,
+    cancel: &Cancel,
+) -> Result<Taken, Failure> {
+    let (files, cancel) = (app.files.clone(), cancel.clone());
     let take = move || {
         let track = Arc::clone(&view.track);
-        match &view.filter {
-            Some(filter) => Taken::matching(&files, track, filter),
+        let taken = match &view.filter {
+            Some(filter) => Taken::matching(&files, track, filter)?,
             None => {
                 let moment = files.moment(&view.file, &track);
-                Ok(Taken::every(&files, track, moment))
+                Taken::every(&files, track, moment)
             }
+        };
+        if taken.laid().is_gone(&cancel)? {
+            return Err(Error::ContainerGone.into());
         }
+        Ok(taken)
     };
     // It can wait for another request that takes the filter to a new state.
     app.work.run(&app.work.records, take).await?
