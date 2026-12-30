@@ -274,13 +274,13 @@ afterEach(() => {
 
 const icontains = (text: string): Highlight => ({ kind: 'text', text, ignoreCase: true });
 
-/** The records with a search on, as the session will hold it. */
+/** The records that a search lists. With `filter` all of them, as if the server had given these highlights. */
 async function searched(
   records: string[],
   search: string,
   more: { filter?: Highlight[]; valid?: boolean; wrap?: boolean; expanded?: boolean } = {},
 ) {
-  const { filter = [], valid = true, wrap = false, expanded = false } = more;
+  const { filter, valid = true, wrap = false, expanded = false } = more;
   const shown = await showView({ samples: [fileOf(records, valid)] });
   open.push(shown);
   await drawn(shown);
@@ -288,10 +288,12 @@ async function searched(
   session.look.wrap = wrap;
   const place = shown.place();
   place.folds.expanded = expanded;
-  const highlights = [icontains(search), ...filter];
-  Object.assign(place, { filter: { text: '', search, highlights, unindexed: [] } satisfies AppliedFilter });
   const [before] = shown.rows();
-  view.show(place);
+  if (filter) {
+    const highlights = [icontains(search), ...filter];
+    Object.assign(place, { filter: { text: '', search, highlights, unindexed: [] } satisfies AppliedFilter });
+    view.show(place);
+  } else expect(await session.setSearch(search, { isNow: true })).toBe(true);
   await until(() => !before?.isConnected, 'the new rows');
   await drawn(shown);
   const right = (row = 0) => shown.rows()[row]?.querySelector<HTMLElement>('.found-at') ?? null;
@@ -308,14 +310,29 @@ const wide = 'x'.repeat(200);
 
 describe('in the rows', () => {
   it('names, values and signs are marked', async () => {
-    const { marks, right } = await searched(['{"error":"an error","n":[17]}', '{"a":7}'], 'ERROR');
+    const { marks, right, rows } = await searched(['{"a":7}', '{"error":"an error","n":[17]}'], 'ERROR');
+    expect(rows()).toHaveLength(1);
     expect(marks()).toEqual(['error', 'error']);
-    expect(marks(1)).toEqual([]);
     expect(right()).toBeNull();
     const across = await searched(['{"a":"b","c":1}'], '"a":"b"');
     expect(across.marks()).toEqual(['"a"', ':', '"b"']);
     // The program sends a row without the blanks around its signs, so nobody can say where this is.
     expect((await searched(['{"a": "b"}'], '"a": "b"')).marks()).toEqual([]);
+  });
+
+  it('every row that is listed says where', async () => {
+    for (const search of ['post', 'USERS/ME', ':5', '"level":"warn"']) {
+      const shown = await showView();
+      open.push(shown);
+      await drawn(shown);
+      const [before] = shown.rows();
+      await shown.session.setSearch(search, { isNow: true });
+      await until(() => !before?.isConnected, 'the new rows');
+      await drawn(shown);
+      expect(shown.rows().length).toBeGreaterThan(5);
+      for (const row of shown.rows())
+        expect([search, row.querySelector('mark') !== null]).toEqual([search, true]);
+    }
   });
 
   it('an open record is marked too, and has nothing at the right', async () => {
