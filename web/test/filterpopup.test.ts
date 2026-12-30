@@ -619,6 +619,84 @@ it('the keys of the page rest', async () => {
   expect(document.querySelector('dialog[open]')).toBeNull();
 });
 
+it('keys without a focus belong to the popup, and not to the page', async () => {
+  const opened = await page();
+  const { session, popup, draft } = opened;
+  const undo = vi.spyOn(session.changes, 'undo');
+  const redo = vi.spyOn(session.changes, 'redo');
+  await openCode(opened);
+  type('n > 5');
+  const heard = vi.fn();
+  document.addEventListener('keydown', heard);
+  /** The element with the focus goes, and the focus with it. */
+  const lose = () => {
+    const gone = h('button', { type: 'button' }, 'x');
+    inPopup('.popup-side').append(gone);
+    gone.focus();
+    gone.remove();
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+  };
+  lose();
+  expect(key('z', { ctrlKey: true })).toBe(true);
+  expect(draft().text).toBe('');
+  expect(document.activeElement).toBe(frame());
+  lose();
+  expect(key('y', { ctrlKey: true })).toBe(true);
+  expect(draft().text).toBe('n > 5');
+  lose();
+  key('z', { metaKey: true });
+  lose();
+  key('Z', { ctrlKey: true, shiftKey: true });
+  expect(draft().text).toBe('n > 5');
+  for (const name of ['Delete', 'e', 'n', 'g', '?', 'Enter', 'ArrowDown', 'Backspace']) {
+    lose();
+    expect([name, key(name)]).toEqual([name, false]);
+  }
+  // The browser would save the page.
+  lose();
+  expect(key('s', { ctrlKey: true })).toBe(true);
+  expect(key('s', { ctrlKey: true })).toBe(true); // with the focus in the popup, too
+  document.removeEventListener('keydown', heard);
+  expect(heard).not.toHaveBeenCalled();
+  expect([undo.mock.calls.length, redo.mock.calls.length, popup.isOpen]).toEqual([0, 0, true]);
+
+  // `Esc` closes it, and the focus goes back as always.
+  lose();
+  key('Escape');
+  expect(popup.isOpen).toBe(false);
+  // Then the keys are those of the page again.
+  document.addEventListener('keydown', heard, { once: true });
+  key('ArrowDown');
+  expect(heard).toHaveBeenCalledOnce();
+});
+
+it('without a focus a card takes the first Esc, too', async () => {
+  const { popup } = await page();
+  popup.open();
+  // As the card of the help does it.
+  const card = (event: Event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener('keydown', card, { capture: true });
+  (document.activeElement as HTMLElement).blur();
+  key('Escape');
+  window.removeEventListener('keydown', card, { capture: true });
+  expect(popup.isOpen).toBe(true);
+});
+
+it('the last key without a focus applies the draft', async () => {
+  const opened = await page();
+  await openCode(opened);
+  type('n > 5');
+  area().blur();
+  expect(document.activeElement).toBe(document.body);
+  key('Enter', { ctrlKey: true });
+  await until(() => !opened.popup.isOpen, 'the popup to close');
+  expect(opened.session.place?.filter?.text).toBe('n > 5');
+});
+
 it('Esc is asked for last', async () => {
   const { popup } = await page();
   popup.open();
