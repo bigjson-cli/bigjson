@@ -214,8 +214,15 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     }
   }
 
+  /** Whether the popup was open when the bar was drawn last. */
+  let wasOpen = false;
+
   function showFilter(): void {
     const { place } = session;
+    const isLeft = wasOpen && !popup.isOpen;
+    wasOpen = popup.isOpen;
+    // Who closes the popup does not wait for the filter that is on its way: the one of before stays.
+    if (isLeft && place?.applying) session.callBackFilter();
     const text = place?.filter?.text ?? '';
     const tokens = place && text ? tokensOf(place, text) : [];
     const draft = place?.filterDraft ?? null;

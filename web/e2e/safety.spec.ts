@@ -4,16 +4,18 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as exportTexts from '../src/texts/export_dialog.ts';
-import * as layout from '../src/texts/layout.ts';
+import * as filterPopup from '../src/texts/filter_popup.ts';
 import * as queries from '../src/texts/queries.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import {
+  applied,
+  applyFilter,
   dialog,
   expect,
-  filterBy,
   matches,
+  openExport,
   openPage,
   pickSession,
-  query,
   record,
   rows,
   sessionButton,
@@ -70,7 +72,9 @@ test('the policy holds', async ({ page, run, said }) => {
   await page.keyboard.press('Escape');
   await page.keyboard.press('g');
   await page.keyboard.press('Escape');
-  await page.locator('#toggle-wrap').click();
+  await page.locator('#view-menu').click();
+  await page.getByRole('menuitemcheckbox', { name: viewBar.wrapLines }).click();
+  await page.keyboard.press('Escape');
   await page.locator('#toggle-theme').click();
   await expect(record(page, '1')).toBeVisible();
   // The fixture of `page.ts` checks the events of the policy, in every test.
@@ -85,22 +89,26 @@ test('the texts of a filter are text', async ({ page, run }, testInfo) => {
   writeFileSync(path, `${lines.join('\n')}\n`);
   await openPage(page, await run({ files: [path] }));
   const condition = `level contains ${JSON.stringify(IMAGE)}`;
-  await filterBy(page, condition);
+  await applyFilter(page, condition);
   expect(await matches(page)).toBe(40);
   await expect(page.locator('#viewport mark').first()).toHaveText(/onerror/);
-  // The strip.
-  await expect(page.locator('#chips .chip').filter({ hasText: '<img' }).first()).toBeVisible();
+  await expect(applied(page)).toHaveText(condition);
   // The card of a field.
-  await page.locator('#fields .field').filter({ hasText: 'level' }).first().click();
+  await page.locator('#fields .field').filter({ hasText: 'level' }).first().focus();
   await expect(page.locator('.field-card')).toContainText(IMAGE);
   await page.keyboard.press('Escape');
-  // The history.
-  await page.locator('#filter-history').click();
-  await expect(page.getByRole('dialog', { name: 'Recent filters' })).toContainText(condition);
+  // What the popup suggests, the history, and the filter as rows.
+  await page.locator('#filter-button').click();
+  const lists = page.locator('.filter-popup .lists .list');
+  await expect(lists).toContainText('<img');
+  await page.getByRole('tab', { name: filterPopup.recent }).click();
+  await expect(lists).toContainText(condition);
+  await page.getByRole('tab', { name: filterPopup.tree }).click();
+  await expect(page.locator('.filter-popup .popup-edit input').first()).toBeVisible();
   await page.keyboard.press('Escape');
   // A refusal that quotes the text.
-  await filterBy(page, `level == ${IMAGE}`);
-  await expect(page.locator('#filter-error')).toBeVisible();
+  await applyFilter(page, `level == ${IMAGE}`);
+  await expect(page.locator('.popup-state.error')).toBeVisible();
 
   const injected = await page.evaluate(() => ({
     mark: (window as unknown as { mark?: number }).mark ?? null,
@@ -169,7 +177,7 @@ test('names in a preview are text', async ({ page, run }, testInfo) => {
   const line = JSON.stringify({ [IMAGE]: SCRIPT, plain: IMAGE, [SCRIPT]: [IMAGE] });
   writeFileSync(path, `${line}\n`.repeat(3));
   await openPage(page, await run({ files: [path] }));
-  await page.getByRole('button', { name: layout.exportButton }).click();
+  await openExport(page);
   const box = dialog(page, 'Export records');
   const preview = box.getByRole('region', { name: 'Preview' });
   // The records as they are, and a table whose columns are the names of the file.
@@ -195,7 +203,7 @@ test('names in a preview are text', async ({ page, run }, testInfo) => {
   await box.getByRole('textbox', { name: 'Write to' }).fill(testInfo.outputPath('out.tsv'));
   await box.getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.getByText(/^Exported 3 records/)).toBeVisible();
-  await page.getByRole('button', { name: layout.exportButton }).click();
+  await openExport(page);
   await box.getByRole('button', { name: 'Recent queries' }).click();
   await expect(box.getByRole('dialog', { name: 'Recent queries' })).toContainText(IMAGE);
 
@@ -217,7 +225,7 @@ async function openLongText(page: Page, run: Run, path: string): Promise<void> {
 
 test('a hostile pattern does not hold the page', async ({ page, run, browserName }, testInfo) => {
   await openLongText(page, run, testInfo.outputPath('long.jsonl'));
-  await filterBy(page, 'msg contains "a" or msg matches /.*.*.*.*x/');
+  await applyFilter(page, 'msg contains "a" or msg matches /.*.*.*.*x/');
   await matches(page);
   // The plain text is marked.
   await expect(page.locator('#viewport mark').first()).toBeVisible();
@@ -226,7 +234,7 @@ test('a hostile pattern does not hold the page', async ({ page, run, browserName
   // Before the key: a page that is held does not even take it.
   const pressed = Date.now();
   await page.keyboard.press('z');
-  await expect(query(page)).toHaveValue(/z/);
+  await expect(page.locator('#search')).toHaveValue('z');
   expect(Date.now() - pressed, 'milliseconds until the letter is in the input').toBeLessThan(2_000);
   // WebKit may give up such a pattern by itself, and then nothing tells.
   if (browserName !== 'webkit') {
@@ -236,7 +244,7 @@ test('a hostile pattern does not hold the page', async ({ page, run, browserName
 
 test('marks what a pattern finds', async ({ page, run }, testInfo) => {
   await openLongText(page, run, testInfo.outputPath('long.jsonl'));
-  await filterBy(page, 'msg matches /a+/');
+  await applyFilter(page, 'msg matches /a+/');
   await matches(page);
   await expect(page.locator('#viewport mark').first()).toBeVisible();
   await expect(page.getByText('Some matches are not marked')).toBeHidden();

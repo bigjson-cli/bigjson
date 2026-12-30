@@ -8,6 +8,7 @@ import type { Locator, Page, TestInfo } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as filterPopup from '../src/texts/filter_popup.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as indexPanel from '../src/texts/index_panel.ts';
 import * as layout from '../src/texts/layout.ts';
@@ -15,12 +16,15 @@ import * as queries from '../src/texts/queries.ts';
 import * as records from '../src/texts/records.ts';
 import * as sessions from '../src/texts/session_dialogs.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
-import * as stageTexts from '../src/texts/stages.ts';
 import * as storage from '../src/texts/storage.ts';
 import * as topBar from '../src/texts/top_bar.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { type Finding, findings } from './axe.ts';
 import {
   answered,
+  applied,
+  applyFilter,
+  code,
   count,
   dialog,
   expect,
@@ -28,7 +32,6 @@ import {
   matches,
   numbers,
   openPage,
-  query,
   record,
   rows,
   screen,
@@ -47,7 +50,7 @@ const button = (page: Page, name: string | RegExp): Locator =>
 const item = (page: Page, name: string | RegExp): Locator => page.getByRole('menuitem', { name });
 const current = (page: Page): Locator => page.locator('#viewport .flow .row.current');
 const picked = (page: Page): Locator => page.locator('#viewport .flow .picked');
-const tree = (page: Page): Locator => page.getByRole('tree', { name: layout.stages });
+const _tree = (page: Page): Locator => page.getByRole('tree', { name: layout.stages });
 const completions = (page: Page): Locator => page.getByRole('listbox', { name: layout.completions });
 const drawer = (page: Page): Locator => page.locator('#drawer');
 const popover = (page: Page): Locator => page.locator('.popover');
@@ -56,15 +59,14 @@ const toast = (page: Page, text: string | RegExp): Locator =>
 /** The files and folders of the Open dialog. Its switch has options, too. */
 const listed = (box: Locator): Locator => box.locator('.browser-list').getByRole('option');
 const chosen = (box: Locator): Locator => box.locator('.browser-list [aria-selected="true"]');
-/** A stage in the tree, by its filter or its name. */
-const stage = (page: Page, label: string): Locator =>
-  tree(page)
-    .getByRole('treeitem')
-    .filter({ has: page.locator('.label').getByText(label, { exact: true }) });
-const applied = (page: Page): Promise<void> =>
-  expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
-/** The field list knows the fields, and the strip its suggestions. */
-const profiled = (page: Page): Promise<void> => expect(page.locator('#chips .more')).toBeVisible();
+const popup = (page: Page): Locator => page.locator('.filter-popup');
+/** The popup goes when its filter is applied. */
+const settled = (page: Page): Promise<void> => expect(popup(page)).toHaveCount(0);
+/** The field list knows the fields. */
+const profiled = (page: Page): Promise<void> => expect(page.locator('#fields .field').first()).toBeVisible();
+const more = (page: Page): Locator => page.locator('#view-menu');
+const listTab = (page: Page, name: string): Locator => popup(page).getByRole('tab', { name });
+const listOf = (page: Page): Locator => popup(page).locator('.lists .list');
 
 /**
  * The first record is at the top. Where it is already, `Home` would show the rows anew, and
@@ -175,58 +177,61 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(item(page, records.unfoldFully)).toBeVisible();
     await look('the row menu');
     await close(page.getByRole('menu'));
-    await button(page, layout.collapseAll).click();
+    await more(page).click();
+    await look('the menu of the view, with a record open');
+    await item(page, viewBar.collapseAll).click();
     await expect(rows(page).nth(1)).not.toContainText(/^\s*"ts"/);
+    await look('the menu of the view, with nothing open');
+    await close(page.getByRole('menu'));
 
     // ------------------------------------------------------------------ filter
-    await query(page).focus();
+    await page.locator('#search').fill('timed');
+    await page.locator('#search').press('Enter');
+    await matches(page);
+    await expect(rows(page).locator('mark').first()).toBeVisible();
+    await look('a search');
+    await page.locator('#search-clear').click();
+
+    await page.locator('#filter-button').click();
+    await look('the filter as rows, with what is suggested');
+    await listTab(page, filterPopup.syntax).click();
+    await look('the syntax of the filter');
+    await listTab(page, filterPopup.code).click();
     await page.keyboard.type('lev');
     await answered(page, 'lev');
     await expect(completions(page).getByRole('option').first()).toBeVisible();
     await look('a filter that is typed, with completions');
-    await query(page).fill('level = = 1');
-    await query(page).press('Enter');
-    await expect(page.locator('#filter-error')).toBeVisible();
-    await expect(page.locator('#viewport.stale')).toBeVisible();
-    await look('a filter that is refused');
-    await query(page).fill('msg contains "timed"');
-    await query(page).blur();
-    await query(page).press('Enter');
+    await code(page).fill('level = = 1');
+    await code(page).blur();
+    await expect(page.locator('.popup-state.error')).toBeVisible();
+    await look('a filter with an error');
+    await code(page).fill('msg contains "timed"');
+    await code(page).press('ControlOrMeta+Enter');
     await matches(page);
     await expect(rows(page).locator('mark').first()).toBeVisible();
     await expect.poll(() => hasMarks(page)).toBe(true);
     await look('a filter that is applied, with marks');
-    await query(page).fill('level == "nothing"');
-    await query(page).blur();
-    await query(page).press('Enter');
-    await expect(page.getByText(records.noMatch)).toBeVisible();
+    await page.locator('#filter-button').click();
+    await listTab(page, filterPopup.recent).click();
+    await expect(listOf(page).locator('.star').first()).toBeVisible();
+    await look('the filters that were used');
+    await code(page).fill('level == "error"');
+    await page.keyboard.press('Escape');
+    if (await popup(page).count()) await page.keyboard.press('Escape');
+    await expect(page.locator('#filter-differs')).toBeVisible();
+    await look('changes that are not applied');
+    await applyFilter(page, 'level == "nothing"');
+    await expect(page.getByText(viewBar.noMatchIn('events.jsonl'))).toBeVisible();
     await look('nothing matches');
-
-    for (const text of [IS_ERROR, 'latency_ms > 100']) {
-      await query(page).fill(text);
-      await query(page).blur();
-      await query(page).press('Control+Enter');
-      await expect(tree(page).locator('[aria-current="true"] .label')).toHaveText(text);
-    }
-    await expect(stage(page, 'latency_ms > 100')).toHaveAttribute('aria-label', /, [\d,]+ records?$/);
-    await look('stages with the tree');
-    await stage(page, IS_ERROR).focus();
-    await press('Shift+F10');
-    await expect(item(page, stageTexts.showRest)).toBeVisible();
-    await look('the menu of a stage');
+    await applyFilter(page, IS_ERROR);
+    await matches(page);
+    await more(page).click();
+    await item(page, /^Bulk edit/).click();
+    await look('the menu of the view, with what can be changed');
     await close(page.getByRole('menu'));
-    await stage(page, IS_ERROR).focus();
-    await press('e');
-    await expect(page.locator('#stage-chain').getByRole('status')).toContainText('Editing');
-    await look('a stage that is edited');
-    await press('Escape');
-    await expect(page.locator('#stage-chain').getByRole('status')).toHaveText('');
 
     // ---------------------------------------------------------------- popovers
     for (const [state, opener, there] of [
-      ['history', button(page, filterBar.recentFilters), popover(page).locator('.star').first()],
-      ['cheat sheet', button(page, filterBar.syntax), popover(page).locator('.cheat')],
-      ['suggestions', page.locator('#chips .more'), popover(page).locator('.all-suggestions')],
       ['Go to', page.locator('#st-position'), page.getByRole('textbox', { name: 'Go to record' })],
       ['the menu of the session', sessionButton(page), item(page, sessions.storage)],
     ] as const) {
@@ -266,7 +271,8 @@ for (const theme of ['dark', 'light'] as const) {
     await look('Storage');
     await close(dialog(page, storage.title));
 
-    await button(page, layout.exportButton).click();
+    await more(page).click();
+    await item(page, /^Export/).click();
     const box = dialog(page, /^Export/);
     await box.getByRole('combobox', { name: filterBar.queryLabel }).fill('$.map(r => ({level: r.level}))');
     await box.getByRole('combobox', { name: exportTexts.formatLabel }).selectOption('csv');
@@ -280,9 +286,11 @@ for (const theme of ['dark', 'light'] as const) {
     // ------------------------------------------------------- a document, narrow
     await page.locator('#files .file .open').filter({ hasText: 'orders.json' }).click();
     await expect(rows(page).filter({ hasText: '"orders"' })).toBeVisible();
-    await look('an object');
+    await page.locator('#zoom-into').click();
+    await look('an object, with the menu of its lists');
+    await close(page.getByRole('menu'));
     await page.locator('#files .file .open').filter({ hasText: 'events.jsonl' }).click();
-    await expect(tree(page)).toBeVisible();
+    await expect(applied(page)).toBeVisible();
     await page.setViewportSize({ width: 380, height: 720 });
     await expect(page.locator('#main')).toHaveClass(/no-side/);
     await screen(page);
@@ -385,13 +393,28 @@ async function watchPointer(page: Page): Promise<void> {
   });
 }
 
-/** Closes the completions, if there are some, and applies what is typed. */
-async function applyKeys({ page, press }: Hands, lastWord: string): Promise<void> {
+/** Opens the filter as code, writes one and applies it. */
+async function applyKeys({ page, press, type, tab }: Hands, text: string, lastWord: string): Promise<void> {
+  await tab(page.locator('#viewport'));
+  await press('f');
+  if (!(await code(page).count())) {
+    await tab(listTab(page, filterPopup.tree), 'Shift+Tab');
+    await press('ArrowLeft');
+    await tab(code(page));
+  }
+  await press('ControlOrMeta+a');
+  await type(text);
   await answered(page, lastWord);
-  if ((await query(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
-  await expect(query(page)).toHaveAttribute('aria-expanded', 'false');
-  await press('Enter');
-  await applied(page);
+  if ((await code(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
+  await expect(code(page)).toHaveAttribute('aria-expanded', 'false');
+  await press('ControlOrMeta+Enter');
+  await settled(page);
+}
+
+/** Opens the menu of the view, and presses an entry of it. */
+async function pick({ page, use, choose }: Hands, name: string | RegExp): Promise<void> {
+  await use(more(page));
+  await choose(name);
 }
 
 const isPressed = (it: Locator, value: boolean) => expect(it).toHaveAttribute('aria-pressed', String(value));
@@ -475,19 +498,27 @@ const VIEWER: Action[] = [
   ],
   [
     '3',
-    'Find a field, and put it into the filter',
-    'Tab, type, Enter',
+    'Find a field, and filter by it',
+    'Tab, type, Enter; Esc',
     async ({ page, tab, type, use, press }) => {
       await tab(page.getByRole('searchbox', { name: layout.findField }));
       await type('LATENCY');
       await expect(page.locator('#fields .field')).toHaveCount(1);
       await use(page.locator('#fields .field'));
-      await expect(query(page)).toHaveValue(/^latency_ms ?$/);
-      await expect(query(page)).toBeFocused();
-      await answered(page, 'latency_ms');
-      if ((await query(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
+      await expect(popup(page).locator('.popup-edit input').first()).toHaveValue('latency_ms');
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.closest('.filter-popup') !== null))
+        .toBe(true);
       await press('Escape');
-      await expect(query(page)).toHaveValue('');
+      if (await popup(page).count()) await press('Escape');
+      await settled(page);
+      await expect(applied(page)).toBeHidden();
+      // The unfinished row is the draft still.
+      await use(page.locator('#filter-button'));
+      await use(popup(page).getByRole('button', { name: filterPopup.clear, exact: true }));
+      await press('Escape');
+      if (await popup(page).count()) await press('Escape');
+      await settled(page);
       await tab(page.getByRole('searchbox', { name: layout.findField }), 'Shift+Tab');
       await press('ControlOrMeta+a');
       await press('Delete');
@@ -515,8 +546,8 @@ const VIEWER: Action[] = [
       await expect(first).toBeFocused();
       const text = (await first.locator('code').textContent()) ?? '';
       await press('Enter');
-      await expect(query(page)).toHaveValue(text);
-      await applied(page);
+      await expect(applied(page)).toHaveText(text);
+      await settled(page);
       await matches(page);
     },
   ],
@@ -526,155 +557,155 @@ const VIEWER: Action[] = [
     'Clear the filter',
     'Tab, Enter',
     async ({ page, use }) => {
-      await use(button(page, layout.clearFilter));
-      await expect(query(page)).toHaveValue('');
+      await use(page.locator('#filter-remove'));
+      await expect(applied(page)).toBeHidden();
       await expect(count(page)).toBeHidden();
     },
   ],
   [
-    '5',
-    'Type a filter, complete it, apply it',
-    '/, Tab, Enter',
-    async (hands) => {
-      const { page, press, type, tab } = hands;
+    '3',
+    'Search, and end it',
+    '/, type, Enter; Tab, Enter; Esc',
+    async ({ page, press, type, tab, use }) => {
       await tab(page.locator('#viewport'));
       await press('/');
-      await expect(query(page)).toBeFocused();
-      await type('lev');
-      await answered(page, 'lev');
-      await expect(completions(page).getByRole('option').first()).toContainText('level');
-      await press('Tab');
-      await expect(query(page)).toHaveValue(/^level ?$/);
-      await type(' == "error"');
-      await applyKeys(hands, '"error"');
+      await expect(page.locator('#search')).toBeFocused();
+      await type('timed');
+      await press('Enter');
+      await expect(page.locator('#viewport')).toBeFocused();
       await matches(page);
-    },
-  ],
-  [
-    '5',
-    'Leave the filter',
-    'Esc',
-    async ({ page, press }) => {
+      await use(page.locator('#search-clear'));
+      await expect(page.locator('#search')).toBeFocused();
+      await expect(count(page)).toBeHidden();
       await press('Escape');
       await expect(page.locator('#viewport')).toBeFocused();
     },
   ],
   [
     '5',
-    'Use a recent filter',
-    'Tab, Enter, ↓',
-    async ({ page, use, press }) => {
-      await use(button(page, filterBar.recentFilters));
-      const entries = popover(page).locator('button.item');
-      await expect(entries.first()).toBeFocused();
-      await expect(entries.first()).toHaveText(IS_ERROR);
-      await press('ArrowDown');
-      const text = (await entries.nth(1).textContent()) ?? '';
-      await expect(entries.nth(1)).toBeFocused();
-      await press('Enter');
-      await expect(query(page)).toHaveValue(text);
-      await applied(page);
+    'Type a filter, complete it, apply it',
+    'F, ←, Tab, Ctrl Enter',
+    async (hands) => {
+      const { page, press, type, tab, use } = hands;
+      await tab(page.locator('#viewport'));
+      await press('f');
+      await tab(listTab(page, filterPopup.tree), 'Shift+Tab');
+      await press('ArrowLeft');
+      await tab(code(page));
+      await type('lev');
+      await answered(page, 'lev');
+      await expect(completions(page).getByRole('option').first()).toContainText('level');
+      await press('Tab');
+      await expect(code(page)).toHaveValue(/^level ?$/);
+      await type(' == "error"');
+      await answered(page, '"error"');
+      await press('ControlOrMeta+Enter');
+      await matches(page);
+      await expect(page.locator('#filter-button')).toBeFocused();
+      await expect(applied(page)).toHaveText(IS_ERROR);
+      // The line below the bar opens it too.
+      await use(applied(page));
+      await expect(popup(page)).toBeVisible();
+      await press('Escape');
+      if (await popup(page).count()) await press('Escape');
+      await settled(page);
     },
   ],
   [
     '5',
-    'Keep a filter at the top, and clear the others',
-    'Tab, Enter, ↓, Space',
-    async ({ page, use, press, tab }) => {
-      await use(button(page, filterBar.recentFilters));
-      const star = popover(page).locator('.item-row').filter({ hasText: IS_ERROR }).locator('.star');
+    'Use a recent filter, keep it at the top, and clear the others',
+    'Tab, Enter, Space',
+    async (hands) => {
+      const { page, use, press, tab } = hands;
+      await applyKeys(hands, 'status >= 500', '500');
+      await use(page.locator('#filter-button'));
+      await use(listTab(page, filterPopup.recent));
+      const entry = listOf(page).locator('button.use').filter({ hasText: IS_ERROR });
+      await use(entry);
+      await expect(code(page)).toHaveValue(IS_ERROR);
+      const star = listOf(page).locator('.row').filter({ hasText: IS_ERROR }).locator('.star');
       await tab(star);
       await press('Space');
       await isPressed(star, true);
-      await use(popover(page).getByRole('button', { name: filterBar.clearHistory }));
-      await expect(popover(page).locator('.item-row')).toHaveCount(1);
-      await tab(star);
-      await press('Escape');
-      await expect(popover(page)).toHaveCount(0);
-    },
-  ],
-  [
-    '5',
-    'Use an example of the cheat sheet',
-    'Tab, Enter',
-    async ({ page, use }) => {
-      await use(button(page, filterBar.syntax));
-      await use(popover(page).locator('button.example').filter({ hasText: 'status != 200' }));
-      await expect(query(page)).toHaveValue('status != 200');
-      await applied(page);
+      await use(listOf(page).getByRole('button', { name: filterBar.clearHistory }));
+      // The one that is applied stands there as well.
+      await expect(listOf(page).locator('.row')).toHaveCount(2);
+      await use(popup(page).getByRole('button', { name: filterPopup.apply }));
+      await settled(page);
+      await expect(applied(page)).toHaveText(IS_ERROR);
     },
   ],
   [
     '3, 5',
-    'Use a suggestion',
+    'Add what is suggested, and an example of the syntax',
     'Tab, Enter',
-    async ({ page, use, press }) => {
-      const chip = page.locator('#chips button.chip').first();
-      const text = (await chip.locator('.text').textContent()) ?? '';
-      await use(chip);
-      await expect(query(page)).toHaveValue(text);
-      await applied(page);
-      await use(page.locator('#chips .more'));
-      const second = popover(page).locator('button.example').nth(1);
-      const other = (await second.locator('code').textContent()) ?? '';
-      await expect(popover(page).locator('button.example').first()).toBeFocused();
-      await press('ArrowDown');
-      await expect(second).toBeFocused();
-      await press('Shift+Enter');
-      await expect(query(page)).toHaveValue(`${text} and ${other}`);
-      await applied(page);
-    },
-  ],
-  [
-    '3',
-    'Fold the suggestions',
-    'Tab, Enter',
-    async ({ page, use, press }) => {
-      const fold = button(page, layout.toggleSuggestions);
-      await use(fold);
-      await expect(fold).toHaveAttribute('aria-expanded', 'false');
-      await press('Enter');
-      await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    async ({ page, use }) => {
+      await use(page.locator('#filter-remove'));
+      await expect(applied(page)).toBeHidden();
+      await use(page.locator('#filter-button'));
+      await use(listTab(page, filterPopup.suggested));
+      const first = listOf(page).locator('button').first();
+      const text = (await first.locator('code').textContent()) ?? '';
+      await use(first);
+      await expect(code(page)).toHaveValue(text);
+      await use(listTab(page, filterPopup.syntax));
+      await use(popup(page).locator('.help .items button').first());
+      await expect(code(page)).toHaveValue(/ and |\nand /);
+      await use(popup(page).getByRole('button', { name: filterPopup.apply }));
+      await settled(page);
+      await expect(applied(page)).toContainText(text);
     },
   ],
   // ------------------------------------------------------------- the view bar
   [
     '3',
-    'Expand and collapse all, and the depth',
-    'Tab, Enter',
-    async ({ page, use }) => {
-      await use(button(page, layout.clearFilter));
+    'Expand to a level, and collapse all',
+    'Tab, Enter, ↓; Esc',
+    async ({ page, use, press, choose }) => {
+      await use(page.locator('#filter-remove'));
       await expect(count(page)).toBeHidden();
       const inside = rows(page).filter({ hasText: /^\s*"level":/ });
-      await use(button(page, layout.expandAll));
-      await expect(inside.first()).toBeVisible();
-      await use(button(page, layout.collapseAll));
-      await expect(inside).toHaveCount(0);
+      await use(more(page));
       for (const depth of ['1', '3', layout.allLevels, '2']) {
-        const one = page.locator('#depth').getByRole('button', { name: depth, exact: true });
-        await use(one);
-        await isPressed(one, true);
+        const one = page.getByRole('menuitemradio', { name: depth, exact: true });
+        for (
+          let step = 0;
+          step < 12 && !(await one.evaluate((it) => it === document.activeElement));
+          step++
+        ) {
+          await press('ArrowDown');
+        }
+        await press('Enter');
+        await expect(one).toHaveAttribute('aria-checked', 'true');
+        await expect(one).toBeFocused();
       }
-      await use(button(page, layout.collapseAll));
+      await expect(inside.first()).toBeVisible();
+      await choose(viewBar.collapseAll);
       await expect(inside).toHaveCount(0);
+      await press('Escape');
+      await expect(more(page)).toBeFocused();
     },
   ],
   [
     '3',
-    'Colors and Wrap',
-    'Tab, Enter',
+    'Colors and Wrap long lines',
+    'Tab, Enter, ↑',
     async ({ page, use, press }) => {
+      await use(more(page));
       for (const [name, atFirst] of [
+        [viewBar.wrapLines, false],
         [layout.colours, true],
-        [layout.wrap, false],
       ] as const) {
-        const toggle = button(page, name);
-        await isPressed(toggle, atFirst);
-        await use(toggle);
-        await isPressed(toggle, !atFirst);
-        await press('Enter');
-        await isPressed(toggle, atFirst);
+        const entry = page.getByRole('menuitemcheckbox', { name });
+        await press('ArrowUp');
+        await expect(entry).toBeFocused();
+        for (const isOn of [atFirst, !atFirst]) {
+          await expect(entry).toHaveAttribute('aria-checked', String(isOn));
+          await press('Enter');
+        }
+        await expect(entry).toHaveAttribute('aria-checked', String(atFirst));
       }
+      await press('Escape');
     },
   ],
   // -------------------------------------------------------------- the records
@@ -798,16 +829,16 @@ const VIEWER: Action[] = [
       await expect(first).toBeFocused();
       const text = (await first.textContent()) ?? '';
       await press('Enter');
-      await expect(query(page)).toHaveValue(text);
+      await expect(applied(page)).toHaveText(text);
       await expect(page.locator('#viewport')).toBeFocused();
-      await applied(page);
+      await settled(page);
       await screen(page);
       await toTheTop(page);
       await press('ArrowDown');
       await tab(button(page, common.more).and(page.locator('.row-actions button')));
       await press('Enter');
       await choose(/^Show in context/);
-      await expect(query(page)).toHaveValue('');
+      await expect(applied(page)).toBeHidden();
       await expect(count(page)).toBeHidden();
     },
   ],
@@ -829,8 +860,9 @@ const VIEWER: Action[] = [
         }
         await expect(crumbs).toHaveCount(1);
       };
-      // By the suggestion, by the menu, and by the arrow on a list that is shown as a stub.
-      await use(page.locator('#chips button.chip').filter({ hasText: 'orders' }));
+      // By the line of the breadcrumb, by the menu, and by the arrow on a list that is shown as a stub.
+      await use(page.locator('#zoom-into'));
+      await choose(/^orders/);
       await back('crumb');
       await tab(page.locator('#viewport'));
       await toTheTop(page);
@@ -858,8 +890,9 @@ const VIEWER: Action[] = [
     '3',
     'Leave a list with the focus on one of its fields',
     'Tab, Backspace, G',
-    async ({ page, use, tab, press }) => {
-      await use(page.locator('#chips button.chip').filter({ hasText: 'orders' }));
+    async ({ page, use, tab, press, choose }) => {
+      await use(page.locator('#zoom-into'));
+      await choose(/^orders/);
       await expect(page.locator('#crumbs button')).toHaveCount(2);
       await tab(page.locator('#fields .field').filter({ hasText: 'status' }), 'Shift+Tab');
       await press('Backspace');
@@ -1347,14 +1380,10 @@ const INDEXES: Action[] = [
     '5, 9',
     'Stop a count',
     'Tab, Enter',
-    async ({ page, tab, press, type }) => {
-      await tab(page.locator('#viewport'));
-      await press('/');
+    async (hands) => {
+      const { page, tab, press } = hands;
       // The first record matches at once, and all others take long.
-      await type('$line == 1 or $raw matches /(\\w+\\W+){60}\\d{9}/');
-      await answered(page, '/(\\w+\\W+){60}\\d{9}/');
-      if ((await query(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
-      await press('Enter');
+      await applyKeys(hands, '$line == 1 or $raw matches /(\\w+\\W+){60}\\d{9}/', '/(\\w+\\W+){60}\\d{9}/');
       await expect(count(page)).toHaveText(/^Counting… \d+%/);
       await tab(page.locator('#st-cancel'));
       await press('Enter');
@@ -1379,14 +1408,15 @@ test('everything has a key: indexes', async ({ page, run }, testInfo) => {
   }
 });
 
-/** Sections 19 and 20: an export with a query, and stages. */
-const EXPORTS_AND_STAGES: Action[] = [
+/** Section 19: an export with a query. */
+const EXPORTS: Action[] = [
   [
     '19',
     'Export with a query',
     'Tab, Enter; type; Ctrl Enter',
-    async ({ page, info, use, tab, press, type }) => {
-      await use(button(page, layout.exportButton));
+    async (hands) => {
+      const { page, info, use, tab, press, type } = hands;
+      await pick(hands, /^Export/);
       const box = dialog(page, exportTexts.title);
       const field = box.getByRole('combobox', { name: filterBar.queryLabel });
       await use(box.getByRole('button', { name: queries.startFromFields }));
@@ -1414,8 +1444,9 @@ const EXPORTS_AND_STAGES: Action[] = [
     '19',
     'Use a query again, and leave the dialog',
     'Tab, Enter; Cancel',
-    async ({ page, use, press }) => {
-      await use(button(page, layout.exportButton));
+    async (hands) => {
+      const { page, use, press } = hands;
+      await pick(hands, /^Export/);
       const box = dialog(page, exportTexts.title);
       await use(box.getByRole('button', { name: exportTexts.recentQueries }));
       const recent = box.getByRole('dialog', { name: exportTexts.recentQueries });
@@ -1432,8 +1463,9 @@ const EXPORTS_AND_STAGES: Action[] = [
     '19',
     'Download',
     'Tab, Enter',
-    async ({ page, use }) => {
-      await use(button(page, layout.exportButton));
+    async (hands) => {
+      const { page, use } = hands;
+      await pick(hands, /^Export/);
       const box = dialog(page, exportTexts.title);
       const download = page.waitForEvent('download');
       await use(box.getByRole('button', { name: common.download, exact: true }));
@@ -1441,150 +1473,9 @@ const EXPORTS_AND_STAGES: Action[] = [
       await expect(box).toHaveCount(0);
     },
   ],
-  [
-    '20',
-    'Make stages',
-    'Ctrl Enter; N; Tab, Enter',
-    async (hands) => {
-      const { page, tab, press, type, use } = hands;
-      const shown = tree(page).locator('[aria-current="true"] .label');
-      await tab(page.locator('#viewport'));
-      await press('/');
-      await type(IS_ERROR);
-      await answered(page, '"error"');
-      if ((await query(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
-      await press('ControlOrMeta+Enter');
-      await expect(shown).toHaveText(IS_ERROR);
-      await expect(query(page)).toBeFocused();
-      await type('status >= 500');
-      await applyKeys(hands, '500');
-      await press('Escape');
-      await press('n');
-      await expect(shown).toHaveText('status >= 500');
-      await press('/');
-      await type('latency_ms > 1');
-      await answered(page, '1');
-      if ((await query(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
-      await use(button(page, layout.nextStage));
-      await expect(shown).toHaveText('latency_ms > 1');
-    },
-  ],
-  [
-    '20',
-    'Go up the chain',
-    'Tab, Enter',
-    async ({ page, use }) => {
-      const chain = page.getByRole('navigation', { name: layout.stages });
-      await use(chain.getByRole('button', { name: /^level == "error"/ }));
-      await expect(tree(page).locator('[aria-current="true"] .label')).toHaveText(IS_ERROR);
-    },
-  ],
-  [
-    '20',
-    'Move in the tree, show, close and open',
-    'T, ↑ ↓ Home End, → ←, Enter',
-    async ({ page, tab, press }) => {
-      const all = tree(page).getByRole('treeitem');
-      await tab(page.locator('#viewport'));
-      await press('t');
-      await expect(stage(page, IS_ERROR)).toBeFocused();
-      await press('ArrowDown');
-      await expect(stage(page, 'status >= 500')).toBeFocused();
-      await press('Home');
-      await expect(all.first()).toBeFocused();
-      await press('End');
-      await expect(all.last()).toBeFocused();
-      await press('ArrowUp', 2);
-      await press('ArrowLeft');
-      await expect(all).toHaveCount(2);
-      await press('ArrowRight');
-      await expect(all).toHaveCount(4);
-      await press('Enter');
-      await expect(stage(page, IS_ERROR)).toHaveAttribute('aria-current', 'true');
-    },
-  ],
-  [
-    '20',
-    'Rename a stage',
-    'F2, type, Enter',
-    async ({ page, press, type }) => {
-      await press('F2');
-      await expect(dialog(page, stageTexts.renameTitle).getByRole('textbox')).toBeFocused();
-      await type('errors');
-      await press('Enter');
-      await expect(stage(page, 'errors')).toBeFocused();
-    },
-  ],
-  [
-    '20',
-    'Edit the filter of a stage',
-    'E, type, Enter',
-    async ({ page, press }) => {
-      await press('e');
-      await expect(query(page)).toBeFocused();
-      await expect(query(page)).toHaveValue(IS_ERROR);
-      await press('Escape');
-      await expect(query(page)).toHaveValue('');
-      await expect(page.locator('#stage-chain').getByRole('status')).toHaveText('');
-    },
-  ],
-  [
-    '20',
-    'Show the rest, and copy the chain',
-    'T, Shift F10; menu ↓',
-    async ({ page, tab, press, choose }) => {
-      await tab(page.locator('#viewport'));
-      await press('t');
-      await press('Shift+F10');
-      await choose(stageTexts.showRest);
-      await expect(tree(page).locator('[aria-current="true"] .label')).toHaveText(stageTexts.theRest);
-      await press('Shift+F10');
-      await choose(stageTexts.copyAsFilter);
-      await expect
-        .poll(() => page.evaluate(() => (window as unknown as { copies: string[] }).copies))
-        .toHaveLength(1);
-    },
-  ],
-  [
-    '20',
-    'Delete stages',
-    'Delete; Tab, Enter',
-    async ({ page, press, use }) => {
-      await expect(stage(page, 'errors')).toBeFocused();
-      await press('Delete');
-      await use(
-        page
-          .getByRole('dialog', { name: stageTexts.deleteTitle('errors') })
-          .getByRole('button', { name: common.doDelete, exact: true }),
-      );
-      await expect(tree(page).getByRole('treeitem')).toHaveCount(2);
-      await press('End');
-      await press('Delete');
-      await expect(tree(page)).toBeHidden();
-      await expect(page.locator('#viewport')).toBeFocused();
-    },
-  ],
-  [
-    '20',
-    'Leave an empty stage',
-    'Tab, Enter',
-    async (hands) => {
-      const { page, press, type, use } = hands;
-      await press('/');
-      await type('level == "nothing"');
-      await answered(page, '"nothing"');
-      if ((await query(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
-      await press('ControlOrMeta+Enter');
-      await expect(page.getByText(records.noRecordsLeft)).toBeVisible();
-      await use(
-        page.locator('#content').getByRole('button', { name: `${records.backTo}${filterBar.allRecords}` }),
-      );
-      await expect(record(page, '1')).toBeVisible();
-    },
-  ],
 ];
 
-test('everything has a key: exports and stages', async ({ page, run }, testInfo) => {
+test('everything has a key: exports', async ({ page, run }, testInfo) => {
   test.setTimeout(180_000);
   await watchPointer(page);
   await page.addInitScript(() => {
@@ -1599,7 +1490,7 @@ test('everything has a key: exports and stages', async ({ page, run }, testInfo)
   });
   await openPage(page, await run({ files: [events()] }));
   await profiled(page);
-  await doAll(page, testInfo, EXPORTS_AND_STAGES);
+  await doAll(page, testInfo, EXPORTS);
 });
 
 // ----------------------------------------------------------------------- focus
@@ -1624,7 +1515,9 @@ const stopOf = (page: Page): Promise<Stop | null> =>
       return outlineStyle !== 'none' && Number.parseFloat(outlineWidth) >= 1 && Number(alpha) > 0.5;
     };
     // The box of a field stands for it.
-    const box = element.matches('input, textarea') ? element.closest('.query, .query-lines') : null;
+    const box = element.matches('input, textarea')
+      ? element.closest('.search-field, .query-lines, .code-lines')
+      : null;
     const name = element.getAttribute('aria-label') ?? element.textContent?.trim().slice(0, 40) ?? '';
     return {
       what: `${element.tagName.toLowerCase()}${element.id && `#${element.id}`} "${name}"`,
@@ -1642,12 +1535,7 @@ for (const theme of ['dark', 'light'] as const) {
     );
     await page.locator('#files .file .open').filter({ hasText: 'events.jsonl' }).click();
     await profiled(page);
-    await query(page).fill(IS_ERROR);
-    await query(page).press('Control+Enter');
-    await expect(tree(page)).toBeVisible();
-    await query(page).fill('latency_ms > 1');
-    await query(page).blur();
-    await query(page).press('Enter');
+    await applyFilter(page, 'latency_ms > 1');
     await matches(page);
     await page.locator('#viewport').focus();
     await page.keyboard.press('ArrowDown');
@@ -1675,9 +1563,10 @@ for (const theme of ['dark', 'light'] as const) {
     const regions = [
       '#session-button',
       '#field-search',
-      '#query',
-      '#fold-strip',
-      '#toggle-wrap',
+      '#search',
+      '#filter-button',
+      '#view-menu',
+      '#filter-applied',
       '#viewport',
       records.copyValue,
       '#st-position',
@@ -1691,13 +1580,18 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(item(page, sessions.renameAsk)).toBeFocused();
     expect((await walk(4, 'ArrowDown')).join()).toContain(sessions.storage);
     await page.keyboard.press('Escape');
-    await button(page, filterBar.recentFilters).focus();
+    await more(page).focus();
     await page.keyboard.press('Enter');
-    await expect(popover(page).locator('button.item').first()).toBeFocused();
-    const beside = (await walk(40)).join();
-    for (const name of [filterBar.star, filterBar.clearHistory]) expect(beside).toContain(name);
+    expect((await walk(6, 'ArrowDown')).join()).toContain(viewBar.wrapLines);
     await page.keyboard.press('Escape');
-    await expect(popover(page)).toHaveCount(0);
+    await page.locator('#filter-button').focus();
+    await page.keyboard.press('Enter');
+    await expect(popup(page)).toBeVisible();
+    const beside = (await walk(40)).join();
+    for (const name of [filterPopup.recent, filterPopup.addFilter]) expect(beside).toContain(name);
+    await page.locator('#viewport').focus();
+    await page.locator('#filter-button').click();
+    await expect(popup(page)).toHaveCount(0);
     await page.locator('#viewport').focus();
     await page.keyboard.press('i');
     await expect(drawer(page).getByRole('button', { name: common.close })).toBeFocused();
@@ -1716,7 +1610,8 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(listed(dialog(page, sidebar.openTitle)).first()).toBeVisible();
     await walk(6);
     await page.keyboard.press('Escape');
-    await button(page, layout.exportButton).focus();
+    await more(page).focus();
+    await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     await expect(dialog(page, /^Export/)).toBeVisible();
     await walk(8);

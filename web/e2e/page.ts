@@ -8,8 +8,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
+import * as filterPopup from '../src/texts/filter_popup.ts';
+import * as layout from '../src/texts/layout.ts';
 import * as records from '../src/texts/records.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { breachesOf, errorsOf } from './faults.ts';
 import { type Program, type StartOptions, startProgram } from './program.ts';
 
@@ -124,30 +127,62 @@ export async function wheel(page: Page, pixels: number, times = 1): Promise<void
   for (let turn = 0; turn < times; turn++) await page.mouse.wheel(0, pixels);
 }
 
-/** The input of the filter. */
-export const query = (page: Page): Locator => page.locator('#query');
+/** The filter as code, in its popup. */
+export const code = (page: Page): Locator =>
+  page.getByRole('dialog', { name: layout.filter }).getByRole('combobox', { name: filterPopup.asCode });
+
+/** The filter that is applied, in the line below the bar. Hidden without one. */
+export const applied = (page: Page): Locator => page.locator('#filter-applied');
 
 /**
  * Waits until the answer of the program for this very text is there, and with it
  * its completions. Before that, `Tab` and `Enter` take none of them.
  */
 export async function answered(page: Page, lastWord: string): Promise<void> {
-  await expect(page.locator('#query-mirror [class^="t-"]').last()).toHaveText(lastWord);
+  await expect(page.locator('.code-copy [class^="t-"]').last()).toHaveText(lastWord);
 }
 
-/**
- * Presses `Enter` in the filter with the completion list closed. With the list open,
- * `Enter` takes a completion, and whether it has opened yet is a matter of time.
- */
-export async function applyTyped(page: Page): Promise<void> {
-  await query(page).blur();
-  await query(page).press('Enter');
+/** Opens the filter as code, by the keyboard. */
+export async function openCode(page: Page): Promise<Locator> {
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('f');
+  await page.getByRole('tab', { name: filterPopup.code }).click();
+  await expect(code(page)).toBeFocused();
+  return code(page);
 }
 
-/** Writes a condition into the filter and applies it. */
-export async function filterBy(page: Page, text: string): Promise<void> {
-  await query(page).fill(text);
-  await applyTyped(page);
+/** Writes a filter and applies it. An empty one removes it. */
+export async function applyFilter(page: Page, text: string): Promise<void> {
+  const field = await openCode(page);
+  await field.fill(text);
+  await field.press('ControlOrMeta+Enter');
+}
+
+/** For the tests of the stages, which go with them. */
+export const query = code;
+export const filterBy = applyFilter;
+
+/** Looks for a text in the records. An empty one ends that. The focus goes to the records. */
+export async function search(page: Page, text: string): Promise<void> {
+  await page.locator('#search').fill(text);
+  await page.locator('#search').press('Enter');
+}
+
+/** An entry of the menu with the three dots. */
+export async function menuEntry(page: Page, name: string | RegExp): Promise<Locator> {
+  await page.getByRole('button', { name: viewBar.more, exact: true }).and(page.locator('#view-menu')).click();
+  return page.locator('.view-menu').getByRole('menuitem', { name });
+}
+
+/** Opens one of the four dialogs of a bulk change. */
+export async function openBulkChange(page: Page, name: string): Promise<void> {
+  await (await menuEntry(page, /^Bulk edit/)).click();
+  await page.locator('.view-menu').getByRole('menuitem', { name }).click();
+}
+
+/** Opens the export dialog. */
+export async function openExport(page: Page): Promise<void> {
+  await (await menuEntry(page, /^Export/)).click();
 }
 
 /** The count of the filtered view in the status bar. */
@@ -155,8 +190,8 @@ export const count = (page: Page): Locator => page.locator('#st-count');
 
 /** The number of matches, once the count is done. */
 export async function matches(page: Page): Promise<number> {
-  // Until the view of the typed filter is there, the count is that of the one before.
-  await expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
+  // The popup goes when the filter is applied. Until then the count is that of the one before.
+  await expect(page.locator('.filter-popup')).toHaveCount(0);
   let found: string | undefined;
   await expect(async () => {
     const text = (await count(page).textContent()) ?? '';

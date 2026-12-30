@@ -31,7 +31,19 @@ import {
   toast,
   value,
 } from './edits.ts';
-import { count, dialog, expect, filterBy, matches, openPage, record, rows, test } from './page.ts';
+import {
+  applyFilter,
+  count,
+  dialog,
+  expect,
+  matches,
+  menuEntry,
+  openBulkChange,
+  openPage,
+  record,
+  rows,
+  test,
+} from './page.ts';
 
 /** A file of the test, one record on each line. */
 function fileOf(info: TestInfo, lines: readonly string[], name = 'lines.jsonl'): string {
@@ -239,8 +251,8 @@ test('the four rules hold in a second tab', async ({ page, browser, run }, testI
   const told = [countsOf(page), countsOf(other)];
   await openPage(page, program);
   await openPage(other, program);
-  await filterBy(page, 'level == "error"');
-  await filterBy(other, 'n <= 10');
+  await applyFilter(page, 'level == "error"');
+  await applyFilter(other, 'n <= 10');
   expect(await matches(page)).toBe(20);
   expect(await matches(other)).toBe(10);
   const counts = async (here: number, there: number) => {
@@ -285,8 +297,7 @@ test('the four rules hold in a second tab', async ({ page, browser, run }, testI
   });
 
   await test.step('a bulk change: rules 1, 2 and 4', async () => {
-    await page.getByRole('button', { name: bulkEdit.bulkEdit }).click();
-    await page.getByRole('menuitem', { name: bulkEdit.setField }).click();
+    await openBulkChange(page, bulkEdit.setField);
     const box = dialog(page, bulkEdit.setTitle);
     await expect(box).toContainText(bulkEdit.affected(20));
     await box.getByRole('combobox', { name: bulkEdit.field }).fill('level');
@@ -306,8 +317,7 @@ test('the four rules hold in a second tab', async ({ page, browser, run }, testI
   });
 
   await test.step('a bulk delete', async () => {
-    await other.getByRole('button', { name: bulkEdit.bulkEdit }).click();
-    await other.getByRole('menuitem', { name: bulkEdit.deleteMatches }).click();
+    await openBulkChange(other, bulkEdit.deleteMatches);
     const box = dialog(other, bulkEdit.deleteTitle);
     await expect(box).toContainText(bulkEdit.affected(9));
     await box.getByRole('button', { name: bulkEdit.add }).click();
@@ -330,7 +340,7 @@ test('the four rules hold in a second tab', async ({ page, browser, run }, testI
   await test.step('what stays listed goes when the filter is applied again', async () => {
     await expect(stray(record(page, '1'))).toHaveText(editing.noLongerMatches);
     await expect(stray(record(other, '3'))).toHaveText(editing.noLongerMatches);
-    await page.locator('#query').press('Enter');
+    await applyFilter(page, 'level == "error"');
     await expect(record(page, '1')).toHaveCount(0);
     // It belongs to the tab.
     await expect(stray(record(other, '3'))).toHaveText(editing.noLongerMatches);
@@ -420,10 +430,9 @@ test('names and values are text', async ({ page, run }, testInfo) => {
   await expect(drawer(page)).toContainText(image);
   await clean();
   await drawer(page).getByRole('button', { name: common.close }).click();
-  await filterBy(page, `level != ${JSON.stringify(image)}`);
+  await applyFilter(page, `level != ${JSON.stringify(image)}`);
   expect(await matches(page)).toBe(3);
-  await page.getByRole('button', { name: bulkEdit.bulkEdit }).click();
-  await page.getByRole('menuitem', { name: bulkEdit.setField }).click();
+  await openBulkChange(page, bulkEdit.setField);
   const box = dialog(page, bulkEdit.setTitle);
   await box.getByRole('combobox', { name: bulkEdit.field }).fill('level');
   await box.getByRole('textbox', { name: bulkEdit.valueAsJson }).fill(JSON.stringify(image + turned));
@@ -482,9 +491,10 @@ test('read-only has nothing to edit with', async ({ page, run }, testInfo) => {
   await expect(area(page)).toHaveCount(0);
   await expect(bar(page)).toHaveCount(0);
 
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   expect(await matches(page)).toBe(1);
-  await expect(page.locator('#bulk-menu')).toBeHidden();
+  await expect(await menuEntry(page, /^Bulk edit/)).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(count(page)).toBeVisible();
 
   // Each request by hand. All but the option is right: the ids are those of the view.

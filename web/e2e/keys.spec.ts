@@ -5,23 +5,24 @@ import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as filterPopup from '../src/texts/filter_popup.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
-import * as suggestions from '../src/texts/suggestions.ts';
 import { area, field, pendingIs, toast, value } from './edits.ts';
 import {
   answered,
-  applyTyped,
+  applied,
+  applyFilter,
+  code,
   count,
   expect,
-  filterBy,
   goTo,
   matches,
+  openExport,
   openPage,
-  query,
   record,
   rows,
   screen,
@@ -38,13 +39,13 @@ import { generate, type Program } from './program.ts';
 const LISTED = [
   '/',
   'Enter',
+  'F',
+  /Enter$/,
   'Tab',
   '↓',
   'Ctrl Space',
   '↑ ↓ Enter',
-  'Esc',
   'N',
-  /Enter$/,
   '↑ ↓',
   '. ,',
   'Space',
@@ -88,7 +89,7 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   const box = page.getByRole('dialog', { name: exportTexts.title });
   const field = box.getByRole('combobox', { name: 'Query' });
   const main = box.getByRole('button', { name: exportTexts.doExport, exact: true });
-  await page.getByRole('button', { name: layout.exportButton }).click();
+  await openExport(page);
   // Nothing while the button is off.
   await field.fill('$.map(r => x)');
   await expect(main).toBeDisabled();
@@ -109,7 +110,7 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   // With `--read-only` it is the download.
   const program = await run({ files, args: ['--read-only'], data: testInfo.outputPath('read-only') });
   await openPage(page, program);
-  await page.getByRole('button', { name: layout.exportButton }).click();
+  await openExport(page);
   const download = page.waitForEvent('download');
   await field.press('ControlOrMeta+Enter');
   expect((await download).suggestedFilename()).toMatch(/events\.export\.jsonl$/);
@@ -282,28 +283,48 @@ test('every shortcut', async ({ page, run }) => {
     await expect(card).toHaveCount(0);
   });
 
-  const input = query(page);
   const list = page.getByRole('listbox', { name: layout.completions });
-  const applied = 'status == "paid"';
+  const wanted = 'status == "paid"';
 
-  await test.step('/ focuses the filter', async () => {
+  await test.step('/ goes to the search and selects it, Enter and Esc go to the records', async () => {
+    const field = page.locator('#search');
     await page.locator('#viewport').focus();
     await press('/');
-    await expect(input).toBeFocused();
+    await expect(field).toBeFocused();
+    await page.keyboard.type('zz');
+    await press('Enter');
+    await expect(page.locator('#viewport')).toBeFocused();
+    await press('/');
+    // It was selected, so what is typed takes its place.
+    await page.keyboard.type('paid');
+    await expect(field).toHaveValue('paid');
+    await press('Escape');
+    await expect(field).toHaveValue('');
+    await expect(field).toBeFocused();
+    await press('Escape');
+    await expect(page.locator('#viewport')).toBeFocused();
+    await expect(count(page)).toBeHidden();
   });
 
-  await test.step('Tab accepts a completion, Enter applies the filter', async () => {
+  const input = code(page);
+  await test.step('F opens the filter, Tab accepts a completion, Ctrl Enter applies', async () => {
+    await press('f');
+    await page.getByRole('tab', { name: filterPopup.code }).click();
+    await expect(input).toBeFocused();
     await page.keyboard.type('stat');
     await answered(page, 'stat');
     await expect(list.getByRole('option').first()).toContainText('status');
     await press('Tab');
     await expect(input).toHaveValue(/^status ?$/);
     await page.keyboard.type(' == "paid"');
-    await expect(input).toHaveValue(applied);
-    await applyTyped(page);
+    await expect(input).toHaveValue(wanted);
+    await press('ControlOrMeta+Enter');
     await matches(page);
+    await expect(applied(page)).toHaveText(wanted);
   });
 
+  // It opens as code now: the view that was used last.
+  await press('f');
   for (const open of ['ArrowDown', 'Control+Space']) {
     await test.step(`${open} opens completion`, async () => {
       await input.fill('');
@@ -329,42 +350,30 @@ test('every shortcut', async ({ page, run }) => {
     await press('Enter');
     // The list of what may come next can open at once, so it is not looked at.
     await expect(input).toHaveValue(new RegExp(`^${label.replaceAll('.', '\\.')} ?$`));
-    await input.blur();
-    await page.locator('#viewport').focus();
+    await page.locator('.filter-popup').getByRole('button', { name: common.close }).click();
+    await expect(page.locator('.filter-popup')).toHaveCount(0);
+    // The draft stays, and what is applied too.
+    await expect(applied(page)).toHaveText(wanted);
+    await expect(page.locator('#filter-differs')).toBeVisible();
   });
 
-  await test.step('Esc goes back to the applied filter', async () => {
-    await input.fill('total > 1');
-    // With the list closed; with it open, `Esc` only closes it.
-    await input.blur();
-    await input.focus();
-    await press('Escape');
-    await expect(input).toHaveValue(applied);
-  });
-
-  await test.step('Shift click adds a condition with "and"', async () => {
-    const chip = page
-      .locator('#chips button.chip', { has: page.locator('.est', { hasNotText: suggestions.zoomIn }) })
-      .first();
-    const text = (await chip.locator('.text').textContent()) ?? '';
-    await chip.click({ modifiers: ['Shift'] });
-    await expect(input).toHaveValue(`${applied} and ${text}`);
-    await page.locator('#filter-clear').click();
-    await expect(count(page)).toBeHidden();
-  });
-
-  await test.step('Shift Enter adds a condition with "and"', async () => {
-    const chips = page.locator('#chips button.chip', { has: page.locator('.text') });
-    const [first, second] = [chips.nth(0), chips.nth(1)];
-    const texts = [await first.locator('.text').textContent(), await second.locator('.text').textContent()];
-    await first.focus();
-    await press('Enter');
-    await expect(input).toHaveValue(texts[0] ?? '');
-    await matches(page); // only what is applied is added to
-    await second.focus();
-    await press('Shift+Enter');
-    await expect(input).toHaveValue(texts.join(' and '));
-    await page.locator('#filter-clear').click();
+  await test.step('Shift click and Shift Enter add a condition with "and"', async () => {
+    const field = page.locator('#fields .field').filter({ hasText: 'status' });
+    for (const how of ['click', 'Enter']) {
+      await applyFilter(page, wanted);
+      await matches(page);
+      await page.locator('#viewport').focus();
+      await field.focus();
+      const example = dialog('About status').locator('button.example').last();
+      const text = (await example.locator('code').textContent()) ?? '';
+      if (how === 'click') await example.click({ modifiers: ['Shift'] });
+      else {
+        await example.focus();
+        await press('Shift+Enter');
+      }
+      await expect(applied(page)).toHaveText(`${wanted} and ${text}`);
+    }
+    await page.locator('#filter-remove').click();
     await expect(count(page)).toBeHidden();
   });
 
@@ -706,16 +715,18 @@ test('a star keeps the focus', async ({ page, run }) => {
   await openPage(page, await run({ files: [generate('events.jsonl', { records: 2_000 })] }));
   const oldest = 'level == "error"';
   for (const text of [oldest, 'level == "warn"', 'level == "info"']) {
-    await filterBy(page, text);
+    await applyFilter(page, text);
     await matches(page);
   }
-  await page.locator('#filter-history').focus();
-  await page.keyboard.press('Enter');
-  const history = page.getByRole('dialog', { name: 'Recent filters' });
+  // Without an applied filter, which would stand at the top.
+  await page.locator('#filter-remove').click();
+  await page.locator('#filter-button').click();
+  await page.getByRole('tab', { name: filterPopup.recent }).click();
+  const history = page.locator('.filter-popup .lists .list');
   // With a star it goes to the top.
-  const row = history.locator('.item-row').filter({ hasText: oldest });
-  const star = row.locator('.star');
-  await expect(history.locator('.item-row').last()).toContainText(oldest);
+  const texts = history.locator('code');
+  const star = history.locator('.row').filter({ hasText: oldest }).locator('.star');
+  await expect(texts.last()).toHaveText(oldest);
   await star.focus();
   for (const [isOn, place] of [
     [true, 0],
@@ -723,53 +734,16 @@ test('a star keeps the focus', async ({ page, run }) => {
   ] as const) {
     await page.keyboard.press('Space');
     await expect(star).toHaveAttribute('aria-pressed', String(isOn));
-    await expect(history.locator('.item-row').nth(place)).toContainText(oldest);
+    await expect(texts.nth(place)).toHaveText(oldest);
     await expect(star).toBeFocused();
   }
 });
 
 test('Shift Enter adds with and', async ({ page, run }) => {
   await openPage(page, await run({ files: [generate('events.jsonl', { records: 2_000 })] }));
-  const input = query(page);
   const first = 'level == "error"';
-  await filterBy(page, 'level == "info"'); // for the history
-  await matches(page);
-  /** From the same filter each time: the button is pressed, and then an entry of what it opens. */
-  const add = async (opener: Locator, entry: Locator, text: string) => {
-    await filterBy(page, first);
-    await matches(page);
-    await opener.focus();
-    await page.keyboard.press('Enter');
-    await entry.focus();
-    await page.keyboard.press('Shift+Enter');
-    await expect(input).toHaveValue(`${first} and ${text}`);
-    await expect(page.locator('.popover')).toHaveCount(0);
-    await expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
-  };
-
-  await test.step('in the history', async () => {
-    const entry = page.getByRole('dialog', { name: 'Recent filters' }).locator('button.item');
-    const text = 'level == "info"';
-    await add(page.locator('#filter-history'), entry.filter({ hasText: text }), text);
-  });
-
-  await test.step('in the cheat sheet', async () => {
-    const entry = page.locator('.popover .cheat button.example');
-    const text = 'status != 200';
-    await add(page.locator('#filter-help'), entry.filter({ hasText: text }), text);
-  });
-
-  await test.step('in all suggestions', async () => {
-    const entry = page.locator('.popover .all-suggestions button.example').first();
-    await expect(page.locator('#chips .more')).toBeVisible();
-    await page.locator('#chips .more').click();
-    const text = (await entry.locator('code').textContent()) ?? '';
-    await page.keyboard.press('Escape');
-    await add(page.locator('#chips .more'), entry, text);
-  });
-
   await test.step('in "Filter by this"', async () => {
-    await filterBy(page, first);
+    await applyFilter(page, first);
     await matches(page);
     await page.locator('#viewport').focus();
     await screen(page); // the count can be there before the rows
@@ -781,7 +755,7 @@ test('Shift Enter adds with and', async ({ page, run }) => {
     await page.getByRole('button', { name: records.filterByThis }).click();
     const text = (await entry.textContent()) ?? '';
     await page.keyboard.press('Shift+Enter');
-    await expect(input).toHaveValue(`${first} and ${text}`);
+    await expect(applied(page)).toHaveText(`${first} and ${text}`);
     await expect(page.locator('#viewport')).toBeFocused();
   });
 });

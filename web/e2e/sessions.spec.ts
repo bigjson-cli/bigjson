@@ -9,16 +9,16 @@ import * as sessionTexts from '../src/texts/sessions.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import {
+  applied,
+  applyFilter,
   count,
   dialog,
   exactTop,
   expect,
-  filterBy,
   goTo,
   matches,
   openPage,
   pickSession,
-  query,
   record,
   saveAs,
   savedSessions,
@@ -70,7 +70,7 @@ test('comes back to its place', async ({ page, run }) => {
   await page.goto(first.url);
   await file(page, 'events.jsonl').click();
   await expect(record(page, '1')).toBeVisible();
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   const found = await matches(page);
   await goTo(page, '50%');
   await expect.poll(() => exactTop(page)).toBeGreaterThan(40_000);
@@ -90,7 +90,7 @@ test('comes back to its place', async ({ page, run }) => {
   await page.goto(second.url);
   await expect(sessionButton(page)).toContainText('work');
   await expect(page.locator('#file-name')).toHaveText(/events\.jsonl$/);
-  await expect(query(page)).toHaveValue('level == "error"');
+  await expect(applied(page)).toHaveText('level == "error"');
   expect(await matches(page)).toBe(found);
   await expect.poll(() => exactTop(page)).toBe(top);
   await file(page, 'orders.json').click();
@@ -196,7 +196,7 @@ test('finds a file that has moved', async ({ page, run }, testInfo) => {
   const after = testInfo.outputPath('files', 'new', 'moved.jsonl');
   const first = await run({ args: IN_SESSION, files: [before] });
   await openPage(page, first);
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   expect(await matches(page)).toBe(20);
   await onDisk(first, 'work', (view) => view.includes('level =='));
   await first.stop();
@@ -214,7 +214,7 @@ test('finds a file that has moved', async ({ page, run }, testInfo) => {
   await open.click();
   await expect(page.locator('#file-name')).toHaveText('moved.jsonl');
   await expect(missing(page)).toHaveCount(0);
-  await expect(query(page)).toHaveValue('level == "error"');
+  await expect(applied(page)).toHaveText('level == "error"');
   expect(await matches(page)).toBe(20);
 });
 
@@ -360,7 +360,7 @@ test('a second program is refused', async ({ page, run }, testInfo) => {
     /ended with 1 and no link:[\s\S]*The session work is open in another bigjson/,
   );
   // The first one goes on.
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   expect(await matches(page)).toBe(1);
   await first.stop();
   await openPage(page, await run({ args: IN_SESSION }));

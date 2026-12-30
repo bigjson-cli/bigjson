@@ -385,6 +385,20 @@ it('a refusal that no popup shows is a toast, and the filter stays', async () =>
   expect(toasts()).toEqual([]);
 });
 
+it('who closes the popup calls a filter back that is on its way', async () => {
+  const { session, backend, popup } = await openBar({ samples: [thousand()] });
+  await filterBy(session, 'n < 3');
+  popup.open();
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  const applied = session.setFilter('n < 5');
+  await until(() => session.place?.applying === 'n < 5', 'the request');
+  popup.close();
+  expect(session.place?.applying).toBeNull();
+  backend.release();
+  expect(await applied).toBe(false);
+  expect(session.place?.filter?.text).toBe('n < 3');
+});
+
 it('the buttons say what is on', async () => {
   const { session, popup } = await openBar({ samples: [thousand()] });
   const filter = $('filter-button');
