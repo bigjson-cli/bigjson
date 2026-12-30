@@ -123,6 +123,20 @@ it('one function writes the right side', () => {
   const shown = shownRight({ op: 'in', right: quoted }, []);
   expect(texts(rightOf(list, `${shown}, y`, [], quoted))).toEqual(["'x'", '"\\u0061"', '"5"', '"y"']);
 
+  // Two that look the same are still two.
+  const edited = (filter: string, typed: string) => {
+    const { right } = rowIn(filter);
+    return texts(rightOf(list, typed, TEXTS, right));
+  };
+  expect(shownRight(rowIn('a in [1, "1"]'), TEXTS)).toBe('1, 1');
+  expect(edited('a in [1, "1"]', '1, 1, new')).toEqual(['1', '"1"', '"new"']);
+  expect(edited('a in ["1", 1]', '1, 1, new')).toEqual(['"1"', '1', '"new"']);
+  expect(edited('a in [true, "true"]', 'true, true, new')).toEqual(['true', '"true"', '"new"']);
+  expect(edited('a in [1, "1"]', '1')).toEqual(['1']);
+  expect(edited('a in [1, "1"]', '2, 1')).toEqual(['"2"', '"1"']);
+  expect(edited('a in [1, "1"]', '1, new, 1')).toEqual(['1', '"new"', '"1"']);
+  expect(edited('a in ["x", 1, "1", "y"]', '1, z, 1, 1')).toEqual(['1', '"z"', '"1"', '"1"']);
+
   const pattern = (typed: string) => {
     const right = rightOf({ op: 'matches', rightIs: 'value' }, typed, []);
     expect(texts(readAgain('matches', right).right)).toEqual(texts(right));

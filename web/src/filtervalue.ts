@@ -49,13 +49,40 @@ export function rightOf(
     const isOne = PATTERN.test(text) || before.some((value) => value.is === 'pattern' && value.text === text);
     return [{ is: 'pattern', text: isOne ? text : inSlashes(text) }];
   }
-  // What nobody touched keeps its value.
-  const known = new Map(
-    before.filter(isLiteral).map((value) => [shownRight({ op, right: [value] }, seen), value]),
-  );
-  if (!isOfList(op)) return [known.get(text) ?? oneValue(text, seen)];
-  const items = typed.match(ITEM)?.filter((item) => item.trim() !== '') ?? [];
-  return items.map((item) => known.get(item.trim()) ?? oneValue(item, seen));
+  const known = before
+    .filter(isLiteral)
+    .map((value) => ({ value, look: shownRight({ op, right: [value] }, seen) }));
+  const items = isOfList(op) ? (typed.match(ITEM) ?? []).map((item) => item.trim()).filter(Boolean) : [text];
+  const kept = keptIn(items, known);
+  return items.map((item, at) => kept[at] ?? oneValue(item, seen));
+}
+
+/**
+ * What nobody touched keeps its value: `1` and `"1"` can look the same. An edit is in one place, so
+ * the items before and behind it are those of before; the others are found by their look, in order.
+ */
+function keptIn(
+  items: readonly string[],
+  known: readonly { value: FilterValue; look: string }[],
+): (FilterValue | undefined)[] {
+  const kept: (FilterValue | undefined)[] = items.map(() => undefined);
+  let first = 0;
+  while (first < items.length && items[first] === known[first]?.look) {
+    kept[first] = known[first]?.value;
+    first += 1;
+  }
+  let [end, last] = [items.length, known.length];
+  while (end > first && last > first && items[end - 1] === known[last - 1]?.look) {
+    end -= 1;
+    last -= 1;
+    kept[end] = known[last]?.value;
+  }
+  const left = known.slice(first, last);
+  for (let at = first; at < end; at++) {
+    const found = left.findIndex(({ look }) => look === items[at]);
+    if (found >= 0) kept[at] = left.splice(found, 1)[0]?.value;
+  }
+  return kept;
 }
 
 /** What the box shows. A text has no quotes, unless it would be read as something else without them. */
