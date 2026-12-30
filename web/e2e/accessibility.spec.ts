@@ -50,7 +50,6 @@ const button = (page: Page, name: string | RegExp): Locator =>
 const item = (page: Page, name: string | RegExp): Locator => page.getByRole('menuitem', { name });
 const current = (page: Page): Locator => page.locator('#viewport .flow .row.current');
 const picked = (page: Page): Locator => page.locator('#viewport .flow .picked');
-const _tree = (page: Page): Locator => page.getByRole('tree', { name: layout.stages });
 const completions = (page: Page): Locator => page.getByRole('listbox', { name: layout.completions });
 const drawer = (page: Page): Locator => page.locator('#drawer');
 const popover = (page: Page): Locator => page.locator('.popover');
