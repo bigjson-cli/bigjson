@@ -79,14 +79,14 @@ bigjson export events.jsonl --query '$.map(r => ({time: r.ts, user: r.user.id, m
 | `--query <TEXT>`, `--query-file <PATH>` | A [query](#queries), or a file that holds one |
 | `--format <jsonl\|json\|csv\|tsv>` | The format. Without it, the ending of `--out` decides, else `jsonl` |
 | `--missing <omit\|JSON>` | What stands for a value that is not there. `omit`, the default, leaves it out; in a table the cell is empty |
-| `--no-guard` | Do not put a `'` before texts that begin with `=`, `+`, `-` or `@` |
+| `--no-guard` | Do not put a `'` before texts in a table that begin with `=`, `+`, `-`, `@` or a tab |
 | `--excel` | Begin a table with the mark that Excel needs to read UTF-8 |
 | `--in <PATH>` | Export this list inside a JSON document, not its top, such as `data.orders` |
 | `--out <PATH>`, `--overwrite` | Write to this file; replace it when it exists |
 | `--as <json\|jsonl>` | Read the file as this format |
 | `--no-cache` | Do not read or write the index cache |
 
-With a query, broken records are left out, in every format, and the last sentence says how many. To get them, export with `--filter '$valid == false'` and no query. To count matching records, export them and read the last sentence.
+Broken records are left out with a query, and from a JSON array or a table also without one. The last sentence says how many. To get them, export as `jsonl` with `--filter '$valid == false'` and no query. To count matching records, export them and read the last sentence.
 
 A list inside a JSON document:
 
@@ -105,7 +105,7 @@ $.filter(level == "error").map(r => r.user.id ?? "unknown")
 bigjson export events.jsonl --query-file ids.query
 ```
 
-Piped data, with `-` as the file. bigjson copies it to the disk to its end first, so a program that never ends gives nothing. The copy is deleted when the command ends.
+Piped data, with `-` as the file. bigjson copies it to the disk to its end first, so a program that never ends gives nothing. One line alone is read as a JSON document: for a log, give `--as jsonl`. The copy is deleted when the command ends.
 
 ```sh
 bigjson export - --as jsonl --filter 'level == "warn"' < events.jsonl
@@ -126,7 +126,7 @@ Exported 1 record
 | Exit code | When |
 |---|---|
 | 0 | The export is written. Also when the program that reads standard output stops early |
-| 1 | The file cannot be read, or the export cannot be written |
+| 1 | The file cannot be read, or the export cannot be written. An export never replaces the file that it reads |
 | 2 | A wrong option, or a filter or a query that cannot be read. The message gives the line and the column |
 
 ```sh
@@ -136,7 +136,7 @@ bigjson export events.jsonl --filter 'level =='
 --filter: Expected a value after "==" (line 1, column 9)
 ```
 
-Ctrl+C ends with exit code 1 and leaves no file.
+Ctrl+C ends with exit code 1 and leaves no new file. With `--overwrite` the old file stays as it was.
 
 ## Queries
 
