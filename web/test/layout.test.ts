@@ -254,7 +254,7 @@ it('the tag for the theme is there once', () => {
   expect(page.split('<html lang="en">')).toHaveLength(2);
 });
 
-it('both pages link the fourteen style sheets, in the same order', () => {
+it('both pages link the eighteen style sheets, in the same order', () => {
   const names = [
     'tokens',
     'layout',
@@ -269,6 +269,10 @@ it('both pages link the fourteen style sheets, in the same order', () => {
     'recordeditor',
     'pending',
     'bulkedit',
+    'popup',
+    'tree',
+    'lists',
+    'bar',
     'layers',
   ];
   const sheets = names.map((name) => `/src/styles/${name}.css`);
