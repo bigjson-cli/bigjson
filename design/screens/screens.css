@@ -735,6 +735,10 @@ kbd {
 .found-at ~ .why {
   max-width: 20%;
 }
+.behind {
+  flex: none;
+  white-space: nowrap;
+}
 .link {
   margin-left: 1ch;
   color: var(--accent);

@@ -231,6 +231,11 @@
 .found-at ~ .why {
   max-width: 20%;
 }
+/* Behind a text that is cut at the edge of the view: how much is missing, and the button for it. */
+.behind {
+  flex: none;
+  white-space: nowrap;
+}
 .link {
   margin-left: 1ch;
   color: var(--accent);

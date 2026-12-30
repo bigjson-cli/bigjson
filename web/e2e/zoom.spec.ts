@@ -151,3 +151,34 @@ test('shows where a document breaks, and reopens it as lines', async ({ page, ru
   await expect(page.locator('#st-records')).toHaveText('5 records');
   await expect(record(page, '4')).toContainText('nonsense');
 });
+
+test('the button behind a long text is seen and clicked without Wrap', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('long.jsonl');
+  // Behind `Copy value` stands the start of a text above 1 MiB.
+  const long = { id: 1, text: 'word '.repeat(300), last: true };
+  writeFileSync(path, `${JSON.stringify(long)}\n${JSON.stringify({ id: 2, body: 'x'.repeat(1_200_000) })}\n`);
+  await openPage(page, await run({ files: [path] }));
+  await record(page, '2').locator('.gut .fold').click();
+  await rows(page).filter({ hasText: '"body":' }).locator('.stub').click();
+  await record(page, '1').locator('.gut .fold').click();
+  const row = rows(page).filter({ hasText: '"text":' });
+  const body = rows(page).filter({ hasText: '"body":' });
+  const more = row.getByRole('button', { name: records.showMore });
+  const copy = body.getByRole('button', { name: records.copyValue });
+  for (const width of [1280, 700, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    for (const [line, button] of [
+      [row, more],
+      [body, copy],
+    ] as const) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      expect((await line.boundingBox())?.height, `one line per row at ${width}`).toBe(22);
+      // Nothing lies over it, also not the actions of the line under the pointer.
+      await line.locator('.k').hover();
+      await button.click({ trial: true });
+    }
+  }
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await expect(row).toContainText('word word');
+});

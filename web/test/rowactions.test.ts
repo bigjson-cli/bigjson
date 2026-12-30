@@ -1585,3 +1585,15 @@ it('the actions leave room for the words beside a line', async () => {
   await page.change({ kind: 'set', container: [], id: page.id(0), path: ['n'], text: '9' });
   expect(group()?.style.right).toBe('128px');
 });
+
+it('the actions leave room for the button behind a long text', async () => {
+  const page = await withMenu(fileOf([`{"s":${JSON.stringify('x'.repeat(500))},"n":1}`]));
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(110);
+  const right = () => $('viewport').querySelector<HTMLElement>('.row-actions')?.style.right;
+  page.session.toggleFold(page.session.view.lineAt(page.rows()[0] as Element) as LineRef);
+  await settle();
+  await page.pick(2);
+  expect(right()).toBe('18px');
+  await page.pick(1);
+  expect(right()).toBe('128px');
+});

@@ -331,10 +331,11 @@ export function mountRowActions(session: Session): void {
     edit.hidden = isDeleted || !session.canEdit;
     restore.hidden = !isDeleted || !session.canEdit;
     turnEditing();
-    // Beside the reason and the words `no longer matches`, which stay readable.
+    // Beside the reason, the words `no longer matches` and the button of a long text, which stay seen.
     let notes = 0;
     // not a text: the classes of what stands beside a line
-    for (const note of element.querySelectorAll<HTMLElement>('.why, .stray')) notes += note.offsetWidth;
+    for (const note of element.querySelectorAll<HTMLElement>('.why, .stray, .behind'))
+      notes += note.offsetWidth;
     group.style.right = `${BESIDE + notes}px`;
     const view = viewport.getBoundingClientRect();
     const top = Math.max(0, element.getBoundingClientRect().top - view.top) - 2;
