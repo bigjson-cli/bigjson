@@ -64,6 +64,9 @@ export const noMatchIn = (file: string): Text => made(`No record matches in ${fi
 /** empty: No record matches in these {files:number} files */
 export const noMatchInFiles = (files: number): Text => made(`No record matches in these ${formatCount(files)} files`);
 
+/** hint: An object has no records to search */
+export const noSearchInObject: Text = /* @__PURE__ */ made(`An object has no records to search`);
+
 /** status: Changes not applied */
 export const notApplied: Text = /* @__PURE__ */ made(`Changes not applied`);
 

@@ -1,7 +1,15 @@
 // Filtering with the real program: typing, the count, the marks, searching, the
 // strip and the history, and what the reviews of the server found.
 
-import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, truncateSync } from 'node:fs';
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
@@ -222,6 +230,69 @@ test('every old control has a new place', async ({ page, run }) => {
     await page.locator('#crumbs button').first().click();
     await expect(page.locator('#zoom-into')).toBeVisible();
   });
+});
+
+test('a search stays through a lost connection, a file read again, and another file', async ({
+  page,
+  run,
+}, testInfo) => {
+  const [first, second] = ['first.jsonl', 'second.jsonl'].map((name) => testInfo.outputPath(name));
+  if (!first || !second) throw new Error('No paths');
+  const write = (path: string, texts: readonly string[]) =>
+    writeFileSync(path, texts.map((text, n) => `${JSON.stringify({ n, text })}\n`).join(''));
+  write(first, ['Pay', 'other', 'pay later', 'none']);
+  write(second, ['none', 'repay']);
+  let isCut = false;
+  const sockets = new Set<{ close(): Promise<void> }>();
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    if (isCut) return void socket.close();
+    socket.connectToServer();
+    sockets.add(socket);
+  });
+  await openPage(page, await run({ files: [first, second] }));
+  const field = page.locator('#search');
+  const lost = page.locator('.banner.connection');
+  await search(page, 'pay');
+  expect(await matches(page)).toBe(2);
+
+  // What is typed while there is no connection is looked for when it is back.
+  isCut = true;
+  for (const socket of sockets) await socket.close();
+  await expect(lost).toBeVisible();
+  await field.fill('later');
+  await page.waitForTimeout(500); // longer than the pause behind the last key
+  isCut = false;
+  await expect(lost).toBeHidden();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText('pay later');
+  await expect(field).toHaveValue('later');
+  expect(await matches(page)).toBe(1);
+
+  await field.fill('pay');
+  await expect(page.locator('#search-count')).toHaveText(/^2 match/);
+  write(first, ['none', 'pay', 'PAY', 'pay', 'more', 'lines than before']);
+  const changed = page.locator('.banner.disk');
+  await changed.getByRole('button').first().click();
+  await expect(changed).toBeHidden();
+  await expect(field).toHaveValue('pay');
+  await expect(page.locator('#search-count')).toHaveText(/^3 match/);
+  await expect.poll(() => numbers(page)).toEqual(['2', '3', '4']);
+
+  // One search is for all files.
+  await page.locator('#files .file .open').filter({ hasText: 'second.jsonl' }).click();
+  await expect(field).toHaveValue('pay');
+  await expect(page.locator('#search-count')).toHaveText(/^1 match/);
+  await expect(rows(page)).toContainText('repay');
+
+  // The search alone narrows this list: the dialog, and the way to all records, say so.
+  await openExport(page);
+  const box = page.getByRole('dialog');
+  await expect(box.locator('.where-line')).toHaveText([viewBar.wasSearched('pay')]);
+  await page.keyboard.press('Escape');
+  await search(page, 'nowhere');
+  await page.getByRole('button', { name: viewBar.showAll }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(field).toHaveValue('');
 });
 
 test('with nothing on, the records stand right below the bar', async ({ page, run }) => {

@@ -101,5 +101,5 @@ The package has two halves. The first has files of its own and changes nothing t
 
 ## Open
 
-- **There is no word for the reason why the search is off in an object.** The field is off without one.
+- **A search of 256 KiB or more** is refused by the server with a sentence about an expression or about stages. The catalogue has no sentence for a search that is too long.
 - **The tests of the stages** (`test/{stagebar,stagespanel,stagepage-random}.test.ts`, `e2e/stages*.spec.ts`) go with `v10`. Until then those that type into the old input fail.
