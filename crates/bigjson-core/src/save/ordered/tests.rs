@@ -462,8 +462,9 @@ fn threads_that_wait_have_no_place() {
     let test = ByChunk::new(starts_with_x(), |container, chunk, how| {
         answer(container, chunk, how, &*starts_with_x(), &|_| false).map(Some)
     });
-    /// Fills all room with each record, and counts them.
-    struct Fills(AtomicUsize);
+    /// Fills all room with each record, and counts them: those that are begun, and those that
+    /// are made. Without room no thread takes a chunk, so the first one waits for the second.
+    struct Fills(AtomicUsize, AtomicUsize);
     impl Maker for Fills {
         fn needs_number(&self) -> bool {
             false
@@ -475,12 +476,14 @@ fn threads_that_wait_have_no_place() {
             out: &mut Vec<u8>,
             _cancel: &Cancel,
         ) -> Result<Made, Error> {
-            out.resize(out.len() + (10 << 20), b'x');
             self.0.fetch_add(1, Ordering::SeqCst);
+            wait_for("the other thread", || self.0.load(Ordering::SeqCst) > 1);
+            out.resize(out.len() + (10 << 20), b'x');
+            self.1.fetch_add(1, Ordering::SeqCst);
             Ok(Made::Outputs(1))
         }
     }
-    let maker = Fills(AtomicUsize::new(0));
+    let maker = Fills(AtomicUsize::new(0), AtomicUsize::new(0));
     let cancel = Cancel::new();
     let (desk, long) = (Desk::new(2, &cancel), LongRecords::default());
     let work = Work {
@@ -504,7 +507,7 @@ fn threads_that_wait_have_no_place() {
         }
         // Both have made the outputs of their short record, and nobody writes them.
         wait_for("both threads to wait", || {
-            maker.0.load(Ordering::SeqCst) == 2 && long.awake() == 0
+            maker.1.load(Ordering::SeqCst) == 2 && long.awake() == 0
         });
         long.taken()
     });

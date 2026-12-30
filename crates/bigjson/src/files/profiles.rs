@@ -8,6 +8,8 @@
 //! Single changes do not count for that one. The columns of a table are of the moment of its
 //! rows, with every change: see [`Files::profile_at`].
 
+pub(super) mod common;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,6 +60,9 @@ pub(crate) struct ProfileState {
     /// How many there were.
     #[cfg(test)]
     attempts: u64,
+    /// Those that were taken, in their order.
+    #[cfg(test)]
+    taken: Vec<Arc<Profile>>,
     /// The `profile.get` that wait for the first one. Taken out in the step that
     /// sets `latest`, because a page either gets an answer or an event.
     waiting: Vec<Waiting>,
@@ -526,6 +531,19 @@ async fn run(files: Files, job: Arc<Job>) {
 }
 
 async fn take_all(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
+    wait_for_first(files, job, Instant::now() + FIRST_RECORDS_TIME_MAX).await?;
+    let first = take(files, job).await?;
+    if store(files, job, first).await {
+        Waiter::for_job(job).wait_until_done(files).await?;
+        let better = take(files, job).await?;
+        store(files, job, better).await;
+    }
+    Ok(())
+}
+
+/// Waits for the records of a first sample: in a small file for all, and in a large document
+/// not longer than `until`.
+async fn wait_for_first(files: &Files, job: &Arc<Job>, until: Instant) -> Result<(), Failure> {
     let mut waiter = Waiter::for_job(job);
     let (is_small, is_lines) = {
         let container = job.container();
@@ -539,7 +557,6 @@ async fn take_all(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
         // The profile would index it, but not in the right pool.
         waiter.wait_until_done(files).await?;
     } else if !is_lines {
-        let until = Instant::now() + FIRST_RECORDS_TIME_MAX;
         loop {
             waiter.mark();
             let progress = job.container().progress();
@@ -551,12 +568,6 @@ async fn take_all(files: &Files, job: &Arc<Job>) -> Result<(), Failure> {
                 Err(_) => break,
             }
         }
-    }
-    let first = take(files, job).await?;
-    if store(files, job, first).await {
-        waiter.wait_until_done(files).await?;
-        let better = take(files, job).await?;
-        store(files, job, better).await;
     }
     Ok(())
 }
@@ -608,6 +619,8 @@ async fn store(files: &Files, job: &Job, latest: Latest) -> bool {
     let is_provisional = latest.profile.provisional;
     let waiting = {
         let mut state = lock(&job.profile);
+        #[cfg(test)]
+        state.taken.push(Arc::clone(&latest.profile));
         state.latest = Some(latest);
         std::mem::take(&mut state.waiting)
     };
@@ -1221,20 +1234,26 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         drop(alone);
-        let names = |waits: tokio::task::JoinHandle<Result<Arc<Profile>, Failure>>| {
+        let answer = |waits: tokio::task::JoinHandle<Result<Arc<Profile>, Failure>>| {
             let profile = runtime.block_on(async { timeout(PATIENCE, waits).await });
             let profile = profile.expect("in time").expect("no panic");
-            let profile = profile.expect("a profile");
-            let names = profile.fields.iter().map(|field| field.path.to_string());
-            names.collect::<Vec<_>>()
+            profile.expect("a profile")
         };
-        assert_eq!(names(early), ["a", "b"]);
-        assert_eq!(names(late), ["a", "d"]);
+        let (early, late) = (answer(early), answer(late));
         // Two changes that came while one was taken cost one more, and it is the last.
         let state = lock(&file.root.job().profile);
         assert!(!state.is_running);
         let rev = state.latest.as_ref().map(|latest| latest.rev);
         assert_eq!((rev, state.attempts), (Some(2), 2));
+        let names = |profile: &Arc<Profile>| {
+            let names = profile.fields.iter().map(|field| field.path.to_string());
+            names.collect::<Vec<_>>()
+        };
+        let taken: Vec<_> = state.taken.iter().map(names).collect();
+        assert_eq!(taken, [["a", "b"], ["a", "d"]]);
+        // Whoever has asked first gets the newest one, and that can be the second already.
+        assert!(state.taken.iter().any(|one| Arc::ptr_eq(one, &early)));
+        assert!(Arc::ptr_eq(&state.taken[1], &late));
         drop(state);
         runtime.block_on(async { files.stop() });
     }

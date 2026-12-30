@@ -312,6 +312,76 @@ it('apply closes the popup', async () => {
   expect(await session.history()).toHaveLength(1);
 });
 
+it('a second apply counts while the first still waits for its answer', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  key('Enter', { ctrlKey: true });
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  key('Enter', { ctrlKey: true });
+  const set = vi.spyOn(session, 'setFilter');
+  backend.release();
+  await until(() => !popup.isOpen, 'the popup to close');
+  await settle();
+  // The first one with this text was given up.
+  expect(set.mock.calls).toEqual([['n > 50']]);
+  expect(session.place?.filter?.text).toBe('n > 50');
+});
+
+it('a second apply counts while the view of the first is on its way', async () => {
+  const opened = await page();
+  const { backend, session, popup, draft } = opened;
+  await session.setFilter('n < 100');
+  await openCode(opened);
+  await says(filterPopup.applied);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  key('Enter', { ctrlKey: true });
+  await until(() => backend.sent.at(-1)?.op === 'view.open', 'the request');
+  // The same text again is the same wish.
+  const views = backend.count('view.open');
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect(backend.count('view.open')).toBe(views);
+  key('z', { ctrlKey: true });
+  key('Enter', { ctrlKey: true });
+  await until(() => !popup.isOpen, 'the popup to close');
+  backend.release();
+  await settle();
+  expect(session.place?.filter?.text).toBe('n < 100');
+  expect(draft().text).toBe('n < 100');
+});
+
+it('a tree that nobody has read yet is not applied', async () => {
+  const { backend, session, popup, draft } = await page();
+  popup.open();
+  const set = vi.spyOn(session, 'setFilter');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const turns = async () => {
+    for (let turn = 0; turn < 40; turn++) await vi.advanceTimersByTimeAsync(0);
+  };
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  // A filter, but another one than the tree shows.
+  void draft().setTree(level(row('n == 1 or level', '==', '"x"')));
+  apply().click();
+  await vi.advanceTimersByTimeAsync(800);
+  await turns();
+  expect(state()).toBe(filterPopup.reading);
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+  backend.release();
+  for (let turn = 0; turn < 20; turn++) await vi.advanceTimersByTimeAsync(10);
+  expect(state()).toBe(filterPopup.noFieldName);
+  expect(apply().disabled).toBe(true);
+  expect(set).not.toHaveBeenCalled();
+});
+
 it('a filter that is not whole is not applied', async () => {
   const opened = await page();
   const { session, popup } = opened;
@@ -322,6 +392,106 @@ it('a filter that is not whole is not applied', async () => {
   // Whoever wants to apply it is told at once.
   await until(() => inPopup('.error') !== null, 'the error');
   expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a row that is not finished is not applied by a key', async () => {
+  const { session, popup, draft } = await page();
+  const set = vi.spyOn(session, 'setFilter');
+  popup.open();
+  await draft().setTree(level(row('n', '>', '5'), row('status', '==')));
+  await says(filterPopup.chooseValue('status'));
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a text that changes while it waits to be applied is not applied', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  backend.release();
+  await says(filterPopup.notAppliedYet);
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a popup that was closed before its filter is there leaves the focus alone', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  key('Enter', { ctrlKey: true });
+  await until(() => backend.sent.at(-1)?.op === 'view.open', 'the request');
+  popup.close();
+  $('viewport').focus();
+  backend.release();
+  await until(() => session.place?.filter?.text === 'n > 5', 'the filter');
+  await settle();
+  expect(document.activeElement?.id).toBe('viewport');
+});
+
+it('a code that nobody reads goes to the server after a while', async () => {
+  const opened = await page();
+  const { backend, session } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  await vi.advanceTimersByTimeAsync(799);
+  expect(set).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(set.mock.calls).toEqual([['n > 5']]);
+});
+
+it('a key of an input method is no key of the popup', async () => {
+  const opened = await page();
+  const { session, popup } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  key('Escape', { isComposing: true });
+  key('Enter', { ctrlKey: true, isComposing: true });
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a question that the server refuses has its reason in the foot', async () => {
+  const opened = await page();
+  const { backend, popup, draft, session } = opened;
+  await openCode(opened);
+  const refuse = (message: string) => {
+    backend.reply = ({ op, id }) =>
+      op === 'analyze' ? { ev: 'error', re: id, code: 'filter', message } : undefined;
+  };
+  refuse('Much too long');
+  type('n > 5');
+  await says('Much too long');
+  expect(inPopup('.error')).not.toBeNull();
+  // Another text is another question: its answer is on its way.
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 50');
+  await says(filterPopup.reading);
+  backend.release();
+  await says(filterPopup.notAppliedYet);
+  // A tree that cannot be read is not applied, and the reason stays.
+  named(filterPopup.tree)?.click();
+  const set = vi.spyOn(session, 'setFilter');
+  refuse('Not like this');
+  void draft().setTree(level(row('n', '>', '6')));
+  await says('Not like this');
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect([popup.isOpen, state(), set.mock.calls.length]).toEqual([true, 'Not like this', 0]);
 });
 
 it('apply takes back a filter that is empty now', async () => {
@@ -402,8 +572,9 @@ it('closing keeps the draft', async () => {
   isKept();
   const [first, second] = session.files;
   session.activate(session.active === first ? (second as never) : (first as never));
+  // It is that of all files.
   await until(() => !popup.isOpen, 'the popup to close');
-  expect(draft().text).toBe('');
+  expect(draft().text).toBe(text);
   session.activate(session.active === first ? (second as never) : (first as never));
   isKept();
   expect(lists.filter(({ isClosed }) => !isClosed)).toHaveLength(1);
@@ -547,6 +718,84 @@ it('the keys of the page rest', async () => {
   document.removeEventListener('keydown', heard);
   expect(heard).not.toHaveBeenCalled();
   expect(document.querySelector('dialog[open]')).toBeNull();
+});
+
+it('keys without a focus belong to the popup, and not to the page', async () => {
+  const opened = await page();
+  const { session, popup, draft } = opened;
+  const undo = vi.spyOn(session.changes, 'undo');
+  const redo = vi.spyOn(session.changes, 'redo');
+  await openCode(opened);
+  type('n > 5');
+  const heard = vi.fn();
+  document.addEventListener('keydown', heard);
+  /** The element with the focus goes, and the focus with it. */
+  const lose = () => {
+    const gone = h('button', { type: 'button' }, 'x');
+    inPopup('.popup-side').append(gone);
+    gone.focus();
+    gone.remove();
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+  };
+  lose();
+  expect(key('z', { ctrlKey: true })).toBe(true);
+  expect(draft().text).toBe('');
+  expect(document.activeElement).toBe(frame());
+  lose();
+  expect(key('y', { ctrlKey: true })).toBe(true);
+  expect(draft().text).toBe('n > 5');
+  lose();
+  key('z', { metaKey: true });
+  lose();
+  key('Z', { ctrlKey: true, shiftKey: true });
+  expect(draft().text).toBe('n > 5');
+  for (const name of ['Delete', 'e', 'n', 'g', '?', 'Enter', 'ArrowDown', 'Backspace']) {
+    lose();
+    expect([name, key(name)]).toEqual([name, false]);
+  }
+  // The browser would save the page.
+  lose();
+  expect(key('s', { ctrlKey: true })).toBe(true);
+  expect(key('s', { ctrlKey: true })).toBe(true); // with the focus in the popup, too
+  document.removeEventListener('keydown', heard);
+  expect(heard).not.toHaveBeenCalled();
+  expect([undo.mock.calls.length, redo.mock.calls.length, popup.isOpen]).toEqual([0, 0, true]);
+
+  // `Esc` closes it, and the focus goes back as always.
+  lose();
+  key('Escape');
+  expect(popup.isOpen).toBe(false);
+  // Then the keys are those of the page again.
+  document.addEventListener('keydown', heard, { once: true });
+  key('ArrowDown');
+  expect(heard).toHaveBeenCalledOnce();
+});
+
+it('without a focus a card takes the first Esc, too', async () => {
+  const { popup } = await page();
+  popup.open();
+  // As the card of the help does it.
+  const card = (event: Event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener('keydown', card, { capture: true });
+  (document.activeElement as HTMLElement).blur();
+  key('Escape');
+  window.removeEventListener('keydown', card, { capture: true });
+  expect(popup.isOpen).toBe(true);
+});
+
+it('the last key without a focus applies the draft', async () => {
+  const opened = await page();
+  await openCode(opened);
+  type('n > 5');
+  area().blur();
+  expect(document.activeElement).toBe(document.body);
+  key('Enter', { ctrlKey: true });
+  await until(() => !opened.popup.isOpen, 'the popup to close');
+  expect(opened.session.place?.filter?.text).toBe('n > 5');
 });
 
 it('Esc is asked for last', async () => {

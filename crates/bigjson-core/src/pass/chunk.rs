@@ -111,6 +111,27 @@ struct Scratch {
     notes: Notes,
 }
 
+/// The record before the one that a walk shows, when its size is wanted.
+enum Before {
+    No,
+    /// It counts, and starts here.
+    Counts(u64),
+    /// It is looked at after the walk, and starts here.
+    Later(u64),
+}
+
+impl Before {
+    /// It ends here.
+    #[inline(always)]
+    fn end_at(&mut self, end: u64, board: &mut Board, later: &mut Vec<u64>) {
+        match std::mem::replace(self, Self::No) {
+            Self::No => {}
+            Self::Counts(start) => board.matched_bytes += end.saturating_sub(start),
+            Self::Later(start) => later.push(end.saturating_sub(start)),
+        }
+    }
+}
+
 impl Apart {
     fn has(&self, position: u32) -> bool {
         self.touched.has(position) || self.differ.has(position)
@@ -211,12 +232,15 @@ impl Job {
             asked.keep_only(&all);
         }
         let mut scratch = Scratch::default();
+        // Those that count now and did not before, or the other way round.
+        let mut turned = Vec::new();
         let mut one = |record: &Record, position: u32, given: Given<'_>| {
             if goes_on && board.has_matched(position) {
                 board.once.add(position);
             }
             let was_broken = board.asks_if_broken(position)
                 && self.was_broken(past.at, record, given, how, &mut scratch)?;
+            let did_count = board.counts(position);
             board.take_out(position, record.start, was_broken);
             if has_kinds {
                 // Only its text tells which of the kinds are those of this record.
@@ -226,6 +250,9 @@ impl Job {
             }
             let seen = self.look(&*self.laid, record, given, how, &mut scratch)?;
             board.put(position, record.start, seen);
+            if board.counts(position) != did_count {
+                turned.push((position, did_count));
+            }
             board.kinds.add(&scratch.notes);
             if asked.has(position)
                 && !seen.matches()
@@ -239,11 +266,50 @@ impl Job {
         if records.is_some_and(|records| records != old.records) {
             return Err(Error::Changed);
         }
+        // Long ones come behind the others.
+        turned.sort_unstable();
+        let places: Vec<u32> = turned.iter().map(|&(position, _)| position).collect();
+        let sizes = self.sizes_at(chunk, &places, old.records)?;
+        for ((_, did_count), size) in turned.into_iter().zip(sizes) {
+            if did_count {
+                board.matched_bytes -= size;
+            } else {
+                board.matched_bytes += size;
+            }
+        }
         Ok(Outcome::Checked(Box::new(Checked {
             open_end: old.open_end,
             is_answered: old.is_answered,
             ..board.finish(old.span, old.records)
         })))
+    }
+
+    /// The bytes of the file from the start of each of these records to that of the next one in
+    /// the chunk; of the last one, to the end of its text. `places` go up. All are picked at
+    /// once: one question for each would make a bulk change slow.
+    fn sizes_at(&self, chunk: &Chunk, places: &[u32], records: u32) -> Result<Vec<u64>, Error> {
+        if places.is_empty() {
+            return Ok(Vec::new());
+        }
+        let both = places.iter().flat_map(|&place| [place, place + 1]);
+        let mut wanted: Vec<u32> = both.filter(|&place| place < records).collect();
+        wanted.dedup();
+        let found = self.container.pick(chunk, &wanted, &self.cancel)?;
+        if found.len() != wanted.len() {
+            return Err(Error::Changed);
+        }
+        let mut found = wanted.into_iter().zip(&found).peekable();
+        let mut sizes = Vec::with_capacity(places.len());
+        for &place in places {
+            while found.next_if(|&(at, _)| at < place).is_some() {}
+            let (_, record) = found.next().ok_or(Error::Fault)?;
+            let end = match found.peek() {
+                Some((next, record)) if *next == place + 1 => record.start,
+                _ => record.text_end.ok_or(Error::Changed)?,
+            };
+            sizes.push(end.saturating_sub(record.start));
+        }
+        Ok(sizes)
     }
 
     /// Shows some records of a chunk. The number of its records, when it was walked.
@@ -308,13 +374,20 @@ impl Job {
         let has_apart = apart.touched.count() > 0 || apart.differ.count() > 0;
         let mut scratch = Scratch::default();
         let mut later = Vec::new();
+        // The end of a record is known when the next one comes.
+        let mut before = Before::No;
+        // Of those that are looked at after the walk.
+        let mut later_sizes = Vec::new();
         let records = self.container.walk(chunk, how, &mut |walked| {
+            let start = walked.record.start;
+            before.end_at(start, &mut board, &mut later_sizes);
             last_end = walked.record.text_end;
             if has_apart && apart.has(walked.position) {
                 if self.cancel.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
                 if is_for_later(&walked.record) {
+                    before = Before::Later(start);
                     later.push((walked.record, walked.position));
                     return Ok(());
                 }
@@ -323,20 +396,32 @@ impl Job {
                     text: walked.text,
                 };
                 let record = (&walked.record, walked.position, given);
-                return self.look_apart(record, past, &apart, &mut board, how, &mut scratch);
+                self.look_apart(record, past, &apart, &mut board, how, &mut scratch)?;
+                if board.counts(walked.position) {
+                    before = Before::Counts(start);
+                }
+                return Ok(());
             }
             if self.is_passed_over(walked.text)? {
                 return Ok(());
             }
             let candidate = candidate(&walked.record, walked.key.as_deref(), walked.text);
             let said = self.ask(&candidate, &mut scratch.notes)?;
-            board.add(walked.position, walked.record.start, said);
+            board.add(walked.position, start, said);
+            if matches!(said, Said::Match { .. }) {
+                before = Before::Counts(start);
+            }
             board.kinds.add(&scratch.notes);
             Ok(())
         })?;
-        for (record, position) in later {
+        // Each of the later ones gets a size, or it would not be looked at.
+        before.end_at(last_end.unwrap_or(0), &mut board, &mut later_sizes);
+        for ((record, position), size) in later.into_iter().zip(later_sizes) {
             let record = (&record, position, Given::Picked);
             self.look_apart(record, past, &apart, &mut board, how, &mut scratch)?;
+            if board.counts(position) {
+                board.matched_bytes += size;
+            }
         }
         let is_open_ended = last_end.is_some_and(|last| last >= end);
         Ok(Checked {
@@ -647,6 +732,18 @@ impl Job {
         for position in known {
             add(&mut board, position);
         }
+        // An index knows where records start, and not where the last one ends.
+        let mut unknown = Vec::new();
+        let mut bytes = 0;
+        for position in board.counted() {
+            let place = in_memory(position);
+            match (answered.starts.get(place), answered.starts.get(place + 1)) {
+                (Some(start), Some(next)) => bytes += next - start,
+                _ => unknown.push(position),
+            }
+        }
+        let unknown = self.sizes_at(chunk, &unknown, answered.records)?;
+        board.matched_bytes = bytes + unknown.iter().sum::<u64>();
         Ok(Checked {
             open_end: answered.is_open_ended.then_some(end),
             is_answered: true,

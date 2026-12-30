@@ -50,6 +50,10 @@ export interface Source {
   lines(id: RecordId): readonly Line[];
   draw(line: Line): HTMLElement;
   next(id: RecordId, dir: Direction): RecordId | 'pending' | 'end';
+  /** While `next` is `pending`: why what is beyond could not be read. A list of several files goes on behind it. */
+  failure(dir: Direction): Text | null;
+  /** What has failed is asked for again when `next` needs it. */
+  retry(): void;
   /** Where a place in a record is in the bytes of the container; `share` is the part of the record above it. */
   fraction(id: RecordId, share: number): number;
   /** `found` gets `null` when there are no records. It is not called when the search fails or is replaced. */

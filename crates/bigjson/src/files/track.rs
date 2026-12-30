@@ -392,6 +392,12 @@ impl Job {
         self.tell_waiting();
     }
 
+    /// Returns when nobody holds the container any more.
+    pub(super) async fn closed(&self) {
+        let is_over = |_: &u64| self.cancel.is_cancelled();
+        let _ = self.news.subscribe().wait_for(is_over).await;
+    }
+
     fn is_root(&self) -> bool {
         self.path.0.is_empty()
     }

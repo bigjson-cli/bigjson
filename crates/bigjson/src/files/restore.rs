@@ -1714,6 +1714,21 @@ mod tests {
             before.len() - left.len() <= 1,
             "only what was at its path goes"
         );
+
+        // It was closed before it came, and a missing file at its path was on the screen.
+        let shown = shown_path(&new_path);
+        current.locked().change(|state| {
+            state.files.truncate(1);
+            state.files[0].place = FilePlace::Path(new_path.clone());
+            state.view.active = Some(shown.clone());
+            state.view.chosen = vec![shown];
+        });
+        let seat = Seat::new(late.key.clone(), false);
+        seat.has_left.store(true, Ordering::Release);
+        Files::moves_to(&current, &file, (&late, Some(&seat)), &Moved::nothing());
+        let state = current.locked().state();
+        assert_eq!(state.files.len(), 1);
+        assert_eq!((state.view.active, state.view.chosen), (None, Vec::new()));
         files.stop();
     }
 

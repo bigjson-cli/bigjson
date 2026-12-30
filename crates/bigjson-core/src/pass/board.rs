@@ -20,6 +20,8 @@ pub(super) struct Checked {
     /// Those that count.
     pub(super) matches: Matches,
     pub(super) matched: u32,
+    /// The bytes that these take in the file: see [`Count`](super::Count).
+    pub(super) matched_bytes: u64,
     /// The positions of those that were too large, or were not tested to their end.
     pub(super) too_large: Box<[u32]>,
     /// The positions of those that count and are above the size up to which a record is read.
@@ -172,6 +174,8 @@ impl Seen {
 /// What was found in a chunk so far. The records can come in any order. It is quick when
 /// they come in that of the file.
 pub(super) struct Board {
+    /// Whoever adds a match or takes one out counts its bytes: only he knows where it ends.
+    pub(super) matched_bytes: u64,
     matches: Collector,
     density: Density,
     too_large: Vec<u32>,
@@ -191,6 +195,7 @@ pub(super) struct Board {
 impl Board {
     pub(super) fn new(cell: u64) -> Self {
         Self {
+            matched_bytes: 0,
             matches: Collector::default(),
             density: Density::new(cell),
             too_large: Vec::new(),
@@ -222,6 +227,7 @@ impl Board {
             board.once.leave_out(&matches);
             board.once.join(&Collector::of(&changed.hidden));
         }
+        board.matched_bytes = checked.matched_bytes;
         board.matches = matches;
         board.density = checked.density.clone();
         board.too_large = checked.too_large.to_vec();
@@ -294,6 +300,16 @@ impl Board {
         self.deleted.remove(position);
     }
 
+    /// The positions of those that count.
+    pub(super) fn counted(&self) -> impl Iterator<Item = u32> {
+        self.matches.places()
+    }
+
+    /// Whether a record is among those that count.
+    pub(super) fn counts(&self, position: u32) -> bool {
+        self.matches.has(position)
+    }
+
     /// Whether a record matched when it was counted, marked deleted or not.
     pub(super) fn has_matched(&self, position: u32) -> bool {
         self.matches.has(position) || self.struck.has(position)
@@ -302,6 +318,7 @@ impl Board {
     /// What is kept of the chunk with so many records.
     pub(super) fn finish(self, span: Span, records: u32) -> Checked {
         let Self {
+            matched_bytes,
             matches,
             mut density,
             mut too_large,
@@ -346,6 +363,7 @@ impl Board {
             span,
             records,
             matched,
+            matched_bytes,
             matches: matches.finish(records),
             too_large: too_large.into(),
             large: large.into(),

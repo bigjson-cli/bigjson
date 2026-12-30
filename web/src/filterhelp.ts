@@ -29,424 +29,455 @@ export interface HelpGroup {
   readonly lines: readonly HelpLine[];
 }
 
-// not a text: the syntax of the filter language, records, and words of the search
-export const SYNTAX: readonly HelpGroup[] = [
-  {
-    title: texts.groupCompare,
-    lines: [
-      {
-        op: '==',
-        word: texts.wordEqual,
-        note: texts.wordEqualNote,
-        usage: 'level == "error"',
-        yes: ['{"level": "error"}'],
-        no: ['{"level": "Error"}'],
-        other: 'equal same = is',
-      },
-      {
-        op: '!=',
-        word: texts.wordNotEqual,
-        usage: 'status != 200',
-        yes: ['{"status": 404}', '{"level": "info"}'],
-        no: ['{"status": 200}'],
-        other: 'unequal different not',
-      },
-      {
-        op: '>',
-        word: texts.wordGreater,
-        note: texts.wordGreaterNote,
-        usage: 'latency_ms > 500',
-        yes: ['{"latency_ms": 812}'],
-        no: ['{"latency_ms": 500}', '{"latency_ms": "812"}'],
-        other: 'greater more above',
-      },
-      {
-        op: '>=',
-        word: texts.wordGreaterOrEqual,
-        usage: 'status >= 500',
-        yes: ['{"status": 500}'],
-        no: ['{"status": 499}'],
-        other: 'greater more least',
-      },
-      {
-        op: '<',
-        word: texts.wordLess,
-        usage: 'latency_ms < 100',
-        yes: ['{"latency_ms": 12}'],
-        no: ['{"latency_ms": 100}'],
-        other: 'less below under',
-      },
-      {
-        op: '<=',
-        word: texts.wordLessOrEqual,
-        usage: 'qty <= 3',
-        yes: ['{"qty": 3}'],
-        no: ['{"qty": 4}'],
-        other: 'less most',
-      },
-      {
-        op: 'in',
-        word: texts.wordOneOf,
-        usage: 'status in [500, 502, 503]',
-        yes: ['{"status": 502}'],
-        no: ['{"status": 404}'],
-        other: 'list set any of',
-      },
-      {
-        op: 'not in',
-        word: texts.wordNoneOf,
-        usage: 'service not in ["auth", "search"]',
-        yes: ['{"service": "billing"}', '{"level": "info"}'],
-        no: ['{"service": "auth"}'],
-        other: 'list set exclude',
-      },
-    ],
-  },
-  {
-    title: texts.groupText,
-    lines: [
-      {
-        op: 'contains',
-        word: texts.wordContains,
-        note: texts.wordContainsNote,
-        usage: 'msg contains "timed out"',
-        yes: ['{"msg": "request timed out"}'],
-        no: ['{"msg": "request Timed Out"}'],
-        other: 'includes substring search part',
-      },
-      {
-        op: 'icontains',
-        word: texts.wordIcontains,
-        usage: 'msg icontains "timed out"',
-        yes: ['{"msg": "request Timed Out"}'],
-        no: ['{"msg": "request completed"}'],
-        other: 'ignore case insensitive contains',
-      },
-      {
-        op: 'startswith',
-        word: texts.wordStartswith,
-        usage: 'path startswith "/v1/orders"',
-        yes: ['{"path": "/v1/orders/10592"}'],
-        no: ['{"path": "/v2/orders"}'],
-        other: 'prefix start',
-      },
-      {
-        op: 'endswith',
-        word: texts.wordEndswith,
-        usage: 'file endswith ".json"',
-        yes: ['{"file": "orders.json"}'],
-        no: ['{"file": "orders.csv"}'],
-        other: 'suffix end',
-      },
-      {
-        op: 'matches',
-        word: texts.wordMatches,
-        note: texts.wordMatchesNote,
-        usage: 'msg matches /time(d)? ?out/i',
-        yes: ['{"msg": "Timeout after 30 s"}'],
-        no: ['{"msg": "out of time"}'],
-        other: 'regex regular expression',
-      },
-      {
-        op: '"…"',
-        word: texts.wordAnywhere,
-        usage: '"connection reset"',
-        yes: ['{"error": {"message": "connection reset"}}'],
-        no: ['{"error": {"message": "refused"}}'],
-        other: 'full text search everywhere quotes',
-      },
-      {
-        op: 'lower()',
-        word: texts.wordLower,
-        usage: 'lower(name) == "ann"',
-        yes: ['{"name": "Ann"}', '{"name": "ANN"}'],
-        no: ['{"name": "Anna"}'],
-        other: 'case',
-      },
-      {
-        op: 'upper()',
-        word: texts.wordUpper,
-        usage: 'upper(code) == "EU"',
-        yes: ['{"code": "eu"}'],
-        no: ['{"code": "us"}'],
-        other: 'case',
-      },
-    ],
-  },
-  {
-    title: texts.groupDates,
-    lines: [
-      {
-        op: '2026-12-15',
-        word: texts.wordADay,
-        note: texts.wordADayNote,
-        usage: 'ts >= 2026-12-15 and ts < 2026-12-16',
-        yes: ['{"ts": "2026-12-15T21:10:00Z"}'],
-        no: ['{"ts": "2026-12-16T00:00:00Z"}'],
-        other: 'date time today between range since after before',
-      },
-      {
-        op: '2026-12-15T09:00Z',
-        word: texts.wordATime,
-        note: texts.wordATimeNote,
-        usage: 'ts < 2026-12-15T09:00Z',
-        yes: ['{"ts": "2026-12-15T08:59:59Z"}'],
-        no: ['{"ts": "2026-12-15T09:00:00Z"}'],
-        other: 'date hour minute until before after zone',
-      },
-    ],
-  },
-  {
-    title: texts.groupMissingAndTypes,
-    lines: [
-      {
-        op: 'missing()',
-        word: texts.wordMissing,
-        usage: 'missing(trace_id)',
-        yes: ['{"level": "info"}'],
-        no: ['{"trace_id": "a229"}', '{"trace_id": null}'],
-        other: 'absent undefined without empty',
-      },
-      {
-        op: 'exists()',
-        word: texts.wordExists,
-        usage: 'exists(trace_id)',
-        yes: ['{"trace_id": "a229"}', '{"trace_id": null}'],
-        no: ['{"level": "info"}'],
-        other: 'present has',
-      },
-      {
-        op: 'null',
-        word: texts.wordIsNull,
-        usage: 'user.plan == null',
-        yes: ['{"user": {"plan": null}}'],
-        no: ['{"user": {}}'],
-        other: 'empty nothing none',
-      },
-      {
-        op: 'is',
-        word: texts.wordHasType,
-        isKinds: true,
-        usage: 'user.email is email',
-        yes: ['{"user": {"email": "mai@example.com"}}'],
-        no: ['{"user": {"email": "mai"}}'],
-        other: 'type kind format valid string number uuid url',
-      },
-      {
-        op: 'is not',
-        word: texts.wordHasOtherType,
-        isKinds: true,
-        usage: 'latency_ms is not number',
-        yes: ['{"latency_ms": "812"}', '{"level": "info"}'],
-        no: ['{"latency_ms": 812}'],
-        other: 'type kind format invalid wrong',
-      },
-      {
-        op: 'type()',
-        word: texts.wordTypeOf,
-        usage: 'type(tags) == "array"',
-        yes: ['{"tags": ["eu"]}'],
-        no: ['{"tags": "eu"}'],
-        other: 'kind',
-      },
-    ],
-  },
-  {
-    title: texts.groupLists,
-    lines: [
-      {
-        op: 'contains',
-        word: texts.wordContainsItem,
-        usage: 'tags contains "beta"',
-        yes: ['{"tags": ["beta", "eu"]}'],
-        no: ['{"tags": ["eu"]}'],
-        other: 'array includes item element',
-      },
-      {
-        op: '[*]',
-        word: texts.wordEachItem,
-        usage: 'items[*].price > 100',
-        yes: ['{"items": [{"price": 20}, {"price": 349}]}'],
-        no: ['{"items": [{"price": 20}]}'],
-        other: 'array any some every element each',
-      },
-      {
-        op: '[0]',
-        word: texts.wordItemAt,
-        note: texts.wordItemAtNote,
-        usage: 'tags[0] == "beta"',
-        yes: ['{"tags": ["beta", "eu"]}'],
-        no: ['{"tags": ["eu", "beta"]}'],
-        other: 'array first last index position element',
-      },
-      {
-        op: 'any()',
-        word: texts.wordAny,
-        usage: 'any(items, price > 100 and qty >= 2)',
-        yes: ['{"items": [{"price": 349, "qty": 2}]}'],
-        no: ['{"items": [{"price": 349, "qty": 1}, {"price": 5, "qty": 2}]}'],
-        other: 'array some element both',
-      },
-      {
-        op: 'all()',
-        word: texts.wordAll,
-        note: texts.wordAllNote,
-        usage: 'all(items, price > 0)',
-        yes: ['{"items": [{"price": 5}, {"price": 9}]}'],
-        no: ['{"items": [{"price": 5}, {"price": 0}]}'],
-        other: 'array each element',
-      },
-      {
-        op: 'count()',
-        word: texts.wordCount,
-        usage: 'count(items, qty > 1) >= 2',
-        yes: ['{"items": [{"qty": 2}, {"qty": 3}]}'],
-        no: ['{"items": [{"qty": 2}, {"qty": 1}]}'],
-        other: 'array number element',
-      },
-      {
-        op: 'len()',
-        word: texts.wordLen,
-        note: texts.wordLenNote,
-        usage: 'len(tags) == 0',
-        yes: ['{"tags": []}'],
-        no: ['{"tags": ["eu"]}'],
-        other: 'array length size empty characters',
-      },
-    ],
-  },
-  {
-    title: texts.groupCombine,
-    lines: [
-      {
-        op: 'and',
-        word: texts.wordBoth,
-        usage: 'level == "error" and status >= 500',
-        yes: ['{"level": "error", "status": 502}'],
-        no: ['{"level": "error", "status": 404}'],
-        other: '&&',
-      },
-      {
-        op: 'or',
-        word: texts.wordEither,
-        note: texts.wordEitherNote,
-        usage: 'level == "warn" or level == "error"',
-        yes: ['{"level": "warn"}'],
-        no: ['{"level": "info"}'],
-        other: '|| either',
-      },
-      {
-        op: 'not',
-        word: texts.wordOpposite,
-        usage: 'not (level == "info")',
-        yes: ['{"level": "warn"}'],
-        no: ['{"level": "info"}'],
-        other: '! negate',
-      },
-      {
-        op: '( )',
-        word: texts.wordGrouped,
-        usage: '(status >= 500 or latency_ms > 5000) and service == "api"',
-        yes: ['{"status": 200, "latency_ms": 6120, "service": "api"}'],
-        no: ['{"status": 502, "service": "auth"}'],
-        other: 'parentheses brackets group',
-      },
-    ],
-  },
-  {
-    title: texts.groupCalculate,
-    lines: [
-      {
-        op: '+ - * / %',
-        word: texts.wordCalculate,
-        note: texts.wordCalculateNote,
-        usage: 'end_ms - start_ms > 1000',
-        yes: ['{"start_ms": 100, "end_ms": 1900}'],
-        no: ['{"start_ms": 100, "end_ms": 400}'],
-        other: 'math plus minus times divide modulo difference',
-      },
-      {
-        op: 'sum()',
-        word: texts.wordSum,
-        usage: 'sum(items, price * qty) > 200',
-        yes: ['{"items": [{"price": 89, "qty": 3}]}'],
-        no: ['{"items": [{"price": 89, "qty": 1}]}'],
-        other: 'total array',
-      },
-      {
-        op: 'number()',
-        word: texts.wordNumber,
-        usage: 'number(amount) > 100',
-        yes: ['{"amount": "250"}'],
-        no: ['{"amount": "12"}'],
-        other: 'convert parse',
-      },
-      {
-        op: 'text()',
-        word: texts.wordText,
-        usage: 'text(id) startswith "10"',
-        yes: ['{"id": 1059}'],
-        no: ['{"id": 2059}'],
-        other: 'convert string',
-      },
-      {
-        op: 'json()',
-        word: texts.wordJson,
-        usage: 'json(payload).status == 500',
-        yes: ['{"payload": "{\\"status\\": 500}"}'],
-        no: ['{"payload": "{\\"status\\": 200}"}'],
-        other: 'parse nested escaped',
-      },
-    ],
-  },
-  {
-    title: texts.groupTheRecord,
-    lines: [
-      {
-        op: '$line',
-        word: texts.wordLine,
-        note: texts.wordLineNote,
-        usage: '$line > 1000',
-        yes: [],
-        no: [],
-        other: 'position row index',
-      },
-      {
-        op: '$bytes',
-        word: texts.wordBytes,
-        note: texts.wordBytesNote,
-        usage: '$bytes > 900',
-        yes: [],
-        no: [],
-        other: 'large big length',
-      },
-      {
-        op: '$valid',
-        word: texts.wordValid,
-        usage: '$valid == false',
-        yes: ['{"level": "info", '],
-        no: ['{"level": "info"}'],
-        other: 'broken invalid error syntax',
-      },
-      {
-        op: '$raw',
-        word: texts.wordRaw,
-        usage: '$raw contains "retry"',
-        yes: ['{"msg": "retry 2"}'],
-        no: ['{"msg": "done"}'],
-        other: 'source',
-      },
-      {
-        op: '$record',
-        word: texts.wordRecord,
-        usage: 'any(items, owner == $record.user)',
-        yes: ['{"user": "ann", "items": [{"owner": "ann"}]}'],
-        no: ['{"user": "ann", "items": [{"owner": "ben"}]}'],
-        other: 'outer parent root',
-      },
-    ],
-  },
+/** A line as it is written below. The note is `true` where the card lists the types and formats. */
+type Line = [
+  op: string,
+  word: Text,
+  note: Text | true | null,
+  usage: string,
+  yes: string[],
+  no: string[],
+  other: string,
 ];
+type Group = [title: Text, lines: Line[]];
+
+// not a text: the syntax of the filter language, records, and words of the search
+const LINES: readonly Group[] = [
+  [
+    texts.groupCompare,
+    [
+      [
+        '==',
+        texts.wordEqual,
+        texts.wordEqualNote,
+        'level == "error"',
+        ['{"level": "error"}'],
+        ['{"level": "Error"}'],
+        'equal same = is',
+      ],
+      [
+        '!=',
+        texts.wordNotEqual,
+        null,
+        'status != 200',
+        ['{"status": 404}', '{"level": "info"}'],
+        ['{"status": 200}'],
+        'unequal different not',
+      ],
+      [
+        '>',
+        texts.wordGreater,
+        texts.wordGreaterNote,
+        'latency_ms > 500',
+        ['{"latency_ms": 812}'],
+        ['{"latency_ms": 500}', '{"latency_ms": "812"}'],
+        'greater more above',
+      ],
+      [
+        '>=',
+        texts.wordGreaterOrEqual,
+        null,
+        'status >= 500',
+        ['{"status": 500}'],
+        ['{"status": 499}'],
+        'greater more least',
+      ],
+      [
+        '<',
+        texts.wordLess,
+        null,
+        'latency_ms < 100',
+        ['{"latency_ms": 12}'],
+        ['{"latency_ms": 100}'],
+        'less below under',
+      ],
+      ['<=', texts.wordLessOrEqual, null, 'qty <= 3', ['{"qty": 3}'], ['{"qty": 4}'], 'less most'],
+      [
+        'in',
+        texts.wordOneOf,
+        null,
+        'status in [500, 502, 503]',
+        ['{"status": 502}'],
+        ['{"status": 404}'],
+        'list set any of',
+      ],
+      [
+        'not in',
+        texts.wordNoneOf,
+        null,
+        'service not in ["auth", "search"]',
+        ['{"service": "billing"}', '{"level": "info"}'],
+        ['{"service": "auth"}'],
+        'list set exclude',
+      ],
+    ],
+  ],
+  [
+    texts.groupText,
+    [
+      [
+        'contains',
+        texts.wordContains,
+        texts.wordContainsNote,
+        'msg contains "timed out"',
+        ['{"msg": "request timed out"}'],
+        ['{"msg": "request Timed Out"}'],
+        'includes substring search part',
+      ],
+      [
+        'icontains',
+        texts.wordIcontains,
+        null,
+        'msg icontains "timed out"',
+        ['{"msg": "request Timed Out"}'],
+        ['{"msg": "request completed"}'],
+        'ignore case insensitive contains',
+      ],
+      [
+        'startswith',
+        texts.wordStartswith,
+        null,
+        'path startswith "/v1/orders"',
+        ['{"path": "/v1/orders/10592"}'],
+        ['{"path": "/v2/orders"}'],
+        'prefix start',
+      ],
+      [
+        'endswith',
+        texts.wordEndswith,
+        null,
+        'file endswith ".json"',
+        ['{"file": "orders.json"}'],
+        ['{"file": "orders.csv"}'],
+        'suffix end',
+      ],
+      [
+        'matches',
+        texts.wordMatches,
+        texts.wordMatchesNote,
+        'msg matches /time(d)? ?out/i',
+        ['{"msg": "Timeout after 30 s"}'],
+        ['{"msg": "out of time"}'],
+        'regex regular expression',
+      ],
+      [
+        '"…"',
+        texts.wordAnywhere,
+        null,
+        '"connection reset"',
+        ['{"error": {"message": "connection reset"}}'],
+        ['{"error": {"message": "refused"}}'],
+        'full text search everywhere quotes',
+      ],
+      [
+        'lower()',
+        texts.wordLower,
+        null,
+        'lower(name) == "ann"',
+        ['{"name": "Ann"}', '{"name": "ANN"}'],
+        ['{"name": "Anna"}'],
+        'case',
+      ],
+      [
+        'upper()',
+        texts.wordUpper,
+        null,
+        'upper(code) == "EU"',
+        ['{"code": "eu"}'],
+        ['{"code": "us"}'],
+        'case',
+      ],
+    ],
+  ],
+  [
+    texts.groupDates,
+    [
+      [
+        '2026-12-15',
+        texts.wordADay,
+        texts.wordADayNote,
+        'ts >= 2026-12-15 and ts < 2026-12-16',
+        ['{"ts": "2026-12-15T21:10:00Z"}'],
+        ['{"ts": "2026-12-16T00:00:00Z"}'],
+        'date time today between range since after before',
+      ],
+      [
+        '2026-12-15T09:00Z',
+        texts.wordATime,
+        texts.wordATimeNote,
+        'ts < 2026-12-15T09:00Z',
+        ['{"ts": "2026-12-15T08:59:59Z"}'],
+        ['{"ts": "2026-12-15T09:00:00Z"}'],
+        'date hour minute until before after zone',
+      ],
+    ],
+  ],
+  [
+    texts.groupMissingAndTypes,
+    [
+      [
+        'missing()',
+        texts.wordMissing,
+        null,
+        'missing(trace_id)',
+        ['{"level": "info"}'],
+        ['{"trace_id": "a229"}', '{"trace_id": null}'],
+        'absent undefined without empty',
+      ],
+      [
+        'exists()',
+        texts.wordExists,
+        null,
+        'exists(trace_id)',
+        ['{"trace_id": "a229"}', '{"trace_id": null}'],
+        ['{"level": "info"}'],
+        'present has',
+      ],
+      [
+        'null',
+        texts.wordIsNull,
+        null,
+        'user.plan == null',
+        ['{"user": {"plan": null}}'],
+        ['{"user": {}}'],
+        'empty nothing none',
+      ],
+      [
+        'is',
+        texts.wordHasType,
+        true,
+        'user.email is email',
+        ['{"user": {"email": "mai@example.com"}}'],
+        ['{"user": {"email": "mai"}}'],
+        'type kind format valid string number uuid url',
+      ],
+      [
+        'is not',
+        texts.wordHasOtherType,
+        true,
+        'latency_ms is not number',
+        ['{"latency_ms": "812"}', '{"level": "info"}'],
+        ['{"latency_ms": 812}'],
+        'type kind format invalid wrong',
+      ],
+      [
+        'type()',
+        texts.wordTypeOf,
+        null,
+        'type(tags) == "array"',
+        ['{"tags": ["eu"]}'],
+        ['{"tags": "eu"}'],
+        'kind',
+      ],
+    ],
+  ],
+  [
+    texts.groupLists,
+    [
+      [
+        'contains',
+        texts.wordContainsItem,
+        null,
+        'tags contains "beta"',
+        ['{"tags": ["beta", "eu"]}'],
+        ['{"tags": ["eu"]}'],
+        'array includes item element',
+      ],
+      [
+        '[*]',
+        texts.wordEachItem,
+        null,
+        'items[*].price > 100',
+        ['{"items": [{"price": 20}, {"price": 349}]}'],
+        ['{"items": [{"price": 20}]}'],
+        'array any some every element each',
+      ],
+      [
+        '[0]',
+        texts.wordItemAt,
+        texts.wordItemAtNote,
+        'tags[0] == "beta"',
+        ['{"tags": ["beta", "eu"]}'],
+        ['{"tags": ["eu", "beta"]}'],
+        'array first last index position element',
+      ],
+      [
+        'any()',
+        texts.wordAny,
+        null,
+        'any(items, price > 100 and qty >= 2)',
+        ['{"items": [{"price": 349, "qty": 2}]}'],
+        ['{"items": [{"price": 349, "qty": 1}, {"price": 5, "qty": 2}]}'],
+        'array some element both',
+      ],
+      [
+        'all()',
+        texts.wordAll,
+        texts.wordAllNote,
+        'all(items, price > 0)',
+        ['{"items": [{"price": 5}, {"price": 9}]}'],
+        ['{"items": [{"price": 5}, {"price": 0}]}'],
+        'array each element',
+      ],
+      [
+        'count()',
+        texts.wordCount,
+        null,
+        'count(items, qty > 1) >= 2',
+        ['{"items": [{"qty": 2}, {"qty": 3}]}'],
+        ['{"items": [{"qty": 2}, {"qty": 1}]}'],
+        'array number element',
+      ],
+      [
+        'len()',
+        texts.wordLen,
+        texts.wordLenNote,
+        'len(tags) == 0',
+        ['{"tags": []}'],
+        ['{"tags": ["eu"]}'],
+        'array length size empty characters',
+      ],
+    ],
+  ],
+  [
+    texts.groupCombine,
+    [
+      [
+        'and',
+        texts.wordBoth,
+        null,
+        'level == "error" and status >= 500',
+        ['{"level": "error", "status": 502}'],
+        ['{"level": "error", "status": 404}'],
+        '&&',
+      ],
+      [
+        'or',
+        texts.wordEither,
+        texts.wordEitherNote,
+        'level == "warn" or level == "error"',
+        ['{"level": "warn"}'],
+        ['{"level": "info"}'],
+        '|| either',
+      ],
+      [
+        'not',
+        texts.wordOpposite,
+        null,
+        'not (level == "info")',
+        ['{"level": "warn"}'],
+        ['{"level": "info"}'],
+        '! negate',
+      ],
+      [
+        '( )',
+        texts.wordGrouped,
+        null,
+        '(status >= 500 or latency_ms > 5000) and service == "api"',
+        ['{"status": 200, "latency_ms": 6120, "service": "api"}'],
+        ['{"status": 502, "service": "auth"}'],
+        'parentheses brackets group',
+      ],
+    ],
+  ],
+  [
+    texts.groupCalculate,
+    [
+      [
+        '+ - * / %',
+        texts.wordCalculate,
+        texts.wordCalculateNote,
+        'end_ms - start_ms > 1000',
+        ['{"start_ms": 100, "end_ms": 1900}'],
+        ['{"start_ms": 100, "end_ms": 400}'],
+        'math plus minus times divide modulo difference',
+      ],
+      [
+        'sum()',
+        texts.wordSum,
+        null,
+        'sum(items, price * qty) > 200',
+        ['{"items": [{"price": 89, "qty": 3}]}'],
+        ['{"items": [{"price": 89, "qty": 1}]}'],
+        'total array',
+      ],
+      [
+        'number()',
+        texts.wordNumber,
+        null,
+        'number(amount) > 100',
+        ['{"amount": "250"}'],
+        ['{"amount": "12"}'],
+        'convert parse',
+      ],
+      [
+        'text()',
+        texts.wordText,
+        null,
+        'text(id) startswith "10"',
+        ['{"id": 1059}'],
+        ['{"id": 2059}'],
+        'convert string',
+      ],
+      [
+        'json()',
+        texts.wordJson,
+        null,
+        'json(payload).status == 500',
+        ['{"payload": "{\\"status\\": 500}"}'],
+        ['{"payload": "{\\"status\\": 200}"}'],
+        'parse nested escaped',
+      ],
+    ],
+  ],
+  [
+    texts.groupTheRecord,
+    [
+      ['$line', texts.wordLine, texts.wordLineNote, '$line > 1000', [], [], 'position row index'],
+      ['$bytes', texts.wordBytes, texts.wordBytesNote, '$bytes > 900', [], [], 'large big length'],
+      [
+        '$valid',
+        texts.wordValid,
+        null,
+        '$valid == false',
+        ['{"level": "info", '],
+        ['{"level": "info"}'],
+        'broken invalid error syntax',
+      ],
+      [
+        '$raw',
+        texts.wordRaw,
+        null,
+        '$raw contains "retry"',
+        ['{"msg": "retry 2"}'],
+        ['{"msg": "done"}'],
+        'source',
+      ],
+      [
+        '$record',
+        texts.wordRecord,
+        null,
+        'any(items, owner == $record.user)',
+        ['{"user": "ann", "items": [{"owner": "ann"}]}'],
+        ['{"user": "ann", "items": [{"owner": "ben"}]}'],
+        'outer parent root',
+      ],
+    ],
+  ],
+];
+
+export const SYNTAX: readonly HelpGroup[] = LINES.map(([title, lines]) => ({
+  title,
+  lines: lines.map(([op, word, note, usage, yes, no, other]) => ({
+    op,
+    word,
+    ...(note === true ? { isKinds: true } : note && { note }),
+    usage,
+    yes,
+    no,
+    other,
+  })),
+}));
 
 /** The room around the card, and between it and what it is beside. */
 const MARGIN = 8;
@@ -490,7 +521,7 @@ export function cardPlace(
 /** What the parts of the popup read of it: `PopupHost` of `filterpopup.ts`. */
 export interface Host {
   readonly session: Session;
-  readonly draft: Pick<FilterDraft, 'state' | 'add' | 'setText'>;
+  readonly draft: Pick<FilterDraft, 'state' | 'tree' | 'add' | 'replace'>;
 }
 
 /** `PopupPart` of `filterpopup.ts`. */
@@ -501,8 +532,20 @@ export interface Part {
   close(): void;
 }
 
-/** While the draft has an error, nothing can be added to it. */
-export const isWrong = (popup: Host): boolean => popup.draft.state.is === 'wrong';
+/**
+ * Why nothing can be added to the draft: it has an error, or it is too long for a tree, which is
+ * what a filter is added to. `null`: something can.
+ */
+export function blocked({ draft }: Host): Text | null {
+  if (draft.state.is === 'wrong') return popupTexts.mendFirst;
+  return draft.state.is === 'right' && draft.tree === null ? popupTexts.tooLong : null;
+}
+
+/** Signs that are none on the page, or that turn the direction of the text around them. Not white space. */
+const UNSEEN = /(?![\t\n\r])[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+
+/** A filter or a name of the file as a list shows it: cut, and without what would make it read as another. */
+export const seen = (text: string, length: number): Text => data(cut(text, length).replace(UNSEEN, '\ufffd'));
 
 /** So long the pointer is on a line until the card shows: the first time, and from line to line. */
 const SHOW_FIRST = 120;
@@ -536,7 +579,7 @@ export function filterHelp(popup: Host): Part {
   const jump = h('div.jump', { role: 'group', 'aria-label': texts.goTo });
   const items = h('div.items');
   const found = h('span.sr', { role: 'status' });
-  const note = h('p.lists-note', { hidden: true }, popupTexts.mendFirst);
+  const note = h('p.lists-note', { hidden: true });
   cards += 1;
   const card = h('div.usage', { id: `filter-usage-${cards}`, role: 'tooltip', hidden: true });
   const host = h('div.help', {}, h('div.find', {}, input, unfind), note, jump, items, found, card);
@@ -548,6 +591,8 @@ export function filterHelp(popup: Host): Part {
   let pressed = '';
   /** The group that a button scrolled to: it stays marked while the list stays there. */
   let jumped: { at: number; group: number } | null = null;
+  /** The line that a key has given the focus: its card comes back when the pointer is gone. */
+  let keyed: { button: HTMLElement; line: HelpLine } | null = null;
   /** The lines that are listed, in order. */
   let listed: { button: HTMLButtonElement; line: HelpLine }[] = [];
   let groups: { heading: HTMLElement; button: HTMLButtonElement }[] = [];
@@ -593,7 +638,10 @@ export function filterHelp(popup: Host): Part {
   };
   const later = (): void => {
     clearTimeout(timer);
-    timer = setTimeout(hide, HIDE_AFTER);
+    timer = setTimeout(() => {
+      hide();
+      if (keyed && keyed.button === document.activeElement) show(keyed);
+    }, HIDE_AFTER);
   };
 
   function fill(): void {
@@ -603,7 +651,8 @@ export function filterHelp(popup: Host): Part {
       list.length === 0
         ? []
         : [h('dt', {}, title), ...list.map((raw) => h('dd', {}, h('code', {}, data(raw))))];
-    const wrong = isWrong(popup);
+    const reason = blocked(popup);
+    const hadFocus = card.contains(document.activeElement);
     card.replaceChildren(
       h('code.use', {}, data(line.usage)),
       ...(line.note ? [h('p', {}, line.note)] : []),
@@ -611,9 +660,14 @@ export function filterHelp(popup: Host): Part {
       ...(line.yes.length + line.no.length > 0
         ? [h('dl', {}, ...records(texts.thisMatches, line.yes), ...records(texts.thisDoesNot, line.no))]
         : []),
-      h('p.tip', {}, wrong ? popupTexts.mendFirst : popupTexts.clickToAdd),
-      h('button.btn', { type: 'button', disabled: wrong, onclick: () => add(line) }, popupTexts.addToFilter),
+      h('p.tip', {}, reason ?? popupTexts.clickToAdd),
+      h(
+        'button.btn',
+        { type: 'button', 'aria-disabled': String(reason !== null), onclick: () => add(line) },
+        popupTexts.addToFilter,
+      ),
     );
+    if (hadFocus) card.querySelector('button')?.focus();
   }
 
   function place(): void {
@@ -630,8 +684,13 @@ export function filterHelp(popup: Host): Part {
   }
 
   function add(line: HelpLine): void {
-    if (isWrong(popup)) return;
+    if (blocked(popup)) return;
+    const from = card.contains(document.activeElement) ? shown?.button : undefined;
     hide();
+    // The focus goes back from the card to its line: on nothing, the keys would be those of the page.
+    pressed = 'back';
+    from?.focus();
+    pressed = '';
     void popup.draft.add(line.usage);
   }
 
@@ -645,6 +704,7 @@ export function filterHelp(popup: Host): Part {
   function render(): void {
     hide();
     jumped = null;
+    keyed = null;
     const typed = input.value.trim();
     const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = SYNTAX.map(({ title, lines }) => ({
@@ -663,7 +723,7 @@ export function filterHelp(popup: Host): Part {
     const buttons = hits.map(({ title, lines }, group) => {
       const button = h('button', { type: 'button', disabled: lines.length === 0 }, title);
       button.onclick = () => go(group);
-      const heading = h('h3', {}, title);
+      const heading = h('h2', {}, title);
       groups.push({ heading, button });
       if (lines.length === 0) return button;
       parts.push(heading);
@@ -680,17 +740,18 @@ export function filterHelp(popup: Host): Part {
       return button;
     });
     jump.replaceChildren(...buttons);
-    if (count === 0) parts.push(h('p.empty-note', {}, texts.nothing(cut(typed, 200))));
+    if (count === 0) parts.push(h('p.empty-note', {}, texts.nothing(seen(typed, 200))));
     items.replaceChildren(...parts);
     showState();
     mark();
   }
 
   function showState(): void {
-    const wrong = isWrong(popup);
-    note.hidden = !wrong;
+    const reason = blocked(popup);
+    note.hidden = reason === null;
+    say(note, reason ?? '');
     for (const { button } of listed) {
-      if (wrong) button.setAttribute('aria-disabled', 'true');
+      if (reason) button.setAttribute('aria-disabled', 'true');
       else button.removeAttribute('aria-disabled');
     }
   }
@@ -743,9 +804,12 @@ export function filterHelp(popup: Host): Part {
   items.addEventListener('focusin', (event) => {
     // The focus of a press is told by the press itself.
     const found = lineAt(event.target);
-    if (found && !pressed) show(found);
+    if (!found || pressed) return;
+    keyed = found;
+    show(found);
   });
   items.addEventListener('focusout', (event) => {
+    keyed = null;
     if (!card.contains(event.relatedTarget as Node | null)) hide();
   });
   items.addEventListener('click', (event) => {

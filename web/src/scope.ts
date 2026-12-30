@@ -1,10 +1,11 @@
 // What one search and one filter narrow: all files in view, or one list inside of a file (design
 // of the simple view, section 7). No DOM, no requests.
 //
-// `CheckView` of a schema check belongs into `Scope` too, once there is one, and the draft of the
-// filter popup: `filterDraft`.
-import type { AppliedFilter, Refused } from './files.ts';
-import type { ContainerPath } from './protocol/index.ts';
+// `CheckView` of a schema check belongs into `Scope` too, once there is one.
+
+import type { AppliedFilter, Pause, Refused } from './files.ts';
+import type { FilterDraft } from './filterdraft.ts';
+import type { ContainerPath, SessionWanted } from './protocol/index.ts';
 
 /** A filter as it holds for every file: what has no index is another thing in each. */
 type ScopeFilter = Omit<AppliedFilter, 'unindexed'>;
@@ -12,19 +13,51 @@ type ScopeFilter = Omit<AppliedFilter, 'unindexed'>;
 export class Scope {
   /** What stands in the search field. */
   search = '';
+  /** `null`: the search in the field is applied, or on its way. */
+  pause: Pause | null = null;
   /** `null`: all records are shown. */
   filter: ScopeFilter | null = null;
+  /** The draft of the filter popup. */
+  filterDraft: FilterDraft | null = null;
+  /** Why the server has not read the draft with this text. */
+  unread: { readonly text: string; readonly message: string } | null = null;
+  /** The words of an applied filter, once the draft has them from the server: see `wordsOf`. */
+  known: { readonly filter: string; readonly words: string } | null = null;
   /** What was typed for a filter, applied or not. */
   draft = '';
   /** Why the newest filter was not applied. */
   refused: Refused | null = null;
+  /** One of its lists shows another search or filter: the views of the others are old now. */
+  onApplied: (by: InScope, before: ScopeFilter | null) => void = () => {};
+
+  /** What a session remembers of it. */
+  restore({ search = '', filter = '' }: SessionWanted): void {
+    this.clear();
+    Object.assign(this, { search, draft: filter });
+    if (!filter && !search.trim()) return;
+    this.filter = { text: filter, ...(search.trim() && { search }), highlights: [] };
+  }
+
+  /** As at first. A search that waits for a key ends. */
+  clear(): void {
+    const { pause } = this;
+    clearTimeout(pause?.timer);
+    Object.assign(this, { search: '', pause: null, filter: null, filterDraft: null });
+    Object.assign(this, { unread: null, known: null, draft: '', refused: null });
+    pause?.end(false);
+  }
 }
 
 /** The scope as one list sees it. The records of a file are in that of the view. */
 export class InScope {
   readonly scope: Scope;
-  /** The filter with what is of this file alone, as long as it is that of the scope. */
-  #own: { readonly of: ScopeFilter; readonly filter: AppliedFilter } | null = null;
+  /**
+   * The filter with what is of this list alone, as long as it is that of the scope. Not `#own`: a
+   * test that compares places looks at copies of them.
+   */
+  private own: { readonly of: ScopeFilter | null; readonly filter: AppliedFilter | null } = {
+    ...{ of: null, filter: null },
+  };
 
   constructor(view: Scope, path: ContainerPath) {
     this.scope = path.length === 0 ? view : new Scope();
@@ -35,6 +68,34 @@ export class InScope {
   }
   set search(text: string) {
     this.scope.search = text;
+  }
+
+  get pause(): Pause | null {
+    return this.scope.pause;
+  }
+  set pause(pause: Pause | null) {
+    this.scope.pause = pause;
+  }
+
+  get filterDraft(): FilterDraft | null {
+    return this.scope.filterDraft;
+  }
+  set filterDraft(draft: FilterDraft | null) {
+    this.scope.filterDraft = draft;
+  }
+
+  get unread(): Scope['unread'] {
+    return this.scope.unread;
+  }
+  set unread(why: Scope['unread']) {
+    this.scope.unread = why;
+  }
+
+  get known(): Scope['known'] {
+    return this.scope.known;
+  }
+  set known(words: Scope['known']) {
+    this.scope.known = words;
   }
 
   get draft(): string {
@@ -51,21 +112,24 @@ export class InScope {
     this.scope.refused = why;
   }
 
+  /** What the view of this list shows, or its next one. */
   get filter(): AppliedFilter | null {
     const of = this.scope.filter;
-    if (!of) return null;
     // Another file has set it, and the view of this one has not answered yet.
-    if (this.#own?.of !== of) this.#own = { of, filter: { ...of, unindexed: [] } };
-    return this.#own.filter;
+    if (this.own.of !== of) this.own = { of, filter: of && { ...of, unindexed: [] } };
+    return this.own.filter;
   }
   set filter(filter: AppliedFilter | null) {
-    if (!filter) {
-      this.scope.filter = null;
-      return;
+    const { scope } = this;
+    const before = scope.filter;
+    // Without a text and a search it says that the list shows a stage, which is of this list alone.
+    if (!filter || (!filter.text && !filter.search)) scope.filter = null;
+    // The same again is the answer for one more file.
+    else if (before?.text !== filter.text || before.search !== filter.search) {
+      const { unindexed: _, ...ofAll } = filter;
+      scope.filter = ofAll;
     }
-    const { text, highlights } = filter;
-    // The same text again is the answer for one more file.
-    if (this.scope.filter?.text !== text) this.scope.filter = { text, highlights };
-    this.#own = { of: this.scope.filter as ScopeFilter, filter };
+    this.own = { of: scope.filter, filter };
+    if (scope.filter !== before) scope.onApplied(this, before);
   }
 }

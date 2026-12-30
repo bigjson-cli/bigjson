@@ -125,6 +125,13 @@ export class FilterDraft {
     await this.#ask(cursor);
   }
 
+  /** Another filter in the place of the whole draft, from a list: always a step of its own. */
+  async replace(text: string): Promise<void> {
+    if (text !== this.#now.text) this.#take({ text, tree: null }, null);
+    else this.#about = null;
+    await this.#ask(text.length);
+  }
+
   /** Code is opened. Only white space moves: it is no step, and the tree stays with its unfinished rows. */
   async layOut(): Promise<void> {
     await this.#settled();

@@ -3,10 +3,9 @@
 import type { RequestError } from './client.ts';
 import { h } from './doors.ts';
 import type { Place } from './files.ts';
-import type { Host } from './filterhelp.ts';
+import { blocked, type Host, seen } from './filterhelp.ts';
 import type { Stage, StageId } from './protocol/index.ts';
 import { chainOf, rowsOf, shownLabel } from './stages.ts';
-import { data } from './text.ts';
 import * as viewBar from './texts/view_bar.ts';
 
 /** So much of a name or a filter is shown. */
@@ -22,7 +21,8 @@ export interface StagesBefore {
   close(): void;
 }
 
-export function stagesBefore({ session, draft }: Host, changed: () => void): StagesBefore {
+export function stagesBefore(popup: Host, changed: () => void, refused: () => void): StagesBefore {
+  const { session, draft } = popup;
   /** The list that was asked about, and its stages. */
   let of: Place | null = null;
   let stages: readonly Stage[] = [];
@@ -46,7 +46,9 @@ export function stagesBefore({ session, draft }: Host, changed: () => void): Sta
     try {
       const { text } = await session.client.request('stages.text', { within });
       if (clicked !== click || session.place !== place) return;
-      await (isAdded ? draft.add(text) : draft.setText(text));
+      if (!isAdded) await draft.replace(text);
+      else if (blocked(popup)) refused();
+      else await draft.add(text);
     } catch (error) {
       if (clicked === click) session.tell((error as RequestError).message);
     }
@@ -65,13 +67,13 @@ export function stagesBefore({ session, draft }: Host, changed: () => void): Sta
         const button = h(
           'button.use',
           { type: 'button', onclick: (event: MouseEvent) => void use(stage.id, event.shiftKey) },
-          h('code', {}, data(shownLabel(stages, stage, SHOWN))),
+          h('code', {}, seen(shownLabel(stages, stage, SHOWN), SHOWN)),
         );
         // By this the list finds the button again that had the focus. It is no filter.
         button.dataset.text = `stage ${stage.id}`;
         return h('div.row', {}, button);
       });
-      return h('section', {}, h('h3', {}, viewBar.recentStages), ...rows);
+      return h('section', {}, h('h2', {}, viewBar.recentStages), ...rows);
     },
     close() {
       of = null;

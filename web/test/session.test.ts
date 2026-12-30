@@ -349,6 +349,31 @@ describe('a list that the index has not reached', () => {
     }
   }
 
+  for (const filter of ['total > 5', '']) {
+    for (const search of ['', 'total']) {
+      for (const isBefore of [true, false]) {
+        const when = isBefore ? 'before' : 'after';
+        it(`has what was entered when the user comes back ${when} the index: "${filter}", "${search}"`, async () => {
+          const { session, asked, step, list } = await restart();
+          await session.setFilter(filter);
+          if (search) await session.setSearch(search, { isNow: true });
+          session.zoomTo([]);
+          await settle();
+          if (isBefore) session.zoomTo([list]);
+          for (let at = 0; at < 4; at++) await step(true);
+          if (!isBefore) session.zoomTo([list]);
+          await isOpen(session);
+          // The stage of the session with this filter, and not with `total > 2`.
+          const text = filter ? `(total > 1) and (${filter})` : 'total > 1';
+          expect(session.place).toMatchObject({ joins: null, filter: { text }, search, draft: text });
+          expect(session.place?.filter?.search ?? '').toBe(search);
+          const within = search ? { within: [{ text: search, search: true }] } : {};
+          expect(JSON.parse(asked.at(-1) as string)[1]).toEqual({ mode: 'filter', text, ...within });
+        });
+      }
+    }
+  }
+
   it('keeps its stage also when a message had no room for the filters', async () => {
     const { session, step, list } = await restart(4, false);
     expect(session.place).toMatchObject({ path: [list], joins: 1, stages: [{ text: 'total > 1' }] });
